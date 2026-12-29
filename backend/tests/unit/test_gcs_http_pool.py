@@ -312,3 +312,70 @@ def test_private_sync_caller_skips_shared_batch_readers(monkeypatch):
     assert playback_workload() == f'{__name__}:playback_workload'
     monkeypatch.setattr(usage, '_PLUMBING_MODULES', frozenset({usage.__name__}))
     assert record_language_workload() == 'utils.batch_pipeline.leaf_timings:call'
+
+
+def test_retained_reads_report_the_consumer_not_the_shared_generator(monkeypatch):
+    scope = {'__name__': 'utils.batch_pipeline.live', 'inspect': inspect}
+    code = compile(
+        'def retained_record_units(walk):\n    yield walk(inspect.currentframe())\n',
+        usage._BACKEND_ROOT + 'utils/batch_pipeline/live.py',
+        'exec',
+    )
+    exec(code, scope)  # noqa: S102 - synthetic first-party generator frame
+    monkeypatch.setattr(usage, '_callers', set())
+
+    def next_admission_unit():
+        return next(scope['retained_record_units'](usage._first_party_caller))
+
+    assert next_admission_unit() == f'{__name__}:next_admission_unit'
+
+
+@pytest.mark.parametrize(
+    'module,purpose',
+    [
+        ('utils.sync.playback', 'playback'),
+        ('utils.batch_pipeline.live', 'admission'),
+        ('utils.batch_pipeline.record_retry_audio', 'retry'),
+        ('utils.batch_pipeline.record_orphan_repair', 'repair'),
+        ('utils.batch_pipeline.no_speech', 'close'),
+        ('utils.batch_pipeline.recording_coverage', 'late_upload'),
+        ('utils.batch_pipeline.record_retained_ack', 'ack'),
+        ('utils.conversations.merge_conversations', 'merge'),
+        ('unclassified', 'other'),
+    ],
+)
+def test_regional_metadata_attempts_have_fixed_purposes(monkeypatch, module, purpose):
+    monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', 'regional')
+    session = SimpleNamespace(send=Mock(return_value='ok'))
+    usage.instrument_storage_session(session, 'private-synthetic')
+    calls = Mock()
+    monkeypatch.setattr(usage, 'REGIONAL_METADATA', calls)
+    code = SimpleNamespace(co_name='read')
+    frame = SimpleNamespace(f_globals={'__name__': module}, f_code=code, f_back=None)
+    monkeypatch.setattr(usage, 'inspect', SimpleNamespace(currentframe=lambda: frame))
+    base = 'https://storage.googleapis.com/storage/v1/b/'
+    for suffix in (
+        'regional/o?prefix=x',
+        'regional/o/a%2Fb?alt=media',
+        'elsewhere/o/a',
+        'regional/o/a%2Fb?generation=1',
+    ):
+        assert session.send(SimpleNamespace(method='GET', url=base + suffix)) == 'ok'
+    calls.labels.assert_called_once_with(purpose)
+    calls.labels.return_value.inc.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    'consumer,purpose',
+    [
+        ('utils.batch_pipeline.live', 'admission'),
+        ('utils.batch_pipeline.record_seal_repair', 'repair'),
+        ('utils.batch_pipeline.record_lease_append', 'repair'),
+    ],
+)
+def test_regional_purpose_names_the_consumer_of_the_retained_walker(consumer, purpose):
+    def frame(module, name, back=None):
+        return SimpleNamespace(f_globals={'__name__': module}, f_code=SimpleNamespace(co_name=name), f_back=back)
+
+    walker = frame('utils.batch_pipeline.live', 'retained_record_units', frame(consumer, 'read'))
+    assert usage._regional_purpose(walker) == purpose

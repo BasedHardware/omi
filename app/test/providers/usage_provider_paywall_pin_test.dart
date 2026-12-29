@@ -15,6 +15,7 @@ import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/sockets/apple_speech_readiness.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 
 UserSubscriptionResponse _subscription(PlanType plan, {String? mode = 'managed'}) => UserSubscriptionResponse(
       subscription: Subscription(plan: plan, status: SubscriptionStatus.active),
@@ -125,6 +126,28 @@ void main() {
     expect(after.provider, SttProvider.omi);
     expect(after.sendRawAudioToOmi, isTrue);
     expect(SharedPreferencesUtil().paywallOnDeviceSttConfigId, isEmpty);
+  });
+
+  test('an upgrade offers its minutes to kept recordings only after the pin is released', () async {
+    SharedPreferencesUtil().uid = 'owner';
+    await _switchToFreeFromPaywall();
+    await PhoneFirst.recordAllowance(
+        owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: true, at: DateTime.now());
+    final pinned = <bool>[];
+    final provider = UsageProvider(
+        subscriptionRequest: () async => UserSubscriptionResponse(
+              subscription: Subscription(plan: PlanType.plus, status: SubscriptionStatus.active),
+              transcriptionSecondsUsed: 0,
+              transcriptionSecondsLimit: 90000,
+              wordsTranscribedUsed: 0,
+              insightsGainedUsed: 0,
+              transcriptionAllowance: const TranscriptionAllowanceSnapshot(
+                  mode: 'managed', reason: 'plan_within_allowance', remainingSeconds: 90000),
+            ))
+      ..onUpgradeMinutes = (_) async => pinned.add(SharedPreferencesUtil().customSttConfig.isEnabled);
+    addTearDown(provider.dispose);
+    await provider.fetchSubscription();
+    expect(pinned, [false]);
   });
 
   test('basic keeps the paywall pin: the user is still out of managed minutes', () async {

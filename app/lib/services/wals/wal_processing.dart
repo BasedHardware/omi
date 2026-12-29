@@ -28,6 +28,11 @@ enum WalProcessing {
 }
 
 extension WalProcessingPolicy on Wal {
+  static const conversationDeleted = 'conversation_deleted';
+
+  /// The runner is finished with this recording: it has a conversation, or the user deleted it.
+  bool get onDeviceSettled => onDeviceConversation != null || onDeviceUploadFailure == conversationDeleted;
+
   // The index writes the reviewed decision. Readers retain the privacy
   // barrier until the durable write succeeds, including manual Sync.
   void stageCloudRelease() {
@@ -41,7 +46,48 @@ extension WalProcessingPolicy on Wal {
     _changed();
   }
 
+  void repairLoadedCustody() {
+    // Older closes stamped unconfirmed ring receipts as live audio and reopened them for repair.
+    // Restore the original local-only status without granting retention or audio proof.
+    if (isRingMarker && syncedAt == 0 && (status == WalStatus.miss || status == WalStatus.synced)) {
+      status = WalStatus.synced;
+      conversationId = null;
+      keptForTranscriptRecovery = false;
+      return;
+    }
+    repairLegacyImportedCustody();
+    repairAllowanceRecordWait();
+  }
+
+  /// The server last said it may already hold this recording, and no linked conversation on this
+  /// phone can settle that. Only its next answer can: transcribing here could make a duplicate.
+  bool get needsServerRecordAnswer => recordWaitCopy && conversationId == null && !keptForTranscriptRecovery;
+
+  /// Older builds kept such a recording for the monthly allowance without asking the server again,
+  /// and nothing could move it. Send it back to the upload path it came from.
+  void repairAllowanceRecordWait() {
+    if (onDeviceOnly &&
+        keptForAllowance &&
+        capturedOnDeviceOnly == false &&
+        onDeviceConversation == null &&
+        needsServerRecordAnswer) {
+      onDeviceOnly = false;
+      keptForAllowance = false;
+      retryCount = 0;
+    }
+  }
+
+  /// A linked recording the monthly allowance kept on this phone. Transcribing it here could make a
+  /// duplicate, so only an upload can settle it. Not one the server has proved it holds, and not
+  /// one recorded for on-device transcription only.
+  bool get isLinkedAudioKept =>
+      keptForAllowance &&
+      capturedOnDeviceOnly == false &&
+      audioEvidence != WalAudioEvidence.serverAudio &&
+      processing == WalProcessing.phoneBackup;
+
   WalProcessing get processing {
+    if (isRingMarker) return WalProcessing.settled;
     if (onDeviceConversation != null) return WalProcessing.phoneResult;
     switch (status) {
       case WalStatus.inProgress:
@@ -86,13 +132,14 @@ extension WalProcessingPolicy on Wal {
       syncedAt > 0;
 
   /// A known live transcript link is ambiguous even when its exact coverage
-  /// could not be proved. Only unclaimed, unsubmitted phone originals may be
-  /// offered for a new cloud transcription. Never infer consent from a miss.
+  /// could not be proved. Only unclaimed, unsubmitted phone originals (captured
+  /// on the phone, or drained from the pendant) may be offered for a new cloud
+  /// transcription. Never infer consent from a miss.
   bool get canReviewPhoneAudio =>
-      processing == WalProcessing.phoneCapture &&
+      ((processing == WalProcessing.phoneCapture && (originalStorage == null || originalStorage == WalStorage.disk)) ||
+          processing == WalProcessing.phoneDrain) &&
       capturedOnDeviceOnly == true &&
       !recoveredOrphan &&
-      (originalStorage == null || originalStorage == WalStorage.disk) &&
       ownerUid != null &&
       ownerUid!.isNotEmpty &&
       ownerUid != 'legacy' &&
@@ -114,6 +161,7 @@ extension WalProcessingPolicy on Wal {
   bool get canAttemptCloudUpload =>
       processing == WalProcessing.cloud ||
       (status == WalStatus.uploadRejected &&
+          !isRingMarker &&
           storage == WalStorage.disk &&
           !holdForUser &&
           !onDeviceOnly &&

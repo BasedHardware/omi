@@ -4,25 +4,22 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"net"
-	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 	"google.golang.org/api/transport"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -175,7 +172,7 @@ func probeQueueSchema(ctx context.Context, cfg config) error {
 }
 
 func probeSessionSchema(ctx context.Context, databaseURL string) error {
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := openPostgresPool(ctx, databaseURL)
 	if err != nil {
 		return err
 	}
@@ -183,7 +180,11 @@ func probeSessionSchema(ctx context.Context, databaseURL string) error {
 	if err := sessionstore.New(pool, nil).Ready(ctx); err != nil {
 		return sessionSchemaError(err)
 	}
-	if err := sessionprivacy.New(pool).Ready(ctx); err != nil {
+	privacy := sessionprivacy.New(pool)
+	if err := privacy.Ready(ctx); err != nil {
+		return sessionSchemaError(err)
+	}
+	if err := privacy.PurgeReady(ctx); err != nil {
 		return sessionSchemaError(err)
 	}
 	return nil
@@ -259,65 +260,11 @@ func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.Cli
 	if err != nil {
 		return errors.Join(errProbeCredentials, err)
 	}
-	return checkStagingLifecycle(ctx, client, service.BasePath+"b/"+url.PathEscape(bucket)+"?fields=lifecycle,softDeletePolicy,retentionPolicy,defaultEventBasedHold", strings.TrimSuffix(prefix, "owners/"))
-}
-
-// The generated GCS condition type loses the distinction between absent
-// filters and zero-valued ones such as daysSinceCustomTime: 0. Keep the
-// original fields so even those restrictions disqualify a rule.
-func checkStagingLifecycle(ctx context.Context, client *http.Client, endpoint, prefix string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	return errors.Join(validateStagingLifecycle(resp, prefix), resp.Body.Close())
-}
-
-func validateStagingLifecycle(resp *http.Response, prefix string) error {
-	if err := googleapi.CheckResponse(resp); err != nil {
-		return err
-	}
-	var bucket struct {
-		SoftDeletePolicy struct {
-			Duration json.Number `json:"retentionDurationSeconds"`
-		} `json:"softDeletePolicy"`
-		RetentionPolicy struct {
-			Period json.Number `json:"retentionPeriod"`
-			Locked bool        `json:"isLocked"`
-		} `json:"retentionPolicy"`
-		DefaultEventBasedHold bool `json:"defaultEventBasedHold"`
-		Lifecycle             struct {
-			Rules []struct {
-				Action    gcs.BucketLifecycleRuleAction `json:"action"`
-				Condition map[string]json.RawMessage    `json:"condition"`
-			} `json:"rule"`
-		} `json:"lifecycle"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&bucket); err != nil {
-		return err
-	}
-	// GCS encodes durations as decimal strings. Only absent or zero is safe.
-	for _, duration := range []json.Number{bucket.SoftDeletePolicy.Duration, bucket.RetentionPolicy.Period} {
-		if duration != "" && duration != "0" {
-			return errProbeInvalid
-		}
-	}
-	if bucket.RetentionPolicy.Locked || bucket.DefaultEventBasedHold {
+	err = batchobjects.CheckStagingLifecycle(ctx, client, service.BasePath, bucket, strings.TrimSuffix(prefix, "owners/"), time.Now())
+	if errors.Is(err, batchobjects.ErrStagingLifecycle) {
 		return errProbeInvalid
 	}
-	for _, rule := range bucket.Lifecycle.Rules {
-		var prefixes []string
-		if rule.Action.Type == "Delete" && len(rule.Condition) == 2 &&
-			string(rule.Condition["age"]) == "7" &&
-			json.Unmarshal(rule.Condition["matchesPrefix"], &prefixes) == nil && slices.Contains(prefixes, prefix) {
-			return nil
-		}
-	}
-	return errProbeInvalid
+	return err
 }
 
 func probeSummaryQueue(ctx context.Context, name string, opts ...option.ClientOption) error {

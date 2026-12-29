@@ -2,8 +2,11 @@ package pushdowner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
+	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -29,7 +32,7 @@ func put(t *testing.T, b docstoretest.Bench, path string, fields map[string]any)
 	}
 }
 
-func TestOwnerSettingsMatchPythonDefaultsAndTruthiness(t *testing.T) {
+func TestOwnerSettingsMatchPythonDefaults(t *testing.T) {
 	t.Parallel()
 	b, s := bench(t)
 	put(t, b, "users/off", map[string]any{"private_cloud_sync_enabled": false})
@@ -83,6 +86,12 @@ func TestCheckWriteRefusesATombstonedConversationBeforeAndAfterTheWrite(t *testi
 	put(t, b, "users/u1/deleted_conversations/c1", map[string]any{"deleted": true})
 	if err := s.CheckWrite(t.Context(), "u1", "c1"); !errors.Is(err, ErrConversationDeleted) {
 		t.Fatalf("CheckWrite() = %v, want ErrConversationDeleted", err)
+	}
+	if err := s.WithWriteFence(t.Context(), "u1", "c1", func(*docstore.Tx) error {
+		t.Fatal("route write reached a tombstoned conversation")
+		return nil
+	}); !errors.Is(err, ErrConversationDeleted) {
+		t.Fatalf("WithWriteFence() = %v, want ErrConversationDeleted", err)
 	}
 	if deleted, err := s.CheckCommitted(t.Context(), "u1", "c1"); !deleted || err != nil {
 		t.Fatalf("CheckCommitted() = %v, %v; want a tombstone", deleted, err)
@@ -154,5 +163,34 @@ func TestCheckCommittedRefusesInFlightLegalHoldGate(t *testing.T) {
 	deleted, err = s.CheckCommitted(t.Context(), uid, "c1")
 	if err != nil || !deleted {
 		t.Fatalf("in-flight gate CheckCommitted() = (%v, %v), want (true, nil)", deleted, err)
+	}
+}
+
+func TestFencedOwnerMatchesPythonSocketSettings(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../../cmd/pushd/testdata/settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []struct {
+		Doc    map[string]any `json:"doc"`
+		Result []any          `json:"result"`
+	}
+	if err = json.Unmarshal(data, &rows); err != nil {
+		t.Fatal(err)
+	}
+	b, s := bench(t)
+	for i, row := range rows {
+		if row.Result == nil {
+			continue
+		}
+		uid := strconv.Itoa(i)
+		if row.Doc != nil {
+			put(t, b, "users/"+uid, row.Doc)
+		}
+		got, readErr := s.Owner(t.Context(), uid)
+		if readErr != nil || got.PrivateCloudSync != row.Result[2] {
+			t.Errorf("case %d: got %v (%v), Python %v", i, got.PrivateCloudSync, readErr, row.Result[2])
+		}
 	}
 }

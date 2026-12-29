@@ -7,6 +7,7 @@ envelope), deterministic per-uid ``MCP Tool Call`` sampling, the daily
 
 import json
 import math
+import threading
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -18,6 +19,8 @@ from fastapi.testclient import TestClient
 import utils.mcp_analytics as mcp_analytics
 import utils.mcp_server.transport as mcp_transport
 from routers import mcp_sse
+from utils import db_preflight
+from utils.executors import MonitoredThreadPoolExecutor
 from utils.mcp_scopes import MCP_FULL_ACCESS_SCOPES
 from utils.mcp_server.auth import MCPAuthContext
 from utils.mcp_server.versions import (
@@ -79,6 +82,23 @@ def _post(client, path, body, **headers):
 
 def _tool_call(name, arguments=None, msg_id=7):
     return _msg("tools/call", msg_id=msg_id, params={"name": name, "arguments": arguments or {}})
+
+
+@pytest.mark.parametrize("path", ["/v1/mcp", "/v1/mcp/sse"])
+def test_auth_completes_while_shared_db_is_stalled(client, authed, monkeypatch, path):
+    monkeypatch.delenv("MCP_AUTH_EXECUTOR", raising=False)
+    monkeypatch.setattr(db_preflight, "DB_PREFLIGHT_SECONDS", 1)
+    release = threading.Event()
+    with MonitoredThreadPoolExecutor("test_db", max_workers=1) as pool:
+        monkeypatch.setattr(mcp_transport, "db_executor", pool)
+        stalled = pool.submit(release.wait, 5)
+        try:
+            response = _post(client, path, _msg("ping"))
+            assert response.status_code == 200
+            assert response.json() == {"jsonrpc": "2.0", "id": 1, "result": {}}
+            assert not stalled.done()
+        finally:
+            release.set()
 
 
 class TestHeaderErrorStatusCodes:
@@ -149,6 +169,50 @@ class TestRequestObservability:
         record = json.loads(lines[0])
         assert record["message"] == mcp_analytics.MCP_REQUEST_LOG_MESSAGE == "mcp_request"
         return record
+
+    @pytest.mark.parametrize("wait_on_saturation", [True, False])
+    def test_saturated_auth_pool_is_retryable(self, client, monkeypatch, capsys, wait_on_saturation):
+        # run_blocking retries a full waiting pool until preflight expires. A direct
+        # ExecutorSaturatedError must give the same response.
+        monkeypatch.delenv("MCP_AUTH_EXECUTOR", raising=False)
+        monkeypatch.setattr(db_preflight, "DB_PREFLIGHT_SECONDS", 0.05)
+        release = threading.Event()
+        with (
+            MonitoredThreadPoolExecutor(
+                "test_auth", max_workers=1, max_queue_size=0, wait_on_saturation=wait_on_saturation
+            ) as pool,
+            patch.object(mcp_transport, "mcp_auth_executor", pool),
+            patch.object(mcp_transport, "authenticate_mcp_request") as authenticate,
+            patch.object(mcp_transport, "schedule_mcp_active"),
+        ):
+            pool.submit(release.wait, 5)
+            try:
+                response = _post(client, "/v1/mcp", _msg("ping"))
+            finally:
+                release.set()
+        authenticate.assert_not_called()
+        assert response.status_code == 503
+        assert response.headers["Retry-After"] == "30"
+        assert response.json() == {"detail": "MCP authentication is temporarily unavailable. Please retry shortly."}
+        record = self._read_log_line(capsys)
+        assert record["http_status"] == 503
+        assert record["auth_queue_ms"] == record["auth_ms"]
+        assert record["admission_ms"] == record["dispatch_ms"] == 0
+
+    @pytest.mark.parametrize(("worker_start", "expected_queue_ms"), [(1.0, 0), (1.125, 125)])
+    def test_auth_queue_time_ends_at_worker_start(self, client, capsys, worker_start, expected_queue_ms):
+        with (
+            patch.object(mcp_transport, "time") as clock,
+            patch.object(mcp_transport, "authenticate_mcp_request", return_value=None),
+            patch.object(mcp_transport, "schedule_mcp_active"),
+        ):
+            # Request start, auth worker start, auth completion, request completion.
+            clock.monotonic.side_effect = [1.0, worker_start, 1.5, 1.5]
+            response = _post(client, "/v1/mcp/sse", _msg("ping"))
+        assert response.status_code == 401
+        record = self._read_log_line(capsys)
+        assert record["auth_queue_ms"] == expected_queue_ms
+        assert record["auth_ms"] == 500
 
     def test_2026_notification_logs_accepted(self, client, authed):
         """A classified notification (notifications/initialized) is a handshake
@@ -244,6 +308,7 @@ class TestRequestObservability:
             "path",
             "duration_ms",
             "auth_ms",
+            "auth_queue_ms",
             "admission_ms",
             "dispatch_ms",
             "tool",

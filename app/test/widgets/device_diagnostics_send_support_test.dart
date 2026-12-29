@@ -4,8 +4,9 @@ import 'dart:io';
 
 import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:device_info_plus_platform_interface/device_info_plus_platform_interface.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/backend/preferences.dart';
@@ -24,6 +25,7 @@ import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
+import 'package:omi/ui/components/omi_icon_button.dart';
 import 'package:omi/ui/omi_theme.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -730,6 +732,51 @@ void main() {
     });
     expect(analytics.propertiesOf('Diagnostics Sent').single['bundle_bytes'] as int, greaterThan(0));
     expect(analytics.names, isNot(contains('Diagnostics Send Failed')));
+  });
+
+  testWidgets('Send to support is busy from the tap and a silent device read times out into the failure path',
+      (tester) async {
+    await pumpPage(tester);
+    var reads = 0;
+    const channel = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.getDeviceDiagnostics';
+    mockedChannels.add(channel);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMessageHandler(channel, (_) {
+      reads++;
+      return Completer<ByteData?>().future; // the BLE stack never answers
+    });
+    OmiIconButton sendButton() => tester.widget<OmiIconButton>(
+        find.ancestor(of: find.byIcon(Icons.support_agent), matching: find.byType(OmiIconButton)));
+
+    await tester.tap(find.byTooltip('Send to support'));
+    await tester.pump();
+    expect(sendButton().onPressed, isNull, reason: 'disabled while the bundle is built');
+    await tester.tap(find.byTooltip('Send to support'), warnIfMissed: false);
+    await tester.pump(const Duration(seconds: 5));
+    expect(reads, 1, reason: 'a second tap does not start a second build');
+    expect(find.textContaining('"schema_version"'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    await AnalyticsManager.flushPending(force: true);
+    analytics.expectSingle('Diagnostics Send Failed', {'failure_stage': 'build_bundle', 'status_code': 0});
+    expect(sendButton().onPressed, isNotNull, reason: 'usable again after the failure');
+    expect(_CannedUpload.requests, 0);
+  });
+
+  testWidgets('the review dialog lays out in the iOS alert', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      await pumpPage(tester);
+      await openSupportDialog(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(CupertinoAlertDialog), findsOneWidget);
+      expect(find.textContaining('"schema_version"'), findsOneWidget);
+      expect(tester.getSize(find.byType(SelectableText)).width, lessThanOrEqualTo(270));
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('a bundle build failure tracks build_bundle without bundle metrics', (tester) async {

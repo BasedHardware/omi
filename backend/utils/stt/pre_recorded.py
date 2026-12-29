@@ -33,21 +33,25 @@ from config.stt_provider_policy import (
     SONIOX_PROVIDER,
     STTServingSurface,
     default_models_for_surface,
+    modulate_language_hint,
     normalized_stt_language,
     parakeet_supports_language,
     provider_is_enabled,
     soniox_accepts_language_hint,
 )
 from models.transcript_segment import TranscriptSegment
+from utils.conversations.v3.word_floor import main_unspaced_language
 from utils.log_sanitizer import sanitize_provider_error
 from utils.observability.fallback import record_fallback
 from utils.other.endpoints import timeit
 from utils.stt.prerecorded_deadline import budget_timeout, verification_stt_deadline as verification_stt_deadline
 from utils.stt.prerecorded_deadline import verification_deadline as _verification_deadline
+from utils.stt.connect_timing import ConnectTimer
 from utils.stt.outcomes import TranscriptionFailure
 from utils.stt.modulate_batch import MODULATE_TIMEOUT as _MODULATE_TIMEOUT, log_prerecorded_error as _log_modulate_err
 from utils.stt.modulate_batch import modulate_budget_refusal as _modulate_budget_refusal
 from utils.stt.modulate_batch import wav_duration_seconds as _wav_duration_seconds
+from utils.stt import long_finish_metrics, server_text_send
 from utils.stt.allowance_watch import observe_request
 from utils.stt.parakeet_request_metrics import observe_parakeet_request
 from utils.stt.soniox_batch import SonioxBatchError, transcribe as soniox_transcribe
@@ -151,6 +155,8 @@ class PrerecordedSTTProvider(ABC):
         language: Optional[str] = None,
         return_language: bool = False,
         keywords: Optional[Sequence[str]] = None,
+        *,
+        language_hint: Optional[str] = None,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]: ...
 
 
@@ -194,8 +200,8 @@ def get_prerecorded_service(language: Optional[str] = 'en') -> Tuple[str, Option
     if selected is not None:
         return selected
 
-    # Velma's batch API detects the language itself — we never send a code — so it can
-    # serve languages the capability maps omit, and values that are not codes at all.
+    # Velma's batch API detects the language itself rather than taking a language
+    # parameter, so any language no capability map claims still reaches it.
     if provider_is_enabled(MODULATE_PROVIDER, STTServingSurface.PRERECORDED):
         return PrerecordedSTTService.MODULATE, 'multi', 'velma-2'
 
@@ -355,6 +361,7 @@ def deepgram_prerecorded(
         speakers_count,
         attempts,
     )
+    server_text_send.require('deepgram')
 
     try:
         # 'multi' language means auto-detection
@@ -479,6 +486,7 @@ def deepgram_prerecorded_from_bytes(
     logger.info(
         f'deepgram_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts} encoding={encoding} language={language} model={model}'
     )
+    server_text_send.require('deepgram')
 
     try:
         is_multi = language == 'multi'
@@ -518,6 +526,7 @@ def deepgram_prerecorded_from_bytes(
             else _wav_duration_seconds(audio_bytes)
         )
         observe_request('prerecorded', 'deepgram', duration)
+        server_text_send.check_source()
         response = rest_client.transcribe_file(source, options, timeout=_verification_timeout(_DG_TIMEOUT))
 
         # Extract words from response
@@ -561,6 +570,8 @@ def deepgram_prerecorded_from_bytes(
 
         return words
 
+    except server_text_send.SourceUnavailable:
+        raise
     except Exception as e:
         logger.error(
             'Deepgram prerecorded from bytes error exception_type=%s attempt=%s',
@@ -615,6 +626,7 @@ def modulate_batch_words(
 
     words: List[Dict[str, Any]] = []
     language_votes: List[Tuple[str, int, float]] = []
+    spoken: List[Tuple[str, str, float]] = []
     for utt in utterances:
         text = utt.get('text', '').strip()
         if not text:
@@ -634,9 +646,9 @@ def modulate_batch_words(
 
         words.append({'timestamp': [start, end], 'speaker': speaker, 'text': text})
 
-        lang = utt.get('language')
+        lang = (utt.get('language') or '').split('-')[0].split('_')[0].lower()
+        spoken.append((lang, text, max(0, duration_ms)))
         if lang:
-            lang = lang.split('-')[0].split('_')[0].lower()
             language_votes.append((lang, len(text.split()), max(0, duration_ms)))
 
     top_text = result.get('text')
@@ -655,7 +667,7 @@ def modulate_batch_words(
             count, seconds = totals.get(lang, (0, 0))
             totals[lang] = (count + word_count, seconds + duration)
         detected_language = max(totals, key=lambda lang: totals[lang]) if totals else language or 'multi'
-        return words, detected_language
+        return words, main_unspaced_language(spoken) or detected_language
 
     return words
 
@@ -668,9 +680,12 @@ def modulate_prerecorded_from_bytes(
     attempts: int = 0,
     return_language: bool = False,
     language: Optional[str] = None,
+    *,
+    language_hint: Optional[str] = None,
 ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
     logger.debug(f'modulate_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts}')
 
+    server_text_send.require('modulate')
     require_provider_environment(PrerecordedSTTService.MODULATE)
     api_key = os.environ['MODULATE_API_KEY']
     fail_fast = vendor_fail_fast_enabled()
@@ -686,6 +701,7 @@ def modulate_prerecorded_from_bytes(
 
     posted = False
     post_2xx = False
+    response = None
     burn_seconds = 0.0
 
     try:
@@ -700,13 +716,31 @@ def modulate_prerecorded_from_bytes(
             )
         }
         data = {'speaker_diarization': str(diarize).lower()}
+        hint = modulate_language_hint(language_hint)
+        if hint:
+            data['language'] = hint
 
-        with httpx.Client(timeout=_verification_timeout(300)) as client:
+        # The deletion check runs before the connection opens and is out of date by the time a slow one does.
+        timeout = httpx.Timeout(300, connect=_MODULATE_TIMEOUT.connect)
+        with httpx.Client(timeout=_verification_timeout(timeout)) as client:
             burn_seconds = _wav_duration_seconds(audio_bytes)
             observe_request('prerecorded', 'modulate', burn_seconds)
+            from utils.batch_pipeline.vendor_admission import AudioDispatch, before_post
+
+            before_post('modulate', burn_seconds)
+            server_text_send.check_source()
             posted = True
             record_vendor_payload('modulate', 'stt', len(audio_bytes))
-            response = client.post(url, headers=headers, files=files, data=data)
+            # A caller's deadline sets a shorter limit of its own: not comparable, so not timed.
+            trace = {} if _verification_deadline.get() is not None else {'trace': ConnectTimer('modulate').sync}
+            guard = AudioDispatch()
+            try:
+                response = client.post(
+                    url, headers=headers, files=files, data=data, extensions=trace, **guard.options()
+                )
+            except Exception as error:
+                posted = not guard.refused(error)  # refused before its first byte: no burn, no breaker
+                raise
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as error:
@@ -730,8 +764,12 @@ def modulate_prerecorded_from_bytes(
         # The POST itself reached the vendor and was accepted; a later shape
         # validation failure is not a second burned POST.
         record_vendor_burn(ENDPOINT_STT, 'ok', burn_seconds)
+        long_finish_metrics.observe('modulate', burn_seconds, 'billable')
         return modulate_batch_words(response.json(), return_language, language)
 
+    except server_text_send.SourceUnavailable:
+        record_breaker_other_failure(ENDPOINT_STT)  # Nothing was sent: release a half-open trial.
+        raise
     except TranscriptionFailure:
         # Typed terminal failures never retry and never re-wrap into the
         # generic RuntimeError (which erases the outcome the sync job counts).
@@ -741,6 +779,8 @@ def modulate_prerecorded_from_bytes(
         if posted and _modulate_prior_failure.get() is not None:
             _modulate_prior_failure.set(True)
         if posted and not post_2xx:
+            if response is None or response.status_code >= 500:
+                long_finish_metrics.observe('modulate', burn_seconds, 'unknown')
             record_vendor_burn(ENDPOINT_STT, 'error', burn_seconds)
         _log_modulate_err(logger, e, attempts + 1)
         if fail_fast:
@@ -757,12 +797,24 @@ def modulate_prerecorded_from_bytes(
             if attempts < 1 and _verification_deadline.get() is None and not _held_single_attempt.get():
                 _fail_fast_retry_sleep()
                 return modulate_prerecorded_from_bytes(
-                    audio_bytes, sample_rate, diarize, attempts + 1, return_language, language
+                    audio_bytes,
+                    sample_rate,
+                    diarize,
+                    attempts + 1,
+                    return_language,
+                    language,
+                    language_hint=language_hint,
                 )
             raise RuntimeError(f'Modulate transcription failed after {attempts + 1} attempts') from e
         if attempts < 2 and _verification_deadline.get() is None and not _held_single_attempt.get():
             return modulate_prerecorded_from_bytes(
-                audio_bytes, sample_rate, diarize, attempts + 1, return_language, language
+                audio_bytes,
+                sample_rate,
+                diarize,
+                attempts + 1,
+                return_language,
+                language,
+                language_hint=language_hint,
             )
         raise RuntimeError(f'Modulate transcription failed after {attempts + 1} attempts') from e
 
@@ -787,6 +839,8 @@ def modulate_prerecorded_from_bytes_with_soniox(
     return_language: bool = False,
     language: Optional[str] = None,
     provider_served: Optional[Callable[[str], None]] = None,
+    *,
+    language_hint: Optional[str] = None,
 ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
     """Run Modulate, then one bounded Soniox submission only for credit/quota refusal."""
     try:
@@ -797,13 +851,15 @@ def modulate_prerecorded_from_bytes_with_soniox(
             attempts=attempts,
             return_language=return_language,
             language=language,
+            language_hint=language_hint,
         )
     except Exception as modulate_error:
         reason = _modulate_soniox_failover_reason(modulate_error)
         normalized_language = normalized_stt_language(language)
         # Held-piece and prompt-verification coordinators own their paid attempts.
         if (
-            reason is None
+            server_text_send.guarded_source()  # Multi-step submission uses the outer job retry.
+            or reason is None
             or _modulate_prior_failure.get()
             or not soniox_failover_enabled()
             or attempts >= 2
@@ -817,17 +873,20 @@ def modulate_prerecorded_from_bytes_with_soniox(
             raise
         duration = _wav_duration_seconds(audio_bytes)
         try:
-            words, detected_language = soniox_transcribe(
-                audio_bytes,
-                duration,
-                language=language,
-                failover=True,
-                diarize=diarize,
-                retry_rate_limits=False,
-            )
+            with long_finish_metrics.fallback_scope():
+                words, detected_language = soniox_transcribe(
+                    audio_bytes,
+                    duration,
+                    language=language,
+                    failover=True,
+                    diarize=diarize,
+                    retry_rate_limits=False,
+                )
         except Exception as soniox_error:
-            if isinstance(soniox_error, SonioxBatchError) and soniox_error.kind != 'refused':
-                # Local surface/duration authorization has not attempted a vendor POST.
+            if isinstance(soniox_error, SonioxBatchError) and (
+                soniox_error.submitted or soniox_error.status_code is not None
+            ):
+                # A local admission denial has neither a submission nor an HTTP response.
                 record_vendor_burn(ENDPOINT_STT, 'error', duration, provider=SONIOX_PROVIDER)
             record_fallback(
                 component='stt_prerecorded',
@@ -942,59 +1001,6 @@ def modulate_prerecorded(
 # ---------------------------------------------------------------------------
 
 
-class DeepgramPrerecordedProvider(PrerecordedSTTProvider):
-    def __init__(self, model: str = 'nova-3'):
-        self._model = model
-
-    def transcribe_url(
-        self,
-        audio_url: str,
-        speakers_count: Optional[int] = None,
-        attempts: int = 0,
-        return_language: bool = False,
-        diarize: bool = True,
-        language: Optional[str] = None,
-        keywords: Optional[Sequence[str]] = None,
-    ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
-        lang = language if (language is None or language in _deepgram_nova3_languages) else 'multi'
-        return deepgram_prerecorded(
-            audio_url,
-            speakers_count=speakers_count,
-            attempts=attempts,
-            return_language=return_language,
-            diarize=diarize,
-            language=lang,
-            model=self._model,
-            keywords=keywords,
-        )
-
-    def transcribe_bytes(
-        self,
-        audio_bytes: bytes,
-        sample_rate: int = 16000,
-        diarize: bool = True,
-        attempts: int = 0,
-        encoding: Optional[str] = None,
-        channels: int = 1,
-        language: Optional[str] = None,
-        return_language: bool = False,
-        keywords: Optional[Sequence[str]] = None,
-    ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
-        lang = language if (language is None or language in _deepgram_nova3_languages) else 'multi'
-        return deepgram_prerecorded_from_bytes(
-            audio_bytes,
-            sample_rate=sample_rate,
-            diarize=diarize,
-            attempts=attempts,
-            encoding=encoding,
-            channels=channels,
-            language=lang,
-            model=self._model,
-            return_language=return_language,
-            keywords=keywords,
-        )
-
-
 class ModulatePrerecordedProvider(PrerecordedSTTProvider):
     def __init__(self):
         self.served_provider = MODULATE_PROVIDER
@@ -1040,6 +1046,8 @@ class ModulatePrerecordedProvider(PrerecordedSTTProvider):
         language: Optional[str] = None,
         return_language: bool = False,
         keywords: Optional[Sequence[str]] = None,
+        *,
+        language_hint: Optional[str] = None,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
         if encoding:
             audio_bytes = _wrap_pcm_as_wav(audio_bytes, sample_rate, channels)
@@ -1051,6 +1059,7 @@ class ModulatePrerecordedProvider(PrerecordedSTTProvider):
             return_language=return_language,
             language=self._normalize_lang(language),
             provider_served=self._note_served,
+            language_hint=language_hint,
         )
 
 
@@ -1114,18 +1123,20 @@ def parakeet_prerecorded_from_bytes(
             reason='config_incomplete',
             outcome='recovered',
         )
-        return modulate_prerecorded_from_bytes(
-            audio_bytes,
-            sample_rate=sample_rate,
-            diarize=diarize,
-            attempts=attempts,
-            return_language=return_language,
-            language=language,
-        )
+        with long_finish_metrics.fallback_scope():
+            return modulate_prerecorded_from_bytes(
+                audio_bytes,
+                sample_rate=sample_rate,
+                diarize=diarize,
+                attempts=attempts,
+                return_language=return_language,
+                language=language,
+            )
     logger.debug(
         f'parakeet_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts} encoding={encoding}'
     )
 
+    server_text_send.require('parakeet')
     require_provider_environment(PrerecordedSTTService.PARAKEET)
     api_url = os.environ['HOSTED_PARAKEET_API_URL']
 
@@ -1134,6 +1145,7 @@ def parakeet_prerecorded_from_bytes(
         if encoding:
             audio_bytes = _wrap_pcm_as_wav(audio_bytes, sample_rate, channels)
 
+        audio_seconds = _wav_duration_seconds(audio_bytes)
         files = {'file': ('audio.wav', BytesIO(audio_bytes), 'audio/wav')}
 
         use_v2 = diarize and os.getenv('PARAKEET_USE_V2', '1') == '1'
@@ -1147,19 +1159,23 @@ def parakeet_prerecorded_from_bytes(
         with httpx.Client(timeout=_verification_timeout(_PARAKEET_TIMEOUT)) as client:
             with observe_parakeet_request('v2' if use_v2 else 'v1'):
                 record_vendor_payload('parakeet', 'v2' if use_v2 else 'v1', len(audio_bytes))
-                observe_request('prerecorded', 'parakeet', _wav_duration_seconds(audio_bytes))
+                observe_request('prerecorded', 'parakeet', audio_seconds)
+                server_text_send.check_source()
                 response = observe_sync_call('parakeet', client.post, url, files=files, data=data if data else None)
-            if response.status_code == 404 and use_v2:
+            used_v1_fallback = response.status_code == 404 and use_v2
+            if used_v1_fallback:
                 url = api_url.rstrip('/') + '/v1/transcribe'
                 client.timeout = _verification_timeout(_PARAKEET_TIMEOUT)
                 with observe_parakeet_request('v1'):
                     record_vendor_payload('parakeet', 'v1', len(audio_bytes))
-                    observe_request('prerecorded', 'parakeet', _wav_duration_seconds(audio_bytes))
+                    observe_request('prerecorded', 'parakeet', audio_seconds)
+                    server_text_send.check_source()
                     response = observe_sync_call(
                         'parakeet', client.post, url, files={'file': ('audio.wav', BytesIO(audio_bytes), 'audio/wav')}
                     )
                 use_v2 = False
         response.raise_for_status()
+        long_finish_metrics.observe('parakeet', audio_seconds, 'self_hosted', fallback=used_v1_fallback)
         payload: Any = response.json()
 
         # A Parakeet result always carries both keys, even for silence ({"text": "",
@@ -1220,6 +1236,8 @@ def parakeet_prerecorded_from_bytes(
 
         return words
 
+    except server_text_send.SourceUnavailable:
+        raise
     except Exception as e:
         logger.error('Parakeet prerecorded error exception_type=%s attempt=%s', type(e).__name__, attempts + 1)
         if attempts < 1 and _verification_deadline.get() is None and not _held_single_attempt.get():
@@ -1316,6 +1334,8 @@ def _parakeet_assign_speaker_sync(
         centroids.append(emb)
         counts.append(1)
         return f'SPEAKER_{best_i:02d}'
+    except server_text_send.SourceUnavailable:
+        raise
     except Exception as e:
         logger.warning('Parakeet batch diarization failed, defaulting to SPEAKER_00: %s', sanitize_provider_error(e))
         return 'SPEAKER_00'
@@ -1372,6 +1392,8 @@ class ParakeetPrerecordedProvider(PrerecordedSTTProvider):
         language: Optional[str] = None,
         return_language: bool = False,
         keywords: Optional[Sequence[str]] = None,
+        *,
+        language_hint: Optional[str] = None,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
         return parakeet_prerecorded_from_bytes(
             audio_bytes,
@@ -1479,6 +1501,7 @@ def prerecorded_from_bytes(
     *,
     return_provider: bool = False,
     route: Optional[Tuple[Any, Optional[str]]] = None,
+    language_hint: Optional[str] = None,
 ) -> Any:
     """Route pre-recorded bytes transcription through STT_PRERECORDED_MODEL; ``route`` reuses a resolved one."""
     selected, resolved = route or prerecorded_bytes_route(
@@ -1495,6 +1518,7 @@ def prerecorded_from_bytes(
         language=language,
         return_language=return_language,
         keywords=keywords,
+        language_hint=language_hint,
     )
     if return_provider:
         return (
@@ -1619,7 +1643,7 @@ def _merge_segments(
                 and seconds_from_prev < _MAX_PRE_RECORDED_SEGMENT_DURATION_SECONDS
                 and within_max_duration
             ):
-                segments[-1]['end'] = entry['end']
+                segments[-1]['end'] = max(segments[-1]['end'], entry['end'])
                 segments[-1]['text'] += ' ' + entry['text']
             else:
                 segments.append(entry)

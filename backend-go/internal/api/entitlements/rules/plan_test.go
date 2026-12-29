@@ -107,6 +107,7 @@ func TestCatalogDrift(t *testing.T) {
 			ID          string `json:"id"`
 			Display     string `json:"display_name"`
 			Phone       string `json:"phone_calls_profile"`
+			FairUse     string `json:"fair_use_profile"`
 			Allocations map[string]struct {
 				Unit  string `json:"unit"`
 				Limit limit  `json:"limit"`
@@ -134,6 +135,17 @@ func TestCatalogDrift(t *testing.T) {
 		if err != nil || sub.Plan != plan.ID || PhoneProfile(sub.Plan) != plan.Phone {
 			t.Fatalf("catalog identity/profile drift for %s", plan.ID)
 		}
+		if plan.ID == "plus" {
+			allocation := plan.Allocations["transcription"]
+			if allocation.Unit != "second" || allocation.Limit != (limit{"finite", PlusTranscriptionSeconds}) {
+				t.Fatal("plus transcription allowance drift")
+			}
+		}
+		unlimited := UnlimitedTranscription(plan.ID)
+		if unlimited != (plan.Allocations["transcription"].Limit.Kind == "unlimited") ||
+			unlimited != (plan.FairUse == "unlimited_transcription") {
+			t.Fatalf("transcription catalog drift for %s", plan.ID)
+		}
 		if plan.ID == Basic {
 			chat := plan.Allocations["chat"]
 			if plan.Display != BasicDisplayName || chat.Unit != "question" || chat.Limit != (limit{"finite", BasicChatQuestions}) {
@@ -146,5 +158,26 @@ func TestCatalogDrift(t *testing.T) {
 		free.Duration != (limit{"finite", FreeMaxDurationSeconds}) ||
 		paid.Calls.Kind != "unlimited" || paid.Duration.Kind != "unlimited" {
 		t.Fatal("phone allocation catalog drift")
+	}
+}
+
+func TestObserveAccountPlan(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	end := now.Unix() + 3600
+	for name, c := range map[string]struct {
+		user map[string]any
+		want AccountPlan
+		err  bool
+	}{
+		"absent":    {map[string]any{}, AccountPlan{ID: Basic}, false},
+		"grant":     {map[string]any{"new_free_transcription_grant": true}, AccountPlan{ID: Basic, NewFree: true}, false},
+		"paid":      {map[string]any{"new_free_transcription_grant": true, "subscription": map[string]any{"plan": "unlimited", "status": "active", "current_period_end": end}}, AccountPlan{ID: "unlimited", PaidUntil: end}, false},
+		"lapsed":    {map[string]any{"subscription": map[string]any{"plan": "unlimited", "status": "active", "current_period_end": now.Unix() - 1}}, AccountPlan{ID: Basic}, false},
+		"malformed": {map[string]any{"subscription": "x"}, AccountPlan{}, true},
+	} {
+		got, err := ObserveAccountPlan(c.user, now)
+		if got != c.want || (err != nil) != c.err {
+			t.Errorf("%s: %+v %v, want %+v error %v", name, got, err, c.want, c.err)
+		}
 	}
 }

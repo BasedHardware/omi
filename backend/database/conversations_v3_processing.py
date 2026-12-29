@@ -2,7 +2,7 @@
 
 from database import conversations_v3_leases as leases, summary_auto_retry_arm
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
-from database.conversations_v3_fence import permits_native_source, wake_repairs
+from database.conversations_v3_fence import first_notes_patch, permits_native_source, wake_repairs
 from utils.conversations.v3.finish_stamp import (
     FINALIZATION_FINISH_OBSERVED_AT,
     FINALIZATION_JOB_PATH,
@@ -19,23 +19,26 @@ import time
 from datetime import datetime, timedelta, timezone
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
-from database import conversations, conversations_v3 as store, redis_db
+from database import conversation_headroom, conversations, conversations_v3 as store, redis_db
 from database.conversations_v3_fence import PersistenceDecline
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
+    conversation_tombstoned,
     require_active_account,
     require_conversation_not_tombstoned,
 )
 from database.conversation_processing_result import cleared_native_visibility
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
-from utils.conversations.v3 import Conflict, policy
+from utils.conversations.v3 import Conflict, policy, quiet_late, sweep_delivery
+from utils.conversations.home_step import PROCESS_STARTED_FIELD
 from utils.conversations import quality_levers, summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.encryption import encrypt, decrypt
+from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +94,11 @@ def _claim_finalization_finish(tx, collection, stamp, now):
 def _live_scope(row):
     # Older fingerprints omit this input entirely and must miss even when a
     # previously applied correction has since been removed.
-    return {**{key: row.get(key) for key in _LIVE_INPUT_SCOPE}, 'user_corrections': row.get('user_corrections') or []}
+    # A missing cloud sync flag becomes on when a Go upload's audio is saved. No prompt reads it, so that is no change.
+    synced = row.get('private_cloud_sync_enabled')
+    scope = {key: row.get(key) for key in _LIVE_INPUT_SCOPE}
+    scope['private_cloud_sync_enabled'] = True if synced is None else synced
+    return {**scope, 'user_corrections': row.get('user_corrections') or []}
 
 
 def _live_summary_fingerprint(row):
@@ -263,12 +270,22 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             return False
         if snapshot.update_time != revision:
             raise Conflict('summary_source_changed')
-        if not permits_native_source(tx, client, uid, current, repairs=repairs):
+        end_repair = conversations.end_record_repair(uid, current)
+        if end_repair is None:
+            raise Conflict('summary_transcript_pending')
+        sources = []
+        if not permits_native_source(tx, client, uid, current, repairs=repairs, sources=sources):
             return _STALE_NATIVE_SOURCE
+        if current.get('user_overview'):
+            # The user's own summary stands alone: shared pages show sections first.
+            patch['structured'].update(overview=current['user_overview'], sections=[])
         if current.get('title_locked'):
             # A stale or compound locked title may take the first settling notes title (retitle.polishes).
             patch['structured']['title'] = quality_levers.synthesized_title(
-                current, (current.get('structured') or {}).get('title', ''), patch['structured'].get('title')
+                current,
+                (current.get('structured') or {}).get('title', ''),
+                patch['structured'].get('title'),
+                overview=patch['structured'].get('overview') or '',
             )
             patch['structured']['emoji'] = (current.get('structured') or {}).get('emoji', '')
         # The scoped reconcile may time out while its outline is still running.
@@ -300,32 +317,42 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
                 telemetry['shown'] = current
         # On-open notes are a notes write too: a row whose background notes failed and the user then
         # opened owes the same single created delivery once it is visible and completed.
+        quiet = first_notes_patch(current, sources) if settled and not clearing else {}
         armed = bool(
             settled
+            and not quiet
             and not clearing
             and policy.created_eligible(
-                {**current, **open_lock, 'v3_notes_written': True, 'v3_process_failed': False, 'tile_state': 'done'}
+                {
+                    **current,
+                    **open_lock,
+                    **end_repair,
+                    'v3_notes_written': True,
+                    'v3_process_failed': False,
+                    'tile_state': 'done',
+                }
             )
         )
-        tx.update(
-            ref,
-            {
-                **patch,
-                **open_lock,
-                'summary_covers_through': covers,
-                **({'tile_state': 'done', 'v3_process_failed': False, 'summary_retryable': False} if settled else {}),
-                **(
-                    {'title_locked': True}
-                    if current.get('v3_derived') and not current.get('home_hidden') and patch['structured'].get('title')
-                    else {}
-                ),
-                **({'v3_notes_written': True} if settled else {}),
-                **({policy.NATIVE_MANUAL_NOTES_VISIBILITY: visibility_receipt} if visibility_receipt else {}),
-                **({'v3_created_pending': True} if armed else {}),
-                **clearing,
-                **metrics.first_title_stamp(current, patch, datetime.now(timezone.utc)),
-            },
-        )
+        changes = {
+            **patch,
+            **quiet,
+            **open_lock,
+            **end_repair,
+            'summary_covers_through': covers,
+            **({'tile_state': 'done', 'v3_process_failed': False, 'summary_retryable': False} if settled else {}),
+            **(
+                {'title_locked': True}
+                if current.get('v3_derived') and not current.get('home_hidden') and patch['structured'].get('title')
+                else {}
+            ),
+            **({'v3_notes_written': True} if settled else {}),
+            **({policy.NATIVE_MANUAL_NOTES_VISIBILITY: visibility_receipt} if visibility_receipt else {}),
+            **({'v3_created_pending': True} if armed else {}),
+            **clearing,
+            **metrics.first_title_stamp(current, patch, datetime.now(timezone.utc)),
+        }
+        conversation_headroom.make_space(tx, ref, uid, current, changes)
+        tx.update(ref, changes)
         return armed
 
     with bump_conversation_epoch(uid, cid, writer=EpochWriter.V3_PROJECTION):
@@ -369,6 +396,8 @@ def settle_processing(
     (utils/conversations/v3/end_requests.py), for every account. It is stamped once, in this same write, on
     a row that does not carry it yet; nothing but measurement reads it. None writes nothing.
     ``end_tapped_at`` is the tap instant that request carried, stamped only together with it.
+
+    A skipped pass that names its ``content_hash`` settles only that content.
 
     ``memory_hash`` is set when this pass left memory extraction out for its own stage
     (utils/conversations/v3/handoff.py): the settle then arms ``v3_memory_pending`` for the content the
@@ -422,16 +451,23 @@ def settle_processing(
                 if not row.get('v3_backfill_process_pending'):
                     tx.update(ref, {'v3_process_retry_after': datetime.now(timezone.utc) + PROCESS_DECLINE_BACKOFF})
                 return False, False, None, False, None, None
-        if not skipped and not row.get('deleted') and not permits_native_source(tx, client, uid, row, repairs=repairs):
+        sources = []
+        if (
+            not skipped
+            and not row.get('deleted')
+            and not permits_native_source(tx, client, uid, row, repairs=repairs, sources=sources)
+        ):
             return _STALE_NATIVE_SOURCE
         absorbed_landing = False
-        if not skipped and not row.get('deleted') and row.get('sync_content_revision') != revision:
+        if (not skipped or content_hash) and not row.get('deleted') and row.get('sync_content_revision') != revision:
             decoded = store.decode_row(uid, snapshot)
             if not content_hash or processing_hash(decoded) != content_hash:
                 if tail_words is None or not tail_absorbed(row, revision):
                     raise Conflict('processing_source_changed')
                 absorbed_landing = True
         written = bool(notes and not skipped and not row.get('deleted'))
+        quiet = first_notes_patch(row, sources) if written else {}
+        row.update(quiet)
         armed = written and policy.created_eligible(
             {**row, 'v3_notes_written': True, 'v3_process_failed': False, 'v3_process_pending': False}
         )
@@ -478,7 +514,10 @@ def settle_processing(
                 'v3_process_pending': False,
                 'v3_process_attempts': 0,
                 **({'v3_process_retry_after': None} if row.get('v3_process_retry_after') else {}),
+                **({PROCESS_STARTED_FIELD: None} if row.get(PROCESS_STARTED_FIELD) else {}),
                 'tile_state': 'done',
+                # Nothing else completes a discarded row whose pass was skipped.
+                **({'status': 'completed'} if skipped and content_hash and row.get('discarded') else {}),
                 'v3_process_failed': False,
                 'v3_process_failure_reason': None,
                 'summary_retryable': False,
@@ -492,6 +531,9 @@ def settle_processing(
                     if not skipped and not row.get('home_hidden') and (row.get('structured') or {}).get('title')
                     else {}
                 ),
+                **quiet,
+                # A quiet repair writes only notes. Its memories come from their own stage, which sends nothing.
+                **(memory_patch(content_hash) if written and row.get('v3_quiet_repair') else {}),
                 **({'v3_notes_written': True} if written else {}),
                 **({'v3_created_pending': True} if armed else {}),
                 **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),
@@ -532,6 +574,7 @@ def settle_processing(
             metrics.safe_metric(lambda: summary_delivery.SETTLED_UNSUMMARIZED.labels(_lane(row), first).inc())
     if manual_visibility is not None:
         metrics.safe_metric(lambda: metrics.MANUAL_END_HOME.labels(*manual_visibility).inc())
+        record_custody_cohort_signal(uid, f'manual_end_home_{manual_visibility[0]}')
     if finish_settled:
         metrics.safe_metric(lambda: metrics.FINISH_NO_POINTER.labels('settled').inc())
     for row in done_rows:
@@ -646,6 +689,48 @@ def show_summary_stored(uid, cid, token, *, firestore_client=None):
 CREATED_CLAIM = timedelta(minutes=5)
 CREATED_MAX_ATTEMPTS = 5
 CREATED_PAGE = 8
+# A sweep stops reading one owner's owed deliveries here when all it finds is older than its window.
+CREATED_SWEEP_SCAN = 256
+
+
+def prepare_sweep_summary(uid, cid, row, now, *, firestore_client=None):
+    """Fence a late handoff against replacement and deletion. A manual End more than a day old is quiet too."""
+    age = quiet_late.sweep_age(row, now)
+    if age is None or age > quiet_late.SWEEP_MAX_AGE:
+        return False
+    # Written notes already had their deliveries, and the card's text clock does not move when late words are added.
+    if row.get('v3_notes_written') or not quiet_late.needs_silence(row, age):
+        return True
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(cid)
+
+    @firestore.transactional
+    def mark(tx):
+        current = ref.get(transaction=tx).to_dict() or {}
+        if (
+            not python_owns_finalization(current)
+            or not current.get('v3_process_pending')
+            or current.get('deleted')
+            or current.get('is_locked')
+            or current.get('v3_notes_written')
+            or current.get('sync_content_revision') != row.get('sync_content_revision')
+            or not policy.processing_due(current, now)
+            or quiet_late.sweep_age(current, now) != age
+        ):
+            return False
+        try:
+            require_active_account(tx, client, uid)
+            require_conversation_not_tombstoned(tx, client, uid, cid)
+        except ConversationEffectFenced:
+            return False  # Deletion owns this row now. That is not a sweep failure.
+        if not current.get(quiet_late.QUIET_FIELD):
+            tx.update(ref, {quiet_late.QUIET_FIELD: True})
+        return True
+
+    if not run_preloaded_transaction_with_contention_retry(client, mark):
+        return False
+    row[quiet_late.QUIET_FIELD] = True
+    return True
 
 
 def pending_created(uid, *, firestore_client=None):
@@ -654,11 +739,25 @@ def pending_created(uid, *, firestore_client=None):
     query = store.user_conversations(client, uid).where(filter=FieldFilter('v3_created_pending', '==', True))
     ids = []
     page = query
+    scanned = 0
+    now = datetime.now(timezone.utc)
     while True:
         page_size = CREATED_PAGE - len(ids)
         snapshots = list(page.limit(page_size).stream())
-        ids.extend(snapshot.id for snapshot in snapshots if python_owns_finalization(snapshot.to_dict() or {}))
+        scanned += len(snapshots)
+        for snapshot in snapshots:
+            row = snapshot.to_dict() or {}
+            if not python_owns_finalization(row):
+                continue
+            if sweep_delivery.get():
+                # The claim leaves these alone, so they must not fill the page ahead of newer work.
+                age = quiet_late.sweep_age(row, now)
+                if age is None or age > quiet_late.SWEEP_MAX_AGE:
+                    continue
+            ids.append(snapshot.id)
         if len(ids) >= CREATED_PAGE or len(snapshots) < page_size:
+            return ids
+        if sweep_delivery.get() and scanned >= CREATED_SWEEP_SCAN:
             return ids
         # A full page including parked deliveries can hide Python work behind it.
         page = query.start_after(snapshots[-1])
@@ -680,6 +779,16 @@ def claim_created(uid, cid, *, firestore_client=None):
         if not snapshot.exists or not python_owns_finalization(row) or not row.get('v3_created_pending'):
             return None
         now = datetime.now(timezone.utc)
+        if sweep_delivery.get():
+            # A summary task also drains deliveries for unrelated cards of this owner.
+            age = quiet_late.sweep_age(row, now)
+            if age is None or age > quiet_late.SWEEP_MAX_AGE:
+                return None
+            if quiet_late.needs_silence(row, age) and policy.created_eligible(row):
+                if row.get('v3_created_claim_until') and row['v3_created_claim_until'] > now:
+                    return None
+                tx.update(ref, {'v3_created_pending': False, 'v3_created_withheld': True})
+                return None
         if not policy.created_eligible(row):
             tx.update(ref, {'v3_created_pending': False, 'v3_created_claim_until': None})
             return None
@@ -1085,12 +1194,15 @@ def refund_processing_attempt(uid, row, token, *, firestore_client=None):
 
 
 def begin_processing(uid, row, token, *, force=False, backfill_prior=None, firestore_client=None):
-    """Claim one processing pass: True when it began, TERMINAL when the row is already exhausted.
+    """Claim one processing pass: True when it began, TERMINAL when the row is exhausted or marked deleted.
 
     False means the row cannot be processed right now (missing, deleted or locked). The budget
     counts consecutive attempts on one content fingerprint: `settle_processing` clears it on
     success, so only a run of failures can reach the terminal outcome. Backfill callers can
     capture the fields changed by this attempt so a blocked admission can restore them.
+
+    ``PROCESS_STARTED_FIELD`` is when this run of claims began. Home times the wait from it. A claim
+    that repeats on the same content keeps it, so a stuck row still fails; settling or failing clears it.
     """
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(row['id'])
@@ -1112,6 +1224,18 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             raise Conflict('lease_lost')
         if not current or not python_owns_finalization(current) or current.get('deleted') or current.get('is_locked'):
             return False
+        if conversation_tombstoned(tx, client, uid, row['id']):
+            tx.update(ref, {'v3_process_pending': False, 'tile_state': 'done', 'summary_retryable': False})
+            return 'terminal'
+        # The backfill page is scanned before taking this conversation's lease.
+        if row.get('v3_backfill_process_pending') and (
+            not current.get('v3_backfill_process_pending')
+            or current.get('sync_content_revision') != row.get('sync_content_revision')
+        ):
+            return False
+        # A queued worker may have read before repair or before a user explicitly retried.
+        if bool(current.get('v3_quiet_repair')) != bool(row.get('v3_quiet_repair')):
+            return False
         if (
             policy.NATIVE_MANUAL_BINDING in row
             and row.get(policy.NATIVE_MANUAL_BINDING) != current.get(policy.NATIVE_MANUAL_BINDING)
@@ -1124,19 +1248,30 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             and not policy.processing_due(current, datetime.now(timezone.utc))
         ):
             return False
+        if conversations.end_record_repair(uid, current) is None:
+            return False
         attempts = (
             current.get('v3_process_attempts', 0)
             if not force and current.get('v3_process_fingerprint') == fingerprint
             else 0
         )
         if attempts >= 2:
+            # Exhaustion belongs to the revision scanned by this worker.
+            if current.get('sync_content_revision') != row.get('sync_content_revision'):
+                return False
             exhausted = failure_patch(retryable=bool(row.get('transcript_segments')), reason='attempts_exhausted')
             tx.update(ref, exhausted)
             failed_row.update({'id': row['id'], 'backfilled': current.get('backfilled'), **exhausted})
             return 'failed' if not current.get('v3_process_failed') else 'terminal'
+        claimed_again = (
+            not force
+            and isinstance(current.get(PROCESS_STARTED_FIELD), datetime)
+            and current.get('v3_process_fingerprint') == fingerprint
+        )
         patch = {
             'v3_process_fingerprint': fingerprint,
             'v3_process_attempts': attempts + 1,
+            **({'v3_unopened': False} if current.get('v3_unopened') else {}),
             **({'v3_process_retry_after': None} if current.get('v3_process_retry_after') else {}),
             'v3_process_failed': False,
             'v3_process_failure_reason': None,
@@ -1144,6 +1279,7 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             'tile_state': 'writing',
             'status': 'processing',
             'v3_process_pending': True,
+            **({} if claimed_again else {PROCESS_STARTED_FIELD: datetime.now(timezone.utc)}),
         }
         if backfill_prior is not None:
             backfill_prior.clear()
@@ -1170,6 +1306,7 @@ def failure_patch(*, retryable=True, reason='processing'):
         'v3_process_pending': False,
         'v3_process_failed': True,
         'v3_process_failure_reason': reason,
+        PROCESS_STARTED_FIELD: None,
     }
 
 
@@ -1246,7 +1383,7 @@ def park_backfill_processing(uid, cid, token, prior, *, firestore_client=None):
     run_preloaded_transaction_with_contention_retry(client, park)
 
 
-def settle_backfill_processing(uid, cid, *, failed, max_attempts, firestore_client=None):
+def settle_backfill_processing(uid, cid, *, token, revision, failed, max_attempts, firestore_client=None):
     """Clear the backfill notes marker once the live processing writer settled the row.
 
     A raised attempt parks the row (never left on the live sweep's v3_process_pending) and retries
@@ -1261,6 +1398,14 @@ def settle_backfill_processing(uid, cid, *, failed, max_attempts, firestore_clie
         row = snapshot.to_dict() or {}
         if not snapshot.exists or not python_owns_finalization(row) or not row.get('v3_backfill_process_pending'):
             return 'absent'
+        lease = leases.lease_ref(client, uid, 'summary-' + cid).get(transaction=tx).to_dict() or {}
+        if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
+            return 'busy'
+        # Grouping can replace the transcript between processing and this acknowledgement.
+        if row.get('sync_content_revision') != revision:
+            if row.get('v3_process_pending'):
+                tx.update(ref, {'v3_process_pending': False})
+            return 'busy'
         if not failed and not row.get('v3_process_pending'):
             tx.update(ref, {'v3_backfill_process_pending': False})
             # The live writers settled it: notes written, or a terminal failure (attempts exhausted).

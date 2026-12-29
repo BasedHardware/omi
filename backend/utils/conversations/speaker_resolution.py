@@ -18,7 +18,7 @@ from utils.conversations.speaker_clips import verified_speech_seconds
 from utils.conversations.speaker_embed_order import paced_clips
 from utils.conversations.speaker_sync_store import in_store, single_store_placements
 from utils.conversations.speaker_window_cohort import per_window_evidence
-from utils.conversations import speaker_budget
+from utils.conversations import speaker_budget, speaker_label_rerun
 from utils.speakers import processing as speaker_evidence
 
 import bisect
@@ -59,7 +59,6 @@ from utils.conversations.audio_inventory import (
     unreconciled_extents as _unreconciled_extents,
     window_covered as _window_covered,
 )
-from utils.conversations.speaker_grouping_shadow import compare_and_select
 from utils.conversations.speaker_resolution_inputs import (
     manual_speakers as _manual_speakers,
     measured_embedding_seconds,
@@ -473,16 +472,29 @@ def _verified_read_session(
         inventory_mode='per_window' if per_window else 'strict', audio_store='conversation_id'
     )
     session = AudioChunkReadSession(uid, conversation.id, SAMPLE_RATE)
+    read_cap = session.deadline  # the fixed read cap; a stop before the resolver's deadline is not out of time
+    stopped = []
+
+    def read_stop():  # the first stop names it; later refused windows keep that label
+        if not stopped:
+            stopped.append(True)
+            owner_diagnostics.read_stop(
+                session.deadline if session.deadline < read_cap else float('inf'), time.monotonic()
+            )
+
     session.deadline = min(session.deadline, deadline)
     if per_window:
         session.max_downloads = PER_WINDOW_MAX_DOWNLOADS
         session.max_pcm_bytes = PER_WINDOW_MAX_PCM_BYTES
     if not session.in_budget():
         resolver_reason('read_budget')
+        read_stop()
         return None
     chunks = session.chunks
     if session.limit_hit or len(chunks) > MAX_ADVISORY_PLACEMENTS:
         resolver_reason('read_budget' if session.limit_hit else 'listing_limit')
+        if session.limit_hit:
+            read_stop()
         return None
     for chunk in chunks:
         generation = chunk.get('generation')
@@ -568,6 +580,8 @@ def _verified_read_session(
                             'download_failed': 'blob_read_failed',
                         }.get(session.reason, 'blob_decode_failed')
                     )
+                    if session.limit_hit:
+                        read_stop()
                     break
                 duration = len(pcm) / (SAMPLE_RATE * 2)
                 if isinstance(chunk.get('span'), Mapping):
@@ -937,6 +951,9 @@ def resolve_speakers_for_processing(
                 allow_owner_audio_repair=allow_owner_audio_repair,
                 deadline=began + limit,
             )
+            speaker_label_rerun.offer(
+                uid, conversation, elapsed=time.monotonic() - began, limit=limit, budget_seconds=budget_seconds
+            )
     except Exception as error:
         resolver_reason('other')
         record_fallback(
@@ -966,6 +983,17 @@ def resolve_speakers_for_processing(
         # The persistence transaction reapplies this receipt, but the summary
         # prompt is built first. A resolved voice may include earlier unlabeled
         # fragments; apply the same authority to the in-memory transcript.
+        # Resolution can run for minutes, so read the receipt again: a manual
+        # "me" saved meanwhile must reach notes and memories, not only the
+        # stored transcript. A failed re-read keeps the receipt already read.
+        if receipt_read:
+            try:
+                receipt = conversations_db.get_manual_speaker_receipt(uid, conversation.id)
+            except Exception as error:
+                logger.warning(
+                    'event=conversation_speaker_resolution outcome=manual_receipt_reread_failed exception_type=%s',
+                    type(error).__name__,
+                )
         if receipt_read and (receipt.get('speakers') or receipt.get('segments')):
             try:
                 receipt_applied = _apply_receipt_overlay(conversation, receipt)
@@ -1530,22 +1558,6 @@ def _resolve(
         )
         _without_resolution(conversation, 'no_embeddings', reason=reason, diagnostics=fields)
         return
-
-    resolution = (
-        resolution
-        if batch_resolution
-        else compare_and_select(
-            uid,
-            conversation,
-            resolution,
-            vectors,
-            manual_speakers=manual_speakers,
-            voiceprints=voiceprints,
-            embedding_seconds=score_durations,
-            abstained_segment_ids=abstained,
-            receipt=receipt,
-        )
-    )
 
     try:
         retained = [r for r in (conversation.speaker_match_scores or []) if r['stage'] != 'resolution']

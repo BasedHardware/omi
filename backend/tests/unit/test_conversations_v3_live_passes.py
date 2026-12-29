@@ -20,7 +20,6 @@ import pytest
 
 from database import conversations_v3 as store
 from database.conversations import _prepare_conversation_for_write as REAL_PREPARE  # before any fixture stubs it
-from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from utils.conversations.v3 import metrics, policy, service
 from utils.home_feed.projection import reveal_display
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
@@ -63,7 +62,9 @@ def put_recording(strict, segments, *, status, landed):
     }
 
 
-async def reconcile_at(strict, monkeypatch, now, outline_entries=None, derive_run=None, loader=None, **kwargs):
+async def reconcile_at(
+    strict, monkeypatch, now, outline_entries=None, derive_run=None, loader=None, outline_prompts=None, **kwargs
+):
     """``loader`` replaces the default full read of the fixture (the stub for ``store.load``); ``kwargs`` go to
     ``reconcile`` (``on_open``, ``conversation_id``)."""
     for row in strict.rows.values():
@@ -108,6 +109,8 @@ async def reconcile_at(strict, monkeypatch, now, outline_entries=None, derive_ru
             return now
 
     def outline(uid, messages):
+        if outline_prompts is not None:
+            outline_prompts.append(messages)
         entries = outline_entries or [
             {'first_line': 1, 'kind': 'conversation', 'title': 'Talk', 'line': '', 'people': [], 'sections': []}
         ]
@@ -207,7 +210,7 @@ async def test_conflict_outcome_survives_telemetry_failure_after_projection_comm
         monkeypatch.setattr(service.logger, 'info', fail_metric)
     else:
         monkeypatch.setattr(metrics.RECONCILES.labels('blocked'), 'inc', fail_metric)
-        monkeypatch.setattr(metrics.BLOCKED.labels(reason), 'inc', fail_metric)
+        monkeypatch.setattr(metrics.BLOCKED.labels(reason, 'under_a_day'), 'inc', fail_metric)
         monkeypatch.setattr(service.logger, 'warning', fail_metric)
         monkeypatch.setattr(service.store, 'record_blocked', lambda *_args, **_kwargs: None)
 
@@ -237,62 +240,44 @@ async def test_live_recording_inside_the_lock_delay_keeps_one_open_card(strict, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('gap', [300, 900])
-@pytest.mark.parametrize('provider_fails', [False, True])
-async def test_live_title_is_attempted_once_and_final_outline_wins(strict, monkeypatch, gap, provider_fails):
+async def test_early_name_survives_open_projection_until_final_outline(strict, monkeypatch, gap):
     timing(monkeypatch, gap, gap)
-    monkeypatch.delenv('CONVERSATIONS_V3_LIVE_TITLE', raising=False)
-    calls = []
-
-    def live_title(uid, segments):
-        calls.append(uid)
-        assert derived(strict)[0]['status'] == 'in_progress'
-        if provider_fails:
-            raise TimeoutError()
-        return 'Planning the fall release'
-
-    monkeypatch.setattr(service.models, 'live_title', live_title)
-    for count in (6, 7, 8):
-        segments = speech(count)
-        now = T0 + timedelta(seconds=segments[-1]['end'] + 1)
-        put_recording(strict, segments, status='in_progress', landed=now)
-        assert await reconcile_at(strict, monkeypatch, now) == 'committed'
-        (row,) = derived(strict)
-        assert row['status'] == 'in_progress' and not row['title_locked']
-        assert len(calls) == int(count >= 7)
-        expected = '' if count == 6 or provider_fails else 'Planning the fall release'
-        assert row['structured']['title'] == expected
-        if count == 7 and not provider_fails:
-            assert reveal_display(UID, row['home_display'])['title'] == expected
-
-    put_recording(strict, segments, status='completed', landed=now)
-    assert await reconcile_at(strict, monkeypatch, now + timedelta(seconds=gap + 1)) == 'committed'
+    monkeypatch.setenv('CONVERSATIONS_V3_LIVE_TITLE', 'on')
+    wakes = []
+    monkeypatch.setattr(service.triggers, 'enqueue_early_name', lambda uid, cid, wake: wakes.append((uid, cid, wake)))
+    now = T0 + timedelta(seconds=60)
+    put_recording(strict, speech(2), status='in_progress', landed=now)
+    assert await reconcile_at(strict, monkeypatch, now) == 'committed'
+    (row,) = derived(strict)
+    assert row['status'] == 'in_progress' and not row['title_locked']
+    assert wakes == [(UID, row['id'], [1, int(row['finished_at'].timestamp()) + 60])]
+    with monkeypatch.context() as clock:
+        clock.setattr(store, 'datetime', datetime)
+        claim = store.update_early_name(*wakes[0])
+        assert claim['attempt'] == [1, 24]
+        store.update_early_name(*wakes[0], attempt=claim['attempt'], result=('Fall release', 'Due in October.'))
+    (row,) = derived(strict)
+    assert reveal_display(UID, row['home_display'])['title'] == 'Fall release'
+    assert metrics.FIRST_TITLE_FIELD not in row
+    now += timedelta(seconds=30)
+    put_recording(strict, speech(3), status='in_progress', landed=now)
+    assert await reconcile_at(strict, monkeypatch, now) == 'committed'
+    (row,) = derived(strict)
+    assert row['structured']['title'] == 'Fall release'
+    assert row[policy.EARLY_NAME]['covered'] != row['sync_content_revision']
+    assert metrics.FIRST_TITLE_FIELD not in row
+    put_recording(strict, speech(3), status='completed', landed=now)
+    prompts = []
+    assert (
+        await reconcile_at(strict, monkeypatch, now + timedelta(seconds=gap + 1), outline_prompts=prompts)
+        == 'committed'
+    )
+    assert 'Fall release' in prompts[0][-1][1]
     (row,) = derived(strict)
     assert not planner_open(row)
     assert row['structured']['title'] == 'Talk'
-    assert calls == [UID]
-
-
-@pytest.mark.asyncio
-async def test_live_title_telemetry_failure_after_projection_commit_keeps_successful_result(strict, monkeypatch):
-    timing(monkeypatch, 300, 300)
-    monkeypatch.delenv('CONVERSATIONS_V3_LIVE_TITLE', raising=False)
-    segments = speech(8)
-    now = T0 + timedelta(seconds=segments[-1]['end'] + 1)
-    put_recording(strict, segments, status='in_progress', landed=now)
-
-    def fail_provider(_uid, _segments):
-        assert derived(strict)
-        raise TimeoutError('synthetic title timeout')
-
-    def fail_telemetry(*_args, **_kwargs):
-        raise OSError('telemetry unavailable')
-
-    monkeypatch.setattr(service.models, 'live_title', fail_provider)
-    monkeypatch.setattr(service.logger, 'warning', fail_telemetry)
-    monkeypatch.setattr(service, 'record_fallback', fail_telemetry)
-
-    assert await reconcile_at(strict, monkeypatch, now) == 'committed'
-    assert derived(strict)
+    assert metrics.FIRST_TITLE_FIELD in row
+    assert 'ciphertext' not in row[policy.EARLY_NAME]
 
 
 @pytest.mark.parametrize(
@@ -311,62 +296,6 @@ def test_live_title_excludes_protected_or_hidden_rows(exclusion):
     row = {'v3_derived': True, 'status': 'in_progress', 'tile_state': 'live'}
     assert policy.live_title_candidate(row)
     assert not policy.live_title_candidate({**row, **exclusion})
-
-
-@pytest.mark.parametrize('protection', ['private', 'e2ee'])
-def test_live_title_claim_rechecks_current_privacy(strict, protection):
-    cid = 'protected'
-    row = {
-        'v3_derived': True,
-        'status': 'in_progress',
-        'tile_state': 'live',
-        'sync_content_revision': 1,
-        'data_protection_level': protection,
-    }
-    strict.rows[path(cid)] = row
-    token = store.leases.acquire(UID, 'builder', firestore_client=strict)
-    assert token
-    assert not store.write_live_title_preview(UID, token, cid, 1, firestore_client=strict)
-    assert policy.LIVE_TITLE_STATE not in strict.rows[path(cid)]
-
-
-@pytest.mark.parametrize('wipe_status', ['cancelled', 'billing_failed', 'pending'])
-@pytest.mark.parametrize('title', [None, 'Preview'])
-def test_live_title_write_checks_transactional_deletion_marker(strict, wipe_status, title):
-    cid = 'live'
-    row = {
-        'v3_derived': True,
-        'status': 'in_progress',
-        'tile_state': 'live',
-        'sync_content_revision': 1,
-    }
-    if title:
-        row[policy.LIVE_TITLE_STATE] = 'attempted'
-    strict.rows[path(cid)] = deepcopy(row)
-    token = store.leases.acquire(UID, 'builder', firestore_client=strict)
-    strict.rows[(ACCOUNT_DELETION_COLLECTION, UID)] = {'wipe_status': wipe_status}
-
-    written = store.write_live_title_preview(UID, token, cid, 1, title=title, firestore_client=strict)
-    actual = strict.rows[path(cid)]
-    if wipe_status == 'pending':
-        assert not written
-        assert actual == row
-    elif title:
-        assert written
-        assert actual[policy.LIVE_TITLE_STATE] == 'published'
-        assert actual['structured']['title'] == title
-    else:
-        assert written
-        assert actual[policy.LIVE_TITLE_STATE] == 'attempted'
-
-
-@pytest.mark.asyncio
-async def test_live_title_skips_legacy_row_without_content_revision(monkeypatch):
-    def unexpected_store_call(*args):
-        pytest.fail('A row without a content revision must not claim a title attempt')
-
-    monkeypatch.setattr(service, 'run_blocking', unexpected_store_call)
-    await service._maybe_publish_live_title(UID, 'builder', 'token', {'id': 'legacy', 'transcript_segments': speech(8)})
 
 
 def test_live_title_model_caps_multibyte_input_and_output(monkeypatch):
@@ -389,23 +318,6 @@ def test_live_title_model_caps_multibyte_input_and_output(monkeypatch):
 
     monkeypatch.setattr(service.models, 'get_or_create_omi_gateway_llm', gateway)
     assert service.models.live_title(UID, [{'text': '秋' * 1500}]) == '秋のリリース計画'
-
-
-@pytest.mark.asyncio
-async def test_live_title_does_not_overwrite_a_concurrent_user_rename(strict, monkeypatch):
-    def live_title(uid, segments):
-        (row,) = derived(strict)
-        row['user_title'] = row['structured']['title'] = 'My own title'
-        return 'Planning the fall release'
-
-    monkeypatch.setenv('CONVERSATIONS_V3_LIVE_TITLE', 'on')
-    monkeypatch.setattr(service.models, 'live_title', live_title)
-    segments = speech(7)
-    now = T0 + timedelta(seconds=segments[-1]['end'] + 1)
-    put_recording(strict, segments, status='in_progress', landed=now)
-    assert await reconcile_at(strict, monkeypatch, now) == 'committed'
-    (row,) = derived(strict)
-    assert row['structured']['title'] == 'My own title'
 
 
 def planner_open(row):
@@ -1764,7 +1676,8 @@ async def test_a_continuation_resolves_its_owner_on_a_narrow_load(strict, monkey
         now = last + timedelta(minutes=minutes)
         return await reconcile_at(strict, monkeypatch, now, outline_entries=outline, loader=loader, **kwargs)
 
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
+    # The grown continuation must buy (and fail) a fresh outline; growth reuse would hand it the paid one.
+    monkeypatch.setenv('OMI_V3_OUTLINE_COMPACT_REUSE', 'off')
     assert await reconcile(10) == 'committed'
     (card,) = derived(strict)
     assert card['manual_end'] and card[service.planner.CUT_FIELD] == end
@@ -1783,7 +1696,7 @@ async def test_a_continuation_resolves_its_owner_on_a_narrow_load(strict, monkey
     assert continuation[service.planner.HOME_OWNER_FIELD] == card['id']
     if case == 'on_open':
         assert continuation['v3_process_failure_reason'] == 'outline' and continuation['status'] == 'completed'
-        assert await reconcile(50, on_open=True, conversation_id=continuation['id']) == 'committed'
+        assert await reconcile(50, on_open=True, promote_llm=True, conversation_id=continuation['id']) == 'committed'
         for minutes in (60, 70):
             strict.rows[path('late1')]['v3_pending'] = True
             assert await reconcile(minutes) == 'committed'
@@ -1805,7 +1718,7 @@ async def test_a_continuation_resolves_its_owner_on_a_narrow_load(strict, monkey
         assert await reconcile(45) == 'committed'
         assert service.planner.HOME_OWNER_FIELD not in strict.rows[path(continuation['id'])]
     if failed:
-        assert await reconcile(48, on_open=True, conversation_id=continuation['id']) == 'committed'
+        assert await reconcile(48, on_open=True, promote_llm=True, conversation_id=continuation['id']) == 'committed'
     for minutes in (50, 60):
         if minutes == 60 or not failed:
             strict.rows[path('late1')]['v3_pending'] = True

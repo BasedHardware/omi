@@ -5,6 +5,7 @@ import com.friend.ios.BuildConfig
 import com.friend.ios.ble.OmiBleManager
 
 import android.content.Context
+import android.os.StatFs
 import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -14,6 +15,7 @@ import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.io.File
 import java.util.ArrayDeque
 import java.util.Base64
 import java.util.Locale
@@ -27,6 +29,8 @@ class OmiBackgroundAudioStreamer internal constructor(
     private val log: (Int, String) -> Unit,
     private val renewToken: (uid: String, onResult: (String?) -> Unit) -> Unit,
     private val lock: Any = Any(),
+    private val dispatchUpload: (file: File, connected: Boolean) -> Unit = { _, _ -> },
+    private val availableBytes: (File) -> Long = { StatFs(it.absolutePath).availableBytes },
 ) {
     constructor(context: Context) : this(
         SharedPreferencesValues(context.getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)),
@@ -36,6 +40,7 @@ class OmiBackgroundAudioStreamer internal constructor(
         System::currentTimeMillis,
         { priority, message -> Log.println(priority, TAG, message) },
         NativeAuthTokenRenewer(context.getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE))::renew,
+        dispatchUpload = { file, connected -> AndroidBackgroundBatchUploadWorker.dispatch(context, file, connected) },
     )
     companion object {
         private const val TAG = "OmiBle.BgAudio"
@@ -48,6 +53,9 @@ class OmiBackgroundAudioStreamer internal constructor(
         private const val EARLY_RENEW_WAIT_MS = 2_000L
         private const val RENEW_MIN_INTERVAL_MS = 30_000L
         private const val MAX_CACHED_TRANSCRIPT_MESSAGES = 200
+        private const val UNDELIVERABLE_AFTER_MS = 30_000L
+        // The 20 second ping needs up to 40 seconds to notice that an open socket is dead.
+        private const val KEPT_AFTER_MS = 45_000L
         private val transcriptCacheLock = Any()
         private val cachedTranscriptMessages = ArrayDeque<String>()
         @Volatile
@@ -79,9 +87,18 @@ class OmiBackgroundAudioStreamer internal constructor(
     private var connecting = false
     private var connected = false
     private var activeSettings: NativeBleStreamSettings? = null
+    private var batchJournal: AndroidBackgroundBatchJournal? = null
     private var sentFrames = 0
     @Volatile
     private var lastFailureAtMs = 0L
+
+    // How much audio came since a socket last stayed open for KEPT_AFTER_MS. Quiet and muted time do
+    // not count: the pendant sends nothing then. A socket that closes sooner does not end the count:
+    // in a transcription outage the server accepts one and closes it again.
+    @Volatile
+    private var undeliveredMs = 0L
+    private var lastFrameAtMs = 0L
+    private var openedAtMs = 0L
 
     private class Renewal(val uid: String, val staleToken: String, val startedAtMs: Long, val refused: Boolean) {
         var dispatched = false
@@ -97,13 +114,44 @@ class OmiBackgroundAudioStreamer internal constructor(
         return config.deviceId.equals(address, ignoreCase = true)
     }
 
+    fun seal(reason: String) = sealBatchJournal(reason)
+
     fun configuredAudioTargetFor(address: String): Pair<String, String>? {
         val config = settingsReader.config() ?: return null
         if (!config.deviceId.equals(address, ignoreCase = true)) return null
         return config.serviceUuid to config.characteristicUuid
     }
 
+    /** True after every 30 seconds of audio that no socket stayed open to take. */
+    fun undeliverable(): Boolean {
+        if (undeliveredMs < UNDELIVERABLE_AFTER_MS) return false
+        return synchronized(lock) {
+            (!connected && undeliveredMs >= UNDELIVERABLE_AFTER_MS).also { if (it) undeliveredMs = 0L }
+        }
+    }
+
+    // Caller holds lock. A clock set back must not make an old socket look new.
+    private fun socketKept() = connected && nowMs() - openedAtMs !in 0L until KEPT_AFTER_MS
+
+    // Caller holds lock.
+    private fun countUndelivered() {
+        val now = nowMs()
+        undeliveredMs = if (socketKept()) 0L else undeliveredMs + (now - lastFrameAtMs).coerceIn(0L, 1_000L)
+        lastFrameAtMs = now
+    }
+
+    // Caller holds lock. Returns whether the socket had stayed open.
+    private fun forgetSocket(): Boolean {
+        val kept = socketKept()
+        if (kept) undeliveredMs = 0L
+        socket = null
+        connecting = false
+        connected = false
+        return kept
+    }
+
     fun stop(reason: String) {
+        sealBatchJournal(reason)
         var socketToClose: WebSocket? = null
         synchronized(lock) {
             socketToClose = socket
@@ -117,6 +165,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             renewal = null
             nextRenewalAtMs = 0L
             nextRefusedRenewalAtMs = 0L
+            undeliveredMs = 0L
             pendingFrames.clear()
             clearTranscriptsIfAccountChanged()
             hasNativeState = false
@@ -126,7 +175,9 @@ class OmiBackgroundAudioStreamer internal constructor(
 
     fun handleCharacteristic(address: String, serviceUuid: String, characteristicUuid: String, value: ByteArray) {
         val admission = CaptureAdmissionPolicy.load(preferences)
+        if (!preferences.boolean("androidBgBatchJournalEnabled")) sealBatchJournal("flag_off")
         if (admission.muted) {
+            sealBatchJournal("muted")
             // Legacy booleans have revision 0 and therefore cannot identify a
             // mute transition. Drop queued work when mute is observed so it
             // cannot be released later if the user unmutes before a revisioned
@@ -140,6 +191,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             else -> null
         }
         if (inactiveReason != null) {
+            if (inactiveReason == "foreground_ready") sealBatchJournal("foreground_handover")
             clearTranscriptsIfAccountChanged()
             if (hasNativeState) {
                 synchronized(lock) {
@@ -153,6 +205,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             }
             return
         }
+        var socketToClose: WebSocket? = null
         synchronized(lock) {
             // Publish activation before re-reading gates. A racing disabled callback either
             // stops this state, or this callback observes the gate before opening a socket.
@@ -169,25 +222,39 @@ class OmiBackgroundAudioStreamer internal constructor(
             val config = settings.config
             if (!config.deviceId.equals(address, ignoreCase = true) ||
                 !matches(config, serviceUuid, characteristicUuid)) {
-                hasNativeState = activeSettings != null
+                hasNativeState = activeSettings != null || batchJournal != null
                 return
             }
 
             val frames = transformFrames(config, value)
             if (frames.isEmpty()) {
-                hasNativeState = activeSettings != null
+                hasNativeState = activeSettings != null || batchJournal != null
                 return
             }
             // Re-read immediately before admission. This protects the sink
             // against a policy transition while config/frame extraction ran.
             val currentAdmission = CaptureAdmissionPolicy.load(preferences)
             if (!currentAdmission.permits(admission.revision)) {
-                hasNativeState = activeSettings != null
+                hasNativeState = activeSettings != null || batchJournal != null
                 return
             }
-            ensureSocket(settings)
-            for (frame in frames) sendOrQueue(frame, admission)
+            var countedUndelivered = false
+            for (frame in frames) {
+                if (appendBatchJournalIfAdmitted(settings, frame)) {
+                    if (socket != null || activeSettings != null || pendingFrames.isNotEmpty()) {
+                        socketToClose = closeLiveSocketLocked("batch_journal_active") ?: socketToClose
+                    }
+                    continue
+                }
+                ensureSocket(settings)
+                if (!countedUndelivered) {
+                    countUndelivered()
+                    countedUndelivered = true
+                }
+                sendOrQueue(frame, admission)
+            }
         }
+        socketToClose?.close(1000, "batch_journal_active")
         dispatchRenewal()
     }
 
@@ -199,6 +266,96 @@ class OmiBackgroundAudioStreamer internal constructor(
                 cachedTranscriptMessages.clear()
                 cachedTranscriptUid = uid
             }
+        }
+    }
+
+    // Caller holds lock. Tears down an idle live socket when batch journaling takes over.
+    private fun closeLiveSocketLocked(reason: String): WebSocket? {
+        val socketToClose = socket
+        if (socketToClose != null) {
+            log(Log.INFO, "Closing background transcription websocket ($reason)")
+        }
+        forgetSocket()
+        activeSettings = null
+        renewal = null
+        pendingFrames.clear()
+        undeliveredMs = 0L
+        return socketToClose
+    }
+
+    private fun openBatchJournal(
+        directory: File,
+        settings: NativeBleStreamSettings,
+        session: String,
+    ): AndroidBackgroundBatchJournal? = try {
+        AndroidBackgroundBatchJournal(
+            directory = directory,
+            ownerUid = settings.uid,
+            recordingSessionId = session,
+            postHandoff = !preferences.claimJournalHandoff(settings.uid, settings.config.deviceId, session),
+            codec = settings.config.codec,
+            deviceId = settings.config.deviceId,
+            startEpochSeconds = nowMs() / 1000,
+            nowMs = nowMs,
+            availableBytes = { availableBytes(directory) },
+        ).also { batchJournal = it }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun appendBatchJournalIfAdmitted(settings: NativeBleStreamSettings, frame: ByteArray): Boolean {
+        if (!journalAdmissionAllowed(settings)) {
+            sealBatchJournal("admission_closed")
+            return false
+        }
+        val session = settings.config.recordingSessionId ?: return false
+        val directoryPath = preferences.string("batchAudioDir")
+        if (directoryPath.isBlank()) return false
+        val directory = File(directoryPath)
+        var journal = batchJournal
+        if (journal != null && (!journal.isOpen ||
+                journal.ownerUid != settings.uid ||
+                journal.recordingSessionId != session ||
+                journal.codec != settings.config.codec ||
+                journal.file.parentFile?.absolutePath != directory.absolutePath)) {
+            sealBatchJournal("journal_rotated")
+            journal = null
+        }
+        if (journal == null) {
+            journal = openBatchJournal(directory, settings, session) ?: return false
+        }
+        if (journal.append(frame)) return true
+        if (!journal.isOpen && journal.sealReason == "duration") {
+            sealBatchJournal("duration")
+            val nextJournal = openBatchJournal(directory, settings, session) ?: return false
+            if (nextJournal.append(frame)) return true
+            sealBatchJournal(nextJournal.sealReason ?: "write_error")
+            return false
+        }
+        sealBatchJournal(journal.sealReason ?: "write_error")
+        return false
+    }
+
+    private fun journalAdmissionAllowed(settings: NativeBleStreamSettings): Boolean {
+        val grantExpiry = preferences.long("nativeLocalPreviewGrantExpiresAtMs", 0L)
+        return preferences.boolean("androidBgBatchJournalEnabled") &&
+            settings.config.codec in listOf("opus", "opus_fs320") &&
+            settings.config.recordingSessionId?.isNotBlank() == true &&
+            preferences.string("uid") == settings.uid &&
+            preferences.boolean("autoSyncOfflineRecordings", true) &&
+            preferences.boolean("nativeBackgroundPrivateCloudSyncEnabled") &&
+            preferences.string("nativeBackgroundPrivateCloudSyncUid") == settings.uid &&
+            preferences.string("customSttConfig").isEmpty() &&
+            preferences.string("nativeLocalPreviewGrantUid") == settings.uid &&
+            grantExpiry > nowMs()
+    }
+
+    private fun sealBatchJournal(reason: String) {
+        val journal = batchJournal ?: return
+        batchJournal = null
+        journal.seal(reason)
+        if (journal.file.isFile && journal.file.length() > 0) {
+            dispatchUpload(journal.file, connected)
         }
     }
 
@@ -243,14 +400,12 @@ class OmiBackgroundAudioStreamer internal constructor(
                 cachedTranscriptUid = settings.uid
             }
             socket?.close(1000, "reconfigure")
-            socket = null
-            connecting = false
-            connected = false
+            forgetSocket()
             if (incompatible) pendingFrames.clear()
             activeSettings = settings
         }
         if ((connecting || connected) && socket != null) return
-        if (nowMs() - lastFailureAtMs < RECONNECT_BACKOFF_MS) return
+        if (nowMs() - lastFailureAtMs in 0L until RECONNECT_BACKOFF_MS) return
         if (awaitingRenewal(settings)) return
 
         val request = buildRequest(buildUrl(settings), settings)
@@ -330,6 +485,7 @@ class OmiBackgroundAudioStreamer internal constructor(
                 }
                 connecting = false
                 connected = true
+                openedAtMs = nowMs()
                 log(Log.INFO, "Background transcription socket connected")
                 while (pendingFrames.isNotEmpty()) {
                     val pending = pendingFrames.removeFirst()
@@ -362,9 +518,8 @@ class OmiBackgroundAudioStreamer internal constructor(
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             synchronized(lock) {
                 if (webSocket != socket) return
-                socket = null
-                connecting = false
-                connected = false
+                // 1012 (restart) and 1013 ask for a new socket at once; any other early close is a refusal.
+                if (!forgetSocket() && code != 1012 && code != 1013) lastFailureAtMs = nowMs()
             }
             log(Log.INFO, "Background transcription socket closed (code=$code)")
         }
@@ -372,9 +527,7 @@ class OmiBackgroundAudioStreamer internal constructor(
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             synchronized(lock) {
                 if (webSocket != socket) return
-                socket = null
-                connecting = false
-                connected = false
+                forgetSocket()
                 lastFailureAtMs = nowMs()
                 val refused = activeSettings
                 if (refused != null && (response?.code == 401 || response?.code == 403)) {
@@ -492,11 +645,11 @@ class OmiBackgroundAudioStreamer internal constructor(
 }
 
 /** Expiry of a JWT in epoch millis, or null when the token is not a readable JWT. */
-internal fun jwtExpiryMs(token: String): Long? = try {
+internal fun jwtExpiryMs(token: String, owner: String? = null): Long? = try {
     val parts = token.split('.')
     if (parts.size != 3) null else {
         val claims = JSONObject(String(Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8))
-        if (claims.has("exp")) claims.getLong("exp") * 1000 else null
+        if (claims.has("exp") && (owner == null || claims.optString("sub") == owner)) claims.getLong("exp") * 1000 else null
     }
 } catch (_: Exception) {
     null

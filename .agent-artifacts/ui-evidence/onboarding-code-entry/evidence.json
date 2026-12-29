@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-plan-offer-have-a-code.png",
+      "platform": "mobile-ios",
+      "description": "The plan offer during setup today and with Have a code? on iPhone A, iPhone B, Android and a small German screen (page preview)",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}

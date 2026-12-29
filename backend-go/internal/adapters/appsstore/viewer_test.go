@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,7 +128,7 @@ func TestSignalsReadCountersReviewsAndCachedUsage(t *testing.T) {
 	b.do("SET", "apps:"+a+":usage_count", "300")
 	t.Cleanup(func() {
 		b.do("DEL", "plugins:"+a+":installs", "plugins:"+drifted+":installs", "plugins:"+a+":reviews",
-			"plugins:"+drifted+":reviews", "apps:"+a+":money_made", "apps:"+a+":usage_count")
+			"plugins:"+drifted+":reviews", "plugins:"+none+":reviews", "apps:"+a+":money_made", "apps:"+a+":usage_count")
 	})
 	call := b.call(b.uid("viewer"))
 	installs, err := b.store.Installs(t.Context(), call, []string{a, drifted, none})
@@ -148,6 +149,32 @@ func TestSignalsReadCountersReviewsAndCachedUsage(t *testing.T) {
 	}
 	if empty, emptyErr := b.store.Installs(t.Context(), call, nil); emptyErr != nil || len(empty) != 0 {
 		t.Fatalf("no ids reads nothing: %v, %v", empty, emptyErr)
+	}
+}
+
+// A missing review key is unknown, not empty: the catalog reads the app's reviews from
+// Firestore and caches them, an app with none as {}.
+func TestReviewsOnAMissingKeyReadFirestore(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	reviewed, empty := b.id("reviewed"), b.id("empty")
+	t.Cleanup(func() { b.do("DEL", "plugins:"+reviewed+":reviews", "plugins:"+empty+":reviews") })
+	b.put("plugins_data", reviewed, map[string]any{"score": 2, "review": "b", "uid": b.uid("b")}, "reviews", b.uid("b"))
+	b.put("plugins_data", reviewed, map[string]any{"score": 5, "review": "a", "uid": b.uid("a")}, "reviews", b.uid("a"))
+
+	reviews, err := b.store.Reviews(t.Context(), b.call(b.uid("viewer")), []string{reviewed, empty})
+	if err != nil || len(reviews[reviewed]) != 2 || reviews[reviewed][0].Reviewer != b.uid("a") ||
+		reviews[reviewed][1].Fields["review"] != "b" || len(reviews[empty]) != 0 {
+		t.Fatalf("reviews = %+v, %v", reviews, err)
+	}
+	if cached := b.do("GET", "plugins:"+reviewed+":reviews").Str; !strings.Contains(cached, b.uid("a")) {
+		t.Fatalf("snapshot not cached: %q", cached)
+	}
+	if cached := b.do("GET", "plugins:"+empty+":reviews").Str; cached != "{}" {
+		t.Fatalf("an app with no reviews is cached empty: %q", cached)
+	}
+	if ttl := b.do("TTL", "plugins:"+reviewed+":reviews").Int; ttl <= 0 || ttl > 21600 {
+		t.Fatalf("ttl = %d", ttl)
 	}
 }
 

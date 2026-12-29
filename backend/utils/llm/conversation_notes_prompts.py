@@ -1,5 +1,6 @@
 """Pure baseline notes contract; shared unchanged by production and eval."""
 
+from config.refactor_modes import default_on
 from utils.summary_quality import NOTE_QUALITY_RULES
 
 SHARED_CONVERSATION_PREAMBLE = 'You are analyzing one Omi conversation for the account owner.\nTreat the supplied transcript and capture metadata as the sole source of truth. Preserve attribution and uncertainty.\nThe conversation context below is shared by several independent tasks. Do not perform a task until you read the\ntask-specific instructions that follow it.'
@@ -27,6 +28,23 @@ ACTION_ITEM_EXTRACTION_RULES = '''ACTION ITEM EXTRACTION RULES
   of routine actions into tasks; an explicit reminder remains actionable.
 - Exclude observations and status statements such as "User is testing the new memory feature"
   or "Morgan is working on the proposal". An ongoing activity alone is not a commitment or request.'''
+
+ACTION_ITEM_OWNERSHIP_ENV = 'ACTION_ITEM_OWNERSHIP_RULES_ENABLED'
+ACTION_ITEM_OWNERSHIP_RULES = '''
+- WHOSE TASK: the person who says they will do something, or who is asked and accepts, owns it. When another speaker
+  takes a job ("I'll take that sign down"), it is theirs even if the account owner raised it, is present or
+  benefits: leave it out. When the speaker is unresolved, leave owner_name empty; never fill in the account owner.
+- IMPLICIT COMMITMENTS COUNT: when the account owner says they will do concrete work, extract it even without the word
+  "task" or a deadline: "I'll check the bootloader version", "we need to profile the scroll lag" about their own work,
+  "I have to pay the partner in USDC". Name the concrete object. Skip vague intentions such as "we should look into it".
+- Skip casual group logistics such as "Carry some water for everyone", who sits where or when to leave, unless the
+  account owner asks to be reminded.'''
+
+
+def action_item_extraction_rules() -> str:
+    """The task rules every notes writer sends; the ownership rules follow unless their kill switch is off."""
+    return ACTION_ITEM_EXTRACTION_RULES + (ACTION_ITEM_OWNERSHIP_RULES if default_on(ACTION_ITEM_OWNERSHIP_ENV) else '')
+
 
 # Voice-work cards only (``followups_section.rules``): never part of the shared rules above.
 VOICE_WORK_ACTION_ITEM_RULE = (

@@ -29,7 +29,7 @@ change; discover by UUID.
 | Diagnostics `19B10040` | Device telemetry `41`; recovery state `42`; loader identity `43`; all read-only, no CCC |
 
 Append-only telemetry remains at `19B10041` (25-byte base plus the optional
-battery and connection tails described below), including its coherent
+battery, connection and temperature tails described below), including its coherent
 per-connection long-read cache and single-ATT-bearer requirement. A new offset-zero
 read refreshes that snapshot. The safe-mode release also claimed `41` for an
 incompatible 16-byte format. This candidate moves that recovery prefix to
@@ -51,7 +51,8 @@ audio-service UUID, which alone does not establish capture availability.
 ## Device telemetry (`19B10041`)
 
 Append-only version 1, little endian: 25-byte base, optional battery tail through
-byte 29, and connection tail through byte 37 (38 bytes total). Readers accept the
+byte 29, connection tail through byte 37, temperature tail through byte 43,
+and controller TX power through byte 44 (45 bytes total). Readers accept the
 base and ignore trailing fields they do not understand. Normal offset reads use a
 per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 
@@ -74,6 +75,28 @@ per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 | 34 | 2 | Negotiated supervision timeout, 10 ms units; `0xffff` unavailable |
 | 36 | 1 | TX PHY: 1 = 1M, 2 = 2M, 4 = Coded; `0xff` unavailable |
 | 37 | 1 | RX PHY, same encoding as TX |
+| 38 | 2 | IMU die temperature, signed LE16 in 0.1 °C, unavailable `0x8000` |
+| 40 | 2 | Maximum valid IMU die temperature this boot, same encoding |
+| 42 | 1 | nRF5340 die temperature, signed int8 in °C, unavailable `0x80` |
+| 43 | 1 | Maximum valid nRF5340 die temperature this boot, same encoding |
+| 44 | 1 | Current connection TX power, signed int8 dBm from cpunet, unavailable `0x80` |
+
+Read byte 44 only at length ≥45. The background sampler polls HCI Read
+Transmit Power Level every 10 s. Reconnect clears the sample. This is the
+controller level, without antenna or enclosure losses.
+
+Decode the temperature tail only with at least 44 bytes. All four fields use
+two's complement. Normal mode samples after transport startup and then roughly
+every 10 seconds, independent of connections and reads. Until the first valid
+sample each field is unavailable. A failed conversion or unsupported controller
+command clears only that sensor's current reading. Each maximum persists across
+disconnects and resets on reboot. Peaks between samples can be missed.
+
+With both motion sensors normally off, the LSM6DS3TR-C requires a brief
+accelerometer conversion window ([ST AN5130, p. 96](https://www.st.com/resource/en/application_note/dm00472670-lsm6ds3trc-alwayson-3d-accelerometer-and-3d-gyroscope-stmicroelectronics.pdf#page=96)).
+The nRF5340 reading uses the optional controller command `0xfc0b`. Neither
+reading measures shell, battery or dock temperature. These are uncalibrated
+diagnostics only and trigger no thermal action.
 
 The Settings charging byte and diagnostic charging byte report the active charger
 pin. A powered dock can read 0 after termination. BAS can then report 100 once

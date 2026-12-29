@@ -10,4 +10,4 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 python_version="$(tr -d '[:space:]' < "$repo_root/backend/.python-version")"
 exec uv run --no-project --python "$python_version" --with-requirements requirements.txt \
-  --with 'fakeredis[lua]==2.26.2' -- python -m unittest -v test_db_credential_store
+  --with 'fakeredis[lua]==2.26.2' -- python -m unittest -v test_db_credential_store oauth.test_notion_crm_delivery

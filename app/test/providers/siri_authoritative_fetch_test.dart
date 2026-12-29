@@ -544,6 +544,21 @@ void main() {
     expect(host.memories.containsKey('outside-page'), isTrue);
   });
 
+  for (final shortened in ['none', 'tasks', 'tasks in the body', 'conversations', 'memories']) {
+    test('an owner-wide refresh counts for the day only when nothing was shortened: $shortened', () async {
+      final siri = SiriIntegration.forTest(_SnapshotHost(), 'siri-fetch-owner',
+          taskPageFetcher: ({required limit, required offset, required completed}) async => ApiSuccess(
+              ActionItemsResponse(actionItems: const [], hasMore: false, truncated: shortened == 'tasks in the body'),
+              truncated: shortened == 'tasks'),
+          conversationPageFetcher: ({required limit, required offset, required startDate}) async =>
+              ApiSuccess<List<ServerConversation>>(const [], truncated: shortened == 'conversations'),
+          memoryPageFetcher: ({required limit, required offset, cursor}) async =>
+              GetMemoriesResult(const [], true, truncated: shortened == 'memories'));
+
+      expect(await siri.refreshOwnerWideIndex(), shortened == 'none');
+    });
+  }
+
   test('stale owner-wide refresh cannot reindex a deleted memory before undo', () async {
     final host = _SnapshotHost();
     final row = Memory(
@@ -603,7 +618,7 @@ void main() {
     expect(host.tasks.containsKey('completed-outside-filter'), isTrue);
   });
 
-  test('partial active task fetch preserves ids outside the loaded page', () async {
+  test('empty task page with more fails and preserves indexed tasks', () async {
     final host = hostForTest();
     final now = DateTime.now().millisecondsSinceEpoch;
     host.tasks['outside-page'] = SiriTask(id: 'outside-page', title: 'private', completed: false, createdAtMs: now);
@@ -622,7 +637,7 @@ void main() {
     );
     addTearDown(provider.dispose);
 
-    expect(await provider.fetchActionItems(), isTrue);
+    expect(await provider.fetchActionItems(), isFalse);
     await SiriIntegration.current.drainIndexForTest();
     expect(host.tasks.containsKey('outside-page'), isTrue);
   });
@@ -697,6 +712,38 @@ void main() {
     expect(memoryCursors, [null, 'second']);
   });
 
+  testWidgets('Siri retries the same conversation page after a late 429 and accepts a slow retry', (tester) async {
+    final host = _SnapshotHost();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    host.conversations['stale'] =
+        SiriConversation(id: 'stale', title: 'Old', summary: 'Private', startedAtMs: now, updatedAtMs: now);
+    final requests = <(int, int)>[];
+    final siri = SiriIntegration.forTest(host, 'siri-fetch-owner',
+        conversationPageFetcher: ({required limit, required offset, required startDate}) async {
+          requests.add((limit, offset));
+          await Future<void>.delayed(const Duration(seconds: 27));
+          return requests.length == 1
+              ? const ApiFailure<List<ServerConversation>>(
+                  ApiProblem(ApiProblemKind.rateLimited, statusCode: 429, retryAfter: Duration(seconds: 3)))
+              : const ApiSuccess<List<ServerConversation>>([]);
+        },
+        taskPageFetcher: ({required limit, required offset, required completed}) async =>
+            const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false)),
+        memoryPageFetcher: ({required limit, required offset, cursor}) async => const GetMemoriesResult([], true));
+
+    final refresh = siri.refreshOwnerWideIndex();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 27));
+    await tester.pump(const Duration(seconds: 2));
+    expect(requests, [(100, 0)]);
+    expect(host.conversations, contains('stale'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(requests, [(100, 0), (100, 0)]);
+    await tester.pump(const Duration(seconds: 27));
+    await refresh;
+    expect(host.conversations, isEmpty);
+  });
+
   test('owner-wide conversation refresh backs off on 429 and never prunes an incomplete window', () async {
     final host = _SnapshotHost();
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -721,6 +768,51 @@ void main() {
     expect(delays, contains(const Duration(seconds: 3)));
     expect(host.conversations.keys, contains('unseen'));
   });
+
+  for (final outcome in ['end', 'failed', 'missing advance', 'missing more']) {
+    test('Siri resumes a verified conversation prefix before pruning: $outcome', () async {
+      final host = _SnapshotHost();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      host.conversations['unseen'] =
+          SiriConversation(id: 'unseen', title: 'Keep', summary: 'Private', startedAtMs: now, updatedAtMs: now);
+      final requests = <ApiRequest>[];
+      final api = ConversationApi(
+          baseUrl: 'http://localhost/',
+          send: (request) async {
+            requests.add(request);
+            if (requests.length == 1) {
+              return http.Response('[]', 200, headers: {
+                'x-omi-list-truncated': 'true',
+                if (outcome != 'missing advance') 'x-omi-conversation-page-size': '512',
+                if (outcome != 'missing more') 'x-omi-has-more': 'true',
+                'x-omi-next-cursor': 'opaque',
+              });
+            }
+            if (requests.length == 2) return http.Response('', 429);
+            return outcome == 'end'
+                ? http.Response('[]', 200, headers: {'x-omi-has-more': 'false'})
+                : http.Response('', 503);
+          });
+      final siri = SiriIntegration.forTest(host, 'siri-fetch-owner',
+          conversationApi: api,
+          taskPageFetcher: ({required limit, required offset, required completed}) async =>
+              const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false)),
+          memoryPageFetcher: ({required limit, required offset, cursor}) async => const GetMemoriesResult([], true),
+          delay: (_) async {});
+
+      await siri.refreshOwnerWideIndex();
+      expect(requests.first.headers['X-Omi-List-Resume'], '1');
+      final positions = requests.map((request) {
+        final query = Uri.parse(request.url).queryParameters;
+        return (query['offset'], query['cursor']);
+      });
+      expect(positions, [
+        ('0', null),
+        if (!outcome.startsWith('missing')) ...[('512', 'opaque'), ('512', 'opaque')],
+      ]);
+      expect(host.conversations.containsKey('unseen'), outcome != 'end');
+    });
+  }
 
   test('typed list APIs preserve server truncation headers for safe reconciliation', () async {
     const headers = {'x-omi-list-truncated': 'true'};

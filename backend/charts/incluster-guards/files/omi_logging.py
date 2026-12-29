@@ -11,6 +11,8 @@ import logging
 import os
 import re
 import sys
+import threading
+import time
 from typing import Any, Awaitable, Callable, Mapping, TextIO, cast
 
 _TRACE: contextvars.ContextVar[tuple[str, str, bool] | None] = contextvars.ContextVar('omi_log_trace', default=None)
@@ -19,12 +21,16 @@ LOGGER_LEVELS = {
     'httpcore': logging.WARNING,
     'urllib3': logging.WARNING,
     'google.resumable_media': logging.WARNING,
+    # Its INFO lines carry the request URL, which holds the code a person typed.
+    'stripe': logging.WARNING,
     'uvicorn': logging.INFO,
     'uvicorn.error': logging.INFO,
     'uvicorn.access': logging.INFO,
     'nemo_logger': logging.INFO,
 }
 LB_LOGGED_SERVICES = frozenset({'diarizer', 'nllb', 'parakeet', 'pusher', 'vad'})
+# requests quotes the whole URL when a connection fails; its query can hold what a person typed.
+FAILED_URL_QUERY = re.compile(r'(with url: [^\s?]*)\?\S*')
 PROBE_PATHS = frozenset({'/health', '/v1/health', '/live', '/ready', '/metrics', '/batch/metrics'})
 NEMO_REPEATS = (
     'Timestamps requested, setting decoding timestamps to True',
@@ -93,6 +99,15 @@ def _exception_trace(error: BaseException | None) -> tuple[str, str, bool] | Non
     return None
 
 
+def _without_url_query(text: str) -> str:
+    return FAILED_URL_QUERY.sub(r'\1', text)
+
+
+class TextFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return _without_url_query(super().format(record))
+
+
 class JsonFormatter(logging.Formatter):
     def __init__(self, service: str, environment: str, project: str | None) -> None:
         super().__init__()
@@ -108,7 +123,7 @@ class JsonFormatter(logging.Formatter):
             'severity': {logging.WARNING: 'WARNING', logging.CRITICAL: 'CRITICAL'}.get(
                 record.levelno, record.levelname
             ),
-            'message': message,
+            'message': _without_url_query(message),
             'logger': record.name,
             'timestamp': datetime.datetime.fromtimestamp(record.created, datetime.timezone.utc).isoformat(),
             'logging.googleapis.com/labels': {'service': self.service, 'environment': self.environment},
@@ -124,6 +139,42 @@ class JsonFormatter(logging.Formatter):
             payload['logging.googleapis.com/spanId'] = trace[1]
             payload['logging.googleapis.com/trace_sampled'] = trace[2]
         return json.dumps(payload, ensure_ascii=True, separators=(',', ':'))
+
+
+class InfoBurstFilter(logging.Filter):
+    """One token bucket across all loggers on a pod's application stream."""
+
+    def __init__(self, rate: int = 100, burst: int = 500):
+        super().__init__()
+        self.rate = rate
+        self.burst = burst
+        self.tokens = float(burst)
+        self.updated = time.monotonic()
+        self.lock = threading.Lock()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno != logging.INFO or _is_memory_search_outcome(record):
+            return True
+        with self.lock:
+            now = time.monotonic()
+            self.tokens = min(self.burst, self.tokens + self.rate * (now - self.updated))
+            self.updated = now
+            if self.tokens < 1:
+                return False
+            self.tokens -= 1
+            return True
+
+
+def _is_memory_search_outcome(record: logging.LogRecord) -> bool:
+    """Keep the fixed default-search outcome event visible even when INFO is capped."""
+    return (
+        record.name == 'routers.memory_product'
+        and record.msg == 'memory search outcome route=/memory/search outcome=%s'
+        and isinstance(record.args, tuple)
+        and len(record.args) == 1
+        and type(record.args[0]) is str
+        and record.args[0] in ('complete', 'truncated')
+    )
 
 
 class BelowWarningFilter(logging.Filter):
@@ -206,11 +257,13 @@ def configure_logging(
     handler.setFormatter(
         JsonFormatter(service, environment, project)
         if structured
-        else logging.Formatter('%(levelname)s %(name)s: %(message)s')
+        else TextFormatter('%(levelname)s %(name)s: %(message)s')
     )
     handler.setLevel(level)
     if on_kubernetes and service in ('backend', 'pusher'):
         handler.addFilter(WebSocketConnectionFilter())
+    if (on_kubernetes or cloud_run) and os.getenv('OMI_LOG_INFO_CAP_ENABLED', 'true').strip().lower() != 'false':
+        handler.addFilter(InfoBurstFilter())
     handlers = [handler]
     if on_gcp and not structured:
         handler.addFilter(BelowWarningFilter())

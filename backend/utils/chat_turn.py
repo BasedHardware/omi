@@ -1,5 +1,6 @@
 """Chat turn service shared by the app route and messaging workers."""
 
+from config.background_llm_switches import goals_background_llm_enabled
 from config.messaging import cohort_enabled
 from utils.messaging import app_awareness
 from utils.messaging.projection import surface_runtime
@@ -15,13 +16,17 @@ import uuid
 import base64
 from datetime import datetime, timezone
 from typing import Optional
+from config.agent_handoff import CAN_ASK_HEADER
 from utils.executors import db_executor, llm_executor, run_blocking
+from utils import feature_activity
+from config.on_demand_gates import CHAT
 from utils.messaging.receipt_presentation import app_receipt_text
 from utils.chat_citations import resolve_conversation_citations
 from fastapi import HTTPException
 from utils.closing_streaming_response import ClosingStreamingResponse, closing_async_stream
 import database.chat as chat_db
 import database.notifications as notification_db
+from utils.chat_screen_text import drop_screen_text
 from utils.chat_session_target import resolve_chat_target
 import database.llm_usage as llm_usage_db
 from database.apps import record_app_usage
@@ -264,6 +269,8 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
         raise PermissionError('Channel turns require an admitted surface runtime')
     # Only a person typing in Ask Omi starts a typed-origin turn; re-entries and channel turns do not.
     typed_origin = surface == 'app' and not isinstance(message, ReentryEvent)
+    if typed_origin:
+        feature_activity.note(uid, CHAT)
     if isinstance(message, ReentryEvent):
         if runtime is None or principal.task_id != message.task_id:
             raise PermissionError('Re-entry requires the originating task principal')
@@ -384,10 +391,11 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
     if chat_session:
         chat_db.add_message_to_chat_session(uid, chat_session.id, message.id)
 
-    _persist_message(uid, message.model_dump())
+    # An agent that Omi passes this message on to acknowledges it by its id.
+    _persist_message(uid, message.model_dump(), document_id=message.id if typed_origin else None)
 
     # Check for goal progress (background) — rate-limited to one call per user per 5 min
-    if runtime is None and try_acquire_goal_extraction_lock(uid):
+    if runtime is None and goals_background_llm_enabled() and try_acquire_goal_extraction_lock(uid):
         llm_executor.submit(extract_and_update_goal_progress, uid, data.text)
 
     # Preserve the legacy optional app lookup, including its None input.
@@ -411,6 +419,10 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
             )
         )
     )
+    # Saved before the server removed it on arrival. The stored messages stay as they are.
+    for saved in messages:
+        if saved.sender == MessageSender.human:
+            saved.text = drop_screen_text(saved.text)
 
     def process_message(response: str, callback_data: dict):
         memories = callback_data.get('memories_found', [])
@@ -475,6 +487,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
             # One grounded next question, as a chip the client can tap. Empty for
             # any turn that failed or has nothing to go one hop further into.
             content_blocks=[dict(receipt.content_block) for receipt in callback_data.get('action_receipts', ())]
+            + list(callback_data.get('agent_handoffs', ()))
             + (
                 [dict(type='itemLink', **item) for item in callback_data.get('channel_items', ())]
                 if runtime is not None and runtime.surface != 'app'
@@ -489,9 +502,12 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
         )
         if chat_session:
             ai_message.chat_session_id = chat_session.id
-            chat_db.add_message_to_chat_session(uid, chat_session.id, ai_message.id)
 
+        # Persist the message document before linking it into the session so a
+        # failed write never leaves a dangling id in the session's message_ids.
         _persist_message(uid, ai_message.model_dump())
+        if chat_session:
+            chat_db.add_message_to_chat_session(uid, chat_session.id, ai_message.id)
         for receipt in callback_data.get('action_receipts', ()):
             if receipt.reversible:
                 # Receipt persistence is loaded only for a write turn; read-only
@@ -551,13 +567,13 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
             if journey_attempt is not None and not journey_attempt.finished:
                 journey_attempt.finish(
                     'failure',
-                    failure_reason=chat_response_failure_reason(type(error).__name__),
+                    failure_reason=chat_response_failure_reason(f'stream_{type(error).__name__}'),
                     error_type=type(error).__name__,
                 )
             raise
         finally:
             if journey_attempt is not None and not journey_attempt.finished:
-                journey_attempt.finish('failure')
+                journey_attempt.finish('failure', failure_reason=ChatResponseFailureReason.STREAM_FAILURE)
 
     async def generate_stream_body(journey_attempt):
         callback_data = {}
@@ -601,7 +617,16 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
                 ask_for_nps = False
             if app_store is not None:
                 assert chat_session is not None
-                await app_awareness.record(app_store, uid, chat_session.id, ai_message)
+                try:
+                    await app_awareness.record(app_store, uid, chat_session.id, ai_message)
+                except Exception as record_exc:
+                    # Best-effort bookkeeping: the answer is already persisted,
+                    # so the client must still receive its done: frame.
+                    logger.warning(
+                        'chat stream app awareness record failed for uid=%s: %s',
+                        uid,
+                        type(record_exc).__name__,
+                    )
             response_message = ResponseMessage(**ai_message.model_dump())
             response_message.ask_for_nps = ask_for_nps
             encoded_response = base64.b64encode(bytes(response_message.model_dump_json(), 'utf-8')).decode('utf-8')
@@ -639,9 +664,18 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
 
         try:
             if data.time_zone:
-                chat_tz = await run_blocking(
-                    db_executor, notification_db.sync_user_time_zone_from_client, uid, data.time_zone
-                )
+                try:
+                    chat_tz = await run_blocking(
+                        db_executor, notification_db.sync_user_time_zone_from_client, uid, data.time_zone
+                    )
+                except Exception as tz_exc:
+                    # Timezone sync is non-critical; keep the existing chat_tz
+                    # fallback rather than aborting an already-open stream.
+                    logger.warning(
+                        'chat stream time zone sync failed for uid=%s: %s',
+                        uid,
+                        type(tz_exc).__name__,
+                    )
             if runtime is None and chat_session is not None and cohort_enabled(uid):
                 app_runtime, app_store = await app_awareness.prepare(uid, chat_session, principal)
                 if app_runtime is not None:
@@ -662,6 +696,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
                 device_tool_names=set(data.device_tools or ()),
                 shaped_invocation=True,
                 typed_message_id=message.id if typed_origin else None,
+                can_ask_agent=options.headers.get(CAN_ASK_HEADER) == '1',
             )
             async with closing_async_stream(producer):
                 async for chunk in producer:
@@ -717,7 +752,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
         except Exception as error:
             journey_attempt.finish(
                 'failure',
-                failure_reason=chat_response_failure_reason(type(error).__name__),
+                failure_reason=chat_response_failure_reason(f'stream_{type(error).__name__}'),
                 error_type=type(error).__name__,
             )
             await _release_chat_quota_question_best_effort(uid, idempotency_key=quota_idempotency_key)
@@ -754,7 +789,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
     return reply_sink.response(observed_stream, media_type="text/event-stream")
 
 
-def _persist_message(uid, document):
+def _persist_message(uid, document, *, document_id=None):
     runtime = surface_runtime.get()
     if runtime is not None and runtime.surface != 'app':
         if runtime.guard is not None:
@@ -767,7 +802,7 @@ def _persist_message(uid, document):
             data_usage='user_serving_only',
         )
         return runtime.persist(uid, document, runtime.session_id)
-    return chat_db.add_message(uid, document)
+    return chat_db.add_message(uid, document, document_id=document_id)
 
 
 def _assert_target_surface(surface, session, runtime):

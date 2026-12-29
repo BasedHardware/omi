@@ -1,6 +1,7 @@
 """Exercise enrichment -> batch artifacts -> capture clock -> shared final pass -> labels."""
 
 import io
+import math
 import wave
 from dataclasses import asdict, replace
 import hashlib
@@ -803,6 +804,29 @@ def test_failed_pass_never_publishes_recurring_profile(lane, monkeypatch, failur
     assert not writes
 
 
+@pytest.mark.parametrize('engine', ['python', 'go'])
+def test_audio_deleted_while_it_was_read_never_reaches_the_diarizer(lane, monkeypatch, engine):
+    deleted, asked = [], []
+    if engine == 'python':
+        original = batch.load_reference
+        monkeypatch.setattr(batch, 'load_reference', lambda *a, **kw: None if deleted else original(*a, **kw))
+    assemble = batch._assemble
+
+    def read_then_delete(stream):
+        pcm, words, checks = assemble(stream)
+        deleted.append(True)
+        if engine == 'go':
+            run = lambda references: asked.append(set(references)) or not deleted
+            checks = [batch.go_units.Check({f'go-{i}': i}, run, {'at': time.monotonic()}) for i, _ in enumerate(checks)]
+        return pcm, words, checks
+
+    monkeypatch.setattr(batch, '_assemble', read_then_delete)
+    resolve(lane)
+    assert deleted and not lane.gpu
+    if engine == 'go':
+        assert asked and len(asked) == 1, 'every Go piece is asked about in one call'
+
+
 def test_successful_pass_projects_recurring_identity_only_after_learning(lane, monkeypatch):
     writes, mix = [], []
     monkeypatch.setattr(batch.recurring_voices, 'checkpoint', lambda *a, **kw: ('synthetic',))
@@ -1456,15 +1480,21 @@ def test_owner_lab_reproduce_does_not_change_default_registry(prod_shaped, monke
     if outcome != 'success':
         monkeypatch.setattr(batch, 'load_reference', lambda *a, **kw: None)
 
+    # Scraping the three demand queue tiers evaluates flags. Suppress only
+    # writes during collection, keeping all pre-existing counter values visible.
+    @lab.isolated_metrics()
     def snapshot():
         return {
-            (metric.name, sample.name, tuple(sorted(sample.labels.items()))): sample.value
+            (metric.name, sample.name, tuple(sorted(sample.labels.items()))): (
+                'NaN' if math.isnan(sample.value) else sample.value
+            )
             for metric in REGISTRY.collect()
             if not metric.name.startswith(('process_', 'python_gc_'))
             for sample in metric.samples
         }
 
     before = snapshot()
+    assert snapshot() == before
     result = lab.reproduce(UID, prod_shaped.conversation, {}, load_prints=lambda *a, **kw: {})
     assert result['outcome'] == outcome
     assert snapshot() == before
@@ -1971,7 +2001,6 @@ def test_the_late_identity_repair_skips_a_conversation_with_split_pieces():
 
 
 def test_final_pass_owner_name_decisive_abstains_on_near_miss_and_incompatible_owner_dimension():
-    import math
     from utils.stt.speaker_match import SpeakerMatchDecision
 
     owner_vec = [1.0, 0.0]
@@ -2089,3 +2118,63 @@ def test_nonoverlap_decoded_evidence_equals_legacy_alignment(lane):
         for w in assign_words(lane.payload['words'], turns)
     ]
     assert decoded_unit_words(lane, segments) == legacy
+
+
+@pytest.mark.parametrize('origin', ['go', 'python', 'unknown'])
+@pytest.mark.parametrize('split', [False, True])
+@pytest.mark.parametrize('outcome', ['match', 'text_mismatch', 'timing_or_placement_failure'])
+def test_line_checks_before_commit(lane, monkeypatch, origin, split, outcome):
+    # Stop at the decoder. Even a refused line with no output words and no commit counts once per check.
+    counter = batch.Counter('test_line_checks', 'Checks', ['origin', 'split', 'outcome'], registry=None)
+    monkeypatch.setattr(batch, 'LINE_CHECKS', counter)
+    unit = 'unit-a'
+    item = lane.items[unit]
+    if origin == 'go':
+        item = batch.go_units.GoUnit(**vars(item))
+        monkeypatch.setattr(batch.go_units.Results, 'take', lambda self, key: lane.payload)
+        monkeypatch.setattr(
+            batch.go_units, 'fetch_audio', lambda artifacts, ref, budget: artifacts.fetch_audio(ref, read_budget=budget)
+        )
+    elif origin == 'unknown':
+
+        class OtherItem(WorkItem):
+            pass
+
+        item = OtherItem(**vars(item))
+    refs = {unit: (item, 'gs://fake/result#1', lane.binding, ProjectionPolicy())}
+    line = lane.conversation.transcript_segments[0]
+    if split:
+        second = line.model_copy(deep=True)
+        second.id = batch.splitting.split_segment_id(line.id, 1)
+        line.text, second.text = line.text.split(maxsplit=1)
+        lane.conversation.transcript_segments.insert(1, second)
+    if outcome == 'text_mismatch':
+        line.text = 'Changed.'
+    if outcome == 'timing_or_placement_failure':
+        if split:
+            # Same surface text, but a provider word straddles the split.
+            lane.payload['words'] = [{'word': 'Hello there.', 'timestamp': [0.2, 5.8]}]
+        else:
+            lane.payload['words'] = [{'word': 'Hello there.', 'timestamp': [2, 2]}]
+
+    for expected in (1, 2):
+        deadline = time.monotonic() + 60
+        diagnostics = {}
+        decoded = batch.decode_unit_evidence(
+            UID,
+            lane.conversation,
+            refs,
+            object(),
+            lane.artifacts,
+            batch.ArtifactReadBudget(deadline, 1024 * 1024, 2),
+            deadline,
+            diagnostics,
+            batch.UnitFailureContext(),
+        )
+        [(_, _, words, _)] = list(decoded)
+        assert bool(words) == (outcome == 'match')
+        assert len(diagnostics) == (0 if outcome == 'match' else 2 if split else 1)
+        samples = [sample for sample in counter.collect()[0].samples if sample.name.endswith('_total')]
+        assert [(sample.labels, sample.value) for sample in samples] == [
+            ({'origin': origin, 'split': 'yes' if split else 'no', 'outcome': outcome}, expected)
+        ]

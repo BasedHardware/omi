@@ -24,7 +24,7 @@ import importlib
 import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import os
 
@@ -34,10 +34,14 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from redis.exceptions import ConnectionError as RedisConnectionError, TimeoutError as RedisTimeoutError
 
+from database import voice_chat_wake
 from routers import mcp as rest
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import action_items as action_items_handler
+
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
 
 UID = "uid-sync"
 NOW = datetime(2026, 6, 11, tzinfo=timezone.utc)
@@ -276,7 +280,7 @@ class TestActionItemsUpdatedSinceTool:
     def test_updated_since_routes_to_sync_page_and_emits_watermark(self, monkeypatch):
         seen = {}
 
-        def fake_page(uid, *, updated_since, after, limit):
+        def fake_page(uid, *, updated_since, after, limit, budget):
             seen.update(updated_since=updated_since, after=after, limit=limit)
             return ([{"id": "a1", "description": "task", "completed": False, "updated_at": NOW}], (NOW, "a1"))
 
@@ -290,7 +294,7 @@ class TestActionItemsUpdatedSinceTool:
         assert "deleted" not in item
         assert result["next_cursor"]
 
-        def empty_page(uid, *, updated_since, after, limit):
+        def empty_page(uid, *, updated_since, after, limit, budget):
             seen.update(after=after)
             return ([], None)
 
@@ -410,7 +414,8 @@ def client(monkeypatch):
     app = FastAPI()
     app.include_router(rest.router)
     app.dependency_overrides[rest.get_uid_with_mcp_action_items_read] = lambda: UID
-    app.dependency_overrides[rest.get_uid_with_mcp_conversations_read] = lambda: UID
+    app.dependency_overrides[rest.get_uid_with_mcp_conversations_detail_read] = lambda: UID
+    app.dependency_overrides[rest.get_uid_with_mcp_conversations_list_read] = lambda: UID
     app.dependency_overrides[rest.get_auth_with_mcp_conversations_read] = lambda: SimpleNamespace(
         uid=UID, app_id="mcp-api", key_id="mcp-key", scopes=["conversations.read"]
     )
@@ -472,7 +477,8 @@ class TestRestListIncludeTranscript:
             calls.append({"after": after, "limit": limit})
             return (rows if after is None else [], resume if after is None else None)
 
-        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False, budget=None):
+        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False, budget=None, extra_field_paths=None):
+            assert 'apps_results' in extra_field_paths
             assert include_transcript is True and include_discarded is False
             return [docs[i] for i in ids if i in docs]
 
@@ -498,6 +504,39 @@ class TestRestListIncludeTranscript:
         self._wire(monkeypatch, [_conversation("c1", created_at=NOW)], {})
         body = client.get("/v1/mcp/conversations").json()
         assert "transcript_segments" not in body[0] and "transcript_error" not in body[0]
+
+    def test_failed_child_read_does_not_return_stale_card(self, monkeypatch, client):
+        rows = [_conversation("c1", created_at=NOW)]
+        docs = {"c1": _conversation("c1", created_at=NOW, _mcp_transcript_unavailable=True)}
+        self._wire(monkeypatch, rows, docs)
+        resp = client.get("/v1/mcp/conversations", params={"include_transcript": "true"})
+        assert resp.status_code == 503
+        assert resp.headers["Retry-After"]
+        assert "c1" not in resp.text
+
+    def test_vanished_card_is_omitted_and_cursor_advances(self, monkeypatch, client):
+        rows = [_conversation("c2", created_at=NOW), _conversation("c1", created_at=NOW)]
+        calls = self._wire(monkeypatch, rows, {"c1": self._doc("c1", "first")}, resume=(NOW, "c1"))
+        resp = client.get("/v1/mcp/conversations", params={"include_transcript": "true", "limit": 2})
+        assert [card["id"] for card in resp.json()] == ["c1"]
+        cursor = resp.headers["X-Next-Cursor"]
+        client.get("/v1/mcp/conversations", params={"include_transcript": "true", "cursor": cursor})
+        assert calls[-1]["after"] == (NOW, "c1")
+
+    def test_unavailable_marker_is_retryable_for_rest_and_tool(self, monkeypatch, client):
+        from database.conversation_markers import ConversationMarkersUnavailable
+
+        def unavailable(*args, **kwargs):
+            raise ConversationMarkersUnavailable()
+
+        handler = rest.mcp_conversation_handlers
+        monkeypatch.setattr(handler.conversations_db, "get_mcp_conversations_by_id", unavailable)
+        resp = client.get("/v1/mcp/conversations/c1")
+        assert resp.status_code == 503
+        assert resp.headers["Retry-After"]
+        with pytest.raises(handler.ToolExecutionError) as exc:
+            handler.fetch_conversation_for_detail(UID, "c1")
+        assert exc.value.http_status == 503
 
     def test_cards_carry_verbatim_transcripts(self, monkeypatch, client):
         rows = [_conversation("c2", created_at=NOW), _conversation("c1", created_at=NOW)]
@@ -621,7 +660,7 @@ class TestRestListCursorContract:
         assert [m["id"] for m in resp2.json()] == ["m2", "m3"]
 
     def test_action_items_sync_feed(self, monkeypatch, client):
-        def fake_page(uid, *, updated_since, after, limit):
+        def fake_page(uid, *, updated_since, after, limit, budget):
             rows = [
                 {"id": "a1", "description": "live", "completed": False, "updated_at": NOW},
                 {
@@ -762,7 +801,7 @@ class TestRestStatusContract:
             lambda uid, ids, **kw: [conv],
         )
 
-        def name_speakers(uid, conversations):
+        def name_speakers(uid, conversations, **kwargs):
             for c in conversations:
                 for seg in c.get("transcript_segments") or []:
                     seg["speaker_name"] = "Speaker 0"
@@ -776,7 +815,7 @@ class TestRestStatusContract:
         assert body["apps_results"] == [{"app_id": "app-1", "content": "note"}]
 
     def test_conversation_detail_locked_402_and_missing_404(self, monkeypatch, client):
-        monkeypatch.setattr(rest, "populate_speaker_names", lambda uid, convs: None)
+        monkeypatch.setattr(rest, "populate_speaker_names", lambda uid, convs, **kwargs: None)
         monkeypatch.setattr(
             rest.mcp_conversation_handlers.conversations_db,
             "get_mcp_conversations_by_id",
@@ -1105,11 +1144,11 @@ class TestRestDetailManualSpeakers:
         )
         import utils.conversations.render as render
 
-        monkeypatch.setattr(render, "get_user_name", lambda uid, use_default=True: "Me")
+        monkeypatch.setattr(render, "get_user_name", lambda uid, use_default=True, **kwargs: "Me")
         monkeypatch.setattr(
             render.users_db,
             "get_people_by_ids",
-            lambda uid, ids: [{"id": "p1", "name": "Alice"}],
+            lambda uid, ids, **kwargs: [{"id": "p1", "name": "Alice"}],
         )
         resp = client.get("/v1/mcp/conversations/c1")
         assert resp.status_code == 200
@@ -1422,8 +1461,6 @@ def test_transcript_speaker_lookup_uses_shared_budget_and_resumes(monkeypatch, c
 
 
 def test_chat_wait_honors_scope_after_wait(client, monkeypatch):
-    from unittest.mock import AsyncMock
-    from database import voice_chat_wake
     import dependencies
 
     outcome = AsyncMock(return_value=('99-0', ['voice-id']))
@@ -1440,3 +1477,37 @@ def test_chat_wait_honors_scope_after_wait(client, monkeypatch):
     outcome.return_value = ('99-0', [])
     assert client.get('/v1/mcp/chat/wait').json()['message_ids'] == []
     assert client.get('/v1/mcp/chat/wait?after=other-account').status_code == 422
+
+
+@pytest.mark.parametrize(
+    'error, reason',
+    [
+        (
+            RuntimeError(
+                'unable to perform operation on <TCPTransport closed=True reading=False 0x1234>; the handler is closed'
+            ),
+            'closed_transport',
+        ),
+        (RedisConnectionError(f'{UID} secret-key {voice_chat_wake._stream(UID)} 9876-0 message-body'), 'redis_error'),
+        (RedisTimeoutError('secret-key'), 'redis_timeout'),
+        (TimeoutError('secret-key'), 'redis_timeout'),
+    ],
+)
+def test_chat_wait_returns_one_safe_reason_per_retryable_503(client, monkeypatch, caplog, error, reason):
+    redis = MagicMock()
+    connection_client = redis.client.return_value.__aenter__.return_value
+    connection_client.connection = None
+    redis.eval = connection_client.eval = AsyncMock(side_effect=error)
+    monkeypatch.setattr(voice_chat_wake, 'get_async_redis_client', AsyncMock(return_value=redis))
+    response = TestClient(client.app, raise_server_exceptions=False).get('/v1/mcp/chat/wait?after=9876-0')
+
+    assert response.status_code == 503
+    assert response.headers['Retry-After'] == '5'
+    assert response.json() == {'detail': 'Voice wake temporarily unavailable'}
+
+    assert connection_client.eval.await_count == 2
+    records = [r for r in caplog.records if r.name == 'database.voice_chat_wake']
+    assert [r.getMessage() for r in records] == [
+        f'mcp_wait_unavailable route=chat reason={reason} exception={type(error).__name__}'
+    ]
+    assert records[0].exc_info is None

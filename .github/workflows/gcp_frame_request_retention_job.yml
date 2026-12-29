@@ -99,6 +99,8 @@ jobs:
           service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
       - run: gcloud auth configure-docker
       - uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - name: Compute image tag
         id: image-tag
         run: echo "short_sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"

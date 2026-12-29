@@ -8,7 +8,6 @@ from models.transcript_segment import transcript_segment_for_client
 
 # Freemium action constants
 FREEMIUM_ACTION_SETUP_ON_DEVICE_STT = "setup_on_device_stt"
-FREEMIUM_ACTION_NONE = "none"
 
 
 class MessageEvent(BaseModel):
@@ -121,6 +120,8 @@ class MessageServiceStatusEvent(MessageEvent):
     reason: Optional[str] = None
     retry_after: Optional[int] = None
 
+    # Echo the socket's negotiated text keepalive version only on ready.
+    idle_heartbeat: Optional[str] = None
     # Additive capability: absent on old servers means live-only on new clients.
     mobile_standard_batch: Optional[bool] = None
     # Explicit server custody mode; provider-less deferred streams are not batch-only.
@@ -128,6 +129,7 @@ class MessageServiceStatusEvent(MessageEvent):
     # Mobile local-preview lane: journal ALL pendant audio for batch (visible or
     # not) and render the on-device preview. Absent means today's live transcript.
     local_preview: Optional[bool] = None
+    live_words_fallback: Optional[bool] = None
     # Seconds without speech after which the phone may declare a silence end
     # of the recording. Absent means the phone sends no silence end.
     end_silence_seconds: Optional[int] = None

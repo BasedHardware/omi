@@ -9,6 +9,9 @@ import 'package:provider/provider.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/pages/home/home_navigation.dart';
+import 'package:omi/pages/home/widgets/phone_mic_sheet.dart';
+import 'package:omi/services/audio_sources/microphone_access.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
@@ -34,7 +37,6 @@ typedef SiriListeningCapture = ({
   Future<void> Function() start,
   Future<void> Function() stop,
   bool Function() listening,
-  bool Function() deviceConnected,
 });
 
 typedef SiriMemoryPageFetcher = Future<GetMemoriesResult> Function(
@@ -62,6 +64,7 @@ bool siriMemoryIsIndexable(Memory row, DateTime now, {String? owner}) =>
     !row.deleted &&
     !row.isDismissed &&
     !row.isLocked &&
+    !row.ownerOnly &&
     row.siriVisibilityValid &&
     row.siriTierValid &&
     (row.layer == null || row.layer == MemoryLayer.shortTerm || row.layer == MemoryLayer.longTerm) &&
@@ -103,7 +106,9 @@ class SiriIntegration extends SiriEventsApi {
         _testMemoryPageFetcher = null,
         _testTaskPageFetcher = null,
         _testConversationPageFetcher = null,
+        _testConversationApi = null,
         _testRouteOpener = null,
+        _testBuild = null,
         _prepareTimeout = const Duration(milliseconds: 1500),
         _nativeTimeout = const Duration(seconds: 12),
         _indexCooldown = const Duration(seconds: 30),
@@ -119,6 +124,7 @@ class SiriIntegration extends SiriEventsApi {
     SiriMemoryPageFetcher? memoryPageFetcher,
     SiriTaskPageFetcher? taskPageFetcher,
     SiriConversationPageFetcher? conversationPageFetcher,
+    ConversationApi? conversationApi,
     Future<bool> Function(String route, String uid, int generation)? routeOpener,
     Duration prepareTimeout = const Duration(milliseconds: 1500),
     Duration nativeTimeout = const Duration(seconds: 12),
@@ -133,7 +139,9 @@ class SiriIntegration extends SiriEventsApi {
         _testMemoryPageFetcher = memoryPageFetcher,
         _testTaskPageFetcher = taskPageFetcher,
         _testConversationPageFetcher = conversationPageFetcher,
+        _testConversationApi = conversationApi,
         _testRouteOpener = routeOpener,
+        _testBuild = 'test',
         _prepareTimeout = prepareTimeout,
         _nativeTimeout = nativeTimeout,
         _indexCooldown = indexCooldown,
@@ -152,7 +160,9 @@ class SiriIntegration extends SiriEventsApi {
   final SiriMemoryPageFetcher? _testMemoryPageFetcher;
   final SiriTaskPageFetcher? _testTaskPageFetcher;
   final SiriConversationPageFetcher? _testConversationPageFetcher;
+  final ConversationApi? _testConversationApi;
   final Future<bool> Function(String route, String uid, int generation)? _testRouteOpener;
+  final String? _testBuild;
   final Duration _prepareTimeout;
   final Duration _nativeTimeout;
   final Duration _indexCooldown;
@@ -201,6 +211,11 @@ class SiriIntegration extends SiriEventsApi {
   Timer? _removalRetry;
   int _retryAttempt = 0;
   static const _maxPendingRemovalIds = 256;
+
+  /// Fenced ids are only compared, never sent, so their bound is memory. An account's old completed
+  /// tasks and replaced memories run to thousands, and each breach costs a wipe and a full refill.
+  static const _maxFencedIds = 20000;
+  static const _refreshStampKey = 'siriOwnerWideRefresh';
   int _projectionEpoch = 0;
   int _minimumSourceEpoch = 0;
   bool _repairRequired = false;
@@ -232,7 +247,11 @@ class SiriIntegration extends SiriEventsApi {
       try {
         return await operation().timeout(_nativeTimeout);
       } on TimeoutException {
-        if (indexWork) _indexSuspendedUntil = clock.now().add(_indexCooldown);
+        if (indexWork) {
+          _indexSuspendedUntil = clock.now().add(_indexCooldown);
+          // The native side may empty the index to recover, so the next launch checks it in full.
+          _forgetOwnerWideRefresh();
+        }
         rethrow;
       }
     });
@@ -286,10 +305,10 @@ class SiriIntegration extends SiriEventsApi {
 
   void _checkFenceBudget() {
     if (_repairRequired || _uid == null) return;
-    final count = _pendingRemovals.values.fold<int>(0, (n, ids) => n + ids.length) +
-        _suppressedIds.values.fold<int>(0, (n, ids) => n + ids.length) +
-        _eligibilityFence.values.fold<int>(0, (n, ids) => n + ids.length);
-    if (count <= _maxPendingRemovalIds) return;
+    final removals = _pendingRemovals.values.fold<int>(0, (n, ids) => n + ids.length) +
+        _suppressedIds.values.fold<int>(0, (n, ids) => n + ids.length);
+    final fenced = _eligibilityFence.values.fold<int>(0, (n, ids) => n + ids.length);
+    if (removals <= _maxPendingRemovalIds && fenced <= _maxFencedIds) return;
     _repairRequired = true;
     for (final ids in _pendingRemovals.values) {
       ids.clear();
@@ -352,7 +371,8 @@ class SiriIntegration extends SiriEventsApi {
         }
         _pendingReconciles.clear();
         _retryAttempt = 0;
-        unawaited(refreshOwnerWideIndex());
+        _forgetOwnerWideRefresh();
+        unawaited(_refreshAndRemember(uid));
       } catch (error) {
         Logger.debug('Siri owner repair failed: $error');
         _retryLater(uid, generation);
@@ -400,8 +420,9 @@ class SiriIntegration extends SiriEventsApi {
     if (_uid != uid || _accountGeneration != generation) return;
     if (_repairRequired) return;
     _pendingRemovals[type]!.addAll(ids.where((id) => id.isNotEmpty));
-    _checkFenceBudget();
     await _flushPendingWork(uid, generation);
+    // One call removes any number of ids; only ids it could not remove count against the budget.
+    if (_currentOwner(uid, generation)) _checkFenceBudget();
   }
 
   void queueUpsertMemories(List<Memory> rows, {bool restoreDeleted = false}) {
@@ -535,7 +556,7 @@ class SiriIntegration extends SiriEventsApi {
       }
       _minimumSourceEpoch = _nextEpoch();
     } else {
-      if (_pendingReconciles.isNotEmpty) _ownerWideRefreshAt = null;
+      if (_pendingReconciles.isNotEmpty) _forgetOwnerWideRefresh();
       _pendingReconciles.clear();
       _removalRetry?.cancel();
       _removalRetry = null;
@@ -560,6 +581,7 @@ class SiriIntegration extends SiriEventsApi {
       _uid = null;
       _nativeGeneration = null;
       try {
+        _forgetOwnerWideRefresh();
         final nativeGeneration = await _nativeOperation(_host.wipe);
         if (generation == _accountGeneration) _nativeGeneration = nativeGeneration;
       } catch (error) {
@@ -575,35 +597,63 @@ class SiriIntegration extends SiriEventsApi {
   }
 
   void _scheduleOwnerWideRefresh(String uid, int generation) {
-    final now = DateTime.now();
+    final now = clock.now();
     if (_ownerWideRefreshUid == uid &&
         _ownerWideRefreshAt != null &&
         now.difference(_ownerWideRefreshAt!) < const Duration(days: 1)) {
       return;
     }
+    if (_refreshedWithinADay(uid, now)) return;
     _ownerWideRefreshUid = uid;
     _ownerWideRefreshAt = now;
     Timer(const Duration(seconds: 2), () async {
       try {
         if (_uid != uid || _accountGeneration != generation || !await isEnabled()) return;
-        await refreshOwnerWideIndex();
+        await _refreshAndRemember(uid);
       } catch (error) {
         Logger.debug('Siri deferred owner-wide refresh failed: $error');
       }
     });
   }
 
+  /// A refresh pages the account's tasks, conversations and memories, up to 200 requests. The day it
+  /// buys outlives the process: the native index does too. An update may rebuild that index, so the
+  /// saved time counts only for the build that wrote it.
+  String get _refreshStampBuild => _testBuild ?? PlatformManager.instance.appBuild;
+
+  bool _refreshedWithinADay(String uid, DateTime now) {
+    final stamp = SharedPreferencesUtil().getString(_refreshStampKey).split('|');
+    if (stamp.length != 3 || stamp[0] != uid || stamp[1] != _refreshStampBuild) return false;
+    final age = now.millisecondsSinceEpoch - (int.tryParse(stamp[2]) ?? 0);
+    return age >= 0 && age < const Duration(days: 1).inMilliseconds;
+  }
+
+  void _forgetOwnerWideRefresh() {
+    _ownerWideRefreshAt = null;
+    unawaited(SharedPreferencesUtil().remove(_refreshStampKey));
+  }
+
+  Future<void> _refreshAndRemember(String uid) async {
+    final answered = await refreshOwnerWideIndex();
+    final indexed =
+        _pendingReconciles.isEmpty && !_repairRequired && !(_indexSuspendedUntil?.isAfter(clock.now()) ?? false);
+    if (!answered || !indexed || _uid != uid) return;
+    await SharedPreferencesUtil()
+        .saveString(_refreshStampKey, '$uid|$_refreshStampBuild|${clock.now().millisecondsSinceEpoch}');
+  }
+
   /// Runs outside UI pagination and only reconciles an authoritative, complete
   /// traversal. A capped, truncated, decoded-partial, or failed page is additive.
-  Future<void> refreshOwnerWideIndex() async {
+  /// Whether the server answered every page it was asked for in full; a capped traversal still counts.
+  Future<bool> refreshOwnerWideIndex() async {
     final uid = _uid;
     final generation = _accountGeneration;
-    if (!_isIOS || uid == null) return;
-    await _refreshOwnerWideTasks(uid, generation);
-    if (_uid != uid || generation != _accountGeneration) return;
-    await _refreshOwnerWideConversations(uid, generation);
-    if (_uid != uid || generation != _accountGeneration) return;
-    await refreshAuthoritativeMemories();
+    if (!_isIOS || uid == null) return false;
+    final tasks = await _refreshOwnerWideTasks(uid, generation);
+    if (_uid != uid || generation != _accountGeneration) return false;
+    final conversations = await _refreshOwnerWideConversations(uid, generation);
+    if (_uid != uid || generation != _accountGeneration) return false;
+    return await refreshAuthoritativeMemories() && tasks && conversations;
   }
 
   /// A confirmed external task batch (for example Apple Reminders sync) can
@@ -614,12 +664,13 @@ class SiriIntegration extends SiriEventsApi {
     await _refreshOwnerWideTasks(uid, _accountGeneration);
   }
 
-  Future<void> _refreshOwnerWideTasks(String uid, int generation) async {
+  Future<bool> _refreshOwnerWideTasks(String uid, int generation) async {
     final sourceEpoch = _nextEpoch();
     const limit = 100;
     const maxPages = 50;
     final rows = <ActionItemWithMetadata>[];
     var complete = true;
+    var answered = true;
     for (final completed in [false, true]) {
       var sectionComplete = false;
       for (var page = 0; page < maxPages; page++) {
@@ -632,12 +683,17 @@ class SiriIntegration extends SiriEventsApi {
               .timeout(const Duration(seconds: 10));
         } catch (error) {
           Logger.debug('Siri task traversal failed: $error');
+          answered = false;
           break;
         }
-        if (_uid != uid || generation != _accountGeneration) return;
-        if (result is! ApiSuccess<ActionItemsResponse>) break;
+        if (_uid != uid || generation != _accountGeneration) return false;
+        if (result is! ApiSuccess<ActionItemsResponse>) {
+          answered = false;
+          break;
+        }
         final data = result.data;
-        if (result.rejectedRows > 0 || result.truncated || data.truncated) break;
+        if (result.truncated || data.truncated) answered = false;
+        if (result.rejectedRows > 0 || !answered) break;
         rows.addAll(data.actionItems);
         if (!data.hasMore) {
           sectionComplete = true;
@@ -646,59 +702,87 @@ class SiriIntegration extends SiriEventsApi {
       }
       complete = complete && sectionComplete;
     }
-    if (_uid != uid || generation != _accountGeneration) return;
+    if (_uid != uid || generation != _accountGeneration) return false;
     if (complete) {
       await _enqueueIndex((siri) => siri.reconcileTasks(rows, includeCompleted: true, sourceEpoch: sourceEpoch));
     } else if (rows.isNotEmpty) {
       await _enqueueIndex((siri) => siri.upsertTasks(rows, sourceEpoch: sourceEpoch));
     }
+    return answered;
   }
 
-  Future<void> _refreshOwnerWideConversations(String uid, int generation) async {
+  Future<bool> _refreshOwnerWideConversations(String uid, int generation) async {
     final sourceEpoch = _nextEpoch();
+    // Allow the server's 24s read and 2s finish window to return Retry-After on either attempt.
+    const pageTimeout = Duration(seconds: 30);
     const limit = 100;
     const maxPages = 50;
     const maxEligible = 2000;
     final cutoff = DateTime.now().subtract(const Duration(days: 180));
     final rows = <ServerConversation>[];
+    var offset = 0;
+    String? cursor;
     var complete = false;
+    var answered = true;
     for (var page = 0; page < maxPages; page++) {
       ApiResult<List<ServerConversation>> result;
+      int? storageCount;
+      var headers = const ConversationPageHeaders();
       try {
         Future<ApiResult<List<ServerConversation>>> fetch() =>
-            _testConversationPageFetcher?.call(limit: limit, offset: page * limit, startDate: cutoff) ??
-            ConversationApi(baseUrl: Env.apiBaseUrl ?? '').list(
+            _testConversationPageFetcher?.call(limit: limit, offset: offset, startDate: cutoff) ??
+            (_testConversationApi ?? ConversationApi(baseUrl: Env.apiBaseUrl ?? '')).list(
               limit: limit,
-              offset: page * limit,
+              offset: offset,
+              cursor: cursor,
+              acceptVerifiedPrefix: true,
+              onStorageCount: (count) => storageCount = count,
+              onPageHeaders: (pageHeaders) => headers = pageHeaders,
               statuses: const [ConversationStatus.completed],
               startDate: cutoff,
             );
-        result = await fetch().timeout(const Duration(seconds: 10));
+        result = await fetch().timeout(pageTimeout);
         if (result is ApiFailure<List<ServerConversation>> && result.problem.kind == ApiProblemKind.rateLimited) {
           await _delay(result.problem.retryAfter ?? const Duration(seconds: 2));
-          if (_uid != uid || generation != _accountGeneration) return;
-          result = await fetch().timeout(const Duration(seconds: 10));
+          if (_uid != uid || generation != _accountGeneration) return false;
+          result = await fetch().timeout(pageTimeout);
         }
       } catch (error) {
         Logger.debug('Siri conversation traversal failed: $error');
+        answered = false;
         break;
       }
-      if (_uid != uid || generation != _accountGeneration) return;
-      if (result is! ApiSuccess<List<ServerConversation>>) break;
-      if (result.rejectedRows > 0 || result.truncated) break;
+      if (_uid != uid || generation != _accountGeneration) return false;
+      if (result is! ApiSuccess<List<ServerConversation>>) {
+        answered = false;
+        break;
+      }
+      // Only a confirmed end permits pruning. A hidden run can advance storage
+      // even when no visible conversation was returned.
+      final advance = storageCount ?? result.data.length;
+      final more = headers.hasMore ?? (result.data.length >= limit);
+      if (result.rejectedRows > 0 ||
+          (result.truncated && headers.hasMore != true) ||
+          (more && (advance <= 0 || advance < result.data.length))) {
+        answered = false;
+        break;
+      }
       rows.addAll(result.data);
       if (rows.where((row) => siriConversationIsIndexable(row, DateTime.now())).length >= maxEligible) break;
-      if (result.data.length < limit) {
+      if (!more) {
         complete = true;
         break;
       }
+      offset += advance;
+      cursor = headers.nextCursor;
     }
-    if (_uid != uid || generation != _accountGeneration) return;
+    if (_uid != uid || generation != _accountGeneration) return false;
     if (complete) {
       await _enqueueIndex((siri) => siri.reconcileConversations(rows, coveredAfter: cutoff, sourceEpoch: sourceEpoch));
     } else if (rows.isNotEmpty) {
       await _enqueueIndex((siri) => siri.upsertConversations(rows, sourceEpoch: sourceEpoch));
     }
+    return answered;
   }
 
   Future<void> refreshSession(User user) async {
@@ -860,10 +944,10 @@ class SiriIntegration extends SiriEventsApi {
   /// The normal Memories view can be useful-now or device filtered. Read the
   /// owner-wide all view separately before removing any absent private item.
   /// A failed, truncated or capped traversal remains additive only.
-  Future<void> refreshAuthoritativeMemories() async {
+  Future<bool> refreshAuthoritativeMemories() async {
     final uid = _uid;
     final generation = _accountGeneration;
-    if (!_isIOS || uid == null) return;
+    if (!_isIOS || uid == null) return false;
     final sourceEpoch = _nextEpoch();
     const limit = 100;
     const maxPages = 50;
@@ -872,14 +956,16 @@ class SiriIntegration extends SiriEventsApi {
     var offset = 0;
     String? cursor;
     var complete = false;
+    var answered = true;
     try {
       for (var page = 0; page < maxPages; page++) {
         final result =
             await (_testMemoryPageFetcher?.call(limit: limit, offset: cursor == null ? offset : 0, cursor: cursor) ??
                     getMemoriesResult(limit: limit, offset: cursor == null ? offset : 0, cursor: cursor))
                 .timeout(const Duration(seconds: 10));
-        if (_uid != uid || _accountGeneration != generation) return;
-        if (!result.ok || result.truncated) break;
+        if (_uid != uid || _accountGeneration != generation) return false;
+        answered = result.ok && !result.truncated;
+        if (!answered) break;
         rows.addAll(result.memories.where((row) => seen.add(row.id)));
         if (result.nextCursor != null) {
           if (result.nextCursor == cursor) break;
@@ -894,14 +980,15 @@ class SiriIntegration extends SiriEventsApi {
       }
     } catch (error) {
       Logger.debug('Siri authoritative memory fetch failed: $error');
-      return;
+      return false;
     }
-    if (_uid != uid || _accountGeneration != generation) return;
+    if (_uid != uid || _accountGeneration != generation) return false;
     if (complete) {
       await _enqueueIndex((siri) => siri.reconcileMemories(rows, sourceEpoch: sourceEpoch));
     } else if (rows.isNotEmpty) {
       await _enqueueIndex((siri) => siri.upsertMemories(rows, sourceEpoch: sourceEpoch));
     }
+    return answered;
   }
 
   Future<void> upsertTasks(List<ActionItemWithMetadata> rows, {int? sourceEpoch}) async {
@@ -1000,7 +1087,7 @@ class SiriIntegration extends SiriEventsApi {
     if (!_isIOS) return;
     await _nativeOperation(() => _host.setEnabled(enabled));
     if (enabled && _uid != null) {
-      _ownerWideRefreshAt = null;
+      _forgetOwnerWideRefresh();
       _scheduleOwnerWideRefresh(_uid!, _accountGeneration);
     }
   }
@@ -1046,6 +1133,10 @@ class SiriIntegration extends SiriEventsApi {
 
   @override
   Future<void> setListening(bool enabled) async {
+    // A cold start reaches this before the app is up; the record button exists once Home does.
+    if (enabled && _testListeningCapture == null && !await HomeNavigation.whenMounted()) {
+      throw StateError('Omi is not ready');
+    }
     final capture = _testListeningCapture ??
         (() {
           final context = globalNavigatorKey.currentContext;
@@ -1055,7 +1146,18 @@ class SiriIntegration extends SiriEventsApi {
           return (
             start: () async {
               if (provider.liveCaptureSource == null) {
-                await provider.streamDeviceRecording(device: device.capabilityNormalizedDevice);
+                if (device.isConnected) {
+                  await provider.streamDeviceRecording(device: device.capabilityNormalizedDevice, userInitiated: true);
+                } else {
+                  // The record button's own start. Where the button is hidden, the pill asks for a device.
+                  if (!provider.canStartPhoneMic) {
+                    throw PlatformException(
+                        code: 'device_required', message: 'Connect an Omi device to record conversations.');
+                  }
+                  final error = await startPhoneMicFrom(context);
+                  if (error is MicrophonePermissionDenied) throw PlatformException(code: 'mic_permission_denied');
+                  if (error != null) throw error;
+                }
               }
               if (provider.isPaused) await provider.resumeDeviceRecording(source: CaptureMuteSource.siri);
             },
@@ -1065,13 +1167,9 @@ class SiriIntegration extends SiriEventsApi {
                 (provider.liveCaptureSource != null ||
                     provider.isPendantBatchRecording ||
                     (!enabled && provider.isPendantAwaitingReconnect)),
-            deviceConnected: () => device.isConnected,
           );
         })();
     if (enabled) {
-      if (!capture.deviceConnected()) {
-        throw PlatformException(code: 'device_required', message: 'Connect an Omi device to record conversations.');
-      }
       if (!capture.listening()) {
         await capture.start();
         if (!capture.listening()) throw PlatformException(code: 'recording_off');

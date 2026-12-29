@@ -51,6 +51,9 @@ additional policy fields require a production processing port before wiring.
 | --- | --- |
 | F18 keeps the earlier wake, clamps the timeout and retains BYOK evidence. | `TestF18QuietArmKeepsEarlierWakeAndKeyEvidence` |
 | F19 ignores an old wake, reserves a successor with unknown lease evidence, fences a reconnect and atomically retires a successful quiet admission. | `TestF19QuietSuccessorBeforeAdmissionAndReconnectFence`, `TestF19QuietAdmissionBindsAndRetiresCurrentCheck` |
+| F22 respects managed captures, clock runs, explicit stops and v3 ownership of recording and card boundaries. | `TestAbsorbPreservesConversationBoundaries` |
+| F22 never assigns a new voice the onboarding speaker number. | `TestAbsorbSkipsReservedSpeakerNumber` |
+| F22 keeps speaker numbers stable for each provider scope and label. | `TestAbsorbKeepsProviderSpeakerBindings` |
 | F23 claims all sources atomically, rejects a foreign generation, and checks source ownership again before sealing. | `TestF23MergeAdmissionIsAllOrNothingAndSealRechecksOwnership` |
 | F24 and F36 reuse the sealed target, reject rollback before target retraction, and restore only still-bound sources. | `TestF24AndF36RollbackWaitsForTargetRetractionAndSealedRetryKeepsTarget` |
 | F28 reuses the enrichment outbox, preserves its pending window and dispatch binding, blocks BYOK, and parks expired debt. | `TestF28ConcurrentSummaryRepairReusesTheOutboxAndOldestDeadline`, `TestF28SummaryRepairBlocksBYOKAndParksExpiredDebt` |

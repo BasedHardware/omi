@@ -14,7 +14,7 @@ abstract final class ConversationDetailMeta {
   /// A speaker id is a person only when the server says so ([speakers] is countable): capture
   /// restarts its numbering per reconnect and uploaded chunk, so a long recording's raw ids can
   /// run into the thousands. Otherwise unnamed voices are not counted, and [uncounted] says some
-  /// spoke.
+  /// spoke. Speech the diarizer placed with no voice is not one more person.
   static ({List<String> named, int unnamed, bool uncounted}) participants(
     List<TranscriptSegment> segments, {
     required String you,
@@ -24,16 +24,17 @@ abstract final class ConversationDetailMeta {
     final named = EpisodePresentation.participants(segments, const [], SpeakerNames.contextFreeL10n(),
         ownerLabel: you, personName: personName);
     final unnamedIds = <int>{};
+    var unplaced = false;
     for (final segment in segments) {
       if (segment.isUser || segment.speakerId == omiSpeakerId) continue;
       final personId = segment.personId;
       final name = personId == null ? null : personName?.call(personId)?.trim();
       if (name == null || name.isEmpty) {
-        unnamedIds.add(segment.speakerId);
+        segment.isUnplacedSpeech ? unplaced = true : unnamedIds.add(segment.speakerId);
       }
     }
     if (speakers == null || !speakers.countable || unnamedIds.length > SpeakerNames.maxUnnamedVoices) {
-      return (named: named, unnamed: 0, uncounted: unnamedIds.isNotEmpty);
+      return (named: named, unnamed: 0, uncounted: unnamedIds.isNotEmpty || unplaced);
     }
     final participants = speakers.participantSpeakerIds.toSet();
     return (named: named, unnamed: unnamedIds.where(participants.contains).length, uncounted: false);

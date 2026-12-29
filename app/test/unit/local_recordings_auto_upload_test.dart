@@ -23,7 +23,7 @@ void main() {
   });
   String name(String marker) => 'audio_${marker}_opus_16000_1_fs320_1720000000.bin';
   Future<void> audio(String marker) async {
-    await File('${dir.path}/${name(marker)}').writeAsBytes([1, 0, 0, 0, 5]);
+    await nativeReceipt(await File('${dir.path}/${name(marker)}').writeAsBytes([1, 0, 0, 0, 5]));
   }
 
   test('native intake is idempotent by filename, preserves metadata and skips overflow', () async {
@@ -184,11 +184,15 @@ void main() {
       final rawCalls = !httpClient && RegExp(r'uploadLocalFilesV2\s*\(|fetchSyncJobStatus\s*\(').hasMatch(source);
       // The owner-cancel client (DELETE only) and the owner-authenticated held-audio local-replay
       // client (GET/POST held-audio only) may name the resource; neither can upload audio nor poll jobs.
+      // Exempt only the metadata check. A second URL or a job path in this file must still fail.
+      final paths = file.path.endsWith('backend/http/api/sync_privacy_check.dart')
+          ? source.replaceFirst("v2/sync-local-files/privacy-check'", '')
+          : source;
       final rawPath = !httpClient &&
           !file.path.endsWith('backend/http/api_edge_throttle_telemetry.dart') &&
           !file.path.endsWith('backend/http/api/sync_job_cancel.dart') &&
           !file.path.endsWith('backend/http/api/held_local_replay.dart') &&
-          source.contains('sync-local-files');
+          paths.contains('sync-local-files');
       final raw = rawCalls || rawPath;
       if (gated || raw) offenders.add(file.path);
     }

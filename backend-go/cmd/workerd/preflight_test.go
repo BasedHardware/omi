@@ -272,6 +272,7 @@ func TestSessionConfigPreflightAndRuntimeAgree(t *testing.T) {
 		{"GO_BATCH_SESSION_BUCKET", "bad/bucket", false},
 		{"GO_BATCH_SESSION_NAMESPACE", "wrong", false},
 		{"GO_BATCH_SESSION_SUMMARY_QUEUE", "queue", false},
+		{"GO_BATCH_SESSION_SUMMARY_QUEUE", "projects/demo/locations//queues/enrichment", false},
 		{"GO_BATCH_SESSION_SUMMARY_HANDLER", "http://handler", false},
 		{"GO_BATCH_SESSION_SUMMARY_INVOKER", "", false},
 		{"MODULATE_API_KEY", "", false},

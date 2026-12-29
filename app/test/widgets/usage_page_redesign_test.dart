@@ -105,6 +105,20 @@ void main() {
     expect(buckets.peakIndex(UsageMetric.words), 1);
   });
 
+  testWidgets('a single count has only whole-number ticks', (tester) async {
+    await tester.pumpWidget(app(Scaffold(
+        body: UsageChart(
+      history: [point('2026-09-08', words: 1)],
+      period: 'monthly',
+      metric: UsageMetric.words,
+      now: DateTime(2026, 9, 26),
+      onMetricChanged: (_) {},
+    ))));
+    final data = tester.widget<BarChart>(find.byType(BarChart)).data;
+    expect(data.titlesData.leftTitles.sideTitles.interval, 1);
+    expect(data.gridData.horizontalInterval, 1);
+  });
+
   testWidgets('chart switches its only metric; future slots are faint nonzero outlines', (tester) async {
     final now = DateTime(2026, 9, 26, 21);
     final history = [point('2026-09-01', words: 100), point('2026-09-08', words: 9600)];
@@ -531,5 +545,38 @@ void main() {
 
     expect(find.text('Failed to load usage data. Please try again later.'), findsOneWidget);
     expect(find.text('Manage Plan'), findsNothing);
+  });
+
+  testWidgets('a period that failed to load says so and offers Try Again', (tester) async {
+    var fails = true;
+    final provider = UsageProvider(
+      deviceTimeZone: () async => 'UTC',
+      usageRequest: ({required String period, required String? timeZone}) async => period == 'today'
+          ? UserUsageResponse(today: stats(), history: [])
+          : fails
+              ? null
+              : UserUsageResponse(monthly: stats(), history: []),
+    );
+    addTearDown(provider.dispose);
+    Future<void> frames() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await provider.fetchUsageStats(period: 'today');
+    await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
+    await tester.tap(find.text('Month'));
+    await provider.fetchUsageStats(period: 'monthly');
+    await frames();
+
+    final retry = find.text('Try Again');
+    expect(retry, findsOneWidget);
+    fails = false;
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await frames();
+    expect(retry, findsNothing);
+    expect(provider.monthlyUsage, isNotNull);
   });
 }

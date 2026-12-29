@@ -31,10 +31,14 @@ class _PhoneCallSettingsPageState extends State<PhoneCallSettingsPage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.phoneCallSettingsTitle)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.phoneCallSettingsTitle)),
       body: Consumer<PhoneCallProvider>(
         builder: (context, provider, _) {
-          if (!provider.numbersLoaded) return const OmiLoadingState();
+          if (!provider.numbersLoaded) {
+            return provider.numbersLoadFailed
+                ? OmiErrorState(message: l10n.couldNotLoadPage, onRetry: provider.loadVerifiedNumbers)
+                : const OmiLoadingState();
+          }
           if (provider.verifiedNumbers.isEmpty) {
             return OmiEmptyState(
               icon: Icons.phone_outlined,

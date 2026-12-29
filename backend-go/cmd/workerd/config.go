@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -13,15 +14,18 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/api/idtoken"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 const gateAbandoned queue.Cause = "gate_abandoned"
 
 type config struct {
+	syncJobs                             http.Handler
 	sessionHandler                       http.Handler
 	policy                               queue.Config
 	erase                                eraseConfig
@@ -48,6 +52,7 @@ type config struct {
 	syncControlAudience                  string
 	syncAdmissionCaller, syncOperator    string
 	session                              sessionConfig
+	postFenceStall                       time.Duration
 }
 
 type lookupEnv func(string) (string, bool)
@@ -94,13 +99,17 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 	if migrate {
 		return cfg, nil
 	}
+	// Live consumers stay unbound until their native settlement paths exist.
+	if err := cfg.readSyncJobs(lookup, idtoken.Validate); err != nil {
+		return config{}, err
+	}
 	if err := cfg.readWorkerConfig(lookup); err != nil {
 		return config{}, err
 	}
 	if err := cfg.readEraseConfig(lookup); err != nil {
 		return config{}, err
 	}
-	if err := cfg.session.read(lookup); err != nil {
+	if err := cfg.session.readAll(lookup); err != nil {
 		return config{}, err
 	}
 	if err := cfg.readIntakeConfig(lookup); err != nil {
@@ -122,6 +131,9 @@ func (c *config) readWorkerConfig(lookup lookupEnv) error {
 		return dbErr
 	}
 	c.firestoreDatabase = database
+	if err := c.readPostFenceStall(lookup); err != nil {
+		return err
+	}
 	if err := crypt.Check(c.encryptionSecret); err != nil {
 		return fmt.Errorf("ENCRYPTION_SECRET: %w", err)
 	}
@@ -144,6 +156,30 @@ func (c *config) readWorkerConfig(lookup lookupEnv) error {
 		return err
 	}
 	return c.readSyncFinalizationControls(lookup)
+}
+
+// faultProject is the only project in which the post-fence stall may be set.
+const faultProject = "based-hardware-dev"
+
+// readPostFenceStall reads a staging-only fault for the SCA-9064 close-drill
+// rehearsal: an admission that passed the store's acceptance fence waits this
+// long before COMMIT. workerd refuses to start when the variable is set at all,
+// even empty, unless FIRESTORE_PROJECT is the dev project, so no production
+// configuration can activate it.
+func (c *config) readPostFenceStall(lookup lookupEnv) error {
+	raw, set := lookup("GO_BATCH_FAULT_POST_FENCE_STALL")
+	if !set {
+		return nil
+	}
+	if c.firestoreProject != faultProject {
+		return errors.New("GO_BATCH_FAULT_POST_FENCE_STALL is allowed only with FIRESTORE_PROJECT=" + faultProject)
+	}
+	stall, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil || stall <= 0 || stall > 5*time.Minute {
+		return errors.New("GO_BATCH_FAULT_POST_FENCE_STALL must be a duration in (0, 5m]")
+	}
+	c.postFenceStall = stall
+	return nil
 }
 
 func (c *config) readFinalizationAdapters(lookup lookupEnv) error {
@@ -307,6 +343,7 @@ func isLoopbackHost(host string) bool {
 func (c *config) readPolicy(lookup lookupEnv) error {
 	p := &c.policy
 	p.GateAbandoned = gateAbandoned
+	p.BeforeConnect = pg.DetectDisconnects
 	settings := []struct {
 		name             string
 		defaultValue     int
@@ -337,4 +374,13 @@ func (c *config) readPolicy(lookup lookupEnv) error {
 		setting.set(value)
 	}
 	return nil
+}
+
+func openPostgresPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	cfg.BeforeConnect = pg.DetectDisconnects
+	return pgxpool.NewWithConfig(ctx, cfg)
 }

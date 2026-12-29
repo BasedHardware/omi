@@ -222,6 +222,7 @@ def test_get_executor_metrics_returns_all_pools():
         'quiet_replay',
         'critical',
         'db',
+        'mcp_auth',
         'free_allowance',
         'read_cache_shadow',
         'record_barrier',
@@ -237,6 +238,7 @@ def test_get_executor_metrics_returns_all_pools():
         'speaker_tag_verify',
         'cimd',
         'open_loops',
+        'speaker_label_offer',
     }
     assert expected <= names
     assert names == {executor.name for executor in _ALL_EXECUTORS}
@@ -397,13 +399,14 @@ def test_submit_with_context_logs_byok_quota_halt_without_traceback(caplog):
     assert not any('openrouter.ai/settings/credits' in record.message for record in caplog.records)
 
 
-def test_submit_with_context_logs_openrouter_404_and_in_flight_budget_without_traceback(caplog):
+def test_submit_with_context_logs_openrouter_404_and_in_flight_budget_without_traceback(caplog, monkeypatch):
     """Raw OpenRouter 404 restriction and 402 in-flight budget halts stay WARNING with no traceback."""
     import httpx
     import openai
 
     from utils.byok import set_byok_uid, set_validated_byok_keys
 
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
     request = httpx.Request('POST', 'https://openrouter.ai/api/v1/chat/completions')
     workspace_body = {
         'error': {
@@ -433,7 +436,7 @@ def test_submit_with_context_logs_openrouter_404_and_in_flight_budget_without_tr
 
     set_validated_byok_keys({'openrouter': 'sk-or-byok-unit'}, 'uid_byok_executors')
     try:
-        for err, expected_class in ((workspace_err, 'byok_invalid_key'), (in_flight_err, 'byok_rate_limit')):
+        for err, expected_class in ((workspace_err, 'byok_route_unavailable'), (in_flight_err, 'byok_rate_limit')):
             caplog.clear()
             with caplog.at_level(logging.INFO, logger='utils.executors'):
                 future = submit_with_context(_test_executor, lambda e=err: (_ for _ in ()).throw(e))
@@ -501,6 +504,16 @@ async def test_drain_background_tasks_cancels_all():
     assert cancelled == 3
     for t in tasks:
         assert t.done()
+
+
+@pytest.mark.asyncio
+async def test_drain_background_tasks_lets_a_delivery_end_first_but_not_for_ever(monkeypatch):
+    monkeypatch.setattr('utils.executors.FINISH_ON_SHUTDOWN_SECONDS', 0.05)
+    quick = start_background_task(asyncio.sleep(0.01), name='quick-delivery', finish_on_shutdown=True)
+    stuck = start_background_task(asyncio.Event().wait(), name='stuck-delivery', finish_on_shutdown=True)
+    other = start_background_task(asyncio.Event().wait(), name='other')
+    assert await drain_background_tasks(timeout=2.0) == 2
+    assert not quick.cancelled() and stuck.cancelled() and other.cancelled()
 
 
 # ---------------------------------------------------------------------------

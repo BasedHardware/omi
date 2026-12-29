@@ -18,6 +18,7 @@ target_sources(app PRIVATE
   ../src/lib/core/battery_soc.c
   ../src/safe_mode.c
   ../src/dock_wake.c
+  ../src/nrf7002_park.c
   ../src/boot_telemetry.c
   ../src/boot_telemetry_logic.c
   ../src/diagnostics_packet.c

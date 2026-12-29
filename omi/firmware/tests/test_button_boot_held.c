@@ -29,6 +29,7 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
 
 /* A Zephyr characteristic expands to both a declaration and a value. */
 #undef BT_GATT_CHARACTERISTIC
@@ -43,13 +44,6 @@ static inline void sys_put_le16(uint16_t val, uint8_t dst[2])
     dst[1] = (uint8_t) (val >> 8);
 }
 
-static inline void sys_put_le32(uint32_t val, uint8_t dst[4])
-{
-    dst[0] = (uint8_t) (val & 0xFFU);
-    dst[1] = (uint8_t) ((val >> 8) & 0xFFU);
-    dst[2] = (uint8_t) ((val >> 16) & 0xFFU);
-    dst[3] = (uint8_t) ((val >> 24) & 0xFFU);
-}
 
 struct k_work {
     void (*handler)(struct k_work *work);

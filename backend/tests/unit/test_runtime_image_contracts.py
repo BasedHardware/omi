@@ -438,8 +438,6 @@ def test_pusher_dependency_probe_includes_jsonschema(contracts_module, checkout_
     assert not any(
         dependency == 'omi_plugin_sdk' or dependency.startswith('omi_plugin_sdk.') for dependency in dependencies
     )
-    assert 'utils.conversations.transcription_shadow' in closure
-    assert 'utils.sync.speaker_identity' in closure
     assert 'utils.sync.legacy_segment_core' not in closure
     assert not {dependency.split('.', 1)[0] for dependency in dependencies} & {
         'imageio_ffmpeg',
@@ -562,20 +560,6 @@ def test_image_smoke_is_network_isolated_and_uses_registered_entrypoint(contract
         "import tiktoken; tiktoken.encoding_for_model = lambda _: None; "
         "importlib.import_module('routers.pusher')"
     )
-
-
-def test_image_smoke_uses_registered_python_executable(contracts_module, monkeypatch):
-    calls = []
-
-    class Result:
-        returncode = 0
-
-    monkeypatch.setattr(contracts_module, 'third_party_dependency_modules', lambda _: ('torch',))
-    monkeypatch.setattr(contracts_module.subprocess, 'run', lambda command, check: calls.append(command) or Result())
-
-    assert contracts_module.smoke_image('omi-nllb:test', [_contract(contracts_module, 'nllb-translation')]) == 0
-
-    assert calls[0][:6] == ['docker', 'run', '--rm', '--network=none', '--entrypoint', 'python3']
 
 
 def test_build_smoke_uses_the_registered_dockerfile_and_context(contracts_module, monkeypatch):
@@ -798,6 +782,36 @@ def _registry_variant(tmp_path, mutate):
     path = tmp_path / 'runtime_images.json'
     path.write_text(json.dumps(payload), encoding='utf-8')
     return path
+
+
+def test_service_sources_cover_imports(contracts_module, checkout_graph):
+    trees, _ = checkout_graph
+    contracts = contracts_module.load_contracts()
+    registry = _registry()
+    assert contracts_module.service_scope_errors(contracts, registry, trees=trees) == []
+
+
+def test_service_sources_reject_incomplete_scopes(contracts_module, checkout_graph):
+    trees, _ = checkout_graph
+    contracts = contracts_module.load_contracts()
+    registry = _registry()
+    registry['services']['llm-gateway']['source_paths'].remove('backend/database')
+    registry['derived_services']['record-seal-worker']['source_paths'].remove(
+        'backend/scripts/record_seal_repair_job.py'
+    )
+    registry['services']['listen-edge']['source_paths'] = ['backend/edge']
+    registry['services']['diarizer']['source_paths'].remove('backend/utils/stt/diarization_turns.py')
+    registry['services']['pusher']['source_paths'] = ['backend/../backend']
+    errors = contracts_module.service_scope_errors(contracts, registry, trees=trees)
+    assert {e.split(':')[0] for e in errors} == {
+        'llm-gateway',
+        'record-seal-worker',
+        'listen-edge',
+        'pusher',
+        'diarizer',
+    }
+    assert any('backend/database/' in error for error in errors)
+    assert any('record_seal_repair_job.py' in error for error in errors)
 
 
 def test_role_map_is_complete(contracts_module):
@@ -1145,7 +1159,6 @@ def test_build_only_entries_are_validated(contracts_module, tmp_path, override, 
     [
         ('parakeet', {'utils.logging_config', 'utils.speakers.policy'}),
         ('diarizer', {'omi_logging', 'utils.logging_config', 'utils.stt.diarization_turns'}),
-        ('nllb-translation', {'omi_logging'}),
     ],
 )
 def test_copied_gpu_shims_do_not_probe_checkout_only_imports(contracts_module, checkout_graph, name, excluded_modules):
@@ -1166,7 +1179,6 @@ def test_gpu_batch_retry_cap_does_not_reach_cloud_tasks(contracts_module, checko
     gpu_contract = replace(contract, entrypoints=('diarizer.batch_pipeline_runtime',))
     closure = contracts_module.first_party_import_closure(gpu_contract, gpu_contract.entrypoints, _import_trees=trees)
     assert 'utils.capture.retry_cap' in closure
-    assert 'utils.sync.retry_hygiene' not in closure
     assert 'utils.cloud_tasks' not in closure
     assert not any(
         module.startswith('google.cloud.tasks')
@@ -1483,3 +1495,8 @@ def test_third_party_closure_leaves_patch_sensitive_python_markers_undecided(dep
     assert not applies("python_full_version == '3.11'")  # true only for 3.11.0
     assert not applies("python_full_version <= '3.11.99'")
     assert applies("python_full_version != '3.10.4'")
+
+
+def test_pr_source_closure_shares_repo_checkout():
+    workflow = (BACKEND_DIR.parent / '.github/workflows/repo-checks.yml').read_text()
+    assert "if: steps.contracts.outputs.runtime == 'true'\n        run: make runtime-image-source-closure" in workflow

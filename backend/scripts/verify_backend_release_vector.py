@@ -29,7 +29,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.cloud_run_scope import SELECTABLE, selected
 
-CLOUD_RUN_SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
+CLOUD_RUN_SERVICES = ('backend', 'backend-sync', 'backend-integration')
 LISTENER_SERVICE = 'backend-listen'
 MIN_CLOUD_RUN_TIMEOUT_SECONDS = 300
 DEFAULT_LATEST_READY_WAIT_SECONDS = 300.0
@@ -780,7 +780,7 @@ def preflight_listen_slot_a() -> None:
         }
     )['Listen URL map']
     try:
-        active = active_backend(route)
+        active = active_backend(route, allow_listend=True)
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError('production all-targets deploy requires a stable, reviewed Listen route') from exc
     if active != INCUMBENT:

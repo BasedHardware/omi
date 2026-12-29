@@ -334,7 +334,7 @@ def test_processing_run_external_raises_account_deletion_without_creating_lease(
     enqueue.assert_not_called()
 
 
-def test_run_external_boundaries_handle_account_deletion_cleanly(monkeypatch):
+def test_run_external_boundaries_handle_account_deletion_cleanly(monkeypatch, no_deletion_markers):
     from database import processing_attention as attention_db
 
     # 1. Interactive reprocess endpoint maps Conflict('account_deletion') to HTTP 403.
@@ -372,10 +372,9 @@ def test_run_external_boundaries_handle_account_deletion_cleanly(monkeypatch):
     monkeypatch.setattr(
         historical_summary.conversations_db,
         'get_conversation',
-        lambda _uid, _cid, **_kwargs: {'id': 'c2', 'status': 'completed'},
+        lambda _uid, _cid, **_kwargs: {'id': 'c2', 'status': 'completed', 'processing_tier': 'historical'},
     )
     monkeypatch.setattr(historical_summary.conversations_db, 'is_soft_deleted', lambda _row: False)
-    monkeypatch.setattr(historical_summary.historical_tier, 'is_historical', lambda _row: True)
     monkeypatch.setattr(historical_summary, 'present', lambda _s: False)
     monkeypatch.setattr(historical_summary, 'python_owns_finalization', lambda _row: True)
     monkeypatch.setattr(historical_summary, 'admit', lambda _uid, _cid: ['slot-1'])

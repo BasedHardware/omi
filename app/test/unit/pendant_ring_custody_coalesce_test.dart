@@ -119,7 +119,7 @@ void main() {
     }));
 
     time.elapse(interval - time.elapsed - tick);
-    await store.flush();
+    await c.pendingCheckpointWritesForTesting;
     expect(store.saves, before);
     expect(c.hasDeferredCheckpoint, isTrue);
     expect(onDisk()['ring_ranges'], isEmpty);
@@ -130,7 +130,7 @@ void main() {
 
     time.elapse(tick);
     expect(c.hasDeferredCheckpoint, isFalse);
-    await store.flush();
+    await c.pendingCheckpointWritesForTesting;
     expect(store.saves, before + 1);
     expect((onDisk()['ring_ranges'] as List).length, 10);
   });

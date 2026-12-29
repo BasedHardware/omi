@@ -1,3 +1,4 @@
+import asyncio
 from config import directory_routing
 import logging
 from typing import Awaitable, Callable, List, Optional
@@ -18,6 +19,8 @@ from utils.api_key_families import (
 from utils.executors import ExecutorSaturatedError, critical_executor, db_executor, run_blocking
 from utils.ladder_v1 import enforce_daily_cap
 from utils.mcp_key_telemetry import schedule_mcp_key_first_used
+from utils import feature_activity
+from config.on_demand_gates import MCP
 from config import ladder_v1 as ladder_policy
 from utils.log_sanitizer import sanitize
 from utils.observability.api_keys import record_api_key_repairs
@@ -28,6 +31,7 @@ from utils.mcp_memories import (
     build_mcp_default_memory_write_context,
 )
 from utils.other import endpoints as auth_endpoints
+from utils.other.list_budget import list_read_budget_for_request
 from utils.scopes import Scopes, has_scope
 
 logger = logging.getLogger(__name__)
@@ -120,7 +124,7 @@ async def get_uid_from_mcp_api_key(
     await _enforce_cutover_access(user_id, request)
     if not directory_routing.routing_off():
         await run_blocking(db_executor, auth_endpoints._resolve_request_plane_or_503, user_id, request=request)
-    await _enforce_ladder_api(user_id, response)
+    await _enforce_ladder_api(user_id, response, request=request)
     await _check_api_key_rate_limit_async(
         prefix="mcp",
         uid=user_id,
@@ -168,7 +172,9 @@ async def get_mcp_api_key_auth(
         await run_blocking(
             db_executor, auth_endpoints._resolve_request_plane_or_503, user_data["user_id"], request=request
         )
-    await _enforce_ladder_api(user_data["user_id"], response)
+    await _enforce_ladder_api(user_data["user_id"], response, request=request)
+    # Every REST /v1/mcp/* route authenticates here; the memory gate's MCP marker (config.on_demand_gates).
+    feature_activity.note(user_data["user_id"], MCP)
 
     return ApiKeyAuth(
         uid=user_data["user_id"],
@@ -178,7 +184,9 @@ async def get_mcp_api_key_auth(
     )
 
 
-def require_mcp_scope_auth(required_scope: str) -> Callable[..., Awaitable["ApiKeyAuth"]]:
+def require_mcp_scope_auth(
+    required_scope: str, *, policy_name: str = "mcp:read"
+) -> Callable[..., Awaitable["ApiKeyAuth"]]:
     """Build an ApiKeyAuth dependency using the hosted registry's scope requirement.
 
     Validate the verified credential context without normalizing its scopes here.
@@ -195,7 +203,7 @@ def require_mcp_scope_auth(required_scope: str) -> Callable[..., Awaitable["ApiK
             uid=auth.uid,
             app_id=auth.app_id,
             key_id=auth.key_id,
-            policy_name="mcp:read",
+            policy_name=policy_name,
         )
         return auth
 
@@ -203,10 +211,19 @@ def require_mcp_scope_auth(required_scope: str) -> Callable[..., Awaitable["ApiK
     return dependency
 
 
-def require_mcp_scope(required_scope: str) -> Callable[..., Awaitable[str]]:
-    """Build a UID dependency using the hosted registry's scope requirement."""
+def require_mcp_scope(
+    required_scope: str, *, auth_timeout_route: Optional[str] = None
+) -> Callable[..., Awaitable[str]]:
+    """Build a UID dependency using the hosted registry's scope requirement.
 
-    async def dependency(auth: "ApiKeyAuth" = Depends(get_mcp_api_key_auth)) -> str:
+    Validate the verified credential context without normalizing its scopes here.
+    Raw-key full-access normalization remains the authentication layer's policy.
+    Keep the existing aggregate MCP read budget on reads and writes; route-level
+    write budgets still compose after this dependency succeeds. ``auth_timeout_route``
+    bounds the complete auth and scope phase against that route's request deadline.
+    """
+
+    async def authorize(auth: "ApiKeyAuth") -> str:
         if not has_scope(auth.scopes, required_scope):
             raise HTTPException(status_code=403, detail=f"Insufficient permissions. Required scope: {required_scope}")
         await _check_api_key_rate_limit_async(
@@ -218,7 +235,36 @@ def require_mcp_scope(required_scope: str) -> Callable[..., Awaitable[str]]:
         )
         return auth.uid
 
-    dependency.__name__ = f"get_uid_with_mcp_{required_scope.replace('.', '_')}"
+    if auth_timeout_route is None:
+
+        async def dependency(auth: "ApiKeyAuth" = Depends(get_mcp_api_key_auth)) -> str:
+            return await authorize(auth)
+
+    else:
+
+        async def dependency(
+            request: Request,
+            response: Response,
+            api_key: str = Security(api_key_header),
+        ) -> str:
+            budget = list_read_budget_for_request(request, route=auth_timeout_route)
+
+            async def authenticate_and_authorize() -> str:
+                auth = await get_mcp_api_key_auth(api_key=api_key, request=request, response=response)
+                return await authorize(auth)
+
+            try:
+                return await asyncio.wait_for(authenticate_and_authorize(), timeout=budget.remaining_seconds)
+            except asyncio.TimeoutError as error:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Authentication temporarily unavailable. Try again shortly.",
+                    headers={"Retry-After": "1"},
+                ) from error
+
+    suffix = f"_{auth_timeout_route}" if auth_timeout_route else ""
+    dependency.__name__ = f"get_uid_with_mcp_{required_scope.replace('.', '_')}{suffix}"
+    dependency.required_scope = required_scope
     return dependency
 
 
@@ -323,7 +369,7 @@ async def get_api_key_auth(
         await run_blocking(
             db_executor, auth_endpoints._resolve_request_plane_or_503, user_data["user_id"], request=request
         )
-    await _enforce_ladder_api(user_data["user_id"], response)
+    await _enforce_ladder_api(user_data["user_id"], response, request=request)
 
     return ApiKeyAuth(
         uid=user_data["user_id"],
@@ -507,6 +553,16 @@ async def get_uid_with_conversations_write(auth: ApiKeyAuth = Depends(get_api_ke
     return auth.uid
 
 
+async def get_auth_for_conversation_delete(
+    cascade: bool = False,
+    auth: ApiKeyAuth = Depends(get_auth_with_conversations_write),
+) -> ApiKeyAuth:
+    if cascade:
+        write_context = get_developer_memory_default_memory_write_auth_context(auth)
+        await get_developer_memory_default_memory_write_context(write_context)
+    return auth
+
+
 async def get_uid_with_conversations_from_segments_write(
     auth: ApiKeyAuth = Depends(get_auth_with_conversations_write),
     request: Request = None,
@@ -525,44 +581,6 @@ async def get_uid_with_conversations_from_segments_write(
         auth=auth,
         policy_name="dev:conversations_from_segments",
     )
-    return auth.uid
-
-
-async def get_auth_with_memories_read(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> ApiKeyAuth:
-    if not has_scope(auth.scopes, Scopes.MEMORIES_READ):
-        raise HTTPException(status_code=403, detail=f"Insufficient permissions. Required scope: {Scopes.MEMORIES_READ}")
-    await _check_api_key_rate_limit_async(
-        prefix="dev",
-        uid=auth.uid,
-        app_id=auth.app_id,
-        key_id=auth.key_id,
-        policy_name="dev:memories_read",
-    )
-    return auth
-
-
-async def get_uid_with_memories_read(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> str:
-    await get_auth_with_memories_read(auth)
-    return auth.uid
-
-
-async def get_auth_with_memories_write(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> ApiKeyAuth:
-    if not has_scope(auth.scopes, Scopes.MEMORIES_WRITE):
-        raise HTTPException(
-            status_code=403, detail=f"Insufficient permissions. Required scope: {Scopes.MEMORIES_WRITE}"
-        )
-    await _check_api_key_rate_limit_async(
-        prefix="dev",
-        uid=auth.uid,
-        app_id=auth.app_id,
-        key_id=auth.key_id,
-        policy_name="dev:memories",
-    )
-    return auth
-
-
-async def get_uid_with_memories_write(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> str:
-    await get_auth_with_memories_write(auth)
     return auth.uid
 
 
@@ -765,13 +783,19 @@ async def get_developer_memory_default_memory_batch_write_context(
     return auth_context
 
 
-async def _enforce_ladder_api(uid: str, response: Response | None) -> None:
+async def _enforce_ladder_api(uid: str, response: Response | None, *, request: Request | None = None) -> None:
     # MCP and developer API traffic is bounded by the daily request count and,
     # once wired, the per-request read limit. It does not draw the monthly
-    # usage budget.
+    # usage budget. Long-poll wait routes re-verify credentials on the same
+    # HTTP request after waking; charge at most one daily request per request.
+    state = getattr(request, 'state', None)
+    if state is not None and getattr(state, '_ladder_daily_cap_uid', None) == uid:
+        return
     daily = None
     if ladder_policy.mcp_daily_caps_enabled():
         daily = await run_blocking(db_executor, enforce_daily_cap, uid)
+    if state is not None:
+        state._ladder_daily_cap_uid = uid
     if daily is not None and response is not None:
         response.headers['X-Omi-Usage-State'] = daily['state']
         response.headers['X-Omi-Usage-Reset-At'] = str(daily['reset_at'])

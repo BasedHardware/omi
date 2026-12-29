@@ -4,6 +4,8 @@ Collection: users/{uid}/staged_tasks
 """
 
 import logging
+import json
+import functools
 import uuid
 from database.action_item_fence import fenced_action_item_commit
 from datetime import datetime, timezone
@@ -17,7 +19,8 @@ from ._client import db, get_firestore_client
 from .action_items_cache import bump_action_items_list_version
 from .firestore_index_registry import LEGACY_CONVERSATION_RECOVERY_QUERY
 import database.action_items as action_items_db
-from database.staged_promote_cache import invalidate_around_write
+from database import redis_db
+from database.staged_promote_cache import compatibility_version_key, invalidate_around_write
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +112,61 @@ def get_all_staged_tasks_for_migration(uid: str) -> List[dict[str, Any]]:
         data['id'] = snapshot.id
         items.append(data)
     return items
+
+
+@functools.lru_cache(maxsize=1)
+def _clear_redis():
+    return redis_db.create_bounded_redis_client(0.1)
+
+
+def load_clear_cursor(uid: str, generation: int) -> tuple[str, str, str]:
+    """A missing checkpoint or intervening write restarts the idempotent scan."""
+    try:
+        client = _clear_redis()
+        raw = client.get(f'staged-clear:v1:{generation}:{uid}')
+        if raw:
+            version, phase, after, evidence = json.loads(raw)
+            if version == str(client.get(compatibility_version_key(uid))):
+                return phase, after, evidence
+    except Exception:
+        logger.warning('Staged clear checkpoint unavailable')
+    return 'candidates', '', ''
+
+
+def save_clear_cursor(uid: str, generation: int, cursor: tuple[str, str, str] | None) -> None:
+    key = f'staged-clear:v1:{generation}:{uid}'
+    try:
+        client = _clear_redis()
+        if cursor is None:
+            client.delete(key)
+        else:
+            version = str(client.get(compatibility_version_key(uid)))
+            client.set(key, json.dumps([version, *cursor]), ex=3600)
+    except Exception:
+        logger.warning('Staged clear checkpoint write unavailable')
+        if cursor is not None:
+            raise
+
+
+def clear_page(uid: str, collection: str, after: str, limit: int, *, firestore_client=None):
+    """Page raw documents so malformed, completed and pre-completed-field rows all advance."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    rows = client.collection('users').document(uid).collection(collection)
+    query = rows.order_by('__name__')
+    if after:
+        query = query.start_after({'__name__': rows.document(after)})
+    return list(query.limit(limit).stream())
+
+
+def active_rows_by_id(uid: str, ids: list[str], *, firestore_client=None) -> dict[str, dict]:
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    rows = client.collection('users').document(uid).collection('staged_tasks')
+    active = {}
+    for snapshot in client.get_all([rows.document(key) for key in ids]):
+        data = snapshot.to_dict()
+        if data is not None and not data.get('completed'):
+            active[snapshot.id] = {**data, 'id': snapshot.id}
+    return active
 
 
 def get_active_staged_tasks_for_compatibility(uid: str) -> List[dict]:

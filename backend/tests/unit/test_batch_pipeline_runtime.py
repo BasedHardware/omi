@@ -3,7 +3,9 @@
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 
 import asyncio
+import logging
 from copy import deepcopy
+from pathlib import Path
 import time
 from types import SimpleNamespace
 import urllib.error
@@ -328,6 +330,45 @@ def test_supervision_drains_after_stop_before_readiness_closes():
         assert events == ['drained'] and not state.ready
 
     asyncio.run(check())
+
+
+def test_drain_deadline_refunds_held_work_then_exits_cleanly():
+    calls = []
+
+    class Held:
+        async def refund_held(self):
+            calls.append('refund')
+            return 2
+
+    asyncio.run(runtime.abandon_after(0, lambda: Held(), exit=lambda code: calls.append(('exit', code))))
+    assert calls == ['refund', ('exit', 0)]
+    # Before the pump exists (SIGTERM during model load) there is nothing to refund.
+    exits = []
+    asyncio.run(runtime.abandon_after(0, lambda: None, exit=exits.append))
+    assert exits == [0]
+
+
+def test_drain_finishing_first_cancels_the_deadline():
+    exits = []
+
+    async def check():
+        deadline = asyncio.create_task(runtime.abandon_after(0.05, lambda: None, exit=exits.append))
+        await asyncio.sleep(0)
+        deadline.cancel()
+        await asyncio.gather(deadline, return_exceptions=True)
+        await asyncio.sleep(0.1)
+
+    asyncio.run(check())
+    assert exits == []
+
+
+def test_drain_deadline_fits_inside_the_chart_termination_grace():
+    template = (
+        Path(__file__).resolve().parents[2] / 'charts/batch-pipeline-worker/templates/deployment.yaml'
+    ).read_text()
+    assert 'terminationGracePeriodSeconds: 480' in template
+    # Refund plus process exit need well under the remaining two minutes.
+    assert runtime.DRAIN_DEADLINE_SECONDS + 60 <= 480
 
 
 def test_queue_sampler_stays_fresh_while_pump_is_inside_a_long_batch(monkeypatch):
@@ -1009,3 +1050,37 @@ def test_private_sync_caller_counter_is_scraped_through_the_worker_pod():
             }.items()
         ),
     ) in samples
+
+
+@pytest.fixture
+def restore_root_logging():
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    httpx = logging.getLogger('httpx')
+    httpx_level = httpx.level
+    yield
+    root.handlers[:] = handlers
+    root.setLevel(level)
+    httpx.setLevel(httpx_level)
+
+
+def test_worker_logging_splits_streams_and_quiets_http_clients(monkeypatch, capsys, restore_root_logging):
+    monkeypatch.setenv('KUBERNETES_SERVICE_HOST', '10.0.0.1')
+    monkeypatch.delenv('OMI_LOG_FORMAT', raising=False)
+    monkeypatch.delenv('BATCH_WORKER_SPLIT_LOGGING_ENABLED', raising=False)
+    runtime.configure_worker_logging()
+    logging.getLogger('utils.batch_pipeline.language_metrics').info('event=batch_language_route surface=worker')
+    logging.getLogger('httpx').info('HTTP Request: POST https://workerd-intake.internal/x "HTTP/1.1 200 OK"')
+    logging.getLogger('diarizer.batch_pipeline').error('event=batch_worker_failed error_class=X')
+    out, err = capsys.readouterr()
+    assert out == 'INFO utils.batch_pipeline.language_metrics: event=batch_language_route surface=worker\n'
+    assert err == 'ERROR diarizer.batch_pipeline: event=batch_worker_failed error_class=X\n'
+
+
+def test_worker_logging_kill_switch_restores_basic_config(monkeypatch, restore_root_logging):
+    monkeypatch.setenv('BATCH_WORKER_SPLIT_LOGGING_ENABLED', 'false')
+    calls = []
+    monkeypatch.setattr(runtime.logging, 'basicConfig', lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(runtime, 'configure_logging', lambda *a, **k: calls.append('split'))
+    runtime.configure_worker_logging()
+    assert calls == [{'level': logging.INFO}]

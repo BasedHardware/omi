@@ -195,28 +195,18 @@ func TestInvalidMatchesFastAPIsValidationErrors(t *testing.T) {
 	}
 }
 
-// A9. Reproduces FastAPI's json_invalid response (recorded as fastapi.bad_json) except its
-// ctx.error, which is the Python decoder's own message and has no Go equivalent.
-func TestA9BadJSONIsFastAPIs422WithoutTheDecoderText(t *testing.T) {
+// A9. Reproduces FastAPI's json_invalid response (recorded as fastapi.bad_json), including
+// ctx.error, the Python decoder's own message.
+func TestA9BadJSONIsFastAPIs422(t *testing.T) {
 	t.Parallel()
 	v := loadVectors(t)
 	python := v.FastAPI["bad_json"]
-	b := newBench(t, unitOf(route("POST", "/v1/things", userPolicy(), failing(apix.BadJSON(6)))))
-	got := b.do(t, request{method: "POST", path: "/v1/things", uid: testUID, body: `{"a": nope}`})
-	want, ok := python.Body.(map[string]any)
-	if !ok {
-		t.Fatalf("recorded body is %T", python.Body)
-	}
-	issues, isList := want["detail"].([]any)
-	if !isList || len(issues) != 1 {
-		t.Fatalf("recorded detail is %v", want["detail"])
-	}
-	issue, isMap := issues[0].(map[string]any)
-	if !isMap || issue["ctx"] == nil {
-		t.Fatal("Python no longer sends ctx: A9 is no longer a departure, delete it")
-	}
-	delete(issue, "ctx")
-	if got.Code != python.Status || !sameBody(t, got.Body.Bytes(), want) {
+	p := userPolicy()
+	p.JSONBody = true
+	b := newBench(t, unitOf(route("POST", "/v1/things", p, echo)))
+	got := b.do(t, request{method: "POST", path: "/v1/things", uid: testUID, body: `{"a": nope}`,
+		headers: map[string]string{"Content-Type": "application/json"}})
+	if got.Code != python.Status || !sameBody(t, got.Body.Bytes(), python.Body) {
 		t.Fatalf("got %d %s", got.Code, got.Body)
 	}
 	if n := b.requests(t, "things", "/v1/things", "POST", "4xx", apix.ReasonBadJSON); n != 1 {

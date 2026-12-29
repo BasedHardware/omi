@@ -120,12 +120,15 @@ const (
 	SessionMissing apix.Reason = "chat_session_missing"
 	InvalidCursor  apix.Reason = "chat_cursor_invalid"
 	HistoryGated   apix.Reason = "chat_history_gated"
-	StoreFailed    apix.Reason = "chat_store_failed"
+	// ThumbnailUnsigned is a page holding a chat file thumbnail apid cannot sign: Python's
+	// signed URL cache could not answer it and this process has no signer.
+	ThumbnailUnsigned apix.Reason = "chat_thumbnail_unsigned"
+	StoreFailed       apix.Reason = "chat_store_failed"
 )
 
 // Reasons returns the closed response reasons registered with apix.
 func Reasons() []apix.Reason {
-	return []apix.Reason{SessionMissing, InvalidCursor, HistoryGated, StoreFailed}
+	return []apix.Reason{SessionMissing, InvalidCursor, HistoryGated, ThumbnailUnsigned, StoreFailed}
 }
 
 // Unit mounts the draft on the shared authenticated API shell.

@@ -392,7 +392,7 @@ def _write(
     finish = _epoch(row.get('finished_at'))
     assert finish is not None
     client = storage_client if storage_client is not None else create_storage_client()
-    chunks = list_audio_chunks(uid, conversation_id, max_count=4096, require_archive=True)
+    chunks = list_audio_chunks(uid, conversation_id, max_count=4096, require_archive=True, source_metadata=True)
     try:
         end = retained_end(uid, conversation_id, chunks, client, encryption.derive_key(uid))
     except ValueError:

@@ -43,6 +43,13 @@ type vadModel interface {
 }
 
 type server struct {
+	reconnect     *reconnectMetrics
+	census        [classCount]occupancy
+	directPercent float64
+	policy        policyPin
+	// Installed only when custody, policy and pusher are configured together.
+	localLive      *localReplay // Injected by loopback tests only.
+	prepareBatch   batchFactory
 	upstream       url.URL
 	percent        float64
 	wall           clock.Clock
@@ -54,13 +61,14 @@ type server struct {
 	closeErrors    prometheus.Counter
 	draining       atomic.Bool
 	drain          <-chan struct{}
+	directDrain    chan struct{}
 	drainJitter    time.Duration
 	sessions       sync.WaitGroup
 	sessionLock    sync.Mutex
 }
 
 func (s *server) ready(w http.ResponseWriter, _ *http.Request) {
-	if s.draining.Load() {
+	if s.draining.Load() || (s.directPercent > 0 && !s.directAvailable()) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -81,6 +89,9 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 	defer s.sessions.Done()
 
 	token := bearer(r.Header.Get("Authorization"))
+	if s.tryLocalReplay(w, r, token) || s.tryBatch(w, r, token) {
+		return
+	}
 	admission, q := s.admit(r, token)
 	var audio *listen.EdgeAudio
 	if admission == rules.AdmitEdge {
@@ -126,12 +137,11 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 		closeQuietly(upstream)
 		return
 	}
+	defer s.track(mode, proxyClass(r, token))()
 	ctx, stop := context.WithCancel(r.Context())
 	defer stop()
-	go s.drainSession(ctx, stop)
-	gauge := s.active.WithLabelValues(mode)
-	gauge.Inc()
-	defer gauge.Dec()
+	s.observeReconnect(r.Header)
+	go s.drainSession(ctx, stop, s.drain)
 	listen.Relay(ctx, s.wall, listenws.New(client, s.wall, s.closeErrors.Inc),
 		listenws.New(upstream, s.wall, s.closeErrors.Inc),
 		audio, s.refusedControl.Inc)
@@ -185,7 +195,7 @@ func (s *server) dial(r *http.Request, edge bool) (*websocket.Conn, dialRefusal,
 		header.Set("X-Omi-Edge", "lep1")
 		header.Set("X-Omi-Edge-Session", hex.EncodeToString(id[:]))
 	}
-	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second, Subprotocols: websocket.Subprotocols(r)}
+	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second, Subprotocols: websocket.Subprotocols(r), EnableCompression: true}
 	conn, resp, err := dialer.DialContext(r.Context(), target.String(), header)
 	if err != nil && resp != nil {
 		defer closeQuietly(resp.Body)
@@ -236,7 +246,11 @@ func (s *server) startSession() bool {
 func (s *server) startDrain() {
 	s.sessionLock.Lock()
 	defer s.sessionLock.Unlock()
-	s.draining.Store(true)
+	// Begin direct jitter when readiness drops. A pending upload and
+	// a separate seal can then both fit within the termination allowance.
+	if !s.draining.Swap(true) && s.directDrain != nil {
+		close(s.directDrain)
+	}
 }
 
 func upgrade(w http.ResponseWriter, r *http.Request, subprotocol string) (*websocket.Conn, error) {
@@ -246,9 +260,11 @@ func upgrade(w http.ResponseWriter, r *http.Request, subprotocol string) (*webso
 	}
 	// The client may be a browser with an Origin. Python's authentication is
 	// authoritative and the relay forwards Origin to its upstream.
+	// Python's listen negotiated permessage-deflate; without it client egress ran ~6x larger.
 	upgrader := websocket.Upgrader{
-		HandshakeTimeout: 5 * time.Second,
-		CheckOrigin:      func(*http.Request) bool { return true },
+		HandshakeTimeout:  5 * time.Second,
+		CheckOrigin:       func(*http.Request) bool { return true },
+		EnableCompression: true,
 	}
 	return upgrader.Upgrade(w, r, header)
 }
@@ -271,11 +287,11 @@ func closeQuietly(transport io.Closer) {
 	}
 }
 
-func (s *server) drainSession(ctx context.Context, cancel context.CancelFunc) {
+func (s *server) drainSession(ctx context.Context, cancel context.CancelFunc, drain <-chan struct{}) {
 	select {
 	case <-ctx.Done():
 		return
-	case <-s.drain:
+	case <-drain:
 	}
 	jitter := time.Duration(0)
 	if s.drainJitter > 0 {

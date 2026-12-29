@@ -41,6 +41,9 @@ TABLE = 'leases'
 PUMP_RECOVERY = 'pump_recovery'
 SERVING_MAINTENANCE = 'serving_maintenance'
 SERVING_LEGACY_METRICS = 'serving_legacy_metrics'
+# BATCH_PIPELINE_SWEEP_LEADER_ONLY: the projection sweep. Apart from maintenance, whose slow pass would
+# otherwise set the sweep's cadence.
+SERVING_SWEEP = 'serving_sweep'
 QUEUE_METRICS = 'queue_metrics'
 WORKER_QUEUE_METRICS = 'worker_queue_metrics'
 TIMELINESS_METRICS = 'timeliness_metrics'
@@ -50,7 +53,10 @@ PROJECTION_OUTBOX_SCAN = 'projection_outbox_scan'
 ARTIFACT_CLEANUP = 'artifact_cleanup'
 # Only sampling children contend. The pump lease can be held by a non-sampling sibling.
 CLAIMABLE_CENSUS = 'claimable_census'
-STRICT_ROLES = frozenset({UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN, ARTIFACT_CLEANUP, CLAIMABLE_CENSUS})
+ARCHIVE_FOLLOWUP = 'archive_followup'
+STRICT_ROLES = frozenset(
+    {ARCHIVE_FOLLOWUP, UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN, ARTIFACT_CLEANUP, CLAIMABLE_CENSUS}
+)
 # Cover supervised tick jitter and sample RPCs between configured samples;
 # the default sampling cadence remains 300s.
 TIMELINESS_LEASE_GRACE_SECONDS = 60.0
@@ -58,6 +64,7 @@ ROLES = STRICT_ROLES | {
     PUMP_RECOVERY,
     SERVING_MAINTENANCE,
     SERVING_LEGACY_METRICS,
+    SERVING_SWEEP,
     QUEUE_METRICS,
     WORKER_QUEUE_METRICS,
     TIMELINESS_METRICS,

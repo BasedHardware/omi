@@ -8,6 +8,12 @@
 #define OMI_TS_FLAG_UPTIME 0x80000000U /* set: value is uptime seconds, not UTC */
 #define OMI_TS_VALUE_MASK 0x7FFFFFFFU
 #define OMI_TS_MIN_UTC 1700000000U
+/* Bit 30 means "stored before a phone set the clock" only when bit 31 is set
+ * too; in a UTC value it is an ordinary date bit. The pendant never sends such
+ * a record as stored. The low 30 bits are uptime seconds, and the largest value
+ * means "uptime too long to hold", which nothing can date. */
+#define OMI_TS_FLAG_UNCONFIRMED 0x40000000U
+#define OMI_TS_UNCONFIRMED_UPTIME_MASK 0x3FFFFFFFU
 
 #define OMI_CAP_APP_ACK_RECLAIM 0x01U
 #define OMI_CAP_LIVE_PERSIST 0x02U
@@ -16,14 +22,31 @@
 #define OMI_CAP_SUPPORTED_MASK 0x0FU
 #define OMI_CUSTODY_VERSION 1U
 
+static inline bool omi_is_plausible_utc_s(uint64_t utc_s)
+{
+    return utc_s >= (uint64_t) OMI_TS_MIN_UTC && utc_s <= (uint64_t) OMI_TS_VALUE_MASK;
+}
+
+static inline bool omi_should_write_ring_record(bool rtc_valid, uint32_t utc_s, bool ever_synced_time)
+{
+    if (ever_synced_time) {
+        return true;
+    }
+
+    return rtc_valid && omi_is_plausible_utc_s((uint64_t) utc_s);
+}
+
 static inline uint32_t omi_record_timestamp(bool rtc_valid, uint32_t utc_s, int64_t uptime_ms)
 {
-    if (rtc_valid && utc_s >= OMI_TS_MIN_UTC && utc_s <= OMI_TS_VALUE_MASK) {
+    if (rtc_valid && omi_is_plausible_utc_s((uint64_t) utc_s)) {
         return utc_s;
     }
 
-    uint32_t uptime_s = (uint32_t) ((uptime_ms > 0 ? uptime_ms : 0) / 1000);
-    return OMI_TS_FLAG_UPTIME | (uptime_s & OMI_TS_VALUE_MASK);
+    int64_t uptime_s = (uptime_ms > 0 ? uptime_ms : 0) / 1000;
+    if (uptime_s > (int64_t) OMI_TS_UNCONFIRMED_UPTIME_MASK) {
+        uptime_s = OMI_TS_UNCONFIRMED_UPTIME_MASK;
+    }
+    return OMI_TS_FLAG_UPTIME | OMI_TS_FLAG_UNCONFIRMED | (uint32_t) uptime_s;
 }
 
 typedef struct {

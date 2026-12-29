@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/pages/settings/connect_agent/agents_controller.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/l10n_extensions.dart';
 
 /// Bundled app icons for Omi and the apps and agents it connects to (assets/agent_logos): each
 /// product's own full-bleed icon (App Store or official site), or its mark on its brand's backing,
@@ -12,15 +12,27 @@ abstract final class AgentLogos {
   static String get omi => Assets.agentLogos.omi.path;
   static String get chatGpt => Assets.agentLogos.chatgpt.path;
   static String get claude => Assets.agentLogos.claude.path;
+  static String get dot => Assets.agentLogos.dot.path;
+  static String get duet => Assets.agentLogos.duet.path;
   static String get muse => Assets.agentLogos.muse.path;
 
   /// Null for an agent the person named, which shows a terminal glyph.
-  static String? forAgent(KeyAgent agent) => switch (agent.listed) {
-        ComputerAgent.grokBot => Assets.agentLogos.grokBot.path,
-        ComputerAgent.instinct => Assets.agentLogos.instinct.path,
-        ComputerAgent.hermes => Assets.agentLogos.hermes.path,
-        ComputerAgent.openClaw => Assets.agentLogos.openclaw.path,
-        null => null,
+  static String? forAgent(ConnectableAgent agent) => switch (agent) {
+        HostedAgent.chatGpt => chatGpt,
+        HostedAgent.claude => claude,
+        KeyAgent() when agent == KeyAgent.muse => muse,
+        KeyAgent(:final listed) => switch (listed) {
+            ComputerAgent.grokBot => Assets.agentLogos.grokBot.path,
+            ComputerAgent.instinct => Assets.agentLogos.instinct.path,
+            ComputerAgent.hermes => Assets.agentLogos.hermes.path,
+            ComputerAgent.openClaw => Assets.agentLogos.openclaw.path,
+            null => null,
+          },
+      };
+
+  static String forGuest(GuestAgent guest) => switch (guest) {
+        GuestAgent.dot => dot,
+        GuestAgent.duet => duet,
       };
 }
 
@@ -29,8 +41,11 @@ abstract final class AgentLogos {
 class AgentLogo extends StatelessWidget {
   const AgentLogo(this.asset, {super.key, this.size = 32, this.icon = Icons.terminal});
 
-  AgentLogo.forAgent(KeyAgent agent, {Key? key, double size = 32})
+  AgentLogo.forAgent(ConnectableAgent agent, {Key? key, double size = 32})
       : this(AgentLogos.forAgent(agent), key: key, size: size);
+
+  AgentLogo.forGuest(GuestAgent guest, {Key? key, double size = 32})
+      : this(AgentLogos.forGuest(guest), key: key, size: size);
 
   final String? asset;
   final double size;
@@ -65,23 +80,82 @@ class AgentLogo extends StatelessWidget {
   }
 }
 
-/// What an agent's row says under its name. A key the agent has not used yet means the prompt was
-/// not run, not that it is connected.
-String? agentRowSubtitle(BuildContext context, KeyAgent agent, AgentConnections connections) {
-  final l10n = context.l10n;
-  final key = connections.keyFor(agent);
-  if (key == null) return null;
-  final lastUsed = key.lastUsedAt;
-  if (lastUsed == null) return l10n.connectAgentWaitingToConnect;
-  return l10n.connectAgentLastUsed(OmiDateFormat.of(context).timestamp(lastUsed.toLocal()));
+/// The top of a setup sheet: Omi and [agent] (or [guest]), and what the sheet does.
+class AgentSetupHeader extends StatelessWidget {
+  const AgentSetupHeader({super.key, required this.agent, this.guest, required this.title});
+
+  final ConnectableAgent agent;
+  final GuestAgent? guest;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final guest = this.guest;
+    return Column(
+      children: [
+        const SizedBox(height: OmiSpacing.sm),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AgentLogo(AgentLogos.omi, size: 56),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: OmiSpacing.md),
+              child: Icon(Icons.sync_alt, semanticLabel: null),
+            ),
+            guest != null ? AgentLogo.forGuest(guest, size: 56) : AgentLogo.forAgent(agent, size: 56),
+          ],
+        ),
+        const SizedBox(height: OmiSpacing.lg),
+        Text(title, style: OmiType.title2, textAlign: TextAlign.center),
+        const SizedBox(height: OmiSpacing.xl),
+      ],
+    );
+  }
+}
+
+/// Follows [agents] in a setup sheet, and closes the sheet with `true` once [isSetUp]. The last step happens in
+/// another app, so nothing on the sheet can say that it is done.
+mixin ClosesWhenSetUp<T extends StatefulWidget> on State<T> {
+  AgentsController get agents;
+
+  bool isSetUp(AgentConnections connections);
+
+  bool _closed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    agents.addListener(_onChange);
+  }
+
+  @override
+  void dispose() {
+    agents.removeListener(_onChange);
+    super.dispose();
+  }
+
+  void _onChange() {
+    if (!mounted || _closed) return;
+    final connections = agents.connections;
+    // Closing under a question the sheet asked would answer that question instead.
+    if (connections != null && isSetUp(connections) && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      _closed = true;
+      Navigator.of(context).pop(true);
+    } else {
+      setState(() {});
+    }
+  }
 }
 
 /// One numbered step in a setup sheet.
 class AgentSetupStep extends StatelessWidget {
-  const AgentSetupStep({super.key, required this.number, required this.title, this.detail});
+  const AgentSetupStep({super.key, required this.number, required this.title, this.detail, this.done = false});
 
   final int number;
   final String title;
+
+  /// Shows a check in place of the number.
+  final bool done;
 
   /// A value to type, shown in monospace under the title.
   final String? detail;
@@ -91,13 +165,24 @@ class AgentSetupStep extends StatelessWidget {
     return Row(
       crossAxisAlignment: detail == null ? CrossAxisAlignment.center : CrossAxisAlignment.start,
       children: [
-        ExcludeSemantics(
+        Semantics(
+          checked: done ? true : null,
           child: Container(
             width: 28,
             height: 28,
             alignment: Alignment.center,
-            decoration: BoxDecoration(color: OmiColors.surface2, shape: BoxShape.circle),
-            child: Text('$number', style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
+            decoration: BoxDecoration(
+              color: done ? OmiColors.successSurface : OmiColors.surface2,
+              shape: BoxShape.circle,
+            ),
+            child: done
+                ? Icon(Icons.check, size: 18, color: OmiColors.success)
+                : ExcludeSemantics(
+                    // Large text would be cut off by the circle.
+                    child: MediaQuery.withNoTextScaling(
+                      child: Text('$number', style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
+                    ),
+                  ),
           ),
         ),
         const SizedBox(width: OmiSpacing.md),

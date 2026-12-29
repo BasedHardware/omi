@@ -5,11 +5,12 @@ import math
 import re
 from datetime import datetime, timedelta, timezone
 
-from config.conversations_v3 import home_lists_short
+from config.conversations_v3 import home_lists_short, junk_loop_guards_enabled, unresolved_loop_guard_enabled
 from config.refactor_modes import default_on
 
 from utils.conversations.admission import fragment_title, user_curated
 from utils.conversations.fragment_visibility import is_relevance_discarded
+from utils.conversations.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS, MIN_HOME_WORDS
 
 logger = logging.getLogger(__name__)
@@ -17,6 +18,8 @@ logger = logging.getLogger(__name__)
 # A listed short conversation this close to a listed full one is a fragment of the same talk (hide_short_beside).
 SHORT_BESIDE_REACH = timedelta(minutes=5)
 UNCERTAIN_FRAGMENT_WORDS = 20
+# Keep unowned background clips below the word minimum hidden even when short cards are listed.
+BACKGROUND_CLIP_SECONDS = 60
 HOME_FRAGMENT_FILTER_ENV = 'CONVERSATIONS_V3_HOME_FRAGMENT_FILTER'
 # A titled card that ended longer ago than this keeps its place on Home when its window is rebuilt (keep_settled).
 SETTLED_AGE = timedelta(days=1)
@@ -55,10 +58,14 @@ def project(
     own_words=None,
     uncertain_background_min_words=150,
     list_short=False,
+    clip_seconds=None,
 ):
     """``(kind, hidden, reason)``. ``list_short`` keeps a finished automatic conversation under the word
     minimum on Home: it was listed while in progress, so hiding it at the end reads as a lost conversation.
-    Its reason still names the minimum, which is what keeps it out of conversation-created delivery."""
+    Its reason still names the minimum, which is what keeps it out of conversation-created delivery.
+    ``clip_seconds`` (``unowned_clip_seconds``) is the card's length when nobody on it is recognised or labelled: the
+    outline's background verdict then hides a clip under ``BACKGROUND_CLIP_SECONDS`` only below the configured word minimum.
+    """
     uncertain = kind == 'background' and not any(
         recordings[rid].get('_v3_wearer_recognized')
         or any(s.get('is_user') is True for s in recordings[rid].get('transcript_segments') or [])
@@ -67,10 +74,11 @@ def project(
     if uncertain:
         count = words if own_words is None else own_words
         kind = 'conversation'
+        clip = clip_seconds is not None and clip_seconds < BACKGROUND_CLIP_SECONDS
         if finished and not manual_end and count < uncertain_background_min_words:
             return (
                 kind,
-                not list_short or (count < UNCERTAIN_FRAGMENT_WORDS and fragment_filter_enabled()),
+                clip or not list_short or (count < UNCERTAIN_FRAGMENT_WORDS and fragment_filter_enabled()),
                 'uncertain_background_below_word_minimum',
             )
     if kind in {'media', 'background'}:
@@ -79,6 +87,25 @@ def project(
     if finished and not manual_end and words < MIN_HOME_WORDS:
         return kind, not list_short, 'below_word_minimum'
     return kind, False, 'wearer_recognition_uncertain' if uncertain else 'manual_end' if manual_end else 'conversation'
+
+
+def unowned_clip_seconds(segments, seconds):
+    """``seconds`` for ``project``'s short-clip rule, or None where it does not apply."""
+    from utils.conversations.v3 import pre_filter
+
+    return seconds if unresolved_loop_guard_enabled() and pre_filter.unowned(segments) else None
+
+
+def unowned_junk(segments, language):
+    """The Home hide reason of an automatic card nobody is recognised or labelled on whose own words prove it is not a
+    talk (``CONVERSATIONS_V3_UNRESOLVED_LOOP_GUARD``), or None. A missing owner alone never hides a card."""
+    from utils.conversations.v3 import pre_filter
+
+    if not unresolved_loop_guard_enabled():
+        return None
+    if pre_filter.hallucination_loop(segments, language):
+        return 'recognizer_loop'
+    return 'transit_announcement' if pre_filter.transit_announcements(segments) else None
 
 
 def _span(row):
@@ -161,6 +188,49 @@ def _owner_speech(segment):
     return segment.get('is_user') is True or segment.get('speaker_identity_status') == 'user'
 
 
+def _fragment_words(row):
+    """``_words`` as ``hide_fragments`` weighs them (``CONVERSATIONS_V3_JUNK_LOOP_GUARDS``); the transcript keeps
+    every word, only Home's count changes. A one- or two-word loop (``pre_filter.SHORT_REPEAT_MIN_RUN``+ copies)
+    counts once only where ``pre_filter`` collapses it: speakers positively proved not the owner
+    (``pre_filter.positively_not_owner``). An unresolved loop may be the wearer and counts in full; a long one
+    ("Takk." forty times over eleven minutes) leaves Home as a hollow envelope (``admission.home_hide_reason``).
+    Then a card with no recognised or hand-labelled owner speech, labelled with a spaced language (never
+    ``multi`` or none), whose unspaced-script letters come slower than ``pre_filter.ISLAND_MAX_RATE`` a second over
+    the card, counts only its other words. That is the sparse script a recognizer writes over near-silence
+    (``pre_filter``'s islands), here also when speaker resolution abstained. Real speech in that script is denser."""
+    from utils.conversations.v3 import pre_filter, quality_guards
+    from utils.conversations.v3.word_floor import text_word_count
+
+    if not junk_loop_guards_enabled():
+        return _words(row)
+    segments = [s for s in row.get('transcript_segments') or [] if isinstance(s, dict)]
+
+    def unowned(segment):
+        return not (
+            pre_filter.default_is_owner(segment)
+            or segment.get('speaker_label_source') in pre_filter.MANUAL_LABEL_SOURCES
+        )
+
+    owner_compared = quality_guards.compared_owner(row.get('speaker_resolution'))
+
+    def proven(segment):  # the transcript projection's collapse test, never wider
+        return pre_filter.positively_not_owner(segment, pre_filter.default_is_owner, owner_compared)
+
+    counted, _ = pre_filter.collapse_short_runs(segments, proven)
+    texts = [pre_filter.collapse_text(str(s.get('text') or ''), short=proven(s))[0] for s in counted]
+    words = sum(text_word_count(text) for text in texts)
+    span = _span(row)
+    language = str(row.get('language') or '').lower().replace('_', '-').split('-')[0]
+    if span is None or language in {'', 'multi', *pre_filter.UNSPACED_LANGUAGES} or not all(map(unowned, segments)):
+        return words
+    split = [pre_filter.script_split(text) for text in texts]
+    script = sum(letters for letters, _ in split)
+    seconds = (span[1] - span[0]).total_seconds()
+    if not script or seconds <= 0 or script / seconds >= pre_filter.ISLAND_MAX_RATE:
+        return words
+    return sum(text_word_count(rest) for _, rest in split)
+
+
 def _title_key(row):
     structured = row.get('structured') or {}
     title = structured.get('title') if isinstance(structured, dict) else None
@@ -169,7 +239,7 @@ def _title_key(row):
 
 def hide_fragments(rows, existing, reach=SHORT_BESIDE_REACH):
     """Hide a listed automatic short conversation of this pass that is a fragment by itself: under
-    ``UNCERTAIN_FRAGMENT_WORDS`` own words (the floor the uncertain-background rule already applies), or with no
+    ``UNCERTAIN_FRAGMENT_WORDS`` own words (``_fragment_words``; the uncertain-background floor), or with no
     owner speech and the title of a media conversation within ``reach`` (the same audio, split off). A manual end
     and a card carrying an action item stay listed. The row keeps its reason. Returns the ids it hid."""
     planned = {row.get('id') for row in rows}
@@ -187,7 +257,7 @@ def hide_fragments(rows, existing, reach=SHORT_BESIDE_REACH):
             continue
         start, end = span
         key = _title_key(row)
-        if _words(row) < UNCERTAIN_FRAGMENT_WORDS or (
+        if _fragment_words(row) < UNCERTAIN_FRAGMENT_WORDS or (
             key
             and not any(_owner_speech(s) for s in row.get('transcript_segments') or [])
             and any(other == key and m[0] - reach < end and start < m[1] + reach for other, m in media)
@@ -364,6 +434,7 @@ def keep_settled(rows, existing, now):
         for row in rows
         if row.get('home_hidden')
         and row.get('home_hidden_reason') != 'source_unavailable'
+        and not is_pre_pairing_quarantined(row)
         and not row.get('deleted')
         and not row.get('discarded')
         and not row.get('sync_merged_into')
@@ -385,6 +456,7 @@ def keep_settled(rows, existing, now):
         if (
             (owner := kept.get(row.get(planner.HOME_OWNER_FIELD))) is not None
             and row.get('home_hidden_reason') != 'source_unavailable'
+            and not is_pre_pairing_quarantined(row)
             and not row.get('deleted')
             and not row.get('discarded')
             and not row.get('sync_merged_into')
@@ -413,6 +485,7 @@ def neighbour_patches(rows, existing, now, *, exclude=()):
         if cid not in occupied
         and not row.get('v3_home_owner')
         and 'v3_home_owner_cut' not in row
+        and not is_pre_pairing_quarantined(row)
         and row.get('v3_derived')
         and row.get('status') == 'completed'
         and row.get('home_hidden_reason') in BELOW_MINIMUM_REASONS

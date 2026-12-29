@@ -31,6 +31,13 @@ def budget_firestore_rpc(
         if isinstance(previous_timeout, (int, float)):
             timeout = min(timeout, previous_timeout)
         call.arguments.update(timeout=timeout, retry=FIRESTORE_NO_RETRY)
+        if stream and not batch and budget.require_bounded_queries:
+            # Never let a nested query fetch beyond the allowance or silently
+            # shorten an authoritative result (e.g. a visibility check).
+            limit = getattr(instance, '_limit', None)
+            if limit is None or limit > budget.remaining_documents:
+                budget.mark_exhausted('documents')
+                raise ListReadBudgetExhausted('documents')
         if batch:
             refs = list(call.arguments['references'])
             if len(refs) > budget.remaining_documents:

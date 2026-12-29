@@ -102,12 +102,20 @@ class OverlayClient:
     def __init__(self, raw, overlay, clock, *, refuse=False):
         self.raw, self.overlay, self.clock, self.refuse = raw, overlay, clock, refuse
         self.calls = []
+        self.marked = False
+        self.marker_reads = 0
 
     def collection(self, name):
         return OverlayRef(self, (name,))
 
     def get_all(self, refs, **kwargs):
-        assert [ref.path for ref in refs] == [('users', 'u1', 'conversations', 'c000')]
+        paths = [ref.path for ref in refs]
+        if paths == [('users', 'u1', 'deleted_conversations', 'c000')]:
+            self.marker_reads += 1
+            assert 0 < kwargs['timeout'] <= 0.75
+            assert kwargs['retry'] is FIRESTORE_NO_RETRY
+            return [SimpleNamespace(exists=self.marked, id='c000')]
+        assert paths == [('users', 'u1', 'conversations', 'c000')]
         self.clock[0] = 3.25  # The primary read consumed most of the original four seconds.
         return [SimpleNamespace(exists=True, id='c000', to_dict=lambda: deepcopy(self.raw))]
 
@@ -208,6 +216,18 @@ def test_correction_deadline_cannot_fall_back_to_original_text_or_register_evide
     assert sources == []
     assert '47 dollars' not in result and '83 dollars' not in result
     assert 'deadline' in result or 'unavailable' in result
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+def test_exact_recall_checks_deletion_before_reading_corrections(corrected_recall, level):
+    client = corrected_recall(level=level)
+    client.marked = True
+    sources = []
+    result = service.search_saved_transcripts_text('u1', 'invoice total', conversation_id='c000', source_sink=sources)
+    assert client.marker_reads == 1
+    assert client.calls == [] and sources == []
+    assert 'No matching transcript excerpts' in result
+    assert '47 dollars' not in result and '83 dollars' not in result
 
 
 @pytest.mark.parametrize('bounded', [False, True])

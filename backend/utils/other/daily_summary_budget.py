@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, TypeVar, cast
@@ -36,7 +37,9 @@ logger = logging.getLogger(__name__)
 
 # One stable key across hour rollovers. Every rewrite renews the Redis TTL,
 # so each queued cohort also ages out against its immutable admission instant.
-JOB_CURSOR_TTL_SECONDS = 60 * 60 * 2
+# Default 2 h. A large cohort (03:00Z hour-22 America/New_York, ~25k) outlasts that and its later
+# uids get no recap, so ops raise it with DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS; unset restores 2 h.
+JOB_CURSOR_TTL_SECONDS = int(os.getenv('DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS') or 60 * 60 * 2)
 JOB_CURSOR_KEY = 'daily_summary_job_cursor'
 
 # Fallback bound when the deployed budget is missing or nonpositive. ~360k chars

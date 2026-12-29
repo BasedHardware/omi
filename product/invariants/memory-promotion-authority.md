@@ -88,7 +88,6 @@ PR may promote it to `locked`.
 - `backend/docs/canonical_memory_architecture.*`
 - `backend/database/memory_*.py`
 - `backend/utils/memory/**`
-- `backend/utils/memory_ingestion/**`
 - `backend/utils/mcp_memories.py`
 - `backend/utils/conversations/process_conversation.py`
 - `backend/utils/llm/memories.py`

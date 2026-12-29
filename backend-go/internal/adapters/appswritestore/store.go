@@ -29,7 +29,12 @@ type Store struct {
 	Run          func(func(Tx) error) error
 	Command      func(...string) (string, int64, error)
 	FindPersona  func(string) (record, error)
-	Now          time.Time
+	// FindReviews reads every plugins_data/{id}/reviews document, keyed by reviewer uid.
+	FindReviews func(string) (map[string]record, error)
+	// FindUsernameOwner returns the uid of a persona doc (capabilities contain "persona")
+	// holding the username, or "". Ordinary apps never hold a persona username.
+	FindUsernameOwner func(string) (string, error)
+	Now               time.Time
 }
 
 // Persona reads the user's default clone.

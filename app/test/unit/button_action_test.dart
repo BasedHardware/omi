@@ -28,7 +28,8 @@ void main() {
       expect(resolveDoubleTapAction(0), ButtonAction.endConversation);
       expect(resolveDoubleTapAction(1), ButtonAction.toggleMute);
       expect(resolveDoubleTapAction(2), ButtonAction.starConversation);
-      expect(resolveDoubleTapAction(3), ButtonAction.none);
+      expect(resolveDoubleTapAction(3), ButtonAction.askQuestion);
+      expect(resolveDoubleTapAction(4), ButtonAction.none);
       expect(resolveTripleTapAction(0), ButtonAction.endConversation);
       expect(resolveTripleTapAction(3), ButtonAction.none);
     });

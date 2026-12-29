@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/devtail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 )
 
 func TestMemoryLifecycle(t *testing.T) {
@@ -76,9 +77,20 @@ func TestActions(t *testing.T) {
 	}
 }
 
+func TestKeywordOnlyConversationSearch(t *testing.T) {
+	f := openFixture(t)
+	f.seed(t, "conversations/c", doc{"created_at": f.s.Clock.Now(), "structured": doc{"title": "Topic"}})
+	f.results = Results{Keyword: true, Hits: []Hit{{ID: "c"}}}
+	d := f.request(t, http.MethodGet, conversations+"/search?query=Topic", "", 200)
+	if d["search_coverage"] != "keyword_only" || !strings.Contains(render(d), "Topic") {
+		t.Fatal(d)
+	}
+}
+
 func TestConversations(t *testing.T) {
 	f := openFixture(t)
-	f.seed(t, "conversations/c", doc{"created_at": f.s.Clock.Now(), "structured": doc{"overview": "ok"}, "transcript_segments": "secret", "folder_id": "f"})
+	start := f.s.Clock.Now().UTC()
+	f.seed(t, "conversations/c", doc{"created_at": start, "started_at": start, "structured": doc{"overview": "ok"}, "transcript_segments": "secret", "folder_id": "f"})
 	f.seed(t, "folders/f", doc{"name": "Work"})
 	f.seed(t, "conversations/l", doc{"is_locked": true, "created_at": f.s.Clock.Now()})
 	f.results = Results{Vectors: true, Keyword: true, Hits: []Hit{{"c", 1}, {"l", 1}}}
@@ -92,9 +104,21 @@ func TestConversations(t *testing.T) {
 		t.Fatal(d)
 	}
 	f.request(t, remove, conversations+"/l", "", 402)
+	parts := []string{"live", "retired", transcriptparts.MarkerID}
+	for _, part := range parts {
+		f.seed(t, "conversations/c/transcript_parts/"+part, doc{"blob": []byte("part")})
+	}
 	f.request(t, remove, path, "", 200)
+	for _, part := range parts {
+		if f.b.Exists(t, "users/"+owner+"/conversations/c/transcript_parts/"+part) {
+			t.Fatalf("a transcript part survived its conversation: %s", part)
+		}
+	}
 	if len(f.cleaned) != 3 || !f.b.Exists(t, "users/"+owner+"/deleted_conversations/c") || f.b.Exists(t, "users/"+owner+"/conversations/c") {
 		t.Fatal("cleanup")
+	}
+	if f.get(t, "users/"+owner+"/deleted_conversations/c")["started_at"] != start {
+		t.Fatal("lost recording start")
 	}
 	f.request(t, remove, path, "", 404)
 }

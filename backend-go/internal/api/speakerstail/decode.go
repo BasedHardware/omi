@@ -75,6 +75,17 @@ func conversation(in apix.Input) (string, *apix.Error) {
 	return id, nil
 }
 
+func restoreInput(in apix.Input) (Speaker, *apix.Error) {
+	id, e := conversation(in)
+	raw := in.Path("speaker_id")
+	whole, frac, dot := strings.Cut(strings.TrimSpace(raw), ".")
+	n, err := strconv.Atoi(whole)
+	if err != nil || dot && (frac == "" || strings.Trim(frac, "0") != "") {
+		return Speaker{}, apix.Invalid(apix.Issue{Type: "int_parsing", Loc: []any{"path", "speaker_id"}, Msg: "Input should be a valid integer, unable to parse string as an integer", Input: raw})
+	}
+	return Speaker{id, n}, e
+}
+
 func speaker(in apix.Input) (Speaker, *apix.Error) {
 	id, e := conversation(in)
 	n, err := strconv.Atoi(in.Path("speaker_id"))
@@ -163,17 +174,6 @@ func window(in apix.Input) (Window, *apix.Error) {
 		return w, refusal(400, "Clip must be at most 12 seconds")
 	}
 	return w, nil
-}
-
-func patch(in apix.Input) (Patch, *apix.Error) {
-	var p Patch
-	if e := body(in.Body, &p, true); e != nil {
-		return p, e
-	}
-	if p.Source != nil && !oneOf(*p.Source, "settings", "first_prompt") {
-		return p, invalid("body", "source")
-	}
-	return p, nil
 }
 
 // PromptID matches the truncated Python SHA-256 prompt key.

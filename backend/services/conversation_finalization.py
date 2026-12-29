@@ -66,6 +66,15 @@ from utils.lifecycle_metrics import PhaseMetrics
 
 logger = logging.getLogger(__name__)
 _byok_phase_metrics = PhaseMetrics('omi_finalization_byok', ['state'])
+IN_PROGRESS_CAPTURE_STOCK = Gauge(
+    'omi_in_progress_capture_stock',
+    'In-progress captures by audio closure and age since finished_at, capped at 10001 per series',
+    ['audio', 'age'],
+)
+IN_PROGRESS_CAPTURE_STOCK_SAMPLED_AT = Gauge(
+    'omi_in_progress_capture_stock_sample_timestamp_seconds',
+    'Unix timestamp of the last successful in-progress capture stock sample',
+)
 
 REPLAY_OLDEST_OVERDUE_AGE = Gauge(
     'listen_finalization_replay_oldest_overdue_age_seconds',
@@ -349,7 +358,12 @@ def reconcile_listen_finalization_jobs(
                 try:
                     from utils.conversations import lifecycle
 
-                    lifecycle.merge_jobs.reconcile(job_id, firestore_client=firestore_client)
+                    if candidate.get(lifecycle.merge_jobs.store.LEFTOVERS):
+                        lifecycle.merge_jobs.clean_leftovers(job_id, firestore_client=firestore_client)
+                    elif candidate.get('phase') == lifecycle.merge_jobs.store.HELD:
+                        lifecycle.merge_jobs.remind(job_id, firestore_client=firestore_client)
+                    else:
+                        lifecycle.merge_jobs.reconcile(job_id, firestore_client=firestore_client)
                     result['requeued'] += 1
                 except Exception:
                     logger.warning('event=conversation_merge outcome=reconciliation_error')
@@ -880,7 +894,7 @@ def get_listen_finalization_tasks_max_attempts_for_worker() -> int:
 
 def _publish_job_metrics(*, firestore_client: Any = None) -> None:
     from database._client import get_firestore_client
-    from database.lifecycle_metrics_queries import blocked_byok
+    from database.lifecycle_metrics_queries import blocked_byok, in_progress_capture_stock
     from utils.lifecycle_pair_census import observe
 
     now = time.time()
@@ -888,6 +902,13 @@ def _publish_job_metrics(*, firestore_client: Any = None) -> None:
     _byok_phase_metrics.refresh(
         now, lambda: blocked_byok(firestore_client if firestore_client is not None else get_firestore_client(), now)
     )
+    try:
+        client = firestore_client if firestore_client is not None else get_firestore_client()
+        for (audio, age), count in in_progress_capture_stock(client, now).items():
+            IN_PROGRESS_CAPTURE_STOCK.labels(audio=audio, age=age).set(count)
+        IN_PROGRESS_CAPTURE_STOCK_SAMPLED_AT.set(now)
+    except Exception as error:
+        logger.warning('in-progress capture stock query failed type=%s', type(error).__name__)
     try:
         summary = jobs_db.get_finalization_job_summary(firestore_client=firestore_client)
     except Exception:

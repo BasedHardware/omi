@@ -8,6 +8,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/devtail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change) (doc, error) {
@@ -38,7 +40,7 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 			cleanupID = text(marker["cleanup_pending"])
 			return nil
 		}
-		if !found || gone || row["deleted"] == true {
+		if !found || gone || row["deleted"] == true || playback.Quarantined(row) {
 			return devtail.Refuse(404, "Conversation not found")
 		}
 		if row["is_locked"] == true {
@@ -64,8 +66,18 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 }
 
 func tombstoneConversation(tx *docstore.Tx, ref, tomb docstore.Ref, row doc, id, op string, now time.Time) error {
-	payload := doc{"cleanup_pending": op, "conversation_id": id, "deleted_at": now, "created_at": row["created_at"], "client_session_id": nested(row, "external_data")["from_segments_client_session_id"]}
+	parts, err := transcriptparts.Children(tx, ref)
+	if err != nil {
+		return err
+	}
+	payload := docstore.ConversationTombstone(id, row, now)
+	payload["cleanup_pending"] = op
+	payload["client_session_id"] = nested(row, "external_data")["from_segments_client_session_id"]
 	if err := tx.Create(tomb, payload); err != nil {
+		return err
+	}
+	// Transcript parts, live or retired, go with the conversation in the same commit.
+	if err := transcriptparts.Erase(tx, parts); err != nil {
 		return err
 	}
 	return tx.Delete(ref)

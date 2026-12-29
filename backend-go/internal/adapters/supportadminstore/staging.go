@@ -12,12 +12,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
-// StagingPorts supplies the local inspection adapters and explicit refusals for
-// owner ports awaiting their custody contracts. A nil store is inventory only.
-func StagingPorts(docs *docstore.Store, redis *redisx.Client, clk clock.Clock) (supportadmin.Ports, error) {
-	return stagingPorts(docs, redis, clk, actionID)
-}
-
 func stagingPorts(docs *docstore.Store, redis *redisx.Client, clk clock.Clock, nextID func(time.Time) (string, error)) (supportadmin.Ports, error) {
 	missing := pendingSupportPorts{}
 	var store *Store

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -19,16 +18,21 @@ import (
 
 // Expected IDs from backend/database/folders.py FirestoreFolders.conversations_in_folder
 // on the emulator. Firestore filters discarded rows before paging, then Python
-// removes deleted rows without refilling the window. seedDetail ties created_at,
+// counts visible rows for both offset and limit. seedDetail ties created_at,
 // so the document IDs break ties in descending order.
-func TestFolderPageKeepsDeletedRowsInOffsetAndLimit(t *testing.T) {
+func TestFolderPageCountsOnlyVisibleRows(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
 	store := New(b.Store, crypt.New(""))
 	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: ownerID}})
-	for _, id := range []string{"a", "b", "c", "d", "e"} {
+	for _, id := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		status := "completed"
+		if id == "h" {
+			status = "failed"
+		}
 		seedDetail(t, b, id, map[string]any{
-			"folder_id": "work", "discarded": id == "e", "deleted": id == "c",
+			"started_at": nil, "finished_at": nil, "folder_id": "work", "discarded": id == "e", "deleted": id == "c",
+			"recording": id == "f", "pre_pairing_quarantined": id == "g", "status": status,
 		})
 	}
 
@@ -36,12 +40,12 @@ func TestFolderPageKeepsDeletedRowsInOffsetAndLimit(t *testing.T) {
 		page folders.Page
 		want []string
 	}{
-		{folders.Page{Limit: 2}, []string{"d"}},
-		{folders.Page{Offset: 1, Limit: 1}, nil},
-		{folders.Page{Offset: 2, Limit: 2}, []string{"b", "a"}},
+		{folders.Page{Limit: 2}, []string{"d", "b"}},
+		{folders.Page{Offset: 1, Limit: 1}, []string{"b"}},
+		{folders.Page{Offset: 2, Limit: 2}, []string{"a"}},
 		{folders.Page{Limit: 2, IncludeDiscarded: true}, []string{"e", "d"}},
-		{folders.Page{Offset: 2, Limit: 2, IncludeDiscarded: true}, []string{"b"}},
-		{folders.Page{Offset: 3, Limit: 2, IncludeDiscarded: true}, []string{"b", "a"}},
+		{folders.Page{Offset: 2, Limit: 2, IncludeDiscarded: true}, []string{"b", "a"}},
+		{folders.Page{Offset: 3, Limit: 2, IncludeDiscarded: true}, []string{"a"}},
 	} {
 		views, err := store.InFolder(t.Context(), call, "work", tc.page)
 		if err != nil {
@@ -52,11 +56,8 @@ func TestFolderPageKeepsDeletedRowsInOffsetAndLimit(t *testing.T) {
 			continue
 		}
 		for i, view := range views {
-			body, ok := view.Body.(map[string]any)
-			if !ok {
-				t.Fatalf("unexpected folder body %T", view.Body)
-			}
-			if id := wireObject(t, body)["id"]; id != tc.want[i] {
+			body := folderObject(t, view)
+			if id := body["id"]; id != tc.want[i] {
 				t.Errorf("page %+v row %d: got ID %v, want %q", tc.page, i, id, tc.want[i])
 			}
 		}
@@ -86,14 +87,10 @@ func TestFolderViewsPageAndMoveProjection(t *testing.T) {
 	if err != nil || len(page) != 1 {
 		t.Fatalf("folder page = %+v, %v", page, err)
 	}
-	body, ok = page[0].Body.(map[string]any)
-	if !ok {
-		t.Fatalf("folder row = %+v", page[0])
-	}
-	assertFolderWire(t, body, "b", false)
+	assertFolderWire(t, folderObject(t, page[0]), "b", false)
 }
 
-func assertFolderWire(t *testing.T, body map[string]any, id string, hydrated bool) {
+func assertFolderWire(t *testing.T, body map[string]any, id string, revision bool) {
 	t.Helper()
 	wire := wireObject(t, body)
 	note, ok := wire["structured"].(map[string]any)
@@ -101,8 +98,8 @@ func assertFolderWire(t *testing.T, body map[string]any, id string, hydrated boo
 		t.Fatalf("folder metadata = %#v", wire)
 	}
 	for _, key := range []string{"updated_at", "arrival_at", "recorded_start", "recorded_end", "clock"} {
-		if (wire[key] != nil) != hydrated {
-			t.Errorf("%s = %v, hydrated=%t", key, wire[key], hydrated)
+		if (wire[key] != nil) != (revision || key != "updated_at") {
+			t.Errorf("%s = %v, revision=%t", key, wire[key], revision)
 		}
 	}
 }
@@ -132,10 +129,16 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 			return scanErr
 		}
 		seedDetail(t, b, "visible", map[string]any{"user_title": "New title"})
+		_, cancel, budget := store.viewContext(t.Context())
+		defer cancel()
+		opts := pageOptions{archive: true, budget: budget}
+		markers := pageMarkers{}
+		if checkErr := markers.check(rows, budget, tx.DeletedConversations); checkErr != nil {
+			return checkErr
+		}
 		for _, row := range rows {
 			var detail Detail
-			opts := pageOptions{archive: true}
-			listErr := visibleCandidate(tx, row, opts, true)
+			listErr := visibleCandidate(row, opts, markers)
 			if listErr == nil {
 				detail, listErr = store.listCandidate(tx, ownerID, row, opts)
 			}
@@ -149,7 +152,8 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 					t.Errorf("tombstoned list projection = %+v, %v", detail, listErr)
 				}
 			case "protected":
-				if !errors.Is(listErr, crypt.ErrUnreadable) || detail.ID != "" {
+				// Python's list read shows an enhanced transcript it cannot open as empty.
+				if listErr != nil || detail.Protection != "enhanced" || len(detail.Segments) != 0 {
 					t.Errorf("protected list projection = %+v, %v", detail, listErr)
 				}
 			}
@@ -158,13 +162,6 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if page, listErr := store.List(t.Context(), call, conversations.Filter{Limit: 10, IncludeDiscarded: true}); !errors.Is(listErr, ErrUnsupported) || len(page.Rows) != 0 {
-		t.Fatalf("unreadable page %+v %v", page, listErr)
-	}
-	page, err := store.List(t.Context(), call, conversations.Filter{Limit: 1, IncludeDiscarded: true})
-	if err != nil || len(page.Rows) != 1 || page.Rows[0].Title != "New title" || !page.Rows[0].UpdatedAt.After(old.UpdateTime) {
-		t.Fatalf("next list projection = %+v, %v", page, err)
 	}
 }
 
@@ -177,7 +174,7 @@ func TestStructuredFolderRows(t *testing.T) {
 	events := []any{map[string]any{"title": "Review", "start": "2026-01-02T12:00:00Z"}}
 	actions := []any{map[string]any{"description": "Send notes", "completed": false}}
 	for _, id := range []string{"locked", "open"} {
-		seedDetail(t, b, id, map[string]any{"folder_id": "work", "discarded": false, "is_locked": id == "locked",
+		seedDetail(t, b, id, map[string]any{"started_at": nil, "finished_at": nil, "folder_id": "work", "discarded": false, "is_locked": id == "locked",
 			"structured": map[string]any{"sections": sections, "events": events, "action_items": actions}})
 	}
 	page, err := store.InFolder(t.Context(), call, "work", folders.Page{Limit: 2})
@@ -185,11 +182,7 @@ func TestStructuredFolderRows(t *testing.T) {
 		t.Fatalf("folder = %+v, %v", page, err)
 	}
 	for _, view := range page {
-		body, ok := view.Body.(map[string]any)
-		if !ok {
-			t.Fatalf("body = %#v", view.Body)
-		}
-		wire := wireObject(t, body)
+		wire := folderObject(t, view)
 		note, ok := wire["structured"].(map[string]any)
 		wantEvents, wantActions := events, actions
 		if wire["id"] == "locked" {
@@ -199,11 +192,50 @@ func TestStructuredFolderRows(t *testing.T) {
 			t.Fatal("missing structured note")
 		}
 		for key, want := range map[string][]any{"sections": sections, "events": wantEvents, "action_items": wantActions} {
-			got, err := json.Marshal(note[key])
-			expected, marshalErr := json.Marshal(want)
-			if err != nil || marshalErr != nil || string(got) != string(expected) {
-				t.Errorf("%v %s = %s, want %s (%v, %v)", wire["id"], key, got, expected, err, marshalErr)
+			got, ok := note[key].([]any)
+			if !ok || len(got) != len(want) {
+				t.Fatalf("%s = %v, want %v", key, note[key], want)
+			}
+			for i, item := range want {
+				expected, valid := item.(map[string]any)
+				actual, present := got[i].(map[string]any)
+				if !valid || !present {
+					t.Fatalf("expected objects for %s", key)
+				}
+				for field, v := range expected {
+					if actual[field] != v {
+						t.Errorf("%v %s.%s = %v, want %v", wire["id"], key, field, actual[field], v)
+					}
+				}
 			}
 		}
 	}
+}
+
+func folderObject(t *testing.T, view folders.View) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(view.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	if err = json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	return wire
+}
+
+func folderSegments(t *testing.T, v folders.View) []Segment {
+	t.Helper()
+	raw, err := json.Marshal(v.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row struct {
+		Segments []Segment `json:"transcript_segments"`
+	}
+	if err = json.Unmarshal(raw, &row); err != nil {
+		t.Fatal(err)
+	}
+	return row.Segments
 }

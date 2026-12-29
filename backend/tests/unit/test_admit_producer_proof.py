@@ -14,6 +14,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 TOOLS = ROOT / '.github/scripts'
 WORKFLOW = ROOT / '.github/workflows/gcp_diarizer.yml'
+FLOOR = ROOT / 'backend/charts/batch-pipeline-worker/producer-proof-floor.json'
 with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
     spec = importlib.util.spec_from_file_location('admit_producer_proof', TOOLS / 'admit_producer_proof.py')
     admit = importlib.util.module_from_spec(spec)
@@ -96,11 +97,9 @@ class Registry:
 
 
 @pytest.fixture
-def floor(tmp_path, monkeypatch):
-    path = tmp_path / 'producer-proof-floor.json'
-    path.write_text(json.dumps({'min_contract': 2}))
+def floor(monkeypatch):
     monkeypatch.setenv('PRODUCER_PROOF_FLOOR_REQUIRED', '1')
-    return path
+    return FLOOR
 
 
 def run_admit(registry, floor, tmp_path, *, rendered=None, image=None):
@@ -283,17 +282,18 @@ def _steps():
     return {step['name']: step for step in workflow['jobs']['deploy']['steps'] if 'name' in step}
 
 
-WRITE_STEPS = (
-    'Deploy Diarizer to GKE cluster using Helm',
+DIRECT_STEPS = (
     'Dry-run worker image preserving live runtime',
     'Deploy worker image preserving live runtime',
+    'Dry-run the dormant T4 image repin',
+    'Repin only the dormant T4 worker',
 )
 
 
 def test_every_image_writing_step_requires_proof_success():
     steps = _steps()
     names = list(steps)
-    for name in WRITE_STEPS:
+    for name in ('Deploy Diarizer to GKE cluster using Helm', *DIRECT_STEPS):
         assert "steps.proof.outcome == 'success'" in steps[name]['if'], name
         assert names.index('Admit producer-proof contract') < names.index(name)
     assert steps['Admit producer-proof contract']['id'] == 'proof'
@@ -325,11 +325,25 @@ def test_depth_and_env_modes_never_change_image():
 
 
 def test_floor_required_flag_pinned_in_workflow():
-    # Staged: "0" until the floor PR adds producer-proof-floor.json and flips this to "1" in the
-    # same diff (after C0 SERVING and its 24 h readback). Lowering it later is a reviewed edit here.
-    env = _steps()['Admit producer-proof contract']['env']
-    assert env['PRODUCER_PROOF_FLOOR_REQUIRED'] == '0'
-    assert not (ROOT / 'backend/charts/batch-pipeline-worker/producer-proof-floor.json').exists()
+    proof = _steps()['Admit producer-proof contract']
+    assert proof['env']['PRODUCER_PROOF_FLOOR_REQUIRED'] == '1'
+    assert admit.load_floor(FLOOR, required=True) == 2
+
+
+def test_direct_targets_use_the_admitted_digest():
+    steps = _steps()
+    proof = steps['Admit producer-proof contract']
+    assert 'if [[ "$PRESERVE_LIVE" == true || "$MODE" == worker-t4-repin ]]' in proof['run']
+    assert 'target=(--image "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}")' in proof['run']
+    for name in DIRECT_STEPS:
+        step = steps[name]
+        assert '--image "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}"' in step['run']
+        assert step['env']['IMAGE_REPOSITORY'] == proof['env']['IMAGE_REPOSITORY']
+        if name == 'Deploy worker image preserving live runtime':
+            assert step['env']['IMAGE_DIGEST'] == proof['env']['IMAGE_DIGEST']
+        else:
+            # Dry runs and T4 repins always promote an existing digest.
+            assert step['env']['IMAGE_DIGEST'] == '${{ steps.promote.outputs.image_digest }}'
 
 
 def test_build_provenance_is_attested_in_the_protected_job_only():
@@ -397,4 +411,7 @@ def test_workflow_render_arguments_match_the_helm_deploy_step():
     )
     assert '--render-chart "./$TARGET_CHART"' in proof and '"./$TARGET_CHART"' in deploy
     assert '--render-values "./$TARGET_VALUES"' in proof and '-f "./$TARGET_VALUES"' in deploy
+    digest = steps['Admit producer-proof contract']['env']['IMAGE_DIGEST']
+    assert 'steps.promote.outputs.image_digest' in digest
+    assert f'--set-string "image.digest={digest}"' in deploy
     assert 'helm ' not in proof  # The trusted script renders; the step itself never calls helm.

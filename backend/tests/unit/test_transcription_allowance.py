@@ -40,6 +40,9 @@ def sub():
     announcements_stub.compare_versions = lambda a, b: 0
     client_stub = ModuleType('database._client')
     client_stub.get_customer_firestore_client = MagicMock()
+    client_stub.get_data_plane_firestore_client = MagicMock()
+    client_stub.get_firestore_client = MagicMock()
+    client_stub.run_transactional = MagicMock()
     fakes = {
         'database.announcements': announcements_stub,
         'database._client': client_stub,
@@ -63,6 +66,9 @@ def _situate(
     deepgram_streaming: bool = True,
 ) -> None:
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     monkeypatch.setattr(sub, 'deepgram_cloud_serves_streaming', lambda: deepgram_streaming)
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'uid' if reviewer else 'someone-else')
 
@@ -73,10 +79,10 @@ def _situate(
     monkeypatch.setattr(
         sub.users_db,
         'get_user_valid_subscription',
-        lambda uid: None if plan is None else SimpleNamespace(plan=plan),
+        lambda uid, *, firestore_client=None, provision=True: None if plan is None else SimpleNamespace(plan=plan),
         raising=False,
     )
-    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None))
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
     monkeypatch.setattr(sub.credits, 'read_credit', lambda *a, **k: None)
     record = usage_record if usage_record is not None else {'transcription_seconds': used_seconds}
     monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: record)
@@ -346,7 +352,7 @@ def test_noncohort_owner_keeps_legacy_launch_parity(sub, monkeypatch):
 def test_decline_grace_reaches_adapter_and_stops_exactly_at_expiry(sub, monkeypatch):
     _situate(monkeypatch, sub, plan=PlanType.basic)
     grace = dict(invoice_id='invoice', started_at=10, expires_at=172810, consumed_at=None)
-    read = MagicMock(return_value=(grace, None))
+    read = MagicMock(return_value=(grace, None, None))
     monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
     monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: pytest.fail('read free usage'))
     monkeypatch.setattr(sub.time, 'time', lambda: 172809)
@@ -382,6 +388,9 @@ def test_deepgram_byok_falls_through_when_deepgram_cloud_does_not_serve_streamin
         monkeypatch, sub, plan=plan, used_seconds=used, byok_enrolled=True, byok_header=True, deepgram_streaming=False
     )
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     if gate == 'true' and plan == PlanType.basic:
         # The enabled gate retires free monthly admission: an unfunded basic plan stays on device.
         expected = ('on_device', 0, 'plan_allowance_exhausted')
@@ -414,3 +423,311 @@ def test_deepgram_streaming_guard_reads_the_provider_policy(sub, monkeypatch):
     assert sub.deepgram_cloud_serves_streaming() is False
     monkeypatch.delitem(policy.PROVIDER_SERVING_SURFACES, policy.DEEPGRAM_CLOUD_PROVIDER)
     assert sub.deepgram_cloud_serves_streaming() is False
+
+
+# --- the 7-day first-pairing window (R-20261223-01) ------------------------------------------
+
+PAIRED = 1_800_000_000
+WINDOW_END = PAIRED + 7 * 86400
+
+
+@pytest.fixture
+def pairing(sub, monkeypatch):
+    """A Free account first paired at PAIRED. Returns (resolve_at, the pairing-time read)."""
+    read = MagicMock(return_value=(None, None, PAIRED))
+
+    def resolve_at(now, used=BASIC_CAP, **kwargs):
+        monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': used})
+        monkeypatch.setattr(sub.time, 'time', lambda: now)
+        return sub.resolve_transcription_allowance('uid', **kwargs)
+
+    _situate(monkeypatch, sub, plan=PlanType.basic)
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
+    return resolve_at, read
+
+
+def _enroll(monkeypatch, scope):
+    from tests.unit.cloud_admission_enrollment import enroll_named, enroll_percent
+
+    enroll_named(monkeypatch, 'uid') if scope == 'named' else enroll_percent(monkeypatch, 100 if scope else 0)
+
+
+@pytest.mark.parametrize('enforce', [None, True, False])
+@pytest.mark.parametrize('scope', ['named', 'percent'])
+def test_window_funds_every_enrolled_free_user_and_ends_on_time(sub, monkeypatch, pairing, scope, enforce):
+    resolve_at, _ = pairing
+    _enroll(monkeypatch, scope)
+    for now in (PAIRED, WINDOW_END - 1):
+        answer = resolve_at(now, enforce=enforce)
+        if scope == 'percent' and enforce is True:
+            assert answer.reason in sub.TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+            continue
+        assert (answer.mode, answer.remaining_seconds, answer.reason) == ('managed', None, 'first_pairing_window')
+    for now in (WINDOW_END, WINDOW_END + 365 * 86400):
+        answer = resolve_at(now, enforce=enforce)
+        assert (answer.mode, answer.reason) == ('on_device', 'plan_allowance_exhausted')
+
+
+@pytest.mark.parametrize('off', ['env', 'no rule', 'denied', 'zero percent'])
+def test_window_changes_nothing_and_reads_nothing_while_the_policy_is_off(monkeypatch, pairing, off):
+    from tests.unit.cloud_admission_enrollment import KEY, set_rule
+    from utils.omi_flags import FlagRule
+
+    resolve_at, read = pairing
+    if off == 'env':
+        monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'false')
+    elif off == 'no rule':
+        set_rule(monkeypatch, None)
+    elif off == 'denied':
+        set_rule(monkeypatch, FlagRule(key=KEY, active=True, rollout_percentage=100, deny_uids=frozenset({'uid'})))
+    else:
+        _enroll(monkeypatch, None)
+    assert resolve_at(PAIRED).reason == 'plan_allowance_exhausted'
+    read.assert_not_called()
+
+
+def test_percentage_user_with_monthly_credits_left_costs_no_window_read(monkeypatch, pairing):
+    resolve_at, read = pairing
+    _enroll(monkeypatch, 'percent')
+    assert resolve_at(PAIRED, used=0).reason == 'plan_within_allowance'
+    read.assert_not_called()
+    resolve_at(PAIRED)
+    read.assert_called_once()
+
+
+@pytest.mark.parametrize('enforce', [None, False])
+def test_window_answers_before_support_credit_for_percentage_users(sub, monkeypatch, pairing, enforce):
+    resolve_at, read = pairing
+    credit = sub.TranscriptionAllowance('managed', 600, sub.credits.REASON, limit_seconds=BASIC_CAP)
+    monkeypatch.setattr(sub.credits, 'after_plan', lambda *a, **k: credit)
+    _enroll(monkeypatch, 'percent')
+    for now in (PAIRED, WINDOW_END - 1):
+        answer = resolve_at(now, enforce=enforce)
+        assert (answer.remaining_seconds, answer.reason) == (None, 'first_pairing_window')
+    answer = resolve_at(WINDOW_END, enforce=enforce)
+    assert (answer.remaining_seconds, answer.reason) == (600, sub.credits.REASON)
+    _enroll(monkeypatch, None)
+    read.reset_mock()
+    assert resolve_at(PAIRED, enforce=enforce).reason == sub.credits.REASON
+    read.assert_not_called()
+
+
+@pytest.mark.parametrize('credit_left,reason', [(600, 'support_credit'), (0, 'allowance_unavailable')])
+def test_failed_window_read_keeps_credit_and_is_never_a_denial(sub, monkeypatch, pairing, credit_left, reason):
+    resolve_at, read = pairing
+    credit = sub.TranscriptionAllowance('managed', credit_left, sub.credits.REASON, limit_seconds=BASIC_CAP)
+    monkeypatch.setattr(sub.credits, 'after_plan', lambda *a, **k: credit if credit_left else None)
+    _enroll(monkeypatch, 'percent')
+    read.side_effect = RuntimeError('blip')
+    assert resolve_at(PAIRED).reason == reason
+
+
+def test_percentage_gate_checks_grace_after_window_expiry(monkeypatch, pairing):
+    resolve_at, read = pairing
+    started = WINDOW_END - 86400  # live across the end of the window
+    grace = dict(invoice_id='invoice', started_at=started, expires_at=started + 172800, consumed_at=None)
+    read.return_value = (grace, None, PAIRED)
+    _enroll(monkeypatch, 'percent')
+    assert resolve_at(started, used=0, enforce=True).reason == 'allowance_unavailable'
+    assert resolve_at(WINDOW_END, used=0, enforce=True).reason == 'trial_charge_declined'
+    assert resolve_at(WINDOW_END, used=0, enforce=False).reason == 'plan_within_allowance'
+
+
+@pytest.mark.parametrize(
+    'stamp,history,reason,reads',
+    [
+        (None, [PAIRED + 1], 'first_pairing_window', 2),
+        (None, [PAIRED + 2, PAIRED + 1], 'first_pairing_window', 2),
+        (None, [PAIRED, PAIRED - 1], 'plan_allowance_exhausted', 1),
+        (None, [PAIRED - 1, WINDOW_END], 'plan_allowance_exhausted', 1),
+        (WINDOW_END - 1, [PAIRED], 'plan_allowance_exhausted', 1),
+        (PAIRED, [WINDOW_END], 'plan_allowance_exhausted', 0),
+        (PAIRED + 1, [], 'first_pairing_window', 1),
+        (None, [], 'plan_allowance_exhausted', 2),
+        (None, None, 'allowance_unavailable', 1),
+    ],
+)
+def test_percent_upload_defers_pendant_history_until_monthly_exhaustion(
+    sub, monkeypatch, stamp, history, reason, reads
+):
+    from datetime import datetime, timezone
+
+    funding = sub.cloud_admission_grace.read_funding
+    _situate(monkeypatch, sub, plan=PlanType.basic, used_seconds=BASIC_CAP)
+    _enroll(monkeypatch, 'percent')
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', funding)
+    monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END)
+    client = MagicMock()
+    user = client.collection.return_value.document.return_value
+    user.get.return_value.to_dict.return_value = {'first_device_paired_at': stamp}
+    query = user.collection.return_value
+    for method in (query.where, query.order_by, query.limit, query.select):
+        method.return_value = query
+
+    def get():
+        source, cutoff = [call.kwargs['filter'] for call in query.where.call_args_list[-2:]]
+        assert (source.field_path, source.op_string, source.value) == ('source', 'in', ['omi', 'friend'])
+        assert (cutoff.field_path, cutoff.op_string) == ('created_at', '<=')
+        if history is None:
+            raise RuntimeError('history unavailable')
+        matching = [ts for ts in history if ts <= cutoff.value.timestamp()]
+        if not matching:
+            return []
+        rows = []
+        for ts in sorted(matching, reverse=True):
+            row = MagicMock()
+            row.to_dict.return_value = {
+                'created_at': datetime.fromtimestamp(ts, timezone.utc),
+                'pre_pairing_quarantined': len(matching) > 1 and not rows,
+            }
+            rows.append(row)
+        return rows
+
+    query.get.side_effect = get
+    gate = sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client)
+    if stamp == PAIRED:
+        assert gate.reason == 'plan_allowance_exhausted'
+    else:
+        assert gate.reason in sub.TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+    user.get.assert_called_once()
+    query.get.assert_not_called()
+    monthly = sub.resolve_transcription_allowance(
+        'uid', enforce=False, usage={'transcription_seconds': 0}, firestore_client=client
+    )
+    assert monthly.reason == 'plan_within_allowance'
+    query.get.assert_not_called()
+    exhausted = sub.resolve_transcription_allowance('uid', enforce=False, firestore_client=client)
+    assert exhausted.reason == reason
+    assert query.get.call_count == reads
+    if reads:
+        user.collection.assert_called_with('conversations')
+        query.limit.assert_called_with(5)
+        query.select.assert_called_with(['created_at', 'pre_pairing_quarantined', 'home_hidden_reason'])
+
+
+@pytest.mark.parametrize('paid,byok', [(True, False), (False, True)])
+def test_percent_paid_and_byok_skip_history(sub, monkeypatch, paid, byok):
+    _situate(
+        monkeypatch, sub, plan=PlanType.unlimited if paid else PlanType.basic, byok_enrolled=byok, byok_header=byok
+    )
+    _enroll(monkeypatch, 'percent')
+    read = MagicMock()
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
+    assert sub.resolve_transcription_allowance('uid', enforce=True).managed
+    read.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'funding,reason',
+    [
+        ('stamp', 'first_pairing_window'),
+        ('grace', 'trial_charge_declined'),
+        ('credit', 'support_credit'),
+        ('spent', 'plan_allowance_exhausted'),
+        ('none', 'plan_allowance_exhausted'),
+        ('malformed', 'plan_allowance_exhausted'),
+    ],
+)
+def test_unusable_pendant_row_preserves_other_funding(sub, monkeypatch, funding, reason):
+    from datetime import datetime, timezone
+
+    read = sub.cloud_admission_grace.read_funding
+    _situate(monkeypatch, sub, plan=PlanType.basic, used_seconds=BASIC_CAP)
+    _enroll(monkeypatch, 'named')
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
+    monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END)
+    monkeypatch.setattr(sub.credits, 'enabled', lambda: True)
+    data = {}
+    if funding == 'stamp':
+        data['first_device_paired_at'] = WINDOW_END - 1
+    elif funding == 'grace':
+        data['cloud_admission_grace'] = dict(
+            invoice_id='invoice', started_at=WINDOW_END, expires_at=WINDOW_END + 172800, consumed_at=None
+        )
+    elif funding in ('credit', 'spent'):
+        data[sub.credits.FIELD] = {
+            'grant': dict(
+                seconds=BASIC_CAP + 60 if funding == 'credit' else 60,
+                granted_at=WINDOW_END - 1,
+                expires_at=WINDOW_END + 86400,
+            )
+        }
+    client = MagicMock()
+    user = client.collection.return_value.document.return_value
+    user.get.return_value.to_dict.return_value = data
+    query = user.collection.return_value
+    for method in (query.where, query.order_by, query.limit, query.select):
+        method.return_value = query
+    row = MagicMock()
+    row.to_dict.return_value = (
+        {'created_at': 'invalid'}
+        if funding == 'malformed'
+        else {'created_at': datetime.fromtimestamp(PAIRED - 1, timezone.utc), 'pre_pairing_quarantined': True}
+    )
+    query.get.return_value = [row]
+    answer = sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client)
+    assert answer.reason == reason
+    assert query.get.call_count == (1 if funding == 'stamp' else 2)
+
+
+@pytest.mark.parametrize(
+    'stamp,created,markers,refused',
+    [
+        (None, PAIRED - 1, {}, True),
+        (WINDOW_END - 1, PAIRED, {}, True),
+        (None, PAIRED + 0.5, {}, False),
+        (None, None, {}, False),
+        (None, 'failed', {}, False),
+        (None, 'bad date', {}, False),
+        (None, PAIRED, {'pre_pairing_quarantined': True}, False),
+        (None, PAIRED, {'home_hidden_reason': 'pre_account_untrusted_capture'}, False),
+        (None, PAIRED, {'pre_pairing_quarantined': 'true'}, False),
+    ],
+)
+def test_backfilled_percentage_admission(sub, monkeypatch, stamp, created, markers, refused):
+    from datetime import datetime, timezone
+
+    from scripts.admin import backfill_pendant_use as fill
+
+    funding = sub.cloud_admission_grace.read_funding
+    _situate(monkeypatch, sub, plan=PlanType.basic)
+    _enroll(monkeypatch, 'percent')
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', funding)
+    monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END)
+    client = MagicMock()
+    user = client.collection.return_value.document.return_value
+    snapshot = user.get.return_value
+    snapshot.reference = user
+    snapshot.id = 'uid'
+    data = {'first_device_paired_at': stamp, 'subscription': {'plan': 'basic'}}
+    snapshot.to_dict.return_value = data
+    user.update.side_effect = lambda patch, **kwargs: data.update(patch)
+    query = user.collection.return_value
+    for method in (query.where, query.order_by, query.limit, query.select):
+        method.return_value = query
+    row = MagicMock()
+    if isinstance(created, (int, float)):
+        created = datetime.fromtimestamp(created, timezone.utc)
+    row.to_dict.return_value = dict(markers, created_at=created)
+    query.get.return_value = [row] if created else []
+    if created == 'failed':
+        query.get.side_effect = RuntimeError('read failed')
+        with pytest.raises(RuntimeError):
+            fill.process(client, snapshot, WINDOW_END, apply=True, undo=False)
+    else:
+        fill.process(client, snapshot, WINDOW_END, apply=True, undo=False)
+    assert data['first_device_paired_at'] == stamp
+    user.collection.reset_mock()
+    gate = sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client)
+    assert fill.PENDANT_USE_BY in user.get.call_args.kwargs['field_paths']
+    if refused:
+        assert gate.reason == 'plan_allowance_exhausted'
+    else:
+        assert gate.reason in sub.TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+    if created == datetime.fromtimestamp(PAIRED + 0.5, timezone.utc):
+        monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END + 1)
+        assert (
+            sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client).reason
+            == 'plan_allowance_exhausted'
+        )
+    user.collection.assert_not_called()

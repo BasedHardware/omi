@@ -3,34 +3,40 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/pages/apps/add_app.dart';
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/services/integrations/connection_wait.dart';
-import 'package:omi/pages/apps/add_mcp_server_page.dart';
-import 'package:omi/pages/apps/explore_install_page.dart';
-import 'package:omi/providers/app_provider.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/pages/settings/apple_health_detail_page.dart';
-import 'package:omi/pages/settings/chat_apps/chat_apps_page.dart';
+import 'package:omi/pages/settings/connect_agent/agent_actions.dart';
+import 'package:omi/pages/settings/connect_agent/agent_row.dart';
+import 'package:omi/pages/settings/connect_agent/agents_controller.dart';
+import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
+import 'package:omi/pages/settings/connect_agent/more_agents_page.dart';
+import 'package:omi/pages/settings/connection_row.dart';
 import 'package:omi/pages/settings/device_calendar_detail_page.dart';
-import 'package:omi/pages/settings/integration_selection_card.dart';
 import 'package:omi/pages/settings/google_calendar_selection_page.dart';
-import 'package:omi/pages/settings/task_integrations_page.dart';
+import 'package:omi/pages/settings/integration_row.dart';
+import 'package:omi/pages/settings/more_apps_page.dart';
 import 'package:omi/providers/integration_provider.dart';
-import 'package:omi/providers/messaging_channels_provider.dart';
+import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/services/integrations/apple_health_service.dart';
+import 'package:omi/services/integrations/connection_wait.dart';
 import 'package:omi/services/integrations/gmail_service.dart';
 import 'package:omi/services/integrations/google_calendar_service.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:omi/widgets/shimmer_with_timeout.dart';
 
 enum IntegrationApp { appleHealth, googleCalendar, gmail, deviceCalendar }
+
+// Enable mobile Gmail only once the Google OAuth verification is complete.
+const _mobileGmailOAuthEnabled = bool.fromEnvironment('OMI_MOBILE_GMAIL_OAUTH_ENABLED');
 
 enum _IntegrationAuthOutcome { alreadyAuthenticated, cancelled, started, failed }
 
@@ -102,64 +108,60 @@ extension IntegrationAppExtension on IntegrationApp {
         return Icons.calendar_month_rounded;
     }
   }
-
-  Color get iconColor {
-    switch (this) {
-      case IntegrationApp.googleCalendar:
-        return const Color(0xFF4285F4); // omi-ux-allow: color-literal -- third-party brand colour
-      case IntegrationApp.gmail:
-        return const Color(0xFFEA4335); // omi-ux-allow: color-literal -- third-party brand colour
-      case IntegrationApp.appleHealth:
-        return const Color(0xFFFF2D55); // omi-ux-allow: color-literal -- third-party brand colour
-      case IntegrationApp.deviceCalendar:
-        return OmiColors.textPrimary;
-    }
-  }
-
-  /// Whether the row is listed at all: device calendars exist only on phones.
-  bool get isListed {
-    switch (this) {
-      case IntegrationApp.deviceCalendar:
-        return defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android;
-      case IntegrationApp.appleHealth:
-      case IntegrationApp.googleCalendar:
-      case IntegrationApp.gmail:
-        return true;
-    }
-  }
 }
 
+/// Everything the person connects to Omi: their agents, and the apps Omi reads. What is connected comes first,
+/// then the most used; the rest is one tap away in More Agents and More Apps.
 class IntegrationsPage extends StatefulWidget {
-  const IntegrationsPage({super.key});
+  const IntegrationsPage({
+    super.key,
+    this.service,
+    this.surface = AgentConnectOptionTappedSurface.settings,
+    this.start,
+  });
+
+  /// Test seam; production uses the live API.
+  final AgentConnectService? service;
+
+  /// Where the page was opened from. Onboarding asks about agents only, so it shows no apps.
+  final AgentConnectOptionTappedSurface surface;
+
+  /// The agent to open once the list has loaded, for a caller that knows what the person picked.
+  final ConnectableAgent? start;
 
   @override
   State<IntegrationsPage> createState() => _IntegrationsPageState();
 }
 
 class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBindingObserver {
+  late final AgentsController _agents;
   final Map<IntegrationApp, ProductAttempt> _pendingIntegrationAttempts = {};
   final Map<IntegrationApp, ConnectionWait> _connectionWaits = {};
   bool _startingAuth = false;
+
+  bool get _isMobile =>
+      !kIsWeb && (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android);
+
+  bool get _showsApps => widget.surface != AgentConnectOptionTappedSurface.onboarding;
 
   @override
   void initState() {
     super.initState();
     PlatformManager.instance.analytics.integrationsPageOpened();
     WidgetsBinding.instance.addObserver(this);
+    _agents = AgentsController(service: widget.service, surface: widget.surface)
+      ..onButtonMoved = (name, previousId) {
+        if (mounted) showButtonMoved(context, _agents, name, previousId);
+      };
+    unawaited(_loadAgents());
     // Schedule loading for after the first frame to avoid setState during build
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadFromBackend();
-      unawaited(_loadApps());
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadFromBackend());
   }
 
-  /// The app catalog below the connected services (what the Apps tab loaded).
-  Future<void> _loadApps() async {
-    try {
-      await context.read<AppProvider>().ensureCatalogLoaded();
-    } catch (e, s) {
-      Logger.handle(e, s, message: 'Error loading the app catalog on Integrations');
-    }
+  Future<void> _loadAgents() async {
+    await _agents.load();
+    final start = widget.start;
+    if (start != null && mounted && _agents.connections != null) await openAgent(context, _agents, start);
   }
 
   @override
@@ -173,6 +175,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     }
     _connectionWaits.clear();
     WidgetsBinding.instance.removeObserver(this);
+    _agents.dispose();
     super.dispose();
   }
 
@@ -184,12 +187,13 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
         wait.refresh();
       }
       _loadFromBackend(forceRefresh: true);
+      // An approval made in another app shows up on return.
+      reloadAgents(context, _agents);
     }
   }
 
   Future<void> _loadFromBackend({bool forceRefresh = false}) async {
-    if (!mounted) return;
-    unawaited(context.read<MessagingChannelsProvider>().load());
+    if (!mounted || !_showsApps) return;
     // IntegrationProvider.loadFromBackend() already fetches all connection statuses
     // and syncs SharedPreferences for backward compatibility with services
     await context.read<IntegrationProvider>().loadFromBackend(forceRefresh: forceRefresh);
@@ -244,6 +248,14 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     if (_startingAuth) return;
     _startingAuth = true;
     try {
+      if (app == IntegrationApp.googleCalendar ||
+          app == IntegrationApp.deviceCalendar &&
+              ValueMomentPaywall.mayReachPro(context, ProMoment.calendar) &&
+              !await ValueMomentPaywall.refused(Permission.calendarFullAccess)) {
+        if (!mounted) return;
+        await ValueMomentPaywall.proMoment(context, ProMoment.calendar);
+        if (!mounted) return;
+      }
       final attempt = ProductTelemetry.instance.start(
         ProductJourney.integrationConnect,
         surface: ProductSurface.integration,
@@ -349,7 +361,8 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     }
   }
 
-  Future<void> _disconnectApp(IntegrationApp app) async {
+  /// Resolves whether [app] was disconnected.
+  Future<bool> _disconnectApp(IntegrationApp app) async {
     final confirmed = await showOmiConfirm(
       context,
       title: context.l10n.disconnectAppTitle(app.disconnectDisplayName),
@@ -357,40 +370,21 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
       confirmLabel: context.l10n.disconnect,
       destructive: true,
     );
-    if (!confirmed || !mounted) return;
+    if (!confirmed || !mounted) return false;
 
-    if (app == IntegrationApp.googleCalendar) {
-      await _handleDisconnect(app, GoogleCalendarService().disconnect);
-    } else if (app == IntegrationApp.gmail) {
-      await _handleDisconnect(app, GmailService().disconnect);
-    } else if (app == IntegrationApp.appleHealth) {
-      final success = await context.read<IntegrationProvider>().deleteConnection(IntegrationApp.appleHealth.key);
-      if (success) PlatformManager.instance.analytics.integrationDisconnected(integrationName: 'Apple Health');
-      if (!mounted) return;
-      if (success) {
-        OmiFeedback.confirm(context, context.l10n.disconnectedFrom(IntegrationApp.appleHealth.displayName));
-      } else {
-        OmiFeedback.error(context, context.l10n.failedToDisconnect);
-      }
-    }
-  }
-
-  Future<void> _handleDisconnect(IntegrationApp app, Future<bool> Function() disconnect) async {
-    // Capture the provider before the async gap to avoid use_build_context_synchronously
     final integrationProvider = context.read<IntegrationProvider>();
-
-    final success = await disconnect();
+    final success = await integrationProvider.deleteConnection(app.key);
     if (success) {
       PlatformManager.instance.analytics.integrationDisconnected(integrationName: app.displayName);
-      // Re-read every row: Gmail and Google Calendar share one grant, so dropping
-      // either one also disconnects the other.
-      if (mounted) {
-        await integrationProvider.loadFromBackend();
+      // Gmail and Google Calendar share one grant. Refresh both statuses after deletion.
+      if (mounted && (app == IntegrationApp.googleCalendar || app == IntegrationApp.gmail)) {
+        await integrationProvider.loadFromBackend(forceRefresh: true);
       }
       if (mounted) OmiFeedback.confirm(context, context.l10n.disconnectedFrom(app.displayName));
     } else {
       if (mounted) OmiFeedback.error(context, context.l10n.failedToDisconnect);
     }
+    return success;
   }
 
   Future<bool> _showAuthDialog(IntegrationApp app) {
@@ -402,201 +396,184 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     );
   }
 
-  bool _isAppConnected(IntegrationApp app) {
-    // Use provider to get connection status so it updates reactively
-    return context.read<IntegrationProvider>().isAppConnected(app);
+  Future<void> _openGoogleCalendar() async {
+    await routeToPage(
+      context,
+      GoogleCalendarSelectionPage(onDisconnect: () => _disconnectApp(IntegrationApp.googleCalendar)),
+    );
+    if (mounted) await _loadFromBackend();
   }
 
-  Widget _buildShimmerButton() {
-    return ShimmerWithTimeout(
-      baseColor: OmiColors.surface2,
-      highlightColor: OmiColors.surface3,
-      child: Container(
-        width: 80,
-        height: 32,
-        decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.pillAll),
-      ),
+  /// What a tap does while [app] works: its settings, or for Gmail, which has none, the way out.
+  void _openConnected(IntegrationApp app) {
+    switch (app) {
+      case IntegrationApp.appleHealth:
+        _openAppleHealthDetail();
+      case IntegrationApp.deviceCalendar:
+        _openDeviceCalendarDetail();
+      case IntegrationApp.googleCalendar:
+        _openGoogleCalendar();
+      case IntegrationApp.gmail:
+        _disconnectApp(app);
+    }
+  }
+
+  Widget _appRow(IntegrationProvider provider, IntegrationApp app) {
+    final l10n = context.l10n;
+    final failed = provider.hasStatusError(app);
+    final available = provider.isAppAvailable(app);
+    final status = provider.statusOf(app);
+    final connected = status == ConnectionStatus.connected;
+    final stopped = available && status == ConnectionStatus.reconnect;
+    return IntegrationRow(
+      key: ValueKey('integration_${app.key}'),
+      leading: IntegrationAppLogo(app),
+      title: app.displayName,
+      detail: stopped ? l10n.activityNeedsAttention : null,
+      detailColor: stopped ? OmiColors.warning : null,
+      isLoading: provider.isLoading || !provider.hasLoaded,
+      action: failed
+          ? l10n.tryAgain
+          : available
+              ? status.action(context)
+              : null,
+      value: available ? (connected ? l10n.connected : null) : l10n.comingSoon,
+      onTap: failed
+          ? _loadFromBackend
+          : !available
+              ? null
+              : () => connected ? _openConnected(app) : _connect(app),
     );
   }
 
-  Widget _fallbackIcon(IntegrationApp app, bool isAvailable) {
-    return Container(
-      decoration: BoxDecoration(
-        color: isAvailable ? app.iconColor.withValues(alpha: 0.2) : OmiColors.surface2,
-        borderRadius: OmiRadius.smAll,
-      ),
-      child: Icon(app.icon, color: isAvailable ? app.iconColor : OmiColors.textTertiary, size: 24),
-    );
-  }
+  /// Apple Health asks on its own page, so it opens that instead of a sign-in.
+  void _connect(IntegrationApp app) => app == IntegrationApp.appleHealth ? _openAppleHealthDetail() : _connectApp(app);
 
-  /// One tappable row: the whole row is the button, announced with its trailing action.
-  Widget _buildRow({required Widget leading, required String title, required Widget trailing, VoidCallback? onTap}) {
-    return MergeSemantics(
-      child: Semantics(
-        button: true,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: OmiSpacing.md),
-            child: Row(
-              children: [
-                ExcludeSemantics(child: SizedBox(width: 40, height: 40, child: leading)),
-                const SizedBox(width: OmiSpacing.md),
-                Expanded(child: Text(title, style: OmiType.body)),
-                trailing,
-              ],
-            ),
+  Widget _agentsGroup(BuildContext context) {
+    final l10n = context.l10n;
+    if (_agents.failed) {
+      return OmiSettingsGroup(
+        header: l10n.connectAgentAgents,
+        children: [
+          IntegrationRow(
+            key: const ValueKey('agents_load_failed'),
+            title: l10n.connectAgentLoadFailed,
+            action: l10n.tryAgain,
+            onTap: _loadAgents,
           ),
+        ],
+      );
+    }
+    final linked = _agents.connections?.linkedAgents ?? const <ConnectableAgent>[];
+    return OmiSettingsGroup(
+      header: l10n.connectAgentAgents,
+      children: [
+        for (final agent in linked) AgentRow(agents: _agents, agent: agent),
+        for (final agent in const <ConnectableAgent>[HostedAgent.chatGpt, HostedAgent.claude, KeyAgent.muse])
+          if (!linked.contains(agent)) AgentRow(agents: _agents, agent: agent),
+        OmiSettingsRow(
+          key: const ValueKey('more_agents'),
+          leading: const AgentLogo(null, icon: Icons.more_horiz),
+          title: l10n.moreAgents,
+          onTap: () => routeToPage(context, MoreAgentsPage(agents: _agents)),
+        ),
+      ],
+    );
+  }
+
+  Widget _appsGroup(BuildContext context) {
+    final l10n = context.l10n;
+    final provider = context.watch<IntegrationProvider>();
+    // A phone offers Google Calendar only to someone who already uses it.
+    final showGoogleCalendar =
+        !_isMobile || provider.statusOf(IntegrationApp.googleCalendar) != ConnectionStatus.notConnected;
+    return OmiSettingsGroup(
+      header: l10n.apps,
+      children: [
+        if (_isMobile) _appRow(provider, IntegrationApp.deviceCalendar),
+        if (defaultTargetPlatform == TargetPlatform.iOS) _appRow(provider, IntegrationApp.appleHealth),
+        if (showGoogleCalendar) _appRow(provider, IntegrationApp.googleCalendar),
+        if (!_isMobile || _mobileGmailOAuthEnabled) _appRow(provider, IntegrationApp.gmail),
+        OmiSettingsRow(
+          key: const ValueKey('more_apps'),
+          leading: const AgentLogo(null, icon: Icons.more_horiz),
+          title: l10n.moreApps,
+          onTap: () => routeToPage(context, const MoreAppsPage()),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(context.l10n.integrations)),
+      body: RefreshIndicator(
+        onRefresh: () => Future.wait([_loadFromBackend(forceRefresh: true), reloadAgents(context, _agents)]),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.xxl),
+          children: [
+            ListenableBuilder(listenable: _agents, builder: (context, _) => _agentsGroup(context)),
+            if (_showsApps) ...[
+              const SizedBox(height: OmiSpacing.xl),
+              _appsGroup(context),
+            ],
+          ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildAppTile(IntegrationApp app, bool isLoading) {
-    final isConnected = _isAppConnected(app);
-    final statusError = context.read<IntegrationProvider>().hasStatusError(app);
-    final isAvailable = context.read<IntegrationProvider>().isAppAvailable(app);
+/// An app's icon in the same shape as an agent's. The phone's own calendar is drawn with today's date, as on
+/// the home screen.
+class IntegrationAppLogo extends StatelessWidget {
+  const IntegrationAppLogo(this.app, {super.key});
 
-    final Widget trailing;
-    if (isLoading) {
-      trailing = _buildShimmerButton();
-    } else if (statusError) {
-      trailing = IntegrationStatusChip(context.l10n.tryAgain, tone: IntegrationChipTone.muted);
-    } else if (!isAvailable) {
-      trailing = IntegrationStatusChip(context.l10n.comingSoon, tone: IntegrationChipTone.muted);
-    } else if (!isConnected) {
-      trailing = IntegrationStatusChip(context.l10n.connect);
-    } else {
-      trailing = IntegrationStatusChip(context.l10n.disconnect, tone: IntegrationChipTone.danger);
-    }
+  final IntegrationApp app;
 
-    return _buildRow(
-      leading: app.logoPath != null
-          ? ClipRRect(
-              borderRadius: OmiRadius.smAll,
-              child: Image.asset(
-                app.logoPath!,
-                width: 40,
-                height: 40,
-                fit: BoxFit.contain,
-                errorBuilder: (context, error, stackTrace) => _fallbackIcon(app, isAvailable),
-              ),
-            )
-          : _fallbackIcon(app, isAvailable),
-      title: app.displayName,
-      trailing: trailing,
-      onTap: (statusError || isAvailable)
-          ? () {
-              if (isLoading) return;
-              if (statusError) {
-                _loadFromBackend();
-                return;
-              }
+  static const _size = 32.0;
 
-              if (app == IntegrationApp.appleHealth) {
-                _openAppleHealthDetail();
-                return;
-              }
-
-              if (app == IntegrationApp.deviceCalendar) {
-                if (isConnected) {
-                  _openDeviceCalendarDetail();
-                } else {
-                  _connectApp(app);
-                }
-                return;
-              }
-
-              if (isConnected) {
-                // Show disconnect dialog
-                _disconnectApp(app);
-              } else {
-                _connectApp(app);
-              }
-            }
-          : null,
-    );
-  }
-
-  Widget _buildCreateYourOwnAppTile() {
-    return _buildRow(
-      leading: Container(
-        decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),
-        child: Icon(Icons.add_circle_outline, color: OmiColors.textPrimary, size: 24),
-      ),
-      title: context.l10n.createYourOwnApp,
-      trailing: Icon(Icons.chevron_right, color: OmiColors.textTertiary, size: 20),
-      onTap: () => routeToPage(context, const AddAppPage(presetExternalIntegration: true)),
-    );
-  }
-
-  Widget _buildAddMcpServerTile() {
-    return _buildRow(
-      leading: Container(
-        decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),
-        child: Icon(Icons.cable_rounded, color: OmiColors.textPrimary, size: 22),
-      ),
-      title: context.l10n.addMcpServer,
-      trailing: Icon(Icons.chevron_right, color: OmiColors.textTertiary, size: 20),
-      onTap: () {
-        PlatformManager.instance.analytics.pageOpened('Add MCP Server');
-        routeToPage(context, const AddMcpServerPage());
-      },
-    );
-  }
-
-  /// Connected services first, then the whole app catalog (it was the Apps tab until 2026-09-29).
   @override
   Widget build(BuildContext context) {
-    // Watch provider to rebuild when it changes
-    final provider = context.watch<IntegrationProvider>();
-    final isLoading = provider.isLoading || !provider.hasLoaded;
-
-    return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.integrations)),
-      body: SafeArea(
-        bottom: false,
-        child: ExploreInstallPage(
-          leadingSlivers: [
-            const SliverToBoxAdapter(child: SizedBox(height: OmiSpacing.sm)),
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.lg),
-              sliver: SliverList.list(
-                children: [
-                  if (provider.hasLoadError)
-                    Padding(
-                        padding: const EdgeInsets.only(bottom: OmiSpacing.md),
-                        child: Semantics(
-                            liveRegion: true, child: Text(context.l10n.connectionErrorDesc, style: OmiType.subhead))),
-                  const ChatAppsIntegrationsEntry(),
-                  OmiSettingsGroup(children: [
-                    if (!isLoading && provider.isAppConnected(IntegrationApp.googleCalendar))
-                      OmiSettingsRow(
-                        key: const ValueKey('google_calendar_selection_entry'),
-                        leading: const Icon(Icons.calendar_today),
-                        title: context.l10n.calendarSettings,
-                        onTap: () => routeToPage(context, const GoogleCalendarSelectionPage()),
-                      ),
-                    OmiSettingsRow(
-                      key: const ValueKey('task_integrations_entry'),
-                      leading: const Icon(Icons.checklist_rounded),
-                      title: context.l10n.taskIntegrations,
-                      onTap: () => routeToPage(context, const TaskIntegrationsPage()),
-                    ),
-                  ]),
-                  const SizedBox(height: OmiSpacing.md),
-                  ...IntegrationApp.values.where((app) => app.isListed).map((app) => _buildAppTile(app, isLoading)),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
-                    child: Divider(color: OmiColors.border, thickness: 1),
+    final path = app.logoPath;
+    if (path != null) return AgentLogo(path, icon: app.icon);
+    final now = DateTime.now();
+    return ExcludeSemantics(
+      child: MediaQuery.withNoTextScaling(
+        child: Container(
+          width: _size,
+          height: _size,
+          decoration: BoxDecoration(
+            color: Colors.white, // omi-ux-allow: color-literal -- the calendar icon is white in both themes
+            borderRadius: BorderRadius.circular(_size * 0.225),
+            border: Border.all(color: OmiColors.border, width: 0.5),
+          ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  OmiDateFormat.of(context).weekdayShort(now).toUpperCase(),
+                  style: const TextStyle(
+                    fontSize: 7, // omi-ux-allow: font-size-literal -- drawn inside the calendar icon
+                    height: 1.1,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFFF3B30), // omi-ux-allow: color-literal -- the calendar icon's own red
                   ),
-                  _buildCreateYourOwnAppTile(),
-                  _buildAddMcpServerTile(),
-                ],
-              ),
+                ),
+                Text(
+                  '${now.day}',
+                  style: const TextStyle(
+                    fontSize: 17, // omi-ux-allow: font-size-literal -- drawn inside the calendar icon
+                    height: 1.1,
+                    color: Colors.black, // omi-ux-allow: color-literal -- the calendar icon is white in both themes
+                  ),
+                ),
+              ],
             ),
-            const SliverToBoxAdapter(child: SizedBox(height: OmiSpacing.lg)),
-          ],
+          ),
         ),
       ),
     );

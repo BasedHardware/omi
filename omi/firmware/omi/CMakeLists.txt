@@ -18,6 +18,7 @@ file(GLOB app_sources
     src/safe_mode.c
     src/safe_mode_devices.c
     src/dock_wake.c
+    src/nrf7002_park.c
     src/mic.c
     src/battery.c
     src/battery_adc.c

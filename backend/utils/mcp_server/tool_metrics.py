@@ -15,6 +15,7 @@ from typing import Any, Mapping, Optional
 from prometheus_client import REGISTRY, Counter, Histogram
 
 from utils.mcp_analytics import mcp_client_family, mcp_tool_enum
+from utils.mcp_server import search_timing
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,97 @@ def _registered(name: str, kind: type, labels: list, factory):
     if not isinstance(existing, kind) or list(getattr(existing, '_labelnames', ())) != labels:
         raise ValueError(f'{name} already registered with a different shape')
     return existing
+
+
+MCP_SEARCH_PHASE_SECONDS: Histogram = _registered(
+    'omi_mcp_search_conversations_phase_duration_seconds',
+    Histogram,
+    ['phase', 'outcome'],
+    lambda: Histogram(
+        'omi_mcp_search_conversations_phase_duration_seconds',
+        'Hosted MCP search_conversations wall time per executed phase and hydration batch',
+        ['phase', 'outcome'],
+        buckets=DURATION_BUCKETS[:10],
+    ),
+)
+_SEARCH_PHASES = frozenset({'admission', 'search_service', 'firestore_read', 'result_work', 'total'})
+_SEARCH_OUTCOMES = frozenset({'ok', 'timeout', 'unavailable'})
+
+
+MCP_HYDRATE_STEP_SECONDS: Histogram = _registered(
+    'omi_mcp_search_conversations_hydrate_step_duration_seconds',
+    Histogram,
+    ['step', 'outcome'],
+    lambda: Histogram(
+        'omi_mcp_search_conversations_hydrate_step_duration_seconds',
+        'Exclusive seconds summed per executed step in one hosted search hydration batch',
+        ['step', 'outcome'],
+        buckets=DURATION_BUCKETS[:10],
+    ),
+)
+MCP_HYDRATE_CALLS: Counter = _registered(
+    'omi_mcp_search_conversations_hydrate_calls_total',
+    Counter,
+    ['conversations', 'multipart', 'outcome'],
+    lambda: Counter(
+        'omi_mcp_search_conversations_hydrate_calls_total',
+        'Hosted search hydration batches by parent snapshots read and visible multipart parents encountered',
+        ['conversations', 'multipart', 'outcome'],
+    ),
+)
+_HYDRATE_STEPS = frozenset(
+    {
+        'parent_batch_get',
+        'marker_verify',
+        'multipart_fetch',
+        'multipart_fence',
+        'corrections',
+        'privacy_disclosure',
+        'local_prep',
+    }
+)
+
+
+def _size_group(count: int, *, multipart: bool = False) -> str:
+    if count == 0:
+        return '0'
+    if count <= 5:
+        return '1_5'
+    if multipart:
+        return '6_plus'
+    if count <= 10:
+        return '6_10'
+    return '11_30' if count <= 30 else '31_plus'
+
+
+def record_hydration(batch: search_timing.Hydration, outcome: str, seconds: float) -> None:
+    if outcome not in _SEARCH_OUTCOMES:
+        return
+    try:
+        MCP_HYDRATE_CALLS.labels(
+            _size_group(batch.conversations),
+            _size_group(batch.multipart, multipart=True),
+            'slow_4s' if outcome == 'ok' and seconds >= 4.0 else outcome,
+        ).inc()
+        for name, duration in batch.seconds.items():
+            status = batch.failures.get(name, 'ok')
+            if name in _HYDRATE_STEPS and status in _SEARCH_OUTCOMES:
+                MCP_HYDRATE_STEP_SECONDS.labels(name, status).observe(duration)
+    except Exception as exc:  # noqa: BLE001 - telemetry must never fail a tool call
+        logger.warning('mcp hydration metric failed error=%s', type(exc).__name__)
+
+
+def record_search_phase(phase: str, outcome: str, seconds: float) -> None:
+    try:
+        if phase in _SEARCH_PHASES and outcome in _SEARCH_OUTCOMES:
+            MCP_SEARCH_PHASE_SECONDS.labels(phase, outcome).observe(seconds)
+    except Exception as exc:  # noqa: BLE001 - telemetry must never fail a tool call
+        logger.warning('mcp search metric failed error=%s', type(exc).__name__)
+
+
+def search_execution(tool_name: str, started: float):
+    """Time hosted search through handler return and supply its admission context."""
+    return search_timing.execution(tool_name, started, record_search_phase, record_hydration)
 
 
 MCP_REQUEST_DURATION_SECONDS: Histogram = _registered(
@@ -93,10 +185,24 @@ MCP_TOOL_TRUNCATED_TOTAL: Counter = _registered(
     ['tool'],
     lambda: Counter(
         'omi_mcp_tool_truncated_results',
-        'Successful hosted MCP tool results that reported truncated=true (more to page), by tool',
+        'Successful hosted MCP tool results that reported truncation, by tool',
         ['tool'],
     ),
 )
+MCP_CONVERSATION_RESULTS: Counter = _registered(
+    'omi_mcp_get_conversations_results_total',
+    Counter,
+    ['partial'],
+    lambda: Counter(
+        'omi_mcp_get_conversations_results',
+        'Successful get_conversations responses by whether verification omitted any cards',
+        ['partial'],
+    ),
+)
+# A first partial response must be visible even if that process never returns another one.
+for _partial in ('true', 'false'):
+    MCP_CONVERSATION_RESULTS.labels(_partial)
+
 MCP_MEMORY_WINDOW_END_TOTAL: Counter = _registered(
     'omi_mcp_memory_window_end_total',
     Counter,
@@ -138,11 +244,13 @@ def record_tool_result(tool_name: Any, result: Mapping[str, Any], payload: Mappi
     """Size and truncation of a successful result, from the text content already serialized."""
     try:
         tool = mcp_tool_enum(tool_name)
+        if tool == 'get_conversations':
+            MCP_CONVERSATION_RESULTS.labels('true' if result.get('partial') is True else 'false').inc()
         content = payload.get('content') or []
         text = content[0].get('text') if content and isinstance(content[0], Mapping) else None
         if isinstance(text, str):
             MCP_TOOL_RESPONSE_CHARS.labels(tool).observe(len(text))
-        if result.get('truncated') is True:
+        if result.get('truncated') is True or bool(result.get('truncated_by')):
             MCP_TOOL_TRUNCATED_TOTAL.labels(tool).inc()
         # A full bounded window with no continuation is the exact state that
         # used to advertise a dangling has_more: the client cannot page further

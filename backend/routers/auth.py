@@ -15,7 +15,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 import pathlib
 import firebase_admin.auth
-from database.redis_db import set_auth_session, get_auth_session, set_auth_code, consume_auth_code
+from database.redis_db import consume_auth_code, consume_auth_session, set_auth_code, set_auth_session
 from utils.executors import critical_executor, run_blocking
 from utils.http_client import get_auth_client
 from utils.log_sanitizer import sanitize
@@ -57,15 +57,18 @@ _FORBIDDEN_REDIRECT_SCHEMES = {
     "about",
 }
 
+# The Omi apps' own callback schemes: ``omi``, or ``omi-<name>`` for desktop, beta, dev and named builds.
+_APP_REDIRECT_SCHEME = "omi"
+
 
 def _validate_redirect_uri(redirect_uri: str) -> None:
     """Reject redirect URIs that could deliver the OAuth code to an attacker.
 
     Allow:
 
-    * **Custom app schemes** (``omi://``, ``omi-computer://``,
-      ``omi-computer-dev://``, ``omi-fix-rewind://``, ``com.omi.app://``,
-      etc.). The Omi mobile app, the macOS desktop app, and per-bundle
+    * **The Omi apps' custom schemes** (``omi://`` and ``omi-<name>://``, such
+      as ``omi-beta://``, ``omi-computer://`` or ``omi-fix-rewind://``).
+      The Omi mobile app, the macOS desktop app, and per-bundle
       developer test builds register their own URL schemes with the OS
       via ``CFBundleURLSchemes`` / Android intent filters; this is the
       standard native-app OAuth callback mechanism per RFC 8252.
@@ -79,7 +82,7 @@ def _validate_redirect_uri(redirect_uri: str) -> None:
     * **https://** and any other web-fetchable scheme — they could exfiltrate
       the auth code off-device.
     * **http://** to anything other than loopback.
-    * Browser-executable schemes (``javascript:``, ``data:``, etc.).
+    * Every other scheme, browser-executable ones (``javascript:``) included.
     * Empty / unparseable input.
 
     Security note: the auth ``code`` is a one-time secret. If we accepted
@@ -90,6 +93,10 @@ def _validate_redirect_uri(redirect_uri: str) -> None:
     if not redirect_uri:
         raise HTTPException(status_code=400, detail="redirect_uri is required")
 
+    # A browser drops or rewrites these, so it could navigate somewhere other than what is checked here.
+    if not all("!" <= c <= "~" and c != "\\" for c in redirect_uri):
+        raise HTTPException(status_code=400, detail="redirect_uri is malformed")
+
     parsed = urlparse(redirect_uri)
     scheme = (parsed.scheme or "").strip().lower()
 
@@ -97,8 +104,11 @@ def _validate_redirect_uri(redirect_uri: str) -> None:
         raise HTTPException(status_code=400, detail="redirect_uri must include a scheme")
 
     if scheme == "http":
-        hostname = (parsed.hostname or "").strip().lower()
-        if hostname not in _LOOPBACK_HOSTNAMES:
+        try:
+            _, hostname = parsed.port, parsed.hostname
+        except ValueError:  # not a port number
+            hostname = None
+        if hostname not in _LOOPBACK_HOSTNAMES or "@" in parsed.netloc:
             raise HTTPException(
                 status_code=400,
                 detail="HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
@@ -121,7 +131,11 @@ def _validate_redirect_uri(redirect_uri: str) -> None:
             detail=f"redirect_uri scheme '{scheme}' is malformed",
         )
 
-    return
+    if scheme != _APP_REDIRECT_SCHEME and not scheme.startswith(_APP_REDIRECT_SCHEME + "-"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"redirect_uri scheme '{scheme}' is not permitted",
+        )
 
 
 _ASCII_LETTERS = frozenset("abcdefghijklmnopqrstuvwxyz")
@@ -194,6 +208,8 @@ def _auth_code_data_from_session(oauth_credentials: str, redirect_uri: str, sess
     code_challenge = session_data.get('code_challenge')
     code_challenge_method = session_data.get('code_challenge_method')
     _validate_pkce_challenge(code_challenge, code_challenge_method)
+    # Checked again where the code is created.
+    _validate_redirect_uri(redirect_uri)
 
     return json.dumps(
         {
@@ -440,8 +456,7 @@ async def auth_callback_google(
         )
         raise HTTPException(status_code=400, detail=f"Auth error: {error}")
 
-    # Retrieve session
-    session_data = await run_blocking(critical_executor, get_auth_session, state)
+    session_data = await run_blocking(critical_executor, consume_auth_session, state)
     if not session_data:
         _log_auth_event(
             provider="google",
@@ -530,8 +545,7 @@ async def auth_callback_apple_post(
         )
         raise HTTPException(status_code=400, detail=f"Auth error: {error}")
 
-    # Retrieve session
-    session_data = await run_blocking(critical_executor, get_auth_session, state)
+    session_data = await run_blocking(critical_executor, consume_auth_session, state)
     if not session_data:
         _log_auth_event(
             provider="apple",
@@ -1115,8 +1129,17 @@ async def _generate_custom_token(
         result = response.json()
         firebase_uid = result.get('localId')
 
-        if not firebase_uid:
-            raise Exception("No Firebase UID returned from sign-in")
+        firebase_id_token = result.get('idToken')
+        if (
+            not isinstance(firebase_uid, str)
+            or not firebase_uid
+            or not isinstance(firebase_id_token, str)
+            or not firebase_id_token
+            or any(
+                result.get(field) for field in ('needConfirmation', 'needEmail', 'errorMessage', 'mfaPendingCredential')
+            )
+        ):
+            raise ValueError("Firebase sign-in did not complete")
 
         logger.info(f"Firebase sign-in successful for {provider}, UID: {firebase_uid}")
 

@@ -84,6 +84,8 @@ CLOSED_HELPERS = frozenset(
         'utils.observability.listen_epoch.bounded_reread_reason',  # REREAD_REASONS else 'other'
         'utils.observability.listen_epoch.bounded_shadow_outcome',  # SHADOW_OUTCOMES else 'other'
         'database.conversation_list_bookmarks.bounded_outcome',  # OUTCOMES else 'other'
+        'utils.enrichment.held_backlog._bounded_outcome',  # OUTCOME_LABELS else 'other'
+        'utils.enrichment.held_backlog._bounded_reason',  # '' or DENIALS else 'other'
     }
 )
 

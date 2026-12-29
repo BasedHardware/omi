@@ -1,5 +1,10 @@
 {
-  "floor": "30beae74422cdd68427331814500fde256dc183b",
-  "reason": "#25608 delegated conversation purge scans; pre-floor binaries must not serve purges",
-  "since": "2026-11-18"
+  "floor": "a9b56debdbe38d92747bb492d6339a9f4aeb7a67",
+  "reason": "#31393 reviews archive destinations; pre-floor binaries do not (also keeps the #29923 and #25608 floors)",
+  "since": "2026-12-29",
+  "workerd": {
+    "floor": "d8bdbcea1cbf0a9853022a63960bf4dae1a14707",
+    "reason": "Keeps publication and holds readable",
+    "since": "2026-12-27"
+  }
 }

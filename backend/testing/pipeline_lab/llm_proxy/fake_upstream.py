@@ -138,6 +138,9 @@ def synthesize(schema: Any, seed: str, name: str = '', defs: Optional[dict] = No
         return int(schema.get('minimum') or 0)
     if kind == 'number':
         return float(schema.get('minimum') or 0.0)
+    # The L1 memory schema exposes confidence as a string, with its allowed values enforced by a validator.
+    if name == 'confidence' and isinstance(schema.get('default'), str):
+        return schema['default']
     words = _words(seed) or ['synthetic']
     digest = int(hashlib.sha256(f'{name}\x00{seed}'.encode()).hexdigest(), 16)
     start = digest % max(1, len(words))
@@ -205,6 +208,8 @@ def scripted_reply(prompt: str) -> Optional[str]:
       ``tundra tundra`` and a media one at ``saffron saffron``, titled from the line's words;
     - v3 short-clip tasks (``models.short_tasks``): ``{"action_items": []}``.
     """
+    if 'Line 1 is a specific title of at most 7 words' in prompt:
+        return 'Planning a release\nThe launch is set for October.'
     if V3_OUTLINE_MARK in prompt:
         lines = [(int(n), text) for n, text in _OUTLINE_LINE.findall(prompt)]
         firsts = [1] + [

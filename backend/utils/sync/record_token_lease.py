@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 def _custody_503(detail: str, reason: str) -> HTTPException:
     # Same answer as before; the bounded reason only names it for upload attribution (SCA-3376).
-    error = HTTPException(status_code=503, detail=detail)
+    error = HTTPException(status_code=503, headers={'Retry-After': '30'}, detail=detail)
     capture_receipt_telemetry.mark(error, reason=reason, branch='custody_lease', memo='-')
     return error
 
@@ -133,6 +133,20 @@ async def begin_upload(uid: str, cid: str | None, job_id: str, *, recording_sess
         state.pop('session')
 
 
+async def detach_upload(uid: str, cid: str) -> None:
+    """Release the speculative live fence before archiving a separate batch."""
+    state = _upload.get()
+    if not state:
+        return
+    if (state.get('uid'), state.get('cid')) != (uid, cid) or state.get('durable'):
+        raise _custody_503('Retain local audio and retry custody admission', 'custody_finish_unavailable')
+    if session := state.get('session'):
+        await run_blocking(db_executor, record_custody_append.finish, uid, cid, session, accepted=False)
+        state.pop('session')
+    state.pop('cid')
+    state.pop('uid')
+
+
 def stored(paths: Sequence[str], archives: Sequence[str]) -> None:
     state = _upload.get()
     if state is not None and paths and not archives:
@@ -141,6 +155,13 @@ def stored(paths: Sequence[str], archives: Sequence[str]) -> None:
     # unselected files retain the route's original admission semantics.
     if state is not None and archives:
         state['durable'] = True
+
+
+def receipt_replayed() -> None:
+    """The original request owns the receipt. Do not manufacture an append on retry."""
+    state = _upload.get()
+    if state is not None and not state.get('durable'):
+        state['no_append'] = True
 
 
 def handoff_committed() -> None:
@@ -190,6 +211,11 @@ async def archive(fn: Archive, uid: str, paths: list[str], metadata: dict[str, A
         if committed:
             await _renew_after_append(uid, cid, state)
     return archived
+
+
+def upload_session(uid: str, cid: str) -> str | None:
+    state = _upload.get()
+    return state.get('session') if state and owns_upload(uid, cid) else None
 
 
 def owns_upload(uid: str, cid: str) -> bool:

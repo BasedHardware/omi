@@ -3,6 +3,13 @@
 /// network, short enough that a stalled refresh cannot hold the first frame.
 const Duration startupAuthTimeout = Duration(seconds: 10);
 
+/// What is left of [startupAuthTimeout]. The sign-in and the account check both run before the first frame and
+/// share it, so a slow sign-in and a silent server do not add up.
+Duration startupTimeLeft(Stopwatch waiting) {
+  final left = startupAuthTimeout - waiting.elapsed;
+  return left.isNegative ? Duration.zero : left;
+}
+
 /// Resolve whether startup has a usable session, without ever blocking forever.
 ///
 /// This runs before `runApp()`, so an unbounded stall here leaves the launch

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/http/api_result.dart' show ApiExecutionSeams;
 import 'package:omi/backend/preferences.dart';
@@ -22,6 +23,7 @@ import 'package:omi/models/user_usage.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/services/wals/legacy_pendant_cleanup.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show PendantStopQuestionAnsweredReason;
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -304,7 +306,8 @@ Future webhooksStatus({bool Function()? canSend, ApiExecutionSeams? execution}) 
   return null;
 }
 
-Future<bool> deleteAccount({String? reason, String? reasonDetails}) async {
+/// [onAccepted] gets the date of the deletion. Joining one that runs keeps its date, a new one after a restore has another.
+Future<bool> deleteAccount({String? reason, String? reasonDetails, void Function(DateTime? wipeAt)? onAccepted}) async {
   final hasFeedback = (reason != null && reason.isNotEmpty) || (reasonDetails != null && reasonDetails.isNotEmpty);
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/delete-account?grace=true',
@@ -315,8 +318,10 @@ Future<bool> deleteAccount({String? reason, String? reasonDetails}) async {
   if (response == null) return false;
   Logger.debug('deleteAccount response: ${response.body}');
   if (response.statusCode != 200) return false;
-  final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-  return data.status == 'ok';
+  final json = jsonDecode(response.body) as Map<String, dynamic>;
+  if (wire.GeneratedUserStatusResponse.fromJson(json).status != 'ok') return false;
+  onAccepted?.call(DateTime.tryParse('${json['wipe_at']}'));
+  return true;
 }
 
 Future<bool> setRecordingPermission(bool value) async {
@@ -351,17 +356,24 @@ Future<bool?> getStoreRecordingPermission() async {
 }
 
 Future<bool> deletePermissionAndRecordings() async {
+  final auth = AuthService.instance;
+  final session = auth.captureSessionSnapshot();
+  if (session == null) return false;
+  bool current() => auth.isSessionSnapshotCurrent(session);
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/store-recording-permission',
     headers: {},
     method: 'DELETE',
+    canSend: current,
     body: '',
   );
   if (response == null) return false;
   Logger.debug('deletePermissionAndRecordings response: ${response.body}');
   if (response.statusCode != 200) return false;
   final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-  return data.status == 'ok';
+  if (data.status != 'ok' || !current()) return false;
+  await eraseLegacyPendantRecordings(session.ownerUid);
+  return true;
 }
 
 Future<bool> setPrivateCloudSyncEnabled(
@@ -380,6 +392,8 @@ Future<bool> setPrivateCloudSyncEnabled(
       headers: {},
       method: 'POST',
       body: '',
+      // The server normally ends this request after 20 seconds.
+      timeout: const Duration(seconds: 30),
       execution: execution,
       canSend: current,
     );
@@ -395,6 +409,7 @@ Future<bool> setPrivateCloudSyncEnabled(
 /// could not be fetched (no response / non-200). Never coerce a fetch failure
 /// into `false` — callers must preserve the last known state instead of
 /// silently flipping the toggle off on a transient network error.
+/// Each read is a request of its own, so its answer cannot predate a write that came before it.
 Future<bool?> getPrivateCloudSyncEnabled() async {
   final auth = AuthService.instance;
   final session = auth.captureSessionSnapshot();
@@ -406,6 +421,7 @@ Future<bool?> getPrivateCloudSyncEnabled() async {
     headers: {},
     method: 'GET',
     body: '',
+    shareGet: false,
     canSend: current,
   );
   if (!current() || response?.statusCode != 200) return null;
@@ -458,6 +474,8 @@ Future<PeopleListResponse?> getAllPeople({bool includeSpeechSamples = true, bool
         '${Env.apiBaseUrl}v1/users/people?include_speech_samples=$includeSpeechSamples${includeStats ? '&include_stats=true' : ''}',
     headers: {},
     method: 'GET',
+    // People reloads after a pin or sample edit must not join a pre-edit read.
+    shareGet: !includeStats,
     body: '',
   );
   if (response == null) return null;
@@ -506,15 +524,20 @@ Future<bool> deletePerson(String personId) async {
   return response.statusCode == 204;
 }
 
-Future<bool> deletePersonSpeechSample(String personId, int sampleIndex) async {
+/// Sent once: the server deletes by position, so a repeat after a lost answer would delete the next sample.
+/// [sampleId] is the file name in the sample's URL; the server refuses when another sample holds the position.
+/// False when it was refused or when the answer is unknown.
+Future<bool> deletePersonSpeechSample(String personId, int sampleIndex, String sampleId) async {
   var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/users/people/$personId/speech-samples/$sampleIndex',
+    url:
+        '${Env.apiBaseUrl}v1/users/people/$personId/speech-samples/$sampleIndex?sample_id=${Uri.encodeQueryComponent(sampleId)}',
     headers: {},
     method: 'DELETE',
     body: '',
+    retries: 0,
   );
   if (response == null) return false;
-  Logger.debug('deletePersonSpeechSample response: ${response.body}');
+  Logger.debug('deletePersonSpeechSample: ${response.statusCode}');
   return response.statusCode == 200;
 }
 
@@ -607,33 +630,32 @@ Future<Map<String, String>?> getAvailableLanguages() async {
   }
 }
 
+/// Null when the account has no language yet. Throws when it could not be read: the app asks an account
+/// without a language to choose one, and that choice replaces the saved one.
 Future<String?> getUserPrimaryLanguage() async {
   var response = await makeApiCall(url: '${Env.apiBaseUrl}v1/users/language', headers: {}, method: 'GET', body: '');
-  if (response == null) return null;
+  if (response == null || response.statusCode != 200) throw Exception('Failed to load the primary language');
   Logger.debug('getUserPrimaryLanguage response: ${response.body}');
-
-  try {
-    final jsonResponse = wire.GeneratedUserLanguageResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-    // Return null if language is null or empty
-    if (jsonResponse.language == null || jsonResponse.language == '') {
-      return null;
-    }
-    return jsonResponse.language;
-  } catch (e) {
-    Logger.debug('Error parsing getUserPrimaryLanguage response: $e');
-    return null;
-  }
+  final language =
+      wire.GeneratedUserLanguageResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>).language;
+  return language == null || language.isEmpty ? null : language;
 }
 
 /// Returns the server-decided `single_language_mode` on success, null on
 /// failure. The server derives eligibility from the live STT capability
 /// policy (#10022) — clients must not re-decide it locally.
-Future<bool?> setUserPrimaryLanguage(String languageCode) async {
+Future<bool?> setUserPrimaryLanguage(
+  String languageCode, {
+  bool Function()? canSend,
+  ApiExecutionSeams? execution,
+}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/language',
     headers: {},
     method: 'PATCH',
     body: jsonEncode({'language': languageCode}),
+    canSend: canSend,
+    execution: execution,
   );
   if (response == null) return null;
   Logger.debug('setUserPrimaryLanguage response: ${response.body}');
@@ -765,11 +787,13 @@ Future<bool> setTranscriptionPreferences({bool? singleLanguageMode, List<String>
 }
 
 Future<UserSubscriptionResponse?> getUserSubscription() async {
+  final owner = PhoneFirst.captureAllowanceOwner();
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/me/subscription',
     headers: PhoneFirst.subscriptionHeaders(),
     method: 'GET',
     body: '',
+    canSend: owner == null ? null : () => owner == PhoneFirst.captureAllowanceOwner(),
   );
   if (response == null) return null;
   Logger.debug('getUserSubscription response: ${response.body}');
@@ -888,6 +912,8 @@ Future<ProcessingBacklog?> processProcessingBacklog({required String idempotency
     method: 'POST',
     body: '{}',
   );
+  // The server's own refusal: the limit was reached after the last subscription read.
+  if (response?.statusCode == 402) return const ProcessingBacklog(state: 'capped', budgetExhausted: true);
   if (response == null || response.statusCode != 200) return null;
   return ProcessingBacklog.fromGenerated(
     subscription_wire.GeneratedProcessingBacklog.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
@@ -973,6 +999,7 @@ Future<({List<DailySummary> items, bool ok})> getDailySummaries({int limit = 30,
   }
 }
 
+/// Null when there is no such summary (404). Throws when it could not be read.
 Future<DailySummary?> getDailySummary(String summaryId) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/daily-summaries/$summaryId',
@@ -980,15 +1007,10 @@ Future<DailySummary?> getDailySummary(String summaryId) async {
     method: 'GET',
     body: '',
   );
-  if (response == null || response.statusCode != 200) return null;
-
-  try {
-    final data = wire.GeneratedDailySummaryResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-    return DailySummary.fromGenerated(data);
-  } catch (e) {
-    Logger.debug('Error parsing daily summary: $e');
-    return null;
-  }
+  if (response?.statusCode == 404) return null;
+  if (response == null || response.statusCode != 200) throw Exception('Failed to load the summary');
+  final data = wire.GeneratedDailySummaryResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  return DailySummary.fromGenerated(data);
 }
 
 Future<bool> setDailySummaryVisibility(String summaryId, {String visibility = 'shared'}) async {
@@ -1160,6 +1182,7 @@ Future<bool> setMentorNotificationSettings(int frequency) async {
 Future<String?> exportUserDataToFile(
   String filePath, {
   void Function(int bytesReceived)? onProgress,
+  void Function(export_user_data.ExportDownloadFailure)? onFailure,
   Future<void>? abortTrigger,
   AuthSessionSnapshot? authorizationSnapshot,
   AuthService? authService,
@@ -1167,6 +1190,7 @@ Future<String?> exportUserDataToFile(
     export_user_data.exportUserDataToFile(
       filePath,
       onProgress: onProgress,
+      onFailure: onFailure,
       abortTrigger: abortTrigger,
       authorizationSnapshot: authorizationSnapshot,
       authService: authService,
@@ -1181,4 +1205,131 @@ Future<Map<String, dynamic>?> getFairUseStatus() async {
     return wire.GeneratedFairUseStatusResponse.fromJson(decoded).toJson();
   }
   return null;
+}
+
+class DevicePairingState {
+  const DevicePairingState({
+    required this.previouslyPaired,
+    this.firstPairedAt,
+    this.firstDevicePairedAt,
+    this.accountCreatedAt,
+    this.isFirstTimeBuyer,
+    this.firstPairingSeenAt,
+  });
+
+  final bool previouslyPaired;
+  final String? firstPairedAt;
+  final String? firstDevicePairedAt;
+  final String? accountCreatedAt;
+  final bool? isFirstTimeBuyer;
+  final String? firstPairingSeenAt;
+
+  factory DevicePairingState.fromJson(Map<String, dynamic> json) {
+    final previouslyPaired = json['previously_paired'];
+    if (previouslyPaired is! bool) {
+      throw const FormatException('Missing boolean previously_paired field');
+    }
+    return DevicePairingState(
+      previouslyPaired: previouslyPaired,
+      firstPairedAt: json['first_paired_at'] as String?,
+      firstDevicePairedAt: json['first_device_paired_at'] as String?,
+      accountCreatedAt: json['account_created_at'] as String?,
+      isFirstTimeBuyer: json['is_first_time_buyer'] as bool?,
+      firstPairingSeenAt: json['first_pairing_seen_at'] as String?,
+    );
+  }
+}
+
+/// Normalizes a hardware serial or device identifier into a stable pairing key.
+String? normalizeDevicePairingKey(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty || trimmed.toLowerCase() == 'unknown') return null;
+  final normalized = trimmed.replaceAll(':', '').replaceAll('-', '').toUpperCase();
+  return normalized.isEmpty ? null : normalized;
+}
+
+String _safeCurrentUserId() {
+  try {
+    return SharedPreferencesUtil().uid;
+  } catch (_) {
+    return '';
+  }
+}
+
+/// Queries or records server-side device pairing state for [deviceKey].
+///
+/// Fails safe by returning `null` when unconfigured, offline, timed out, or
+/// when the server returns non-200 / invalid JSON.
+Future<DevicePairingState?> checkOrMarkDevicePairingState({
+  required String deviceKey,
+  String? firmwareVersion,
+  required bool markPaired,
+  ApiExecutionSeams? execution,
+  String? uid,
+  void Function(ApiFallbackEvent)? fallback,
+}) async {
+  final normalizedKey = normalizeDevicePairingKey(deviceKey);
+  if (normalizedKey == null) return null;
+
+  String? baseUrl;
+  try {
+    baseUrl = Env.apiBaseUrl;
+  } catch (_) {
+    baseUrl = null;
+  }
+  if ((baseUrl == null || baseUrl.isEmpty) && execution == null) {
+    return null;
+  }
+
+  final currentUid = uid ?? _safeCurrentUserId();
+  if (currentUid.isEmpty && execution == null) {
+    return null;
+  }
+
+  final effectiveBase = (baseUrl != null && baseUrl.isNotEmpty) ? baseUrl : 'https://api.omi.me/';
+  final normalizedBase = effectiveBase.endsWith('/') ? effectiveBase : '$effectiveBase/';
+  final body = <String, dynamic>{
+    'device_key': normalizedKey,
+    if (firmwareVersion != null && firmwareVersion.isNotEmpty && firmwareVersion != 'Unknown')
+      'firmware_version': firmwareVersion,
+    'mark_paired': markPaired,
+  };
+
+  void emitFallback(ApiFallbackReason reason) {
+    (fallback ?? recordFallback)(ApiFallbackEvent(reason: reason, outcome: ApiFallbackOutcome.degraded));
+  }
+
+  try {
+    final response = await makeApiCall(
+      url: '${normalizedBase}v1/users/devices/pairing-state',
+      headers: const {},
+      method: 'POST',
+      body: jsonEncode(body),
+      timeout: const Duration(seconds: 10),
+      retries: 0,
+      retryServerErrors: false,
+      signOutOn401: false,
+      execution: execution,
+      canSend: currentUid.isEmpty ? null : () => _safeCurrentUserId() == currentUid,
+    );
+    if (response == null) {
+      emitFallback(ApiFallbackReason.offline);
+      return null;
+    }
+    if (response.statusCode != 200) {
+      emitFallback(ApiFallbackReason.error);
+      return null;
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      emitFallback(ApiFallbackReason.partialDecode);
+      return null;
+    }
+    return DevicePairingState.fromJson(decoded);
+  } catch (e) {
+    Logger.debug('checkOrMarkDevicePairingState failed: $e');
+    emitFallback(ApiFallbackReason.error);
+    return null;
+  }
 }

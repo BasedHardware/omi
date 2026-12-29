@@ -769,31 +769,25 @@ void main() {
     expect(world.coverageEvents.any((event) => event['phase'] == 'confirmation' && event['kept_count'] != 0), isFalse);
   });
 
-  test('pendant: covered copies without server proof outlive auto-remove and age out after 60 days', () async {
+  test('pendant: transcript coverage alone keeps originals even after 60 days of auto-remove', () async {
     SharedPreferencesUtil().autoRemoveSyncedCopies = true;
     final (_, covered, hole) = await fullyCoveredReplay();
-    expect(audioFilesOnDisk(), hasLength(covered.length + hole.length));
+    final originals = [...covered, ...hole];
+    final names = [for (final wal in originals) wal.filePath!];
+    final statuses = {for (final wal in originals) wal.id: wal.status};
+    expect(covered, isNotEmpty);
+    expect(covered.every((wal) => wal.needsAudioProofForCleanup), isTrue);
+    expect(audioFilesOnDisk(), unorderedEquals(names));
 
-    // Nothing is old yet, then jump straight past the 30-day retention window — no timers needed.
-    // Only the transcript released these copies, so they stay until the server would refuse them.
     expect(await world.wal.syncs.phone.applySyncedCopyRetention(), 0);
-    world.clock.advanceTo(world.clock.now().add(const Duration(days: 31)));
-    expect(await world.wal.syncs.phone.applySyncedCopyRetention(), 0);
-    expect(audioFilesOnDisk(), hasLength(covered.length + hole.length));
-    world.clock.advanceTo(world.clock.now().add(const Duration(days: 30)));
-    final removed = await world.wal.syncs.phone.applySyncedCopyRetention();
-    await settleFiles();
-
-    expect(removed, covered.length);
-    // The fail-closed silence copies were never synced, so auto-remove leaves
-    // them pending on disk and in the index.
-    expect(audioFilesOnDisk(), hasLength(hole.length));
-    expect(await world.wal.syncs.phone.getAllWals(), hasLength(hole.length));
-    expect(
-      await WalFileManager.loadWals(),
-      hasLength(hole.length),
-      reason: 'the durable index keeps the unrepaired copies',
-    );
+    for (final days in [31, 30]) {
+      world.clock.advanceTo(world.clock.now().add(Duration(days: days)));
+      expect(await world.wal.syncs.phone.applySyncedCopyRetention(), 0);
+      await settleFiles();
+      expect(audioFilesOnDisk(), unorderedEquals(names));
+      expect((await world.wal.syncs.phone.getAllWals()).map((wal) => wal.id), unorderedEquals(statuses.keys));
+      expect(await persistedStatuses(), statuses);
+    }
   });
 
   test('pendant: retained-covered copies stay when auto-remove is off', () async {

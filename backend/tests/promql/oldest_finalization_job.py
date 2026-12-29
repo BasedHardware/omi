@@ -48,7 +48,11 @@ def main():
     parser.add_argument('--promtool', required=True, type=Path)
     tool = parser.parse_args().promtool.resolve()
     backend = Path(__file__).resolve().parents[2]
-    rules = {r['uid']: r for r in json.loads((backend / 'charts/monitoring/alerts/resilience.json').read_text())}
+    rules = {
+        rule['uid']: rule
+        for export in ('resilience.json', 'pusher-finalization.json')
+        for rule in json.loads((backend / 'charts/monitoring/alerts' / export).read_text())
+    }
     expr = rules[OLDEST]['data'][0]['model']['expr']
     # promtool cannot express Grafana's no-data state: an empty result pages after the same hold.
     assert rules[OLDEST]['noDataState'] == 'Alerting'

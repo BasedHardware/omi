@@ -228,58 +228,6 @@ def test_long_stuck_custody_deferral_polls_hourly_on_the_consumer_route(rows):
     assert state_rows[KEY]['task_due_at'] == state_rows[KEY]['wake_check_after'] == state_rows[KEY]['due_at']
 
 
-def test_consumer_route_backs_off_only_when_switched_on(rows, monkeypatch):
-    # outbox_firestore.defer: wake_check_after follows due, so the sweep cannot re-wake before the new due.
-    state_rows, tasks = rows
-
-    def episode_ages(end):
-        now, ages = 10.0, []
-        while now < end:
-            claim = _claim(rows, now=now)
-            token = outbox.defer(claim, now + reprocess.LIVE_DEFER_SECONDS, 'pending_live_bridge', now=now)
-            row = state_rows[KEY]
-            assert row['deferred_since'] == 10 and tasks[-1]['task_token'] == token == row['task_token']
-            assert row['due_at'] == row['task_due_at'] == row['wake_check_after']
-            ages.append(now - 10)
-            now = row['due_at']
-        return ages
-
-    _enqueue(1.0)
-    initial = dict(state_rows[KEY])
-    monkeypatch.delenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', raising=False)  # unset is the default: off
-    default = episode_ages(10 + 26 * 3600)
-    state_rows[KEY] = dict(initial)
-    monkeypatch.setenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', 'true')
-    progressive = episode_ages(10 + 26 * 3600)
-    grace = reprocess.STUCK_DEFER_GRACE_SECONDS
-
-    def windows(ages):
-        return sum(a < grace for a in ages), sum(grace <= a < 86400 for a in ages), sum(86400 <= a for a in ages)
-
-    assert windows(default) == (180, 18, 2)
-    assert windows(progressive) == (22, 18, 2)
-    assert progressive[:6] == default[:6]
-    poll = reprocess.STUCK_DEFER_POLL_SECONDS
-    assert all(
-        b - a <= max(reprocess.LIVE_DEFER_SECONDS, min(a / 4, poll)) for a, b in zip(progressive, progressive[1:])
-    )
-
-
-@pytest.mark.parametrize('progressive', ['false', 'true'])
-def test_consumer_route_keeps_the_caller_floor_and_episode_rules(rows, monkeypatch, progressive):
-    monkeypatch.setenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', progressive)
-    state_rows, _ = rows
-    _enqueue(1.0)
-    outbox.defer(_claim(rows, now=10), 10 + 120, 'open_live_target', now=10)
-    assert state_rows[KEY]['deferred_since'] == 10 and state_rows[KEY]['due_at'] == 130  # fresh: caller's wake
-    at = 10 + 2 * 3600
-    outbox.defer(_claim(rows, now=at), at + 3 * 3600, 'open_live_target', now=at)
-    assert state_rows[KEY]['due_at'] == at + 3 * 3600  # never earlier than the caller's own wake
-    later = at + 3 * 3600
-    outbox.defer(_claim(rows, now=later), later + 30, 'pending_live_bridge', now=later)
-    assert state_rows[KEY]['deferred_since'] == later and state_rows[KEY]['due_at'] == later + 30  # new episode
-
-
 def test_new_cause_or_completed_callback_restarts_the_consumer_episode(rows):
     state_rows, _ = rows
     grace = reprocess.STUCK_DEFER_GRACE_SECONDS
@@ -451,3 +399,365 @@ def test_expedite_makes_an_open_obligation_due_now_under_a_new_token():
     assert {k: v for k, v in new.items() if k not in {'due_at', 'task_due_at', 'task_token', 'version'}} == {
         'lease_until': 0
     }
+
+
+@pytest.mark.parametrize(
+    ('effects', 'version', 'revision', 'expected'),
+    [(True, 2, 7, 7), (False, 2, 7, None), (True, 3, 7, None), (True, 2, True, None), (True, 2, -1, None)],
+)
+def test_go_eager_metadata_is_scoped_to_the_published_effects_version(effects, version, revision, expected):
+    row = dict(
+        uid='u',
+        owner='owner',
+        task_token='a' * 32,
+        lease_until=123,
+        version=version,
+        effects_only=effects,
+        go_eager_version=2,
+        go_eager_revision=revision,
+    )
+    claim = outbox_firestore_module._claim(row, KEY)
+    assert claim.payload.get('go_eager_revision') == expected
+
+
+def test_expired_go_notes_reservation_keeps_its_paid_turn_and_releases_new_versions(rows):
+    _enqueue(1.0)
+    row = rows[0][KEY]
+    row.update(go_session_summary='session', go_batch_version=row['version'], go_batch_notes_key='operation')
+    assert outbox.claim_key(KEY, row['task_token'], 120, now=1000) == Outcome.BUSY
+    assert reprocess.run(KEY, row['task_token'], lambda *_: pytest.fail('duplicate paid turn'), now=1000) == 'busy'
+    _enqueue(50.0, now=20)
+    assert _claim(rows).lease_token
+
+
+@pytest.mark.parametrize('route', ['enrichment', 'sync'])
+def test_tail_rolls_both_limits_forward_and_delivers_latest_revision_once(rows, route, monkeypatch):
+    from utils.enrichment import tail_refresh
+
+    data, tasks = rows
+    counts = [tail_refresh.STARTS.labels(window=window) for window in ('30m', '24h')]
+    limits = [tail_refresh.LIMITED.labels(window=window) for window in ('30m', '24h')]
+
+    def sample():
+        return [
+            *[sum(bucket.get() for bucket in metric._buckets) for metric in counts],
+            *[metric._value.get() for metric in limits],
+        ]
+
+    before = sample()
+    # Replay the mutation closure on a discarded transaction attempt before every commit.
+    mutate = reprocess._mutate
+
+    def replay(key, operation, **kwargs):
+        from copy import deepcopy
+
+        operation(deepcopy(data.get(key)))
+        return mutate(key, operation, **kwargs)
+
+    monkeypatch.setattr(reprocess, '_mutate', replay)
+    starts, saved = [], []
+    reprocess.mark('u', 'c', 'en', end_tail=True, tail_summary_seen=True, now=0)
+
+    def deliver(now, expected):
+        token = data[KEY]['task_token']
+        if route == 'sync':
+
+            def process(*args):
+                starts.append(now)
+                saved.append(data[KEY]['version'])
+                return {'structured': {'overview': 'Synthetic notes'}}
+
+            assert reprocess.run(KEY, token, process, now=now) == expected
+            assert reprocess.run(KEY, token, process, now=now) == 'stale'
+        else:
+            claim = outbox.claim_key(KEY, token, 120, now=now)
+            if expected == 'deferred':
+                assert claim == Outcome.DEFERRED
+            else:
+                assert isinstance(claim, Claim)
+                starts.append(now)
+                saved.append(claim.payload['version'])
+                assert outbox.record_summary(claim)
+                assert outbox.ack(claim, 'processed', now=now + 0.25)
+            assert outbox.claim_key(KEY, token, 120, now=now) == Outcome.STALE
+        assert len(data[KEY]['tail_starts']) <= 12
+
+    for index in range(12):
+        now = data[KEY]['due_at']
+        if index == 6:
+            deliver(now, 'deferred')
+            assert data[KEY]['due_at'] == starts[0] + 1800
+            now = data[KEY]['due_at']
+        deliver(now, 'processed')
+        reprocess.mark('u', 'c', 'en', end_tail=True, now=now + 1)
+    deliver(data[KEY]['due_at'], 'deferred')
+    assert data[KEY]['due_at'] == 86410
+    for arrived in (7200, 14400, 18000):
+        reprocess.mark('u', 'c', 'en', end_tail=True, now=arrived)
+    assert data[KEY]['due_at'] == 86410
+    deliver(86410, 'processed')
+    assert data[KEY]['dormant'] and saved.count(data[KEY]['version']) == 1
+    assert starts[:6] == [10, 31, 72, 153, 314, 635]
+    assert all(b - a >= 1800 for a, b in zip(starts, starts[6:]))
+    assert starts[12] - starts[0] == 86400
+    assert [end - start for end, start in zip(sample(), before)] == [13, 13, 1, 1]
+
+
+def test_tail_retry_release_and_ack_without_output_keep_prior_starts(rows):
+    data, tasks = rows
+    reprocess.mark('u', 'c', 'en', end_tail=True, tail_summary_seen=True, now=0)
+    first = _claim(rows, now=10)
+    assert outbox.release(first, 'dependency_warming', now=11)
+    assert outbox.claim_key(KEY, first.wake_token, 120, now=12) == Outcome.DEFERRED
+    assert data[KEY]['due_at'] == 30
+    second = _claim(rows, now=30)
+    assert outbox.ack(second, 'processed', now=31)
+    assert data[KEY]['summary_seen']
+    assert data[KEY]['uid'] is None and data[KEY][RECEIPT_OWNER_FIELD] == receipt_owner_key('u')
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=32)
+    assert data[KEY]['due_at'] == 72 and data[KEY]['tail_starts'] == [10, 30]
+
+
+def test_tail_delay_cannot_take_over_non_tail_sync_or_be_reset_by_it(rows):
+    data, _ = rows
+    reprocess.mark('u', 'c', 'en', end_tail=True, tail_summary_seen=True, now=0)
+    first = _claim(rows, now=10)
+    assert outbox.record_summary(first)
+    assert outbox.ack(first, 'processed', now=11)
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=12)
+    data[KEY]['due_at'] = 9000  # A prior daily deferral belongs to tail work alone.
+    reprocess.mark('u', 'c', 'en', now=13, sync_hold=True)
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=14)
+    assert data[KEY]['due_at'] == 613 and data[KEY]['sync_hold']
+    claim = _claim(rows, now=613)
+    assert data[KEY]['tail_starts'] == [10]
+    assert outbox.record_summary(claim)
+    assert outbox.ack(claim, 'processed', now=614)
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=615)
+    assert data[KEY]['due_at'] == 635
+
+
+@pytest.mark.parametrize('route', ['sync', 'enrichment'])
+def test_first_summary_after_end_keeps_deadline_even_with_full_tail_budget(rows, route, monkeypatch):
+    data, _ = rows
+    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_SECONDS', '120')
+    reprocess.mark('u', 'c', 'en', now=5000, end_tail=True)
+    full = [10, 31, 72, 153, 314, 635, 1810, 2411, 3012, 3613, 4214, 4815]
+    data[KEY].update(tail_starts=full, due_at=86410)
+    reprocess.mark('u', 'c', 'en', now=5050, end_tail=True)
+    assert data[KEY]['due_at'] == 5060
+    reprocess.mark('u', 'c', 'en', now=5115, end_tail=True)
+    assert data[KEY]['due_at'] == data[KEY]['summary_deadline_at'] == 5120
+    data[KEY]['due_at'] = 86410  # A worker reading the previous producer's over-budget row.
+    if route == 'sync':
+        process = Mock(return_value={'structured': {'overview': 'First summary'}})
+        assert reprocess.run(KEY, data[KEY]['task_token'], process, now=5120) == 'processed'
+        process.assert_called_once()
+    else:
+        claim = _claim(rows, now=5120)
+        assert outbox.record_summary(claim)
+        assert outbox.ack(claim, 'processed', now=5121)
+    assert data[KEY]['summary_seen'] and data[KEY]['tail_starts'] == full
+
+
+@pytest.mark.parametrize('duration', [0.25, 8])
+def test_eight_hours_of_continuous_words_wait_for_quiet_and_save_once(rows, duration):
+    data, wakes = rows
+    for at in range(0, 8 * 3600, 5):
+        reprocess.mark('u', 'c', 'en', now=at, end_tail=True, tail_summary_seen=True)
+        if wakes[0]['task_due_at'] <= at:
+            task = wakes.pop(0)
+            assert outbox.claim_key(KEY, task['task_token'], 120, now=at) == Outcome.DEFERRED
+    assert len(wakes) == 1
+    due = data[KEY]['due_at']
+    if wakes[0]['task_due_at'] < due:
+        task = wakes.pop(0)
+        assert outbox.claim_key(KEY, task['task_token'], 120, now=task['task_due_at']) == Outcome.DEFERRED
+    claim = _claim(rows, now=due)
+    assert claim.payload['version'] == 5760 and data[KEY]['tail_starts'] == [28805]
+    assert outbox.record_summary(claim)
+    assert outbox.ack(claim, 'processed', now=due + duration)
+    assert outbox.claim_key(KEY, claim.wake_token, 120, now=due + duration + 1) == Outcome.STALE
+
+
+def _deliver_tail(data, route, now, process):
+    from utils.enrichment.consumer import EnrichmentConsumer
+
+    token = data[KEY]['task_token']
+    if route == 'sync':
+        return reprocess.run(KEY, token, process, now=now)
+    result = EnrichmentConsumer(outbox, process=process).run_push(KEY, token, now=now)
+    return 'processed' if result.outcome == Outcome.DONE else result.outcome.value
+
+
+@pytest.mark.parametrize('route', ['sync', 'enrichment'])
+@pytest.mark.parametrize('provider_accepted', [False, True])
+def test_two_hour_outage_retries_without_spending_regular_starts(rows, route, provider_accepted):
+    from fastapi import HTTPException
+    from utils.enrichment import tail_refresh
+
+    data, _ = rows
+    attempts, accepted = [], []
+    before = tail_refresh.WARMING_FAILURES._value.get()
+
+    def generate(*args):
+        attempts.append(now)
+        if provider_accepted:
+            accepted.append(now)
+        if now == 10:
+            reprocess.mark('u', 'c', 'en', now=now + 1, end_tail=True)
+        if now < 7200:
+            raise HTTPException(status_code=503)
+        return {'structured': {'overview': 'Current summary'}}
+
+    reprocess.mark('u', 'c', 'en', now=0, end_tail=True, tail_summary_seen=True)
+    for _ in range(15):
+        now = data[KEY]['due_at']
+        if _deliver_tail(data, route, now, generate) == 'processed':
+            break
+        assert not data[KEY]['tail_starts']
+        assert data[KEY]['tail_warming_starts'] == attempts
+    assert attempts == [10 + 900 * i for i in range(9)]
+    assert accepted == (attempts if provider_accepted else [])
+    assert data[KEY]['tail_starts'] == [7210] and data[KEY]['version'] == 2
+    assert data[KEY]['dormant'] and now - 7200 == 10
+    assert tail_refresh.WARMING_FAILURES._value.get() - before == 8
+
+
+@pytest.mark.parametrize('route', ['sync', 'enrichment'])
+def test_twelve_warming_failures_cannot_guess_the_next_outcome(rows, route):
+    from fastapi import HTTPException
+    from utils.enrichment import tail_refresh
+
+    data, _ = rows
+    metric = tail_refresh.LIMITED.labels(window='warming_24h')
+    before = metric._value.get()
+    reprocess.mark('u', 'c', 'en', now=0, end_tail=True, tail_summary_seen=True)
+    failed = Mock(side_effect=HTTPException(status_code=503))
+    for _ in range(13):
+        assert _deliver_tail(data, route, data[KEY]['due_at'], failed) == 'deferred'
+    assert failed.call_count == 12
+    assert data[KEY]['tail_warming_starts'] == [10 + 900 * i for i in range(12)]
+    assert data[KEY]['due_at'] == 86410 and metric._value.get() == before + 1
+    assert (
+        _deliver_tail(data, route, 86410, Mock(return_value={'structured': {'overview': 'New notes'}})) == 'processed'
+    )
+    assert len(data[KEY]['tail_warming_starts']) == 11 and data[KEY]['tail_starts'] == [86410]
+
+
+@pytest.mark.parametrize('route', ['sync', 'enrichment'])
+def test_warming_start_still_counts_in_rolling_half_hour(rows, route):
+    from fastapi import HTTPException
+
+    data, _ = rows
+    data[KEY] = dict(version=5, dormant=True, summary_seen=True, tail_starts=[10, 31, 72, 153, 314])
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=315)
+    failed = Mock(side_effect=HTTPException(status_code=503))
+    assert _deliver_tail(data, route, 635, failed) == 'deferred'
+    assert _deliver_tail(data, route, 1535, failed) == 'deferred'
+    assert data[KEY]['due_at'] == 1810 and failed.call_count == 1
+    assert data[KEY]['tail_warming_starts'] == [635]
+
+
+@pytest.mark.parametrize('route', ['sync', 'enrichment'])
+def test_warming_with_a_saved_lease_receipt_stays_regular(rows, route):
+    from fastapi import HTTPException
+    from utils.enrichment import tail_refresh
+
+    data, _ = rows
+    before = tail_refresh.WARMING_FAILURES._value.get()
+    reprocess.mark('u', 'c', 'en', end_tail=True, tail_summary_seen=True, now=0)
+
+    def saved_then_lost_response(*args):
+        claimed = outbox_firestore_module._claim(data[KEY], KEY)
+        assert outbox.record_summary(claimed)
+        raise HTTPException(status_code=503)
+
+    assert _deliver_tail(data, route, 10, saved_then_lost_response) == 'deferred'
+    assert data[KEY]['tail_starts'] == [10]
+    assert not data[KEY].get('tail_warming_starts')
+    assert tail_refresh.WARMING_FAILURES._value.get() == before
+
+
+@pytest.mark.parametrize('route', ['sync', 'enrichment'])
+def test_ambiguous_summary_commit_keeps_its_regular_charge(rows, route):
+    from fastapi import HTTPException
+    from utils.enrichment import tail_refresh
+
+    data, _ = rows
+    reprocess.mark('u', 'c', 'en', end_tail=True, tail_summary_seen=True, now=0)
+
+    def ambiguous(*args):
+        tail_refresh.writing_summary()
+        raise HTTPException(status_code=503)
+
+    if route == 'sync':
+        with pytest.raises(HTTPException):
+            _deliver_tail(data, route, 10, ambiguous)
+    else:
+        assert _deliver_tail(data, route, 10, ambiguous) == 'retry'
+    assert data[KEY]['tail_starts'] == [10] and not data[KEY].get('tail_warming_starts')
+
+
+@pytest.mark.parametrize('delivered', [True, False])
+def test_committed_end_tail_preserves_first_summary_and_processing_hold(rows, delivered):
+    import threading
+    from utils.sync import legacy_segment_core, processing_hold
+    from utils.sync.intake_completion import complete_sync_intake
+
+    data, _ = rows
+    assigned = {
+        'id': 'c',
+        'sync_relevance': 'keep',
+        'sync_content_revision': 1,
+        'end_tail_revision': 1,
+        processing_hold.FIELD: {'late_runs': 0},
+        'structured': {'overview': 'Original summary'} if delivered else {},
+    }
+    response = {'updated_memories': set()}
+    complete_sync_intake(
+        uid='u',
+        assigned=assigned,
+        created=False,
+        survivors=[],
+        response=response,
+        lock=threading.Lock(),
+        language='en',
+        audio_enabled=False,
+        store_audio=Mock(),
+        finish=Mock(),
+        mark_finalize=Mock(),
+        acknowledge=Mock(),
+    )
+    legacy_segment_core._reprocess_merged_conversations('u', response)
+    row = data[KEY]
+    assert row['sync_hold'] and '_end_tails' not in response
+    assert reprocess.first_summary_pending(row) is (not delivered)
+    assert row['due_at'] == row['latest_pending_at'] + 10
+
+
+@pytest.mark.parametrize('route', ['sync', 'enrichment'])
+@pytest.mark.parametrize('warming', [False, True])
+def test_mixed_daily_limits_require_both_outcomes_to_have_space(rows, route, warming):
+    from fastapi import HTTPException
+
+    data, _ = rows
+    data[KEY] = dict(
+        version=22,
+        summary_seen=True,
+        dormant=True,
+        tail_starts=[10 + 1800 * i for i in range(11)],
+        tail_warming_starts=[910 + 1800 * i for i in range(11)],
+    )
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=25000)
+    process = Mock(return_value={'structured': {'overview': 'New notes'}})
+    if warming:
+        process.side_effect = HTTPException(status_code=503)
+    _deliver_tail(data, route, 25600, process)
+    if not warming:
+        reprocess.mark('u', 'c', 'en', end_tail=True, now=25601)
+    assert _deliver_tail(data, route, data[KEY]['due_at'], process) == 'deferred'
+    assert process.call_count == 1
+    assert len(data[KEY]['tail_starts']) == (11 if warming else 12)
+    assert len(data[KEY]['tail_warming_starts']) == (12 if warming else 11)
+    assert data[KEY]['due_at'] == (87310 if warming else 86410)

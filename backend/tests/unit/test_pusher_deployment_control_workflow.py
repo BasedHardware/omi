@@ -113,7 +113,7 @@ def _run_dev_probe_step(tmp_path: Path, *, stages: list[str], generations: list[
         'STATE': str(tmp_path),
         'RUNNER_TEMP': str(tmp_path),
         'GITHUB_RUN_ID': '1',
-        'FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT': 'signer@example.invalid',
+        'FIREBASE_PROBE_PASSWORD_SECRET': 'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS',
     }
     result = subprocess.run(['bash', '-c', script], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
     attempts = int((tmp_path / 'stages.count').read_text()) if (tmp_path / 'stages.count').exists() else 0
@@ -301,7 +301,7 @@ def test_prod_evidence_failure_halts_before_any_registry_or_helm_mutation() -> N
 
 
 def test_dev_qualification_runs_real_deployed_semantic_probe_before_recording_pass() -> None:
-    signer_preflight = AUTO.index("Validate Firebase probe signer configuration before publishing")
+    cred_preflight = AUTO.index("Validate Firebase probe credentials before publishing")
     probe = AUTO.index("Probe deployed development Pusher finalization semantics")
     build = AUTO.index("- name: Build and Push Docker image")
     diagnostics = AUTO.index("Upload development Pusher probe diagnostics")
@@ -310,19 +310,16 @@ def test_dev_qualification_runs_real_deployed_semantic_probe_before_recording_pa
     probe_block = AUTO[probe:qualification]
     qualification_block = AUTO[qualification:upload]
 
-    assert signer_preflight < build < probe < diagnostics < qualification < upload
-    assert (
-        "FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT: ${{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}"
-        in AUTO[signer_preflight:build]
-    )
-    assert "@based-hardware.iam.gserviceaccount.com" in AUTO[signer_preflight:build]
+    assert cred_preflight < build < probe < diagnostics < qualification < upload
+    assert "FIREBASE_PROBE_PASSWORD_SECRET: FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS" in AUTO[cred_preflight:build]
     assert "firebase_release_probe_token.py" in probe_block
     assert "pusher_semantic_probe.py" in probe_block
     assert "--api-url http://127.0.0.1:18080" in probe_block
     assert "--allow-local-http" in probe_block
-    assert "FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT: ${{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}" in probe_block
-    assert '--signer-service-account "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT"' in probe_block
+    assert "FIREBASE_PROBE_PASSWORD_SECRET: FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS" in probe_block
+    assert '--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET"' in probe_block
     assert "--firebase-project based-hardware" in probe_block
+    assert "--signer-service-account" not in probe_block
     assert "secrets.GCP_CREDENTIALS" not in probe_block
     assert "secrets.GCP_SERVICE_ACCOUNT" not in probe_block
     assert "--signer-credentials-file" not in probe_block
@@ -334,48 +331,37 @@ def test_dev_qualification_runs_real_deployed_semantic_probe_before_recording_pa
     assert "NOT_RUN" not in qualification_block
 
 
-def test_dev_probe_impersonates_a_named_firebase_project_signer() -> None:
-    """7883c816db signed this probe as the lane's based-hardware-dev deploy
-    identity while minting for --firebase-project based-hardware; the token
-    minter failed closed (signer/project_mismatch) on every run and froze the
-    qualification lane -- and with it every production Pusher promotion -- from
-    2026-08-31. The signer must be named from
-    vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT and impersonated via IAM signJwt:
-    a materialized key is forbidden in this backend image builder, and signing
-    as the deploy identity is unsatisfiable by construction.
-    """
+def test_dev_probe_uses_fixed_synthetic_user_password_without_prod_signjwt() -> None:
+    """Development Pusher probes authenticate as the one fixed synthetic
+    omi-release-probe user via dev Secret Manager password credentials instead
+    of IAM signJwt on a production service account."""
     probe = AUTO.index("Probe deployed development Pusher finalization semantics")
     qualification = AUTO.index("Record development Pusher qualification evidence")
     block = AUTO[probe:qualification]
 
-    assert "FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT: ${{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}" in block
-    assert '--signer-service-account "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT"' in block
-    assert 'if [[ -z "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT" ]]' in block
+    assert "FIREBASE_PROBE_PASSWORD_SECRET: FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS" in block
+    assert '--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET"' in block
+    assert 'if [[ -z "$FIREBASE_PROBE_PASSWORD_SECRET" ]]' in block
+    assert "--signer-service-account" not in AUTO
+    assert "FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT" not in AUTO
     assert "secrets.GCP_CREDENTIALS" not in block
     assert "--signer-credentials-file" not in block
     assert "GCP_SERVICE_ACCOUNT" not in AUTO
 
 
-def test_dev_fails_fast_when_the_deploy_identity_cannot_sign_as_the_named_signer() -> None:
-    """Since the named-signer cutover, every run discovered a signJwt denial
-    only after a full image build and Helm rollout, then failed at the
-    semantic probe -- whether the cause was a rotated credential or a missing
-    grant. The pre-publish signer validation must test the signing permission
-    itself, fail fast, and name the resolved caller alongside both causes."""
-    preflight = AUTO.index("Validate Firebase probe signer configuration before publishing")
+def test_dev_fails_fast_when_the_deploy_identity_cannot_sign_in_as_the_probe_user() -> None:
+    """The pre-publish probe validation must exercise the real password-auth
+    token acquisition primitive before building or rolling out, fail fast, and
+    name the resolved caller alongside a rotated-credential cause."""
+    preflight = AUTO.index("Validate Firebase probe credentials before publishing")
     build = AUTO.index("- name: Build and Push Docker image")
     block = AUTO[preflight:build]
-    # gcloud has no service-account test-iam-permissions, so the gate proves
-    # the grant by signing a throwaway JWT via the real sign-jwt primitive.
-    assert "iam service-accounts sign-jwt" in block
-    assert "test-iam-permissions" not in block
-    assert "roles/iam.serviceAccountTokenCreator" in block
-    assert "add-iam-policy-binding" in block
-    # The 2026-09-13 -> 09-20 outage was a GCP_CREDENTIALS key rotated to
-    # another service account, not a missing grant: the remediation must name
-    # the resolved caller and check the identity before prescribing the grant.
+    assert "firebase_release_probe_token.py" in block
+    assert '--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET"' in block
+    assert "iam service-accounts sign-jwt" not in block
+    assert "roles/iam.serviceAccountTokenCreator" not in block
     assert "Check the active identity first" in block
-    assert "GCP_CREDENTIALS key rotated to another" in block
+    assert "credential rotated to another" in block
 
 
 def test_dev_auto_deploy_skips_retired_dev_grafana_and_still_runs_semantic_probe() -> None:
@@ -460,6 +446,24 @@ def test_prod_rechecks_live_finalization_alerts_after_rollout_before_final_pass(
         assert f"::error::{error}" in result.stdout
 
 
+def test_prod_http_guard_uses_managed_prometheus_after_rollout() -> None:
+    steps = {step["name"]: step for step in yaml.safe_load(MANUAL)["jobs"]["deploy"]["steps"] if "name" in step}
+    step = steps["Verify production Pusher HTTP rollout guard"]
+    command = step["run"]
+
+    assert "success()" in step["if"]
+    assert "pusher_helm_attempted" in step["if"]
+    assert "verify_pusher_http_guard.py" in command
+    deploy = steps["Deploy Pusher to GKE cluster using Helm"]["run"]
+    assert deploy.index("rollout status") < deploy.index("pusher_rollout_completed_at=")
+    assert step["env"]["PUSHER_ROLLOUT_COMPLETED_AT"] == "${{ steps.deploy-gke.outputs.pusher_rollout_completed_at }}"
+    assert '--rollout-completed-at "$PUSHER_ROLLOUT_COMPLETED_AT"' in command
+    assert "--deployment-receipt pusher-prod-deployment-receipt.json" in command
+    assert '--project "${{ vars.GCP_PROJECT_ID }}"' in command
+    assert "--max-5xx-rate 0.01" in command
+    assert MANUAL.count("verify_pusher_http_guard.py") == 1
+
+
 def test_prod_qualifies_an_isolated_config_then_proves_the_shared_config_is_identical() -> None:
     proposed = MANUAL.index("Create isolated proposed production Pusher ConfigMap")
     canary = MANUAL.index("Create isolated production Pusher and listener canary")
@@ -478,7 +482,9 @@ def test_prod_qualifies_an_isolated_config_then_proves_the_shared_config_is_iden
         'CONFIG_MAP_NAME_OVERRIDE="$PUSHER_CANARY_CONFIG" backend/scripts/deploy-backend-config.sh'
         in MANUAL[proposed:canary]
     )
-    assert 'if [[ "$CANARY_ONLY" == \'true\' ]]' in MANUAL[proposed:canary]
+    assert 'if [[ "$CANARY_ONLY" == \'true\' || "${PUSHER_ROLLBACK:-false}" == \'true\' ]]' in MANUAL[proposed:canary]
+    # Ordinary full deploy has both producer flags false; only canary-only and rollback copy live ConfigMap.
+    assert 'PUSHER_ROLLBACK: ${{ github.event.inputs.pusher_rollback_packet != \'\' }}' in MANUAL
     assert '--config-map-name "$PUSHER_CANARY_CONFIG"' in MANUAL[canary:shared]
     assert "--phase final" in MANUAL[final_verify:upload]
     assert "--final-deployment-receipt pusher-prod-deployment-receipt.json" in MANUAL[final_verify:upload]
@@ -563,6 +569,15 @@ def test_prod_canary_reuses_the_workload_identity_bound_shared_ksa() -> None:
     # that same shared KSA instead of creating a release-named one.
     assert 'backend/scripts/pusher_canary_from_live.py workload' in install
     assert '--live-deployment prod-omi-pusher' in install
+
+
+def test_development_qualification_does_not_start_a_second_production_writer():
+    production = yaml.load(MANUAL, Loader=yaml.BaseLoader)
+    development = yaml.load(AUTO, Loader=yaml.BaseLoader)
+    assert set(production['on']) == {'workflow_dispatch'}
+    assert 'push' in development['on']
+    inputs = production['on']['workflow_dispatch']['inputs']
+    assert {'pusher_image_digest', 'pusher_dev_qualification_run_id'} <= inputs.keys()
 
 
 def test_verify_only_selects_read_only_job_and_shares_dispatch_config():
@@ -661,3 +676,101 @@ def test_verify_only_reports_hashes_and_keys_without_values(monkeypatch, capsys,
     assert all(
         value not in output for value in ('stored-value', 'live-value', 'monitor-value', 'config-value', 'private-pool')
     )
+
+
+def test_protected_pusher_rollback_is_pinned_to_recorded_preroll_and_forward_transition():
+    assert "pusher_rollback_packet:" in MANUAL
+    assert "verify_pusher_promotion_evidence.py --admit-rollback" in MANUAL
+    assert "--verify-rollback-evidence" in MANUAL
+    assert "--rollback-packet \"$ROLLBACK_PACKET\"" in MANUAL
+    assert "--expected-digest \"$ROLLBACK_DIGEST\"" in MANUAL
+    assert "--expected-qualification-run-id \"$ROLLBACK_QUALIFICATION\"" in MANUAL
+    assert "service.trafficDistribution=" in MANUAL
+    # Current rollback admission remains unavailable to break-glass and image-only modes.
+    rollback_validation = MANUAL[
+        MANUAL.index("PUSHER_ROLLBACK_PACKET_INPUT") : MANUAL.index("- name: Bind shared record token lease")
+    ]
+    assert "PUSHER_ROLLBACK_IMAGE_ONLY" in rollback_validation
+    assert "PUSHER_ROLLBACK_SKIP_CAPACITY" in rollback_validation
+    assert "PUSHER_ROLLBACK_SKIP_LOCK" in rollback_validation
+    assert "pusher_rollback_packet requires a prod Pusher dispatch pinned" in rollback_validation
+    # Preserve the isolated canary/inverse receipt path for rollback.
+    for step in (
+        "Stage the canary inverse helper from workflow controls",
+        "Prove the canary inverse admission at one replica",
+        "Exercise isolated production Pusher finalization semantics",
+    ):
+        assert step in MANUAL
+    assert "PUSHER_ROLLBACK == 'true'" in MANUAL
+
+
+def test_protected_pusher_rollback_restores_via_helm_and_preserves_shared_configmap():
+    assert "--verify-rollback-evidence" in MANUAL
+    assert "--verify-rollback-restored" in MANUAL
+    assert "RollbackConfig" not in MANUAL
+    assert "--rollback-config-plan" not in MANUAL
+    assert "Apply selective pre-roll ConfigMap for rollback" not in MANUAL
+    assert "rollback-config-patch" not in MANUAL
+    assert "rollback-expected-config-sha" not in MANUAL
+    assert "PUSHER_CONFIG_APPLIED" not in MANUAL
+    apply_config = MANUAL.index("Apply non-secret pusher runtime config")
+    helm = MANUAL.index('helm -n ${{ vars.ENV }}-omi-backend upgrade --install')
+    helm_check = MANUAL.index("Recheck rollback drift immediately before Helm")
+    restored = MANUAL.index("Verify restored Pusher template, explicit env policy and unchanged shared ConfigMap")
+    assert "env.PUSHER_ROLLBACK != 'true'" in MANUAL[apply_config - 300 : apply_config + 300]
+    assert MANUAL.index("Remove isolated production Pusher canary") < helm_check < helm < restored
+    artifact_check = MANUAL.index("--verify-forward-artifact")
+    worktree = MANUAL.index('git worktree add --detach "$RUNNER_TEMP/forward-src"')
+    record_live = MANUAL.index('forward-src/backend/scripts/pusher_release_receipt.py')
+    assert artifact_check < worktree < record_live
+    assert "Apply immutable workflow controls to rollback runtime checkout" in MANUAL
+    assert 'git worktree add --detach "$RUNNER_TEMP/control-src" "$WORKFLOW_CONTROL_SHA"' in MANUAL
+    assert 'cp -a "$RUNNER_TEMP/control-src/.github/actions/." .github/actions/' in MANUAL
+    assert 'cp -a "$RUNNER_TEMP/control-src/.github/actions/." "$RUNNER_TEMP/forward-src/.github/actions/"' in MANUAL
+    assert 'git worktree add --detach "$RUNNER_TEMP/contract-src" "$DEPLOY_SHA"' in MANUAL
+    assert "--contract-root" in MANUAL
+    assert 'if [[ "$CANARY_ONLY" == \'true\' || "${PUSHER_ROLLBACK:-false}" == \'true\' ]]' in MANUAL
+    for token in (
+        "forward-config-sha",
+        "forward-template-sha",
+        "forward-generation",
+        "forward-jobs.json",
+        "forward-src/backend/scripts/pusher_release_receipt.py",
+        "pusher-prod-canary-evidence",
+        "--forward-canary-receipt",
+        "--forward-generation",
+        "--verify-forward-artifact",
+        "Forward deployment receipt upload succeeded but artifact download failed",
+        "Forward receipt upload was skipped and pusher-prod-canary-evidence is missing",
+        "service.trafficDistribution=",
+    ):
+        assert token in MANUAL
+
+
+def test_protected_forward_captures_preroll_receipt_before_mutation_and_rollback_requires_it():
+    capture = MANUAL.index("Attest pre-roll Pusher Deployment and shared ConfigMap digests")
+    upload = MANUAL.index("Upload pre-roll digest-only receipt")
+    canary = MANUAL.index("Create isolated production Pusher and listener canary")
+    apply_config = MANUAL.index("Apply non-secret pusher runtime config")
+    helm = MANUAL.index("helm -n ${{ vars.ENV }}-omi-backend upgrade --install")
+    assert capture < upload < canary < apply_config < helm
+    capture_block = MANUAL[capture:upload]
+    assert "--write-preroll-receipt" in capture_block
+    assert "preroll-deployment.json" in capture_block
+    assert "preroll-configmap.json" in capture_block
+    assert "preroll-service.json" in capture_block
+    upload_block = MANUAL[upload:canary]
+    assert "name: pusher-preroll-receipt" in upload_block
+    assert "if-no-files-found: error" in upload_block
+    assert "continue-on-error" not in upload_block
+    assert "env.PUSHER_ROLLBACK != 'true'" in MANUAL[capture - 300 : capture + 300]
+    assert "env.CANARY_ONLY != 'true'" in MANUAL[capture - 300 : capture + 300]
+    # Rollback requires the digest-only receipt before using the forward source or record-live.
+    rollback_start = MANUAL.index("Verify forward deployment evidence and live state for rollback")
+    artifact_call = MANUAL.index("--verify-forward-artifact", rollback_start)
+    worktree = MANUAL.index('git worktree add --detach "$RUNNER_TEMP/forward-src"', rollback_start)
+    record_live = MANUAL.index("forward-src/backend/scripts/pusher_release_receipt.py", rollback_start)
+    preroll_download = MANUAL.index("pusher-preroll-receipt", rollback_start)
+    assert preroll_download < artifact_call < worktree < record_live
+    assert "--forward-preroll-receipt" in MANUAL[rollback_start:worktree]
+    assert "Forward pre-roll digest-only receipt artifact is missing" in MANUAL[rollback_start:worktree]

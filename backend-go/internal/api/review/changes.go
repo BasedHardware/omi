@@ -14,6 +14,16 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
+// Capture describes the original lines still visible on one journal source.
+type Capture struct {
+	Cut bool
+	// Removed tells a cut by a removed recording from a card that cannot be verified.
+	Removed bool
+	// Keeps reports whether every correction still has its line. moved says that lines may have
+	// changed places since.
+	Keeps func(corrections []map[string]any, moved bool) bool
+}
+
 // ChangesReader pages the owner journal in a deletion-fenced snapshot.
 type ChangesReader interface {
 	Changes(context.Context, apix.Call, string) (ChangesPage, error)
@@ -135,7 +145,8 @@ func InvalidChangeCursor() *apix.Error {
 	return &apix.Error{Status: 409, Reason: invalidChangeCursor, Detail: "Invalid change cursor"}
 }
 
-// ChangesGateBusy is the retryable refusal after an admitted call loses its read fence.
+// ChangesGateBusy is the retryable refusal after an admitted call loses its read fence, or cannot
+// read which conversations are deleted.
 func ChangesGateBusy() *apix.Error {
 	return &apix.Error{Status: 503, Reason: reviewGateBusy, Detail: string(reviewGateBusy), Header: map[string]string{"Retry-After": "2"}}
 }

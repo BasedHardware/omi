@@ -94,6 +94,74 @@ class GeneratedAppCapabilityResponse {
   }
 }
 
+class GeneratedPersonaSources {
+  final bool answered;
+  final String id;
+  final String name;
+  final bool private;
+  final String? privateSources;
+  final bool promptLocked;
+  final bool promptLockedIfPublic;
+  final bool rebuilding;
+
+  const GeneratedPersonaSources({
+    required this.answered,
+    required this.id,
+    required this.name,
+    required this.private,
+    this.privateSources,
+    this.promptLocked = false,
+    this.promptLockedIfPublic = false,
+    required this.rebuilding,
+  });
+
+  factory GeneratedPersonaSources.fromJson(Map<String, dynamic> json) {
+    return GeneratedPersonaSources(
+      answered: _required(_readFieldValue<bool>(_readField(json, const ["answered"]), "answered", _readBool, requiredField: true, nullable: false), "answered"),
+      id: _required(_readFieldValue<String>(_readField(json, const ["id"]), "id", _readString, requiredField: true, nullable: false), "id"),
+      name: _required(_readFieldValue<String>(_readField(json, const ["name"]), "name", _readString, requiredField: true, nullable: false), "name"),
+      private: _required(_readFieldValue<bool>(_readField(json, const ["private"]), "private", _readBool, requiredField: true, nullable: false), "private"),
+      privateSources: _readFieldValue<String>(_readField(json, const ["private_sources"]), "private_sources", _readString, requiredField: false, nullable: true),
+      promptLocked: _required(_readFieldValue<bool>(_readField(json, const ["prompt_locked"]), "prompt_locked", _readBool, requiredField: false, nullable: false, defaultValue: false), "prompt_locked"),
+      promptLockedIfPublic: _required(_readFieldValue<bool>(_readField(json, const ["prompt_locked_if_public"]), "prompt_locked_if_public", _readBool, requiredField: false, nullable: false, defaultValue: false), "prompt_locked_if_public"),
+      rebuilding: _required(_readFieldValue<bool>(_readField(json, const ["rebuilding"]), "rebuilding", _readBool, requiredField: true, nullable: false), "rebuilding"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'answered': answered,
+      'id': id,
+      'name': name,
+      'private': private,
+      'private_sources': privateSources,
+      'prompt_locked': promptLocked,
+      'prompt_locked_if_public': promptLockedIfPublic,
+      'rebuilding': rebuilding,
+    };
+  }
+}
+
+class GeneratedPersonaSourcesUpdate {
+  final String privateSources;
+
+  const GeneratedPersonaSourcesUpdate({
+    required this.privateSources,
+  });
+
+  factory GeneratedPersonaSourcesUpdate.fromJson(Map<String, dynamic> json) {
+    return GeneratedPersonaSourcesUpdate(
+      privateSources: _required(_readFieldValue<String>(_readField(json, const ["private_sources"]), "private_sources", _readString, requiredField: true, nullable: false), "private_sources"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'private_sources': privateSources,
+    };
+  }
+}
+
 class GeneratedAppThumbnailUploadResponse {
   final String thumbnailId;
   final String thumbnailUrl;

@@ -82,8 +82,9 @@ class OmiPhoneCallsPlugin: NSObject, FlutterPlugin {
             print("OmiPhoneCallsPlugin: audio session activated, starting audio device")
             _ = self?.audioDevice.start()
         }
-        callCoordinator.onAudioSessionDeactivated = {
-            print("OmiPhoneCallsPlugin: audio session deactivated")
+        callCoordinator.onAudioSessionDeactivated = { [weak self] in
+            print("OmiPhoneCallsPlugin: audio session deactivated, stopping audio device")
+            _ = self?.audioDevice.stop()
         }
         callCoordinator.onSystemEndCall = { [weak self] in
             guard let self = self, self.activeCall != nil else { return }
@@ -390,6 +391,8 @@ class OmiPhoneCallsPlugin: NSObject, FlutterPlugin {
         callUUID = nil
         currentCallId = nil
         proximitySensor.disable()
+        // Release the VoiceProcessingIO unit so mic I/O never outlives the call.
+        audioDevice.teardown()
     }
 
     // MARK: - Event Sending

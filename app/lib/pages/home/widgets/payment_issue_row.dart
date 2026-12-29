@@ -47,10 +47,12 @@ String shortLocalDate(int seconds, String locale) =>
 /// return the subscription is fetched again, so a paid invoice removes the row. A declined yearly
 /// renewal also offers Switch to Monthly: tapping the row then asks which, and the switch to the
 /// same plan at its monthly price is confirmed in its own sheet.
-/// On a build that sells through Google Play neither action shows: one plain line says to update the card
-/// on omi.me, and nothing opens. Both actions re-check that gate when tapped.
+/// A renewal in grace still has paid access. On a Play build the row stays neutral and opens nothing.
 class PaymentIssueRow extends StatefulWidget {
-  const PaymentIssueRow({super.key, this.portalPage, this.applyMonthlySwitch});
+  const PaymentIssueRow({super.key, this.portalPage, this.applyMonthlySwitch, this.invoiceOnly = false});
+
+  /// The plans sheet resolves an existing invoice without enrolling another offer.
+  final bool invoiceOnly;
 
   /// The page that shows the portal URL; tests swap in a plain page. Defaults to the Stripe web view.
   final Widget Function(String url, VoidCallback onLoaded)? portalPage;
@@ -80,20 +82,24 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
 
   @override
   Widget build(BuildContext context) {
-    // The Play gate is watched with the issue: a refresh that only adds Play setup must hide the Stripe actions.
-    final (issue, playBuild) = context.select<UsageProvider?, (PaymentIssue?, bool)>(
+    // Grace can end without changing the payment issue. Watch access and the Play gate too.
+    final (issue, playBuild, hasPaidPlan) = context.select<UsageProvider?, (PaymentIssue?, bool, bool)>(
       (usage) => usage?.showSubscriptionUI == true
-          ? (usage?.subscription?.paymentIssue, usage?.buysThroughPlay == true)
-          : (null, false),
+          ? (
+              usage?.subscription?.paymentIssue,
+              usage?.buysThroughPlay == true,
+              usage?.subscription?.subscription.plan.isPaid == true
+            )
+          : (null, false, false),
     );
     if (issue == null) {
       _shownIssue = null;
       return const SizedBox.shrink();
     }
     // A build that sells through Google Play opens no Stripe page and offers no charged switch.
-    final offer = playBuild || !issue.offersMonthlySwitch ? null : issue.monthlySwitch;
+    final offer = playBuild || widget.invoiceOnly || !issue.offersMonthlySwitch ? null : issue.monthlySwitch;
     final trialCharge = issue.isTrialChargeDeclined ? 1 : null;
-    final test = issue.autoMonthly;
+    final test = widget.invoiceOnly ? null : issue.autoMonthly;
     if (_shownIssue != issue) {
       _shownIssue = issue;
       final monthlyShown = offer != null;
@@ -108,17 +114,22 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
     final l10n = context.l10n;
     final plans = context.read<UsageProvider>().subscription?.availablePlans ?? const <SubscriptionPlan>[];
     final planName = planDisplayName(issue.plan, plans, l10n);
+    final inGrace = issue.status == 'past_due' && hasPaidPlan && !issue.isTrialChargeDeclined;
     // A Play build keeps its one neutral line: it names no price and no way to pay.
     final String message;
     if (playBuild) {
-      message = l10n.playStripePlanPaused(planName);
+      message = inGrace ? planName : l10n.playStripePlanPaused(planName);
     } else if (test != null && test.announcesMove) {
-      message = l10n.paymentDeclinedAutoMonthlyMessage(
+      final notice = l10n.paymentDeclinedAutoMonthlyMessage(
         formatBillingPrice(test.yearlyAmount!, test.currency!),
         shortLocalDate(test.moveNotBefore!, l10n.localeName),
         formatBillingPrice(test.monthlyAmount!, test.currency!),
         declinedPlanCancelPath(l10n),
       );
+      // Keep the scheduled charge visible on Home, even when there is no switch offer to tap.
+      message = inGrace ? '${l10n.paymentDeclinedKeepPlanMessage(planName)}\n$notice' : notice;
+    } else if (inGrace) {
+      message = l10n.paymentDeclinedKeepPlanMessage(planName);
     } else if (offer != null) {
       message = l10n.paymentDeclinedMonthlyMessage(planName, formatBillingPrice(offer.amount, offer.currency));
     } else if (issue.isTrialChargeDeclined) {
@@ -212,8 +223,9 @@ Future<void> openPaymentIssuePortal(
   const TypedEvents().emit(SubscriptionPaymentIssueUpdateTapped(trialChargeDeclined: trialChargeDeclined));
   final navigator = Navigator.of(context);
   final l10n = context.l10n;
+  final account = usage.accountSession;
   final url = (await usage.openCustomerPortal())?['url'];
-  if (usage.buysThroughPlay) return;
+  if (usage.accountSession != account || usage.buysThroughPlay) return;
   if (url == null || url.isEmpty) {
     if (context.mounted) OmiFeedback.error(context, l10n.couldNotOpenPaymentSettings);
     return;
@@ -223,10 +235,11 @@ Future<void> openPaymentIssuePortal(
       const TypedEvents().emit(SubscriptionPaymentIssuePortalOpened(trialChargeDeclined: trialChargeDeclined));
   await navigator.push(
     omiPageRoute(
+      fullWindow: true,
       builder: (_) =>
           portalPage?.call(url, onLoaded) ??
           PaymentWebViewPage(checkoutUrl: url, title: l10n.managePaymentMethod, onLoaded: onLoaded),
     ),
   );
-  await usage.fetchSubscription(fresh: true);
+  if (usage.accountSession == account) await usage.fetchSubscription(fresh: true);
 }

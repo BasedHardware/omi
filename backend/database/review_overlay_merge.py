@@ -1,15 +1,18 @@
 """Explicit conversation merge moves correction anchors and their Undo receipts atomically."""
 
-from database import transcript_pointer
+from database import listen_audio_writers, transcript_pointer
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import publication
+from database.go_conversation_purge import UNRESOLVED_SOURCES
+from database.session_audio_purge_jobs import split_sources
 
 from copy import deepcopy
 from datetime import datetime, timezone
 from google.cloud import firestore
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database import review_store as store
-from utils.agent_capabilities.transcripts import original_fingerprint, apply_entries
+from database.review_transcript_changes import edit_sizes
+from utils.agent_capabilities.transcripts import apply_entries, corrected_line, line_places, original_fingerprint
 
 
 def transfer(
@@ -40,6 +43,7 @@ def transfer(
             marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
         ):
             raise store.ReviewConflict('Account deletion fences correction transfer')
+        job = {}
         merge_ref = None
         retention_plan = {}
         if merge_job_id is not None:
@@ -49,6 +53,8 @@ def transfer(
             job = merge_ref.get(transaction=tx).to_dict() or {}
             if not conversation_merge_jobs.owned(job, merge_lease_epoch, datetime.now(timezone.utc)):
                 raise store.ReviewConflict('Merge lease expired before correction transfer')
+            if listen_audio_writers.REVISIONS in job and set(job.get('conversation_ids', ())) != set(source_ids):
+                raise store.ReviewConflict('Merge source set changed')
             if job.get('merge_target_id') != destination_id or job.get('uid') != uid:
                 raise store.ReviewConflict('Merge target does not match admission')
             retention_plan = job.get(MERGE_PLAN_FIELD) or {}
@@ -57,26 +63,37 @@ def transfer(
             if merge_ref is not None:
                 tx.update(merge_ref, {'phase': 'source_cleanup', 'updated_at': datetime.now(timezone.utc)})
 
+        from database.conversation_tombstones import source_list
+
         raw_target = target.get(transaction=tx).to_dict()
+        source_list((raw_target or {}).get(UNRESOLVED_SOURCES))
         if not raw_target or raw_target.get('deleted') or raw_target.get('is_locked'):
             raise store.ReviewConflict('Merged correction destination unavailable')
+        if owner.collection('deleted_conversations').document(destination_id).get(transaction=tx).exists:
+            # Its delete is running: it leaves these sources, and what was taught from them, to come back.
+            raise store.ReviewConflict('Merged conversation deleted')
         segments = decode_transcript_segments_verified(
             uid, raw_target.get('transcript_segments') or [], bool(raw_target.get('transcript_segments_compressed'))
         )
-        combined, journals, sources, placed = [], {}, [], []
+        combined, journals, sources, placed, overlays = [], {}, [], [], []
         offset = 0
         source_rows = {}
         for source_index, source_id in enumerate(source_ids):
             source_ref = owner.collection('conversations').document(source_id)
             source = source_ref.get(transaction=tx).to_dict() or {}
             if merge_job_id is not None and (
-                source.get('merge_job_id') != merge_job_id or source.get('status') != 'merging'
+                source.get('merge_job_id') != merge_job_id
+                or source.get('status') != 'merging'
+                or not listen_audio_writers.unchanged(job, source_id, source)
             ):
                 raise store.ReviewConflict('Merge source binding changed')
             if source.get('deleted') or source.get('is_locked'):
                 raise store.ReviewConflict('Merge source unavailable')
             if source.get('transcript_corrections_moved_to'):
                 raise store.ReviewConflict('Correction anchors already moved by another merge')
+            if owner.collection('deleted_conversations').document(source_id).get(transaction=tx).exists:
+                # Deleted after the merge read it. The merge rolls back, and its text does not live on in the target.
+                raise store.ReviewConflict('Merge source deleted')
             sources.append(source_ref)
             source_rows[source_id] = source
             captured = decode_transcript_segments_verified(
@@ -91,9 +108,20 @@ def transfer(
             if source.get('has_transcript_corrections'):
                 overlay = owner.collection('transcript_corrections').document(source_id).get(transaction=tx).to_dict()
                 rows = store.require_doc(uid, overlay)['source']
+                overlays.append(overlay)
+                places = line_places(captured)
+                named = {segment.get(key) for segment in captured for key in ('id', 'segment_id')}
                 for row in rows:
+                    line = corrected_line(captured, places, row)
+                    if line is None:
+                        if row['undone']:
+                            continue  # It shows nowhere, so there is nothing to lose.
+                        if not row['segment_id'] or row.get('legacy_anchor') or row['segment_id'] in named:
+                            # Its line may still be here, and the merge deletes the source with the only copy.
+                            raise store.ReviewConflict('Transcript correction anchor changed')
+                        continue  # Its line is gone, so no reader showed it. It must not land on another line.
                     moved = deepcopy(row)
-                    moved['segment_index'] = positions[moved['segment_index']]
+                    moved['segment_index'] = positions[line]
                     anchor = segments[moved['segment_index']]
                     moved.update(
                         segment_id=anchor.get('id'),
@@ -113,6 +141,11 @@ def transfer(
         if sorted(placed) != list(range(len(segments))):
             raise store.ReviewConflict('Merged speech shape changed')
         retained_updates = publication(tx, owner, source_rows, destination_id, raw_target, retention_plan)
+        # The clean-up removes each source's row and its list, so the merged row takes over what they cannot place. A
+        # merge that fails before this commit leaves the sources their lists, and one that fails after it goes on.
+        unresolved = [cid for key, row in source_rows.items() for cid in split_sources(tx, database, uid, key, row)[1]]
+        if unresolved:
+            tx.update(target, {UNRESOLVED_SOURCES: firestore.ArrayUnion(unresolved)})
         for cid, patch in retained_updates.items():
             tx.update(owner.collection('conversations').document(cid), patch)
         if not combined:
@@ -158,7 +191,7 @@ def transfer(
                 'transcript_correction_overlay': encoded,
             },
         )
-        tx.set(owner.collection('transcript_corrections').document(destination_id), encoded)
+        tx.set(owner.collection('transcript_corrections').document(destination_id), {**encoded, **edit_sizes(overlays)})
         for source_ref in sources:
             tx.update(
                 source_ref,

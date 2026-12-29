@@ -27,10 +27,15 @@ enum OmiAccessoryCatalog {
         /// matches them together.
         var bluetoothName: String? = nil
 
+        /// Disambiguates two descriptors of one device type and kind so each keeps a unique telemetry key.
+        /// The Bee has two `service` descriptors (its 16-bit advertised service and its full 128-bit GATT
+        /// service), so the short one carries `keySuffix: "short"`.
+        var keySuffix: String? = nil
+
         /// How the descriptor finds the device: `service`, `name` (with a company id) or `company`.
         var kind: String { bluetoothName != nil ? "name" : serviceUuid != nil ? "service" : "company" }
         /// The entry in pick telemetry, e.g. `limitless_name` (Dart `AccessoryCatalogEntry.key`).
-        var key: String { "\(deviceType)_\(kind)" }
+        var key: String { "\(deviceType)_\(kind)" + (keySuffix.map { "_\($0)" } ?? "") }
     }
 
     /// The name the app shows for an accessory: the picker's "Omi #2" or "Omi · 7A3F" (and an early
@@ -52,8 +57,8 @@ enum OmiAccessoryCatalog {
         Entry(deviceType: "limitless", name: "Limitless Pendant", asset: "assets/images/limitless.png",
               serviceUuid: "632DE001-604C-446B-A80F-7963E950F3FB", companyId: nil, manufacturerData: nil),
         // The same pendant by its over-the-air name "Pendant" and the 0xFFFF company id its manufacturer
-        // data starts with, for pendants the service descriptor never finds (omi#27313). Offered only
-        // where the app lists finds itself (`offered`), so one pendant is never two rows.
+        // data starts with, for pendants the service descriptor never finds (omi#27313). On iOS
+        // versions below 26.1, the system picker may show a row for each matching descriptor.
         Entry(deviceType: "limitless", name: "Limitless Pendant", asset: "assets/images/limitless.png",
               serviceUuid: nil, companyId: 0xFFFF, manufacturerData: nil, bluetoothName: "Pendant"),
         Entry(deviceType: "plaud", name: "PLAUD", asset: "assets/images/plaud_note_pin.webp",
@@ -63,17 +68,16 @@ enum OmiAccessoryCatalog {
               serviceUuid: nil, companyId: 0x005D, manufacturerData: [0x04, 0x56, 0xCF, 0x00]),
         Entry(deviceType: "bee", name: "Bee", asset: "assets/images/bee_device.webp",
               serviceUuid: "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", companyId: nil, manufacturerData: nil),
+        // A factory-reset Bee advertises its 16-bit short service, not the full one above. On iOS 18+ the
+        // picker sheet is the only way to find a new device (no scan behind it), so the sheet needs a
+        // descriptor for each. keySuffix keeps its telemetry key distinct. Mirrors AccessoryCatalog (Dart).
+        Entry(deviceType: "bee", name: "Bee", asset: "assets/images/bee_device.webp",
+              serviceUuid: "D5C4", companyId: nil, manufacturerData: nil, keySuffix: "short"),
         Entry(deviceType: "fieldy", name: "Fieldy", asset: "assets/images/fieldy.webp",
               serviceUuid: "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", companyId: nil, manufacturerData: nil),
         Entry(deviceType: "friendPendant", name: "Friend", asset: "assets/images/friend-pendant.webp",
               serviceUuid: "1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA", companyId: nil, manufacturerData: nil),
     ]
-
-    /// The entries a pick offers. Below iOS 26.1 the sheet lists its finds itself, and a pendant both
-    /// Limitless descriptors find could show twice there, so the name entry needs the app's filtering.
-    static func offered(filtering: Bool) -> [Entry] {
-        entries.filter { filtering || $0.bluetoothName == nil }
-    }
 
     #if canImport(AccessorySetupKit)
     /// The entry whose descriptor found [descriptor].
@@ -100,7 +104,15 @@ enum OmiAccessoryCatalog {
 
     /// The services a discovered device advertises, as iOS hands its advertisement to the app.
     static func advertisedServices(_ advertisement: [AnyHashable: Any]?) -> [CBUUID] {
-        (advertisement?[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
+        let services = (advertisement?[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
+        // A service-data UUID can be the only evidence of a catalog service. Never override a
+        // primary match or guess between products. Overflow UUIDs are best-effort, and solicited
+        // UUIDs describe services the accessory wants from its peers.
+        guard let data = advertisement?[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data] else { return services }
+        let catalog = entries.compactMap { $0.serviceUuid.map { CBUUID(string: $0) } }
+        guard !catalog.contains(where: services.contains) else { return services }
+        let matches = catalog.filter { data[$0] != nil }
+        return matches.count == 1 ? services + matches : services
     }
 
     /// The entry whose descriptor matches a discovered device's advertisement, as iOS hands it to the app:
@@ -122,6 +134,50 @@ enum OmiAccessoryCatalog {
             return true
         }
         return entries.first { $0.serviceUuid != nil && matches($0) } ?? entries.first(where: matches)
+    }
+
+    /// A row the pick's sheet listed: the identifier iOS gave before setup (usually none), the row's name
+    /// and number ("Omi #2"), and the entry its find was classified as.
+    struct PickedRow {
+        let id: UUID?
+        let name: String
+        let number: Int?
+        let entry: Entry?
+    }
+
+    /// The entry the picked accessory's row was classified as: the row with its identifier, else the
+    /// row with its name, else any row the sheet listed, when every one of those rows was classified as
+    /// one device type.
+    static func entry(picked id: UUID?, displayName: String, rows: [PickedRow]) -> Entry? {
+        let byId = id.map { id in rows.filter { $0.id == id } } ?? []
+        let byName = rows.filter { row in
+            row.name == displayName || row.number.map { "\(row.name) #\($0)" } == displayName
+        }
+        let candidates = !byId.isEmpty ? byId : !byName.isEmpty ? byName : rows
+        let entries = candidates.compactMap(\.entry)
+        guard let first = entries.first, entries.count == candidates.count,
+              entries.allSatisfy({ $0.deviceType == first.deviceType })
+        else { return nil }
+        return first
+    }
+
+    /// A picked accessory's description with the filters of [entry] when iOS returned its descriptor
+    /// empty (iOS 26.3: no service, company id or name), so Dart can map it to a device type. A
+    /// description that carries any filter is returned as it is.
+    static func describing(_ description: [String: Any], fallback entry: Entry?) -> [String: Any] {
+        guard let entry, description["serviceUuid"] == nil, description["companyId"] == nil,
+              description["bluetoothName"] == nil
+        else { return description }
+        var result = description
+        if let service = entry.serviceUuid { result["serviceUuid"] = CBUUID(string: service).uuidString }
+        if let company = entry.companyId { result["companyId"] = Int(company) }
+        if let name = entry.bluetoothName { result["bluetoothName"] = name }
+        return result
+    }
+
+    /// The catalog entry with telemetry key [key] (e.g. `limitless_name`).
+    static func entry(forKey key: String) -> Entry? {
+        entries.first { $0.key == key }
     }
 
     /// Migration needs one descriptor for a saved device type; OmiGlass is saved as `openglass`.
@@ -153,6 +209,10 @@ enum OmiAccessoryMigrationStore {
     /// every attempt under `omi_ask_migration_attempts`, sheets iOS refused (550) included, and stopped
     /// asking after three; a new key gives those installs a fresh count (SCA-6563).
     private static let declinesKey = "omi_ask_migration_declines"
+    /// Persisted catalog entry key per authorized peripheral id (uppercased UUID), so `status()`,
+    /// known-accessory hand-back and session events still know an accessory's device type when iOS
+    /// 26.3 returns its stored descriptor empty.
+    private static let classificationsKey = "omi_ask_accessory_classifications"
 
     /// Peripherals AccessorySetupKit already holds for this app (picked or migrated). Persisted so
     /// later launches create the central at once instead of waiting for session activation.
@@ -170,15 +230,71 @@ enum OmiAccessoryMigrationStore {
         try? SafeDefaults.store(.int(value), forKey: declinesKey, in: UserDefaults.standard)
     }
 
-    /// Account deletion: the next account on this phone starts with no known peripherals and a fresh
-    /// migration-decline count.
+    static func classifications(defaults: UserDefaults = .standard) -> [String: String] {
+        let stored = defaults.dictionary(forKey: classificationsKey) as? [String: String] ?? [:]
+        var result: [String: String] = [:]
+        for (id, key) in stored where OmiAccessoryCatalog.entry(forKey: key) != nil {
+            result[id.uppercased()] = key
+        }
+        return result
+    }
+
+    static func classification(for id: String, defaults: UserDefaults = .standard) -> OmiAccessoryCatalog.Entry? {
+        guard let key = classifications(defaults: defaults)[id.uppercased()] else { return nil }
+        return OmiAccessoryCatalog.entry(forKey: key)
+    }
+
+    private static func persistClassifications(_ value: PlistValue?, in defaults: UserDefaults) {
+        // omi-perf-allow: swift-userdefaults-write-on-main -- rare pairing/remove/account-deletion write; must stay synchronous before status()/removeAll()
+        try? SafeDefaults.store(value, forKey: classificationsKey, in: defaults)
+    }
+
+    static func setClassification(_ entryKey: String, for id: String, defaults: UserDefaults = .standard) {
+        guard OmiAccessoryCatalog.entry(forKey: entryKey) != nil else { return }
+        let normalized = id.uppercased()
+        var map = classifications(defaults: defaults)
+        guard map[normalized] != entryKey else { return }
+        map[normalized] = entryKey
+        persistClassifications(.dictionary(map.mapValues { .string($0) }), in: defaults)
+    }
+
+    static func removeClassification(for id: String, defaults: UserDefaults = .standard) {
+        var map = classifications(defaults: defaults)
+        guard map.removeValue(forKey: id.uppercased()) != nil else { return }
+        persistClassifications(.dictionary(map.mapValues { .string($0) }), in: defaults)
+    }
+
+    static func retainClassifications(in ids: Set<String>, defaults: UserDefaults = .standard) {
+        let normalized = Set(ids.map { $0.uppercased() })
+        let current = classifications(defaults: defaults)
+        let retained = current.filter { normalized.contains($0.key) }
+        guard retained.count != current.count else { return }
+        if retained.isEmpty {
+            persistClassifications(nil, in: defaults)
+        } else {
+            persistClassifications(.dictionary(retained.mapValues { .string($0) }), in: defaults)
+        }
+    }
+
+    static func clearClassifications(defaults: UserDefaults = .standard) {
+        persistClassifications(nil, in: defaults)
+    }
+
+    /// Account deletion: the next account on this phone starts with no known peripherals, no stored
+    /// accessory classifications and a fresh migration-decline count.
     static func reset() {
         setKnown([])
         setDeclines(0)
+        clearClassifications()
     }
 
     /// Saved BLE devices with a catalog descriptor, deduplicated by identifier.
-    static func savedPeripherals(defaults: UserDefaults = .standard) -> [OmiSavedPeripheral] {
+    /// Pass `includeNativeReconnectFallback: false` when backfilling accessory classifications so a
+    /// native-only reconnect id (which has no stored device type) is never assumed to be an Omi.
+    static func savedPeripherals(
+        defaults: UserDefaults = .standard,
+        includeNativeReconnectFallback: Bool = true
+    ) -> [OmiSavedPeripheral] {
         var encoded: [String] = []
         if let current = defaults.string(forKey: "flutter.btDevice") { encoded.append(current) }
         encoded.append(contentsOf: defaults.stringArray(forKey: "flutter.btDevices") ?? [])
@@ -189,14 +305,16 @@ enum OmiAccessoryMigrationStore {
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let rawId = object["id"] as? String, UUID(uuidString: rawId) != nil
             else { continue }
-            let type = (object["type"] as? String) ?? "omi"
-            guard OmiAccessoryCatalog.entry(forDeviceType: type) != nil else { continue }
+            guard let type = (object["type"] as? String) ?? (includeNativeReconnectFallback ? "omi" : nil),
+                  OmiAccessoryCatalog.entry(forDeviceType: type) != nil
+            else { continue }
             if let locator = object["locator"] as? [String: Any], let kind = locator["kind"] as? String,
                kind != "bluetooth" { continue }
             let id = rawId.uppercased()
             guard seen.insert(id).inserted else { continue }
             result.append(OmiSavedPeripheral(id: id, deviceType: type, name: (object["name"] as? String) ?? ""))
         }
+        guard includeNativeReconnectFallback else { return result }
         // A native saved-reconnect target Dart has not re-saved yet is an Omi-family pendant at worst;
         // migration only needs a descriptor the picker can show.
         for rawId in OmiSavedReconnectIntent().saved {
@@ -439,6 +557,8 @@ private final class OmiAccessorySessionCore {
         let rssi: Int
         let number: Int?
         let asset: String
+        /// The entry the find was classified as; a pick whose descriptor iOS returns empty maps by it.
+        let matchedEntry: OmiAccessoryCatalog.Entry?
     }
     private var discoveredForPick: [PickFind] = []
     /// What the current pick's discovery found, reported with its result.
@@ -508,6 +628,7 @@ private final class OmiAccessorySessionCore {
             active = true
             activationTimeout?.cancel()
             rememberKnown()
+            reconcileClassifications()
             startMigrationIfNeeded()
         case .invalidated:
             OmiAccessorySession.trace("session_invalidated")
@@ -526,7 +647,18 @@ private final class OmiAccessorySessionCore {
             if let accessory = event.accessory {
                 pickedAccessory = accessory
                 rememberKnown()
-                owner?.emit(["event": "accessoryAdded", "accessory": Self.describe(accessory)])
+                let described: [String: Any]
+                switch operation {
+                case .picking:
+                    described = describePick(accessory, among: discoveredForPick)
+                case .migrating(let devices):
+                    rememberMigrationClassification(accessory, among: devices)
+                    described = Self.describe(accessory)
+                case nil:
+                    rememberDescriptorClassification(accessory)
+                    described = Self.describe(accessory)
+                }
+                owner?.emit(["event": "accessoryAdded", "accessory": described])
             }
         case .accessoryChanged:
             if let accessory = event.accessory {
@@ -534,16 +666,23 @@ private final class OmiAccessorySessionCore {
                     pickedAccessory = accessory
                 }
                 rememberKnown()
+                if case .picking = operation {
+                    _ = describePick(accessory, among: discoveredForPick)
+                } else {
+                    rememberDescriptorClassification(accessory)
+                }
                 owner?.emit(["event": "accessoryChanged", "accessory": Self.describe(accessory)])
             }
         case .accessoryRemoved:
             // Also when the person removes the device in Settings → the app → Accessories.
+            let described = event.accessory.map(Self.describe) ?? [:]
             if let id = event.accessory?.bluetoothIdentifier?.uuidString.uppercased() {
                 var known = OmiAccessoryMigrationStore.known
                 known.remove(id)
                 OmiAccessoryMigrationStore.setKnown(known)
+                OmiAccessoryMigrationStore.removeClassification(for: id)
             }
-            owner?.emit(["event": "accessoryRemoved", "accessory": event.accessory.map(Self.describe) ?? [:]])
+            owner?.emit(["event": "accessoryRemoved", "accessory": described])
         case .accessoryDiscovered:
             // Sent while a pick runs with `filterDiscoveryResults` (iOS 26.1+, see `pick`).
             if #available(iOS 26.1, *), case .picking = operation,
@@ -581,6 +720,29 @@ private final class OmiAccessorySessionCore {
             if let id = accessory.bluetoothIdentifier?.uuidString.uppercased() { known.insert(id) }
         }
         OmiAccessoryMigrationStore.setKnown(known)
+    }
+
+    /// Reconciles persisted accessory classifications against `session.accessories` on activation:
+    /// prunes entries removed outside the app while it was not running, and backfills already-paired
+    /// iOS 26.3 accessories upgraded from before classification persistence existed.
+    private func reconcileClassifications() {
+        let sessionIds = Set(session.accessories.compactMap { $0.bluetoothIdentifier?.uuidString.uppercased() })
+        OmiAccessoryMigrationStore.retainClassifications(in: sessionIds)
+        let savedById = Dictionary(
+            OmiAccessoryMigrationStore.savedPeripherals(includeNativeReconnectFallback: false)
+                .map { ($0.id, $0.deviceType) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for accessory in session.accessories {
+            guard let id = accessory.bluetoothIdentifier?.uuidString.uppercased() else { continue }
+            if let entry = OmiAccessoryCatalog.entry(matching: accessory.descriptor) {
+                OmiAccessoryMigrationStore.setClassification(entry.key, for: id)
+            } else if OmiAccessoryMigrationStore.classification(for: id) == nil,
+                      let deviceType = savedById[id],
+                      let entry = OmiAccessoryCatalog.entry(forDeviceType: deviceType) {
+                OmiAccessoryMigrationStore.setClassification(entry.key, for: id)
+            }
+        }
     }
 
     private var authorizedIds: Set<String> {
@@ -723,7 +885,7 @@ private final class OmiAccessorySessionCore {
             "bluetooth_permission": permission,
         ]
         if active { summary["authorized_count"] = min(session.accessories.filter { $0.state == .authorized }.count, 100) }
-        if let failure = error as NSError?, failure.domain == ASErrorDomain,
+        if let failure = error as NSError?, failure.domain == OmiAccessoryPickerPolicy.errorDomain,
            (-9999...9999).contains(failure.code) {
             summary["error"] = failure.code
         }
@@ -808,7 +970,7 @@ private final class OmiAccessorySessionCore {
         // to discover nearby accessories first; that consent was accepted on device (2026-12-01).
         let filtering: Bool
         if #available(iOS 26.1, *) { filtering = true } else { filtering = false }
-        let items = OmiAccessoryCatalog.offered(filtering: filtering).map { entry in
+        let items = OmiAccessoryCatalog.entries.map { entry in
             let descriptor = Self.descriptor(for: entry)
             descriptor.bluetoothRange = .default
             return ASPickerDisplayItem(
@@ -857,7 +1019,7 @@ private final class OmiAccessorySessionCore {
             NSLog("[OmiAccessorySetup] showPicker failed: \(error.localizedDescription)")
             let failure = error as NSError
             guard case .picking = self.operation, generation == self.pickGeneration else { return }
-            guard !retried, failure.domain == ASErrorDomain, failure.code == Self.pickerRestricted else {
+            guard !retried, failure.domain == OmiAccessoryPickerPolicy.errorDomain, failure.code == Self.pickerRestricted else {
                 if retried { self.pickRetry = "failed" }
                 self.finishOperation(error: error)
                 return
@@ -916,7 +1078,7 @@ private final class OmiAccessorySessionCore {
     }
 
     private static func errorCode(_ error: NSError) -> String {
-        error.domain == ASErrorDomain ? "ASErrorDomain:\(error.code)" : "native_error"
+        error.domain == OmiAccessoryPickerPolicy.errorDomain ? "ASErrorDomain:\(error.code)" : "native_error"
     }
 
     /// Ends a pick. The picker reports the chosen accessory before it dismisses.
@@ -936,6 +1098,7 @@ private final class OmiAccessorySessionCore {
                 result["bluetooth"] = bluetooth
                 OmiBleManager.shared.restoreCentralAfterPicker { report(result) }
             }
+            let finds = discoveredForPick
             discoveredForPick = []
             // What the sheet's discovery found goes with every outcome of a sheet, and with a failure
             // only when something was found (a refused sheet found nothing to report).
@@ -949,7 +1112,7 @@ private final class OmiAccessorySessionCore {
             let retry = pickRetry
             pickRetry = nil
             if let picked, picked.bluetoothIdentifier != nil {
-                var result = Self.describe(picked)
+                var result = describePick(picked, among: finds)
                 result["outcome"] = "picked"
                 result["sessionLaunch"] = sessionLaunch
                 result["discovery"] = discovery.payload
@@ -959,7 +1122,7 @@ private final class OmiAccessorySessionCore {
             }
             let failure = error ?? setupError
             if let failure = failure as NSError? {
-                if failure.domain == ASErrorDomain, failure.code == ASError.Code.userCancelled.rawValue {
+                if failure.domain == OmiAccessoryPickerPolicy.errorDomain, failure.code == ASError.Code.userCancelled.rawValue {
                     var result: [String: Any] = [
                         "outcome": "cancelled", "error": Self.errorCode(failure), "sessionLaunch": sessionLaunch,
                         "discovery": discovery.payload,
@@ -996,6 +1159,7 @@ private final class OmiAccessorySessionCore {
         guard let accessory = session.accessories.first(where: {
             $0.bluetoothIdentifier?.uuidString.uppercased() == wanted
         }) else {
+            OmiAccessoryMigrationStore.removeClassification(for: wanted)
             completion(["removed": false, "found": false])
             return
         }
@@ -1008,6 +1172,7 @@ private final class OmiAccessorySessionCore {
                     var known = OmiAccessoryMigrationStore.known
                     known.remove(wanted)
                     OmiAccessoryMigrationStore.setKnown(known)
+                    OmiAccessoryMigrationStore.removeClassification(for: wanted)
                     completion(["removed": true, "found": true])
                 }
             }
@@ -1112,11 +1277,12 @@ private final class OmiAccessorySessionCore {
         if let index = discoveredForPick.firstIndex(where: { $0.key == key }) {
             discoveredForPick[index] = PickFind(
                 key: key, accessory: accessory, name: name, rssi: max(rssi, discoveredForPick[index].rssi),
-                number: number, asset: entry.asset
+                number: number, asset: entry.asset, matchedEntry: matched
             )
         } else {
             discoveredForPick.append(PickFind(
-                key: key, accessory: accessory, name: name, rssi: rssi, number: number, asset: entry.asset
+                key: key, accessory: accessory, name: name, rssi: rssi, number: number, asset: entry.asset,
+                matchedEntry: matched
             ))
         }
         discoveredForPick.sort { $0.rssi > $1.rssi }
@@ -1143,7 +1309,60 @@ private final class OmiAccessorySessionCore {
         }
     }
 
+    /// A picked accessory as Dart reads it. On iOS 26.3 its descriptor comes back empty, so it maps by
+    /// the entry its row was classified as when the sheet listed it, and persists that classification
+    /// for later `status()`, known-accessory hand-back and session events.
+    private func describePick(_ picked: ASAccessory, among finds: [PickFind]) -> [String: Any] {
+        let rows = finds.map {
+            OmiAccessoryCatalog.PickedRow(
+                id: UUID(uuidString: $0.key), name: $0.name, number: $0.number, entry: $0.matchedEntry
+            )
+        }
+        let descriptorEntry = OmiAccessoryCatalog.entry(matching: picked.descriptor)
+        let fallback = OmiAccessoryCatalog.entry(
+            picked: picked.bluetoothIdentifier, displayName: picked.displayName, rows: rows
+        )
+        let id = picked.bluetoothIdentifier?.uuidString.uppercased()
+        if let id, let entry = descriptorEntry ?? fallback {
+            OmiAccessoryMigrationStore.setClassification(entry.key, for: id)
+        }
+        let raw = Self.rawDescription(picked)
+        let effectiveFallback = fallback ?? id.flatMap { OmiAccessoryMigrationStore.classification(for: $0) }
+        let result = OmiAccessoryCatalog.describing(raw, fallback: effectiveFallback)
+        if result.count != raw.count {
+            Self.log.notice("pick descriptor empty: mapped by find kind=\(effectiveFallback?.key ?? "none", privacy: .public)")
+        }
+        return result
+    }
+
+    private func rememberDescriptorClassification(_ accessory: ASAccessory) {
+        guard let id = accessory.bluetoothIdentifier?.uuidString.uppercased(),
+              let entry = OmiAccessoryCatalog.entry(matching: accessory.descriptor)
+        else { return }
+        OmiAccessoryMigrationStore.setClassification(entry.key, for: id)
+    }
+
+    private func rememberMigrationClassification(_ accessory: ASAccessory, among devices: [OmiSavedPeripheral]) {
+        guard let id = accessory.bluetoothIdentifier?.uuidString.uppercased() else { return }
+        if let entry = OmiAccessoryCatalog.entry(matching: accessory.descriptor) {
+            OmiAccessoryMigrationStore.setClassification(entry.key, for: id)
+            return
+        }
+        guard let device = devices.first(where: { $0.id == id }),
+              let entry = OmiAccessoryCatalog.entry(forDeviceType: device.deviceType)
+        else { return }
+        OmiAccessoryMigrationStore.setClassification(entry.key, for: id)
+    }
+
     static func describe(_ accessory: ASAccessory) -> [String: Any] {
+        let raw = rawDescription(accessory)
+        guard let id = accessory.bluetoothIdentifier?.uuidString.uppercased(),
+              let entry = OmiAccessoryMigrationStore.classification(for: id)
+        else { return raw }
+        return OmiAccessoryCatalog.describing(raw, fallback: entry)
+    }
+
+    private static func rawDescription(_ accessory: ASAccessory) -> [String: Any] {
         var result: [String: Any] = [
             "name": OmiAccessoryCatalog.appName(accessory.displayName),
             "state": accessory.state == .authorized ? "authorized"

@@ -11,6 +11,7 @@ from scripts.listen_canary_guard import (
     Population,
     STAGES,
     SocketCloses,
+    Stage,
     Window,
     evaluate,
     parse_evidence,
@@ -89,7 +90,7 @@ class TestListenCanaryGuard(unittest.TestCase):
             replace(before, candidate=low_stt),
             replace(before, candidate=low_closes),
             replace(before, telemetry_complete=False),
-            replace(before, stt_window=Window(START + timedelta(minutes=1), END)),
+            replace(before, stt_window=Window(END - timedelta(minutes=9), END)),
         ):
             self.assertEqual(evaluate(receipt).action, 'HOLD')
 
@@ -97,7 +98,7 @@ class TestListenCanaryGuard(unittest.TestCase):
         before = promotion_evidence()
         receipt = replace(
             before,
-            stage=STAGES[1],
+            stage=Stage(25, 20 * 60),
             stt_window=Window(END - timedelta(minutes=20), END),
             candidate=replace(before.candidate, stt=Population(9, 28)),
             incumbent=replace(before.incumbent, stt=Population(200, 1_000)),
@@ -186,7 +187,7 @@ class TestListenCanaryGuard(unittest.TestCase):
         before = evidence()
         receipt = replace(
             before,
-            stage=STAGES[-1],
+            stage=Stage(90, 20 * 60),
             candidate=replace(before.candidate, stt=Population(125, 162)),
             incumbent=replace(before.incumbent, stt=Population(12, 18)),
         )

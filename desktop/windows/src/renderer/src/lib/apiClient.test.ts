@@ -147,6 +147,43 @@ describe('responseErrorHandler — 401 handling', () => {
   })
 })
 
+describe('responseErrorHandler — a server short of capacity', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  // When each send of one request reaches a server that keeps answering `status`.
+  async function sends(method: string, status: number, over: object = {}): Promise<number[]> {
+    const start = Date.now()
+    const sentAt = [0]
+    const refused = {
+      config: { headers: {}, method, ...over },
+      response: { status, headers: status === 503 ? { 'retry-after': '10' } : {} }
+    } as unknown as ErrorArg
+    const client = ((): Promise<unknown> => {
+      sentAt.push(Date.now() - start)
+      return responseErrorHandler(client as never, refused)
+    }) as unknown
+    const done = responseErrorHandler(client as never, refused).catch(() => {})
+    await vi.runAllTimersAsync()
+    await done
+    return sentAt
+  }
+
+  it('asks once more for a read answered 503, after the wait the server named', async () => {
+    expect(await sends('get', 503)).toEqual([0, 10_000])
+  })
+
+  it('keeps every retry for a write and for a rate limit', async () => {
+    expect(await sends('post', 503)).toHaveLength(6)
+    expect(await sends('get', 429)).toHaveLength(6)
+  })
+
+  it('sends once when the caller owns the retries', async () => {
+    expect(await sends('post', 503, { __maxRetries: 0 })).toEqual([0])
+    expect(await sends('get', 429, { __maxRetries: 0 })).toEqual([0])
+  })
+})
+
 describe('applyPlatformHeaders — platform identity headers', () => {
   afterEach(() => setAppVersion(undefined)) // reset the module-level version
 

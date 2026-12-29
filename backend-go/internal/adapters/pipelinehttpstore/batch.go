@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -77,7 +78,14 @@ func (s Store) transition(ctx context.Context, c apix.Call, b pipelinehttp.Batch
 func transition(m row, b pipelinehttp.Batch, l pipelinehttp.Lease, now float64) (row, bool) {
 	switch b.Action {
 	case "requeue-record":
-		return row{"state": "record_pending", "available_at": now, "merge_pending": false, "dead_letter_reason": nil, "record_dead_letter_at": nil, "record_dead_letter_deadline_at": nil}, m["state"] == "dead" && m["dead_letter_reason"] == "record_barrier_aged"
+		cause := rules.ComputeDeadCause(text(m["dead_letter_reason"]))
+		if m["state"] != "dead" || !cause.IsRecordDeadLetter() {
+			return nil, false
+		}
+		return row{
+			"state": "record_pending", "available_at": now, "merge_pending": false,
+			"dead_letter_reason": nil, "record_dead_letter_at": nil, "record_dead_letter_deadline_at": nil,
+		}, true
 	case "redrive-dead", "requeue-quarantined":
 		return redrive(m, b.Action, now)
 	}

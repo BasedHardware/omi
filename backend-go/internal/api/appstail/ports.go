@@ -34,7 +34,8 @@ type Access interface {
 	Enabled(context.Context, apix.Call, string) (bool, error)
 	Enable(context.Context, apix.Call, string, string) error
 	Summary(context.Context, apix.Call, string, string) ([]string, bool, error)
-	Username(context.Context, apix.Call, string) error
+	// Username reports false, writing nothing, when another account holds the name.
+	Username(context.Context, apix.Call, string) (bool, error)
 }
 
 // Grants holds expiring, single-use authorizations.

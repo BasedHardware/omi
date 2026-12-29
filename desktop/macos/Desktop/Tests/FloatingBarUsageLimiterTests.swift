@@ -50,6 +50,15 @@ final class FloatingBarUsageLimiterTests: XCTestCase {
     XCTAssertEqual(limiter.remainingQueries, 20)
   }
 
+  func testLimitEndsWithTheMonthItCounted() throws {
+    let limiter = FloatingBarUsageLimiter()
+    let now = Int(Date().timeIntervalSince1970)
+    limiter.applyQuota(try makeQuota(used: 30, percent: 100, allowed: false, resetAt: now + 3600))
+    XCTAssertTrue(limiter.isLimitReached)
+    limiter.applyQuota(try makeQuota(used: 30, percent: 100, allowed: false, resetAt: now - 1))
+    XCTAssertFalse(limiter.isLimitReached)
+  }
+
   func testExactlyAtLimitBlocks() throws {
     let limiter = FloatingBarUsageLimiter()
     let quota = try makeQuota(plan: "Free", used: 30, limit: 30, percent: 100, allowed: true)

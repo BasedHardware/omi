@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
@@ -64,7 +65,11 @@ func TestEveryRouteIsDeclaredOnceWithAFullPolicy(t *testing.T) {
 func TestTheNewestFirmwareCheckAcceptsAnAccountOrNoneAndReadsOnlyTheChannelHeader(t *testing.T) {
 	for _, route := range (&world{}).unit(t).Routes {
 		if route.Pattern != "/v2/firmware/latest" {
-			if route.Policy.OptionalFirebaseAudience || len(route.Policy.Headers) != 0 {
+			var want []string
+			if route.Pattern == "/v2/desktop/appcast.xml" {
+				want = []string{"User-Agent"}
+			}
+			if route.Policy.OptionalFirebaseAudience || !slices.Equal(route.Policy.Headers, want) {
 				t.Errorf("%s reads headers %v", route.Pattern, route.Policy.Headers)
 			}
 			continue
@@ -146,8 +151,8 @@ func TestReasonsAreDeclaredOnceAndNeverReuseAShellReason(t *testing.T) {
 		}
 		seen[reason] = true
 	}
-	if len(seen) != 16 {
-		t.Errorf("%d reasons, want 16: a new reason needs a row in the README", len(seen))
+	if len(seen) != 15 {
+		t.Errorf("%d reasons, want 15: a new reason needs a row in the README", len(seen))
 	}
 	if len(updates.Feeds()) != 2 || len(updates.PointerModes()) != 2 {
 		t.Error("the Feed and PointerMode sets changed")

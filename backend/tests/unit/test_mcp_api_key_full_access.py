@@ -5,6 +5,7 @@ from google.api_core.exceptions import NotFound
 from google.cloud import firestore
 import pytest
 
+from config.mcp_scopes import MCP_READ_ONLY_API_KEY_SCOPES
 import database.mcp_api_key as mcp_api_key_db
 import database.api_key_cache as api_key_cache
 from database.api_key_metadata import ApiKeyCacheReadMode, ApiKeyCacheReadResult, ApiKeyValidationError
@@ -679,3 +680,43 @@ def test_explicit_key_without_memory_scopes_does_not_seed_memory_grant(monkeypat
     assert auth_result.context is not None
     assert auth_result.context["scopes"] == ["conversations.read"]
     assert grant_collection.set_count == 0
+
+
+def test_only_legacy_connector_keys_upgrade_from_stale_cache(monkeypatch):
+    db, redis = _DB(), _Redis()
+    monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
+    monkeypatch.setattr(mcp_api_key_db, "redis_db", redis)
+    monkeypatch.setattr(mcp_api_key_db, "hash_api_key", lambda _: "hashed")
+    preset = sorted(mcp_api_key_db.LEGACY_READ_SCOPES)
+    old = datetime(2026, 12, 13, 23, 59, tzinfo=timezone.utc)
+    doc = db.collection("mcp_api_keys").document("old")
+    for created, scopes, expected in [
+        (old, preset, sorted(MCP_READ_ONLY_API_KEY_SCOPES)),
+        (datetime(2026, 12, 14, tzinfo=timezone.utc), preset, preset),
+        (None, preset, preset),
+        (old, ["memories.read"], ["memories.read"]),
+        (old, preset + ["memories.write"], sorted(preset + ["memories.write"])),
+        (old, preset + ["invalid"], preset),
+    ]:
+        doc.set(
+            {
+                "id": "old",
+                "user_id": "user-1",
+                "hashed_key": "hashed",
+                "created_at": created,
+                "explicit_scopes": True,
+                "scopes": scopes,
+            }
+        )
+        redis.cache_mcp_api_key_auth_context(
+            "hashed", "user-1", preset, key_id="old", app_id="mcp-api", auth_context_version=3
+        )
+        for _ in range(2):
+            auth = mcp_api_key_db.get_user_and_scopes_by_api_key("omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+            assert auth["scopes"] == expected
+        assert "people.cleanup" not in auth["scopes"]
+        if created == old and scopes == preset:
+            keys, repairs = mcp_api_key_db.get_mcp_keys_for_user_with_repair_info("user-1")
+            assert keys[0].scopes == expected and mcp_api_key_db.ApiKeyMetadataRepair.SCOPES not in repairs
+        if scopes == preset:
+            assert doc.get().to_dict()["scopes"] == preset

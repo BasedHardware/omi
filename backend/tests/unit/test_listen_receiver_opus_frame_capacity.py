@@ -16,7 +16,8 @@ from unittest.mock import AsyncMock, Mock, call
 import pytest
 
 from routers.listen import receiver as receiver_module
-from routers.listen.edge import GAP, VAD_PRESENT
+from routers.listen.conversations import LiveConversationController, _PendingSeal
+from routers.listen.edge import GAP, VAD_PRESENT, VAD_ROTATIONS
 from routers.listen.receiver import ListenReceiver, opus_decode_capacity
 
 
@@ -255,3 +256,28 @@ async def test_lep1_preserves_audio_with_partial_or_missing_vad(monkeypatch):
     assert bytes(ring.written) == short_pcm + partial_pcm + gap_pcm
     clock.accept.assert_called_once_with(short_pcm, 1.0)
     assert clock.accept_windows.call_args_list == [call((0.0, 0.75), 2.0), call((0.0,), 3.0)]
+
+
+@pytest.mark.anyio
+async def test_direct_batch_quiet_rollover_counts_once_only_after_seal(monkeypatch):
+    monkeypatch.setenv('LISTEN_EDGE_SHADOW_VAD', '1')
+    socket = _FramesWebSocket([{'type': 'websocket.disconnect', 'code': 1000}])
+    host = _host(socket, 16000, _RingBuffer(), bytearray())
+    host.server_batch_only = True
+    host.use_custom_stt = False
+    host.receiver = ListenReceiver(host, [], {})
+    host.receiver._teardown_body = AsyncMock()
+    host.receiver.raw_archive = AsyncMock()
+    await host.receiver.receive_data()
+    assert host.receiver.edge_vad_cohort == 'direct'
+
+    controller = LiveConversationController(host)
+    controller._unsealed_rotations['old'] = _PendingSeal(controller.clock(), timeout_rollover=True)
+    controller.process_conversation = AsyncMock(side_effect=[False, True])
+    counter = VAD_ROTATIONS.labels('direct')
+    before = counter._value.get()
+    await controller._seal_rotated()
+    assert counter._value.get() == before
+    await controller._seal_rotated(final=True)
+    await controller._seal_rotated(final=True)
+    assert counter._value.get() == before + 1

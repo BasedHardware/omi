@@ -44,6 +44,21 @@ func TestParseSwitches(t *testing.T) {
 	}
 }
 
+// Outline Flex graduated to default on; only an explicit off word rolls it back.
+func TestParseSwitchesOutlineFlexDefaultsOn(t *testing.T) {
+	config := loadCompiled(t).Config()
+	switches, err := ParseSwitches(config, lookupFrom(map[string]string{}))
+	if err != nil || !switches.BackgroundOutlineFlex || switches.BackgroundSummaryFlex {
+		t.Errorf("defaults: %+v, %v; want outline Flex on and summary Flex off", switches, err)
+	}
+	for _, value := range []string{"off", "false", "0", "no", " OFF "} {
+		switches, err := ParseSwitches(config, lookupFrom(map[string]string{EnvBackgroundOutlineFlex: value}))
+		if err != nil || switches.BackgroundOutlineFlex {
+			t.Errorf("%q: %+v, %v; want outline Flex off", value, switches, err)
+		}
+	}
+}
+
 func TestParseSwitchesFlexFirstLanesOff(t *testing.T) {
 	config := loadCompiled(t).Config()
 	for _, value := range []string{"", "off", "none", "false", "0", " OFF "} {

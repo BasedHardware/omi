@@ -17,6 +17,7 @@ import 'package:omi/pages/capture/widgets/widgets.dart' show isOmiGlassDevice, o
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/analytics/intercom.dart';
+import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/widgets/header_circle_button.dart';
 
@@ -34,7 +35,12 @@ class SettingsDrawer extends StatefulWidget {
   State<SettingsDrawer> createState() => _SettingsDrawerState();
 
   /// Opens Settings; resolves when the sheet closes (callers compare settings after that).
-  static Future<void> show(BuildContext context) {
+  static Future<void> show(BuildContext context) async {
+    // With two panes Settings is a step like any other: it stands beside Home, and its pages open
+    // beside it. Beside iPhone Duo's strip it is a page too, since a sheet has no side rail.
+    if (OmiPanes.twoPane(context) || OmiPanes.hasSideStrip(context)) {
+      return await routeToPage(context, const _SettingsPage());
+    }
     // Settings is a grouped list: surface1 rows on the page colour, so the sheet itself is surface0
     // (showOmiSheet paints surface1). Same shell otherwise: framework drag handle, own header with
     // a trailing close X. The surface is read on every rebuild, so switching Light/Dark from a page
@@ -45,6 +51,16 @@ class SettingsDrawer extends StatefulWidget {
       builder: (context) => const FractionallySizedBox(heightFactor: 0.92, child: SettingsDrawer()),
     );
   }
+}
+
+class _SettingsPage extends StatelessWidget {
+  const _SettingsPage();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: OmiColors.surface0,
+        body: const SafeArea(bottom: false, child: SettingsDrawer()),
+      );
 }
 
 class _SettingsDrawerState extends State<SettingsDrawer> {
@@ -225,12 +241,6 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               tag: SettingsTag(l10n.beta, OmiColors.textSecondary),
             ),
             _row(
-              SettingsDestination.connectAgent,
-              key: 'settings_row_connect_agent',
-              icon: FontAwesomeIcons.terminal,
-              title: l10n.connectAnAgent,
-            ),
-            _row(
               SettingsDestination.getOmiForMac,
               key: 'settings_row_get_omi_for_mac',
               icon: FontAwesomeIcons.laptop,
@@ -268,7 +278,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               title: l10n.people,
             ),
             // The Activity page left Home (David, 2026-12-05): its log is one row here. Its orange dot is
-            // what lights Home's gear for a failed summary or a recording kept only on this phone.
+            // what lights Home's gear for a failed summary or recording, or one kept only on this phone.
             SettingsAttentionBuilder(
               builder: (context, _, activity) => _row(
                 SettingsDestination.activityLog,
@@ -365,10 +375,20 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
                   onChanged: (value) => setState(() => _searchQuery = value),
                 ),
               ),
-              OmiButton.tertiary(label: l10n.cancel, size: OmiButtonSize.compact, onPressed: _stopSearch),
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.8,
+                child: OmiButton.tertiary(label: l10n.cancel, size: OmiButtonSize.compact, onPressed: _stopSearch),
+              ),
             ],
           ),
         ),
+      );
+    }
+    if (OmiSideRail.shownIn(context)) {
+      return OmiPageBar(
+        leading: const OmiBackButton(),
+        title: Text(l10n.settings),
+        actions: [OmiIconButton(icon: const Icon(Icons.search), label: l10n.search, onPressed: _startSearch)],
       );
     }
     return SizedBox(
@@ -382,7 +402,15 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
             Expanded(
               child: Semantics(
                 header: true,
-                child: Text(l10n.settings, textAlign: TextAlign.center, style: OmiType.headline),
+                child: Text(
+                  l10n.settings,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: OmiType.headline,
+// The 48pt bar holds the title up to this scale.
+                  textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.8),
+                ),
               ),
             ),
             const OmiCloseButton(),

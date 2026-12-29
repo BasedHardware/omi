@@ -78,8 +78,8 @@ export function getGcpBillingClient(): BigQuery | null {
       client = new BigQuery(); // ADC (local dev / explicitly-granted runtime SA)
     }
     return client;
-  } catch (err) {
-    console.error("GCP billing client init failed:", err);
+  } catch {
+    console.error("GCP billing client init failed");
     return null;
   }
 }

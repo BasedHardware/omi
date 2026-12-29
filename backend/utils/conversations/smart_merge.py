@@ -58,6 +58,7 @@ from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_fi
 from database import conversations as conversations_db
 from database import notifications as notification_db
 from database import smart_merge as smart_merge_db
+from database.conversation_markers import deleted_ids
 from database.firestore_read_metrics import FirestoreReadSite
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable
 from database.sync_bridges import mark_sync_bridge_cleaned
@@ -68,6 +69,7 @@ from utils.sync import processing_hold
 from utils.enrichment import outbox as enrichment_outbox
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.summary_delivery import PROCESS_CONTEXT, present as summary_present
+from config import historical_tier
 from config.merge_ancestry import flatten_updates
 from utils.conversations.merge_conversations import copy_sync_bridge_audio, retract_sync_bridge_source
 from utils.conversations.process_conversation import process_conversation, save_structured_vector
@@ -99,6 +101,7 @@ from utils.executors import lifecycle_executor, run_blocking
 from utils.llm.jev_client import ask_jev
 from utils.sync.repeat_work_metrics import conversation_scope
 from utils.metrics_smart_merge import record_merge_processing_stage
+from utils.observability.reasons import ReasonFamily, SmartMergeSkipReason, reason_label
 from utils.metrics import (
     record_conversation_smart_merge,
     record_conversation_smart_merge_audit,
@@ -192,6 +195,16 @@ def decide_and_apply(
     return _absorb(uid, conversation_id, plan, mode=mode, owner=owner)
 
 
+def _candidate(uid: str, cid: str) -> dict[str, Any] | None:
+    return conversations_db.get_conversation(
+        uid, cid, read_site=FirestoreReadSite.SMART_MERGE, omit_transcript_if=smart_merge_db.has_removed_parts
+    )
+
+
+def _skip_removed(mode: SmartMergeMode, uid: str, cid: str, reason: SmartMergeSkipReason) -> None:
+    _skip(mode, reason_label(ReasonFamily.SMART_MERGE, reason, SmartMergeSkipReason), uid, cid)
+
+
 def absorb_before_notes(
     uid: str,
     conversation_id: str,
@@ -206,7 +219,7 @@ def absorb_before_notes(
     A stored redirect always wins over this caller's stale in-memory transcript.
     An already enriched row is never newly admitted as a donor on this path.
     """
-    row = conversations_db.get_conversation(uid, conversation_id, read_site=FirestoreReadSite.SMART_MERGE)
+    row = _candidate(uid, conversation_id)
     if not row:
         return None
     if row.get('sync_merged_into'):
@@ -216,14 +229,17 @@ def absorb_before_notes(
         if is_donor(row):
             finish_absorb(uid, conversation_id, owner=owner, resumed=True)
         return canonical
+    mode = smart_merge_mode()
+    if mode is SmartMergeMode.OFF:
+        return None
+    if smart_merge_db.has_removed_parts(row):
+        _skip_removed(mode, uid, conversation_id, SmartMergeSkipReason.OFFER)
+        return None
     if donor_digest is not None and processing_hold.content_snapshot(row)['digest'] != donor_digest:
         return None  # The relevance decision covered a different transcript.
     if row.get('finalization_job_id') and finalization_fence is None:
         return None  # A sync callback cannot borrow a live finalization lease.
     context = PROCESS_CONTEXT.get() or {}
-    mode = smart_merge_mode()
-    if mode is SmartMergeMode.OFF:
-        return None
     if decide_and_apply(
         uid,
         conversation_id,
@@ -338,7 +354,6 @@ def _pair_state(
     survivor: Mapping[str, Any],
     survivor_segments: Sequence[Mapping[str, Any]],
     rows: Sequence[Mapping[str, Any]],
-    survivor_id: str,
     *,
     same_recording: bool,
     last_fragment_row: Optional[Mapping[str, Any]],
@@ -375,8 +390,7 @@ def _pair_state(
         candidates = list(fragments[:-1])
         a_segments = fragment_segments(survivor, survivor_segments, a)
     for row in rows:
-        if str(row.get('id')) != survivor_id:
-            candidates.extend(ledger_fragments(row))
+        candidates.extend(ledger_fragments(row))
     stretch = stretch_before(a, candidates)
     state = build_state(
         source=str(new_row['source']),
@@ -401,6 +415,28 @@ def _normalize_p_same(p_same: Any) -> Optional[float]:
     return p_same
 
 
+def _check_parts(uid, pair, rows, *, recheck=()):
+    """Read each referenced part once. A context row can be left out independently."""
+    required = set(recheck)
+    for row in pair:
+        reason, ids = smart_merge_db.part_ids(row['id'], row)
+        if reason:
+            return reason, []
+        required.update(ids)
+    context = []
+    all_ids = required.copy()
+    for row in rows:
+        if smart_merge_db.has_removed_parts(row):
+            continue
+        reason, ids = smart_merge_db.part_ids(row['id'], row)
+        if not reason:
+            context.append((row, ids))
+            all_ids.update(ids)
+    skips = smart_merge_db.part_skips(uid, all_ids)
+    reason = next((skips[cid] for cid in required if cid in skips), None)
+    return reason, [row for row, ids in context if ids.isdisjoint(skips)]
+
+
 def _decide(
     uid: str,
     conversation_id: str,
@@ -411,8 +447,11 @@ def _decide(
     before_processing: bool = False,
 ) -> Optional[_MergePlan]:
     """Ask (or reuse) the decision; a plan only in merge mode at or above the threshold."""
-    new_row = conversations_db.get_conversation(uid, conversation_id, read_site=FirestoreReadSite.SMART_MERGE)
-    if not new_row or not python_owns_finalization(new_row):
+    new_row = _candidate(uid, conversation_id)
+    if new_row and smart_merge_db.has_removed_parts(new_row):
+        _skip_removed(mode, uid, conversation_id, SmartMergeSkipReason.OFFER)
+        return None
+    if not new_row or historical_tier.is_historical(new_row) or not python_owns_finalization(new_row):
         return None
     new_row = dict(new_row, id=conversation_id)
     new_segments = _segments(new_row)
@@ -435,6 +474,9 @@ def _decide(
     if survivor_meta is None:
         _skip(mode, SkipReason.NO_PREDECESSOR, uid, conversation_id)
         return None
+    if smart_merge_db.has_removed_parts(survivor_meta):
+        _skip_removed(mode, uid, conversation_id, SmartMergeSkipReason.OFFER)
+        return None
     reason = predecessor_status_skip(survivor_meta)
     if reason is not None:
         _skip(mode, reason, uid, conversation_id)
@@ -444,7 +486,24 @@ def _decide(
         _skip(mode, SkipReason.V3_OWNED, uid, conversation_id)
         return None
     survivor_id = str(survivor_meta['id'])
-    if refresh_owed(survivor_meta) and mode is SmartMergeMode.MERGE:
+    if deleted_ids(uid, (survivor_id, conversation_id)):
+        # The user deleted one of them; its row may not say so yet. Before any refresh or model call.
+        _skip(mode, SkipReason.CONVERSATION_NOT_ELIGIBLE, uid, conversation_id)
+        return None
+
+    def skip_parts(reason):
+        if reason == SmartMergeSkipReason.OFFER:
+            _skip_removed(mode, uid, conversation_id, SmartMergeSkipReason.OFFER)
+        else:
+            _skip(mode, reason, uid, conversation_id)
+
+    refreshing = refresh_owed(survivor_meta) and mode is SmartMergeMode.MERGE
+    if refreshing:
+        # The refresh can take time. Check its sources first and recheck the donor afterward.
+        reason, _ = _check_parts(uid, (survivor_meta, new_row), ())
+        if reason:
+            skip_parts(reason)
+            return None
         # A refresh a crashed or dead-lettered job still owes: pay it before deciding.
         try:
             refresh_survivor(uid, survivor_id, owner=owner)
@@ -456,8 +515,11 @@ def _decide(
                 survivor_id,
             )
 
-    survivor = conversations_db.get_conversation(uid, survivor_id, read_site=FirestoreReadSite.SMART_MERGE)
-    if not survivor or not python_owns_finalization(survivor):
+    survivor = _candidate(uid, survivor_id)
+    if survivor and smart_merge_db.has_removed_parts(survivor):
+        _skip_removed(mode, uid, conversation_id, SmartMergeSkipReason.OFFER)
+        return None
+    if not survivor or historical_tier.is_historical(survivor) or not python_owns_finalization(survivor):
         _skip(mode, SkipReason.NO_PREDECESSOR, uid, conversation_id)
         return None
     survivor = dict(survivor, id=survivor_id)
@@ -473,13 +535,16 @@ def _decide(
     def _last_fragment_row() -> Optional[Mapping[str, Any]]:
         if last_fragment_id is None or live_recording_origin(new_row) is None:
             return None
-        row = conversations_db.get_conversation(uid, last_fragment_id, read_site=FirestoreReadSite.SMART_MERGE)
+        row = _candidate(uid, last_fragment_id)
         return dict(row, id=last_fragment_id) if row else None
 
     last_fragment_row: Optional[Mapping[str, Any]] = None
     check = check_pair(survivor, survivor_segments, new_row, new_segments)
     if check.reason is not None:
         last_fragment_row = _last_fragment_row()
+        if last_fragment_row and smart_merge_db.has_removed_parts(last_fragment_row):
+            _skip_removed(mode, uid, conversation_id, SmartMergeSkipReason.OFFER)
+            return None
         check = check_pair(
             survivor,
             survivor_segments,
@@ -492,6 +557,15 @@ def _decide(
         _skip(mode, check.reason, uid, conversation_id, check.gap_seconds)
         return None
 
+    reason, rows = _check_parts(
+        uid,
+        (survivor, new_row),
+        (row for row in rows if row['id'] != survivor_id),
+        recheck=(conversation_id,) if refreshing else (),
+    )
+    if reason:
+        skip_parts(reason)
+        return None
     stored = new_row.get(DECISION_FIELD)
     prior: Mapping[str, Any] = stored if isinstance(stored, Mapping) else {}
     reuse = prior.get('candidate_id') == survivor_id and prior.get('question_version') == QUESTION_VERSION
@@ -523,7 +597,6 @@ def _decide(
             survivor,
             survivor_segments,
             rows,
-            survivor_id,
             same_recording=check.same_recording,
             last_fragment_row=last_fragment_row,
         )
@@ -702,6 +775,9 @@ def _absorb(uid: str, conversation_id: str, plan: _MergePlan, *, mode: SmartMerg
             smart_merge_db.record_decision(uid, conversation_id, kept)
         except Exception:
             logger.warning('event=smart_merge outcome=record_failed uid=%s conversation=%s', uid, conversation_id)
+        if reason == SmartMergeSkipReason.WRITE:
+            _skip_removed(mode, uid, conversation_id, SmartMergeSkipReason.WRITE)
+            return False
         if reason == SkipReason.INTERVENING_DISCARDED:
             _skip(mode, reason, uid, conversation_id, plan.gap)
             return False
@@ -920,7 +996,7 @@ def refresh_survivor(
             raise SmartMergeIncomplete('refresh_lease_busy')
         return
     try:
-        _refresh_claimed(uid, survivor_id, claimed, owner=owner, skip_processing=skip_processing)
+        _refresh_claimed(uid, survivor_id, claimed, owner=owner, settled=settled, skip_processing=skip_processing)
     except Exception as error:
         if isinstance(error, V3Conflict) and str(error) == 'account_deletion':
             if settled:
@@ -945,7 +1021,9 @@ def refresh_survivor(
         raise
 
 
-def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, skip_processing: bool = False) -> None:
+def _refresh_claimed(
+    uid: str, survivor_id: str, claimed: int, *, owner: str, settled: bool, skip_processing: bool = False
+) -> None:
     row = conversations_db.get_conversation(uid, survivor_id, read_site=FirestoreReadSite.SMART_MERGE)
     if not row or row.get('deleted') or revision(row) != claimed:
         if row and not row.get('deleted'):
@@ -953,7 +1031,7 @@ def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, sk
         return
     if not python_owns_finalization(row):
         raise processing_hold.finalization_owner_deferral(target_id=survivor_id)
-    if skip_processing:
+    if skip_processing or historical_tier.is_historical(row):
         # Unchanged/immaterial/capped content still settles the merge ledger.
         # Use both revision fences before releasing the owed refresh.
         if not smart_merge_db.checkpoint_survivor_processing(
@@ -1006,6 +1084,11 @@ def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, sk
             # Deleted, or a sync append moved the transcript on; the next decision
             # against this survivor pays the refresh it still owes.
             record_conversation_smart_merge_refresh('fenced')
+            if settled:
+                # The outbox replay rechecks deletion, redirects and the latest sync revision.
+                raise processing_hold.ProcessingDeferred(
+                    'refresh_not_persisted', time.time() + enrichment_outbox.LIVE_DEFER_SECONDS
+                )
             raise SmartMergeIncomplete('refresh_not_persisted')
         if not smart_merge_db.checkpoint_survivor_processing(
             uid, survivor_id, owner=owner, revision=claimed, sync_revision=row.get('sync_content_revision')

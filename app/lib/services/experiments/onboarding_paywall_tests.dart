@@ -2,15 +2,17 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/http/api/payment.dart' as payment_api;
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
+import 'package:omi/services/experiments/onboarding_paywall_hard_position.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
-/// The two onboarding paywall experiments the server assigns (`backend/utils/onboarding_paywall_tests.py`,
-/// `product/experiments/paywall-trial-yearly-only.md`, `product/experiments/onboarding-trial-paywall-after-connect.md`).
+/// The onboarding paywall experiments the server assigns (`backend/utils/onboarding_paywall_tests.py`,
+/// `product/experiments/paywall-trial-yearly-only.md`, `product/experiments/onboarding-trial-paywall-after-connect.md`,
+/// `product/experiments/onboarding-paywall-hard-position.md`).
 /// The server enrolls, splits and stores each arm; the app only shows it and records the exposure. An
 /// empty answer means the shipped terms. A failed read leaves monthly Stripe terms unknown.
 @immutable
 class OnboardingPaywallArms {
-  const OnboardingPaywallArms({this.trialTerms, this.placement});
+  const OnboardingPaywallArms({this.trialTerms, this.placement, this.hardPosition});
 
   /// Test 1: [TrialTerms.control] or [TrialTerms.yearlyOnly]; null outside the test.
   final String? trialTerms;
@@ -18,16 +20,33 @@ class OnboardingPaywallArms {
   /// Test 3: `signup`, `after_connect` or `both`; null outside the test.
   final String? placement;
 
+  /// Hard or soft, start or end: where the onboarding paywall goes and whether it can be closed;
+  /// null outside the test. The server sends no [placement] with it.
+  final OnboardingPaywallPlan? hardPosition;
+
   bool get yearlyOnly => trialTerms == TrialTerms.yearlyOnly;
 
-  static OnboardingPaywallArms fromWire(wire.GeneratedOnboardingPaywallTestsResponse response) {
+  static OnboardingPaywallArms fromWire(
+    wire.GeneratedOnboardingPaywallTestsResponse response, {
+    OnboardingPaywallPlan? hardPosition,
+  }) {
     final terms = response.trialTerms;
     final placement = response.placement;
     return OnboardingPaywallArms(
       trialTerms: TrialTerms.arms.contains(terms) ? terms : null,
       placement: placement != null && placement.isNotEmpty ? placement : null,
+      hardPosition: hardPosition,
     );
   }
+
+  static OnboardingPaywallArms fromAnswer(payment_api.OnboardingPaywallTestsAnswer answer) => fromWire(
+        answer.arms,
+        hardPosition: OnboardingPaywallPlan.fromWire(
+          arm: answer.hardPosition,
+          position: answer.paywallPosition,
+          dismissible: answer.paywallDismissible,
+        ),
+      );
 }
 
 /// Test 1: the 7-day free trial on both plans (control) or on yearly only.
@@ -53,8 +72,8 @@ abstract final class OnboardingPaywallTests {
   static Future<OnboardingPaywallArms?> read({required bool assign}) async {
     final override = debugRead;
     if (override != null) return override(assign: assign);
-    final response = await payment_api.getOnboardingPaywallTests(assign: assign);
-    return response == null ? null : OnboardingPaywallArms.fromWire(response);
+    final answer = await payment_api.getOnboardingPaywallTests(assign: assign);
+    return answer == null ? null : OnboardingPaywallArms.fromAnswer(answer);
   }
 
   /// Test seam: replaces the server read.

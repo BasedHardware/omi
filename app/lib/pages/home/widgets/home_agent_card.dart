@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/capture/widgets/widgets.dart';
-import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
+import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
@@ -22,17 +22,29 @@ import 'package:omi/utils/other/temp.dart';
 
 /// Shows the card when [AgentCardGate] allows it and a conversation exists; otherwise [fallback].
 class HomeAgentCard extends StatefulWidget {
-  const HomeAgentCard(
-      {super.key, required this.fallback, this.gate, this.openConnect, this.hasConversation, this.choose});
+  const HomeAgentCard({
+    super.key,
+    required this.fallback,
+    this.gate,
+    this.openConnect,
+    this.hasConversation,
+    this.choose,
+    this.title,
+    this.subtitle,
+  });
 
   /// What the slot shows when the card does not.
   final Widget fallback;
   final Widget Function(Widget? agent)? choose;
 
+  /// The card's text when its rule sends one; the app's own title otherwise.
+  final String? title;
+  final String? subtitle;
+
   /// Test seam; defaults to [AgentCardGate.instance].
   final AgentCardGate? gate;
 
-  /// Test seam; defaults to opening Connect an Agent.
+  /// Test seam; defaults to opening Integrations.
   final Future<void> Function(BuildContext context)? openConnect;
 
   /// Test seam; defaults to whether Home's conversation list has any.
@@ -56,7 +68,7 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
   Future<void> _open() async {
     const TypedEvents().emit(const HomeAgentCardTapped());
     final open = widget.openConnect ??
-        (context) => routeToPage(context, const ConnectAgentPage(surface: AgentConnectOptionTappedSurface.homeCard));
+        (context) => routeToPage(context, const IntegrationsPage(surface: AgentConnectOptionTappedSurface.homeCard));
     await open(context);
     // Whatever happened there, look again: a connection made there retires the card.
     _gate.refresh();
@@ -90,8 +102,15 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
       future: gate.nothingConnected(),
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) return widget.fallback;
-        final agent =
-            snapshot.data == true && !gate.isDone ? _AgentCard(onOpen: _open, onDismiss: _dismiss, gate: gate) : null;
+        final agent = snapshot.data == true && !gate.isDone
+            ? _AgentCard(
+                onOpen: _open,
+                onDismiss: _dismiss,
+                gate: gate,
+                title: widget.title,
+                subtitle: widget.subtitle,
+              )
+            : null;
         return widget.choose?.call(agent) ?? agent ?? widget.fallback;
       },
     );
@@ -99,11 +118,13 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
 }
 
 class _AgentCard extends StatefulWidget {
-  const _AgentCard({required this.onOpen, required this.onDismiss, required this.gate});
+  const _AgentCard({required this.onOpen, required this.onDismiss, required this.gate, this.title, this.subtitle});
 
   final VoidCallback onOpen;
   final VoidCallback onDismiss;
   final AgentCardGate gate;
+  final String? title;
+  final String? subtitle;
 
   @override
   State<_AgentCard> createState() => _AgentCardState();
@@ -121,7 +142,8 @@ class _AgentCardState extends State<_AgentCard> {
     return HomePromptCardRow(
       key: const ValueKey('home_agent_card'),
       icon: Icons.link,
-      label: context.l10n.connectAgentIntroTitle,
+      label: widget.title ?? context.l10n.connectAgentIntroTitle,
+      subtitle: widget.subtitle,
       onTap: widget.onOpen,
       onDismiss: widget.onDismiss,
     );

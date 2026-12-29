@@ -18,7 +18,7 @@ ButtonAction resolveSingleTapAction(int code) {
   }
 }
 
-/// Double/triple stored codes: 0 end, 1 mute, 2 star, 3 off.
+/// Double stored codes: 0 end, 1 mute, 2 star, 3 ask (upstream), 4 off.
 ButtonAction resolveDoubleTapAction(int code) {
   switch (code) {
     case 1:
@@ -26,13 +26,16 @@ ButtonAction resolveDoubleTapAction(int code) {
     case 2:
       return ButtonAction.starConversation;
     case 3:
+      return ButtonAction.askQuestion;
+    case 4:
       return ButtonAction.none;
     default:
       return ButtonAction.endConversation;
   }
 }
 
-ButtonAction resolveTripleTapAction(int code) => resolveDoubleTapAction(code);
+// Triple retains its original 3 = off encoding.
+ButtonAction resolveTripleTapAction(int code) => code == 3 ? ButtonAction.none : resolveDoubleTapAction(code);
 
 ButtonAction resolveSingleTapActionForSession(int code, {required bool onboardingAskQuestionStep}) {
   if (onboardingAskQuestionStep) return ButtonAction.askQuestion;

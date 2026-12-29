@@ -1,12 +1,13 @@
 """Conversation-lifetime frame evidence reads and deletion convergence."""
 
 from __future__ import annotations
-from utils.conversations.layer import read_product as read_product_conversation
+from utils.conversations.layer import read_live_product
 
 from collections.abc import Callable
 
 import database.conversations as conversations_db
 import database.frame_requests as frame_requests_db
+from database import merged_sources
 from utils.retrieval.frame_request_storage import (
     delete_frame_request_pixels_for_user,
     download_frame_request_pixels,
@@ -18,7 +19,7 @@ def read_conversation_frame(
     conversation_id: str,
     photo_id: str,
 ) -> tuple[bytes, str]:
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
+    conversation = read_live_product(conversations_db.get_conversation, uid, conversation_id)
     if not conversation or conversations_db.is_soft_deleted(conversation):
         raise KeyError("conversation frame not found")
     photos = conversations_db.get_conversation_photos(uid, conversation_id) or []
@@ -73,10 +74,11 @@ def delete_conversation_and_frame_evidence(
         conversation = conversations_db.get_conversation_raw_snapshot(uid, conversation_id) or {}
     except Exception:
         raise object_lake.LakeFetchError('Lake conversation inventory unavailable') from None
-    source_ids = [sid for sid in (conversation.get("sync_merged_from") or []) if sid != conversation_id]
+    # A listed source that has moved on to another conversation stays, with its row and its files.
+    source_ids = merged_sources.claim(uid, conversation_id, merged_sources.named_by(conversation))
     lake_wipe.purge_conversation_lake_objects(uid, conversation_id, source_ids)
     if default_deleter is not None:
-        default_deleter(uid, conversation_id, conversation_row=conversation)
+        default_deleter(uid, conversation_id, conversation_row=conversation, claimed_sources=source_ids)
     else:
         deleter(uid, conversation_id)
     for storage_id in storage_ids:

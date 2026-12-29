@@ -7,7 +7,7 @@ import argparse
 import json
 from pathlib import Path
 
-DEFAULT_WEIGHT = 1.70  # mean measured wall seconds below the weights table's 2s floor
+DEFAULT_WEIGHT = 1.34  # mean measured lane seconds below the weights table's 2s floor
 TYPECHECK_WEIGHT = 400.0  # ~100s of fixed pre-test wall, charged at four worker lanes
 TYPECHECK_SECONDS = TYPECHECK_WEIGHT / 4
 PREFLIGHT_SECONDS = 30.0  # fixed test-preflight allowance inside the shard wall timer

@@ -44,6 +44,11 @@ func TestReadOnlyEffects(t *testing.T) {
 				want = apix.EffectReadWithCache
 			}
 		}
+		switch key {
+		case "POST /v1/users/desktop-usage/daily", "POST /v1/users/people", "PATCH /v1/users/people/{person_id}/name",
+			"PATCH /v1/users/daily-summaries/{summary_id}/visibility", "DELETE /v1/users/daily-summaries/{summary_id}":
+			activity, reason = apix.AuthWithActivityHooks, "read-only mounting requires AuthReadOnly"
+		}
 		if r.Policy.Effect != want || r.Policy.AuthActivity != activity {
 			t.Errorf("%s: effect/activity = %v/%v, want %v/%v", key, r.Policy.Effect, r.Policy.AuthActivity, want, activity)
 		}

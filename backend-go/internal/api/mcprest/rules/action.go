@@ -16,6 +16,7 @@ type ActionItem struct {
 	DueAt          *string `json:"due_at"`
 	CompletedAt    *string `json:"completed_at"`
 	ConversationID *string `json:"conversation_id"`
+	Owner          *string `json:"owner"`
 	Source         string  `json:"source"`
 	UpdatedAt      *string `json:"updated_at"`
 	Deleted        *bool   `json:"deleted"`
@@ -75,6 +76,9 @@ func ProjectActionItem(row map[string]any, sync bool) (ActionItem, bool) {
 		done = row["status"] == "completed"
 	}
 	item := ActionItem{ID: id, Description: description, Completed: done, Source: actionSource(row)}
+	if owner, ownerOK := row["owner"].(string); ownerOK {
+		item.Owner = &owner
+	}
 	created, cOK := rowDate(row["created_at"])
 	due, dOK := rowDate(row["due_at"])
 	completed, fOK := rowDate(row["completed_at"])

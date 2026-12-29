@@ -199,6 +199,7 @@ class GuardedScan(Generic[Row]):
         extra: Tally | None = None,
         clock: Callable[[], float] = time.monotonic,
         log: bool = True,
+        log_cursor: bool = False,
         page_size: int | None = None,
         max_pages: int | None = None,
         progress_budget: int | None = None,
@@ -262,6 +263,7 @@ class GuardedScan(Generic[Row]):
                     break
                 after = prev
         finally:
+            end = start
             if not is_legacy:
                 with self._lock:
                     if held and (hold != start or (result.pages < pages_cap and not result.complete)):
@@ -274,6 +276,16 @@ class GuardedScan(Generic[Row]):
                         self._cursor = None
                     else:
                         self._cursor = prev
+                    end = self._cursor
+            if log_cursor:
+                # Use this pass's decision, before another pass can replace the shared cursor.
+                if is_legacy:
+                    movement = 'unchanged'
+                elif result.complete and end is None:
+                    movement = 'wrapped'
+                else:
+                    movement = 'unchanged' if end == start else 'advanced'
+                result.extra[movement] = 1
             self._export(result, log)
         return result
 

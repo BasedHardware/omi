@@ -187,6 +187,27 @@ environments:
           min_backoff: 5s
         attempt_deadline: 180s
         owner: backend/routers/enrichment.py
+      - name: recurring-voice-privacy-scrub
+        # Prod only. Dev can share the production data plane.
+        # Use backend-sync for the sweep because backend-sync-backfill is scaled to zero.
+        region: us-central1
+        schedule: "* * * * *"
+        time_zone: UTC
+        state: ENABLED
+        target:
+          type: http
+          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v1/users/recurring-voice-privacy/sweep
+          method: POST
+          oidc:
+            service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
+            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+        attempt_deadline: 60s
+        owner: backend/database/recurring_voice_privacy.py
       - name: dream-agent-sweep-hourly
         region: us-central1
         # :00 and :30 (David 2026-10-30: fill idle reservation); each drain is 28 min, so ticks never
@@ -331,10 +352,14 @@ environments:
         owner: backend/docs/runbooks/cap-hold-durability.md
       - name: batch-stock-census
         region: us-central1
-        # Ten-minute cadence: one pass is 54 exact counts plus oldest-row
-        # projections (stage-scoped stocks read prod and dev). Keep it below the
-        # alert's staleness budget so a missed run is visible, and above the cost
-        # of recomputing exact counts over multi-million-row collections.
+        # 61 production stocks use at most 77 non-retrying count RPCs (58 once,
+        # six each for committed and completed, seven for ready_runnable), nine
+        # transaction RPCs capped at 5s
+        # (begin, commit and rollback on each of the three partitioned stocks),
+        # and 48 oldest-clock reads. Six workers bound read work at 6785
+        # worker-seconds and list scheduling at 1310s, leaving 190s below the
+        # 1500s endpoint cap and 490s below Scheduler's 1800s deadline. Each
+        # read-only transaction is bounded at 155s, below Firestore's 270s cap.
         schedule: "*/10 * * * *"
         time_zone: UTC
         state: ENABLED
@@ -350,16 +375,14 @@ environments:
           max_doublings: 5
           max_retry: 0s
           min_backoff: 5s
-        # 54 stocks x 2 RPCs at a 60s budget, four at a time bounds a
-        # pathological pass near 27 minutes; 1800s is the scheduler maximum, so
-        # a slow Firestore pass finishes instead of being killed and retried.
         attempt_deadline: 1800s
         owner: backend/docs/runbooks/batch-stuck-census.md
       # conversations v3: prod only. Dev's data plane is production Firestore, so a dev sweeper would
       # rebuild real users' conversations with dev code; these jobs are not declared for based-hardware-dev.
+      # Every run rereads the whole list of waiting recordings, so 30 minutes keeps reads near 5M a day.
       - name: conversations-v3-sweep
         region: us-central1
-        schedule: "*/5 * * * *"
+        schedule: "*/30 * * * *"
         time_zone: UTC
         state: ENABLED
         target:
@@ -375,6 +398,28 @@ environments:
           max_retry: 0s
           min_backoff: 5s
         attempt_deadline: 600s
+        owner: backend/docs/runbooks/conversations-v3.md
+      - name: conversations-v3-parts-sweep
+        region: us-central1
+        # The full sweep starts at :00 and :30 and must reach its own parts step within 450 s. Stay out of that window:
+        # both use one attempt per marker, and a refused attempt counts as a failed run here.
+        # If the schedule of conversations-v3-sweep changes, change this one with it.
+        schedule: "8-28/5,38-58/5 * * * *"
+        time_zone: UTC
+        state: PAUSED
+        target:
+          type: http
+          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v1/conversations-v3/sweep-transcript-parts
+          method: POST
+          oidc:
+            service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
+            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+        attempt_deadline: 120s
         owner: backend/docs/runbooks/conversations-v3.md
       - name: conversations-v3-legacy-users
         region: us-central1

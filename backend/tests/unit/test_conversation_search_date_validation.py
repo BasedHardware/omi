@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault(
@@ -205,6 +205,9 @@ def _fake_with_rate_limit(dependency, _policy):  # pragma: no cover - returns wr
 
 
 _endpoints.get_current_user_uid = _fake_get_current_user_uid
+
+
+_endpoints.get_current_user_uid_readonly = _endpoints.get_current_user_uid
 _endpoints.with_rate_limit = _fake_with_rate_limit
 _endpoints.get_user = MagicMock()
 _endpoints.timeit = lambda fn: fn
@@ -282,10 +285,27 @@ conv.parse_exact_conversation_reference = MagicMock(return_value=None)
 conv.clamp_conversation_search_pagination = MagicMock(return_value=(1, 10))
 conv.conversation_matches_date_range = MagicMock(return_value=True)
 conv.is_listen_finalization_dispatch_enabled = MagicMock(return_value=False)
+conv.conversation_scan_db.CONVERSATION_SCAN_MAX_DOCUMENTS = 2000
 
 from utils.conversations.search import parse_search_date_range as _real_parse_search_date_range  # noqa: E402
+from utils.other.list_budget import (  # noqa: E402
+    CONVERSATION_SEARCH_READ_BUDGET_SECONDS as _real_conversation_search_read_budget_seconds,
+    LIST_READ_SERIALIZATION_HEADROOM_SECONDS as _real_list_read_serialization_headroom_seconds,
+    REQUEST_STARTED_MONOTONIC_STATE_KEY as _real_request_started_state_key,
+    ListReadBudgetExhausted as _real_list_read_budget_exhausted,
+    list_read_budget_for_request as _real_list_read_budget_for_request,
+    resolve_list_read_max_documents as _real_resolve_list_read_max_documents,
+)
 
 conv.parse_search_date_range = _real_parse_search_date_range
+# The route's timeout wrapper uses these typed budget symbols even though the
+# rest of this suite stubs the module to keep router imports lightweight.
+conv.list_read_budget_for_request = _real_list_read_budget_for_request
+conv.CONVERSATION_SEARCH_READ_BUDGET_SECONDS = _real_conversation_search_read_budget_seconds
+conv.LIST_READ_SERIALIZATION_HEADROOM_SECONDS = _real_list_read_serialization_headroom_seconds
+conv.resolve_list_read_max_documents = _real_resolve_list_read_max_documents
+conv.REQUEST_STARTED_MONOTONIC_STATE_KEY = _real_request_started_state_key
+conv.ListReadBudgetExhausted = _real_list_read_budget_exhausted
 
 
 async def _inline_run_blocking(_executor, fn, *args, **kwargs):
@@ -305,12 +325,14 @@ conv.redact_conversations_for_list = MagicMock()
 # Presentation is covered by test_home_transcribing_hold; the module auto-stub
 # must preserve rows so this suite still exercises search/date/speaker behavior.
 conv.transcribing_hold.project = lambda row: row
+conv.v3_sync_repeats.as_served = lambda row: row
 # `_get_valid_conversation_by_id` now 404s tombstones via is_soft_deleted. The
 # AutoMock stub is truthy, which would 404 every live fixture. Bind the real
 # predicate so live rows pass and deleted rows still 404.
 from database.conversations import is_soft_deleted as _real_is_soft_deleted  # noqa: E402
 
 conv.conversations_db.is_soft_deleted = _real_is_soft_deleted
+conv.deleted_ids = lambda uid, ids: set()
 
 
 def _client():
@@ -372,7 +394,7 @@ def test_named_speaker_is_validated_and_forwarded():
         resp = client.post('/v1/conversations/search', json={'query': 'hello', 'speaker_id': 'person-1'})
 
     assert resp.status_code == 200
-    mock_get_person.assert_called_once_with('test-uid', 'person-1')
+    mock_get_person.assert_called_once_with('test-uid', 'person-1', budget=mock_search.call_args.kwargs['read_budget'])
     assert mock_search.call_args.kwargs['speaker_id'] == 'person-1'
 
 
@@ -419,7 +441,7 @@ def test_exact_reference_uses_owner_scoped_hydration_without_semantic_search():
 
     assert resp.status_code == 200
     assert [item['id'] for item in resp.json()['items']] == [conversation_id]
-    get_by_id.assert_called_once_with('test-uid', [conversation_id], include_discarded=True)
+    get_by_id.assert_called_once_with('test-uid', [conversation_id], include_discarded=True, read_budget=ANY)
     mock_search.assert_not_called()
 
 
@@ -876,7 +898,7 @@ def test_legacy_finalize_claim_loser_returns_latest_without_processing_or_integr
     ):
         response = conv.process_in_progress_conversation(uid='test-uid')
 
-    claim_status.assert_called_once_with('test-uid', 'conv-1')
+    claim_status.assert_called_once_with('test-uid', 'conv-1', extra_updates=ANY)
     get_pointer.assert_not_called()
     remove_pointer.assert_not_called()
     process.assert_not_called()
@@ -1012,6 +1034,52 @@ def test_legacy_finalize_persistence_loser_returns_latest_without_integrations()
     assert response.conversation.status == ConversationStatus.failed
 
 
+@pytest.mark.parametrize('before_admission,losses', [(True, 0), (False, 1), (False, 2)])
+def test_inline_finish_uses_claimed_speech_and_retries_one_revision(before_admission, losses):
+    target = _conversation()
+    seen = []
+
+    def admit(uid, cid, *, extra_updates):
+        extra_updates[conv._CLIENT_PROCESSING_BIND_REPORT_KEY]['source_changed'] = before_admission
+        return True
+
+    def latest(uid, cid, **kwargs):
+        assert cid == target.id
+        return dict(
+            _conversation(status=ConversationStatus.processing).model_dump(),
+            transcript_segments=[_segment()],
+            sync_content_revision=len(seen) or None,
+        )
+
+    def process(uid, lang, row, *, persistence_observer, **kwargs):
+        seen.append((len(row.transcript_segments), row.sync_content_revision))
+        persistence_observer(len(seen) > losses)
+        row.status = ConversationStatus.completed
+        return row
+
+    with (
+        patch.object(conv, 'deserialize_conversation', side_effect=Conversation.model_validate),
+        patch.object(conv, 'retrieve_in_progress_conversation', return_value=target.model_dump()),
+        patch.object(conv.lifecycle_service, 'admit_processing', side_effect=admit),
+        patch.object(conv.redis_db, 'get_cached_user_geolocation', return_value=None),
+        patch.object(conv.redis_db, 'get_in_progress_conversation_id', return_value=target.id),
+        patch.object(conv.redis_db, 'remove_in_progress_conversation_id'),
+        patch.object(conv, 'process_conversation', side_effect=process),
+        patch.object(conv, 'trigger_external_integrations', AsyncMock(return_value=[])) as integrations,
+        patch.object(conv, '_get_valid_conversation_by_id', side_effect=latest),
+    ):
+        if losses == 2:
+            with pytest.raises(HTTPException) as exc:
+                conv.process_in_progress_conversation(uid='test-uid')
+            assert exc.value.status_code == 503
+            integrations.assert_not_called()
+        else:
+            response = conv.process_in_progress_conversation(uid='test-uid')
+            assert len(response.conversation.transcript_segments) == 1
+            integrations.assert_awaited_once()
+    assert seen == ([(1, None)] if before_admission else [(0, None), (1, 1)])
+
+
 def test_finalize_conversation_404s_a_soft_deleted_tombstone():
     with (
         patch.object(
@@ -1057,14 +1125,11 @@ def test_speaker_browse_without_a_query_walks_firestore_past_the_latest_page():
     from utils.conversations.search import browse_conversations_by_speaker as real_browse
     from utils.conversations.search import conversation_matches_speaker as real_matcher
 
-    budget = MagicMock()
-    budget.truncated = False
     with (
         patch.object(conv, 'browse_conversations_by_speaker', real_browse),
         patch('utils.conversations.search.conversation_matches_speaker', real_matcher),
         patch.object(conv.users_db, 'get_person', return_value={'id': 'person-1'}),
         patch.object(conv, 'search_conversations') as mock_search,
-        patch.object(conv.conversation_scan_db, 'conversation_scan_budget', return_value=budget),
         patch.object(conv.conversation_scan_db, 'speaker_browse_scan', side_effect=lambda uid, **kwargs: iter(stream)),
     ):
         client = _client()

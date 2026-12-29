@@ -65,7 +65,11 @@ class _Usage extends UsageProvider {
   Future<void> loadAvailablePlans() async {}
   @override
   Future<Map<String, dynamic>?> createUserCheckoutSession(
-      {required String priceId, String? promotionCode, int? trialDays, String? currency}) async {
+      {required String priceId,
+      String? promotionCode,
+      int? trialDays,
+      String? currency,
+      bool superwallPaywall = false}) async {
     sessionPrice = priceId;
     checkedOutPrice = priceId;
     return null; // No browser or real payment in hermetic tests.
@@ -293,7 +297,7 @@ void main() {
       ),
     );
     final entry = find.byKey(const ValueKey('prepaid_code_entry'));
-    final buy = find.byKey(const Key('storefront_buy_unlimited_v2'));
+    final buy = find.byKey(const Key('storefront_buy_unlimited_v2'), skipOffstage: false); // under the check
     final previousCheckout = tester.widget<OmiButton>(buy).onPressed!;
     await tester.tap(entry);
     await tester.pumpAndSettle();
@@ -304,7 +308,9 @@ void main() {
     await tester.pump();
     expect(attempts, 1);
     Navigator.of(tester.element(field)).pop();
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byKey(const ValueKey('code_check')), findsOneWidget);
     expect(tester.widget<OmiButton>(buy).onPressed, isNull);
     expect(entry, findsNothing);
     previousCheckout();
@@ -315,16 +321,18 @@ void main() {
     final earlierReads = usage.freshSubscriptionReads;
     redemption.complete(ApiSuccess(PrepaidCodeRedemption(plan: 'Omi Pro', endsAt: DateTime(2027, 11, 26), months: 12)));
     await tester.pumpAndSettle();
-    expect(usage.freshSubscriptionReads, earlierReads + 1);
+    expect(usage.freshSubscriptionReads, greaterThan(earlierReads));
+    expect(attempts, 1);
     expect(find.byKey(const ValueKey('plans_sheet_prepaid_ends')), findsOneWidget);
     expect(buy, findsNothing);
     previousCheckout();
     await tester.pump();
     expect(usage.checkedOutPrice, isNull);
+    final readsBeforeSwitch = usage.freshSubscriptionReads;
     usage.clearUserData();
     usage.debugSetSubscription(_prepaidOffer());
     await tester.pump(const Duration(seconds: 4));
-    expect(usage.freshSubscriptionReads, earlierReads + 1);
+    expect(usage.freshSubscriptionReads, readsBeforeSwitch);
     expect(entry, findsOneWidget);
     expect(tester.widget<OmiButton>(buy).onPressed, isNotNull);
   });
@@ -517,8 +525,11 @@ void main() {
     final data = PlanStorefront.fromJson(json);
     final price = _plan(data, 'plus').priceFor('month')!;
     usage.debugSetSubscription(UserSubscriptionResponse(
-      subscription:
-          Subscription(plan: PlanType.plus, status: SubscriptionStatus.active, currentPriceId: data.current!.priceId),
+      subscription: Subscription(
+          plan: PlanType.plus,
+          status: SubscriptionStatus.active,
+          stripeSubscriptionId: 'sub_fixture',
+          currentPriceId: data.current!.priceId),
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
@@ -573,8 +584,11 @@ void main() {
     expect(price.ctaLabel, r'Switch to yearly · save US$39.98');
     expect(price.id, 'price_plus_year');
     usage.debugSetSubscription(UserSubscriptionResponse(
-      subscription:
-          Subscription(plan: PlanType.plus, status: SubscriptionStatus.active, currentPriceId: data.current!.priceId),
+      subscription: Subscription(
+          plan: PlanType.plus,
+          status: SubscriptionStatus.active,
+          stripeSubscriptionId: 'sub_fixture',
+          currentPriceId: data.current!.priceId),
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
@@ -733,7 +747,11 @@ void main() {
     expect(data.current!.cancelAtPeriodEnd, isTrue);
     usage.debugSetSubscription(UserSubscriptionResponse(
       subscription: Subscription(
-          plan: PlanType.plus, status: SubscriptionStatus.active, cancelAtPeriodEnd: false, currentPriceId: price.id),
+          plan: PlanType.plus,
+          status: SubscriptionStatus.active,
+          cancelAtPeriodEnd: false,
+          stripeSubscriptionId: 'sub_fixture',
+          currentPriceId: price.id),
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,

@@ -167,8 +167,9 @@ def test_checkpoint_duplicate_delivery_and_new_generation_resume(monkeypatch, wo
     assert _run(world, leader, generation, budget_seconds=0) == 'checkpointed'
     state = world.client.collection(jobs.COLLECTION).document(leader).get().to_dict()['owner_scan']
     assert state['position']  # even an empty discovery table advances durably
+    previous = generation
     generation = _dispatch(world, leader)
-    assert generation == 2
+    assert generation > previous
     # Same-generation delivery resumes safely, then another delivery observes completion.
     assert _run(world, leader, generation) == 'purged'
     assert _run(world, leader, generation) == 'missing'

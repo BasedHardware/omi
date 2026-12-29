@@ -23,7 +23,7 @@ export default function SummaryAppsPage() {
   const [editingApp, setEditingApp] = useState<{
     id: string;
     name: string;
-    description: string;
+    description?: string;
     memory_prompt?: string;
   } | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -38,7 +38,7 @@ export default function SummaryAppsPage() {
     setEditingApp({
       id: app.id,
       name: app.name || "",
-      description: app.description || "",
+      description: app.description,
       memory_prompt: app.memory_prompt || "",
     });
     setIsDrawerOpen(true);

@@ -348,6 +348,8 @@ def test_serving_fallback_stays_on_old_image_until_neg_detach_queue_and_drain_fi
 
     helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
     assert len(helm_calls) == 4
+    source = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    assert [f"chartSourceCommit={source}" in call for call in helm_calls] == [False, False, False, True]
     assert runtime.checkpoint_history == [(3, None), (3, 4)]
     assert runtime.checkpoint_revision is None
     assert runtime.checkpoint_detached_revision is None
@@ -390,6 +392,28 @@ def test_release_without_live_fallback_uses_the_steady_upgrade_directly():
     assert "--reuse-values" not in helm_calls[0]
     assert f"image.digest={DIGEST}" in helm_calls[0]
     assert not any(call[:2] == ["kubectl", "wait"] for call in runtime.calls)
+
+
+@pytest.mark.parametrize("hpa_left", [False, True])
+def test_scaled_to_zero_steady_release_requires_no_hpa_instead_of_an_active_one(hpa_left):
+    # SCA-8387: the steady values render replicas 0 and no HPA.
+    runtime = FakeRuntime(fallback_replicas=0)
+    runtime.deployments[PRIMARY]["spec"]["replicas"] = 0
+    fake_run = runtime.run
+
+    def run(argv, **kwargs):
+        if argv[:3] == ["kubectl", "get", "hpa"] and not hpa_left:
+            runtime.calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        return fake_run(argv, **kwargs)
+
+    runtime.run = run
+    if hpa_left:
+        with pytest.raises(RuntimeError, match="scaled to zero but still has an HPA"):
+            deploy(runtime)
+    else:
+        deploy(runtime)
+    assert not any(call[:3] == ["kubectl", "get", "--raw"] for call in runtime.calls)
 
 
 def test_interrupted_detach_restores_shared_routing_before_restarting_drain():

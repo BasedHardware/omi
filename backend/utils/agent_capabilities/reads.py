@@ -1,5 +1,7 @@
 """Owner-scoped decrypted reads; no writes or fixed planner retrieval."""
 
+from utils.action_item_visibility import task_visible, task_sources
+from database.conversation_sources import memory_conversation_ids
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
 import copy
@@ -7,7 +9,7 @@ import zlib
 from typing import Any
 
 from fastapi import HTTPException
-from database import conversations, action_items, users, candidates, transcript_multipart
+from database import conversation_markers, conversations, action_items, users, candidates, transcript_multipart
 from utils.entity_pages import _facts, resolve_entity  # pyright: ignore[reportPrivateUsage]
 from utils.memory.canonical_memory_adapter import read_canonical_memory_item, memory_item_to_memorydb
 from utils.memory.memory_service import MemoryService
@@ -16,6 +18,7 @@ from models.memory_evidence import SourceState
 from utils.memory.canonical_visibility_filter import filter_canonical_default_visible_items
 from database.task_intelligence_control import get_task_workflow_control
 from utils.agent_capabilities.errors import AgentRecordUnavailable
+from utils.other.list_budget import ListReadBudgetExhausted
 
 READ_COLLECTIONS = {
     'conversations',
@@ -46,6 +49,9 @@ _CONVERSATION_PREVIEW_FIELDS = (
     'has_photos',
     'sync_relevance_user_kept',
     'relevance_decision',
+    'home_hidden',
+    'home_hidden_reason',
+    'pre_pairing_quarantined',
 )
 
 
@@ -74,8 +80,28 @@ def search_hydration_unavailable(error):
     return not unavailable_is_transient(error)
 
 
+def _marked(uid, key, raw, checked, budget=None):
+    ids = [item for item in conversation_markers.marker_ids(key, raw.get('id')) if item not in checked]
+    return _marked_sources(uid, ids, budget)
+
+
+def _marked_sources(uid, ids, budget, task=None):
+    merged = set() if task is not None else None
+    try:
+        removed = (
+            conversation_markers.deleted_ids(uid, ids, budget=budget, batch_get=True, merged=merged) if ids else set()
+        )
+        return bool(removed) if task is None else not task_visible(task, removed, merged)
+    except conversation_markers.ConversationMarkersUnavailable as error:
+        if budget is None or not error.budget_or_timeout:
+            raise
+        # A list with a request budget returns the rows it already has.
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline') from error
+
+
 @transcript_multipart.bounded_read_attempt
-def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_available=False, budget=None):
+def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_available=False, budget=None, _checked=()):
     """One owner-scoped record. Multipart conversation speech may also read its child documents.
 
     With a request ``budget`` the read runs at its per-RPC timeout with no
@@ -98,6 +124,8 @@ def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_avail
         if not raw or not conversations.is_visible_conversation(raw):
             if require_available and conversations.is_visible_conversation(raw, include_discarded=True):
                 raise AgentRecordUnavailable('Dream conversation temporarily hidden')
+            return None
+        if _marked(uid, key, raw, _checked, budget):
             return None
         if raw.get('is_locked'):
             raise HTTPException(423, 'Dream record locked')
@@ -127,11 +155,14 @@ def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_avail
     if collection == 'action_items':
         row = action_items.get_action_item(uid, key, **budget_kwargs)
         generation = control_cache['generation']
-        return row if row and row.get('account_generation', 0) == generation and not row.get('deleted') else None
+        if row and row.get('account_generation', 0) == generation and not row.get('deleted'):
+            return row if not _marked_sources(uid, task_sources(row), budget, row) else None
+        return None
     if collection == 'candidates':
         row = candidates.get_candidate(uid, key, **budget_kwargs)
         if row and row.account_generation == control_cache['generation'] and row.status.value == 'pending':
-            return row.model_dump(mode='python')
+            candidate = row.model_dump(mode='python')
+            return candidate if not _marked_sources(uid, task_sources(candidate), budget, candidate) else None
         return None
     if collection == 'people':
         row = users.get_person(uid, key, **budget_kwargs)
@@ -172,6 +203,9 @@ def _read_memory_record(uid, key, *, require_available=False, budget=None):
                 or (canonical.promotion or {}).get('user_review') is False
             ):
                 return None
+            sources = [key for key in memory_conversation_ids(canonical) if key]
+            if _marked_sources(uid, sources, budget):
+                return None
             policy = MemoryAccessPolicy.for_omi_chat(archive_capability=False)
             now = datetime.now(timezone.utc)
             if not filter_canonical_default_visible_items([canonical], policy=policy, now=now):
@@ -204,7 +238,7 @@ def _read_memory_record(uid, key, *, require_available=False, budget=None):
     return row.model_dump(mode='python')
 
 
-def preview_record(uid, ref, *, need_speakers=False):
+def preview_record(uid, ref, *, need_speakers=False, _checked=()):
     """Bounded search hydration. Full records stay on `read_record`."""
     collection, separator, key = ref.partition('/')
     if not need_speakers and separator and key and '/' not in key and collection == 'conversations':
@@ -212,6 +246,8 @@ def preview_record(uid, ref, *, need_speakers=False):
             conversations.get_conversation_raw_snapshot, uid, key, field_paths=list(_CONVERSATION_PREVIEW_FIELDS)
         )
         if not raw or not conversations.is_visible_conversation(raw) or raw.get('is_locked'):
+            return None
+        if _marked(uid, key, raw, _checked):
             return None
         stored = raw.get('structured')
         structured = stored if isinstance(stored, dict) else {}
@@ -225,7 +261,7 @@ def preview_record(uid, ref, *, need_speakers=False):
                 'user_title': user_title or None,
                 'structured': {'title': title, 'overview': overview},
             }
-    return read_record(uid, ref)
+    return read_record(uid, ref, _checked=_checked)
 
 
 def read_entity_record(uid, entity_id):

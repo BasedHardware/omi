@@ -2,6 +2,7 @@ package actionitemstore
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Budget is the unit's list read budget.
@@ -81,17 +83,43 @@ func appendRange(filters []docstore.Filter, field string, from, to *time.Time) [
 	return filters
 }
 
+// earlyRecording reports whether a list asks for the tasks of a recording that is answered as missing.
+func earlyRecording(tx *docstore.Tx, owner string, id *string) (bool, error) {
+	if id == nil {
+		return false, nil
+	}
+	var row map[string]any
+	_, err := mutationGet(tx, owner)([]string{conversationsCollection, *id}, &row)
+	if errors.Is(err, docstore.ErrPath) {
+		return false, nil
+	}
+	return playback.Quarantined(row), err
+}
+
 // List reads one page of the task list. A list never scans a whole collection: the open
 // bucket, the compatibility scan for rows with no completed field, and the completed
 // bucket are each a bounded prefix, ranked in process.
 func (s *Store) List(ctx context.Context, call apix.Call, q ListQuery) (ListResult, error) {
+	return s.list(ctx, call, q, false)
+}
+
+// MCPList applies the hosted privacy filters before ranking and offset slicing.
+// The app list keeps its existing projection and ordering.
+func (s *Store) MCPList(ctx context.Context, call apix.Call, q ListQuery) (ListResult, error) {
+	return s.list(ctx, call, q, true)
+}
+
+func (s *Store) list(ctx context.Context, call apix.Call, q ListQuery, hosted bool) (ListResult, error) {
 	need, window := rules.Demand(q.Limit, q.Offset)
 	m := s.meter(q.Budget)
 	var rows []rules.Row
 	var documents int
 	err := s.readWithCounts(ctx, call, func(tx *docstore.Tx, owner string) error {
-		documents = 0
-		reader := bucketReader{tx: tx, owner: owner, query: q, meter: m, documents: &documents}
+		documents, rows = 0, nil
+		if hidden, err := earlyRecording(tx, owner, q.ConversationID); err != nil || hidden {
+			return err
+		}
+		reader := bucketReader{hosted: hosted, tx: tx, owner: owner, query: q, meter: m, documents: &documents}
 		var err error
 		rows, err = reader.rows(ctx, need)
 		return err
@@ -104,6 +132,7 @@ func (s *Store) List(ctx context.Context, call apix.Call, q ListQuery) (ListResu
 
 // bucketReader reads the buckets of one list query inside one fenced read.
 type bucketReader struct {
+	hosted    bool
 	tx        *docstore.Tx
 	owner     string
 	query     ListQuery
@@ -185,7 +214,14 @@ func countReads(n int64) int {
 
 // bucket reads the rows of one completion bucket, ranked, at most want of them.
 func (r bucketReader) bucket(completed *bool, want int) ([]rules.Row, error) {
-	scanned, err := r.scan(completed, rules.ScanBudget(want))
+	budget := rules.ScanBudget(want)
+	if want > 0 && !*completed && r.query.DueStart == nil && r.query.DueEnd == nil {
+		// Only a due range streams in list order. Any other prefix is cut by document id or
+		// creation date: ranking it hides urgent tasks and makes pages overlap and skip.
+		// Rank the whole open set, then cut the page.
+		budget = rules.ListHardMax
+	}
+	scanned, err := r.scan(completed, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +229,7 @@ func (r bucketReader) bucket(completed *bool, want int) ([]rules.Row, error) {
 }
 
 // scan reads at most maxDocs documents of the query, with an optional completed filter,
-// in pages. It returns normalized rows, soft-deleted ones included.
+// in pages. It returns normalized rows, soft-deleted and hidden ones included: rules.Live drops them.
 func (r bucketReader) scan(completed *bool, maxDocs int) ([]rules.Row, error) {
 	filters, orders := base(r.query)
 	if completed != nil {
@@ -203,14 +239,21 @@ func (r bucketReader) scan(completed *bool, maxDocs int) ([]rules.Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scanItems(r.tx.ScanChildren, parent, itemScan{
+	rows, err := scanItems(r.tx.ScanChildren, parent, itemScan{
 		filters: filters, orders: orders, fields: rules.ListProjection(), maxDocs: maxDocs,
-		meter: r.meter, documents: r.documents,
+		meter: r.meter, documents: r.documents, hosted: r.hosted,
 	})
+	return rows, err
+}
+
+// MCPHidden also applies to sync pages, where visible soft tombstones are retained.
+func MCPHidden(row map[string]any) bool {
+	return rules.Fields(row).Hidden()
 }
 
 // itemScan describes one bounded, paged scan of an owner's action items.
 type itemScan struct {
+	hosted    bool
 	filters   []docstore.Filter
 	orders    []docstore.ScanOrder
 	fields    []string
@@ -225,7 +268,10 @@ type itemScan struct {
 // exhausted or the budget is spent.
 func scanItems[P any](readPage func(P, docstore.GroupScan) ([]docstore.ScanRow, error), parent P, scan itemScan) ([]rules.Row, error) {
 	var rows []rules.Row
-	page := docstore.GroupScan{Collection: itemsCollection, Filters: scan.filters, Orders: scan.orders, Fields: scan.fields}
+	// Hosted lexical search follows Python's implicit document ordering.
+	// Both created_at DESC indexes end in __name__ DESC.
+	desc := scan.hosted && len(scan.orders) > 0 && scan.orders[len(scan.orders)-1].Descending
+	page := docstore.GroupScan{Collection: itemsCollection, Filters: scan.filters, Orders: scan.orders, Fields: scan.fields, DocumentIDDescending: desc}
 	for read := 0; read < scan.maxDocs; {
 		if scan.meter != nil && !scan.meter.open() {
 			break
@@ -243,10 +289,7 @@ func scanItems[P any](readPage func(P, docstore.GroupScan) ([]docstore.ScanRow, 
 			*scan.documents += max(1, len(got))
 		}
 		for _, row := range got {
-			fields := rules.Fields(row.Fields)
-			if !scan.raw {
-				fields = rules.Normalize(fields)
-			}
+			fields := scan.itemFields(row)
 			rows = append(rows, rules.Row{ID: documentID(row.Path), Fields: fields})
 		}
 		if len(got) < page.Limit {
@@ -256,6 +299,17 @@ func scanItems[P any](readPage func(P, docstore.GroupScan) ([]docstore.ScanRow, 
 		page.AfterPath, page.After = last.Path, cursorValues(scan.orders, last.Fields)
 	}
 	return rows, nil
+}
+
+func (scan itemScan) itemFields(row docstore.ScanRow) rules.Fields {
+	fields := rules.Fields(row.Fields)
+	if !scan.raw {
+		fields = rules.Normalize(fields)
+		if scan.hosted {
+			fields["owner"] = row.Fields["owner"]
+		}
+	}
+	return fields
 }
 
 func cursorValues(orders []docstore.ScanOrder, fields map[string]any) []any {
@@ -271,12 +325,12 @@ func documentID(path string) string {
 }
 
 // IDs returns the owner's action-item ids. With completed nil it is every id, soft-deleted
-// rows included (the reconciliation census). With completed set it is the non-deleted ids
+// rows included (the reconciliation census) and rows with the pre-pairing mark left out. With completed set it is the non-deleted ids
 // of that bucket.
 func (s *Store) IDs(ctx context.Context, call apix.Call, completed *bool, budget Budget) (ids []string, truncated bool, err error) {
 	m := s.meter(budget)
 	err = s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		scan := itemScan{fields: []string{rules.FieldCompleted, rules.FieldDeleted}, maxDocs: int(^uint(0) >> 1), meter: m}
+		scan := itemScan{fields: append(rules.HiddenReadFields(), rules.FieldCompleted, rules.FieldDeleted), maxDocs: int(^uint(0) >> 1), meter: m}
 		if completed != nil {
 			scan.filters = []docstore.Filter{{Field: rules.FieldCompleted, Operator: "==", Value: *completed}}
 		}
@@ -287,6 +341,7 @@ func (s *Store) IDs(ctx context.Context, call apix.Call, completed *bool, budget
 		if completed != nil {
 			rows = rules.Live(rows)
 		}
+		rows = slices.DeleteFunc(rows, func(row rules.Row) bool { return playback.Quarantined(row.Fields) })
 		ids = ids[:0]
 		for _, row := range rows {
 			ids = append(ids, row.ID)
@@ -334,9 +389,8 @@ func (s *Store) PendingSync(ctx context.Context, call apix.Call) (pending, synce
 	return pending, synced, err
 }
 
-// Count returns the task-progress badge of one conversation: its live items and how many
-// of them are completed. It is two count aggregations and a read of the soft-deleted subset,
-// all in one snapshot.
+// Count returns the task-progress badge of one conversation: the items its list can show, and how
+// many of them are completed.
 func (s *Store) Count(ctx context.Context, call apix.Call, conversationID string) (rules.Counts, error) {
 	var counts rules.Counts
 	err := s.readWithCounts(ctx, call, func(tx *docstore.Tx, owner string) error {
@@ -344,32 +398,14 @@ func (s *Store) Count(ctx context.Context, call apix.Call, conversationID string
 		if err != nil {
 			return err
 		}
-		inConversation := docstore.Filter{Field: rules.FieldConversationID, Operator: "==", Value: conversationID}
-		total, err := tx.CountChildren(ctx, parent, itemsCollection, inConversation)
-		if err != nil {
-			return err
-		}
-		completed, err := tx.CountChildren(ctx, parent, itemsCollection, inConversation,
-			docstore.Filter{Field: rules.FieldCompleted, Operator: "==", Value: true})
-		if err != nil {
-			return err
-		}
-		// Soft-deleted rows are rare: read that subset and subtract it, which needs no
-		// composite index for a filtered aggregation.
-		removed, err := scanItems(tx.ScanChildren, parent, itemScan{
-			filters: []docstore.Filter{inConversation, {Field: rules.FieldDeleted, Operator: "==", Value: true}},
-			fields:  []string{rules.FieldCompleted, rules.FieldDeleted}, maxDocs: int(^uint(0) >> 1), raw: true,
+		rows, err := scanItems(tx.ScanChildren, parent, itemScan{
+			filters: []docstore.Filter{{Field: rules.FieldConversationID, Operator: "==", Value: conversationID}},
+			fields:  append(rules.HiddenReadFields(), rules.FieldCompleted, rules.FieldDeleted), maxDocs: int(^uint(0) >> 1), raw: true,
 		})
 		if err != nil {
 			return err
 		}
-		var removedCompleted int64
-		for _, row := range removed {
-			if rules.Truthy(row.Fields[rules.FieldCompleted]) {
-				removedCompleted++
-			}
-		}
-		counts = rules.CountLive(total, completed, int64(len(removed)), removedCompleted)
+		counts = rules.CountLive(rows)
 		return nil
 	})
 	return counts, err

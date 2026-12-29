@@ -44,6 +44,17 @@ def runtime_manifest(request):
     return loader, manifest
 
 
+def test_prod_listen_drain_fits_http_timeout(runtime_manifest):
+    loader, manifest = runtime_manifest
+    listen = manifest['environments']['prod']['gke']['backend-listen']
+    values = yaml.load((ROOT / listen['values_file']).read_text(), Loader=loader)
+    key = 'LISTEN_DRAIN_JITTER_SECONDS'
+    window = listen['env'][key]['value']
+    assert [entry for entry in values['env'] if entry['name'] == key] == [{'name': key, 'value': window}]
+    # Allow 10s scheduling slack before the default TimeoutMiddleware POST deadline.
+    assert 0 < float(window) <= 120 - 20 - 10 - 10
+
+
 def test_stable_recovery_flag_is_scoped_to_prod_listen(runtime_manifest):
     flag = 'STT_FAILOVER_RECOVERY_ENABLED'
     loader, manifest = runtime_manifest
@@ -88,7 +99,7 @@ def test_stable_recovery_code_default_remains_off(monkeypatch, value):
         current_recovery_enabled.reset(token)
 
 
-def test_idle_close_uses_code_default_in_every_environment(runtime_manifest):
+def test_idle_close_prod_listen_uses_twenty_seconds_and_other_environments_use_the_default(runtime_manifest):
     flag = 'SONIOX_IDLE_CLOSE_SECONDS'
     loader, manifest = runtime_manifest
 
@@ -103,9 +114,11 @@ def test_idle_close_uses_code_default_in_every_environment(runtime_manifest):
             for index, value in enumerate(node):
                 yield from declarations(value, (*path, index))
 
-    # The code default (45 s, on) governs every environment; a declaration
-    # would only be needed for a value that differs from it.
-    assert dict(declarations(manifest)) == {}
+    # Prod listen closes idle Soniox transports at the 20 s floor (SCA-3656); dev
+    # and every other host keep the 45 s code default.
+    assert dict(declarations(manifest)) == {
+        ('environments', 'prod', 'gke', 'backend-listen', 'env'): {'value': '20', 'category': 'rollout'}
+    }
     prod_values = yaml.load(
         (ROOT / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml').read_text(),
         Loader=loader,
@@ -114,7 +127,7 @@ def test_idle_close_uses_code_default_in_every_environment(runtime_manifest):
         (ROOT / 'backend/charts/backend-listen/dev_omi_backend_listen_values.yaml').read_text(),
         Loader=loader,
     )
-    assert [entry for entry in prod_values['env'] if entry['name'] == flag] == []
+    assert [entry for entry in prod_values['env'] if entry['name'] == flag] == [{'name': flag, 'value': '20'}]
     assert [entry for entry in dev_values['env'] if entry['name'] == flag] == []
 
 
@@ -154,8 +167,16 @@ def test_canary_renders_only_independent_pinned_deployment(environment):
     container = pod['spec']['containers'][0]
     assert container['image'] == IMAGE
     assert container['resources'] == baseline['spec']['template']['spec']['containers'][0]['resources']
-    assert pod['spec']['terminationGracePeriodSeconds'] == 120
-    assert container['lifecycle']['preStop']['exec']['command'] == ['sh', '-c', 'sleep 15']
+    assert pod['spec']['terminationGracePeriodSeconds'] == 360
+    assert container['lifecycle']['preStop']['exec']['command'] == [
+        'curl',
+        '-sf',
+        '-m',
+        '220',
+        '-X',
+        'POST',
+        'http://127.0.0.1:8080/__internal/drain?wait=true',
+    ]
     assert [e for e in container['env'] if e['name'] == 'STT_FAILOVER_RECOVERY_ENABLED'] == [
         {'name': 'STT_FAILOVER_RECOVERY_ENABLED', 'value': 'true'}
     ]

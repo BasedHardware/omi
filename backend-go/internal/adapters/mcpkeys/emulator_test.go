@@ -34,7 +34,7 @@ func (s *emulatorKeys) FindByHash(ctx context.Context, hash string) (string, map
 	rows, err := s.docs.ScanCollection(ctx, docstore.GroupScan{
 		Collection: emulatorKeyCollection, Limit: 1,
 		Filters: []docstore.Filter{{Field: "hashed_key", Operator: "==", Value: hash}},
-		Fields:  []string{"user_id", "app_id", "scopes", "explicit_scopes"},
+		Fields:  []string{"user_id", "app_id", "scopes", "explicit_scopes", "created_at"},
 	})
 	if err != nil || len(rows) == 0 {
 		return "", nil, false, err
@@ -109,7 +109,7 @@ func TestFirestoreTouchAndRedisCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertOnlyTimestamp(t, before, getDoc(t, fs, ref), now)
-	const expected = `{"user_id": "uid-test-mcp", "scopes": ["action_items.read", "goals.read", "memories.read"], "key_id": "key-test-mcp", "app_id": "renamed-app", "memory_grant_seeded": true, "auth_context_version": 3, "agent": "perplexity"}`
+	const expected = `{"user_id": "uid-test-mcp", "scopes": ["action_items.read", "goals.read", "memories.read"], "key_id": "key-test-mcp", "app_id": "renamed-app", "memory_grant_seeded": true, "auth_context_version": 4, "agent": "perplexity"}`
 	reply := command(t, redis, "GET", contextKey(digest))
 	if reply.Str != expected || command(t, redis, "GET", legacyKey(digest)).Str != uid {
 		t.Fatalf("cache=%q", reply.Str)

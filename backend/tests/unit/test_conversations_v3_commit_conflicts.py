@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from database import conversations_v3 as store, conversations_v3_leases as leases
-from utils.conversations.v3 import Conflict, adoption, service
+from utils.conversations.v3 import Conflict, adoption, metrics, service
 from tests.unit.test_conversations_v3_review import AT, MemoryQuery, builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import L, R, strict  # noqa: F401
 
@@ -293,7 +293,9 @@ async def test_paid_outline_is_kept_when_the_commit_conflicts(builder, monkeypat
     _, messages = builder
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
     saved = []
-    monkeypatch.setattr(store, 'save_outline', lambda uid, token, fp, entries: saved.append((fp, entries)))
+    monkeypatch.setattr(
+        store, 'save_outline', lambda uid, token, fp, entries, **kw: saved.append((fp, entries, kw.get('extra')))
+    )
 
     def conflict(*a, **kw):
         raise Conflict('target_exists')
@@ -303,6 +305,7 @@ async def test_paid_outline_is_kept_when_the_commit_conflicts(builder, monkeypat
     await service.reconcile('u')
     assert len(messages) == 1
     assert len(saved) == 1 and saved[0][1][0]['title'] == 'A plan'
+    assert saved[0][2]['lines_key'] == saved[0][0]  # the saved row is found by its lines key on the next pass
 
 
 def test_backoff_is_fenced_doubles_to_an_hour_and_a_commit_clears_it(strict):
@@ -349,6 +352,9 @@ def test_saved_outline_survives_and_is_fenced(strict, monkeypatch):
     store.save_outline('synthetic', token, 'fp', [{'title': 'kept'}], firestore_client=strict)
     cache = json.loads(strict.rows[L]['outline_cache'])
     assert [c['entries'] for c in cache if c['fingerprint'] == 'fp'] == [[{'title': 'kept'}]]
+    store.save_outline('synthetic', token, 'lk', [], extra={'lines_key': 'lk', 'c_lines': 3}, firestore_client=strict)
+    cache = json.loads(strict.rows[L]['outline_cache'])
+    assert cache[-1] == {'fingerprint': 'lk', 'entries': [], 'lines_key': 'lk', 'c_lines': 3}
     leases.release('synthetic', 'builder', token, firestore_client=strict)
     with pytest.raises(Conflict, match='lease_lost'):
         store.save_outline('synthetic', token, 'fp', [], firestore_client=strict)
@@ -502,6 +508,29 @@ async def test_oversized_document_parks_the_owner_instead_of_retrying(builder, m
     monkeypatch.setattr(store, 'record_blocked', lambda uid, token, why, **kw: blocked.append(why))
     assert await service.reconcile('u') == 'blocked'
     assert blocked == ['document_too_large']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'hours, on_open, stopped',
+    [(0, False, 'under_a_day'), (23.9, False, 'under_a_day'), (24, False, 'over_a_day'), (48, True, 'under_a_day')],
+)
+async def test_a_park_counts_whether_the_builder_has_stood_still_for_a_day(
+    builder, monkeypatch, hours, on_open, stopped
+):
+    def refuse(*a, **kw):
+        raise Conflict('v3_derived_budget')
+
+    def counted():
+        labels = ('under_a_day', 'over_a_day')
+        return {label: metrics.BLOCKED.labels('v3_derived_budget', label)._value.get() for label in labels}
+
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
+    monkeypatch.setattr(service, '_commit', refuse)
+    monkeypatch.setattr(store, 'record_blocked', lambda *a, **kw: datetime.now(timezone.utc) - timedelta(hours=hours))
+    before = counted()
+    assert await service.reconcile('u', on_open=on_open) == 'blocked'
+    assert counted() == {**before, stopped: before[stopped] + 1}
 
 
 def test_other_invalid_arguments_still_raise(monkeypatch):

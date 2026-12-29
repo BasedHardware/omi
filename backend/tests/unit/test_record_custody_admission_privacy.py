@@ -15,6 +15,7 @@ from database import record_custody_append as custody
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_record_token_lease import PATH, ROW
+from utils.capture import coverage_endpoint  # noqa: F401 - bind the real executor before the sync harness stubs it
 from utils.sync import record_token_lease as request
 
 
@@ -160,6 +161,7 @@ def sync_router(monkeypatch):
         monkeypatch.setattr(module, 'custody_lease', request)
         module.prepare_sync_uploads = lambda files, uid: files
         module.memoized_record_wait = AsyncMock(return_value=None)
+        module.early_session_conflict = SimpleNamespace(refusal=AsyncMock(return_value=None))  # Full route.
         module.get_sync_ledger_fence_mode = lambda: module.SyncLedgerFenceMode.ACTIVE
         module.resolve_client_device = lambda **kw: SimpleNamespace(
             client_device_id='synthetic-device', platform='synthetic', device_hash='synthetic', app_version='synthetic'

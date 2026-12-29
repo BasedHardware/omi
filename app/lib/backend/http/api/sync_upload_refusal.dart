@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api_result.dart';
@@ -82,7 +83,7 @@ bool isRecordingScopedSyncWaitReasonCode(String? reasonCode) => reasonCode == re
 final _serverCode = RegExp(r'^[a-z][a-z0-9_]{0,63}$');
 
 /// The top-level server code. Only [isRecordingScopedSyncWaitReasonCode] grants
-/// a recording-scoped wait. Every other code is diagnostic only.
+/// a recording-scoped wait. A conflict can separately hold a single file.
 String? syncUploadServerWaitReasonCode(http.Response response) {
   try {
     final decoded = jsonDecode(response.body);
@@ -93,6 +94,14 @@ String? syncUploadServerWaitReasonCode(http.Response response) {
   } catch (_) {}
   return null;
 }
+
+/// Keep the submitted WAL on disk. Only an unresolved record may be probed again.
+const _retainLocalCodes = {
+  'record_capture_privacy_blocked',
+  'sync_batch_privacy_blocked',
+  'record_capture_conflict',
+  'record_capture_byok_conflict',
+};
 
 /// The server's per-recording pacing for a recording-scoped 5xx wait, else null.
 int? syncUploadServerWaitSeconds(http.Response response) {
@@ -106,12 +115,20 @@ int? syncUploadServerWaitSeconds(http.Response response) {
   return null;
 }
 
-/// Parse a Retry-After header expressed in delta-seconds. Returns null for an
-/// absent or non-integer (HTTP-date) value; the caller falls back to a default.
+/// Retry-After can carry delta seconds or an HTTP date.
 int? syncRetryAfterSeconds(http.Response response) {
   final raw = response.headers['retry-after'];
   if (raw == null) return null;
-  return int.tryParse(raw.trim());
+  final seconds = int.tryParse(raw.trim());
+  if (seconds != null) return seconds;
+  try {
+    final delay = HttpDate.parse(raw.trim()).difference(DateTime.now()).inMilliseconds;
+    return delay <= 0 ? null : (delay / 1000).ceil();
+  } on HttpException {
+    return null;
+  } on FormatException {
+    return null;
+  }
 }
 
 /// Every body code the upload routes answer with: `BODY_CODES` in
@@ -168,20 +185,54 @@ class SyncUploadHttpException implements Exception {
   /// Body pacing for one recording's wait; never an account cooldown.
   final int? recordingWaitSeconds;
 
+  /// The coverage precheck can decline locally without an HTTP refusal.
+  final bool localWait;
+
+  /// A record can still gain processing jobs after the ordinary wait deadline.
+  final bool allowDailyRetry;
+
+  /// Only an explicit account opt-out can be reconsidered after enabling sync.
+  final bool accountSyncDisabled;
+
   /// The body code of a 4xx refusal ([SyncUploadRefusalBody.serverCode]). Analytics only;
   /// [reasonCode] stays the closed token the ledger and the cooldown read.
   final String? serverCode;
 
   const SyncUploadHttpException(this.statusCode, this.message,
-      {this.retryAfterSeconds, this.reasonCode, this.recordingWaitSeconds, this.serverCode});
+      {this.retryAfterSeconds,
+      this.reasonCode,
+      this.recordingWaitSeconds,
+      this.serverCode,
+      this.localWait = false,
+      this.accountSyncDisabled = false,
+      this.allowDailyRetry = false});
 
-  factory SyncUploadHttpException.server(http.Response response) => SyncUploadHttpException(
-        response.statusCode,
-        'Server is temporarily unavailable',
-        retryAfterSeconds: syncRetryAfterSeconds(response),
-        reasonCode: syncUploadServerWaitReasonCode(response),
-        recordingWaitSeconds: syncUploadServerWaitSeconds(response),
-      );
+  factory SyncUploadHttpException.refused(http.Response response) {
+    final conflict = response.statusCode == 409 ? syncUploadServerWaitReasonCode(response) : null;
+    return SyncUploadHttpException(
+      response.statusCode,
+      'Upload failed unexpectedly',
+      reasonCode: _retainLocalCodes.contains(conflict) ? 'retain_local_audio' : null,
+      allowDailyRetry: conflict == 'record_capture_conflict',
+      accountSyncDisabled: (conflict == 'record_capture_privacy_blocked' || conflict == 'sync_batch_privacy_blocked') &&
+          response.headers['x-omi-sync-disabled'] == 'account',
+      serverCode: syncUploadRefusalServerCode(response),
+    );
+  }
+
+  factory SyncUploadHttpException.server(http.Response response) {
+    final reason = syncUploadServerWaitReasonCode(response);
+    return SyncUploadHttpException(
+      response.statusCode,
+      'Server is temporarily unavailable',
+      retryAfterSeconds: syncRetryAfterSeconds(response),
+      reasonCode: reason,
+      allowDailyRetry: response.statusCode == 503 &&
+          reason == recordCapturePending &&
+          response.headers['x-omi-record-retry'] == 'missing-jobs-v1',
+      recordingWaitSeconds: syncUploadServerWaitSeconds(response),
+    );
+  }
 
   @override
   String toString() => 'SyncUploadHttpException(status=$statusCode): $message';

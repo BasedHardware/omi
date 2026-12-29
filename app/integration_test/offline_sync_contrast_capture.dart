@@ -60,6 +60,7 @@ class _ContrastCaptureState extends State<_ContrastCapture> {
                         onFreeUpSpace: () {},
                         onDeletePendingOnPhone: () {},
                         onDeletePendingOnOmi: () {},
+                        onDeleteSavedBackups: () {},
                         onDeleteAll: () {},
                       ),
                     ),

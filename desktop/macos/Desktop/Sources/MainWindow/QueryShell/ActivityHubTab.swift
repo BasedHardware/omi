@@ -74,6 +74,12 @@ struct ActivityHubTab: View {
                       let updated = try await APIClient.shared.reprocessConversation(conversationId: conversation.id)
                       appState.replaceConversation(updated)
                       failurePlacement.remember([updated], for: AuthState.shared.userId)
+                    },
+                    refused: { conversation in
+                      appState.processingWatcher.reprocessStarted(conversation.id)
+                      await failurePlacement.retryRefused(conversation) {
+                        await refreshRefusedConversation(conversation)
+                      }
                     }
                   )
                 }
@@ -115,6 +121,20 @@ struct ActivityHubTab: View {
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
       Task { await refreshAttention() }
     }
+  }
+
+  /// The list says which step a row is at; only a row it has not loaded is read on its own.
+  private func refreshRefusedConversation(_ conversation: ServerConversation) async {
+    let owner = placementAuth.userId
+    await appState.refreshConversations()
+    guard !appState.conversations.contains(where: { $0.id == conversation.id }),
+      var fresh = await appState.loadConversation(id: conversation.id)
+    else { return }
+    // A detail carries no Home step. Finished without a summary is not a recovery.
+    if fresh.homeStep == nil && fresh.status == .completed && fresh.overview.isEmpty {
+      fresh.homeStep = conversation.homeStep
+    }
+    failurePlacement.remember([fresh], for: owner)
   }
 
   private func refreshAttention() async {

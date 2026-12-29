@@ -59,7 +59,7 @@ Future<int?> showSingleTapActionSheet(BuildContext context, {required int curren
 }
 
 /// Lets the reader pick what a double tap on the device does.
-/// Codes: 0 end, 1 mute, 2 star, 3 off. Resolves to the chosen code, or null when dismissed.
+/// Codes: 0 end, 1 mute, 2 star, 3 ask Omi, 4 off. Resolves to the chosen code, or null when dismissed.
 Future<int?> showDoubleTapActionSheet(
   BuildContext context, {
   required int current,
@@ -70,7 +70,8 @@ Future<int?> showDoubleTapActionSheet(
     l10n.endAndProcess,
     l10n.deviceOnboardingMuteUnmute,
     l10n.starOngoing,
-    if (includeOff || current == 3) l10n.off,
+    l10n.doubleTapAskOmi,
+    if (includeOff || current == 4) l10n.off,
   ];
   return showOmiSheet<int>(
     context: context,
@@ -94,7 +95,7 @@ Future<int?> showDoubleTapActionSheet(
   );
 }
 
-/// Triple tap remapping. Same encoding as double tap (0 end, 1 mute, 2 star, 3 off).
+/// Triple tap remapping (0 end, 1 mute, 2 star, 3 off).
 Future<int?> showTripleTapActionSheet(BuildContext context, {required int current}) {
   final l10n = context.l10n;
   final options = [
@@ -130,7 +131,7 @@ Future<void> showLedBrightnessSheet(
   BuildContext context, {
   required double initial,
   required ValueChanged<double> onChanged,
-  required ValueChanged<double> onChangeEnd,
+  required Future<double?> Function(double) onChangeEnd,
 }) {
   return showOmiSheet<void>(
     context: context,
@@ -153,7 +154,7 @@ Future<void> showMicGainSheet(
   BuildContext context, {
   required double initial,
   required ValueChanged<double> onChanged,
-  required ValueChanged<double> onChangeEnd,
+  required Future<double?> Function(double) onChangeEnd,
 }) {
   return showOmiSheet<void>(
     context: context,
@@ -194,14 +195,35 @@ class _LevelSheetBody extends StatefulWidget {
   final String Function(BuildContext context) minLabel;
   final List<(String, double)> Function(BuildContext context)? presets;
   final ValueChanged<double> onChanged;
-  final ValueChanged<double> onChangeEnd;
+  final Future<double?> Function(double) onChangeEnd;
 
   @override
   State<_LevelSheetBody> createState() => _LevelSheetBodyState();
 }
 
 class _LevelSheetBodyState extends State<_LevelSheetBody> {
-  late double _value = widget.initial;
+  late double _confirmed = widget.initial;
+  late double _value = _confirmed;
+  bool _saving = false;
+
+  Future<void> _commit(double value) async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _value = value;
+    });
+    final actual = await widget.onChangeEnd(value);
+    if (!mounted) return;
+    if (actual == null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _saving = false;
+      _confirmed = actual;
+      _value = _confirmed;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -237,11 +259,13 @@ class _LevelSheetBodyState extends State<_LevelSheetBody> {
             max: widget.max,
             divisions: widget.divisions,
             label: widget.valueLabel(context, _value),
-            onChanged: (value) {
-              setState(() => _value = value);
-              widget.onChanged(value);
-            },
-            onChangeEnd: widget.onChangeEnd,
+            onChanged: _saving
+                ? null
+                : (value) {
+                    setState(() => _value = value);
+                    widget.onChanged(value);
+                  },
+            onChangeEnd: _commit,
           ),
         ),
         Row(
@@ -267,10 +291,7 @@ class _LevelSheetBodyState extends State<_LevelSheetBody> {
   }
 
   Widget _presetButton(String label, double level) {
-    void select() {
-      setState(() => _value = level);
-      widget.onChangeEnd(level);
-    }
+    final select = _saving ? null : () => _commit(level);
 
     final selected = _value.round() == level.round();
     return Semantics(

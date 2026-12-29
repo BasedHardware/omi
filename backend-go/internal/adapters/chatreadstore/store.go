@@ -4,6 +4,9 @@ package chatreadstore
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Row is a stored document. No Firestore paths leave the snapshot.
@@ -141,7 +144,7 @@ func (s Snapshot) attach(rows []Row, key, collection string) error {
 			if err := s.load(cache, collection, id); err != nil {
 				return err
 			}
-			if doc := cache[id]; doc != nil {
+			if doc := cache[id]; doc != nil && !playback.Quarantined(doc) {
 				linked = append(linked, doc)
 			}
 		}
@@ -178,17 +181,6 @@ func ParseShare(value string) (Share, bool) {
 	return share, err == nil && segment(share.UID) && share.IDs != nil
 }
 
-func truth(v any) bool {
-	switch x := v.(type) {
-	case []any:
-		return len(x) > 0
-	case Row:
-		return len(x) > 0
-	default:
-		return v != nil && v != false && v != "" && v != float64(0) && v != int64(0)
-	}
-}
-
 func automatic(row Row) bool {
 	meta := optional[Row](row["metadata"])
 	if raw, ok := row["metadata"].(string); ok {
@@ -197,7 +189,7 @@ func automatic(row Row) bool {
 		}
 	}
 	key := optional[string](meta["continuityKey"])
-	if truth(meta["chatFirstIntentId"]) || truth(meta["chatFirstIntentSource"]) ||
+	if pyvalue.Truthy(meta["chatFirstIntentId"]) || pyvalue.Truthy(meta["chatFirstIntentSource"]) ||
 		meta["origin"] == "proactive_notification" || row["message_source"] == "proactive_notification" ||
 		(row["sender"] == "ai" && strings.HasPrefix(key, "notification:")) {
 		return true
@@ -213,7 +205,7 @@ func automatic(row Row) bool {
 	blocks := optional[[]any](raw)
 	for _, block := range blocks {
 		b := optional[Row](block)
-		if truth(b["coldStartSequence"]) || truth(b["cold_start_sequence"]) {
+		if pyvalue.Truthy(b["coldStartSequence"]) || pyvalue.Truthy(b["cold_start_sequence"]) {
 			return true
 		}
 	}
@@ -241,4 +233,10 @@ func (s Snapshot) load(cache map[string]Row, collection, id string) error {
 		}
 	}
 	return nil
+}
+
+// MCPMessages reads the main app's visible history without selecting a
+// current session or joining attachments and conversation references.
+func (s Snapshot) MCPMessages(limit, offset int) ([]Row, error) {
+	return s.visible(Query{Collection: "messages", Field: "plugin_id", Newest: true}, limit, offset)
 }

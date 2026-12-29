@@ -32,6 +32,16 @@ Daily outcomes are `healthy`, `audit_required`, `accounting_failure`, and
 `incomplete`. The reconcile workflow only reads billing and ledger logs; it
 does not turn on Firestore `DATA_READ` audit logging.
 
+The bill includes the entire App Engine `Cloud Firestore Read Ops%` family in
+requests, including named databases and regional variants. The daily JSON
+reports UTC hours with any project usage (`project_hours`) and with matching
+reads (`read_hours`). On this continuously active project, fewer than 24 project
+hours suggests `export_lag`. With full project coverage, `no_matching_reads`
+calls for checking the SKU, service and unit filters and per-service export
+timing. `partial_reads` means some read hours are missing. Hour coverage cannot
+prove all adjustments have arrived. Only `billing_status=ready` allows scoring.
+A failed request or malformed aggregate reports `query_failed`.
+
 The separate Prometheus counter is `omi_firestore_billed_reads_total`. Do not add
 `omi_firestore_document_reads_total`, `omi_firestore_query_operations_total`,
 `omi_firestore_documents_per_operation`, or
@@ -206,7 +216,7 @@ means batch reads no longer follow completed work: the rolling hourly ratio exce
 completed in that hour. First query: compare
 `sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read"}[1h]))`
 with the same expression using `[1h] offset 1d`, then inspect
-`sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600`.
+`sum(increase(omi_batch_pipeline_completed_audio_seconds_total{job="prod-omi-batch-pipeline-worker"}[1h])) / 3600`. The job selector keeps Go Batch audio (job `prod-omi-workerd`, same metric name) out of the denominator until Go's Firestore reads are in the numerator (SCA-10339).
 Owner: Firestore cost owner, SCA-2173. A firing ticket on introduction is expected;
 keep agent routing (no human page) until the ratio has been below 45,000 once.
 Promotion is a separate reviewed change, not an automatic severity transition.
@@ -404,15 +414,14 @@ entrypoints do that before they read:
 | frame-request-retention-job | `backend/modal/frame_request_retention_job.py` | retention service imports `database._client` |
 | notifications-job | `backend/modal/job.py` | `utils/other/jobs.py` imports `utils/x_connector.py`, which imports `database._client` |
 
-`diarizer`, `parakeet`, `nllb-translation`, and `plugins` do not construct a
+`diarizer`, `parakeet`, and `plugins` do not construct a
 Firestore client.
 
 Production `firestore.Client(` construction is in `backend/database/_client.py`.
 There is no `firebase_admin.firestore.client(` and no product `AsyncClient(`.
 Operator and emulator scripts that call `firestore.Client(` without importing
 `database._client` are not covered. They are not the always-on fleet. Scripts
-that import a module which imports `_client` (for example
-`backend/scripts/enrich_historical_memory_graph.py`) are covered by the class
+that import a module which imports `_client` are covered by the class
 patch. Scripts that do not, including
 `backend/scripts/support/find_stripe_entitlement_mismatches.py` and
 `backend/scripts/scan_wake_word_variants.py`, are not.
@@ -583,8 +592,6 @@ and an overlapping context for the same entrypoint.
 | `routers/dream_sweep.py:canary_dream_agent` (`/v2/dream-agent/canary`) | `@read_origin('job:dream_agent_canary')` |
 | `routers/dream_sweep.py:sweep_dream_agent` (`/v2/dream-agent/sweep`) | `@read_origin('job:dream_agent_sweep')` |
 | `routers/candidate_integration_sweep.py:sweep_candidate_integrations` (`/v2/candidate-integrations/sweep`) | `@read_origin('job:candidate_integration_sweep')` |
-| `routers/feedback_admin.py:generate_yesterdays_feedback_report` (nightly target) | `@read_origin('job:feedback_report_yesterday')` |
-| `routers/feedback_admin.py:generate_feedback_report` (scheduled/manual dated backfill) | `@read_origin('job:feedback_report_generate')` |
 
 Cron HTTP routes already receive their route-template origins without these
 optional job decorators. `main.py` also launches live-STT refresh,

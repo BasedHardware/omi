@@ -11,11 +11,12 @@ import (
 
 // Static plan catalog defaults, checked against the Python catalog.
 const (
-	Basic                  = "basic"
-	BasicDisplayName       = "Free"
-	BasicChatQuestions     = 30
-	FreeMonthlyCalls       = 0
-	FreeMaxDurationSeconds = 300
+	Basic                    = "basic"
+	BasicDisplayName         = "Free"
+	BasicChatQuestions       = 30
+	PlusTranscriptionSeconds = 90_000
+	FreeMonthlyCalls         = 0
+	FreeMaxDurationSeconds   = 300
 )
 
 // ErrSubscription reports a stored row that cannot be parsed.
@@ -23,6 +24,15 @@ var ErrSubscription = errors.New("entitlements: malformed subscription")
 
 // ErrGrant reports an applicable grant that cannot be read.
 var ErrGrant = errors.New("entitlements: malformed referral grant")
+
+// UnlimitedTranscription reports whether the catalog grants uncapped transcription.
+func UnlimitedTranscription(plan string) bool {
+	switch plan {
+	case "unlimited", "unlimited_v2", "architect", "operator":
+		return true
+	}
+	return false
+}
 
 // PhoneProfile accepts a validated plan ID or the empty ID for an inactive subscription.
 func PhoneProfile(plan string) string {
@@ -318,4 +328,71 @@ func grantActive(now time.Time, raw any) (bool, error) {
 
 func beforeNow(seconds int64, now time.Time) bool {
 	return seconds < now.Unix() || (seconds == now.Unix() && now.Nanosecond() != 0)
+}
+
+// AccountPlan is the owner's plan as audio admission reserves it.
+type AccountPlan struct {
+	ID        string
+	PaidUntil int64
+	NewFree   bool
+}
+
+// ObserveAccountPlan resolves a users document at now. A plan without a paid
+// period is Basic, and only then does the new-free grant apply.
+func ObserveAccountPlan(user map[string]any, now time.Time) (AccountPlan, error) {
+	sub, err := EffectiveSubscription(user, now, false)
+	if err != nil {
+		return AccountPlan{}, err
+	}
+	id, err := sub.ValidPlan(now, nil)
+	if err != nil {
+		return AccountPlan{}, err
+	}
+	if id != "" && id != Basic && sub.End != nil {
+		return AccountPlan{ID: id, PaidUntil: *sub.End}, nil
+	}
+	return AccountPlan{ID: Basic, NewFree: user["new_free_transcription_grant"] == true}, nil
+}
+
+// EffectiveSubscription applies config/subscription_promo.py before the final
+// period check. A commercial row without an end suppresses the promo even
+// though ValidPlan subsequently falls back to Basic.
+func EffectiveSubscription(user map[string]any, now time.Time, retirePro bool) (Subscription, error) {
+	sub, err := ParseSubscription(user, retirePro)
+	if err != nil || (sub.Plan != Basic && sub.Active && (sub.End == nil || !beforeNow(*sub.End, now))) {
+		return sub, err
+	}
+	promo, ok := user["subscription_promo"].(map[string]any)
+	if !ok {
+		return sub, nil
+	}
+	id, valid := parsePlan(promo, true)
+	if !valid || id == Basic || (promo["status"] != nil && promo["status"] != "active") {
+		return sub, nil
+	}
+	end, err := promoTime(promo["expires_at"])
+	if err != nil || end == 0 {
+		return sub, err
+	}
+	start, err := promoTime(promo["granted_at"])
+	if err != nil || (promo["granted_at"] != nil && start == 0) || start > now.Unix() || end <= now.Unix() {
+		return sub, err
+	}
+	return Subscription{Plan: id, Active: true, End: &end}, nil
+}
+
+func promoTime(raw any) (int64, error) {
+	var ts int64
+	switch value := raw.(type) {
+	case time.Time:
+		ts = value.Unix()
+	case int64:
+		ts = value
+	case float64:
+		if math.IsNaN(value) || math.IsInf(value, 0) || value >= float64(math.MaxInt64) {
+			return 0, ErrSubscription
+		}
+		ts = int64(value)
+	}
+	return max(ts, 0), nil
 }

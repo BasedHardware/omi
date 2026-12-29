@@ -86,6 +86,10 @@ def schema(registry):
             {
                 **amounts,
                 'ring': {**obj(ring_fields), 'required': ['drain_cohort', 'fw_band', 'fill_ratio', 'full_observed']},
+                'upload_files': {
+                    **obj(dict.fromkeys(snapshot['upload_files'], dict(count, maximum=100_000))),
+                    'required': [],
+                },
             }
         ),
         'required': [],

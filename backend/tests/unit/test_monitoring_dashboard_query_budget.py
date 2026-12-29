@@ -147,7 +147,8 @@ def test_collapsed_rows_nest_their_panels():
 
 
 PTT_JOURNEY = 'journey="realtime_voice"'
-PTT_SCRAPE_JOB = 'job="cloud-run-application-metrics"'
+# PTT panels read gmp-cloud-run (SCA-3881): the GMP Cloud Run job, not the in-cluster copy-back job.
+PTT_SCRAPE_JOB = 'job="omi-cloud-run-application-metrics"'
 
 
 def _ptt_exprs(doc):

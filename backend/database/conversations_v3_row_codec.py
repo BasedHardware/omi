@@ -61,6 +61,7 @@ def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) 
         segments = conversations.decode_transcript_segments_verified(
             uid, raw_transcript or [], bool(data.get('transcript_segments_compressed'))
         )
+    receipt = data.get('action_item_refresh')
     data = conversations.prepare_conversation_for_read(data, uid)
     if data is None:
         raise Conflict('recording_decode_unavailable')
@@ -70,8 +71,14 @@ def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) 
         data['transcript_segments'] = segments
     if multipart:
         data[transcript_multipart.PRIOR_FIELD] = raw_transcript
+        data['_v3_multipart_parent_id'] = snapshot.id
         if defer_multipart:
             data[DEFERRED_PARTS] = (snapshot, transcript_multipart.current_read_deadline())
+    if receipt is not None:
+        # Only the size check needs this. The writer reads its own revision-fenced copy.
+        from utils.firestore_document_size import estimate_firestore_value_bytes
+
+        data['_v3_task_receipt_bytes'] = estimate_firestore_value_bytes(receipt)
     data['_v3_revision'] = snapshot.update_time
     data[collisions.FIELDS_KEY] = loaded_fields
     return data

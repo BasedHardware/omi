@@ -843,7 +843,6 @@ def test_paid_notes_receipt_replays_once_and_is_erased_with_account(db, headers,
     provider = FakeChatCompletionProvider([metered_success(ProviderRef(provider='openai', model='fixture-notes'))])
     use_providers(monkeypatch, provider)
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: db)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
     monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *_args, **_kwargs: None)
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
     attempts = db.collection(ATTEMPTS_COLLECTION).where(filter=firestore.FieldFilter('keyed_notes_owner', '==', uid))

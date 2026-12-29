@@ -1,8 +1,10 @@
 package main
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -23,18 +25,41 @@ const (
 	reasonShutdown       = "shutdown"
 	reasonFrameTooLarge  = "frame_too_large"
 	reasonOwnerDeleting  = "owner_deleting"
+	// reasonCustody: a private-cloud window's storage outcome is unknown, or the owner's
+	// deletion fence refused it; the socket closes 1011 and its token stays held.
+	reasonCustody = "custody"
 )
 
 type metrics struct {
-	registry             *prometheus.Registry
-	active               prometheus.Gauge
-	sessions             *prometheus.CounterVec
-	frames               *prometheus.CounterVec
-	drops                *prometheus.CounterVec
-	dropBytes            *prometheus.CounterVec
-	dispatch             *prometheus.CounterVec
-	unported             *prometheus.CounterVec
-	finalizationRequests *prometheus.CounterVec
+	closeRefused                                     *prometheus.CounterVec
+	closeFull, closeExpired                          prometheus.Counter
+	closeLate                                        prometheus.Gauge
+	replayConflicts                                  prometheus.Counter
+	codecDecisions                                   *prometheus.CounterVec
+	codecInput, codecSaved, codecFallback            prometheus.Counter
+	codecSeconds                                     prometheus.Histogram
+	codecStages, codecOvershoot                      *prometheus.HistogramVec
+	journeyAccepted, journeyFailed                   prometheus.Counter
+	journeyTerminal                                  *prometheus.CounterVec
+	journeyLatency                                   *prometheus.HistogramVec
+	httpRequests                                     *prometheus.CounterVec
+	httpResponse                                     prometheus.Histogram
+	queueDrops, queueBytes, debtWrites, sealRefusals *prometheus.CounterVec
+	workDuration                                     *prometheus.HistogramVec
+	workStalls                                       *prometheus.CounterVec
+	stalled                                          *prometheus.GaugeVec
+	auth, socketFrames, socketClosed                 *prometheus.CounterVec
+	pythonActive                                     prometheus.Gauge
+	registry                                         *prometheus.Registry
+	ready, draining                                  prometheus.Gauge
+	active                                           prometheus.Gauge
+	sessions                                         *prometheus.CounterVec
+	frames                                           *prometheus.CounterVec
+	drops                                            *prometheus.CounterVec
+	dropBytes                                        *prometheus.CounterVec
+	dispatch                                         *prometheus.CounterVec
+	unported                                         *prometheus.CounterVec
+	finalizationRequests                             *prometheus.CounterVec
 
 	settingsReads        *prometheus.CounterVec
 	firestoreReads       *prometheus.CounterVec
@@ -45,11 +70,28 @@ type metrics struct {
 	fcmNotifications     *prometheus.CounterVec
 	fcmDevices           *prometheus.CounterVec
 	speakerLearningTasks *prometheus.CounterVec
+
+	pcmInflight, pcmLimit, lastRisk                     prometheus.Gauge
+	audioCommitted                                      prometheus.Counter
+	pcmRefused, audioFailed, prevented, barrierFailures *prometheus.CounterVec
+	custodyWindows                                      *prometheus.CounterVec
+	unreceiptedSessions                                 *prometheus.CounterVec
+	custodyTokens                                       *prometheus.CounterVec
+	custodySeals                                        *prometheus.CounterVec
+	custodyDrains                                       *prometheus.CounterVec
+	custodyAbandons                                     *prometheus.CounterVec
+	custodyDrainsRetained                               prometheus.Gauge
+	custodyDebt                                         *prometheus.CounterVec
+	// custodyRecoveryRefused counts late frames on a pre-policy record that pushdrecord
+	// refused before any write (D4): a non-zero count halts ramp advancement.
+	custodyRecoveryRefused prometheus.Counter
 }
 
 func newMetrics() *metrics {
 	m := &metrics{
 		registry: prometheus.NewRegistry(),
+		ready:    prometheus.NewGauge(prometheus.GaugeOpts{Name: "pusher_ready", Help: "1 = serving new traffic, 0 = draining"}),
+		draining: prometheus.NewGauge(prometheus.GaugeOpts{Name: "pusher_drain_in_progress", Help: "1 = drain initiated, readiness closed"}),
 		active: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "omi_pushd_active_ws_connections", Help: "Open /v1/trigger/listen sockets.",
 		}),
@@ -105,9 +147,16 @@ func newMetrics() *metrics {
 			Name: "omi_pushd_fcm_device_sends_total", Help: "FCM device sends by final firebase_admin platform code, or OK.",
 		}, []string{"code"}),
 	}
-	m.registry.MustRegister(m.active, m.sessions, m.frames, m.drops, m.dropBytes, m.dispatch, m.unported, m.finalizationRequests,
+	m.ready.Set(1)
+	m.registry.MustRegister(m.ready, m.draining, m.active, m.sessions, m.frames, m.drops, m.dropBytes, m.dispatch, m.unported, m.finalizationRequests,
 		m.settingsReads, m.firestoreReads, m.firestoreWrites, m.portSeconds, m.webhookDeliveries, m.webhookAttempts, m.fcmNotifications, m.fcmDevices, m.speakerLearningTasks,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	m.registerSocketMetrics()
+	m.registerJourney()
+	m.registerWorkMetrics()
+	m.registerStoragePCM()
+	m.registerCodec()
+	m.registerCustody()
 	for _, q := range []string{pushd.QueueTranscript, pushd.QueueSpeaker, pushd.QueueAudioBytes,
 		pushd.QueueAppBuffer, pushd.QueueWebhookBuffer} {
 		m.drops.WithLabelValues(q)
@@ -121,10 +170,59 @@ func newMetrics() *metrics {
 	return m
 }
 
+// registerCustody adds the private-cloud custody metrics (custody_session.go,
+// drain_registry.go). Every label is a closed set.
+func (m *metrics) registerCustody() {
+	m.registerCloseAdmission()
+	m.unreceiptedSessions = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_live_audio_unreceipted_sessions_total",
+		Help: "Live audio sessions ending with audio without a stored receipt",
+	}, []string{"reason", "bucket_mode"})
+	for _, reason := range []string{"deletion_gate", "write_error", "overlap", "other"} {
+		for _, mode := range []string{"private", "regional", "unknown"} {
+			m.unreceiptedSessions.WithLabelValues(reason, mode)
+		}
+	}
+	m.custodyWindows = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_windows_total",
+		Help: "Private-cloud windows by outcome: committed, deleted, fenced, unresolved, refused.",
+	}, []string{"outcome"})
+	m.custodyTokens = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_token_calls_total",
+		Help: "Producer-token calls by operation (begin, renew, clear, seal, mark_failed, abandon, late_append) and result.",
+	}, []string{"op", "result"})
+	m.custodySeals = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_seals_total", Help: "seal_record_audio results: sealed or the refusal reason.",
+	}, []string{"outcome"})
+	m.custodyDrains = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_drains_total",
+		Help: "Closed private-cloud sockets by drain outcome: retained, completed, cancelled, capacity, held, fenced, unsettled.",
+	}, []string{"outcome"})
+	m.custodyAbandons = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_abandons_total",
+		Help: "Settled sockets' abandon runs by outcome: abandoned, cancelled, overflow, queue_expired.",
+	}, []string{"outcome"})
+	m.custodyDrainsRetained = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "omi_pushd_custody_drains_retained", Help: "Closed sockets whose custody drain the process retains (cap 64).",
+	})
+	m.custodyDebt = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_projection_debt_total",
+		Help: "Projection debt markers by result: marked (per conversation), error or fenced (per Mark call).",
+	}, []string{"result"})
+	m.custodyRecoveryRefused = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_recovery_refused_total",
+		Help: "Late frames on a pre-policy record refused before any write: Python's admission_fallback has no Go port.",
+	})
+	m.registry.MustRegister(m.unreceiptedSessions, m.custodyWindows, m.custodyTokens, m.custodySeals, m.custodyDrains, m.custodyAbandons,
+		m.custodyDrainsRetained, m.custodyDebt, m.custodyRecoveryRefused)
+}
+
 // Dropped implements pushd.Observer.
 func (m *metrics) Dropped(queue string, bytes int) {
+	m.queueDrops.WithLabelValues(queue).Inc()
 	m.drops.WithLabelValues(queue).Inc()
 	if bytes > 0 {
+		m.queueBytes.WithLabelValues(queue).Add(float64(bytes))
 		m.dropBytes.WithLabelValues(queue).Add(float64(bytes))
 	}
 }
@@ -158,6 +256,31 @@ func (m *metrics) firestoreRead(op string) {
 	m.firestoreReads.WithLabelValues(op).Inc()
 }
 
-func (m *metrics) handler() http.Handler {
-	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
+func (m *metrics) handler(cfg config) http.Handler {
+	if cfg.mode == modeShadow && cfg.metricsSecret == "" {
+		return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
+	}
+	expose := promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{DisableCompression: true})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		if cfg.metricsSecret == "" || !strings.EqualFold(scheme, "bearer") || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(token)), []byte(cfg.metricsSecret)) != 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			if _, err := w.Write([]byte(`{"detail":"Unauthorized"}`)); err != nil {
+				return
+			}
+			return
+		}
+		r = r.Clone(r.Context())
+		r.Header.Del("Accept")
+		expose.ServeHTTP(textScrape{w}, r)
+	})
+}
+
+// Python always emits the Prometheus 0.0.4 text media type.
+type textScrape struct{ http.ResponseWriter }
+
+func (w textScrape) Write(p []byte) (int, error) {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	return w.ResponseWriter.Write(p)
 }

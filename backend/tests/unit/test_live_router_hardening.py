@@ -927,7 +927,7 @@ def test_reset_fleet_provider_dry_run_uses_namespaced_keys(monkeypatch, capsys):
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-credential')
-    monkeypatch.setattr(module, 'redis', SimpleNamespace(Redis=lambda **_kw: FakeRedis()))
+    monkeypatch.setattr(module, 'create_shared_redis_client', lambda **_kw: FakeRedis())
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'soniox'])
     assert module.main() == 0
     assert 'omi:live-stt:fleet-v2:dev:' in scanned[0]
@@ -1395,7 +1395,7 @@ def test_reset_fleet_provider_rejects_unknown_stage_before_redis(monkeypatch):
     monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-credential')
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
     monkeypatch.setattr(
-        module, 'redis', SimpleNamespace(Redis=lambda **_kw: (_ for _ in ()).throw(AssertionError('no client')))
+        module, 'create_shared_redis_client', lambda **_kw: (_ for _ in ()).throw(AssertionError('no client'))
     )
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'soniox'])
     with pytest.raises(SystemExit):
@@ -1408,7 +1408,7 @@ def test_reset_fleet_provider_rejects_missing_credential_before_redis(monkeypatc
     monkeypatch.delenv('SONIOX_API_KEY', raising=False)
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
     monkeypatch.setattr(
-        module, 'redis', SimpleNamespace(Redis=lambda **_kw: (_ for _ in ()).throw(AssertionError('no client')))
+        module, 'create_shared_redis_client', lambda **_kw: (_ for _ in ()).throw(AssertionError('no client'))
     )
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'soniox'])
     with pytest.raises(SystemExit):
@@ -1421,7 +1421,7 @@ def test_reset_fleet_provider_rejects_parakeet_without_endpoint_before_redis(mon
     monkeypatch.delenv('HOSTED_PARAKEET_API_URL', raising=False)
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
     monkeypatch.setattr(
-        module, 'redis', SimpleNamespace(Redis=lambda **_kw: (_ for _ in ()).throw(AssertionError('no client')))
+        module, 'create_shared_redis_client', lambda **_kw: (_ for _ in ()).throw(AssertionError('no client'))
     )
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'parakeet'])
     with pytest.raises(SystemExit):

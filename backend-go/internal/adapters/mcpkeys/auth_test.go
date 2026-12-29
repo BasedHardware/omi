@@ -208,3 +208,28 @@ func TestStoredIdentityFields(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyReadOnlyCutover(t *testing.T) {
+	cutoff := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	old := cutoff.Add(-time.Second)
+	preset := []string{"conversations.read", "memories.read", "action_items.read", "goals.read"}
+	for _, tc := range []struct {
+		date     any
+		raw      []string
+		upgraded bool
+	}{
+		{old, preset, true}, {cutoff, preset, false}, {nil, preset, false}, {old, preset[:1], false},
+		{old, append(slices.Clone(preset), "memories.write"), false},
+		{old, append(slices.Clone(preset), "people.cleanup"), false},
+		{old, append(slices.Clone(preset), "invalid"), false},
+	} {
+		got := effectiveScopes(map[string]any{"explicit_scopes": true, "scopes": tc.raw, "created_at": tc.date})
+		want := normalizeScopes(tc.raw, true)
+		if tc.upgraded {
+			want = []string{"action_items.read", "chat.read", "conversations.read", "goals.read", "memories.read", "people.read", "screen_activity.read"}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v want %v", got, want)
+		}
+	}
+}

@@ -3,21 +3,40 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from unittest.mock import Mock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
 from database import conversations as conversations_db
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_store import FirestoreTransaction
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from routers import held_local_replay as replay_router
+from utils.other.timeout import TimeoutMiddleware
 from utils.sync import held_local_replay as replay
 
 
-class _FakeTx:
-    def __init__(self, tables: dict[str, dict[str, dict[str, Any]]]):
+class _FakeTx(FirestoreTransaction):
+    def __init__(self, tables, client, conversations):
+        super().__init__(client, 'batch_pipeline_test_held', client.transaction())
+        self.conversations = conversations
         self._tables = tables
+
+    def apply_rejoin(self):
+        for (_, key), patch in self.patches.items():
+            uid, cid = key.split('/')
+            ref = self.client.collection('users').document(uid).collection('conversations').document(cid)
+            self.client.rows[ref.path] = self.conversations.get(uid, cid)
+            self.transaction.update(ref, patch)
+            row = self.client.rows[ref.path]
+            row['transcript_segments'] = conversations_db.decode_transcript_segments_verified(
+                uid, row['transcript_segments'], True
+            )
+            self.conversations.rows[uid, cid] = row
 
     def get(self, table: str, key: str) -> dict[str, Any] | None:
         row = self._tables.setdefault(table, {}).get(key)
@@ -29,6 +48,8 @@ class _FakeTx:
 
 class _FakeBatchStore:
     def __init__(self):
+        self.client = StrictFirestore()
+        self.conversations = _FakeConversationStore()
         self.tables: dict[str, dict[str, dict[str, Any]]] = {'jobs': {}, 'allowance_holds': {}}
 
     def seed_job(self, segment_id: str, row: dict[str, Any]) -> None:
@@ -60,8 +81,10 @@ class _FakeBatchStore:
     def run(self, fn):
         snapshot = deepcopy(self.tables)
         try:
-            tx = _FakeTx(self.tables)
-            return fn(tx)
+            tx = _FakeTx(self.tables, self.client, self.conversations)
+            result = fn(tx)
+            tx.apply_rejoin()
+            return result
         except Exception:
             self.tables = snapshot
             raise
@@ -81,17 +104,23 @@ class _FakeConversationStore:
     def __init__(self):
         self.rows: dict[tuple[str, str], dict[str, Any]] = {}
         self.upsert_calls = 0
+        self.revision = datetime(2026, 12, 24, tzinfo=timezone.utc)
 
     def seed(self, uid: str, cid: str, data: dict[str, Any]) -> None:
         self.rows[(uid, cid)] = deepcopy({'id': cid, **data})
 
     def get(self, uid: str, cid: str, **_kwargs) -> dict[str, Any] | None:
         row = self.rows.get((uid, cid))
-        return deepcopy(row) if row is not None else None
+        if row is None:
+            return None
+        return deepcopy(
+            {**row, 'updated_at': row.get('updated_at') or self.revision, '_recovery_transcript_decoded': True}
+        )
 
-    def upsert(self, uid: str, data: dict[str, Any], **_kwargs) -> None:
+    def upsert(self, uid: str, data: dict[str, Any], **_kwargs) -> bool:
         self.upsert_calls += 1
         self.rows[(uid, data['id'])] = deepcopy(data)
+        return True
 
 
 def _sync_job(uid: str, *, capture_at: float, duration: float = 20.0, bp_id: str = 'bp_661') -> dict[str, Any]:
@@ -144,20 +173,31 @@ def _make_client(
     conv_store: _FakeConversationStore,
     invalidated: list[str],
 ) -> TestClient:
+    def held_replay_snapshot(tx, uid, conversation_id):
+        snapshot = StrictFirestoreSnapshot(tx.conversations.get(uid, conversation_id))
+        snapshot.update_time = tx.conversations.revision
+        return snapshot
+
+    monkeypatch.setattr(replay, 'held_replay_snapshot', held_replay_snapshot)
+    store.conversations = conv_store
     monkeypatch.setattr(replay_router, '_namespace', lambda: 'batch_pipeline_prod')
     monkeypatch.setattr(replay_router, '_store', lambda _ns: store)
     monkeypatch.setattr(replay_router, 'artifacts_for', lambda _store: artifacts)
     monkeypatch.setattr(conversations_db, 'get_conversation', conv_store.get)
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', conv_store.get)
+    monkeypatch.setattr(replay.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     monkeypatch.setattr(replay.conversation_lifecycle, 'create_completed_conversation', conv_store.upsert)
     monkeypatch.setattr(replay, '_invalidate_held_summary_cache', invalidated.append)
 
     app = FastAPI()
     app.include_router(replay_router.router)
+    app.add_middleware(TimeoutMiddleware, methods_timeout={'GET': 30})
     app.dependency_overrides[replay_router.held_replay_uid] = lambda: uid_box[0]
     return TestClient(app)
 
 
-def test_download_uses_the_same_store_for_artifacts_and_held_audio(monkeypatch):
+@pytest.mark.parametrize('elapsed', [1, 75])
+def test_download_uses_the_same_store_for_artifacts_and_held_audio(monkeypatch, caplog, elapsed):
     namespace = 'batch_pipeline_prod'
     store = _FakeBatchStore()
     store.seed_job('seg-1', _sync_job('owner-a', capture_at=1797100000.0))
@@ -174,7 +214,58 @@ def test_download_uses_the_same_store_for_artifacts_and_held_audio(monkeypatch):
     monkeypatch.setattr(replay_router, '_store', store_for)
     monkeypatch.setattr(replay_router, 'artifacts_for', artifacts_for)
 
-    assert replay_router._run_download('owner-a', namespace, 'seg-1') == b'RIFF-wav-1'
+    monkeypatch.setattr(replay_router, 'monotonic', Mock(side_effect=[0, elapsed]))
+    with caplog.at_level('INFO', logger=replay_router.__name__):
+        assert replay_router._run_download('owner-a', namespace, 'seg-1') == b'RIFF-wav-1'
+    slow_events = [message for message in caplog.messages if 'held_audio_slow_preparation' in message]
+    if elapsed == 75:
+        assert slow_events == [
+            'event=held_audio_slow_preparation elapsed_ms=75000 metadata_ms=0 download_ms=0 wav_bytes=10'
+        ]
+    else:
+        assert slow_events == []
+
+
+@pytest.mark.parametrize('reason', ['conversation_deleted', 'recording_privacy_changed'])
+def test_download_unavailable_recording_returns_404(monkeypatch, reason):
+    uid, segment_id, conversation_id = 'owner-a', 'seg-1', 'conversation-1'
+    store = _FakeBatchStore()
+    store.seed_job(segment_id, _live_job(uid, capture_at=1797100000.0, conversation_id=conversation_id))
+    artifacts = _FakeArtifacts({})
+    refusal = BatchPrivacyBlocked(reason, conversation_id=conversation_id)
+    fetch_audio = Mock(side_effect=refusal)
+    monkeypatch.setattr(artifacts, 'fetch_audio', fetch_audio)
+    client = _make_client(
+        monkeypatch,
+        uid_box=[uid],
+        store=store,
+        artifacts=artifacts,
+        conv_store=_FakeConversationStore(),
+        invalidated=[],
+    )
+
+    response = client.get(f'/v2/sync-local-files/held-audio/{segment_id}/audio')
+    assert response.status_code == 404
+    assert response.headers['content-type'] == 'application/json'
+    assert response.json() == {'detail': 'held_unit_not_found'}
+    assert store.tables['jobs'][segment_id]['state'] == 'allowance_held'
+    fetch_audio.assert_called_once()
+
+    with pytest.raises(replay.HeldUnitNotFound, match='^held_unit_not_found$') as caught:
+        replay.fetch_held_unit_audio(uid, segment_id, store=store, artifacts=artifacts)
+    assert caught.value.__cause__ is refusal
+
+
+def test_download_propagates_other_privacy_refusals(monkeypatch):
+    store = _FakeBatchStore()
+    store.seed_job('seg-1', _sync_job('owner-a', capture_at=1797100000.0))
+    artifacts = _FakeArtifacts({})
+    refusal = BatchPrivacyBlocked('privacy_generation_changed')
+    monkeypatch.setattr(artifacts, 'fetch_audio', Mock(side_effect=refusal))
+
+    with pytest.raises(BatchPrivacyBlocked) as caught:
+        replay.fetch_held_unit_audio('owner-a', 'seg-1', store=store, artifacts=artifacts)
+    assert caught.value is refusal
 
 
 def test_cross_account_denial_on_list_audio_and_commit(monkeypatch):
@@ -231,6 +322,7 @@ def test_backend_sync_replay_preserves_bytes_on_failure_and_is_idempotent(monkey
     dl = client.get('/v2/sync-local-files/held-audio/seg-1/audio')
     assert dl.status_code == 200
     assert dl.content == b'RIFF-wav-1'
+    assert int(dl.headers['content-length']) == len(dl.content)
     assert dl.headers['content-type'] == 'audio/wav'
     assert store.tables['jobs']['seg-1']['state'] == 'allowance_held'
     assert store.tables['allowance_holds'][replay.owner_key_for('owner-a')]['held_count'] == 2
@@ -390,6 +482,10 @@ def test_live_lane_59_to_17_rejoin_deduplicates_renders_home_and_rejects_mixed_t
     )
     assert r2.status_code == 200
     assert r2.json()['segment_count'] == 3
+    saved = conv_store.rows[('owner-a', 'conv-17')]
+    assert saved['recorded_end'] == saved['started_at'] + timedelta(seconds=9)
+    assert saved['arrival_at'] == conv17['arrival_at']
+    assert saved['structured'] == conv17['structured']
     assert [s['text'] for s in conv_store.rows[('owner-a', 'conv-17')]['transcript_segments']] == [
         'Earlier live fragment.',
         'Recovered afternoon point one.',
@@ -444,3 +540,297 @@ def test_already_server_committed_unit_returns_409(monkeypatch):
     assert resp.json()['detail']['code'] == 'already_processed_on_server'
     assert resp.json()['detail']['conversation_id'] == 'srv-already-done'
     assert conv_store.rows == {}
+
+
+@pytest.mark.parametrize('same_conversation', [False, True])
+def test_concurrent_settlement_requires_full_durable_linkage(monkeypatch, same_conversation):
+    store = _FakeBatchStore()
+    for i in range(2):
+        store.seed_job(str(i), _sync_job('owner', capture_at=1000 + 20 * i))
+    conversations = _FakeConversationStore()
+    invalidated = []
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=conversations,
+        invalidated=invalidated,
+    )
+    payload = {
+        'segment_ids': ['0', '1'],
+        'client_session_id': 'stable',
+        'segments': [{'text': 'test', 'start': 0.0, 'end': 1.0}],
+    }
+    hold_key = replay.owner_key_for('owner')
+    original = deepcopy(store.tables['jobs']['1'])
+
+    def competing_write(uid, data, **kwargs):
+        conversations.upsert(uid, data, **kwargs)
+        store.tables['jobs']['1'].update(
+            state='privacy_blocked', local_replay_conversation_id=data['id'] if same_conversation else 'other'
+        )
+        store.tables['allowance_holds'][hold_key]['held_count'] = 1
+        return True
+
+    monkeypatch.setattr(replay.conversation_lifecycle, 'create_completed_conversation', competing_write)
+    url = '/v2/sync-local-files/held-audio/commit'
+    result = client.post(url, json=payload)
+    if not same_conversation:
+        assert result.status_code == 409
+        assert 'committed_segment_ids' not in result.json()
+        assert store.tables['jobs']['0']['state'] == 'allowance_held'
+        assert store.tables['allowance_holds'][hold_key]['held_count'] == 1
+        assert not invalidated
+        # The competing write rolls back. Recovery must reuse the persisted conversation.
+        store.tables['jobs']['1'] = original
+        store.tables['allowance_holds'][hold_key]['held_count'] = 2
+        monkeypatch.setattr(replay.conversation_lifecycle, 'create_completed_conversation', conversations.upsert)
+        result = client.post(url, json=payload)
+    assert result.status_code == 200
+    cid = result.json()['conversation_id']
+    assert result.json()['committed_segment_ids'] == ['0', '1']
+    assert all(j['local_replay_conversation_id'] == cid for j in store.tables['jobs'].values())
+    assert store.tables['allowance_holds'][hold_key]['held_count'] == 0
+    assert client.post(url, json=payload).json()['status'] == 'already_committed'
+    assert len(conversations.rows) == 1
+    assert len(conversations.rows[('owner', cid)]['transcript_segments']) == 1
+
+
+@pytest.mark.parametrize('state', ['soft_deleted', 'erased', 'refused_create'])
+def test_replaying_a_lost_response_cannot_recreate_a_deleted_conversation(monkeypatch, state):
+    store = _FakeBatchStore()
+    store.seed_job('one', _sync_job('owner', capture_at=1000))
+    conversations = _FakeConversationStore()
+    target = replay.deterministic_conversation_id('owner', 'stable')
+    if state == 'soft_deleted':
+        conversations.seed('owner', target, {'deleted': True})
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=conversations,
+        invalidated=[],
+    )
+    monkeypatch.setattr(conversations_db, 'get_conversation', lambda *_a, **_kw: None)
+    if state == 'erased':
+        monkeypatch.setattr(
+            replay.conversation_tombstones, 'is_deleted', lambda uid, cid: (uid, cid) == ('owner', target)
+        )
+    if state == 'refused_create':
+        monkeypatch.setattr(replay.conversation_lifecycle, 'create_completed_conversation', Mock(return_value=False))
+    result = client.post(
+        '/v2/sync-local-files/held-audio/commit',
+        json={
+            'segment_ids': ['one'],
+            'client_session_id': 'stable',
+            'segments': [{'text': 'test', 'start': 0.0, 'end': 1.0}],
+        },
+    )
+    assert result.status_code == (409 if state == 'refused_create' else 404)
+    assert conversations.upsert_calls == 0
+    assert store.tables['jobs']['one']['state'] == 'allowance_held'
+
+
+def test_manifest_counts_only_bounded_anonymous_failures(monkeypatch):
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner-a'],
+        store=_FakeBatchStore(),
+        artifacts=_FakeArtifacts({}),
+        conv_store=_FakeConversationStore(),
+        invalidated=[],
+    )
+    metric = replay_router._HELD_FAILURES
+    reasons = ('empty', 'invalid', 'quarantined', 'interrupted')
+
+    def counts():
+        return {
+            sample.labels['reason']: sample.value
+            for sample in metric.collect()[0].samples
+            if sample.name.endswith('_total')
+        }
+
+    before = counts()
+    for value in ('1,2,3,4', '1,2,3,4,5', '10000,0,0,0', '-1,0,0,0', 'owner-a,0,0,0'):
+        response = client.get('/v2/sync-local-files/held-audio', headers={'X-Omi-Held-Failures': value})
+        assert response.status_code == 200
+    assert counts() == {reason: before.get(reason, 0) + n for n, reason in enumerate(reasons, 1)}
+
+
+def test_suppressed_rejoin_write_cannot_release_a_held_job(monkeypatch):
+    store = _FakeBatchStore()
+    store.seed_job('one', _live_job('owner', capture_at=1000, conversation_id='target'))
+    conversations = _FakeConversationStore()
+    conversations.seed('owner', 'target', {'status': 'completed', 'transcript_segments': []})
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=conversations,
+        invalidated=[],
+    )
+    # Firestore changed after the initial read, even if the visible fields match.
+    conversations.rows['owner', 'target']['updated_at'] = datetime(2026, 12, 23, tzinfo=timezone.utc)
+    result = client.post(
+        '/v2/sync-local-files/held-audio/commit',
+        json={
+            'segment_ids': ['one'],
+            'client_session_id': 'stable',
+            'segments': [{'text': 'test', 'start': 0.0, 'end': 1.0}],
+        },
+    )
+    assert result.status_code == 409
+    assert store.tables['jobs']['one']['state'] == 'allowance_held'
+
+
+def _commit_payload(segment_ids: list[str]) -> dict[str, Any]:
+    return {
+        'segment_ids': segment_ids,
+        'client_session_id': 'stable',
+        'segments': [{'text': 'test', 'start': 0.0, 'end': 1.0}],
+    }
+
+
+@pytest.mark.parametrize('gone', ['soft_deleted', 'erased', 'tombstoned'])
+def test_retry_after_the_replay_conversation_is_deleted_is_not_already_committed(monkeypatch, gone):
+    store = _FakeBatchStore()
+    store.seed_job('one', _sync_job('owner', capture_at=1000))
+    conversations = _FakeConversationStore()
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=conversations,
+        invalidated=[],
+    )
+    url = '/v2/sync-local-files/held-audio/commit'
+    first = client.post(url, json=_commit_payload(['one']))
+    assert first.status_code == 200
+    cid = first.json()['conversation_id']
+    assert client.post(url, json=_commit_payload(['one'])).json()['status'] == 'already_committed'
+
+    if gone == 'soft_deleted':
+        conversations.rows[('owner', cid)]['deleted'] = True
+    elif gone == 'tombstoned':
+        store.client.rows['users', 'owner', 'deleted_conversations', cid] = {}
+    else:
+        del conversations.rows[('owner', cid)]
+    upserts = conversations.upsert_calls
+    retry = client.post(url, json=_commit_payload(['one']))
+    assert retry.status_code == 404
+    assert conversations.upsert_calls == upserts
+
+
+@pytest.mark.parametrize('gone', ['soft_deleted', 'erased'])
+def test_deleted_live_target_retires_its_held_units_without_owner_cancel(monkeypatch, gone):
+    from utils.batch_pipeline.owner_cancel import is_owner_cancelled
+
+    store = _FakeBatchStore()
+    store.seed_job('one', _live_job('owner', capture_at=1000, conversation_id='target'))
+    store.seed_job('two', _live_job('owner', capture_at=1016, conversation_id='target'))
+    store.seed_job('other', _live_job('owner', capture_at=2000, conversation_id='kept'))
+    conversations = _FakeConversationStore()
+    if gone == 'soft_deleted':
+        conversations.seed('owner', 'target', {'deleted': True, 'status': 'completed'})
+    invalidated: list[str] = []
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=conversations,
+        invalidated=invalidated,
+    )
+    result = client.post('/v2/sync-local-files/held-audio/commit', json=_commit_payload(['one', 'two']))
+
+    assert result.status_code == 404
+    assert conversations.upsert_calls == 0
+    for seg in ('one', 'two'):
+        job = store.tables['jobs'][seg]
+        assert job['state'] == 'privacy_blocked'
+        assert job['privacy_blocked_reason'] == 'conversation_deleted'
+        assert 'owner_cancelled_at' not in job
+        assert 'local_replay_conversation_id' not in job
+        assert not is_owner_cancelled(job)
+    assert store.tables['jobs']['other']['state'] == 'allowance_held'
+    assert store.tables['allowance_holds'][replay.owner_key_for('owner')]['held_count'] == 1
+    assert invalidated == ['owner']
+
+
+def test_unknown_explicit_target_for_sync_units_keeps_them_held(monkeypatch):
+    store = _FakeBatchStore()
+    store.seed_job('one', _sync_job('owner', capture_at=1000))
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=_FakeConversationStore(),
+        invalidated=[],
+    )
+    payload = {**_commit_payload(['one']), 'target_conversation_id': 'missing'}
+    assert client.post('/v2/sync-local-files/held-audio/commit', json=payload).status_code == 404
+    assert store.tables['jobs']['one']['state'] == 'allowance_held'
+
+
+@pytest.mark.parametrize(
+    'changes, expected',
+    [
+        ({'retained_without_transcription_at': None}, 409),
+        ({'retained_without_transcription_at': False}, 409),
+        ({'retained_without_transcription_at': datetime.now(timezone.utc)}, 409),
+        ({'status': 'in_progress'}, 409),
+        (
+            {
+                'has_transcript_corrections': True,
+                'transcript_segments': [{'text': 'corrected', 'original_text': 'test', 'start': 0, 'end': 1}],
+            },
+            409,
+        ),
+        ({'id': 'other'}, 404),
+        ({'owner_uid': 'other'}, 404),
+        ({'owner_id': 'other'}, 404),
+    ],
+)
+def test_ineligible_rejoin_cannot_change_custody_or_run_lifecycle(monkeypatch, changes, expected):
+    store = _FakeBatchStore()
+    store.seed_job('one', _live_job('owner', capture_at=1000, conversation_id='target'))
+    conversations = _FakeConversationStore()
+    conversations.seed('owner', 'target', {'status': 'completed', **changes})
+    invalidated = []
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=conversations,
+        invalidated=invalidated,
+    )
+    before = deepcopy((conversations.rows, store.tables))
+    result = client.post('/v2/sync-local-files/held-audio/commit', json=_commit_payload(['one']))
+    assert result.status_code == expected
+    assert 'committed_segment_ids' not in result.json()
+    assert (conversations.rows, store.tables) == before
+    assert not invalidated and not conversations.upsert_calls
+
+
+@pytest.mark.parametrize('target', ['', '.', '..', 'nested/child/id', '__reserved__', 'x' * 257])
+def test_invalid_explicit_target_never_falls_through_to_create(monkeypatch, target):
+    store = _FakeBatchStore()
+    store.seed_job('one', _sync_job('owner', capture_at=1000))
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=store.conversations,
+        invalidated=[],
+    )
+    payload = {**_commit_payload(['one']), 'target_conversation_id': target}
+    assert client.post('/v2/sync-local-files/held-audio/commit', json=payload).status_code == 400
+    assert store.tables['jobs']['one']['state'] == 'allowance_held'
+    assert not store.conversations.upsert_calls

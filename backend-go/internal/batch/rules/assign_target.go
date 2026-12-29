@@ -182,7 +182,7 @@ func (s *assignSnapshot) redirectTarget(t *assignmentTarget) (bool, error) {
 
 func assignTargetUsable(row, incoming AssignmentRow, policy AssignmentPolicy) bool {
 	if row == nil || assignTruthy(row["deleted"]) || !assignSamePartition(row, incoming, policy.CaptureCoverage) ||
-		!assignBatchTargetContains(row, incoming) {
+		!BatchTargetContains(row, incoming) {
 		return false
 	}
 	if !policy.RecordedTime {
@@ -212,7 +212,8 @@ func assignSamePartition(a, b AssignmentRow, captureCoverage bool) bool {
 		(!captureCoverage || assignCompatibleKeys(a, b))
 }
 
-func assignBatchTargetContains(row, incoming AssignmentRow) bool {
+// BatchTargetContains checks the pinned start and, when sealed, the end of a native recording.
+func BatchTargetContains(row, incoming AssignmentRow) bool {
 	if assignText(row, "record_lane_owner") != "batch_live_v1" {
 		return true
 	}
@@ -249,7 +250,7 @@ func (s *assignSnapshot) chooseLive() (string, AssignmentRow) {
 }
 
 func assignLiveScore(row, incoming AssignmentRow, captureCoverage bool) float64 {
-	if !assignBatchTargetContains(row, incoming) || !assignSameDomain(row, incoming) ||
+	if !BatchTargetContains(row, incoming) || !assignSameDomain(row, incoming) ||
 		!assignSamePartition(row, incoming, captureCoverage) ||
 		assignTruthy(row["deleted"]) || assignTruthy(row["sync_merged_into"]) {
 		return 0
@@ -432,7 +433,7 @@ func (s *assignSnapshot) canMatch(m assignMatch, cid string) bool {
 	t := m.target
 	return (assignAutoMergeable(raw) || cid == t.id) &&
 		(cid == t.anchorID || cid == t.id || cid == t.hint || !assignSeparated(assignTime(raw, "started_at"), s.EndBefore, s.EndAfter)) &&
-		(t.row == nil || assignBatchTargetContains(t.row, raw))
+		(t.row == nil || BatchTargetContains(t.row, raw))
 }
 
 // assignment.py:654-709 protects explicit identities, the one manual receipt

@@ -2,20 +2,32 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"os"
 
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/accountreadsstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/adminopstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/desktopstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/taskintegrationsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usagequotastore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/adminopstail"
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/api/desktop"
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/transcribehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
@@ -25,7 +37,39 @@ import (
 // making it a startup or readiness dependency.
 func requiresRedis(name string) bool {
 	switch name {
-	case "userstail", "memories", "review", "entitlements", "chat-sessions", "conversations", "folders", "insights", "screen-frames", "workstreams":
+	// One unit per line, so units added on separate branches touch separate lines.
+	case "account-reads",
+		"app-keys",
+		"app-oauth",
+		"app-personas",
+		"chat-sessions",
+		"conversation-entities",
+		"conversations",
+		"desktop-prompts",
+		"desktop-realtime",
+		"developer-keys",
+		"entitlements",
+		"folders",
+		"insights",
+		"mcp-metadata",
+		"memories",
+		"review",
+		"screen-frames",
+		"searchtools",
+		"speech-stt-availability",
+		"task-asana",
+		"task-attribution",
+		"task-clickup",
+		"task-integrations-reads",
+		"task-presence",
+		"task-provider",
+		"usage-quota",
+		userstail.MigrationName,
+		"userstail",
+		"voice-inbox",
+		"voice-proxy",
+		"workstream-detail",
+		"workstreams":
 		return false
 	default:
 		return true
@@ -33,7 +77,7 @@ func requiresRedis(name string) bool {
 }
 
 func readUnit(u apix.Unit, build func(*batch) (apix.Unit, error), cached ...string) UnitDescriptor {
-	d := UnitDescriptor{needsDocs: u.Name != "desktop", needsRedis: requiresRedis(u.Name), Declaration: u, Mode: ModeReadOnly, CacheReads: make(map[RouteKey]bool)}
+	d := UnitDescriptor{needsDocs: u.Name != "desktop" && u.Name != "mcp-metadata", needsRedis: requiresRedis(u.Name), Declaration: u, Mode: ModeReadOnly, CacheReads: make(map[RouteKey]bool)}
 	for _, path := range cached {
 		d.CacheReads[RouteKey{"GET", path}] = true
 	}
@@ -55,7 +99,7 @@ func readUnit(u apix.Unit, build func(*batch) (apix.Unit, error), cached ...stri
 			if _, exists := bindings[key]; exists {
 				return nil, errors.New("duplicate binding")
 			}
-			bindings[key] = Binding{Handle: r.Handle, Verify: r.Verify}
+			bindings[key] = Binding{Handle: r.Handle, Verify: r.Verify, Refused: r.Refused}
 		}
 		return bindings, nil
 	}
@@ -74,6 +118,108 @@ func (b *batch) edge() (apix.Unit, error) {
 	}), nil
 }
 
+// The MCP discovery documents must name Python's issuer and resource: pin both env values to
+// Python's before the unit takes traffic.
+func (b *batch) mcpMetadata() (apix.Unit, error) {
+	return mcpoauth.MetadataUnit(mcpoauth.MetadataConfig{Issuer: os.Getenv("MCP_AUTHORIZATION_SERVER_URL"), Resource: os.Getenv("MCP_RESOURCE_URL")})
+}
+
+func (b *batch) desktopPrompts() (apix.Unit, error) {
+	if b.docs == nil {
+		return adminopstail.PromptsDeclaration(), nil
+	}
+	prompts, err := adminopstailstore.NewPrompts(b.docs, clock.System{})
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return adminopstail.PromptsUnit(adminopstail.PromptsPorts{Prompts: prompts})
+}
+
+func (b *batch) accountReads() (apix.Unit, error) {
+	s := accountreadsstore.New(b.docs)
+	return userstail.AccountReadsUnit(userstail.AccountReadsPorts{Control: s, Deletion: s, GraceDays: deletionAdmission(false, false).WindowDays})
+}
+
+func (b *batch) sttAvailability() (apix.Unit, error) { return transcribehttp.AvailabilityUnit() }
+
+func (b *batch) taskAttribution() (apix.Unit, error) {
+	return taskintegrations.AttributionUnit(taskintegrationsstore.New(b.docs, taskintegrationsstore.Subjects{}, nil, nil), clock.System{}), nil
+}
+
+func (b *batch) taskContext() (apix.Unit, error) {
+	promoter, err := b.promoter()
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return taskintegrations.ContextUnit(taskintegrationsstore.New(b.docs, taskintegrationsstore.Subjects{}, promoter, nil), clock.System{}), nil
+}
+
+func (b *batch) taskOAuth() (apix.Unit, error) {
+	return taskintegrations.OAuthUnit(taskintegrationsstore.OAuthStates{Redis: b.redis}, clock.System{}, os.Getenv), nil
+}
+
+func (b *batch) taskSettings() (apix.Unit, error) {
+	return taskintegrations.SettingsUnit(taskintegrationsstore.New(b.docs, nil, nil, nil), clock.System{}), nil
+}
+
+func (b *batch) taskIntegrationReads() (apix.Unit, error) {
+	return taskintegrations.ReadsUnit(taskintegrationsstore.New(b.docs, nil, nil, nil))
+}
+
+// usageQuota refuses a request carrying a BYOK key header (503): the URL map's header
+// guard keeps those on Python. The refusal counter is registered at startup, so it reads 0
+// until one reaches apid.
+func (b *batch) usageQuota() (apix.Unit, error) {
+	if b.metrics == nil {
+		return apix.Unit{}, errors.New("usage-quota requires the metrics registry")
+	}
+	refused := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_usage_quota_byok_refusals_total",
+		Help: "Usage-quota requests apid refused (503) because they carried an X-BYOK key header the URL map should have kept on Python."})
+	if err := b.metrics.Register(refused); err != nil {
+		return apix.Unit{}, err
+	}
+	return userstail.UsageQuotaUnit(usagequotastore.New(b.docs, clock.System{}), refused.Inc)
+}
+
+func (b *batch) appInstalls() (apix.Unit, error) {
+	cfg, err := appscatalog.ConfigFrom(appscatalog.Env{Reviewers: os.Getenv("MARKETPLACE_APP_REVIEWERS"), PluginTransport: os.Getenv("OMI_PLUGIN_TRANSPORT_JSON")})
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return appscatalog.InstallUnit(appsstore.New(b.docs, b.redis, clock.System{}), cfg, appsstore.SetupTransport(appsstore.PublicTransport())), nil
+}
+
+func (b *batch) appKeys() (apix.Unit, error) {
+	return appscatalog.KeyUnit(appsstore.New(b.docs, b.redis, clock.System{}), clock.System{}, rand.Read), nil
+}
+
+func (b *batch) appOAuth() (apix.Unit, error) {
+	store := appsstore.New(b.docs, nil, clock.System{})
+	env := func(k string) string {
+		if v, ok := os.LookupEnv(k); ok {
+			return v
+		}
+		return "None"
+	}
+	return appscatalog.AuthorizeUnit(store, appscatalog.FirebaseWeb{APIKey: env("FIREBASE_API_KEY"), Domain: env("FIREBASE_AUTH_DOMAIN"), Project: env("FIREBASE_PROJECT_ID")}, rand.Read), nil
+}
+
+func (b *batch) appPersonas() (apix.Unit, error) {
+	return appscatalog.PersonaUnit(appsstore.New(b.docs, b.redis, clock.System{})), nil
+}
+
+func (b *batch) appReauthorize() (apix.Unit, error) {
+	return appscatalog.ReauthorizeUnit(appsstore.New(b.docs, b.redis, clock.System{}), appsstore.MetadataClient{Transport: appsstore.PublicTransport()}, rand.Read), nil
+}
+
+func (b *batch) appRemoval() (apix.Unit, error) {
+	return appscatalog.RemovalUnit(b.appCatalogStore()), nil
+}
+
+func (b *batch) appSummary() (apix.Unit, error) {
+	return appscatalog.SummaryUnit(appsstore.New(b.docs, b.redis, clock.System{})), nil
+}
+
 func (b *batch) catalog() (apix.Unit, error) {
 	cfg, err := appscatalog.ConfigFrom(appscatalog.Env{
 		Reviewers: os.Getenv("MARKETPLACE_APP_REVIEWERS"), ThumbnailBucket: os.Getenv("BUCKET_APP_THUMBNAILS"),
@@ -83,7 +229,7 @@ func (b *batch) catalog() (apix.Unit, error) {
 	if err != nil {
 		return apix.Unit{}, err
 	}
-	store := appsstore.New(b.docs, b.redis, clock.System{})
+	store := b.appCatalogStore()
 	return appscatalog.Unit(appscatalog.Ports{Catalog: store, Viewer: store, Signals: store, Creators: store, Config: cfg}), nil
 }
 
@@ -135,7 +281,18 @@ func (b *batch) updates() (apix.Unit, error) {
 	if os.Getenv("DESKTOP_UPDATE_POINTERS_MODE") == "legacy" {
 		mode = updates.PointersLegacy
 	}
-	return updates.Unit(updates.Ports{Registry: docs, Releases: lists, Pointers: pointers, Previews: docs, Policies: docs, Notices: notices{b.flags}, Clock: c, Mode: mode})
+	bridgeBuild, bridgeTag := os.Getenv("OMI_DESKTOP_SPARKLE_BRIDGE_BUILD"), os.Getenv("OMI_DESKTOP_SPARKLE_BRIDGE_TAG")
+	bridge, ok := rules.ParseSparkleBridge(bridgeBuild, bridgeTag)
+	if !ok {
+		slog.Warn("desktop_sparkle_bridge_misconfigured", slog.String("build", bridgeBuild), slog.String("tag", bridgeTag))
+	}
+	missed := func(tag string) {
+		slog.Warn("desktop_sparkle_bridge_missed", slog.String("tag", tag))
+	}
+	return updates.Unit(updates.Ports{
+		Registry: docs, Releases: lists, Pointers: pointers, Previews: docs, Policies: docs, Notices: notices{b.flags}, Clock: c,
+		Mode: mode, Bridge: bridge, BridgeMissed: missed,
+	})
 }
 
 type notices struct{ flags *edgestore.Flags }
@@ -149,4 +306,11 @@ func (n notices) Current(ctx context.Context, call apix.Call) *rules.Notice {
 		}
 	}
 	return nil
+}
+
+func (b *batch) appCatalogStore() *appsstore.Store {
+	if b.appCatalog == nil {
+		b.appCatalog = appsstore.New(b.docs, b.redis, clock.System{})
+	}
+	return b.appCatalog
 }

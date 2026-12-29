@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"sync"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 // routeIdentity names the route a call serves, for Operation.
@@ -24,6 +26,8 @@ type call struct {
 	idemKey     string
 	requestID   string
 	audienceUID func() string
+	// admissionFenced: the gate admitted this tenant on an admission-only route (admission_fence.go).
+	admissionFenced bool
 }
 
 // newCall mints the capability for one request. stopped, when not nil, reports the server's
@@ -37,6 +41,7 @@ func newCall(ctx context.Context, stopped func() error, principal Principal, rou
 
 func (x *exchange) requestCall(ctx context.Context) *call {
 	c := newCall(ctx, x.s.stoppedErr, x.principal, x.m.identity, x.r.Header.Get("Idempotency-Key"), x.requestID)
+	c.admissionFenced = x.gated && admissionOnly(x.m.identity.method, x.m.identity.pattern)
 	auth := x.s.auth[AuthFirebaseUser]
 	if x.m.route.Policy.OptionalFirebaseAudience && auth != nil && x.r.Header.Get("Authorization") != "" {
 		c.audienceUID = sync.OnceValue(func() string {
@@ -82,13 +87,33 @@ func (c *call) Operation(name string) string {
 // AccountingCall binds a synchronous ledger write for an already incurred cost
 // to its own bounded context. Preserve identity and the server shutdown fence.
 func AccountingCall(ctx context.Context, original Call) Call {
+	return withLifetime(ctx, original)
+}
+
+// ProviderCall lets an admitted OAuth exchange, token rotation or task create
+// finish synchronously if the client disconnects. Keep the earlier request
+// deadline, shutdown fence and tenant. Store.Fenced still checks deletion.
+func ProviderCall(ctx context.Context, original Call) (context.Context, Call, context.CancelFunc) {
+	if original.Err() != nil {
+		return ctx, original, func() {}
+	}
+	// A create can require three 10s attempts (401, refresh, retry) plus storage.
+	limit := clock.System{}.Now().Add(45 * time.Second)
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(limit) {
+		limit = deadline
+	}
+	work, cancel := context.WithDeadline(context.WithoutCancel(ctx), limit)
+	return work, withLifetime(work, original), cancel
+}
+
+func withLifetime(ctx context.Context, original Call) Call {
 	c, ok := original.(*call)
 	if !ok {
 		return original
 	}
-	ledger := *c
-	ledger.done = ctx.Err
-	return &ledger
+	bound := *c
+	bound.done = ctx.Err
+	return &bound
 }
 
 func (c *call) sealed() {}

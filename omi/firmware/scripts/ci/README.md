@@ -7,7 +7,7 @@ Workflow: [`.github/workflows/firmware_release.yml`](../../../../.github/workflo
 ## How it works
 
 A firmware "release" is a **GitHub Release** in a specific shape that the
-backend ([`backend/routers/firmware.py`](../../../../backend/routers/firmware.py))
+backend ([`backend-go/internal/api/updates/rules/firmware.go`](../../../../backend-go/internal/api/updates/rules/firmware.go))
 reads and serves to the app as an OTA update. The workflow builds the firmware
 or promotes tested artifacts to that Release.
 
@@ -29,8 +29,8 @@ and `build-cv1.sh` passes `-Domi_CONF_FILE=omi.conf` directly (no `prj.conf` cop
 
 Follow the [tested-byte release runbook](../../docs/cv1-release-safety.md).
 Build-only runs produce `cv1-qa-release` and a separate bench-symbols artifact.
-Publishing requires `qa_run_id` from this workflow at the exact main SHA and
-never rebuilds. OTA packages omit the network image unless explicitly opted in.
+Publishing requires `qa_run_id` from this workflow at a main commit whose
+`omi/firmware` tree and release workflow are unchanged on main, and never rebuilds. OTA packages omit the network image unless explicitly opted in.
 New releases start at 1%; David expands the rollout by editing the release body.
 The runbook covers missing client identifiers, the kill switch, cache latency,
 and reserved emergency-revert versions.

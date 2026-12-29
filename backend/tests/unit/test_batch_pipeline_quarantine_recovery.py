@@ -2379,3 +2379,27 @@ def test_park_removes_quarantine_without_spending_and_operator_can_requeue(setup
     assert row(client)['state'] == 'ready'
     assert row(client)['audio_uri'] == uri
     stt.assert_not_called()
+
+
+@pytest.mark.parametrize('during_download', [True, False])
+def test_retained_native_redrive_never_spends_or_cancels(setup, during_download):
+    client, _, binding, artifacts, stt, recovery = setup
+    row(client)['projection_binding'].update(native_record=True, target_conversation_id='record')
+    target = ('users', binding.owner_id, 'conversations', 'record')
+    client.rows[target] = {'record_audio_closed': True}
+
+    def tag(*args, **kwargs):
+        client.rows[target]['retained_without_transcription_at'] = None
+        return b'synthetic'
+
+    if during_download:
+        artifacts.fetch_audio.side_effect = tag
+    else:
+        tag()
+    assert recovery.recover('bad', binding.owner_id) == 'held'
+    assert recovery.recover('bad', binding.owner_id) == 'held'
+    assert artifacts.fetch_audio.call_count == int(during_download)
+    stt.assert_not_called()
+    artifacts.persist_recovery_result.assert_not_called()
+    assert row(client)['audio_uri'] == 'gs://synthetic/audio'
+    assert row(client)['recovery_state'] in {'prepared', 'held'}

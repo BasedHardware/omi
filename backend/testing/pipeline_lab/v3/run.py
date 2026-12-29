@@ -48,8 +48,8 @@ from testing.pipeline_lab.v3.product import (
     ProductV3Ops,
     admit,
     clear_admission,
+    install_action_item_ids,
     install_attribution,
-    install_emulator_size_errors,
     install_planner_trace,
     TRACE_ENV,
     read_v3_rows,
@@ -312,8 +312,9 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
         _record_processing_failures(stack, run_dir / 'processing_errors.log')
         tasks = LoopbackTasks(clock.now, log=lambda row: append_jsonl(run_dir / 'v3_tasks.jsonl', row))
         result['tasks_bound'] = tasks.install(stack)
+        if clock.mode == 'sim':
+            install_action_item_ids(stack, spec.day_start.isoformat())
         install_attribution(stack)
-        install_emulator_size_errors(stack)
         install_planner_trace(stack, trace_target)
         stack.enter_context(installed_clock(clock, product_monotonic=clock.mode == 'sim'))
         if any(d.get('name') == 'typesense_unavailable' for d in env.decisions.rows):

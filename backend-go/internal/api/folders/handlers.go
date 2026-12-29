@@ -31,12 +31,6 @@ func (s *Service) Create(ctx context.Context, call apix.Call, draft Draft) (Fold
 	return folder, refused(err)
 }
 
-// Get returns one folder.
-func (s *Service) Get(ctx context.Context, call apix.Call, id string) (Folder, error) {
-	folder, err := s.ports.Folders.Get(ctx, call, id)
-	return folder, refused(err)
-}
-
 // Update changes a folder's metadata and returns it as stored afterwards.
 func (s *Service) Update(ctx context.Context, call apix.Call, id string, patch Patch) (Folder, error) {
 	folder, err := s.ports.Folders.Update(ctx, call, id, patch, s.ports.Clock.Now())
@@ -64,10 +58,10 @@ func (s *Service) Conversations(ctx context.Context, call apix.Call, folderID st
 }
 
 // Move files one conversation and returns it as served afterwards. The conversation must
-// be servable before anything is written, as in Python; the move itself decides again on
+// be visible before anything is written, as in Python; the move itself decides again on
 // the stored row inside its transaction.
 func (s *Service) Move(ctx context.Context, call apix.Call, conversationID string, target *string) (View, error) {
-	if _, err := s.ports.Views.One(ctx, call, conversationID); err != nil {
+	if err := s.ports.Views.CheckMove(ctx, call, conversationID); err != nil {
 		return View{}, refused(err)
 	}
 	if err := s.ports.Membership.Move(ctx, call, conversationID, target); err != nil {

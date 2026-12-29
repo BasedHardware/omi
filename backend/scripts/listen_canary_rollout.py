@@ -7,7 +7,7 @@ from scripts.listen_canary_guard import STAGES, evaluate
 
 PROPAGATION_SECONDS = 120
 INGESTION_SECONDS = 150 + 120  # carrier settlement, then scrape ingestion
-FINAL_WATCH_SECONDS = 20 * 60
+FINAL_WATCH_SECONDS = 5 * 60  # the shortest evidence window the adapter accepts
 POLL_SECONDS = 60
 
 
@@ -15,11 +15,11 @@ class RolloutError(RuntimeError):
     pass
 
 
-def active_backend(snapshot):
+def active_backend(snapshot, *, allow_listend=False):
     """Accept only a verified single-backend Listen rule."""
-    from scripts.listen_canary_routes import INCUMBENT, SECOND_SLOT, listen_rule
+    from scripts.listen_canary_routes import INCUMBENT, SECOND_SLOT, listen_rules
 
-    rule = listen_rule(snapshot, snapshot['pathMatchers'])
+    rule = listen_rules(snapshot, snapshot['pathMatchers'], allow_listend=allow_listend)[0]
     backend = rule.get('service')
     if backend not in (INCUMBENT, SECOND_SLOT) or 'weightedBackendServices' in rule.get('routeAction', {}):
         raise RolloutError('Listen route is split or does not match the reviewed rule')

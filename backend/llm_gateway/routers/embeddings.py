@@ -8,6 +8,7 @@ as explicit pass-through parameters for retrieval-tuned Gemini embeddings.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -18,6 +19,7 @@ from llm_gateway.gateway.accounting_sink import schedule_attempt_trace
 from llm_gateway.gateway.auth import ServiceAuthDependency
 from llm_gateway.gateway.config_loader import GatewayConfig
 from llm_gateway.gateway.errors import GatewayError
+from llm_gateway.gateway.pilot_budget import pilot_fields
 from llm_gateway.gateway.executor import ProviderRegistry, execute_embedding
 from llm_gateway.gateway.metrics import (
     observe_error,
@@ -30,11 +32,11 @@ from llm_gateway.gateway.request_context import request_id_for
 from llm_gateway.gateway.resolver import ResolvedEmbeddingRoute, resolve_embedding_route
 from llm_gateway.gateway.schemas import RouteServingClass
 from llm_gateway.routers.dependencies import get_gateway_config, get_provider_registry
-from llm_gateway.routers.openai_compatible import (
-    _accounting_context,  # pyright: ignore[reportPrivateUsage]
-    _error_response,  # pyright: ignore[reportPrivateUsage]
-    _request_json,  # pyright: ignore[reportPrivateUsage]
-    _resolve_credentials,  # pyright: ignore[reportPrivateUsage]
+from llm_gateway.routers.openai_common import (
+    accounting_context as _accounting_context,
+    error_response as _error_response,
+    request_json as _request_json,
+    resolve_credentials as _resolve_credentials,
 )
 
 router = APIRouter()
@@ -67,6 +69,10 @@ async def create_embedding(
             payer='byok' if credentials.mode.value == 'byok' else 'omi',
             fallback_feature=resolved.lane.lane_id,
         )
+        attribution = pilot_fields(request, caller)
+        if attribution:
+            accounting_context = replace(accounting_context, **attribution)
+            attempt_trace.pilot_context = accounting_context
         response = await execute_embedding(
             resolved,
             credentials,

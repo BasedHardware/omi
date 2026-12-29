@@ -62,7 +62,11 @@ class _Usage extends UsageProvider {
   Future<void> loadAvailablePlans() async {}
   @override
   Future<Map<String, dynamic>?> createUserCheckoutSession(
-      {required String priceId, String? promotionCode, int? trialDays, String? currency}) async {
+      {required String priceId,
+      String? promotionCode,
+      int? trialDays,
+      String? currency,
+      bool superwallPaywall = false}) async {
     checkouts++;
     checkoutCodes.add(promotionCode);
     return null;
@@ -296,6 +300,26 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('monthly-only code on an annual plan explains the mismatch without checkout', (tester) async {
+    final usage = _Usage(
+      redeemCodeRequest: (_, {canSend}) async =>
+          const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'monthly_only')),
+      subscriptionRequest: () async => _snapshot(),
+    )..debugSetSubscription(_snapshot());
+    await _pump(tester, usage);
+    await tester.enterText(find.byKey(_field), 'SYNTHETIC');
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(_apply));
+    await tester.pump();
+    await tester.tap(find.byKey(_apply));
+    await tester.pumpAndSettle();
+    expect(find.text('This code is for the monthly Omi Pro plan.'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(_field)).controller!.text, 'SYNTHETIC');
+    expect(usage.checkouts, 0);
+    expect(usage.upgrades, 0);
+    await _capture(tester, 'monthly-only');
+  });
 
   for (final status in [400, 409, 422, 429, 502, null]) {
     testWidgets('refusal/network $status preserves subscription/allowance and input; no checkout', (tester) async {

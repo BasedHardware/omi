@@ -33,7 +33,10 @@ from utils.chat_rating_triage import extract_rating_triage_fields
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
 from utils.other import chat_file_thumbnails, endpoints as auth
+from utils.other.chat_file import delete_session_files
 from utils.product_metrics import record_product_event
+from utils import feature_activity
+from config.on_demand_gates import CHAT
 
 logger = logging.getLogger(__name__)
 
@@ -112,10 +115,6 @@ class GenerateTitleRequest(BaseModel):
     messages: List[TitleMessageInput] = Field(..., min_length=1, max_length=50)
 
 
-class ChatMessageCountResponse(BaseModel):
-    count: int
-
-
 class DesktopMessageReconcilePageResponse(BaseModel):
     messages: list[Message]
     next_cursor: str | None
@@ -174,6 +173,7 @@ def delete_chat_session(
     session_id: str,
     uid: str = Depends(auth.get_current_user_uid),
 ):
+    delete_session_files(uid, session_id)
     chat_db.delete_chat_session(uid, session_id, cascade_messages=True)
     return {'status': 'ok'}
 
@@ -209,6 +209,8 @@ def save_message(
         record_product_event('chat_message_sent', request=http_request, uid=uid, outcome='error')
         raise HTTPException(status_code=409, detail='client_message_id payload conflict') from exc
     record_product_event('chat_message_sent', request=http_request, uid=uid, outcome='ok')
+    if request.sender == 'human':
+        feature_activity.note(uid, CHAT)
     return saved
 
 
@@ -283,6 +285,8 @@ def delete_messages(
     session_id: str | None = Query(None),
     uid: str = Depends(auth.get_current_user_uid),
 ):
+    for owner_session_id in [session_id] if session_id else chat_db.get_session_ids_with_files(uid, app_id):
+        delete_session_files(uid, owner_session_id)
     count = chat_db.delete_messages(uid, app_id=app_id, session_id=session_id)
     return {'status': 'ok', 'deleted_count': count}
 
@@ -377,12 +381,3 @@ def generate_session_title(
 
     chat_db.update_chat_session(uid, request.session_id, title=title)
     return {'title': title}
-
-
-@router.get('/v1/users/stats/chat-messages', tags=['chat-sessions'], response_model=ChatMessageCountResponse)
-def get_chat_message_count(
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """Get total count of chat messages for the user."""
-    count = chat_db.get_message_count(uid)
-    return {'count': count}

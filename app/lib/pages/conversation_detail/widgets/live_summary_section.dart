@@ -13,9 +13,10 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
+import 'package:omi/pages/conversation_detail/widgets.dart' show ProcessingSurface, summaryProcessingSlot;
 import 'package:omi/pages/conversation_detail/widgets/conversation_markdown_widget.dart';
+import 'package:omi/pages/conversation_detail/widgets/summary_editorial_progress.dart';
 import 'package:omi/pages/conversation_detail/live_conversation_refresher.dart';
-import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -39,8 +40,11 @@ class LiveSummarySection extends StatefulWidget {
     this.claimOpen,
     this.detailHydrated = true,
     this.detailReadFailed = false,
+    this.processing = ProcessingSurface.loader,
+    this.retryRead,
     this.isSummaryVisible,
     this.ending = false,
+    this.onTitle,
     this.pollInterval = const Duration(seconds: 2),
     this.pollFor = const Duration(seconds: 60),
   });
@@ -59,11 +63,22 @@ class LiveSummarySection extends StatefulWidget {
   final bool Function(int)? claimOpen;
   final bool detailHydrated;
   final bool detailReadFailed;
+
+  /// What the section shows while the transcript is still arriving: the page's one rule
+  /// (`summaryProcessingSurface`), so the activity strip reads the same answer.
+  final ProcessingSurface processing;
+
+  /// Try Again after a failed detail read; [refresh] when null.
+  final Future<void> Function()? retryRead;
   final bool Function()? isSummaryVisible;
 
   /// Reliability experiment fast_end_feedback: End was pressed on this page, which stays; the section
   /// shows the summary being written from that tap, before the server reports the conversation ended.
   final bool ending;
+
+  /// The name the final summary's stream sent for conversation `id`, and whether this section stopped
+  /// writing (`settled`), so the page header knows what to show. Never called for a live recap.
+  final void Function(String id, {String? title, required bool settled})? onTitle;
 
   /// Test seam for the page-level section, which the summary tab builds without a [stream].
   @visibleForTesting
@@ -104,6 +119,7 @@ enum _Phase { live, writing, polling, written, failed, finished }
 class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBindingObserver {
   _Phase _phase = _Phase.writing;
   final List<String> _sections = [];
+  String? _stage;
   StreamSubscription<SummaryStreamEvent>? _subscription;
   Completer<void>? _cancel;
   Timer? _poll;
@@ -252,6 +268,8 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
     final cancel = _cancel = Completer<void>();
     _requestSpeech = liveCatchup ? _speechSnapshot(widget.conversation) : null;
     _requestInterval = recap?.intervalId;
+    _stage = null;
+    if (!liveCatchup) _reportTitle(settled: false);
     if (liveCatchup) {
       final c = widget.conversation;
       final start = c.startedAt;
@@ -316,6 +334,16 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
       case SummarySection(:final markdown):
         if (markdown.trim().isEmpty) return;
         setState(() => _sections.add(markdown));
+      case SummaryChunk(:final delta):
+        if (delta.isEmpty) return;
+        setState(() => _sections.isEmpty ? _sections.add(delta) : _sections.last += delta);
+      case SummaryStage(:final stage):
+        setState(() => _stage = stage);
+      case SummaryTitle(:final title):
+        // A conversation still going keeps saying Listening.
+        if (!liveCatchup && title.trim().isNotEmpty) {
+          widget.onTitle?.call(widget.conversation.id, title: title.trim(), settled: false);
+        }
       case SummaryDone(:final structured, :final coversThrough):
         if (liveCatchup) {
           final body = _markdown(structured);
@@ -327,6 +355,9 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
           }
           _finish();
           return;
+        }
+        if (structured.title.trim().isNotEmpty) {
+          widget.onTitle?.call(widget.conversation.id, title: structured.title.trim(), settled: false);
         }
         // Retain the final stream's fallback when the follow-up read is unavailable.
         final request = _requestEpoch;
@@ -349,6 +380,9 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
         } else {
           _fail();
         }
+      case ReprocessStreamDone():
+        // Only the reprocess stream sends this.
+        _fail();
     }
   }
 
@@ -388,6 +422,7 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
 
   void _written() {
     _stop();
+    _reportTitle(settled: true);
     if (mounted) setState(() => _phase = _Phase.written);
   }
 
@@ -410,6 +445,7 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
       return;
     }
     _stop();
+    _reportTitle(settled: true);
     if (mounted) setState(() => _phase = _Phase.failed);
   }
 
@@ -431,7 +467,16 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
     _stop();
     if (!mounted || _phase == _Phase.finished) return;
     setState(() => _phase = _Phase.finished);
+    _reportTitle(settled: true);
     _active(false);
+  }
+
+  /// After the frame: the section can start or finish while the page builds.
+  void _reportTitle({required bool settled}) {
+    final id = widget.conversation.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onTitle?.call(id, settled: settled);
+    });
   }
 
   void _active(bool active) {
@@ -477,14 +522,17 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
   Widget build(BuildContext context) {
     if (_isLive(widget.conversation)) return _buildLive(context);
     if (_awaitsSummary(widget.conversation)) {
+      // The same centred loader the Summary tab shows for any processing conversation, whatever
+      // summary is stored: the page's one progress surface, so the activity strip above the tabs
+      // stays out. Try Again replaces it after a failed read; the strip's paused notice empties it.
       return SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.only(top: 4, bottom: 12),
-          child: Semantics(
-            liveRegion: true,
-            child: Text(context.l10n.transcribing, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-          ),
-        ),
+        child: summaryProcessingSlot(
+              context,
+              widget.processing,
+              label: context.l10n.homeStepTranscribing,
+              onRetry: widget.retryRead ?? widget.refresh,
+            ) ??
+            const SizedBox.shrink(),
       );
     }
     if (_phase == _Phase.finished) return const SliverToBoxAdapter(child: SizedBox.shrink());
@@ -508,32 +556,17 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
     if (_phase == _Phase.written) {
       return ConversationMarkdownSliver(key: const Key('live_summary_sections'), content: _sections.join('\n\n'));
     }
-    return SliverMainAxisGroup(slivers: [
-      SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.only(top: 4, bottom: 12),
-          child: Semantics(
-            liveRegion: true,
-            child: Row(
-              key: const Key('live_summary_writing'),
-              children: [
-                const ConversationWritingPen(size: 16),
-                const SizedBox(width: 8),
-                Text(context.l10n.conversationWritingSummary,
-                    style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-              ],
-            ),
-          ),
-        ),
-      ),
-      if (_sections.isEmpty)
-        const SliverToBoxAdapter(child: _SummarySkeleton())
-      else
-        ConversationMarkdownSliver(
-          key: const Key('live_summary_sections'),
-          content: _sections.join('\n\n'),
-        ),
-    ]);
+    return _progress(context, safeToLeave: true);
+  }
+
+  Widget _progress(BuildContext context, {required bool safeToLeave, bool showLines = true}) {
+    return SummaryEditorialProgress(
+      sourceName: context.l10n.omiAppName,
+      stage: _stage,
+      markdown: _sections.join('\n\n'),
+      safeToLeave: safeToLeave,
+      showLines: showLines,
+    );
   }
 
   static String _markdown(Structured structured) {
@@ -564,7 +597,7 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
       _ownerUid == SharedPreferencesUtil().uid &&
       _isLive(widget.conversation) &&
       (widget.isSummaryVisible?.call() ?? true) &&
-      ModalRoute.isCurrentOf(context) != false;
+      OmiPanes.isVisible(context);
 
   bool get _canShowLiveContent {
     final c = widget.conversation;
@@ -626,16 +659,7 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
                 if (timestamp != null)
                   Text(context.l10n.conversationSummaryThrough(timestamp),
                       key: const Key('live_summary_coverage'), style: style),
-                if (waiting)
-                  Row(
-                    key: const Key('live_summary_writing'),
-                    children: [
-                      const ConversationWritingPen(size: 16),
-                      const SizedBox(width: 8),
-                      Text(context.l10n.conversationWritingSummary, style: style),
-                    ],
-                  )
-                else if (_liveRequestFailed && _canCatchUp)
+                if (!waiting && _liveRequestFailed && _canCatchUp)
                   OmiButton.secondary(
                     key: const Key('live_summary_catch_up'),
                     label: context.l10n.tryAgain,
@@ -663,59 +687,11 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
             ),
           ),
         ),
-        if (waiting && _sections.isNotEmpty)
-          ConversationMarkdownSliver(key: const Key('live_summary_sections'), content: _sections.join('\n\n'))
-        else if (summary != null)
-          ConversationMarkdownSliver(key: const Key('live_summary_stored'), content: summary.markdown)
-        else if (waiting)
-          const SliverToBoxAdapter(child: _SummarySkeleton()),
+        // Leaving the page or the app stops a recap; after End the server writes the summary itself.
+        if (waiting) _progress(context, safeToLeave: widget.ending, showLines: summary == null || _sections.isNotEmpty),
+        if (summary != null && !(waiting && _sections.isNotEmpty))
+          ConversationMarkdownSliver(key: const Key('live_summary_stored'), content: summary.markdown),
       ],
     );
-  }
-}
-
-/// Three soft lines where the summary will be.
-class _SummarySkeleton extends StatefulWidget {
-  const _SummarySkeleton();
-
-  @override
-  State<_SummarySkeleton> createState() => _SummarySkeletonState();
-}
-
-class _SummarySkeletonState extends State<_SummarySkeleton> with SingleTickerProviderStateMixin {
-  late final AnimationController _shimmer =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
-
-  @override
-  void dispose() {
-    _shimmer.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final reduceMotion = OmiMotion.of(context).standard == Duration.zero;
-    final animate = !reduceMotion && TickerMode.valuesOf(context).enabled;
-    if (animate) {
-      if (!_shimmer.isAnimating) _shimmer.repeat(reverse: true);
-    } else if (_shimmer.isAnimating) {
-      _shimmer.stop();
-    }
-    Widget line(double widthFactor) => FractionallySizedBox(
-          alignment: AlignmentDirectional.centerStart,
-          widthFactor: widthFactor,
-          child: Container(
-            height: 12,
-            margin: const EdgeInsets.symmetric(vertical: 6),
-            decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),
-          ),
-        );
-    final lines = Column(
-      key: const Key('live_summary_skeleton'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [line(1), line(0.92), line(0.7), const SizedBox(height: 10), line(0.85), line(0.6)],
-    );
-    if (!animate) return lines;
-    return FadeTransition(opacity: Tween<double>(begin: 1, end: 0.5).animate(_shimmer), child: lines);
   }
 }

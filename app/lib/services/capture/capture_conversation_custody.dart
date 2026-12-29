@@ -58,6 +58,7 @@ extension _CaptureConversationCustody on CaptureController {
     _seenConversationCloses.add(id);
     if (_seenConversationCloses.length > 128) _seenConversationCloses.remove(_seenConversationCloses.first);
     if (!closed) return;
+    if (_pausedRecording?.serverId == id) _pausedRecording = null;
     _closedServerRecordings.add(id);
     if (_closedServerRecordings.length > 128) _closedServerRecordings.remove(_closedServerRecordings.first);
   }

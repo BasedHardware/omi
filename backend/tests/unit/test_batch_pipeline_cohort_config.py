@@ -175,20 +175,18 @@ def test_quarantine_recovery_uses_private_membership_only_on_prod_integration(
         assert chart_env['BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST'] == ''
 
 
-def test_always_cpu_hosts_run_projection_serving(manifest):
+def test_only_always_cpu_integration_host_runs_projection_serving(manifest):
     for stage, config in manifest.items():
         active = [
             name for name, env in hosts(config).items() if env['BATCH_PIPELINE_SERVING_ENABLED']['value'] == 'true'
         ]
-        expected = {'backend-integration', 'backend-sync'} if stage == 'prod' else set()
-        assert set(active) == expected
+        assert active == (['backend-integration'] if stage == 'prod' else [])
     deploy = (ROOT.parent / '.github/actions/deploy-backend-stack/action.yml').read_text()
     integration = deploy.split('id: deploy-backend-integration', 1)[1].split('id: capture-backend-integration', 1)[0]
-    sync = deploy.split('id: deploy-backend-sync', 1)[1].split('id: capture-backend-sync', 1)[0]
-    # Integration stays warm; Sync keeps its zero minimum but allocates CPU between requests in prod.
+    # 2026-10-24 right-sizing: prod integration stays warm for the projection serving loops;
+    # the dev project (based-hardware-dev) idles at 0 (lead's live change).
     integration_min = "--min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}"
     assert '--no-cpu-throttling' in integration and integration_min in integration
-    assert "inputs.runtime_env == 'prod' && '--no-cpu-throttling'" in sync
 
 
 def test_policy_identity_storage_and_unit_ceiling_match_chart(manifest):

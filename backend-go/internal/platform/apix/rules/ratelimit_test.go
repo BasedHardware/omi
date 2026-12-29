@@ -1,6 +1,7 @@
 package rules_test
 
 import (
+	"math"
 	"strconv"
 	"testing"
 
@@ -114,6 +115,26 @@ func TestLimiterOutageAndMissingSubjectMatchPython(t *testing.T) {
 		response := rules.SubjectMissing(subject)
 		if response.Status != tc.Python.Status || !sameJSON(t, response.Body(), map[string]any{"detail": tc.Python.Detail}) {
 			t.Fatalf("missing subject for %+v differs from Python's %d", tc.Context, tc.Python.Status)
+		}
+	}
+}
+
+// Python's int has no ceiling; Go's int64 does. Past it the maximum clamps, never wraps.
+func TestEffectiveMaxClampsInsteadOfWrapping(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		base  int
+		boost float64
+		want  int64
+	}{
+		{120, 1e17, math.MaxInt64},
+		{1, 9.3e18, math.MaxInt64},
+		{1, math.NaN(), math.MaxInt64},
+		{1, 9e18, 9e18},
+		{120, 1e6, 120_000_000},
+	} {
+		if got := rules.EffectiveMax(tc.base, tc.boost, false); got != tc.want {
+			t.Errorf("EffectiveMax(%d, %v) = %d, want %d", tc.base, tc.boost, got, tc.want)
 		}
 	}
 }

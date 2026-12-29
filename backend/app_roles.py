@@ -45,7 +45,6 @@ from routers import (
     pushd_app_integrations,
     chat,
     chat_video,
-    firmware,
     static_map,
     transcribe,
     omni_relay,
@@ -71,8 +70,11 @@ from routers import (
     yearly_switch,
     monthly_switch,
     paywall_tests,
+    flag_experiments,
     play_billing,
+    superwall,
     redeem_code,
+    shopify_prepaid,
     storefront,
     integration,
     conversations,
@@ -84,6 +86,7 @@ from routers import (
     memories,
     api_key_management,
     mcp,
+    voice_inbox,
     mcp_sse,
     oauth,
     auth,
@@ -134,7 +137,6 @@ from routers import (
     frame_requests,
     retired_app_client_contracts,
     desktop_tts_updates,
-    scores,
     stt,
     tts,
     memory_admin,
@@ -191,7 +193,6 @@ class Mount:
 # the pre-B8 include order in main.py (asserted by the census test).
 ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(pendant_journal),
-    Mount(pendant_journal, 'stream', API_REALTIME),
     Mount(budget_choice),
     Mount(held_local_replay),
     Mount(messaging),
@@ -250,7 +251,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(episodes),  # main #22877 via sync 15 (same position as main.py)
     Mount(trends),
     Mount(other, roles=EVERY),  # health and readiness
-    Mount(firmware),
     Mount(updates),
     Mount(sync, roles=API_WORKERS),  # uploads (api) and Cloud Tasks /v2/sync-jobs/run (workers)
     Mount(batch_pipeline, roles=API_WORKERS),  # GPU worker RPC pull and recovery tasks
@@ -269,17 +269,22 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(new_owner_offer, attr='sweep_router', roles=API_WORKERS),  # Scheduler: new-owner last call
     Mount(yearly_switch),
     Mount(paywall_tests),
+    Mount(flag_experiments),
     Mount(monthly_switch),
     Mount(play_billing, roles=API_WORKERS),  # Pub/Sub RTDN push and Scheduler reconcile
+    Mount(superwall),  # the app's transaction id and the Cloud Task of a held first report
     Mount(redeem_code),
+    Mount(shopify_prepaid),
     Mount(storefront),
     Mount(api_key_management, attr='mcp_router'),
     Mount(mcp),
+    Mount(voice_inbox),
     Mount(mcp_sse),
     Mount(api_key_management, attr='developer_router'),
     Mount(developer),
     Mount(developer_key),
     Mount(imports),
+    Mount(imports, attr='worker_router', roles=API_WORKERS),  # Cloud Tasks /v2/internal/imports/limitless/run
     Mount(wrapped),
     Mount(folders),
     Mount(search),
@@ -299,7 +304,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(advice),
     Mount(chat_sessions),
     Mount(chat_generation),
-    Mount(scores),
     Mount(stt),
     Mount(tts),
     Mount(memory_admin),

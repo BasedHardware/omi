@@ -295,8 +295,8 @@ def test_one_pass_runs_claimed_retries_first_party_and_meters_tokens(database, m
     monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', lambda uid, fresh: False)
     calls = []
 
-    def runner(uid, item_id, operation, tasks, *, first_party_only):
-        calls.append((uid, item_id, first_party_only))
+    def runner(uid, item_id, operation, tasks, *, first_party_only, automatic):
+        calls.append((uid, item_id, first_party_only, automatic))
         usage_tracker._token_meter.get().append(('gpt-6-luna', 1000, 200))
         store.finish(uid, operation, 'succeeded', item_id)
         operation['state'] = 'succeeded'
@@ -304,10 +304,44 @@ def test_one_pass_runs_claimed_retries_first_party_and_meters_tokens(database, m
     before = sweep.SUMMARY_AUTO_RETRY_LLM_TOKENS_TOTAL.labels(model='gpt-6-luna', kind='input')._value.get()
     summary = asyncio.run(sweep.run_pass(runner, now=now))
     assert summary['candidates'] == 1 and summary['claimed'] == 1 and summary['succeeded'] == 1
-    assert calls == [(UID, store.item_id('c1', ROW), True)]
+    assert calls == [(UID, store.item_id('c1', ROW), True, True)]
     after = sweep.SUMMARY_AUTO_RETRY_LLM_TOKENS_TOTAL.labels(model='gpt-6-luna', kind='input')._value.get()
     assert after - before == 1000
     assert QUEUE_PATH not in database.rows  # Succeeded and not re-armed: the queue document is dropped.
+
+
+def test_deletion_between_summary_effects_stops_the_next_effect(database, monkeypatch):
+    now = datetime.now(timezone.utc)
+    dead_letter(database, now=now - timedelta(hours=1))
+    database.rows[QUEUE_PATH]['due_at'] = now - timedelta(minutes=1)
+    snapshot = queue_snapshot('c1', due=now - timedelta(minutes=1))
+    monkeypatch.setattr(queue, 'due_page', lambda now, limit, after=None: [snapshot])
+    monkeypatch.setattr(sweep, 'read_product', lambda reader, uid, cid: dict(PRODUCT))
+    deleting = False
+    checked = []
+
+    def deletion(uid, *, fresh):
+        checked.append((uid, fresh))
+        return deleting
+
+    async def first_effect():
+        nonlocal deleting
+        deleting = True
+
+    async def second_effect():
+        pytest.fail('ran an effect after deletion began')
+
+    def runner(uid, item_id, operation, tasks, **kwargs):
+        store.finish(uid, operation, 'succeeded', item_id)
+        operation['state'] = 'succeeded'
+        tasks.add_task(first_effect)
+        tasks.add_task(second_effect)
+
+    monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', deletion)
+    result = asyncio.run(sweep.run_pass(runner, now=now))
+    assert result['succeeded'] == 1
+    assert checked == [(UID, True)] * 4
+    assert deleting
 
 
 def test_a_deletion_marker_after_the_claim_stops_the_paid_retry(database, monkeypatch):

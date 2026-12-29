@@ -20,6 +20,7 @@ from utils.other.request_deadline import REPROCESS_REQUEST_BUDGET_SECONDS, Reque
 BYOK_RATE_LIMIT_FAILURE_CLASS = 'byok_rate_limit'
 BYOK_QUOTA_FAILURE_CLASS = 'byok_quota'
 BYOK_INVALID_KEY_FAILURE_CLASS = 'byok_invalid_key'
+BYOK_ROUTE_UNAVAILABLE_FAILURE_CLASS = 'byok_route_unavailable'
 GATEWAY_CREDENTIAL_FAILURE_CODE = 'credential_failure'
 BYOK_RATE_LIMIT_ERROR_DETAIL = {
     'code': BYOK_RATE_LIMIT_FAILURE_CLASS,
@@ -34,6 +35,11 @@ BYOK_INVALID_KEY_ERROR_DETAIL = {
     'code': BYOK_INVALID_KEY_FAILURE_CLASS,
     'message': 'The configured provider account rejected the API key. Please update the provider '
     'key in settings to restore processing.',
+}
+BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL = {
+    'code': BYOK_ROUTE_UNAVAILABLE_FAILURE_CLASS,
+    'message': 'The configured OpenRouter workspace has no eligible endpoint. '
+    'Review its guardrail, data policy, and provider key settings to restore processing.',
 }
 # Anthropic's stable wordings for account state only the user can fix; direct-lane
 # BYOK raises them as a plain 400, so the provider's own text is the only classifier.
@@ -91,7 +97,12 @@ _OPENROUTER_IN_FLIGHT_BUDGET_MARKERS = (
 _GEMINI_PREPAYMENT_DEPLETED_MARKER = 'prepayment credits are depleted'
 _GEMINI_FREE_TIER_UNAVAILABLE_MARKER = 'the gemini api free tier is not available for this project'
 _BYOK_ACCOUNT_STATE_FAILURE_CLASSES = frozenset(
-    {BYOK_RATE_LIMIT_FAILURE_CLASS, BYOK_QUOTA_FAILURE_CLASS, BYOK_INVALID_KEY_FAILURE_CLASS}
+    {
+        BYOK_RATE_LIMIT_FAILURE_CLASS,
+        BYOK_QUOTA_FAILURE_CLASS,
+        BYOK_INVALID_KEY_FAILURE_CLASS,
+        BYOK_ROUTE_UNAVAILABLE_FAILURE_CLASS,
+    }
 )
 GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL = 'Error processing conversation, please try again later'
 APP_RESULT_FAILED_ERROR_DETAIL = {
@@ -248,7 +259,7 @@ def classify_byok_provider_failure(error: BaseException) -> ByokProviderFailure 
     classes (``byok_quota``/``byok_rate_limit`` as throttled 429s, ``byok_auth``
     as 401); those carry the BYOK verdict themselves. Direct-lane providers
     raise plain SDK errors, so those are only classified when the marker
-    identifies the account state (credit/quota/usage-limit or a rejected key)
+    identifies the account state (quota, rejected key, or unavailable route)
     AND the current request runs on the user's validated key for that provider.
     Everything else — including the same provider error on Omi's server-paid
     key — returns None and keeps the generic server-fault response and logging.
@@ -325,8 +336,17 @@ def classify_byok_provider_failure(error: BaseException) -> ByokProviderFailure 
             return ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'gemini')
         if status_code == 403 and _byok_key_in_use('openrouter') and is_openrouter_key_limit_error(error):
             return ByokProviderFailure(BYOK_QUOTA_FAILURE_CLASS, 'openrouter')
-        if status_code == 404 and _byok_key_in_use('openrouter') and is_openrouter_account_restriction_error(error):
-            return ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'openrouter')
+        if status_code == 404 and _byok_key_in_use('openrouter'):
+            request = getattr(error, 'request', None)
+            if request is not None and request.url.host == 'openrouter.ai':
+                if os.getenv('OMI_BYOK_ROUTE_TYPED_ERRORS') != '0':
+                    # Keep lightweight callers free of LangChain imports until a route 404 needs classification.
+                    from utils.llm.provider_route_errors import provider_route_exclusion
+
+                    if provider_route_exclusion(error):
+                        return ByokProviderFailure(BYOK_ROUTE_UNAVAILABLE_FAILURE_CLASS, 'openrouter')
+                if is_openrouter_account_restriction_error(error):
+                    return ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'openrouter')
         if status_code == 429:
             text = _lowered_error_text(error)
             if _byok_key_in_use('openai') and any(marker in text for marker in _OPENAI_QUOTA_EXHAUSTED_MARKERS):
@@ -401,11 +421,7 @@ def byok_failure_class_of(error: BaseException) -> str | None:
             detail = current.detail
             if isinstance(detail, Mapping):
                 code = _string_value(detail.get('code'))
-                if code in (
-                    BYOK_RATE_LIMIT_FAILURE_CLASS,
-                    BYOK_QUOTA_FAILURE_CLASS,
-                    BYOK_INVALID_KEY_FAILURE_CLASS,
-                ):
+                if code in _BYOK_ACCOUNT_STATE_FAILURE_CLASSES:
                     return code
         current = current.__cause__ or current.__context__
     return None
@@ -425,7 +441,7 @@ def log_byok_provider_failure(failure: ByokProviderFailure, route: str) -> None:
 def is_byok_account_state_http_exception(error: BaseException) -> bool:
     """Return whether ``error`` is the typed BYOK account-state response that
     ``conversation_processing_http_exception`` raises for a rate-limited or
-    spent provider account, or a rejected provider key.
+    spent provider account, a rejected provider key, or an unavailable route.
 
     Lifecycle owners wrapping the composition boundary use it to log the halt
     by its bounded class: the boundary already logged it, and a traceback there
@@ -533,7 +549,7 @@ def conversation_processing_http_exception(
 
     The caller is the authoritative conversation composition boundary. A
     provider failure on the user's own key answers the typed detail (429 for
-    quota/rate-limit/invalid-key account states) and logs one structured
+    quota/rate-limit/invalid-key/unavailable-route account states) and logs one structured
     WARNING line, so severity>=ERROR keeps counting only Omi-side faults.
     A transient provider/transport fault (timeout, dropped connection, 429/5xx)
     answers the explicit retryable contract (503 + Retry-After) and logs one
@@ -550,6 +566,8 @@ def conversation_processing_http_exception(
             return HTTPException(status_code=429, detail=BYOK_RATE_LIMIT_ERROR_DETAIL)
         if failure.failure_class == BYOK_INVALID_KEY_FAILURE_CLASS:
             return HTTPException(status_code=429, detail=BYOK_INVALID_KEY_ERROR_DETAIL)
+        if failure.failure_class == BYOK_ROUTE_UNAVAILABLE_FAILURE_CLASS:
+            return HTTPException(status_code=429, detail=BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL)
         return HTTPException(status_code=429, detail=BYOK_QUOTA_ERROR_DETAIL)
     retryable = retryable_provider_failure_http_exception(error, route=route)
     if retryable is not None:

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:opus_dart/opus_dart.dart';
 import 'package:opus_flutter/opus_flutter.dart' as opus_flutter;
 
+import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/utils/audio/pcm_wav_header.dart';
 import 'package:omi/utils/audio/wav_combiner.dart';
 import 'package:omi/utils/logger.dart';
@@ -55,11 +56,14 @@ class WalWavWorkItem {
 /// A saved file's name from its recording's start time, in local time, so a folder of saved audio
 /// sorts by when it was recorded: `omi-2026-12-13_14-05-32.wav`. A second file that starts in the
 /// same second gets `-2`, then `-3`, and so on. [taken] holds the names already given in this save.
+/// A recording without a trustworthy start time is `omi-recording.wav`, never a file from 1970.
 String datedWavName(int startSeconds, Set<String> taken) {
-  final t = DateTime.fromMillisecondsSinceEpoch(startSeconds * 1000);
+  final t = recordingDisplayDate(startSeconds);
   String two(int v) => v.toString().padLeft(2, '0');
-  final base = 'omi-${t.year.toString().padLeft(4, '0')}-${two(t.month)}-${two(t.day)}'
-      '_${two(t.hour)}-${two(t.minute)}-${two(t.second)}';
+  final base = t == null
+      ? 'omi-recording'
+      : 'omi-${t.year.toString().padLeft(4, '0')}-${two(t.month)}-${two(t.day)}'
+          '_${two(t.hour)}-${two(t.minute)}-${two(t.second)}';
   var name = '$base.wav';
   for (var n = 2; !taken.add(name); n++) {
     name = '$base-$n.wav';
@@ -71,7 +75,9 @@ class RecordingWavJob {
   final List<WalWavWorkItem> items;
   final String outputPath;
   final String tempDirectory;
-  const RecordingWavJob({required this.items, required this.outputPath, required this.tempDirectory});
+  final bool requireAllParts;
+  const RecordingWavJob(
+      {required this.items, required this.outputPath, required this.tempDirectory, this.requireAllParts = false});
 }
 
 class IsolateWavResult {
@@ -100,10 +106,11 @@ Future<IsolateWavResult> buildRecordingWavInIsolate(RecordingWavJob job) async {
     final parts = <File>[];
     for (var i = 0; i < job.items.length; i++) {
       final path = await _decodeToWav(job.items[i], '${scratch.path}/$i.wav');
+      if (job.requireAllParts && path == null) return IsolateWavResult(null);
       if (path != null) parts.add(File(path));
     }
     if (parts.isEmpty) return IsolateWavResult(null);
-    final result = await WavCombiner.combineWavFiles(parts, job.outputPath);
+    final result = await WavCombiner.combineWavFiles(parts, job.outputPath, requireAllParts: job.requireAllParts);
     return IsolateWavResult(result.path);
   } finally {
     // Inputs and playback-cache files live outside this directory and are never deleted.
@@ -111,8 +118,14 @@ Future<IsolateWavResult> buildRecordingWavInIsolate(RecordingWavJob job) async {
   }
 }
 
+/// Largest WAL frame a reader accepts. Same cap as the backend's `wal_packets`
+/// (contracts/parity/ble_audio_framing.json `wal_max_frame_bytes`).
+const int walMaxFrameBytes = 65536;
+
 /// Incremental WAL framing: preserve complete frames before a truncated tail, while keeping
 /// memory proportional to a frame/chunk rather than the duration of a recording.
+/// A length above [walMaxFrameBytes] is corruption: the stream ends there, so the
+/// reader never buffers an unbounded "frame".
 Stream<Uint8List> readLengthPrefixedFrames(Stream<List<int>> chunks) async* {
   final prefix = Uint8List(4);
   var prefixBytes = 0;
@@ -128,6 +141,7 @@ Stream<Uint8List> readLengthPrefixedFrames(Stream<List<int>> chunks) async* {
         if (prefixBytes < 4) continue;
         length = ByteData.sublistView(prefix).getUint32(0, Endian.little);
         prefixBytes = 0;
+        if (length > walMaxFrameBytes) return;
       }
       final remaining = length - payload.length;
       final count = remaining < chunk.length - offset ? remaining : chunk.length - offset;

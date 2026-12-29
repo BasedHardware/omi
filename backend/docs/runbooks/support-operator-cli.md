@@ -24,12 +24,40 @@ their behalf, and every run is attributable.
 - Credentials: the operator's ADC. Today that is the `prod-operator` agent tier
   (`source ~/.local/bin/gcp-agent-env.sh prod-operator`); the dedicated support
   operator service account replaces it once provisioned. Never a human login.
+- Database: production customer data is in the named Firestore database `omi-uc1`; the
+  default database denies reads and writes since 2026-12-06 (SCA-6184). The operator's ADC
+  does not select it by itself, so export both data-plane variables below. Without them
+  the CLI stops before the audit write and prints the two exports. Do not set
+  `FIRESTORE_DATABASE_ID` in an operator shell: on ADC the client then refuses to build.
+- `dsar export` is the exception: it reads account content through the backend's default
+  client, which the variables below do not move. On operator ADC it still fails on the
+  fenced database.
 
 ```bash
 cd backend
+export OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware
+export OMI_FIRESTORE_DATA_PLANE_DATABASE_ID=omi-uc1
 python scripts/support/ops.py --ticket 215476871538429 --actor "Aryan Gupta" \
   --reason "DSAR litigation hold" --agent support-vm hold status <uid>
 ```
+
+## Upload status
+
+`uploads status <uid>` is read-only and rejects `--apply`. Use the ticket, actor, reason and agent flags above
+and set `OMI_ENV_STAGE` for the deployment. It counts stored sync upload receipts for one account, excluding
+owner cancellations. Dates are UTC creation times of the receipts. A receipt can span many pieces.
+
+- Finished means the ledger marked the upload completed. It says nothing about visibility on Home.
+- Waiting at the gate means all remaining pieces have results and at least one is provider backlog.
+  This reports the queue, without checking whether the live release gate is open.
+- Held includes partial receipts, allowance and vendor holds, privacy blocks and parked or quarantined work.
+- Failed includes failed receipts, missing artifacts and dead jobs except retained holds.
+- Other work is processing. Unresolved or foreign piece references show as unknown.
+
+`truncated` means the scan reached its limit of 10,000 receipts in document order.
+Then `newest` is null, and group dates and counts cover only the scanned receipts. At most 20,000 distinct job documents
+are read, newest uploads first. When `pieces_capped` is true, unexamined jobs also count as unknown.
+The command never polls or retries an upload.
 
 ## Legal holds
 
@@ -44,8 +72,8 @@ flight falls through to the normal delete.
 | Command | Effect |
 | --- | --- |
 | `hold status <uid>` | Hold document, deletion gate, account-deletion state, hold events, deletes made while held |
-| `hold place <uid> [--review-by YYYY-MM-DD] --apply` | Places (or refreshes the audit fields of) a hold; default review in 180 days, at most 730; verifies the fence afterwards; sets a GCS temporary hold on the account's batch staging objects (idempotent, rerun to cover new objects; see [support-api-cloud-run.md](support-api-cloud-run.md#legal-holds-and-the-staging-bucket)) |
-| `hold release <uid> --apply` | Releases; verifies deletion is permitted again; clears only the staging holds `place` set; reports follow-up |
+| `hold place <uid> [--review-by YYYY-MM-DD] --apply` | Places (or refreshes the audit fields of) a hold; default review in 180 days, at most 730; verifies the fence afterwards; sets a GCS temporary hold across the account's `syncing-local` and batch staging objects via paginated scans, including hidden versions that its age rule will erase (idempotent, rerun to cover new objects; see [support-api-cloud-run.md](support-api-cloud-run.md#legal-holds-and-the-staging-bucket)) |
+| `hold release <uid> --apply` | Releases; verifies deletion is permitted again; clears only the staging and `syncing-local` holds `place` set; reports follow-up |
 | `hold list [--all]` | Active holds, with `review_overdue` and `missing_audit` flags |
 
 Placement contends on the same per-account gate as deletion: it is refused
@@ -72,6 +100,9 @@ flags them as `missing_audit`, and `hold place` on them backfills the fields.
 - A held cascade delete does not cancel the conversation's action-item
   reminders until its erasure runs after release; the conversation itself is
   hidden at once.
+- Chat attachments a user cleared while held (the `users/{uid}/files` rows with
+  their text, and the provider copies) are kept. Their erasure is still owed
+  after release; they go with the account.
 
 ### Kill switch
 
@@ -89,6 +120,22 @@ cascade delete is answered `409 account_gate_busy`.
   sealed copy (a GCS object `temporaryHold`) or a DSAR export.
 - Logs, third-party processors (STT, LLM, vector stores) and data the user
   holds on their own devices.
+
+## Deletion requests
+
+A mark for an account whose owner asked for deletion while that deletion has not started yet. Set it only
+after the owner confirmed from the account's own email address that the whole account goes. A request to
+erase only some data gets no mark: that person keeps using the account. `--ticket` must be the case number.
+
+| Command | Effect |
+| --- | --- |
+| `deletion-request set <uid> --whole-account --apply` | Sets the mark; refused without `--whole-account` and if the deletion already started. A second set keeps the first date and case number |
+| `deletion-request clear <uid> --apply` | Takes it off when the owner changes their mind; the next mass send includes them again |
+
+The mark only leaves the account out of mass and marketing pushes and emails (`utils/mass_sends.py`): wear
+reminders and lessons, silent-device pushes, the new-owner price reminder and the day-3 email. It erases
+nothing, blocks no access and changes no legal hold or subscription. Service messages still go out. The output
+names no account, no API returns the mark, and the account wipe erases it.
 
 ## Retention check and DSAR export
 
@@ -182,6 +229,8 @@ behind the cap and support has decided to process them (ruling: David
 ```bash
 cd backend
 source ~/.local/bin/gcp-agent-env.sh prod-operator
+export OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware
+export OMI_FIRESTORE_DATA_PLANE_DATABASE_ID=omi-uc1
 export OMI_ENV_STAGE=prod  # the parked-audio scan reads batch_pipeline_prod and refuses without it
 python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit status UID
 python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit grant UID --hours 32
@@ -247,3 +296,31 @@ uses a separate flow with proof tied to the anonymous source account.
    account change, record explicit consent in the private ticket for the
    affected accounts, the specific action, and its expected effects. Then use
    an approved operator procedure for that action.
+
+## Early recordings
+
+A recording without a trusted date that seems older than the account's first pairing is closed, because it may be from
+someone who used the pendant before. When the owner misses their own recordings, find out which ones are theirs. Write
+the ids of exactly those into a file, one per line, and open them:
+
+```bash
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings status UID
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings open UID --recordings FILE
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings open UID --recordings FILE --sha256 SUM --apply
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings undo UID --apply
+```
+
+- There is no way to open a whole account. Everything that is not on the list stays closed, and later recordings are
+  judged by their date as before.
+- List recordings, not the cards made from them. A card opens only when all of its recordings are open; the dry run
+  counts the cards that would open and those that stay closed.
+- `open --apply` is always refused for now: the rule for proving that a recording is the owner's own is not approved
+  yet. The change that brings the approved rule opens the command. The dry run, `status` and `undo` work.
+- The dry run prints the checksum of the list. `--apply` needs the same one, so an approval holds for one list only.
+- One entry that is deleted, on hold, a card, or not closed as early refuses the whole list.
+- Opened recordings appear as they are stored: nothing is summarized, sent or indexed for search.
+- `undo` closes everything that is open on the account. Neither command erases
+  anything, sets an expiry date or prints an id. A card that is rebuilt while it is closed gets the usual expiry date.
+- A stopped `open` or `undo` can be run again; it goes on with what is left.
+
+How the servers treat these recordings: `backend/docs/listen_pusher_pipeline/changes/2026-12-26-recordings-before-pairing.md`.

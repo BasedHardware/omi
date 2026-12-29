@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/conversations_v3.dart';
@@ -281,6 +282,67 @@ void main() {
       await Future.wait([first, second]);
       expect(calls, 1);
     });
+
+    test('only an answered read that reaches back far enough speaks for a closed conversation', () async {
+      var ok = false;
+      var items = <ServerConversation>[];
+      final provider = ConversationProvider(
+        conversationListFetcher: () async => (items: items, ok: ok),
+        isSignedIn: () => true,
+      );
+      addTearDown(provider.dispose);
+      final opened = DateTime.utc(2026, 12, 5, 9);
+      final row = ServerConversation(id: 'closed', createdAt: opened, structured: Structured('', ''));
+      bool answered(DateTime closedAt) => provider.listAnsweredFor(row, since: closedAt);
+      final closedAt = DateTime.now();
+      await provider.refreshRecentConversations(opened.subtract(const Duration(minutes: 2)));
+      expect(answered(closedAt), isFalse, reason: 'the read failed');
+      ok = true;
+      await provider.refreshRecentConversations(opened.add(const Duration(minutes: 2)));
+      expect(answered(closedAt), isFalse, reason: 'the read started after the conversation');
+      await provider.refreshRecentConversations(opened.subtract(const Duration(minutes: 2)));
+      expect(answered(closedAt), isTrue);
+      final later = DateTime.now().add(const Duration(seconds: 1));
+      expect(answered(later), isFalse, reason: 'it closed after the read');
+      items = [row];
+      await provider.refreshRecentConversations(opened.subtract(const Duration(minutes: 2)));
+      expect(answered(later), isTrue, reason: 'the list has it');
+    });
+
+    test('a page with more rows after it speaks only down to its oldest row', () async {
+      final opened = DateTime.utc(2026, 12, 5, 9);
+      ServerConversation row(String id, int minutes) =>
+          ServerConversation(id: id, createdAt: opened.add(Duration(minutes: minutes)), structured: Structured('', ''));
+      var items = [for (var i = 1; i <= 50; i++) row('page-$i', i)];
+      final provider = ConversationProvider(
+        conversationListFetcher: () async => (items: items, ok: true),
+        isSignedIn: () => true,
+      );
+      addTearDown(provider.dispose);
+      final closedAt = DateTime.now();
+      bool answered() => provider.listAnsweredFor(row('closed', 0), since: closedAt);
+      await provider.fetchConversations();
+      expect(answered(), isFalse);
+      await provider.refreshRecentConversations(opened.subtract(const Duration(minutes: 2)));
+      expect(answered(), isFalse);
+      items = items.sublist(0, 49);
+      await provider.refreshRecentConversations(opened.subtract(const Duration(minutes: 2)));
+      expect(answered(), isTrue);
+    });
+
+    test('a full list read speaks for a closed conversation too', () async {
+      final provider = ConversationProvider(
+        conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
+        isSignedIn: () => true,
+      );
+      addTearDown(provider.dispose);
+      final row =
+          ServerConversation(id: 'closed', createdAt: DateTime.utc(2026, 12, 3), structured: Structured('', ''));
+      final closedAt = DateTime.now();
+      expect(provider.listAnsweredFor(row, since: closedAt), isFalse);
+      await provider.fetchConversations();
+      expect(provider.listAnsweredFor(row, since: closedAt), isTrue);
+    });
   });
 
   group('analytics delivery', () {
@@ -302,7 +364,6 @@ void main() {
         expect(adapter.events, hasLength(baseline));
         expect(AnalyticsManager.queuedEventCountForTesting, 3);
         expect(AnalyticsManager.droppedEventCountForTesting, 0);
-        expect(AnalyticsManager.debugBackgroundFlushArmed, isFalse);
 
         AnalyticsManager.debugSetForeground(true);
         await Future<void>.delayed(Duration.zero);
@@ -314,6 +375,58 @@ void main() {
         ]);
       },
     );
+
+    test('a long background queue is delivered in full before any event is dropped', () async {
+      final adapter = _FakeAnalyticsAdapter();
+      AnalyticsManager.configure(adapter);
+      await AnalyticsManager.init();
+      await AnalyticsManager.flushPending(force: true);
+      final baseline = adapter.events.length;
+
+      AnalyticsManager.debugSetForeground(false);
+      for (var i = 1; i < AnalyticsManager.backgroundFlushThreshold; i++) {
+        AnalyticsManager().track('Background $i');
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(adapter.events, hasLength(baseline));
+
+      AnalyticsManager().track('Background last');
+      await Future<void>.delayed(Duration.zero);
+      expect(AnalyticsManager.queuedEventCountForTesting, 0);
+      expect(adapter.events, hasLength(baseline + AnalyticsManager.backgroundFlushThreshold));
+      expect(AnalyticsManager.droppedEventCountForTesting, 0);
+    });
+
+    test('leaving the app delivers once; later background events wait for the return', () async {
+      final adapter = _FakeAnalyticsAdapter();
+      AnalyticsManager.configure(adapter);
+      await AnalyticsManager.init();
+      await AnalyticsManager.flushPending(force: true);
+      AnalyticsManager().track('Foreground');
+      await Future<void>.delayed(Duration.zero);
+      final binding = TestWidgetsFlutterBinding.instance;
+      addTearDown(binding.resetInternalState);
+
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      AnalyticsManager().track('Leaving');
+      await Future<void>.delayed(Duration.zero);
+      expect(adapter.events.map((event) => event.name), isNot(contains('Leaving')));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await Future<void>.delayed(Duration.zero);
+      expect(adapter.events.last.name, 'Leaving');
+
+      AnalyticsManager().track('Locked');
+      await Future<void>.delayed(Duration.zero);
+      expect(adapter.events.last.name, 'Leaving');
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await Future<void>.delayed(Duration.zero);
+      expect(adapter.events.last.name, 'Locked');
+    });
   });
 
   group('live conversation decode', () {

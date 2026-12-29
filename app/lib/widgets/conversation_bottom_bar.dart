@@ -41,7 +41,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/widgets/footer_glass.dart';
-import 'package:omi/widgets/home_bottom_bar.dart' show kAskOmiGlyph;
+import 'package:omi/widgets/home_bottom_bar.dart' show footerLabelScaler, kAskOmiGlyph;
 
 enum ConversationBottomBarMode {
   recording, // During active recording (no summary icon)
@@ -53,6 +53,10 @@ enum ConversationTab { transcript, summary }
 
 /// Bars in the detail player's waveform.
 const int _waveformBars = 36;
+
+/// Longest a server playback source may take to load before the bar reports Couldn't Load Audio.
+@visibleForTesting
+const Duration serverAudioLoadTimeout = Duration(seconds: 30);
 
 /// How much taller the detail player grows while audio plays: a second row (back 15 s, pause,
 /// forward 15 s, speed) under the waveform. The transcript's foot and the page's fade grow by the
@@ -117,6 +121,12 @@ class ConversationBottomBar extends StatefulWidget {
   /// Opens Ask Omi about this conversation; the detail bar's Ask button and Ask Omi bar.
   final VoidCallback? onAskOmi;
 
+  /// Ask Omi is already open in the pane beside this page: the bar keeps the player and End only.
+  final bool askOmiBeside;
+
+  /// Pause is in the page's side rail.
+  final bool pauseBeside;
+
   /// Experimental design: Ask Omi drawn as shown-but-not-usable-yet (the Listening layout's look).
   /// The page that replaced the Listening layout starts with it and drops it, so the button fades
   /// to usable in place.
@@ -150,6 +160,8 @@ class ConversationBottomBar extends StatefulWidget {
     this.onSeekFunctionReady,
     this.onAudioInteraction,
     this.onAskOmi,
+    this.askOmiBeside = false,
+    this.pauseBeside = false,
     this.askDimmed = false,
     this.fetchAudioUrls,
     this.playbackController,
@@ -824,7 +836,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     while (urls != null && !urls.playbackReady) {
       if (!mounted || superseded()) return null;
       _pendingPolls++;
-      if (urls.files.isNotEmpty) _updateMissingRanges(urls, conversation);
+      // Repaint so "Preparing Audio… n/N" counts up while parts are prepared.
+      if (urls.files.isNotEmpty) setState(() => _updateMissingRanges(urls!, conversation));
       final remaining = deadline.difference(DateTime.now());
       if (remaining.isNegative) break;
       final cancel = _loadCancel!.future;
@@ -912,15 +925,18 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
 
     final player = AudioPlayer();
     try {
-      await player.setAudioSource(
-        plan.singleUrl != null
-            ? AudioSource.uri(Uri.parse(plan.singleUrl!))
-            : ConcatenatingAudioSource(
-                useLazyPreparation: true,
-                children: [for (final part in plan.parts) AudioSource.uri(Uri.parse(part.url))],
-              ),
-        preload: true,
-      );
+      // A URL that never answers would leave the bar loading for good; time out into Couldn't Load Audio.
+      await player
+          .setAudioSource(
+            plan.singleUrl != null
+                ? AudioSource.uri(Uri.parse(plan.singleUrl!))
+                : ConcatenatingAudioSource(
+                    useLazyPreparation: true,
+                    children: [for (final part in plan.parts) AudioSource.uri(Uri.parse(part.url))],
+                  ),
+            preload: true,
+          )
+          .timeout(serverAudioLoadTimeout);
     } catch (e) {
       Logger.debug('Audio load failed for ${conversation.id}: $e');
       if (mounted && generation == _loadGeneration) {
@@ -1323,13 +1339,13 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          if (exp && !widget.liveEndKept) LiveConversationPauseButton(conversation: widget.conversation!),
+          if (exp && !widget.liveEndKept && !widget.pauseBeside)
+            LiveConversationPauseButton(conversation: widget.conversation!),
           if (showPlayer) ...[
             Expanded(child: KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer())),
-            const SizedBox(width: 10),
-            _buildAskButton(context),
+            if (!widget.askOmiBeside) ...[const SizedBox(width: 10), _buildAskButton(context)],
           ] else
-            Expanded(child: _buildAskBar(context)),
+            Expanded(child: widget.askOmiBeside ? const SizedBox.shrink() : _buildAskBar(context)),
           LiveConversationEndButton(
               conversation: widget.conversation!,
               flatRed: mine,
@@ -1347,11 +1363,12 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                 Expanded(
                   child: KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer()),
                 ),
-                const SizedBox(width: 10),
-                _buildAskButton(context),
+                if (!widget.askOmiBeside) ...[const SizedBox(width: 10), _buildAskButton(context)],
               ],
             )
-          : _buildAskBar(context),
+          : widget.askOmiBeside
+              ? const SizedBox.shrink()
+              : _buildAskBar(context),
     );
   }
 
@@ -1394,7 +1411,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                               ? OmiType.headline.copyWith(color: OmiColors.textTertiary)
                               : OmiType.headline,
                         ),
-                    child: Text(label, maxLines: 1),
+                    child: Text(label, maxLines: 1, textScaler: footerLabelScaler(context)),
                   ),
                 ),
               )
@@ -1404,7 +1421,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                 child: InkWell(
                   borderRadius: OmiRadius.pillAll,
                   onTap: _askOmi,
-                  child: Center(child: Text(label, style: OmiType.headline)),
+                  child: Center(child: Text(label, style: OmiType.headline, textScaler: footerLabelScaler(context))),
                 ),
               ),
       ),
@@ -1527,8 +1544,10 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
             if (!showBackToCurrent && !showRetry) return const SizedBox.shrink();
             return Padding(
               padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                spacing: OmiSpacing.xs,
+                runSpacing: OmiSpacing.xs,
                 children: [
                   if (showBackToCurrent)
                     // Filled: it floats over transcript text.
@@ -1540,7 +1559,6 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                       label: context.l10n.playbackBackToCurrent,
                       onPressed: controller.backToCurrent,
                     ),
-                  if (showBackToCurrent && showRetry) const SizedBox(width: 8),
                   if (showRetry)
                     OmiButton.secondary(
                       key: const Key('detail_audio_retry'),
@@ -1763,12 +1781,14 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                 const SizedBox(width: 10),
                 if (label != null)
                   Flexible(
+                    flex: isLargeText(context) ? 2 : 1,
                     child: Semantics(
                       liveRegion: true,
                       child: Text(
                         label,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
+                        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3),
                         style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
                       ),
                     ),
@@ -1776,6 +1796,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                 else
                   Text(
                     '-${_formatDurationRemaining(position)}',
+                    textScaler: footerLabelScaler(context),
                     style: OmiType.footnote.copyWith(
                       color: OmiColors.textTertiary,
                       fontFeatures: const [FontFeature.tabularFigures()],

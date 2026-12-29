@@ -48,11 +48,11 @@ func (p *fakePorts) Admit(_ context.Context, a queue.Admitting, req AdmissionReq
 }
 
 func (p *fakePorts) CheckNotesRecovery(ctx context.Context, g queue.Guarded, intent Intent) error {
-	return p.CheckLive(ctx, g, intent, 0)
+	return p.CheckLive(ctx, g, Claim{Intent: intent}, 0, nil)
 }
 
-func (p *fakePorts) CheckLive(ctx context.Context, g queue.Guarded, intent Intent, _ int64) error {
-	_, err := p.Load(ctx, g, intent.Ref)
+func (p *fakePorts) CheckLive(ctx context.Context, g queue.Guarded, claim Claim, _ int64, _ *int64) error {
+	_, err := p.Load(ctx, g, claim.Intent.Ref)
 	return err
 }
 

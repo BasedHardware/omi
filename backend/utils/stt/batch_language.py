@@ -24,9 +24,12 @@ from config.prerecorded_language import (
     self_lid_confidence_floor,
 )
 from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES, normalized_stt_language
+from utils.batch_pipeline import vendor_admission
+from utils.batch_pipeline.vendor_admission import AudioDispatch
 from utils.stt.prerecorded_deadline import probe_timeout
 from utils.stt import language_gate
 from utils.stt.prerecorded_health import CREDIT_AUTH, PROVIDER_ERROR, note_provider_failure
+from utils.stt import long_finish_metrics, server_text_send
 from utils.stt.vendor_guard import (
     ENDPOINT_LID,
     breaker_allows,
@@ -153,7 +156,8 @@ def detect(audio: bytes, *, before_probe=None, outcome_sink: list | None = None,
 
 
 def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[LanguageDecision, str]:
-    outcome, seconds, sent = 'error', 0.0, False
+    server_text_send.require('modulate')  # Raised to the caller: no other recognizer gets this audio either.
+    outcome, seconds, sent, guard = 'error', 0.0, False, AudioDispatch()
     decision = LanguageDecision('und', 0.0, 'unavailable')
     try:
         try:
@@ -172,12 +176,24 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
             outcome = 'breaker_open'
             return decision, outcome
         with httpx.Client(timeout=probe_timeout(httpx.Timeout(8, connect=2))) as client:
+            # A probe is a separate paid request, even inside a reserved STT attempt.
+            try:
+                with vendor_admission.attempt(None):
+                    vendor_admission.before_post('modulate', seconds)
+            except vendor_admission.AdmissionRefused:
+                outcome = 'skipped'
+                return decision, outcome
+            server_text_send.check_source()
             sent = True
             record_vendor_payload('modulate', 'lid', len(body))
             response = client.post(
-                LID_URL, headers={'X-API-Key': key}, files={'upload_file': ('language.wav', body, 'audio/wav')}
+                LID_URL,
+                headers={'X-API-Key': key},
+                files={'upload_file': ('language.wav', body, 'audio/wav')},
+                **guard.options(),
             )
         response.raise_for_status()
+        long_finish_metrics.observe('modulate', seconds, 'billable')
         record_breaker_success(ENDPOINT_LID)
         outcome = 'accepted'
         data = response.json()
@@ -196,8 +212,17 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
             return decision, outcome
         decision = LanguageDecision(code.lower(), float(confidence), 'audio_lid', seconds)
         return decision, outcome
+    except server_text_send.SourceUnavailable:
+        record_breaker_other_failure(ENDPOINT_LID)  # Nothing was sent: release a half-open trial.
+        raise
     except Exception as e:
+        if sent and guard.refused(e):
+            # The caller's audio may not leave at all, so no other recognizer gets it either.
+            outcome, sent = 'skipped', False
+            raise
         outcome = _probe_failure_outcome(e)
+        if sent and (outcome in {'timeout', 'transport', 'http_5xx'} or isinstance(e, httpx.RequestError)):
+            long_finish_metrics.observe('modulate', seconds, 'unknown')
         if outcome == 'quota':
             record_breaker_quota_error(ENDPOINT_LID)
         elif sent:
@@ -278,6 +303,8 @@ def _outage_fallback(audio, surface, audio_options, verdict, *, before_probe=Non
         try:
             probe, probe_seconds = probe_wav(audio, **audio_options)
             verdict = _self_verdict(probe, probe_seconds, surface, before_probe=before_probe)
+        except server_text_send.SourceUnavailable:
+            raise
         except Exception:
             verdict = None
     decision = _self_decision(verdict) if verdict is not None else None

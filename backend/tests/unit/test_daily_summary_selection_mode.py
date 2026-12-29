@@ -18,12 +18,16 @@ from typing import Any, Iterator, List, Tuple
 
 import pytest
 
+from tests.unit.fixtures.work_contracts import assert_retries
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 
 # Imported for its cost, not its API. The job imports learned_today, which builds
 # pydantic models at import; paying that here keeps the fast-unit CPU duration
 # guard measuring the tests rather than a one-time import.
 import utils.memory.learned_today  # noqa: F401
+
+# Loaded once here: a fresh recap_window would otherwise load the Firestore SDK a second time.
+import utils.action_item_visibility  # noqa: F401
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -42,7 +46,7 @@ async def _fake_run_blocking(_executor: Any, fn: Any, *args: Any) -> Any:
 
 
 @contextmanager
-def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType]]:
+def _loaded_notifications(*, real_backoff=False) -> Iterator[Tuple[ModuleType, ModuleType, ModuleType]]:
     async def no_async_work(*_args: Any, **_kwargs: Any) -> None:
         return None
 
@@ -80,6 +84,9 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
             'models.notification_message',
             NotificationMessage=notification_message,
         ),
+        'utils.conversations.recap_cards': _module(
+            'utils.conversations.recap_cards', app_cards=lambda _uid, rows: rows, whole_ids=None
+        ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',
             deserialize_conversation=lambda v: v,
@@ -104,6 +111,7 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
+        'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -117,7 +125,8 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
             'utils.other.notifications',
             str(BACKEND_DIR / 'utils' / 'other' / 'notifications.py'),
         )
-        notifications._RUN_LOCK_RETRY_DELAY_SECONDS = 0
+        if not real_backoff:
+            notifications._RUN_LOCK_RETRY_DELAY_SECONDS = 0
         yield notifications, notification_db, redis_db
 
 
@@ -203,49 +212,35 @@ def test_start_cron_job_skips_when_lock_held(caplog) -> None:
         assert 'notifications_job_run_skipped reason=overlap' in caplog.text
 
 
-def test_start_cron_job_runs_and_releases_same_token() -> None:
-    with _loaded_notifications() as (notifications, _db, redis_db):
-        acquired: list[str] = []
-        released: list[str] = []
+@pytest.mark.parametrize('failures, backoff', [(0, []), (1, [45]), (None, [45])], ids=['pass', 'recover', 'persistent'])
+def test_run_lock_retries_preserve_token_and_recap(monkeypatch, caplog, failures, backoff):
+    with _loaded_notifications(real_backoff=True) as (notifications, _db, redis_db):
+        attempts, delays, released = [], [], []
 
         def acquire(token: str, ttl: int = 55 * 60) -> bool:
-            acquired.append(token)
             assert ttl == 55 * 60
+            attempts.append(token)
+            if failures is None or len(attempts) <= failures:
+                raise RuntimeError('redis down')
             return True
 
+        async def wait(seconds):
+            delays.append(seconds)
+
+        monkeypatch.setattr(notifications.asyncio, 'sleep', wait)
         redis_db.try_acquire_notifications_job_run_lock = acquire
-        redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
+        redis_db.release_notifications_job_run_lock = released.append
         calls = _install_send_spies(notifications)
-
-        asyncio.run(notifications.start_cron_job())
-
-        assert calls == ['daily', 'summary']
-        assert acquired == released
-        assert len(acquired) == 1
-        assert acquired[0]
-
-
-def test_start_cron_job_fails_open_when_acquire_raises(caplog) -> None:
-    with _loaded_notifications() as (notifications, _db, redis_db):
-        attempts: list[str] = []
-
-        def acquire(token: str, ttl: int = 55 * 60) -> bool:
-            attempts.append(token)
-            raise RuntimeError('redis down')
-
-        released: list[str] = []
-        redis_db.try_acquire_notifications_job_run_lock = acquire
-        redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
-        calls = _install_send_spies(notifications)
-
         with caplog.at_level(logging.WARNING):
             asyncio.run(notifications.start_cron_job())
 
-        assert len(attempts) == 2
-        assert calls == ['summary_unlocked']
+        assert_retries(attempts, delays, backoff)
         assert released == [attempts[0]]
-        assert 'notifications_job_run_lock_acquire_failed' in caplog.text
-        assert 'redis down' in caplog.text
+        assert calls == (['summary_unlocked'] if failures is None else ['daily', 'summary'])
+        assert ('notifications_job_run_lock_acquire_retry' in caplog.text) == (failures != 0)
+        assert ('notifications_job_run_lock_acquire_failed' in caplog.text) == (failures is None)
+        if failures is None:
+            assert 'redis down' in caplog.text
 
 
 def test_start_cron_job_fails_open_and_releases_lock_after_lost_acquire_reply(caplog) -> None:
@@ -277,32 +272,6 @@ def test_start_cron_job_fails_open_and_releases_lock_after_lost_acquire_reply(ca
         assert calls == ['summary_unlocked']
         assert owner is None
         assert 'notifications_job_run_lock_acquire_failed' in caplog.text
-
-
-def test_start_cron_job_retries_acquire_once_and_runs_locked(caplog) -> None:
-    """#27749: a rollout's Redis client spike must not cost the tick its run lock."""
-    with _loaded_notifications() as (notifications, _db, redis_db):
-        attempts: list[str] = []
-
-        def acquire(token: str, ttl: int = 55 * 60) -> bool:
-            attempts.append(token)
-            if len(attempts) == 1:
-                raise RuntimeError('max number of clients reached')
-            return True
-
-        released: list[str] = []
-        redis_db.try_acquire_notifications_job_run_lock = acquire
-        redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
-        calls = _install_send_spies(notifications)
-
-        with caplog.at_level(logging.WARNING):
-            asyncio.run(notifications.start_cron_job())
-
-        assert len(attempts) == 2 and attempts[0] == attempts[1]
-        assert calls == ['daily', 'summary']
-        assert released == [attempts[0]]
-        assert 'notifications_job_run_lock_acquire_retry' in caplog.text
-        assert 'notifications_job_run_lock_acquire_failed' not in caplog.text
 
 
 def test_silent_device_pass_failure_keeps_the_recap(caplog) -> None:
@@ -609,7 +578,9 @@ def test_send_daily_wear_caps_one_send_per_uid(caplog) -> None:
             ('u1', ['t1'], 'America/New_York'),
             ('u2', [], 'America/New_York'),
             ('u3', ['t3a', 't3b'], 'America/New_York'),
+            ('asked-for-deletion', ['t4'], 'America/New_York'),
         ]
+        notifications.mass_sends.skips = lambda: {'asked-for-deletion'}.__contains__
         held: list[str] = []
 
         def wear_lock(uid: str, _date: str, ttl: int = 60 * 60 * 24) -> bool:
@@ -861,3 +832,62 @@ def test_a_first_week_pass_that_timed_out_skips_the_skip_day_pass(monkeypatch, c
         assert calls == ['daily', 'summary', 'first_week_silence']
         assert 'first_week_silence_push pass failed error_type=TimeoutError' in caplog.text
         assert 'skip_day_silence_push pass skipped reason=first_week_pass_timed_out' in caplog.text
+
+
+@pytest.mark.parametrize('mode, ran', [('off', False), ('dry_run', True), ('on', True)])
+def test_wear_reactivation_pass_runs_last_and_only_when_its_rule_is_active(monkeypatch, mode, ran) -> None:
+    import utils.other.first_week_silence_push as first_week
+    import utils.other.skip_day_silence_push as skip_day
+    import utils.other.wear_reactivation as reactivation
+
+    monkeypatch.setenv(first_week.MODE_ENV, 'dry_run')
+    monkeypatch.setenv(skip_day.MODE_ENV, 'dry_run')
+    monkeypatch.setattr(reactivation, 'settings', lambda: (mode, 3000))
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def first_week_pass(now=None) -> None:
+            calls.append('first_week_silence')
+
+        async def skip_day_pass(now=None) -> None:
+            calls.append('skip_day_silence')
+            raise RuntimeError('redis down')  # costs the next pass nothing
+
+        async def reactivation_pass(now=None) -> None:
+            calls.append('wear_reactivation')
+            raise RuntimeError('firestore down')  # a failure costs neither the recap nor the job
+
+        monkeypatch.setattr(first_week, 'run_first_week_silence_push', first_week_pass)
+        monkeypatch.setattr(skip_day, 'run_skip_day_silence_push', skip_day_pass)
+        monkeypatch.setattr(reactivation, 'run_wear_reactivation', reactivation_pass)
+
+        asyncio.run(notifications.start_cron_job())
+
+        passes = ['first_week_silence', 'skip_day_silence'] + (['wear_reactivation'] if ran else [])
+        assert calls == ['daily', 'summary'] + passes
+
+
+def test_a_first_week_pass_that_timed_out_skips_the_wear_reactivation_pass(monkeypatch) -> None:
+    """The timed-out first-week pass may still hold its workers; no later pass adds more."""
+    import utils.other.first_week_silence_push as first_week
+    import utils.other.wear_reactivation as reactivation
+
+    monkeypatch.setenv(first_week.MODE_ENV, 'dry_run')
+    monkeypatch.setattr(first_week, 'PASS_TIMEOUT_SECONDS', 0.5)
+    monkeypatch.setattr(reactivation, 'settings', lambda: ('on', 3000))
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def hanging_first_week(now=None) -> None:
+            calls.append('first_week_silence')
+            await asyncio.Event().wait()  # never set: only the pass's timeout ends it
+
+        async def reactivation_pass(now=None) -> None:
+            calls.append('wear_reactivation')
+
+        monkeypatch.setattr(first_week, 'run_first_week_silence_push', hanging_first_week)
+        monkeypatch.setattr(reactivation, 'run_wear_reactivation', reactivation_pass)
+
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary', 'first_week_silence']

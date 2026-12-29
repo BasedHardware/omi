@@ -51,7 +51,7 @@ func validID(value any) bool {
 func instant(value any) (time.Time, bool) {
 	switch stamp := value.(type) {
 	case time.Time:
-		return stamp.UTC(), true
+		return stamp, true
 	case string:
 		t, err := time.Parse(time.RFC3339Nano, stamp)
 		return t, err == nil

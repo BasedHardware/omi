@@ -120,13 +120,18 @@ func (p Ports) twitter(ctx context.Context, c apix.Call, r request) (apix.Output
 	if err != nil {
 		return apix.Output{}, err
 	}
+	// Claimed before the persona is written, so a name another account holds writes nothing.
+	if !federated {
+		claimed, claimErr := p.Store.Username(ctx, c, r.username)
+		if claimErr != nil {
+			return apix.Output{}, claimErr
+		}
+		if !claimed {
+			return apix.Output{}, fail(409, "Username is already taken")
+		}
+	}
 	if err = p.Store.Apply(ctx, c, ch); err != nil {
 		return apix.Output{}, err
-	}
-	if !federated {
-		if err = p.Store.Username(ctx, c, r.username); err != nil {
-			return apix.Output{}, err
-		}
 	}
 	result["persona_id"] = ch.ID
 	return body(result), p.Social.Memories(ctx, c, ch.ID, r.handle)

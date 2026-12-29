@@ -238,7 +238,7 @@ def test_integration_only_change_does_not_run_the_unit_suite(selector_and_all_te
 def test_unreferenced_integration_test_selects_nothing_by_itself(tmp_path, monkeypatch, selector_and_all_tests):
     selector, all_tests = selector_and_all_tests
     graph = selector.import_graph()
-    monkeypatch.setattr(graph, "dependent_tests", lambda path, tests: set())
+    monkeypatch.setattr(graph, "dependent_tests", lambda path, tests, max_hops=None: set())
     selected, reason = selector.tests_for_changed_paths(
         ["backend/tests/integration/test_home_feed_emulator.py"], all_tests
     )
@@ -250,3 +250,112 @@ def test_module_loaded_by_file_in_a_test_is_selected(selector_and_all_tests):
     selector, all_tests = selector_and_all_tests
     selected, _ = selector.tests_for_changed_paths(["backend/database/conversations.py"], all_tests)
     assert "tests/unit/test_conversation_archive_filter_contract.py" in selected
+
+
+def test_bounded_import_distance_includes_lazy_first_edge(graph):
+    assert graph.dependent_tests("core/store.py", TESTS, 1) == {"tests/other/test_store.py"}
+    assert graph.dependent_tests("core/store.py", TESTS, 2) == graph.dependent_tests("core/store.py", TESTS)
+    assert "tests/unit/test_api.py" not in graph.dependent_tests("core/lazy_target.py", TESTS, 1)
+    assert "tests/unit/test_api.py" in graph.dependent_tests("core/lazy_target.py", TESTS, 2)
+
+
+def test_only_pr_selection_can_be_bounded(monkeypatch, selector_and_all_tests):
+    selector, _ = selector_and_all_tests
+    for mode in ("merge_group", "main", "all", "pr"):
+        monkeypatch.setenv("UNIT_MODE", mode)
+        for value, expected in (("2", 2), ("3", 3), ("all", None), ("invalid", None)):
+            monkeypatch.setenv("BACKEND_PR_SELECTION_HOPS", value)
+            assert selector.pr_selection_hops() == (expected if mode == "pr" else None)
+
+
+def test_bounded_pr_retains_only_reachable_protections(tmp_path, monkeypatch, selector_and_all_tests):
+    selector, _ = selector_and_all_tests
+    distant = {f"tests/unit/test_{name}.py" for name in ("privacy", "custody", "account_deletion", "security")}
+    files = {
+        "database/opaque.py": "value = 1",
+        "first.py": "import database.opaque",
+        "second.py": "import first",
+        "third.py": "import second",
+        "tests/unit/test_near.py": "import first",
+        "tests/unit/test_far.py": "import third",
+        "tests/unit/test_router.py": "import third\ndef test_privacy_fence(): pass",
+        "tests/unit/test_unrelated_privacy.py": "pass",
+        "tests/unit/test_scanner.py": """root.rglob('*.py')""",
+        **{name: "import third" for name in distant},
+    }
+    backend = _tree(tmp_path / "backend", files)
+    graph = graph_module.build_import_graph(backend, workers=1)
+    monkeypatch.setattr(selector, "REPO_DIR", tmp_path)
+    monkeypatch.setattr(selector, "BACKEND_DIR", backend)
+    monkeypatch.setattr(selector, "import_graph", lambda: graph)
+    tests = sorted(name for name in files if name.startswith("tests/"))
+    paths = ["backend/database/opaque.py"]
+    full, _ = selector.tests_for_changed_paths(paths, tests)
+    pr, _ = selector.tests_for_changed_paths(paths, tests, max_hops=2)
+    assert len(pr) <= len(full)
+    assert set(pr) < set(full)
+    assert "tests/unit/test_far.py" in full and "tests/unit/test_far.py" not in pr
+    assert set(pr) == distant | {"tests/unit/test_near.py", "tests/unit/test_scanner.py", "tests/unit/test_router.py"}
+    assert "tests/unit/test_unrelated_privacy.py" not in pr
+
+
+def test_pr_is_a_subset_with_reachable_protected_filenames(selector_and_all_tests):
+    selector, tests = selector_and_all_tests
+    protected = {test for test in tests if selector.PROTECTED_TEST.search(test)}
+    for token in ("privacy", "custod", "delet", "security", "erasur", "purge"):
+        matches = {test for test in tests if token in test.lower()}
+        assert matches and matches <= protected
+    for path in (
+        "backend/services/users/account_deletion.py",
+        "backend/tests/integration/test_record_custody_append_emulator.py",
+        "backend/tests/unit/test_backend_import_graph.py",
+    ):
+        full, _ = selector.tests_for_changed_paths([path], tests)
+        pr, _ = selector.tests_for_changed_paths([path], tests, max_hops=2)
+        assert set(full) & protected <= set(pr) <= set(full)
+        if path.startswith("backend/tests/unit/"):
+            assert path.removeprefix("backend/") in pr
+    for path in (
+        "backend/pylock.toml",
+        "backend/tests/conftest.py",
+        ".github/actions/ci-tier/action.yml",
+        "backend/scripts/select_backend_unit_tests.py",
+    ):
+        assert selector.tests_for_changed_paths([path], tests, max_hops=2)[0] == tests
+
+
+@pytest.mark.parametrize("max_hops", [2, None])
+def test_chat_harness_consumers_load_real_chat_dependencies(tmp_path, max_hops):
+    # #31488: a test can reuse another test's client without loading chat itself.
+    root = _tree(
+        tmp_path,
+        {
+            "utils/webhook_delivery.py": "",
+            "utils/voice_inbox.py": "from utils.webhook_delivery import check_delivery",
+            "utils/chat.py": "from utils.voice_inbox import LeadAgent",
+            "routers/chat.py": "from utils.voice_inbox import resolve_lead_agent",
+            "tests/unit/_chat_router_test_harness.py": "",
+            "tests/unit/test_chat_stream_error_fallback.py": """
+                from tests.unit import _chat_router_test_harness as harness
+                def _make_client():
+                    harness.load_real_module('utils.chat', path)
+                    harness.load_real_module('routers.chat', path)
+            """,
+            "tests/unit/test_voice_terminal_notification.py": """
+                from tests.unit import _chat_router_test_harness as harness
+                from tests.unit.test_chat_stream_error_fallback import _make_client
+            """,
+            "tests/unit/test_chat_followup_block.py": """
+                from tests.unit.test_chat_stream_error_fallback import _make_client
+            """,
+            "tests/unit/test_lazy_client.py": """
+                def test_client():
+                    from tests.unit import _chat_router_test_harness as harness
+            """,
+            "tests/unit/test_unrelated.py": "",
+        },
+    )
+    graph = graph_module.build_import_graph(root, workers=1)
+    tests = {p for p in graph.path_modules if p.startswith("tests/unit/test_")}
+    for source in ("utils/voice_inbox.py", "utils/webhook_delivery.py", "utils/chat.py", "routers/chat.py"):
+        assert graph.dependent_tests(source, tests, max_hops) == tests - {"tests/unit/test_unrelated.py"}

@@ -9,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // ErrRecordRollover reports a record replacement whose plan needs more than
@@ -82,6 +83,8 @@ type RecordPlanInput struct {
 // recordReader supplies decoded owner-relative documents (nil for a witnessed
 // absence) and the restore obligation reread.
 type recordReader struct {
+	target     map[string]any
+	parts      *storedParts
 	document   func(path string) (rules.AssignmentRow, error)
 	obligation func() (bool, error)
 }
@@ -136,7 +139,9 @@ func planRecord(in RecordPlanInput, read recordReader) (rules.AssignmentPlan, er
 
 // RecordRequest replaces one part of a provisional record in one transaction.
 type RecordRequest struct {
-	Plan RecordPlanInput
+	Plan            RecordPlanInput
+	sessionRevision int64
+	completion      *recordCompletion
 	// Obligation is the registration job document (collection, ID) reread when
 	// the target is discarded (conversations.py:6208-6212). Required whenever
 	// the target is discarded; an omitted obligation fails closed.
@@ -158,19 +163,21 @@ func (s SessionWriter) ReplaceRecord(ctx context.Context, a queue.Admitting, req
 	const path = "record"
 	var plan rules.AssignmentPlan
 	err := s.tx(ctx, a, path, func(tx *docstore.Tx) error {
-		stored := map[string]map[string]any{}
-		reader := s.newRecordReader(tx, path, owner, stored, req.Obligation)
+		if req.completion != nil {
+			req.completion.promoted = false
+		}
+		reader := s.newRecordReader(tx, path, owner, req.Obligation, req.Plan.Binding)
 		var planErr error
-		plan, planErr = planRecord(req.Plan, reader)
+		plan, planErr = planRecord(req.Plan, *reader)
 		if planErr != nil || plan.RepeatOnly || len(plan.Changes) == 0 {
 			return planErr
 		}
 		target := req.Plan.Binding.TargetID
-		write, ok := plan.Changes["conversations/"+target]
-		if !ok || len(plan.Changes) != 1 || len(plan.Additional) != 0 || plan.Created || write.Operation != "update" {
-			return ErrRecordRollover
+		write, err := req.targetWrite(&plan, reader.target, *reader)
+		if err != nil || plan.RepeatOnly {
+			return err
 		}
-		fields, err := s.recordFields(owner, stored[target], write.Fields)
+		fields, err := s.recordFields(owner, reader.target, write.Fields, reader.parts != nil)
 		if err != nil {
 			return err
 		}
@@ -178,8 +185,15 @@ func (s SessionWriter) ReplaceRecord(ctx context.Context, a queue.Admitting, req
 		if err != nil {
 			return err
 		}
+		stage, err := s.partition(owner, target, reader.target, reader.parts, fields)
+		if err != nil {
+			return err
+		}
 		s.count(path, "write", 1)
-		return tx.Update(ref, fields)
+		if err = tx.Update(ref, fields); err != nil {
+			return err
+		}
+		return stage(tx)
 	})
 	if errors.Is(err, docstore.ErrMissing) {
 		return rules.AssignmentPlan{}, rules.AssignmentError("record_target_missing")
@@ -187,8 +201,9 @@ func (s SessionWriter) ReplaceRecord(ctx context.Context, a queue.Admitting, req
 	return plan, err
 }
 
-func (s SessionWriter) newRecordReader(tx *docstore.Tx, path, owner string, stored map[string]map[string]any, obligation []string) recordReader {
-	reader := recordReader{document: func(relative string) (rules.AssignmentRow, error) {
+func (s SessionWriter) newRecordReader(tx *docstore.Tx, path, owner string, obligation []string, binding RecordBinding) *recordReader {
+	reader := &recordReader{}
+	reader.document = func(relative string) (rules.AssignmentRow, error) {
 		parts, err := recordDocument(relative)
 		if err != nil {
 			return nil, err
@@ -205,9 +220,15 @@ func (s SessionWriter) newRecordReader(tx *docstore.Tx, path, owner string, stor
 		if parts[0] != "conversations" {
 			return row, nil
 		}
-		stored[parts[1]] = row
-		return decode(s.Codec, owner, row)
-	}}
+		if parts[1] != binding.TargetID {
+			return decode(s.Codec, owner, row)
+		}
+		reader.target, reader.parts, err = s.readRecordTarget(tx, owner, binding, row)
+		if err != nil {
+			return nil, err
+		}
+		return decode(s.Codec, owner, reader.target)
+	}
 	if len(obligation) == 2 {
 		reader.obligation = func() (bool, error) {
 			ref, err := docstore.Doc(obligation[0], obligation[1])
@@ -223,6 +244,18 @@ func (s SessionWriter) newRecordReader(tx *docstore.Tx, path, owner string, stor
 		}
 	}
 	return reader
+}
+
+// Check the target before opening its transcript. A retired row needs only
+// its lifecycle fields, even if its parts are already gone.
+func (s SessionWriter) readRecordTarget(tx *docstore.Tx, owner string, binding RecordBinding, row map[string]any) (map[string]any, *storedParts, error) {
+	if binding.Native && session.RetainedCapture(row) {
+		return nil, nil, session.ErrRetained
+	}
+	if truthy(row["deleted"]) {
+		return row, nil, nil
+	}
+	return s.readParts(tx, owner, binding.TargetID, row)
 }
 
 // recordDocument splits a witnessed owner-relative path. Only a size rollover
@@ -241,7 +274,7 @@ func recordDocument(relative string) ([]string, error) {
 // recordFields encodes the changed top-level fields of the planned row with
 // the storage protection policy and clears the client projection. Like the
 // Python update, unchanged and absent fields are left as stored.
-func (s SessionWriter) recordFields(owner string, stored, planned map[string]any) (map[string]any, error) {
+func (s SessionWriter) recordFields(owner string, stored, planned map[string]any, inParts bool) (map[string]any, error) {
 	logical, err := decode(s.Codec, owner, stored)
 	if err != nil {
 		return nil, err
@@ -255,7 +288,10 @@ func (s SessionWriter) recordFields(owner string, stored, planned map[string]any
 	}
 	fields["data_protection_level"] = value[string](logical, "data_protection_level")
 	_, transcriptChanged := fields[transcriptField]
-	r := encoder{codec: s.Codec, owner: owner, now: s.Clock.Now(), summaryLane: "batch"}
+	if transcriptChanged { // Before the words are encrypted below.
+		announceNewWords(fields, stored, value[[]any](logical, transcriptField), value[[]any](fields, transcriptField))
+	}
+	r := encoder{codec: s.Codec, owner: owner, now: s.Clock.Now(), summaryLane: "batch", sidecarsPerPart: inParts}
 	remove, err := r.protect(fields, stored)
 	if err != nil {
 		return nil, err

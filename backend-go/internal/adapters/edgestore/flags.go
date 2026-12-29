@@ -35,6 +35,7 @@ const (
 func flagFields() []string {
 	return []string{
 		"active", "rollout_percentage", "variant", "payload", "allow_uids", "deny_uids", "surfaces", "platforms",
+		"uid_payloads",
 	}
 }
 
@@ -119,12 +120,21 @@ func due(state held, now time.Time) bool {
 
 // Snapshot returns the held snapshot, refreshing it first when a check is due.
 func (f *Flags) Snapshot(ctx context.Context, call apix.Call) rules.FlagSnapshot {
+	return f.snapshot(ctx, call.Err() != nil)
+}
+
+// WorkerSnapshot reads the same global rules for work outside an HTTP request.
+func (f *Flags) WorkerSnapshot(ctx context.Context) rules.FlagSnapshot {
+	return f.snapshot(ctx, ctx.Err() != nil)
+}
+
+func (f *Flags) snapshot(ctx context.Context, stopped bool) rules.FlagSnapshot {
 	if f.docs == nil {
 		return rules.FlagSnapshot{}
 	}
 	now := f.clock.Now()
 	state := f.load()
-	if !due(state, now) || call.Err() != nil {
+	if !due(state, now) || stopped {
 		return view(state, now)
 	}
 	if state.loaded {
@@ -138,8 +148,12 @@ func (f *Flags) Snapshot(ctx context.Context, call apix.Call) rules.FlagSnapshot
 	defer f.refreshing.Unlock()
 	// Another request may have refreshed while this one waited.
 	if state = f.load(); due(state, now) {
+		wasLoaded := state.loaded
 		state = f.refresh(ctx, state, now)
 		f.store(state)
+		if !wasLoaded && state.loaded {
+			f.log.InfoContext(ctx, "flag snapshot loaded", slog.Bool("loaded", true))
+		}
 	}
 	return view(state, now)
 }
@@ -171,6 +185,12 @@ func (f *Flags) refresh(ctx context.Context, state held, now time.Time) held {
 func refreshCause(err error) string {
 	if errors.Is(err, rules.ErrUnreadableRule) {
 		return "unreadable_rule"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "deadline_exceeded"
+	}
+	if call, ok := errors.AsType[*docstore.CallError](err); ok && call.Code == "PermissionDenied" {
+		return "permission_denied"
 	}
 	return "store_unavailable"
 }

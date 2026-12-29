@@ -10,6 +10,7 @@ import zlib
 
 import pytest
 
+from config.firestore_size_limit import firestore_size_limit
 from utils.conversations import home_step
 from utils.conversations.v3 import silent_finish
 from utils.conversations.v3 import late_absorb, outline, planner
@@ -702,7 +703,7 @@ def test_uncertain_background_manual_end_uses_intent_without_word_minimum():
 )
 def test_short_automatic_conversation_stays_listed_when_switched_on(monkeypatch, kind, reason):
     key = 'CONVERSATIONS_V3_HOME_LIST_SHORT'
-    row = recording(segments=[{'text': 'word ' * 40, 'start': 0, 'end': 10}])
+    row = recording(segments=[{'text': 'word ' * 40, 'start': 0, 'end': 120}])
     group = outline.stretches([row], NOW + timedelta(hours=1))[0]
     window = planner.windows([group], [[entry(kind=kind)]])[0]
     monkeypatch.delenv(key, raising=False)
@@ -845,7 +846,7 @@ def test_outline_reuses_identical_prefix_and_numbered_lines_after_append(cohesio
     initial = render(True)
     row['transcript_segments'].append({'text': 'Mañana confirmamos', 'start': 6 * 10, 'end': 70, 'is_user': True})
     updated = render(True)
-    assert initial[0] == updated[0] == ('system', outline.OUTLINE_CACHE_PREFIX)
+    assert initial[0] == updated[0] == ('system', outline.outline_cache_prefix())
     assert initial[2][1].split('\n\nStretch')[0] == 'Transcript:\n' + legacy[1][1].split('\n\nTranscript:\n')[1]
     assert updated[2][1].startswith(initial[2][1].split('\n\nStretch')[0] + '\n')
     assert updated[2][1].endswith('Stretch 12:00 to 12:01.')
@@ -1285,6 +1286,7 @@ async def test_matched_prior_with_a_large_retained_overview_stores(monkeypatch):
         'data_protection_level': 'standard',
         'structured': {'title': 'Dinner', 'overview': base64.b64encode(rng.randbytes(60000)).decode()[:70000]},
         'transcript_segments': [],
+        'v3_notes_written': True,  # an outline-only overview would go with its title
     }
     rows = await plan_rows(monkeypatch, groups, {'r': source}, {'prior': prior})
     assert rows[0]['id'] == 'prior' and rows[0]['structured']['overview'] == prior['structured']['overview']
@@ -1310,6 +1312,7 @@ async def test_sibling_that_inherits_a_large_prior_stores(monkeypatch, caplog):
         return {
             'id': cid,
             'v3_derived': True,
+            'v3_notes_written': True,
             'status': 'in_progress',
             'kind': 'conversation',
             'started_at': lines[first]['start'],
@@ -1463,7 +1466,7 @@ def test_staged_sizes_measure_field_values_exactly_and_name_the_rejected_row():
     over = {**near, 'transcript_segments': 'x' * HARD_FIELD_LIMIT}
     with pytest.raises(Exception) as rejected:
         guard_staged(over, path)
-    assert store.size_error(rejected.value) == 'document'
+    assert firestore_size_limit(rejected.value) == 'document'
     assert service.size_error_document(rejected.value) == 'rec-1'
 
 

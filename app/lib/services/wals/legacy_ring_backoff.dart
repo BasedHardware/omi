@@ -13,11 +13,13 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/experiments/legacy_ring_fix_gates.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 
-bool isLegacyRingFirmware(String? firmware) => firmware == '3.0.20' || firmware == '3.0.21';
+bool isLegacyRingFirmware(String? firmware) =>
+    const {'3.0.20', '3.0.21'}.contains(RingProtocol.baseFirmwareVersion(firmware));
 
 class LegacyRingBrownoutBackoff {
   static const prefsKey = 'legacyRingBrownoutBackoffV1';

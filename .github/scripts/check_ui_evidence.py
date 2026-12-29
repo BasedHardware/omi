@@ -15,41 +15,40 @@ import sys
 from pathlib import Path, PurePosixPath
 
 EVIDENCE_ROOT = ".agent-artifacts/ui-evidence/"
+# Path rules shared with the UI author approval gate (.github/scripts/ui-author-approval.cjs).
+UI_PATHS = json.loads((Path(__file__).resolve().parent / "ui-paths.json").read_text(encoding="utf-8"))
 # Where rendered UI lives. These are the paths the UI author approval gate treats as UI
 # (.github/scripts/ui-author-approval.cjs), kept inside the client trees this check has always covered.
 # Client logic outside them (services, providers, API clients, models) changes no pixels and needs no screenshot.
 UI_ASSET_SUFFIXES = (".tsx", ".jsx", ".vue", ".css", ".scss", ".html", ".svg", ".png", ".jpg", ".webp")
 UI_PATH_RE = re.compile(
     r"app/lib/(?:pages|widgets|ui|l10n)/.+\.dart"
-    r"|desktop/macos/Desktop/Sources/(?:Views|Components|Theme|UI)/.+\.swift"
+    r"|desktop/macos/Desktop/Sources/(?:.*/)?(?:Views|Components|Theme|UI)/.+\.swift"
     r"|desktop/macos/Desktop/Sources/.*(?:View|ViewController|Window|Panel)\.swift"
     r"|desktop/windows/src/renderer/.+\.(?:tsx|jsx|css|scss|html|svg|png|jpg|webp)"
     r"|desktop/windows/src/.+\.tsx"
 )
-UI_ASSET_ROOTS = ("web/frontend/src/", "web/admin/app/")
-# Output of backend/scripts/generate_swift_openapi_types.py, exempt in the approval gate too. Its TypeScript
-# siblings are plain .ts files, which no rule here covers.
-GENERATED_API_FILES = frozenset({
-    "desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift",
-})
-TEST_SOURCE_RE = re.compile(r"(?:^|/)__tests__/|\.(?:test|spec)\.(?:tsx|jsx|ts|js)$")
+UI_ASSET_ROOTS = ("web/frontend/src/",)
+# Generated API clients, exempt in the approval gate too.
+GENERATED_API_FILES = frozenset(UI_PATHS["generated_api_files"])
+TEST_SOURCE_RE = re.compile(UI_PATHS["test_source"])
+# Internal tools (the admin.omi.me dashboard) are not customer UI.
+INTERNAL_UI_PREFIXES = tuple(UI_PATHS["internal_ui_prefixes"])
+# String tables: app_en.arb is the source; a fill of any other locale, made without touching it, needs no
+# screenshot, and neither does a table edit that only deletes lines.
+L10N_EN_SOURCE = UI_PATHS["l10n"]["english_source"]
+L10N_LOCALE_RE = re.compile(UI_PATHS["l10n"]["locale_file"])
+L10N_TABLE_RE = re.compile(UI_PATHS["l10n"]["table"])
 # Any other macOS Swift source is UI when it imports a UI framework or declares a view type. Read from the
 # pushed commit; a file that cannot be read counts as UI.
 # Any other Dart file under app/lib is UI when it declares a widget, a painter or a route, or opens a dialog or sheet
 # (app/lib/main.dart and a dozen files under startup/, utils/ and services/ do). Read from the pushed commit.
 DART_SOURCE_RE = re.compile(r"app/lib/.+\.dart")
-DART_ANALYTICS_PATH_RE = re.compile(r"app/lib/pages/.*_(?:analytics|telemetry)\.dart")
-DART_ANALYTICS_UI_IMPORT_RE = re.compile(
-    r"^\s*(?:import|part|export)\s+['\"](?:package:flutter/"
-    r"(?:material|cupertino|widgets|rendering|painting|gestures|animation|semantics|scheduler|physics)\.dart"
-    r"|dart:ui|package:omi/(?:pages|widgets|ui|l10n)/|\.)",
-    re.M,
-)
-DART_ANALYTICS_UI_SYMBOL_RE = re.compile(
-    r"\b(?:Widget|BuildContext|StatelessWidget|StatefulWidget|InheritedWidget|RenderObjectWidget"
-    r"|CustomPainter|Color|Colors|TextStyle|ThemeData|SnackBar|ScaffoldMessenger|Navigator"
-    r"|showDialog|showModalBottomSheet|showCupertinoDialog|showCupertinoModalPopup)\b"
-)
+# Pure non-UI helpers under app/lib/pages/ (analytics, telemetry, mixins, services, controllers, helpers) need
+# no screenshot when their source imports and references no UI.
+DART_ANALYTICS_PATH_RE = re.compile(UI_PATHS["dart_non_ui_helper"]["path"])
+DART_ANALYTICS_UI_IMPORT_RE = re.compile(UI_PATHS["dart_non_ui_helper"]["ui_import"], re.M)
+DART_ANALYTICS_UI_SYMBOL_RE = re.compile(UI_PATHS["dart_non_ui_helper"]["ui_symbol"])
 DART_UI_RE = re.compile(
     r"\bextends\s+(?:\w+\.)?(?:StatelessWidget|StatefulWidget|State<|HookWidget|ConsumerWidget|ConsumerStatefulWidget"
     r"|InheritedWidget|RenderObjectWidget|CustomPainter|CustomClipper|PageRoute|ModalRoute|PopupRoute|\w*Widget\b)"
@@ -125,7 +124,7 @@ def git(root: Path, *args: str) -> str:
 def is_ui_source(relative: str, source: str | None = None) -> bool:
     """Whether a changed path is rendered UI. ``source`` is a Swift or Dart file's text when the caller has it;
     without it, a client file that no path rule places counts as UI."""
-    if relative in GENERATED_API_FILES or TEST_SOURCE_RE.search(relative):
+    if relative in GENERATED_API_FILES or TEST_SOURCE_RE.search(relative) or relative.startswith(INTERNAL_UI_PREFIXES):
         return False
     if UI_PATH_RE.fullmatch(relative):
         if DART_ANALYTICS_PATH_RE.fullmatch(relative):
@@ -212,9 +211,32 @@ def validate_added_image(root: Path, head: str, relative: str, tracked: set[str]
     return []
 
 
+def translation_fill(relative: str, changed: set[str]) -> bool:
+    """A non-English string table changed without app_en.arb, so no English text a reviewer sees changed."""
+    match = L10N_LOCALE_RE.fullmatch(relative)
+    locale = match.group(1) if match else None
+    return bool(locale) and locale != "en" and not locale.startswith("en_") and L10N_EN_SOURCE not in changed
+
+
+def l10n_deletion_only(root: Path, base: str, head: str, relative: str) -> bool:
+    """A per-locale string table edit that adds no line: keys and members are only removed.
+
+    Excludes app_localizations.dart (the supportedLocales registry) so deleting a locale stays gated.
+    """
+    if not L10N_LOCALE_RE.fullmatch(relative):
+        return False
+    fields = git(root, "diff", "--numstat", "--no-renames", f"{base}...{head}", "--", relative).split()
+    return len(fields) >= 3 and fields[0] == "0" and fields[1] not in ("0", "-")
+
+
 def evaluate(root: Path, base: str, head: str, changed: set[str], body_file: Path | None) -> list[str]:
     active = diff_paths(root, base, head, "AM")
-    if not any(is_ui_source(path, content_source(root, head, path)) for path in changed & active):
+    if not any(
+        is_ui_source(path, content_source(root, head, path))
+        and not translation_fill(path, changed)
+        and not l10n_deletion_only(root, base, head, path)
+        for path in changed & active
+    ):
         return []
     tracked = evidence_files(root, head)
     failures = []

@@ -1,5 +1,7 @@
 package developer
 
+import "github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+
 type projection func(Document) Document
 
 func fields(row Document, keys ...string) Document {
@@ -70,9 +72,15 @@ func folder(row Document) Document {
 	return out
 }
 
+func hasTimeFields(row Document) bool {
+	_, start := row["started_at"]
+	_, end := row["finished_at"]
+	return start && end
+}
+
 func conversation(row Document, includeText bool) Document {
 	if !hasID(row) || row["is_locked"] == true || row["deleted"] == true ||
-		row["created_at"] == nil || row["started_at"] == nil || row["finished_at"] == nil {
+		row["created_at"] == nil || !hasTimeFields(row) {
 		return nil
 	}
 	out := fields(row, "id", "created_at", "started_at", "finished_at", "folder_id", "folder_name",
@@ -85,7 +93,7 @@ func conversation(row Document, includeText bool) Document {
 		out["geolocation"] = nil
 	}
 	out["transcript_included"] = includeText
-	out["transcript_segments"] = []Document{}
+	out["transcript_segments"] = nil
 	if includeText {
 		out["transcript_segments"] = nested(row["transcript_segments"],
 			"id", "text", "original_text", "start", "end", "speaker_id", "speaker_name")
@@ -105,9 +113,23 @@ func structured(raw any) Document {
 		}
 	}
 	out["action_items"] = nested(row["action_items"],
-		"description", "id", "completed", "completed_at", "conversation_id", "created_at", "due_at", "updated_at")
+		"description", "completed", "completed_at", "conversation_id", "created_at", "due_at", "updated_at")
 	out["events"] = nested(row["events"], "created", "description", "duration", "start", "title")
+	defaults(out["action_items"], Document{"completed": false})
+	defaults(out["events"], Document{"created": false, "description": "", "duration": 30})
 	return out
+}
+
+func defaults(value any, values Document) {
+	if rows, ok := value.([]Document); ok {
+		for _, item := range rows {
+			for name, fallback := range values {
+				if item[name] == nil {
+					item[name] = fallback
+				}
+			}
+		}
+	}
 }
 
 func nested(raw any, keys ...string) []Document {
@@ -135,9 +157,20 @@ func goal(row Document) Document {
 		"source", "metric", "goal_type", "target_value", "current_value", "min_value", "max_value", "unit", "is_active", "created_at",
 		"updated_at", "horizon_at")
 	if metric, ok := row["metric"].(map[string]any); ok {
-		out["metric"] = fields(metric, "type", "target", "current", "min", "max", "unit")
+		out["metric"] = goalNumbers(fields(metric, "type", "target", "current", "min", "max", "unit"), "target", "current", "min", "max")
 	}
-	return out
+	return goalNumbers(out, "target_value", "current_value", "min_value", "max_value")
 }
 
-func history(row Document) Document { return fields(row, "date", "recorded_at", "value") }
+func goalNumbers(row Document, names ...string) Document {
+	for _, k := range names {
+		if v, ok := row[k].(float64); ok {
+			row[k] = apix.Float(v)
+		}
+	}
+	return row
+}
+
+func history(row Document) Document {
+	return goalNumbers(fields(row, "date", "recorded_at", "value"), "value")
+}

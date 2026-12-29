@@ -165,7 +165,7 @@ def test_fleet_reset_script_sends_a_username_only_when_named(monkeypatch, value,
     _set(monkeypatch, 'REDIS_DB_USERNAME', value)
     module = _script('scripts/stt/reset_fleet_provider.py')
     built = Mock(return_value=SimpleNamespace(scan_iter=lambda match, count=0: iter(())))
-    monkeypatch.setattr(module, 'redis', SimpleNamespace(Redis=built))
+    monkeypatch.setattr(module, 'create_shared_redis_client', built)
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-credential')
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'soniox'])
@@ -187,7 +187,7 @@ async def test_cost_gate_reset_script_sends_a_username_only_when_named(monkeypat
     _set(monkeypatch, 'REDIS_DB_USERNAME', value)
     module = _script('scripts/reset_live_stt_cost_gate.py')
     built = Mock(return_value=AsyncMock())
-    monkeypatch.setattr(module, 'Redis', built)
+    monkeypatch.setattr(module, 'create_async_redis_client', built)
     monkeypatch.setattr(module, 'reset_cost_target', AsyncMock(return_value={}))
     await module.run(SimpleNamespace(target='t', environment='dev', reason='r', stage=None, apply=False))
     built.assert_called_once_with(

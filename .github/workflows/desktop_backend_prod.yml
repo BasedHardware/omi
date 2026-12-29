@@ -63,7 +63,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Delete huge unnecessary tools folder
-        run: rm -rf /opt/hostedtoolcache
+        run: |
+          # Rename, then delete in the background: the foreground delete took 36 s p50.
+          if sudo mv /opt/hostedtoolcache /opt/hostedtoolcache.old; then
+            sudo install -d -m 777 /opt/hostedtoolcache
+            sudo sh -c 'nohup rm -rf /opt/hostedtoolcache.old >/dev/null 2>&1 &'
+          else
+            rm -rf /opt/hostedtoolcache
+          fi
 
       - name: Checkout immutable deployment controls
         uses: actions/checkout@v7
@@ -96,7 +103,15 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: main
-          fetch-depth: 0
+
+      - name: Fetch main's commit history
+        # History without old file contents: about 10 s after a shallow checkout, against 110 s for everything.
+        run: |
+          for wait in 5 15 30; do
+            git fetch --no-tags --unshallow --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main && exit 0
+            sleep "$wait"
+          done
+          exit 1
 
       - name: Admit exact production source
         id: admitted-source
@@ -220,6 +235,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Validate production desktop backend authority
         env:
@@ -381,7 +398,7 @@ jobs:
             STT_CAP_DISPATCH_ENFORCEMENT=false
             DELETION_MARKER_FOUND_CACHE=false
             STT_CAP_DISPATCH_COHORT=
-            CLOUD_ADMISSION_GATE_ENABLED=false
+            CLOUD_ADMISSION_GATE_ENABLED=true
             STT_CAP_DISPATCH_LANES=live
             DEMAND_PROCESSING_ENABLED=false
             DEMAND_PROCESSING_LAZY_ENABLED=false
@@ -405,6 +422,7 @@ jobs:
             OMI_DESKTOP_BACKEND_RELEASE_CHANNEL=production
             OMI_VERTEX_LEGACY_TASK_MIN_CAPABLE_MACOS_BUILD=12435
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED=false
+            OMI_ASYNC_JOB_FLEX=off
             OMI_LLM_GATEWAY_URL=${{ steps.gateway-serving.outputs.gateway_url }}
             OMI_LLM_GATEWAY_FEATURE_MODE=gateway
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE=true

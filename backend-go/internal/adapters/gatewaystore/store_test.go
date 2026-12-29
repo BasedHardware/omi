@@ -207,6 +207,9 @@ func TestACommittedOperationIsReplayedAndItsLedgerRecordIsWrittenWithIt(t *testi
 		t.Fatalf("the stored result is not sealed: %v", result)
 	}
 	attempt := b.fields(t, attemptsCollection+"/"+op.ID+":1")
+	if expires, ok := attempt["ledger_expires_at"].(time.Time); !ok || !expires.Equal(b.store.clock.Now().Add(30*24*time.Hour)) {
+		t.Fatalf("unexpected attempt expiry: %v", expires)
+	}
 	if attempt["idempotency_scope"] != op.ID || attempt["estimated_cost_micro_usd"] != int64(250) || attempt["user_uid"] != testOwner {
 		t.Fatalf("ledger record: %v", attempt)
 	}
@@ -414,6 +417,7 @@ func TestUnownedLedgerOnlyAcceptsUnownedAttempts(t *testing.T) {
 	if got := b.store.Record(t.Context(), callFor(t, testOwner), "", []gateway.LedgerEntry{unowned}); got != gateway.DeliveryFailed {
 		t.Fatalf("owned call: %s", got)
 	}
+	b.store.disableAttemptTTL = true
 	entries := []gateway.LedgerEntry{unowned}
 	if got := b.store.Record(t.Context(), call, "", entries); got != gateway.DeliveryWritten {
 		t.Fatalf("first unowned write: %s", got)
@@ -422,6 +426,9 @@ func TestUnownedLedgerOnlyAcceptsUnownedAttempts(t *testing.T) {
 		t.Fatalf("repeated unowned write: %s", got)
 	}
 	fields := b.fields(t, attemptsCollection+"/inv-unowned:1")
+	if _, stamped := fields["ledger_expires_at"]; stamped {
+		t.Fatal("TTL disabled but attempt stamped")
+	}
 	if uid, present := fields["user_uid"]; !present || uid != nil {
 		t.Fatalf("unowned user_uid: %v, present=%t", uid, present)
 	}
@@ -450,5 +457,22 @@ func TestConcurrentRequestsWithOneKeyProduceOneClaim(t *testing.T) {
 	}
 	if holders != 1 {
 		t.Fatalf("%d requests hold the claim, want exactly 1", holders)
+	}
+}
+
+// The refusal would last for ClaimTTL: 30 days for a request that never ran.
+func TestAClaimWhoseCommitReplyWasLostIsNotRefusedByItself(t *testing.T) {
+	b, lost := docstoretest.OpenLossy(t, "claim_token")
+	store, err := New(b.Store, Config{Secret: testSecret}, &movable{now: testStart}, bytes.NewReader(bytes.Repeat([]byte{7}, 1<<12)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, op := callFor(t, testOwner), operation("op-lost")
+	claimed, err := store.Claim(t.Context(), call, op, "mine", []byte("c"))
+	if err != nil || claimed.Token != "mine" || claimed.HasReplay || lost() != 1 {
+		t.Fatalf("claim = %+v, %v after %d lost replies", claimed, err, lost())
+	}
+	if _, err = store.Claim(t.Context(), call, op, "other", []byte("c")); keyedCode(t, err) != rules.KeyedPending {
+		t.Fatal(err)
 	}
 }

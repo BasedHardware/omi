@@ -12,6 +12,7 @@ import database.action_items_cache as action_items_cache
 import database.action_item_versions as action_item_versions
 import database.candidate_integration_outbox as integration_outbox_db
 import database.candidates as candidates_db
+from database.conversation_effect_fence import ConversationEffectSourceChanged
 from models.candidate import CandidateCreate, CandidateStatus
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.task_intelligence import candidate_service
@@ -92,6 +93,21 @@ def create_record(fake_db, *, now=None, **overrides):
         idempotency_key='conversation-1:item-1',
         account_generation=3,
         now=now,
+    )
+
+
+def test_no_candidate_is_created_from_a_deleted_conversation(fake_db):
+    """The delete can land while a model still judges the proposals, so the write itself reads the marker."""
+    arguments = {'idempotency_key': 'conversation-1:item-1', 'account_generation': 3}
+    fake_db.rows[('users', 'user-1', 'deleted_conversations', 'conversation-1')] = {'conversation_id': 'conversation-1'}
+    before = deepcopy(fake_db.rows)
+    with pytest.raises(ConversationEffectSourceChanged):
+        candidate_service.create_candidate(
+            'user-1', task_create_proposal(), source_conversation_id='conversation-1', **arguments
+        )
+    assert fake_db.rows == before
+    assert candidate_service.create_candidate(
+        'user-1', task_create_proposal(), source_conversation_id='conversation-2', **arguments
     )
 
 
@@ -316,6 +332,35 @@ def test_accepting_task_candidates_invalidates_cached_task_list_pages(fake_db, m
     candidates_db.resolve_task_candidate('user-1', complete.candidate_id, account_generation=3)
     assert fake_db.rows[task_path]['completed'] is True
     assert action_items_cache.read_cached_list(cached_page_key()) is None
+
+
+@pytest.mark.parametrize(
+    ('unavailable', 'error'),
+    [
+        ({'is_locked': True}, candidates_db.CandidateConflictError),
+        ({'deleted': True}, candidates_db.CandidateNotFoundError),
+        ({'hidden': True}, candidates_db.CandidateNotFoundError),
+        # A hidden task answers as one that does not exist before its lock is looked at.
+        ({'pre_pairing_quarantined': True, 'is_locked': True}, candidates_db.CandidateNotFoundError),
+        ({'home_hidden_reason': 'pre_account_untrusted_capture'}, candidates_db.CandidateNotFoundError),
+    ],
+)
+def test_candidate_resolution_preserves_unavailable_task(fake_db, unavailable, error):
+    task = {'id': 'task-1', 'description': 'Synthetic task', 'status': 'active', **unavailable}
+    task_path = ('users', 'user-1', 'action_items', 'task-1')
+    fake_db.rows[task_path] = dict(task)
+    candidate = candidates_db.create_candidate(
+        'user-1',
+        task_create_proposal(proposed_action='complete', task_id='task-1', task_change={'status': 'completed'}),
+        idempotency_key='synthetic-completion',
+        account_generation=3,
+    )
+
+    with pytest.raises(error):
+        candidates_db.resolve_task_candidate('user-1', candidate.candidate_id, account_generation=3)
+
+    assert fake_db.rows[task_path] == task
+    assert candidates_db.get_candidate('user-1', candidate.candidate_id).status == CandidateStatus.pending
 
 
 def test_candidate_idempotency_key_rejects_a_different_proposal(fake_db):
@@ -739,6 +784,25 @@ def test_accepted_task_semantic_edit_releases_the_original_claim(fake_db):
     assert second.candidate_id != first.candidate_id
     assert second.status == CandidateStatus.pending
     assert len(candidate_paths(fake_db)) == 2
+
+
+@pytest.mark.parametrize(
+    'mark',
+    [{'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}, {'hidden': True}],
+)
+def test_a_hidden_task_does_not_absorb_a_new_suggestion(fake_db, mark):
+    proposal = task_create_proposal()
+    first = candidates_db.create_candidate('user-1', proposal, idempotency_key='conversation:1', account_generation=3)
+    receipt = candidates_db.resolve_task_candidate('user-1', first.candidate_id, account_generation=3)
+    task_path = ('users', 'user-1', 'action_items', receipt.task_id)
+    fake_db.rows[task_path].update(mark)
+    before = dict(fake_db.rows[task_path])
+
+    second = candidates_db.create_candidate('user-1', proposal, idempotency_key='conversation:2', account_generation=3)
+
+    assert (second.candidate_id != first.candidate_id, second.status) == (True, CandidateStatus.pending)
+    assert second.result_task_id is None
+    assert fake_db.rows[task_path] == before
 
 
 def test_concurrent_semantic_creates_produce_one_pending_candidate_and_replay_aliases(fake_db):
@@ -1780,7 +1844,7 @@ def test_candidate_queries_have_required_firestore_composite_indexes():
     assert ('candidate_integration_outbox', ('account_generation', 'status', '__name__')) in signatures
 
 
-def test_accepting_a_task_candidate_with_a_due_date_arms_its_reminder(fake_db, monkeypatch):
+def test_accepting_a_task_candidate_with_a_due_date_arms_its_reminder(fake_db, monkeypatch, no_deletion_markers):
     import utils.notifications as notifications
 
     scheduled = []

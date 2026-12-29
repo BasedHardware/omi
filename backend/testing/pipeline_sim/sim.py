@@ -50,12 +50,13 @@ from database import batch_pipeline_intake
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from diarizer.batch_pipeline import PipelineWorker, padded_retry_fits, padded_retry_seconds
 from config.batch_pipeline_providers import ProviderConfig
-from utils.batch_pipeline import fresh_class
+from utils.batch_pipeline import backlog_release, fresh_class
 from utils.batch_pipeline import pump as pump_module
 from utils.batch_pipeline import quarantine_recovery as recovery_module
 from utils.batch_pipeline import serving as serving_module
 from utils.batch_pipeline.contracts import PoolCapacity, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt import ProviderSttStage, VendorCallFailure
+from utils.batch_pipeline.vendor_admission import AudioDispatch
 from utils.batch_pipeline.provider_stt_admission import provider_enqueue, resolve_route
 from utils.batch_pipeline.pump import Pump
 from utils.batch_pipeline.recovery_disposition import MultilingualEmpty, RecoveryFailure
@@ -487,6 +488,9 @@ class Simulation:
             # before touching its real client, even if the host has a key.
             (recovery_module, 'independent_ready', lambda: False),
         ]
+        if flags.get('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED') == 'false':
+            # The legacy flood and replay traces model paid owners without a live plan lookup.
+            patches.append((backlog_release, 'paid_owner', lambda owner_id: True))
         originals = [(module, name, getattr(module, name)) for module, name, _ in patches]
         try:
             env_patch.start()
@@ -604,6 +608,7 @@ class Simulation:
 
     def _provider_call(self, item, language, inspected, *, service):
         """The stage's vendor seam on the paid-provider model; errors map as ``transcribe`` maps them."""
+        next(AudioDispatch().sync_auth_flow(None))  # where the real clients run the dispatch check
         self.vendor_calls[(item.segment_id, service)] += 1
         if self.vendor_down(service):
             raise VendorCallFailure('provider', 'provider_failed', VendorAttemptOutcome.ERROR_5XX)

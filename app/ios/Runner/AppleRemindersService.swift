@@ -52,6 +52,66 @@ class AppleRemindersService {
         }
     }
 
+    // Dart omits the date on title and completion updates. Keep the existing schedule
+    // in that case, but restore a missing alarm on a timed reminder (including reopen).
+    static func applyDueDate(_ dueDate: Date?, to reminder: EKReminder) {
+        if let dueDate {
+            let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: dueDate)
+            // iOS requires a start date for a due date. Preserve a distinct user-set start.
+            let start = reminder.startDateComponents
+            if start == nil || start?.date == reminder.dueDateComponents?.date {
+                reminder.startDateComponents = components
+            }
+            reminder.dueDateComponents = components
+        }
+
+        if reminder.isCompleted {
+            reminder.alarms = nil
+        } else if let dueDate {
+            // Keep relative and location alerts when moving the absolute due-time alarm.
+            let otherAlarms = (reminder.alarms ?? []).filter { $0.absoluteDate == nil }
+            reminder.alarms = [EKAlarm(absoluteDate: dueDate)] + otherAlarms
+        } else {
+            restoreDueAlarm(on: reminder)
+        }
+    }
+
+    /// The task has no date any more: drop the reminder's date and the alert at it. Relative and
+    /// location alerts, and a start date the person set, stay.
+    static func clearDueDate(of reminder: EKReminder) {
+        if reminder.startDateComponents?.date == reminder.dueDateComponents?.date {
+            reminder.startDateComponents = nil
+        }
+        reminder.dueDateComponents = nil
+        reminder.alarms = (reminder.alarms ?? []).filter { $0.absoluteDate == nil }
+    }
+
+    /// Saved with the reminder: one task of one account has one reminder, whichever path made it.
+    static func taskMarker(owner: String, taskID: String) -> URL? {
+        let identity = Data("\(owner.utf8.count):\(owner)\(taskID)".utf8)
+        let digest = SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
+        return URL(string: "omi-reminder://task/\(digest)")
+    }
+
+    @discardableResult
+    static func restoreDueAlarm(on reminder: EKReminder) -> Bool {
+        guard !reminder.isCompleted, let components = reminder.dueDateComponents, components.hour != nil,
+              let date = Calendar.current.date(from: components) else { return false }
+        let alerts = (reminder.alarms ?? []).compactMap(\.absoluteDate)
+        guard !alerts.contains(where: { Calendar.current.isDate($0, equalTo: date, toGranularity: .minute) }) else {
+            return false
+        }
+        if reminder.startDateComponents == nil { reminder.startDateComponents = components }
+        reminder.addAlarm(EKAlarm(absoluteDate: date))
+        return true
+    }
+
+    // Python's isoformat() includes fractional seconds only when they are nonzero.
+    static func batchDueDate(_ value: String) -> Date? {
+        iso8601DateFormatter.date(from: value)
+            ?? (try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+    }
+
     // MARK: - Batch Sync (FCM path)
 
     /// Core batch sync logic shared by both the foreground MethodChannel path
@@ -67,6 +127,8 @@ class AppleRemindersService {
         guard hasRemindersAccess() else { return [] }
         guard let calendar = eventStore.defaultCalendarForNewReminders() else { return [] }
 
+        let owner = UserDefaults.standard.string(forKey: "flutter.uid") ?? ""
+
         var createdReminders: [(EKReminder, String)] = [] // (reminder, actionItemId)
 
         for item in items {
@@ -75,23 +137,15 @@ class AppleRemindersService {
                 continue
             }
 
-            let dueDate: Date? = {
-                if let dueDateStr = item["due_at"] as? String, !dueDateStr.isEmpty {
-                    return AppleRemindersService.iso8601DateFormatter.date(from: dueDateStr)
-                }
-                return nil
-            }()
+            let dueDate = (item["due_at"] as? String).flatMap(Self.batchDueDate)
 
             let reminder = EKReminder(eventStore: eventStore)
             reminder.title = reminderTitle
             reminder.notes = "From Omi"
             reminder.calendar = calendar
+            if !owner.isEmpty { reminder.url = Self.taskMarker(owner: owner, taskID: actionItemId) }
 
-            if let due = dueDate {
-                reminder.dueDateComponents = Calendar.current.dateComponents(
-                    [.year, .month, .day, .hour, .minute], from: due
-                )
-            }
+            Self.applyDueDate(dueDate, to: reminder)
 
             do {
                 try eventStore.save(reminder, commit: false)
@@ -209,12 +263,9 @@ class AppleRemindersService {
             }
         }
 
-        if let dueDateMs = args["dueDate"] as? Int64 {
-            let dueDate = Date(timeIntervalSince1970: TimeInterval(dueDateMs) / 1000.0)
-            reminder.dueDateComponents = Calendar.current.dateComponents(
-                [.year, .month, .day, .hour, .minute], from: dueDate
-            )
-        }
+        let dueDate = (args["dueDate"] as? Int64).map { Date(timeIntervalSince1970: TimeInterval($0) / 1000.0) }
+        if args["clearDueDate"] as? Bool == true { Self.clearDueDate(of: reminder) }
+        Self.applyDueDate(dueDate, to: reminder)
 
         do {
             try eventStore.save(reminder, commit: true)
@@ -299,9 +350,7 @@ class AppleRemindersService {
             return
         }
 
-        let identity = Data("\(owner.utf8.count):\(owner)\(taskID)".utf8)
-        let digest = SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
-        guard let marker = URL(string: "omi-reminder://task/\(digest)") else {
+        guard let marker = Self.taskMarker(owner: owner, taskID: taskID) else {
             result(FlutterError(code: "EXPORT_UNAVAILABLE", message: "Invalid task reminder identity", details: nil))
             return
         }
@@ -317,10 +366,10 @@ class AppleRemindersService {
         // completed reminders and reminders moved out of the original list.
         let predicate = eventStore.predicateForReminders(in: nil)
         eventStore.fetchReminders(matching: predicate) { reminders in
-            let existing = reminders?.reduce(into: [URL: String]()) { index, reminder in
+            let existing = reminders?.reduce(into: [URL: EKReminder]()) { index, reminder in
                 guard let url = reminder.url, url.scheme == "omi-reminder", url.host == "task" else { return }
                 if index[url] == nil {
-                    index[url] = reminder.calendarItemIdentifier
+                    index[url] = reminder
                 }
             }
             DispatchQueue.main.async {
@@ -334,8 +383,18 @@ class AppleRemindersService {
                         finish(FlutterError(code: "EXPORT_UNAVAILABLE", message: "Task reminder lookup is unavailable", details: nil))
                         continue
                     }
-                    if let existingID = existing[marker] {
-                        finish(existingID)
+                    if let reminder = existing[marker] {
+                        // A retry may find a pre-alarm export. Keep edits made in Reminders
+                        // and only save when the current due time needs an alert.
+                        let args = export.call.arguments as? [String: Any]
+                        do {
+                            if args?["completed"] as? Bool != true, Self.restoreDueAlarm(on: reminder) {
+                                try self.eventStore.save(reminder, commit: true)
+                            }
+                            finish(reminder.calendarItemIdentifier)
+                        } catch {
+                            finish(FlutterError(code: "SAVE_FAILED", message: "Could not restore reminder alert", details: nil))
+                        }
                     } else {
                         self.addReminder(call: export.call, marker: marker, result: finish)
                     }
@@ -362,12 +421,7 @@ class AppleRemindersService {
         let notes = args["notes"] as? String
         let listName = args["listName"] as? String
         let completed = args["completed"] as? Bool ?? false
-        let dueDate: Date? = {
-            if let dueDateMs = args["dueDate"] as? Int64 {
-                return Date(timeIntervalSince1970: TimeInterval(dueDateMs) / 1000.0)
-            }
-            return nil
-        }()
+        let dueDate = (args["dueDate"] as? Int64).map { Date(timeIntervalSince1970: TimeInterval($0) / 1000.0) }
 
         guard hasRemindersAccess() else {
             result(FlutterError(code: "PERMISSION_DENIED", message: "Reminders permission not granted", details: nil))
@@ -399,11 +453,7 @@ class AppleRemindersService {
             reminder.completionDate = Date()
         }
 
-        if let dueDate = dueDate {
-            reminder.dueDateComponents = Calendar.current.dateComponents(
-                [.year, .month, .day, .hour, .minute], from: dueDate
-            )
-        }
+        Self.applyDueDate(dueDate, to: reminder)
 
         do {
             try eventStore.save(reminder, commit: true)
@@ -489,6 +539,7 @@ class AppleRemindersService {
                 }
 
                 targetReminder.isCompleted = true
+                Self.applyDueDate(nil, to: targetReminder)
 
                 do {
                     try self.eventStore.save(targetReminder, commit: true)

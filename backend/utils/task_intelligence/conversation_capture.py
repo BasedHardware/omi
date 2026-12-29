@@ -276,6 +276,7 @@ def process_before_legacy(
             proposal,
             idempotency_key=_idempotency_key(conversation_id, semantic_key, occurrence),
             account_generation=control.account_generation,
+            source_conversation_id=conversation_id,
         )
     return True
 

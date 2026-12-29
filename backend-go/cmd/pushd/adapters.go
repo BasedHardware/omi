@@ -29,9 +29,7 @@ const (
 // start while it is non-empty, the way Python's _validate_static_capabilities refuses a
 // revision that cannot finalize. README.md says what each one needs.
 func unported() []string {
-	return []string{
-		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
-	}
+	return nil
 }
 
 // adapterConfig selects the production adapters and says how to reach their stores.
@@ -43,13 +41,21 @@ type adapterConfig struct {
 	appIntegrationsAudience string
 	fcm                     string
 	custody                 string
+	pcmLimit                int64
+	closeNotify             func(string) bool
 	speakerLearning         string
 	speakerTasks            pushdlearn.Config
 	redis                   redisx.Config
 	firestore               docstore.Config
 	// privateBucket and encryptionSecret are read only when PUSHD_CUSTODY=live.
 	privateBucket    string
+	regionalBucket   string
+	regionalPercent  float64
+	framedPercent    float64
+	compressPCM      bool
 	encryptionSecret string
+	// record is the C2 producer-token configuration, read only when PUSHD_CUSTODY=live.
+	record recordSettings
 }
 
 var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
@@ -83,10 +89,10 @@ func checkServeMemory(a adapterConfig, maxSessions int, podLimit int64) error {
 		perSocket += audioSocketBytes
 	}
 	budget := podLimit - podMemoryReserve
-	if need := int64(maxSessions) * perSocket; need > budget {
-		return fmt.Errorf("PUSHD_MODE=serve: PUSHD_MAX_SESSIONS=%d sockets at %d MiB each need %d MiB, "+
-			"over the pod memory limit of %d MiB less %d MiB reserved; lower PUSHD_MAX_SESSIONS or raise the limit",
-			maxSessions, perSocket>>20, need>>20, podLimit>>20, int64(podMemoryReserve)>>20)
+	if budget < 0 || (perSocket > 0 && int64(maxSessions) > budget/perSocket) {
+		return fmt.Errorf("PUSHD_MODE=serve: PUSHD_MAX_SESSIONS=%d sockets at %d MiB each "+
+			"exceed the pod memory limit of %d MiB less %d MiB reserved; lower PUSHD_MAX_SESSIONS or raise the limit",
+			maxSessions, perSocket>>20, podLimit>>20, int64(podMemoryReserve)>>20)
 	}
 	return nil
 }
@@ -228,7 +234,7 @@ func (a *adapterConfig) checkFCM() error {
 	}
 }
 
-// readStores reads Python's Redis variables (REDIS_DB_HOST/PORT/PASSWORD, user "default")
+// readStores reads Python's Redis variables (REDIS_DB_HOST/PORT/PASSWORD/TLS, user "default")
 // and the Firestore project and database workerd uses.
 func (a *adapterConfig) readStores(lookup lookupEnv) error {
 	host, _ := lookup("REDIS_DB_HOST")
@@ -244,9 +250,13 @@ func (a *adapterConfig) readStores(lookup lookupEnv) error {
 		port = n
 	}
 	password, _ := lookup("REDIS_DB_PASSWORD")
+	tlsOn, tlsCA, err := redisx.TLSFromEnv(func(k string) string { v, _ := lookup(k); return v })
+	if err != nil {
+		return err
+	}
 	a.redis = redisx.Config{
 		Addr: net.JoinHostPort(strings.TrimSpace(host), strconv.Itoa(port)), Username: "default", Password: password,
-		DialTimeout: 2 * time.Second, CallTimeout: 5 * time.Second,
+		DialTimeout: 2 * time.Second, CallTimeout: 5 * time.Second, TLS: tlsOn, TLSCA: tlsCA,
 	}
 	project, _ := lookup("FIRESTORE_PROJECT")
 	if !projectID.MatchString(project) {
@@ -271,6 +281,8 @@ func (a *adapterConfig) readStores(lookup lookupEnv) error {
 // readCustody reads the private-cloud-sync bucket and the key Python's encrypt_audio_chunk
 // derives owners' keys from; names match the Python pusher's environment.
 func (a *adapterConfig) readCustody(lookup lookupEnv) error {
+	compression, set := lookup("AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED")
+	a.compressPCM = !set || strings.EqualFold(strings.TrimSpace(compression), "true")
 	bucket, _ := lookup("BUCKET_PRIVATE_CLOUD_SYNC")
 	secret, _ := lookup("ENCRYPTION_SECRET")
 	a.privateBucket, a.encryptionSecret = strings.TrimSpace(bucket), strings.TrimSpace(secret)
@@ -280,5 +292,16 @@ func (a *adapterConfig) readCustody(lookup lookupEnv) error {
 	if err := crypt.Check(a.encryptionSecret); err != nil {
 		return fmt.Errorf("PUSHD_CUSTODY=live needs ENCRYPTION_SECRET: %w", err)
 	}
-	return checkCustodyGates(lookup)
+	if err := a.checkCustodyGates(lookup); err != nil {
+		return err
+	}
+	record, err := readRecordSettings(lookup)
+	if err != nil {
+		return err
+	}
+	budget, _ := lookup("PUSHER_STORAGE_PCM_BUDGET_MB")
+	a.pcmLimit = pcmLimit(budget)
+	a.closeNotify = readCloseNotify(lookup)
+	a.record = record
+	return nil
 }

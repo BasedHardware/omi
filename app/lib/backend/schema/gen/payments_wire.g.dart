@@ -587,16 +587,25 @@ class GeneratedPaywallDeclineOfferResponse {
 }
 
 class GeneratedOnboardingPaywallTestsResponse {
+  final String? hardPosition;
+  final bool? paywallDismissible;
+  final String? paywallPosition;
   final String? placement;
   final String? trialTerms;
 
   const GeneratedOnboardingPaywallTestsResponse({
+    this.hardPosition,
+    this.paywallDismissible,
+    this.paywallPosition,
     this.placement,
     this.trialTerms,
   });
 
   factory GeneratedOnboardingPaywallTestsResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedOnboardingPaywallTestsResponse(
+      hardPosition: _readFieldValue<String>(_readField(json, const ["hard_position"]), "hard_position", _readString, requiredField: false, nullable: true),
+      paywallDismissible: _readFieldValue<bool>(_readField(json, const ["paywall_dismissible"]), "paywall_dismissible", _readBool, requiredField: false, nullable: true),
+      paywallPosition: _readFieldValue<String>(_readField(json, const ["paywall_position"]), "paywall_position", _readString, requiredField: false, nullable: true),
       placement: _readFieldValue<String>(_readField(json, const ["placement"]), "placement", _readString, requiredField: false, nullable: true),
       trialTerms: _readFieldValue<String>(_readField(json, const ["trial_terms"]), "trial_terms", _readString, requiredField: false, nullable: true),
     );
@@ -604,6 +613,9 @@ class GeneratedOnboardingPaywallTestsResponse {
 
   Map<String, dynamic> toJson() {
     return {
+      'hard_position': hardPosition,
+      'paywall_dismissible': paywallDismissible,
+      'paywall_position': paywallPosition,
       'placement': placement,
       'trial_terms': trialTerms,
     };

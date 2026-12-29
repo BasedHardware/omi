@@ -377,6 +377,31 @@ def test_missing_or_malformed_server_revision_never_reuses_token(monkeypatch, re
     assert len(reads) == 10
 
 
+@pytest.mark.parametrize('on', [False, True])
+def test_native_subscription_export_uses_exactly_the_existing_protection_reads(monkeypatch, reads, on):
+    from utils.batch_pipeline import retention
+
+    enabled(monkeypatch, on)
+    monkeypatch.setattr(retention, 'lever_enabled', lambda *a: on)
+    item = SimpleNamespace(owner_id=UID, conversation_id='source', privacy_generation=7)
+    sequences = []
+    for export in (False, True):
+        db = database()
+        store = SimpleNamespace(client=db)
+        reads.clear()
+        with batch_privacy_attempt():
+            for plan in ('plus', 'basic'):
+                db.rows['users', UID]['subscription'] = {'plan': plan}
+                subscription = {} if export else None
+                retention.batch_artifact_authorize(store, item, subscription_out=subscription)
+                if export:
+                    assert subscription == {'plan': plan}
+        sequences.append(list(reads))
+    assert sequences[0] == sequences[1]
+    # A cold decision-only memo also reads the owner in the privacy walk before the protection read.
+    assert sequences[1].count(('users', UID)) == (3 if on else 2)
+
+
 @pytest.mark.parametrize('export_snapshots', [False, True])
 def test_actual_artifact_authorize_path_read_counts_and_exact_off_order(monkeypatch, reads, export_snapshots):
     from types import SimpleNamespace
@@ -609,3 +634,42 @@ async def test_serving_attempt_second_commit_reads_token_and_marker_and_mutation
     assert len({id(tx) for tx in token_transactions}) == 4
     assert current_attempt() is None
     assert all(attempt._closed for attempt in attempts)
+
+
+@pytest.mark.parametrize('value', [False, None, 0])
+def test_disabled_marker_rechecks_live_account_after_a_cached_decision(monkeypatch, reads, value):
+    enabled(monkeypatch)
+    db = database()
+    db.rows[('users', UID)]['private_cloud_sync_enabled'] = value
+    with batch_privacy_attempt():
+        assert check(db, ids=()) == 7
+        with pytest.raises(privacy.BatchPrivacyBlocked, match='recording_privacy_changed') as caught:
+            check(db)
+        assert caught.value.account_sync_disabled is (value is False)
+
+
+@pytest.mark.parametrize(
+    'user, authority, passing',
+    [
+        ({'migration_status': {'status': 'in_progress'}}, {}, True),
+        ({}, {'purging': True}, True),
+        ({'migration_status': {'status': 'in_progress'}, 'data_protection_level': 'e2ee'}, {}, False),
+        ({}, {'purging': True, 'blocked': True}, False),
+        ({}, {'purging': True, 'go_deleting': True}, False),
+        ({}, {'generation': 8}, False),
+    ],
+)
+def test_upload_waits_out_a_protection_change_but_not_a_refusal(user, authority, passing):
+    """A phone never sends a file again after the 409, so a state that ends by itself answers 503."""
+    from utils.batch_pipeline import live_upload
+    from utils.sync.admission_responses import privacy_blocked_response
+
+    db = database()
+    db.rows[('users', UID)].update(user)
+    db.rows[TOKEN_PATH].update(authority)
+    with pytest.raises(privacy.BatchPrivacyBlocked) as refused:
+        check(db)
+    answers = [privacy_blocked_response(refused.value), live_upload._privacy_blocked(refused.value)]
+    assert [answer.status_code for answer in answers] == ([503, 503] if passing else [409, 409])
+    if passing:
+        assert all('retry-after' in answer.headers for answer in answers)

@@ -127,7 +127,7 @@ def test_terminal_notification_follows_send_and_uses_saved_identity(environment,
         payload = asyncio.run(_receive_answer(chat, close_at_done, spec=spec))
 
     human_writes = [call for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'human']
-    assert len(human_writes) == 1 and human_writes[0].kwargs == {'voice_upload': True}
+    assert len(human_writes) == 1 and human_writes[0].kwargs['voice_upload'] is True
     assert all(
         not call.kwargs.get('voice_upload')
         for call in chat_db.add_message.call_args_list

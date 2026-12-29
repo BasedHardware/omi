@@ -188,9 +188,9 @@
   },
   {
    "code": "code-1",
-   "redirect_uri": "com.omi.app://auth/callback",
+   "redirect_uri": "omi-beta://auth/callback",
    "state": "s",
-   "url": "com.omi.app://auth/callback?code=code-1&state=s"
+   "url": "omi-beta://auth/callback?code=code-1&state=s"
   },
   {
    "code": "code-1",
@@ -586,9 +586,10 @@
    "value": null
   },
   {
+   "detail": "redirect_uri scheme 'com.omi.app' is not permitted",
    "in": "com.omi.app://auth/callback",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
    "in": "omi-fix-rewind://auth/callback",
@@ -596,9 +597,15 @@
    "value": null
   },
   {
-   "in": "example-unlisted://auth/callback",
+   "in": "omi-beta://auth/callback",
    "ok": true,
    "value": null
+  },
+  {
+   "detail": "redirect_uri scheme 'example-unlisted' is not permitted",
+   "in": "example-unlisted://auth/callback",
+   "ok": false,
+   "status": 400
   },
   {
    "in": "omi:auth/callback",
@@ -696,9 +703,10 @@
    "value": null
   },
   {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
    "in": "http://localhost:65536/callback",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
    "in": "http://localhost:/callback",
@@ -706,9 +714,10 @@
    "value": null
   },
   {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
    "in": "http://localhost:80a/callback",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
    "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
@@ -753,19 +762,22 @@
    "status": 400
   },
   {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
    "in": "http://user@localhost/callback",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
    "in": "http://user:pw@localhost/callback",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
    "in": "http://example.test@localhost/callback",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
    "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
@@ -774,18 +786,19 @@
    "status": 400
   },
   {
+   "detail": "redirect_uri is malformed",
    "in": "http://example.test\\@localhost/callback",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
-   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "detail": "redirect_uri is malformed",
    "in": "http://localhost\\@example.test/callback",
    "ok": false,
    "status": 400
   },
   {
-   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "detail": "redirect_uri is malformed",
    "in": "http://localhost\\.example.test/callback",
    "ok": false,
    "status": 400
@@ -893,66 +906,76 @@
    "status": 400
   },
   {
-   "detail": "redirect_uri must include a scheme",
+   "detail": "redirect_uri is malformed",
    "in": "o mi://auth/callback",
    "ok": false,
    "status": 400
   },
   {
+   "detail": "redirect_uri is malformed",
    "in": " omi://auth/callback",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
+   "detail": "redirect_uri is malformed",
    "in": "omi://auth/callback ",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
+   "detail": "redirect_uri is malformed",
    "in": "omi://auth/call back",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
+   "detail": "redirect_uri is malformed",
    "in": "\tomi://auth/callback",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
+   "detail": "redirect_uri is malformed",
    "in": "om\ni://auth/callback",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
+   "detail": "redirect_uri is malformed",
    "in": "omi://auth/callback\n",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
+   "detail": "redirect_uri is malformed",
    "in": "omi://auth/c\u00e4llback",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
-   "detail": "redirect_uri must include a scheme",
+   "detail": "redirect_uri is malformed",
    "in": "\u00f1omi://auth/callback",
    "ok": false,
    "status": 400
   },
   {
+   "detail": "redirect_uri is malformed",
    "in": "omi://auth/callback\u0000",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
+   "detail": "redirect_uri is malformed",
    "in": "omi://auth/callback\u007f",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
+   "detail": "redirect_uri scheme 'omi+x-y.z' is not permitted",
    "in": "omi+x-y.z://auth/callback",
-   "ok": true,
-   "value": null
+   "ok": false,
+   "status": 400
   },
   {
    "detail": "redirect_uri must include a scheme",

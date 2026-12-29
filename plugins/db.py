@@ -2,14 +2,16 @@ import ast
 import hashlib
 import os
 import threading
+import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 
 import redis
 
 from models import TranscriptSegment
+from redis_tls import redis_client
 
-r = redis.Redis(
+r = redis_client(
     host=os.getenv('REDIS_DB_HOST'),
     port=int(os.getenv('REDIS_DB_PORT')) if os.getenv('REDIS_DB_PORT') is not None else 6379,
     username=(os.getenv('REDIS_DB_USERNAME') or '').strip() or 'default',
@@ -49,7 +51,7 @@ def try_catch_decorator(func):
 #                 is detected field by field and adopted into Firestore on the
 #                 next read or write, Zapier revokes included;
 #               * a Firestore error falls back to Redis for reads, except
-#                 Zapier authorization, which fails closed.
+#                 Notion connections and Zapier authorization, which fail closed.
 #               * when a mirror fails, the commit's recorded Redis digests keep
 #                 the older Redis values subordinate to Firestore, while a later
 #                 Redis-only write is still adopted;
@@ -158,10 +160,12 @@ _firestore_missing = False
 _firestore_lock = threading.Lock()
 
 
-def _store_mode() -> str:
+def _store_mode(*, strict: bool = False) -> str:
     mode = (os.getenv('PLUGIN_CREDENTIAL_STORE') or 'dual').strip().lower()
     if mode in _MODES:
         return mode
+    if strict:
+        raise CredentialStoreUnavailable('unknown credential store')
     _log('unknown_mode', 'using redis')
     return 'redis'
 
@@ -213,6 +217,26 @@ def _run_transaction(client, fn):
 
 def _credential_doc(client, uid: str):
     return client.collection(CREDENTIAL_COLLECTION).document(uid)
+
+
+# Mirrors backend/database/account_deletion_policy.py. Any other marker blocks, a malformed one included.
+DELETION_COLLECTION = 'account_deletions'
+_DELETION_LIFTED = ('cancelled', 'billing_failed')
+_DELETION_CANCELLABLE = ('pending_deletion', 'pending')
+
+
+def _in_deletion(client, uid: str, transaction=None, removal: bool = False) -> bool:
+    """Whether the account is in deletion; taking a credential away stays possible while the owner can cancel."""
+    snapshot = client.collection(DELETION_COLLECTION).document(uid).get(transaction=transaction)
+    if not snapshot.exists:
+        return False
+    status = (snapshot.to_dict() or {}).get('wipe_status')
+    return status not in _DELETION_LIFTED + (_DELETION_CANCELLABLE if removal else ())
+
+
+def _drop_mirror(uid: str) -> None:
+    """Firestore keeps the values and refills Redis on a later read, unless the account was erased."""
+    r.delete(*(f'{field}:{uid}' for field in LEGACY_KEY_PREFIXES), f'{MIRROR_REV_PREFIX}:{uid}')
 
 
 def _text(value) -> str | None:
@@ -344,7 +368,7 @@ def _mirror(uid: str, rev: int, view: _RedisView, state: dict) -> int:
     return int(r.register_script(_MIRROR_LUA)(keys=keys, args=args))
 
 
-def _sync(client, uid: str, mutate=None) -> tuple[dict, bool]:
+def _sync(client, uid: str, mutate=None, removal: bool = False, *, defer_mirror: bool = False) -> tuple[dict, bool]:
     """Reconcile one user across Firestore and Redis, optionally applying `mutate(state)` once.
 
     One Firestore transaction reads the doc, then reads Redis, adopts fields a
@@ -354,17 +378,27 @@ def _sync(client, uid: str, mutate=None) -> tuple[dict, bool]:
     is never older than the state it is compared with. Then the Lua mirror runs;
     a conflict re-runs the reconciliation without re-applying a committed
     mutation. Returns (state, mutation result).
+
+    An account in deletion is only read. The mirror lands after the commit, so
+    the deletion is asked again behind it: a wipe that started in between has
+    already cleared Redis, and the mirror must not stay there.
     """
     ref = _credential_doc(client, uid)
     result = True
     pending = mutate
-    for _ in range(_SYNC_ATTEMPTS):
+    for attempt in range(_SYNC_ATTEMPTS):
         seen = {}
         mutation = pending
 
         def transaction_body(transaction):
+            blocked = _in_deletion(client, uid, transaction, removal)
+            if blocked and mutation is not None:
+                raise CredentialStoreUnavailable('the account is in deletion')
             snapshot = ref.get(transaction=transaction)
             state = (snapshot.to_dict() or {}) if snapshot.exists else {}
+            seen['blocked'] = blocked
+            if blocked:
+                return state, True
             view = _redis_view(uid)
             changed = view.changed_fields(state)
             _adopt(state, view, changed)
@@ -390,6 +424,10 @@ def _sync(client, uid: str, mutate=None) -> tuple[dict, bool]:
         try:
             state, outcome = _run_transaction(client, transaction_body)
         except redis.exceptions.RedisError:
+            # A retry only reconciles. The write already committed before the conflict.
+            if defer_mirror and mutate is not None and mutation is None:
+                _log('notion_mirror_deferred', 'redis_error')
+                return state, result
             raise
         except Exception as e:
             _log('write_error', type(e).__name__)
@@ -397,13 +435,35 @@ def _sync(client, uid: str, mutate=None) -> tuple[dict, bool]:
         if mutation is not None:
             result = outcome
             pending = None  # committed (or refused); a retry only reconciles
+        if seen['blocked']:
+            return state, result
         if seen['changed']:
             _log('adopt', str(len(seen['changed'])))
         rev = int(state.get(REV_FIELD) or 0)
         view = seen['view']
-        if rev > view.stamp_rev and _mirror(uid, rev, view, state) < 0:
-            _log('mirror_conflict')
-            continue
+        if rev > view.stamp_rev:
+            # Notion has already committed the pair. Leave a failed copy for the
+            # next read, including when Redis is still refusing mirror writes.
+            try:
+                conflict = _mirror(uid, rev, view, state) < 0
+            except redis.exceptions.RedisError:
+                if not defer_mirror:
+                    raise
+                _log('notion_mirror_deferred', 'redis_error')
+            else:
+                if conflict:
+                    _log('mirror_conflict')
+                    if not defer_mirror or attempt + 1 < _SYNC_ATTEMPTS:
+                        continue
+                    _log('notion_mirror_deferred', 'conflict')
+            try:
+                blocked = _in_deletion(client, uid, removal=removal)
+            except Exception as e:
+                _log('read_error', type(e).__name__)
+                blocked = True
+            if blocked:
+                _drop_mirror(uid)
+                raise CredentialStoreUnavailable('the account is in deletion, or its state is unreadable')
         return state, result
     raise CredentialStoreUnavailable('redis mirror kept changing')
 
@@ -432,19 +492,19 @@ def mirror_status(uid: str, state: dict) -> str:
     return 'ok'
 
 
-def _load_state(uid: str, fail_closed: bool = False) -> dict | None:
+def _load_state(uid: str, fail_closed: bool = False, *, notion: bool = False) -> dict | None:
     """Firestore state for `uid`, or None when the caller must use the legacy Redis read.
 
-    `fail_closed` callers (Zapier authorization) never fall back to Redis on a
-    Firestore error: a revoke may have committed to Firestore without its mirror.
+    Notion connections and Zapier authorization fail closed on Firestore errors.
+    A change may have committed to Firestore without its mirror.
     """
-    mode = _store_mode()
+    mode = _store_mode(strict=notion)
     if mode == 'redis':
         return None
     try:
         client = _get_firestore()
         if client is None:
-            if mode == 'firestore':
+            if mode == 'firestore' or notion:
                 raise CredentialStoreUnavailable('firestore is not configured')
             return None
         ref = _credential_doc(client, uid)
@@ -462,7 +522,7 @@ def _load_state(uid: str, fail_closed: bool = False) -> dict | None:
         if not view.changed_fields(state) and rev <= view.stamp_rev and not (state and _mirror_drifted(view, state)):
             return state  # in sync; also the no-credentials case, which writes nothing
         try:
-            state, _ = _sync(client, uid)
+            state, _ = _sync(client, uid, defer_mirror=notion)
         except redis.exceptions.RedisError as e:
             if fail_closed:
                 raise
@@ -480,9 +540,9 @@ def _load_state(uid: str, fail_closed: bool = False) -> dict | None:
         return None
 
 
-def _write_state(uid: str, mutate, legacy_write) -> bool:
+def _write_state(uid: str, mutate, legacy_write, removal: bool = False, *, notion: bool = False) -> bool:
     """Apply `mutate(state)` (False aborts) to Firestore and mirror it, or run the legacy write."""
-    mode = _store_mode()
+    mode = _store_mode(strict=notion)
     if mode == 'redis':
         return legacy_write()
     if mode == 'fence':
@@ -494,15 +554,17 @@ def _write_state(uid: str, mutate, legacy_write) -> bool:
         _log('write_error', type(e).__name__)
         raise CredentialStoreUnavailable(f'firestore client failed: {type(e).__name__}') from None
     if client is None:
-        if mode == 'firestore':
+        if mode == 'firestore' or notion:
             raise CredentialStoreUnavailable('firestore is not configured')
         return legacy_write()
     if mode == 'dual':
-        _, result = _sync(client, uid, mutate)
+        _, result = _sync(client, uid, mutate, removal, defer_mirror=notion)
         return result
     ref = _credential_doc(client, uid)
 
     def transaction_body(transaction):
+        if _in_deletion(client, uid, transaction, removal):
+            raise CredentialStoreUnavailable('the account is in deletion')
         snapshot = ref.get(transaction=transaction)
         state = (snapshot.to_dict() or {}) if snapshot.exists else {}
         if mutate(state) is False:
@@ -525,12 +587,14 @@ def _get_scalar(uid: str, field: str, fail_closed: bool = False) -> str | None:
     return _text(state.get(field)) or None
 
 
-def _set_scalar(uid: str, field: str, value: str) -> None:
+def _set_scalars(uid: str, **values: str) -> None:
+    """Write the fields together: all of them are stored, or none is."""
+
     def mutate(state):
-        state[field] = value
+        state.update(values)
 
     def legacy():
-        r.set(f'{field}:{uid}', value)
+        r.mset({f'{field}:{uid}': value for field, value in values.items()})
         return True
 
     _write_state(uid, mutate, legacy)
@@ -539,25 +603,48 @@ def _set_scalar(uid: str, field: str, value: str) -> None:
 # **********************************************************
 # ************ BASIC AUTH PLUGIN (NOTION) UTILS ************
 # **********************************************************
-def store_notion_crm_api_key(uid: str, api_key: str):
-    _set_scalar(uid, 'notion_crm_api_key', api_key)
+def store_notion_crm_connection(uid: str, api_key: str, database_id: str):
+    def mutate(state):
+        # A fresh counter belongs to the committed connection, even if Redis
+        # disappears immediately afterwards. A refused commit keeps the old stop.
+        state.update(notion_crm_api_key=api_key, notion_database_id=database_id, notion_connection_id=uuid.uuid4().hex)
+
+    def legacy():
+        with r.pipeline() as pipe:
+            pipe.mset({f'notion_crm_api_key:{uid}': api_key, f'notion_database_id:{uid}': database_id})
+            pipe.delete(f'notion_crm_refused:{uid}', f'notion_crm_skipped:{uid}')
+            pipe.execute()
+        return True
+
+    _write_state(uid, mutate, legacy, notion=True)
 
 
-def store_notion_database_id(uid: str, database_id: str):
-    _set_scalar(uid, 'notion_database_id', database_id)
+def get_notion_crm_connection(uid: str) -> tuple[str | None, str | None, str]:
+    """Read both credentials and their refusal counter scope from one snapshot."""
+    state = _load_state(uid, fail_closed=True, notion=True)
+    if state is None:
+        key, database = r.mget(f'notion_crm_api_key:{uid}', f'notion_database_id:{uid}')
+        connection_id = ''
+    else:
+        key, database = state.get('notion_crm_api_key'), state.get('notion_database_id')
+        connection_id = state.get('notion_connection_id', '')
+    try:
+        key, database = _text(key) or None, _text(database) or None
+    except UnicodeDecodeError:
+        raise CredentialStoreUnavailable('unreadable Notion connection') from None
+    if bool(key) != bool(database):
+        raise CredentialStoreUnavailable('incomplete Notion connection')
+    return key, database, connection_id
 
 
-def get_notion_crm_api_key(uid: str) -> str:
-    return _get_scalar(uid, 'notion_crm_api_key')
-
-
-def get_notion_database_id(uid: str) -> str:
-    return _get_scalar(uid, 'notion_database_id')
+# Servers from before the browser check read `notion_state_token:` and would accept a state
+# without checking the browser or the setup link. A new prefix keeps the two apart.
+NOTION_STATE_PREFIX = 'notion_setup_state'
 
 
 def store_notion_state_token(state: str, signed_record: str, ttl: int):
     """Store a single-use Notion OAuth state record; it self-expires after ``ttl`` seconds."""
-    r.setex(f'notion_state_token:{state}', ttl, signed_record)
+    r.setex(f'{NOTION_STATE_PREFIX}:{state}', ttl, signed_record)
 
 
 def consume_notion_state_token(state: str) -> Optional[str]:
@@ -569,8 +656,102 @@ def consume_notion_state_token(state: str) -> Optional[str]:
     atomically, so only the first callback receives the record; every later one
     sees None.
     """
-    val = r.getdel(f'notion_state_token:{state}')
+    val = r.getdel(f'{NOTION_STATE_PREFIX}:{state}')
     return val.decode('utf-8') if val else None
+
+
+DELIVERY_RECORD_TTL = 7 * 24 * 60 * 60
+
+
+def _record(key: str, member: str) -> bool:
+    """Add to a person's record of the last seven days: one key, so an account wipe can name it. True if new."""
+    now = datetime.now(timezone.utc).timestamp()
+    with r.pipeline() as pipe:
+        pipe.zremrangebyscore(key, '-inf', now - DELIVERY_RECORD_TTL)
+        pipe.zadd(key, {member: now}, nx=True)
+        pipe.expire(key, DELIVERY_RECORD_TTL)
+        return pipe.execute()[1] == 1
+
+
+@try_catch_decorator
+def notion_delivery_started(uid: str, delivery_key: str) -> Optional[datetime]:
+    """When a save of this delivery was first tried, if it was."""
+    started = r.zscore(f'notion_crm_deliveries:{uid}', f'started:{delivery_key}')
+    return None if started is None else datetime.fromtimestamp(started, timezone.utc)
+
+
+@try_catch_decorator
+def is_notion_delivery_saved(uid: str, delivery_key: str) -> bool:
+    return r.zscore(f'notion_crm_deliveries:{uid}', f'saved:{delivery_key}') is not None
+
+
+@try_catch_decorator
+def mark_notion_delivery(uid: str, delivery_key: str, state: str) -> None:
+    """`state` is 'started' or 'saved'."""
+    _record(f'notion_crm_deliveries:{uid}', f'{state}:{delivery_key}')
+
+
+@try_catch_decorator
+def forget_notion_delivery(uid: str, delivery_key: str) -> None:
+    r.zrem(f'notion_crm_deliveries:{uid}', f'started:{delivery_key}')
+
+
+@try_catch_decorator
+def claim_notion_page(uid: str, page_id: str) -> bool:
+    """Record that this page holds one conversation. False when it already holds another."""
+    return _record(f'notion_crm_deliveries:{uid}', f'page:{page_id}')
+
+
+# Different conversations refused in a row. One or two can be a short mistake (a page moved and
+# moved back) or a hiccup at Notion, and stopping then would lose saves until the person
+# reconnects; many more would only delay telling them.
+NOTION_REFUSALS_BEFORE_STOP = 5
+# This long after the last refusal, saving is tried afresh. Skips do not renew it, so a stop also ends
+# by itself when a reconnect could not clear it.
+NOTION_REFUSALS_TTL = 30 * 24 * 60 * 60
+
+
+def _add_notion_conversation(key: str, conversation_id: str, connection_id: str = '') -> int:
+    """Add to a set, so a conversation that is delivered again counts once. Returns its size."""
+    with r.pipeline() as pipe:
+        pipe.sadd(key, f'{connection_id}:{conversation_id}' if connection_id else conversation_id)
+        pipe.expire(key, NOTION_REFUSALS_TTL)
+        if connection_id:
+            pipe.smembers(key)
+            return _connection_refusals(pipe.execute()[-1], connection_id)
+        pipe.scard(key)
+        return pipe.execute()[-1]
+
+
+@try_catch_decorator
+def count_notion_refusal(uid: str, conversation_id: str, connection_id: str = '') -> int:
+    """Refused conversations in a row, this one included."""
+    return _add_notion_conversation(f'notion_crm_refused:{uid}', conversation_id, connection_id)
+
+
+@try_catch_decorator
+def record_notion_skip(uid: str, conversation_id: str) -> int:
+    """Conversations not sent since the plugin stopped, this one included."""
+    return _add_notion_conversation(f'notion_crm_skipped:{uid}', conversation_id)
+
+
+def _connection_refusals(members, connection_id: str) -> int:
+    # Keep the same per-account key for erasure. Older stops may linger until
+    # the first successful save, but cannot stop this connection.
+    prefix = f'{connection_id}:'.encode()
+    return sum(member.startswith(prefix) for member in members)
+
+
+@try_catch_decorator
+def notion_saves_stopped(uid: str, connection_id: str = '') -> bool:
+    key = f'notion_crm_refused:{uid}'
+    count = _connection_refusals(r.smembers(key), connection_id) if connection_id else r.scard(key)
+    return count >= NOTION_REFUSALS_BEFORE_STOP
+
+
+@try_catch_decorator
+def clear_notion_refusals(uid: str) -> None:
+    r.delete(f'notion_crm_refused:{uid}', f'notion_crm_skipped:{uid}')
 
 
 # **********************************************************
@@ -646,7 +827,18 @@ def remove_zapier_subscribes(uid: str, target_url: str):
         r.srem(f'zapier_subscribes:{uid}', target_url)
         return True
 
-    _write_state(uid, mutate, legacy)
+    _write_state(uid, mutate, legacy, removal=True)
+
+
+@try_catch_decorator
+def is_zapier_hook_delivered(uid: str, delivery_key: str, target_url: str) -> bool:
+    return r.zscore(f'zapier_delivered:{uid}', f'{delivery_key}:{_field_digest(target_url)}') is not None
+
+
+@try_catch_decorator
+def mark_zapier_hook_delivered(uid: str, delivery_key: str, target_url: str) -> None:
+    """Hook URLs are secrets, so only their digest is kept."""
+    _record(f'zapier_delivered:{uid}', f'{delivery_key}:{_field_digest(target_url)}')
 
 
 # **********************************************************
@@ -655,7 +847,7 @@ def remove_zapier_subscribes(uid: str, target_url: str):
 
 
 def store_multion_user_id(uid: str, user_id: str):
-    _set_scalar(uid, 'multion_user_id', user_id)
+    _set_scalars(uid, multion_user_id=user_id)
 
 
 def get_multion_user_id(uid: str) -> str:

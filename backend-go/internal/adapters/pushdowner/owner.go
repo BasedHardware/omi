@@ -12,6 +12,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // Errors a caller can match with errors.Is. docstore.ErrOwnerDeleting is returned as is.
@@ -84,7 +85,7 @@ func ownerFrom(exists bool, fields map[string]any) Owner {
 		return owner
 	}
 	if value, ok := fields["private_cloud_sync_enabled"]; ok {
-		owner.PrivateCloudSync = truthy(value)
+		owner.PrivateCloudSync = value == true
 	}
 	if value, ok := fields["data_protection_level"]; ok {
 		level, isString := value.(string)
@@ -97,21 +98,36 @@ func ownerFrom(exists bool, fields map[string]any) Owner {
 // and legal-hold deletion gate (external_write_fence), then the conversation's tombstone
 // when it has one. Any refusal or unreadable authority is an error.
 func (s Store) CheckWrite(ctx context.Context, uid, conversationID string) error {
+	return s.Docs.FencedRead(ctx, socket(uid), uid, func(tx *docstore.Tx) error {
+		return s.checkWrite(tx, uid, conversationID)
+	})
+}
+
+// WithWriteFence checks the same authorities as CheckWrite in the transaction
+// that reserves or publishes a raw-live route.
+func (s Store) WithWriteFence(ctx context.Context, uid, conversationID string, write func(*docstore.Tx) error) error {
+	return s.Docs.Fenced(ctx, socket(uid), uid, func(tx *docstore.Tx) error {
+		if err := s.checkWrite(tx, uid, conversationID); err != nil {
+			return err
+		}
+		return write(tx)
+	})
+}
+
+func (s Store) checkWrite(tx *docstore.Tx, uid, conversationID string) error {
 	gate, err := docstore.Doc(gateCollection, uid)
 	if err != nil {
 		return err
 	}
-	return s.Docs.FencedRead(ctx, socket(uid), uid, func(tx *docstore.Tx) error {
-		var fields map[string]any
-		exists, getErr := tx.Get(gate, &fields)
-		if getErr != nil {
-			return getErr
-		}
-		if blocked, gateErr := gateBlocks(exists, fields, s.Clock.Now()); gateErr != nil || blocked {
-			return errors.Join(gateErr, blockedErr(blocked))
-		}
-		return tombstoned(tx, uid, conversationID)
-	})
+	var fields map[string]any
+	exists, getErr := tx.Get(gate, &fields)
+	if getErr != nil {
+		return getErr
+	}
+	if blocked, gateErr := gateBlocks(exists, fields, s.Clock.Now()); gateErr != nil || blocked {
+		return errors.Join(gateErr, blockedErr(blocked))
+	}
+	return tombstoned(tx, uid, conversationID)
 }
 
 // CheckCommitted is the post-write re-check. It reports true when the conversation was
@@ -166,7 +182,7 @@ func gateBlocks(exists bool, gate map[string]any, now time.Time) (bool, error) {
 		return false, nil
 	}
 	age := now.Sub(started)
-	if truthy(gate["remote_inflight"]) {
+	if pyvalue.Truthy(gate["remote_inflight"]) {
 		// An erasure whose outcome is unknown may still land: only settlement clears it.
 		return true, nil
 	}
@@ -200,26 +216,4 @@ func validGate(gate map[string]any) (time.Time, error) {
 		}
 	}
 	return started, nil
-}
-
-// truthy is Python's bool() of a Firestore value.
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case string:
-		return v != ""
-	case []any:
-		return len(v) > 0
-	case map[string]any:
-		return len(v) > 0
-	default:
-		return true
-	}
 }

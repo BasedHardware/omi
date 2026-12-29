@@ -264,6 +264,7 @@ class AppleOnDeviceModel extends OnDeviceModel {
   bool _engineResolved = false;
   bool _detectionFailed = false;
   Timer? _poll;
+  bool _downloading = false;
   @override
   String? get engine => _engine;
   @override
@@ -319,21 +320,29 @@ class AppleOnDeviceModel extends OnDeviceModel {
 
   @override
   Future<void> download({required bool wifiOnly}) async {
-    if (_status.phase == OnDeviceModelPhase.downloading) return;
-    if (wifiOnly && !isOsManaged && !(await Connectivity().checkConnectivity()).contains(ConnectivityResult.wifi)) {
-      _status = OnDeviceModelStatus(phase: OnDeviceModelPhase.waitingForWifi, sizeBytes: _status.sizeBytes);
-      notifyListeners();
-      return;
-    }
-    _poll = Timer.periodic(const Duration(milliseconds: 500), (_) => unawaited(refresh()));
+    // Set before the first await: the phase only turns to downloading on a later status poll, so a
+    // second tap in between would start a second download and orphan the first 500 ms poll timer.
+    if (_downloading || _status.phase == OnDeviceModelPhase.downloading) return;
+    _downloading = true;
     try {
-      await channel.invokeMethod<void>('download', {..._args, 'wifiOnly': wifiOnly && !isOsManaged});
-    } on PlatformException {
-      _status = const OnDeviceModelStatus(phase: OnDeviceModelPhase.failed);
-    } finally {
+      if (wifiOnly && !isOsManaged && !(await Connectivity().checkConnectivity()).contains(ConnectivityResult.wifi)) {
+        _status = OnDeviceModelStatus(phase: OnDeviceModelPhase.waitingForWifi, sizeBytes: _status.sizeBytes);
+        notifyListeners();
+        return;
+      }
       _poll?.cancel();
-      _poll = null;
-      await refresh();
+      _poll = Timer.periodic(const Duration(milliseconds: 500), (_) => unawaited(refresh()));
+      try {
+        await channel.invokeMethod<void>('download', {..._args, 'wifiOnly': wifiOnly && !isOsManaged});
+      } on PlatformException {
+        _status = const OnDeviceModelStatus(phase: OnDeviceModelPhase.failed);
+      } finally {
+        _poll?.cancel();
+        _poll = null;
+        await refresh();
+      }
+    } finally {
+      _downloading = false;
     }
   }
 

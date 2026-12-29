@@ -3,6 +3,7 @@ package gatewaystore
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway"
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway/rules"
@@ -109,5 +110,9 @@ func (s *Store) createAttempt(create func(docstore.Ref, any) error, entry gatewa
 	if err != nil {
 		return err
 	}
-	return create(ref, rules.Event(entry.Invocation, entry.Attempt, entry.Priced, sub, s.plans))
+	fields := rules.Event(entry.Invocation, entry.Attempt, entry.Priced, sub, s.plans)
+	if !s.disableAttemptTTL {
+		fields["ledger_expires_at"] = s.clock.Now().UTC().Add(30 * 24 * time.Hour)
+	}
+	return create(ref, fields)
 }

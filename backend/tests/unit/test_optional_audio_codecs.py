@@ -90,6 +90,7 @@ def _install_storage_import_stubs(monkeypatch):
         # shape installed by the storage stubs above.
         "database.legal_holds": _module(
             "database.legal_holds",
+            delegated_audio_prefixes=MagicMock(),
             destructive_operation_gate=MagicMock(),
             external_write_fence=MagicMock(),
         ),

@@ -20,6 +20,7 @@ type Metadata interface {
 
 // Cache reserves a poll or claims a manifest fingerprint.
 type Cache interface {
+	WaitHint(context.Context, apix.Call, string) (bool, error)
 	Poll(context.Context, apix.Call) (bool, error)
 	Coverage(context.Context, apix.Call) (int, error)
 	Manifest(context.Context, apix.Call, string, string) (bool, error)
@@ -58,40 +59,52 @@ type BlobStager interface {
 	Recover(context.Context, apix.Call, Sparse, []byte) ([]byte, error)
 }
 
-// Batch contains references only. JobID is the durable workerd operation key.
+// Batch contains references only. JobID keys the content lease, not the public session handle.
 type Batch struct {
 	Locked                                                               bool
 	Files                                                                []File
 	JobID, ContentID, Conversation, Session, Repair, EndID, Device, Lane string
 	Start, End                                                           *float64
-	Received                                                             time.Time
-	Objects                                                              []Object
-	Headers                                                              map[string][]string
+	// Platform is the normalized X-App-Platform, which the new conversation stores.
+	Platform string
+	Received time.Time
+	Objects  []Object
+	Headers  map[string][]string
 }
 
 // Status describes a durable worker receipt.
 type Status struct {
-	JobID      string  `json:"job_id"`
-	State      string  `json:"status"`
-	Files      int     `json:"total_files"`
-	Segments   int     `json:"total_segments"`
-	Processed  int     `json:"processed_segments"`
-	Successful int     `json:"successful_segments"`
-	Failed     int     `json:"failed_segments"`
-	Result     *Result `json:"result,omitempty"`
-	Error      string  `json:"error,omitempty"`
-	Lane       string  `json:"lane"`
-	Reason     string  `json:"reason_code,omitempty"`
-	Retry      *int    `json:"retry_after,omitempty"`
-	Age        *int    `json:"recording_age_seconds,omitempty"`
-	Poll       *int    `json:"poll_after_ms,omitempty"`
+	AudioDisposition string   `json:"audio_disposition,omitempty"`
+	SpeechSeconds    *float64 `json:"speech_seconds,omitempty"`
+	JobID            string   `json:"job_id"`
+	State            string   `json:"status"`
+	Files            int      `json:"total_files"`
+	Segments         int      `json:"total_segments"`
+	Processed        int      `json:"processed_segments"`
+	Successful       int      `json:"successful_segments"`
+	Failed           int      `json:"failed_segments"`
+	Result           *Result  `json:"result,omitempty"`
+	Error            string   `json:"error,omitempty"`
+	Lane             string   `json:"lane"`
+	Reason           string   `json:"reason_code,omitempty"`
+	Retry            *int     `json:"retry_after,omitempty"`
+	Age              *int     `json:"recording_age_seconds,omitempty"`
+	Poll             *int     `json:"poll_after_ms,omitempty"`
+}
+
+// AdmissionReceipt binds the durable worker acknowledgement to the original
+// owner-scoped content HMAC. A session handle identifies decoded chunks and
+// cannot itself prove which original WALs the worker accepted.
+type AdmissionReceipt struct {
+	ContentID string
+	Status    Status
 }
 
 // SyncProcessor durably admits work and reads the worker's current projection.
 type SyncProcessor interface {
 	RenewCustody(context.Context, apix.Call, string) error
 	Preflight(context.Context, apix.Call, Batch) (Admission, error)
-	Admit(context.Context, apix.Call, Batch) (Status, error)
+	Admit(context.Context, apix.Call, Batch) (AdmissionReceipt, error)
 	Lookup(context.Context, apix.Call, string, bool) (Status, bool, error)
 	Release(context.Context, apix.Call, string) error
 }
@@ -104,8 +117,15 @@ type ReceiptWaiter interface {
 	Wait(context.Context, apix.Call, []string) ([]string, error)
 }
 
+// Experiments answers a reliability experiment for the caller's account, as Python's
+// config/reliability_experiments.enabled does. Any failure reads as off.
+type Experiments interface {
+	Enabled(context.Context, apix.Call, string) bool
+}
+
 // PlaybackRequest includes only owner-checked files.
 type PlaybackRequest struct {
+	Platform, Version                           string
 	Action, Conversation, FileID, Format, Range string
 	Files                                       []map[string]any
 	Epoch                                       any
@@ -125,11 +145,11 @@ type Playback struct {
 
 // AudioURL preserves null fields for uncached files.
 type AudioURL struct {
-	ID          string  `json:"id"`
-	Status      string  `json:"status"`
-	URL         *string `json:"signed_url"`
-	ContentType *string `json:"content_type"`
-	Duration    float64 `json:"duration"`
+	ID          string     `json:"id"`
+	Status      string     `json:"status"`
+	URL         *string    `json:"signed_url"`
+	ContentType *string    `json:"content_type"`
+	Duration    apix.Float `json:"duration"`
 }
 
 // Task contains parsed Cloud Tasks arguments.
@@ -156,11 +176,27 @@ type Auxiliary interface {
 
 // Ports holds dependencies and feature switches. Construction has no effects.
 type Ports struct {
-	Store                               Metadata
-	Cache                               Cache
-	Blobs                               BlobStager
-	Processor                           SyncProcessor
-	Receipts                            ReceiptWaiter
+	LeaseServing func(string) bool
+	OrdinaryOnly bool
+	RecordLog    func(string)
+	Store        Metadata
+	Cache        Cache
+	Blobs        BlobStager
+	Processor    SyncProcessor
+	Receipts     ReceiptWaiter
+	// Gate, when set, also requires ReceiptLongPoll for the account before receipts/wait
+	// answers; an account it is off for gets the unknown-route 404, as in Python.
+	Gate Experiments
+	// Fallback, when set, counts a degraded answer: FallbackTransport when the receipt waiter
+	// lost Redis and every job goes to the status poll, FallbackLimiter when the poll counter
+	// failed and the request was let through.
+	Fallback func(reason string)
+	// Polled, when set, counts a status poll past validation and whether it was throttled
+	// (Python omi_sync_job_poll_requests_total and omi_sync_job_poll_throttled_total).
+	Polled func(throttled bool)
+	// RetryMarked, when set, counts what the phone sees of an upload 503
+	// (Python omi_sync_upload_retry_mark_total).
+	RetryMarked                         func(method, outcome, client, reason string)
 	Aux                                 Auxiliary
 	Clock                               clock.Clock
 	Secret                              []byte

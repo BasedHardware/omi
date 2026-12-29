@@ -1,4 +1,4 @@
-// Package mcpoauth defines the unmounted MCP and integrations HTTP unit.
+// Package mcpoauth defines MCP and integrations HTTP routes.
 package mcpoauth
 
 import (
@@ -105,6 +105,9 @@ type Ports struct {
 	Clients                                   map[string]Client
 	BaseURL, Issuer, Resource, GoogleClientID string
 	GoogleConfigured                          bool
+	// registry is the generated tool registry, loaded by Unit.
+	registry registry
+	hosted   HostedProduct
 }
 
 const rejected apix.Reason = "mcp_rejected"
@@ -173,6 +176,8 @@ func mcpLimit(method, path string) apix.RateLimit {
 			return apix.NoRateLimit()
 		}
 		limit.Name = "mcp:sse"
+		// Python's inline UID limiter allows Redis outages only after auth.
+		limit.Outage = apix.OutageAllow
 		limit.Max = 2000
 		limit.Subject = apix.SubjectUID
 	}
@@ -197,6 +202,10 @@ func Unit(p Ports) apix.Unit {
 		p.Resource = "https://api.omi.me/v1/mcp"
 	}
 	p.Resource = strings.TrimSuffix(strings.TrimRight(p.Resource, "/"), "/sse")
+	// The embedded file is checked by TestRegistry; an unreadable one serves no tools.
+	if reg, err := loadRegistry(registryGen); err == nil {
+		p.registry = reg
+	}
 	var r routes
 	r.management(p)
 	r.discovery(p)

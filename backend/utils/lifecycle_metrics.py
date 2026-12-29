@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from prometheus_client import Gauge, REGISTRY
 
+DEFAULT_REFRESH_SECONDS = 300
 PAGE_LIMIT = 1000
 COHORT_SECONDS = 86400
 # A rolling 24h window alone includes known 8-24h incident stock.
@@ -29,7 +30,15 @@ class PhaseMetrics:
     configured recent cohort; it never includes historical stock.
     """
 
-    def __init__(self, prefix, labels, *, registry=REGISTRY, gauge_factory: Callable[..., Gauge] = Gauge):
+    def __init__(
+        self,
+        prefix,
+        labels,
+        *,
+        registry=REGISTRY,
+        gauge_factory: Callable[..., Gauge] = Gauge,
+        refresh_seconds: float = DEFAULT_REFRESH_SECONDS,
+    ):
         self.age = gauge_factory(
             prefix + '_new_oldest_age_seconds', 'Oldest recent-cohort state entry age', labels, registry=registry
         )
@@ -43,6 +52,7 @@ class PhaseMetrics:
             prefix + '_observed_at_seconds', 'Last successful lifecycle observation', registry=registry
         )
         self._stage = prefix
+        self._refresh_seconds = refresh_seconds
         self._lock = threading.Lock()
         self._due = 0.0
 
@@ -59,7 +69,7 @@ class PhaseMetrics:
         try:
             if now < self._due:
                 return
-            self._due = now + 300
+            self._due = now + self._refresh_seconds
             try:
                 rows = sample()
             except Exception as error:

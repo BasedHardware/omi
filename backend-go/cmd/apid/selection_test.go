@@ -55,7 +55,7 @@ func TestPositiveSelection(t *testing.T) {
 	}
 	checkRegistry(t, reg)
 	s := selectionServer(t)
-	if err := reg.mount(&batch{}, s, ModeReadOnly, []string{"read"}); err != nil {
+	if err := reg.mount(&batch{}, s, ModeReadOnly, []string{"read"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]int{"read": 204, "activity": 404, "unused": 404} {
@@ -68,7 +68,7 @@ func TestPositiveSelection(t *testing.T) {
 	if reads != 1 || writes != 0 || unused != 0 {
 		t.Fatalf("read=%d write=%d unused=%d", reads, writes, unused)
 	}
-	if err := reg.mount(&batch{}, selectionServer(t), ModeFull, []string{"read", "activity"}); err != nil {
+	if err := reg.mount(&batch{}, selectionServer(t), ModeFull, []string{"read", "activity"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if reads != 2 || writes != 1 || unused != 0 {
@@ -90,17 +90,17 @@ func TestRejectBeforeConstruction(t *testing.T) {
 		sample("invalid", ModeReadOnly, apix.Effect(255), &builds),
 		sample("unsupported", SelectionMode(99), apix.EffectPureRead, &builds)}
 	for _, name := range []string{"unknown", "*", "read", "write", "full", "implicit", "cache", "legacy", "invalid", "unsupported", "other"} {
-		if err := reg.mount(&batch{}, selectionServer(t), ModeReadOnly, []string{"read", name}); err == nil {
+		if err := reg.mount(&batch{}, selectionServer(t), ModeReadOnly, []string{"read", name}, nil); err == nil {
 			t.Errorf("accepted %s", name)
 		}
 	}
 	for _, mode := range []SelectionMode{0, 99} {
-		if err := reg.mount(&batch{}, selectionServer(t), mode, []string{"read"}); err == nil {
+		if err := reg.mount(&batch{}, selectionServer(t), mode, []string{"read"}, nil); err == nil {
 			t.Errorf("accepted mode %d", mode)
 		}
 	}
 	for _, names := range [][]string{nil, {"legacy"}, {"unsupported"}, {"invalid"}} {
-		if err := reg.mount(&batch{}, selectionServer(t), ModeFull, names); err == nil {
+		if err := reg.mount(&batch{}, selectionServer(t), ModeFull, names, nil); err == nil {
 			t.Errorf("accepted %v", names)
 		}
 	}
@@ -113,7 +113,7 @@ func TestRejectDeclarationDrift(t *testing.T) {
 	var builds int
 	d := sample("read", ModeReadOnly, apix.EffectPureRead, &builds)
 	d.Declaration.Routes[0].Pattern = "/different"
-	if err := (registry{d}).mount(&batch{}, selectionServer(t), ModeReadOnly, []string{"read"}); err == nil || builds != 1 {
+	if err := (registry{d}).mount(&batch{}, selectionServer(t), ModeReadOnly, []string{"read"}, nil); err == nil || builds != 1 {
 		t.Fatalf("drift: builds=%d err=%v", builds, err)
 	}
 }

@@ -6,6 +6,7 @@ exhausted tasks in bounded batches, including a crash between mark and enqueue.
 """
 
 from __future__ import annotations
+from utils.observability import batch_rollout
 from utils.observability.delivery import record_delivery
 from utils.observability.sweep_age import skip_ancient
 from utils.observability.fallback import record_fallback
@@ -41,8 +42,8 @@ from config.summary_guarantee import (
     preserves_admitted,
 )
 from config.policy import FirstSummaryPolicy, resolve_stage_policy
-from config.sync_reprocess import settle_seconds, stuck_defer_wait_seconds
-from utils.enrichment import age_gate
+from config.sync_reprocess import settle_seconds
+from utils.enrichment import age_gate, late_words, tail_refresh
 from utils.enrichment.row_cas import COLLECTION as COLLECTION, ResultT, Row, compare_and_swap as _cas
 from utils.enrichment.retry_reason import FirstSummaryCallbackPending as FirstSummaryCallbackPending
 from utils.sync import processing_hold
@@ -71,13 +72,10 @@ WAKE_CHECK_SECONDS = 300
 LIVE_DEFER_SECONDS = 120
 OWNERSHIP_PROBE_SECONDS = 3600
 # Custody deferrals whose cause can outlive the obligation: a merge redirect that
-# never resolves, a missing row, or a live target/bridge that never settles. On
-# 2026-11-01 about 1.7k such rows, most of them days old, were re-polled every
-# 30-120s: ~80% of backend-sync's /v2/sync-jobs/run deliveries. A reason's episode (``deferred_since``)
-# polls hourly past the grace, or backs off sooner for live custody: ``stuck_defer_wait_seconds``.
-STUCK_DEFER_REASONS = frozenset(
-    {'redirect_unresolved', 'conversation_missing', 'open_live_target', 'pending_live_bridge'}
-)
+# never resolves or a missing row. Past the grace a reason's episode
+# (``deferred_since``) polls hourly. Live captures are not polled: they wake their
+# waiters on completion and end at one deadline (``utils/sync/capture_deadline``).
+STUCK_DEFER_REASONS = frozenset({'redirect_unresolved', 'conversation_missing'})
 STUCK_DEFER_GRACE_SECONDS = 6 * 3600
 STUCK_DEFER_POLL_SECONDS = 3600
 # Both bindings stay valid so rows created before the C3 switch drain on their stored handler.
@@ -99,7 +97,7 @@ TRANSCRIPT_UNREADABLE_REASON = 'transcript_unreadable'
 # Holds a new content revision must be able to clear: ``mark`` reopens the row and only
 # the newest bytes are classified. ``HELD_DOCUMENT_SIZE_LIMIT`` keeps its existing
 # rollover semantics and is deliberately not listed here.
-TERMINAL_HOLD_REASONS = frozenset({TRANSCRIPT_UNREADABLE_REASON})
+TERMINAL_HOLD_REASONS = frozenset({TRANSCRIPT_UNREADABLE_REASON, ConsumerReason.SUMMARY_CLAIM_TOO_LARGE.value})
 
 
 def custody_deferred_since(row: Row, reason: str, now: float) -> float:
@@ -119,9 +117,8 @@ def custody_deferred_since(row: Row, reason: str, now: float) -> float:
 def custody_defer_until(context: Row, deferred_since: float, now: float) -> float:
     """Next wake for a callback custody deferral; long-stuck causes back off, never before ``defer_until``."""
     due, reason = context.get('defer_until', now + LIVE_DEFER_SECONDS), context.get('defer_reason')
-    grace, poll = STUCK_DEFER_GRACE_SECONDS, STUCK_DEFER_POLL_SECONDS
-    wait = reason in STUCK_DEFER_REASONS and stuck_defer_wait_seconds(reason, now - deferred_since, grace, poll)
-    return max(due, now + wait) if wait else due
+    stuck = reason in STUCK_DEFER_REASONS and now - deferred_since >= STUCK_DEFER_GRACE_SECONDS
+    return max(due, now + STUCK_DEFER_POLL_SECONDS) if stuck else due
 
 
 def _is_document_size_limit(error: BaseException) -> bool:
@@ -149,6 +146,17 @@ def owns_runtime() -> bool:
     from utils.sync.stage import production_stage
 
     return bool(os.getenv('FIRESTORE_EMULATOR_HOST')) or production_stage()
+
+
+def batch_notes_reserved(row: Row) -> bool:
+    # The native worker can recover an ambiguous POST by key. Lease expiry
+    # alone cannot give Python permission to regenerate the same paid turn.
+    return bool(
+        row.get('go_batch_notes_key')
+        and row.get('go_session_summary')
+        and row.get('go_batch_version') == row.get('version')
+        and not row.get('effects_only')
+    )
 
 
 def ownership_parked(row: Row) -> bool:
@@ -258,14 +266,20 @@ def wake_row(row: Row) -> None:
     _enqueue(row)
 
 
-def valid_dispatch_binding(dispatch: object) -> TypeGuard[dict[str, str]]:
-    """A binding belongs to the receiving sync handler, including its audience."""
+def _valid_dispatch_fields(dispatch: object) -> TypeGuard[dict[str, str]]:
     if not isinstance(dispatch, dict):
         return False
     for field in ('queue', 'handler', 'audience', 'invoker_sa'):
         value = dispatch.get(field)
         if not isinstance(value, str) or not value or value != value.strip():
             return False
+    return '/' not in dispatch['queue']
+
+
+def valid_dispatch_binding(dispatch: object) -> TypeGuard[dict[str, str]]:
+    """A binding belongs to the receiving sync handler, including its audience."""
+    if not _valid_dispatch_fields(dispatch):
+        return False
     try:
         url = urlsplit(dispatch['handler'])
     except ValueError:
@@ -284,12 +298,7 @@ def valid_effects_binding(row: dict[str, Any]) -> bool:
     dispatch = row.get('dispatch')
     if valid_dispatch_binding(dispatch):
         return True
-    if not row.get('effects_only') or not isinstance(dispatch, dict):
-        return False
-    if not all(
-        isinstance(dispatch.get(field), str) and dispatch[field].strip() == dispatch[field] and dispatch[field]
-        for field in ('queue', 'handler', 'audience', 'invoker_sa')
-    ):
+    if not row.get('effects_only') or not _valid_dispatch_fields(dispatch):
         return False
     try:
         handler, audience = urlsplit(dispatch['handler']), urlsplit(dispatch['audience'])
@@ -401,6 +410,8 @@ def _task_name(row: Row) -> str:
 def _wake_exists(row: Row) -> bool:
     from utils.cloud_tasks import named_task_exists
 
+    if not valid_effects_binding(row):
+        raise RuntimeError('sync reprocessing requires a complete worker binding')
     return named_task_exists(row['dispatch']['queue'], _task_name(row))
 
 
@@ -466,6 +477,7 @@ def mark(
     now: float | None = None,
     mutate: Callable | None = None,
     end_tail: bool = False,
+    tail_summary_seen: bool = False,
     effects_only: bool = False,
     snapshot_summary: bool = False,
     sync_hold: bool = False,
@@ -505,7 +517,7 @@ def mark(
             )
             raise RuntimeError('first-week conversation metadata read failed; retry the outbox mark') from error
         else:
-            first_week = _first_week_for_obligation(uid, metadata=metadata, now=current)
+            first_week = first_week_for_obligation(uid, metadata=metadata, now=current)
     if metadata is not None and not effects_only:
         initial_recent = _recent_conversation(uid, conversation_id, current, metadata=metadata)
     update = mark_update(
@@ -515,6 +527,7 @@ def mark(
         current=current,
         settle_at=current + (10 if end_tail else settle_seconds()),
         coalesce='end_tail' if end_tail else 'max',
+        tail_summary_seen=tail_summary_seen,
         effects_only=effects_only,
         batch=mutate is not None,
         snapshot_summary=snapshot_summary,
@@ -553,6 +566,7 @@ def mark_update(
     coalesce: Literal['min', 'max', 'end_tail'],
     effects_only: bool,
     batch: bool,
+    tail_summary_seen: bool = False,
     policy_id: str | None = None,
     new_dispatch: Callable[[], dict[str, str] | None] | None = None,
     snapshot_summary: bool = False,
@@ -578,7 +592,9 @@ def mark_update(
         from utils.enrichment.age_gate import parked
 
         if old and parked(old):
-            return old, ({**old, '_wake': False}, True)
+            # Parking is reversible custody: new content reopens the obligation
+            # with fresh clocks. Clear by value because the CAS write merges.
+            old = {**old, **age_gate.reopened_fields(current)}
         nonlocal candidate, recent
         if stamps is not None:
             stamps.clear()  # A CAS or transaction retry re-runs this operation.
@@ -598,7 +614,11 @@ def mark_update(
             if sync_hold and not merge_hold:
                 row['sync_hold_requested'] = True
             return row, ({**row, '_wake': False}, True)
+        if old:
+            old = late_words.joined(old, now=current)
         row = dict(old or {})
+        if coalesce != 'end_tail' and tail_refresh.pending(old):
+            row.pop('due_at', None)  # A non-tail producer takes over without inheriting the tail delay.
         row.pop('_wake', None)  # Dispatch intent belongs to this CAS result, not its persisted replay.
         row.update(
             document_id=key(uid, conversation_id + ('\0effects' if effects_only else '')),
@@ -635,7 +655,17 @@ def mark_update(
         row['dormant'] = False
         row['summary_repair'] = False
         row['effects_only'] = effects_only
+        # A sync append coalesces into the same pending Batch obligation.
+        # Clear its source only when a dormant row starts a new obligation.
+        if old and old.get('dormant') and 'batch_rollout_engine' in row:
+            row['batch_rollout_engine'] = None
+            row['batch_rollout_accepted_at'] = None
+            row['go_summary_cohort'] = None
+        if old and old.get('dormant') and row.get('go_late'):
+            row['go_late'] = None  # The late-words rebuild ended; this one is Python's own.
 
+        if coalesce == 'end_tail' and tail_summary_seen and (not old or old.get('dormant')):
+            row['summary_seen'] = True
         if first_summary_pending(row):
             row['summary_deadline_at'] = min(
                 row.get('summary_deadline_at', float('inf')),
@@ -679,7 +709,7 @@ def mark_update(
             )
 
         if coalesce == 'end_tail':
-            row['due_at'] = settle_at
+            tail_refresh.schedule(row, old, current)
         row.setdefault('summary_lane', 'batch' if batch else summary_delivery.lane({}))
         if first_week and not isinstance(row.get('first_week_summary'), dict):
             # Stored once on the row so the deadline, demotion and age-gate readers
@@ -733,6 +763,7 @@ def expedite_update(now: float) -> Callable[[Row | None], tuple[Row | None, Row 
             not old
             or old.get('dormant')
             or parked(old)
+            or (old.get('go_late') or {}).get('waiting')  # The daily limit owns this row's next wake.
             or old.get('summary_blocked_reason') in summary_delivery.EMPTY_BLOCKED_REASONS
             or float(old.get('lease_until') or 0) > now
             or float(old.get('due_at') or 0) <= now
@@ -752,7 +783,7 @@ def _deadline_seconds(row: Row) -> int:
     return deadline_seconds()
 
 
-def _first_week_for_obligation(uid: str, *, metadata: dict[str, Any], now: float) -> dict[str, Any] | None:
+def first_week_for_obligation(uid: str, *, metadata: dict[str, Any], now: float) -> dict[str, Any] | None:
     if not first_week_enabled():
         return None
     if metadata.get('processing_tier') == 'historical':
@@ -835,6 +866,12 @@ def _heartbeat(document_id: str, task_token: str, owner: str, context: Row) -> I
         worker.join(timeout=2)
 
 
+def _dependency_error(error: Exception) -> bool:
+    from utils.enrichment.retry_reason import dependency_failure, transient_dependency
+
+    return dependency_failure(error) or transient_dependency(error)
+
+
 def run(document_id: str, task_token: str, process: Callable[[str, str, str], Any], *, now: float | None = None) -> str:
     started = time.time()
     current = started if now is None else now
@@ -849,13 +886,20 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
     expired_sources = []
     claim_owner = []
 
+    tail_decision = None
+    late_skip: list[str | None] = [None]  # The final attempt's answer.
+    before: list[Row | None] = [None]
+
     def claim(old: Row | None) -> tuple[Row | None, tuple[str, Row | None]]:
+        nonlocal tail_decision
+        tail_decision = None
+        late_skip[0], before[0] = None, old
         stamps.clear()
         expired_sources.clear()
         claim_owner.clear()
         if old is None or old.get('dormant') or old['task_token'] != task_token:
             return old, ('stale', None)
-        if old.get('lease_until', 0) > current:
+        if old.get('lease_until', 0) > current or batch_notes_reserved(old):
             return old, ('busy', None)
         # This legacy runner has no transactional pilot budget.
         if old.get(age_gate.held_backlog.FIELD) is True:
@@ -870,6 +914,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         stamp_claim_policy(row, cache, stamps)
         if row.get('sync_hold') and not processing_hold.enabled_for(row):
             row['due_at'] = current
+        tail_refresh.protect_first(row)
         if row['due_at'] > current and (not effects_may_run_early(row) or not enabled(row['uid'])):
             row.update(task_token=uuid.uuid4().hex, task_due_at=row['due_at'])
             return row, ('deferred', row)
@@ -883,6 +928,16 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
             if status == 'deferred':
                 return row, ('deferred', row)
 
+        if late_words.switched_off(row):
+            # Settle it as the enrichment consumer does.
+            receipt = {**row, **summary_receipt_fields(row, current)} if row.get('summary_seen') else None
+            return receipt, ('late_words_off', None)
+        row, late_skip[0] = late_words.admit(row, get_firestore_client(), None, now=current)
+        if late_skip[0]:
+            return row, ('deferred', row)
+        tail_decision = tail_refresh.admit(row, current)
+        if tail_decision and tail_decision.deferred:
+            return row, ('deferred', row)
         first_summary = first_summary_pending(row)
         lease_seconds = FIRST_SUMMARY_LEASE_SECONDS if first_summary else LEASE_SECONDS
         row.update(lease_until=current + lease_seconds, owner=owner)
@@ -890,12 +945,14 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
 
     status, row = _mutate(document_id, claim)
     record_summary_stamps(stamps)
+    late_words.record_skipped(late_skip[0])
+    tail_refresh.record(tail_decision)
     if expired_sources:
         record_notes_hold.record_timeout(get_firestore_client(), claim_owner[0], expired_sources, now=current)
     if status in {'deferred', 'busy'}:
         record_queue_rows('enrichment_outbox', 'noop')
     if status == 'parked':
-        age_gate.record_parked()
+        age_gate.record_parked(before[0])
     if status == 'deferred':
         assert row is not None
         _enqueue(row)
@@ -915,7 +972,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         from utils.conversations.lazy_enrichment import enrich_settled
 
         try:
-            enrich_settled(row['uid'], row['conversation_id'], row['language'])
+            with late_words.applied(row):
+                enrich_settled(row['uid'], row['conversation_id'], row['language'])
         except processing_hold.ProcessingDeferred as error:
             process_context = {'defer_reason': error.reason, 'defer_until': error.available_at}
         except InvalidArgument as error:
@@ -936,6 +994,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
             else None
         )
         if process_context is not None:
+            if row.get('deferred_reason') == 'open_live_target':
+                process_context['deferred_since'] = row.get('deferred_since')
             process_context.update(
                 sync_hold=bool(row.get('sync_hold')),
                 merge_hold=bool(row.get('merge_hold')),
@@ -946,8 +1006,12 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         accept_token = summary_delivery.ACCEPT_CONTEXT.set(row.get('first_pending_at'))
         context_token = summary_delivery.REPAIR_CONTEXT.set(row if row.get('summary_repair') else None)
         admitted_token = ADMITTED_OWNER.set(row['uid'] if preserves_admitted(row) else None)
+        batch_token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(row))
+        cohort_token = batch_rollout.SUMMARY_COHORT.set(batch_rollout.summary_cohort(row))
+        attempt = None
         try:
-            with _heartbeat(document_id, task_token, owner, process_context) if process_context else nullcontext():
+            beating = _heartbeat(document_id, task_token, owner, process_context) if process_context else nullcontext()
+            with beating, late_words.applied(row), tail_refresh.track(tail_refresh.charged_at(row)) as attempt:
                 output = process(row['uid'], row['conversation_id'], row['language'])
                 if summary_policy:
                     summary_seen = output is not None and summary_delivery.present(
@@ -1029,7 +1093,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                 else:
                     record_delivery('summary', 'failed')
                     empty_blocked = True
-        except Exception:
+        except Exception as error:
             if process_context and isinstance(row.get('first_week_summary'), dict):
                 try:
                     record_first_week_attempt_failure(
@@ -1042,8 +1106,12 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                     )
                 except Exception:
                     logger.exception('event=first_week_attempt_receipt outcome=unavailable')
-            raise
+            if not attempt or attempt.writing or not _dependency_error(error):
+                raise
+            process_context = {'defer_reason': tail_refresh.WARMING, 'defer_until': attempt.retry_at}
         finally:
+            batch_rollout.SUMMARY_COHORT.reset(cohort_token)
+            batch_rollout.SUMMARY_SOURCE.reset(batch_token)
             ADMITTED_OWNER.reset(admitted_token)
             summary_delivery.REPAIR_CONTEXT.reset(context_token)
             summary_delivery.LANE_CONTEXT.reset(lane_token)
@@ -1101,11 +1169,18 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                 return old, None
             if process_context['defer_reason'] == FINALIZATION_OWNER_REFUSAL:
                 return park_for_ownership(old, current), None
+            reason = process_context['defer_reason']
+            if reason == age_gate.UNCLOSABLE:
+                if old.get('version') == row.get('version'):
+                    return age_gate.park_row(old, now=current), None
+                reason = 'open_live_target'  # Speech landed during the callback; keep it armed.
             pending = dict(old)
-            since = custody_deferred_since(old, process_context['defer_reason'], current)
+            since = custody_deferred_since(old, reason, current)
             due = custody_defer_until(process_context, since, current)
+            if reason == tail_refresh.WARMING:
+                due = tail_refresh.settle_warming(old, pending, tail_refresh.charged_at(row), due)
             pending.update(
-                deferred_reason=process_context['defer_reason'],
+                deferred_reason=reason,
                 deferred_since=since,
                 due_at=due,
                 task_due_at=due,
@@ -1122,6 +1197,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         except ConversationEffectFenced:
             return 'superseded'
         if pending is not None:
+            if process_context['defer_reason'] == tail_refresh.WARMING:
+                tail_refresh.record_warming(pending, tail_refresh.charged_at(row))
             _enqueue(pending)
         return 'deferred'
 
@@ -1156,14 +1233,15 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         if old['version'] == row['version']:
             if summary_policy and summary_seen:
                 return {**old, **summary_receipt_fields(old, current)}, None
-            return None, None
+            return tail_refresh.retire(old, current), None
         pending = dict(old)
         if summary_seen and summary_policy:
             pending['summary_seen'] = True
             pending['first_pending_at'] = current
             pending['summary_repair'] = False
             pending['summary_expected_revision'] = None
-            pending['due_at'] = max(current, pending['first_pending_at']) + settle_seconds()
+            if not tail_refresh.pending(pending):
+                pending['due_at'] = max(current, pending['first_pending_at']) + settle_seconds()
         pending.update(
             lease_until=0,
             task_token=uuid.uuid4().hex,
@@ -1352,7 +1430,8 @@ def sweep(
             if expired:
                 # Fence the old holder (invariant 1) and retire its delivery: its task already ran.
                 row.update(owner=None, lease_until=0, task_token=uuid.uuid4().hex, task_due_at=current)
-                row.pop('summary_seen_by', None)
+                if row.pop('summary_seen_by', None):
+                    row['summary_seen'] = True
 
             row['wake_check_after'] = current + WAKE_CHECK_SECONDS
             if not expired and not injected and not promoted and first_summary_pending(row):
@@ -1423,7 +1502,7 @@ def sweep(
             else:
                 status, row = mutate(snapshot.id, prepare_repair)
             if status == 'parked':
-                age_gate.record_parked()
+                age_gate.record_parked(candidate)
             if status == 'expired' and 'expired' in counts:
                 counts['expired'] += 1
             if status == 'check' and row is not None:
@@ -1505,6 +1584,7 @@ def mark_effects(uid: str, conversation_id: str, language: str, *, immediate: bo
     # permits; open/explicit demand still bypasses this closed-surface wait.
     quiet_seconds = 3540
     document_id = key(uid, conversation_id + '\0effects')
+    late = summary_delivery.late_rebuild(conversation_id)
     row = dict(
         document_id=document_id,
         uid=uid,
@@ -1512,12 +1592,18 @@ def mark_effects(uid: str, conversation_id: str, language: str, *, immediate: bo
         language=language,
         effects_only=True,
         summary_lane=summary_delivery.lane({}),
-        deferred_reason=None,
+        **age_gate.reopened_fields(current),
+        dormant=False,
         immediate=immediate,
         task_token=uuid.uuid4().hex,
         due_at=current + quiet_seconds,
         task_due_at=current + quiet_seconds,
         dispatch=_effects_binding(),
+        go_late=(
+            {'tasks': 'keep' if late['keep_tasks'] else 'new', 'quiet': late['quiet'], 'version': None}
+            if late
+            else None
+        ),
     )
     get_firestore_client().collection(COLLECTION).document(document_id).set(
         {**row, 'version': firestore.Increment(1)}, merge=True

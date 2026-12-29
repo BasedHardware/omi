@@ -42,14 +42,21 @@ def _install_stubs():
     database.__path__ = []
     db_apps = types.ModuleType("database.apps")
     for name in (
+        "claim_username",
+        "username_owner_db",
         "save_verified_twitter_persona",
         "get_persona_by_username_twitter_handle_db",
         "invalidate_public_approved_apps_cache",
     ):
         setattr(db_apps, name, Mock())
     db_redis = types.ModuleType("database.redis_db")
-    db_redis.save_username = Mock()
+    db_persona_sources = types.ModuleType("database.persona_sources")
+    db_persona_sources.save_persona_edit = Mock()
+    model_sources = types.ModuleType("models.persona_sources")
+    model_sources.text_key = Mock()
+    stubs["models.persona_sources"] = model_sources
     stubs["database"] = database
+    stubs["database.persona_sources"] = db_persona_sources
     stubs["database.apps"] = db_apps
     stubs["database.redis_db"] = db_redis
 

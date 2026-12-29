@@ -32,4 +32,16 @@ if dev_harness_python_uses_windows_paths "$PYTHON_BIN"; then
   PREFLIGHT_COMMAND=("$GIT_BASH_NATIVE" scripts/pre-push "$@")
 fi
 
-exec "$PYTHON_BIN" .github/scripts/preflight_runner.py --name pre-push -- "${PREFLIGHT_COMMAND[@]}"
+# One owner per open PR branch: refuse a push onto a queued, frozen or
+# foreign-owned PR before the suite runs. Every installed dispatcher reaches
+# this script, and the guard fails open without gh or network. Git's ref lines
+# arrive once on stdin, so replay them to the runner.
+PUSH_LINES=""
+if [ ! -t 0 ]; then
+  PUSH_LINES="$(cat)"
+fi
+if [ -f scripts/check_pr_branch_owner.py ]; then
+  "$PYTHON_BIN" scripts/check_pr_branch_owner.py "$@" <<<"$PUSH_LINES" >/dev/null
+fi
+
+exec "$PYTHON_BIN" .github/scripts/preflight_runner.py --name pre-push -- "${PREFLIGHT_COMMAND[@]}" <<<"$PUSH_LINES"

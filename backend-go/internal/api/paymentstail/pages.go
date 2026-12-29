@@ -11,7 +11,6 @@ func html(page string) (output, error) {
 }
 
 func (Ports) returned(_ context.Context, _ apix.Call, _ apix.Input) (output, error) {
-
 	return html(`
     <!DOCTYPE html>
     <html>
@@ -19,7 +18,7 @@ func (Ports) returned(_ context.Context, _ apix.Call, _ apix.Input) (output, err
         <title>Return to App</title>
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <style>
-            body {
+            body {` + "                " + `
                 display: flex;
                 flex-direction: column;
                 justify-content: center;
@@ -59,7 +58,7 @@ func (Ports) returned(_ context.Context, _ apix.Call, _ apix.Input) (output, err
         <p class="close-instruction">You can now close this window and return to the app</p>
     </body>
     </html>
-`)
+    `)
 }
 
 func (Ports) success(_ context.Context, _ apix.Call, in apix.Input) (output, error) {
@@ -74,11 +73,10 @@ func (Ports) success(_ context.Context, _ apix.Call, in apix.Input) (output, err
                 <p>Your subscription is now active. You can close this window and return to the app.</p>
             </body>
         </html>
-`)
+    `)
 }
 
 func (Ports) cancelled(_ context.Context, _ apix.Call, _ apix.Input) (output, error) {
-
 	return html(`
         <html>
             <head><title>Cancelled</title></head>
@@ -87,11 +85,10 @@ func (Ports) cancelled(_ context.Context, _ apix.Call, _ apix.Input) (output, er
                 <p>Your payment process was cancelled. You can return to the app.</p>
             </body>
         </html>
-`)
+    `)
 }
 
 func (Ports) portalReturn(_ context.Context, _ apix.Call, _ apix.Input) (output, error) {
-
 	return html(`
         <html>
             <head><title>Portal Complete</title></head>
@@ -100,5 +97,26 @@ func (Ports) portalReturn(_ context.Context, _ apix.Call, _ apix.Input) (output,
                 <p>Your payment settings have been updated. You can close this window and return to the app.</p>
             </body>
         </html>
-`)
+    `)
+}
+
+// ReturnPages serves only static Stripe callbacks. No account or provider is consulted.
+func ReturnPages() apix.Unit {
+	public := apix.Policy{
+		Auth:         []apix.AuthClass{apix.AuthNone},
+		Effect:       apix.EffectPureRead,
+		Deletion:     apix.GateNone,
+		Surface:      apix.SurfaceSharedPublic,
+		DataDomain:   apix.DomainBilling,
+		MaxBodyBytes: apix.BodyNone,
+		Timeout:      apix.TimeoutDefault,
+		RateLimit:    apix.NoRateLimit(),
+	}
+	p := Ports{}
+	return apix.Unit{Name: "payment-pages", Reasons: Reasons(), Routes: []apix.Route{
+		{Method: "GET", Pattern: "/v1/stripe/return/{account_id}", Policy: public, Handle: p.returned},
+		{Method: "GET", Pattern: "/v1/payments/success", Policy: public, Handle: p.success},
+		{Method: "GET", Pattern: "/v1/payments/cancel", Policy: public, Handle: p.cancelled},
+		{Method: "GET", Pattern: "/v1/payments/portal-return", Policy: public, Handle: p.portalReturn},
+	}}
 }

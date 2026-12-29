@@ -186,13 +186,13 @@ async def test_capture_end_hands_sealed_native_audio_to_batch_once(lane, monkeyp
     assert [document.id for document in batch_collection.stream()] == [segment]
 
 
-def native(lane, *, status='completed', private=True, custom=False):
+def native(lane, *, capture_at=1750000100, status='completed', private=True, custom=False):
     lane.payload['speech_spans'] = [{'start': 0.0, 'end': 4.0}]
     content, segment = record_identity(lane.uid, 'live-record')
     item = WorkItem(
         segment,
         lane.uid,
-        1750000100,
+        capture_at,
         'gs://synthetic/audio#1',
         30,
         Priority.FRESH,
@@ -366,7 +366,8 @@ async def test_allowance_held_recording_releases_and_publishes_one_transcript(la
     from utils.conversations import transcribing_hold
 
     monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
-    item, binding, live = native(lane)
+    # Past the 24-hour queue wait, still inside the 72-hour historical boundary.
+    item, binding, live = native(lane, capture_at=int(time.time()) - 48 * 3600)
     segment = item.segment_id
     captured = datetime.fromtimestamp(item.capture_at, timezone.utc)
     live.update(
@@ -782,6 +783,37 @@ def test_true_vad_silence_replaces_unprotected_provisional_speech(lane, monkeypa
     assert finalizer.get().to_dict() == finalizer_receipt
 
 
+@pytest.mark.parametrize('origin', ['words', 'recording'])
+def test_a_silent_recording_keeps_uploaded_words(lane, origin):
+    from database.conversations import is_visible_conversation
+
+    item, binding, live = native(lane)
+    ref = lane.user.collection('conversations').document(live['id'])
+    # Words a client sends carry no provider scope or store.
+    for line in live['transcript_segments']:
+        for key in ('speaker_id_scope', 'provider_speaker', 'provider_segment_id'):
+            line.pop(key, None)
+    if origin == 'words':
+        live['external_data'] = {'from_segments_client_session_id': 'client-session'}
+    ref.set(lane.conversations.encode_conversation_for_write(lane.uid, dict(live), 'standard'))
+    before = active_rows(lane)[0]
+    register_recording(lane.uid, live, store=lane.store, now=0)
+    admit(lane.store, [item], binding, 0, namespace=lane.store.namespace)
+    lease = lane.queue.pull(0)[0]
+    assert lane.queue.complete(WorkResult(item.segment_id, 'gs://synthetic/silence#1', 'silence'), lease.token, 1)
+    lane.merge.commit_next(lane.uid, 2)
+    lane.projector.project(item.segment_id)
+    row = active_rows(lane)[0]
+    assert before['transcript_segments']
+    if origin == 'recording':  # The provisional words of a recording still give way to a silent result.
+        assert row['record_projection_revision'] == 1 and not row['transcript_segments']
+        return
+    words = [[(line['id'], line['text']) for line in found['transcript_segments']] for found in (before, row)]
+    assert words[0] == words[1]
+    assert row['has_content'] and row['record_projection_revision'] == 1
+    assert is_visible_conversation(row, hide_home=True, presentation=True)
+
+
 def test_native_record_preserves_real_correction_translation_and_manual_receipt(lane):
     from database import review_store
     from utils.agent_capabilities import transcripts
@@ -855,6 +887,57 @@ def test_enablement_reserves_already_inflight_capture_from_loaded_revision(lane,
     monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'true')
     assert reserve_recording(lane.uid, loaded) == 'batch_live_v1'
     assert ref.get().to_dict()['record_lane_owner'] == 'batch_live_v1'
+
+
+@pytest.mark.parametrize('kind', ['words_sync_on', 'words_without_a_session', 'words_sync_off', 'recording'])
+def test_only_a_recording_is_reserved_for_batch(lane, monkeypatch, kind):
+    from database.conversations import is_visible_conversation
+    from utils.batch_pipeline.live import reserve_recording
+    from utils.conversations import smart_merge
+    from utils.conversations.processing_trigger import ProcessingTrigger
+
+    _, _, live = native(lane, status='processing', private=kind != 'words_sync_off')
+    ref = lane.user.collection('conversations').document('live-record')
+    external = {
+        'recording': None,
+        'words_without_a_session': {'capture_evidence': {'version': 1, 'origin': 'from_segments'}},
+    }.get(kind, {'from_segments_client_session_id': 'client-session'})
+    now = datetime.now(timezone.utc)
+    ref.update(
+        {
+            'record_lane_owner': None,
+            'record_audio_closed': None,
+            'language': 'en',
+            'external_data': external,
+            'structured': {'title': 'Dentist booking', 'overview': 'Booked the dentist.'},
+            'started_at': now - timedelta(seconds=40),
+            'finished_at': now - timedelta(seconds=20),
+        }
+    )
+    snapshot = ref.get()
+    loaded = {**snapshot.to_dict(), 'id': 'live-record', 'updated_at': snapshot.update_time}
+    words = snapshot.to_dict()['transcript_segments']
+    monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'true')
+    owner = reserve_recording(lane.uid, loaded)
+    registered = register_recording(lane.uid, loaded, store=lane.store, now=0)
+    ref.update({'status': 'completed'})
+    row = ref.get().to_dict()
+    jobs = list(lane.client.collection(lane.store.namespace + '_jobs').stream())
+    recorded = kind == 'recording'
+    assert (owner, registered, len(jobs)) == (('batch_live_v1', True, 1) if recorded else (None, False, 0))
+    assert row.get('record_lane_owner') == ('batch_live_v1' if recorded else None)
+    assert words and row['transcript_segments'] == words
+    # The finalizer offers what it loaded to the conversation before it. A reserved recording waits instead.
+    offered = []
+    monkeypatch.setattr(smart_merge, 'decide_and_apply', lambda *args, **_: offered.append(args) or False)
+    asyncio.run(
+        smart_merge.smart_merge_step(
+            lane.uid, 'live-record', loaded, trigger=ProcessingTrigger.CLIENT_FINALIZE, owner='synthetic'
+        )
+    )
+    assert len(offered) == (0 if recorded else 1)
+    # A short conversation waiting for batch is held back from lists; words that are already here are not.
+    assert is_visible_conversation(row, hide_home=True) is (not recorded)
 
 
 def test_native_reference_proof_outlives_gpu_result_for_first_late_wal(lane):

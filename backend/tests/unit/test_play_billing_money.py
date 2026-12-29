@@ -280,10 +280,14 @@ def webhook(monkeypatch):
         return False
 
     monkeypatch.setattr(payment, '_deletion_webhook_blocks_entitlement', no_fence)
+    monkeypatch.setattr(payment.stripe_checkout, 'claim', lambda uid, token, incoming: (set(), set()))
+    monkeypatch.setattr(payment.stripe_checkout, 'finish', lambda uid, token, completed: None)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: state.row)
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state.row)
-    monkeypatch.setattr(payment.users_db, 'update_user_subscription', lambda uid, data: state.writes.append(data))
+    monkeypatch.setattr(
+        payment.users_db, 'update_user_subscription', lambda uid, data, **kwargs: state.writes.append(data)
+    )
     monkeypatch.setattr(payment.play_stripe_guard.play_subscriptions_db, 'get_user_pointer', lambda uid: 'a' * 64)
     monkeypatch.setattr(
         payment.play_stripe_guard.stripe_utils,
@@ -763,7 +767,7 @@ def test_the_account_wipe_purges_play_records_after_billing_and_before_the_user_
     billing = source.index('_cancel_subscription_for_account_deletion(uid)')
     purge = source.index('play_publisher.purge_account_records(uid, play_cancel_confirmed_since)')
     assert source.index('play_cancel_confirmed_since = datetime.now(timezone.utc)') < billing
-    assert billing < purge < source.index('users_db.delete_user_data(uid)')
+    assert billing < purge < source.index('users_db.delete_user_data(')
 
 
 @pytest.mark.parametrize('past_due', [False, True])

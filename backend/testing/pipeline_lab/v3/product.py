@@ -73,6 +73,29 @@ def clear_admission(uid: str) -> int:
     return int(redis_db.r.delete(*[key.format(uid=uid) for key in MARKER_KEYS]) or 0)
 
 
+def install_action_item_ids(stack: ExitStack, day: str) -> None:
+    """A generated task id can enter the next notes prompt and break a cache-only replay.
+
+    Only replace Firestore's automatic document names on the emulator's action-item collection.
+    Use the simulated day so a multi-day replay never reuses yesterday's sequence.
+    """
+    from hashlib import sha256
+    from itertools import count
+    from unittest.mock import patch
+
+    from google.cloud.firestore_v1.collection import CollectionReference
+
+    original = CollectionReference.document
+    sequence = count()
+
+    def document(collection, document_id=None):
+        if document_id is None and collection.id == 'action_items':
+            document_id = sha256(f'{day}:{next(sequence)}'.encode()).hexdigest()[:20]
+        return original(collection, document_id)
+
+    stack.enter_context(patch.object(CollectionReference, 'document', document))
+
+
 def install_attribution(stack: ExitStack) -> None:
     """Tag outline and notes LLM calls with a conversation id (see module docstring)."""
     from unittest.mock import patch
@@ -233,16 +256,20 @@ class ProductV3Ops:
         from starlette.responses import Response
 
         from routers import conversations_v3_tasks as routes
-        from testing.pipeline_lab.v3.tasks import MEMORY_PATH
+        from testing.pipeline_lab.v3.tasks import EARLY_NAME_PATH, MEMORY_PATH
 
         # The two names Cloud Tasks sends with every delivery: a pass that spends its budget re-creates itself on
         # the delivering queue under a name derived from the delivered one.
         headers = [(b'x-cloudtasks-queuename', task.queue.encode()), (b'x-cloudtasks-taskname', task.name.encode())]
         request = Request({'type': 'http', 'method': 'POST', 'path': task.path, 'headers': headers})
         stage = 'memory' if task.path == MEMORY_PATH else str(task.payload.get('stage') or task.payload.get('lane'))
+        if task.path == EARLY_NAME_PATH:
+            stage = 'early_name'
         with capture_scope(task.payload.get('cid'), 'v3_' + stage):
             try:
-                if task.path == MEMORY_PATH:
+                if task.path == EARLY_NAME_PATH:
+                    answer = await routes.early_name(routes.EarlyNameRequest(**task.payload), _retry=task.attempt)
+                elif task.path == MEMORY_PATH:
                     body = routes.MemoryRequest(**task.payload)
                     answer = await routes.extract_memory(body, request, _retry=task.attempt)
                 else:
@@ -302,32 +329,6 @@ def read_v3_rows(uid: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
             out[name].append(plain(row))
     derived = [r for r in out['v3_derived'] if r.get('recording') is not True]
     return derived, out['recording']
-
-
-EMULATOR_ENTITY_TOO_LARGE = 'maximum entity size is'
-
-
-def install_emulator_size_errors(stack: ExitStack) -> None:
-    """The Firestore emulator words a document over 1 MiB differently from production.
-
-    Production says "exceeds the maximum allowed size"; the emulator says "maximum entity size is
-    1048576 bytes". Without this, ``size_error`` misses it in the lab and the product never logs which
-    staged document was too large (``log_largest_write``: kind and bytes, no ids or content).
-    """
-    from unittest.mock import patch
-
-    try:
-        from database import conversations_v3 as store
-    except ImportError:
-        return
-    original = getattr(store, 'size_error', None)
-    if original is None:
-        return
-
-    def size_error(error: Any) -> Any:
-        return original(error) or ('document' if EMULATOR_ENTITY_TOO_LARGE in str(error) else None)
-
-    stack.enter_context(patch.object(store, 'size_error', size_error))
 
 
 TRACE_ENV = 'OMI_PIPELINE_LAB_V3_TRACE'

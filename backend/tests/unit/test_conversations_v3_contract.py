@@ -9,9 +9,12 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from starlette.routing import Match
+from utils.encryption import encrypt
 
 from config import conversations_v3 as switch
 from config import rollout_cohorts as policy
+from database import conversation_tombstones
 from database import conversations as db
 from routers import conversations as routes, episodes
 from utils.conversations.v3 import service, audio, triggers
@@ -692,6 +695,7 @@ def test_visibility_predicate_requires_recording_opt_in(include):
 @pytest.mark.parametrize('allow', [False, True])
 def test_by_id_recording_opt_in(monkeypatch, allow):
     monkeypatch.setattr(db, 'get_conversation', lambda *a, **kw: {'id': 'r', 'recording': True})
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
     if allow:
         assert routes._get_valid_conversation_by_id('synthetic', 'r', allow_recording=True)['id'] == 'r'
@@ -761,6 +765,8 @@ def test_released_episode_and_home_kind_fallback(monkeypatch):
 
 
 def test_audio_alias_is_owner_checked(monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     calls = []
 
     def load(uid, cid):
@@ -798,6 +804,7 @@ def test_index_planted_recording_is_rejected_on_hydration(monkeypatch):
         }
     )
     monkeypatch.setattr(db, 'db', client)
+    monkeypatch.setattr(db.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
     assert [r['id'] for r in db._get_conversations_by_id('synthetic', ['r', 'short'])] == ['short']
     assert len(db._get_conversations_by_id('synthetic', ['r', 'short'], include_recordings=True)) == 2
 
@@ -915,6 +922,9 @@ def _serve_windows(monkeypatch, rows, calls=None):
         served = rows() if callable(rows) else rows
         return served, len(served)
 
+    # Live reads mark the caller in process-wide caches shared with other cohorts.
+    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda uid: None)
+    monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda uid: None)
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
     monkeypatch.setattr(routes.conversations_v3_live, 'recent_windows', recent)
 
@@ -1006,10 +1016,10 @@ def _live_row(id, *, v3=True, minutes_ago=1, tile_state='live', **extra):
         # A legacy in-progress row (not v3-derived) is never the live tile, however new.
         ([_live_row('legacy', v3=False)], None),
         ([_live_row('legacy', v3=False), _live_row('window')], 'window'),
-        # A v3 window whose last speech is past the idle bound is stale, not live.
-        ([_live_row('stale', minutes_ago=121)], None),
+        # Build both idle-boundary rows at lookup. Collection can precede this test by over a minute.
+        (lambda: [_live_row('stale', minutes_ago=121)], None),
         ([_live_row('writing', tile_state='writing')], None),
-        ([_live_row('window', minutes_ago=119)], 'window'),
+        (lambda: [_live_row('window', minutes_ago=119)], 'window'),
         # Hidden, deleted, discarded or finished windows are never the live tile.
         ([_live_row('hidden', home_hidden=True)], None),
         ([_live_row('deleted', deleted=True)], None),
@@ -1153,6 +1163,7 @@ def test_merge_rejects_recording_before_admission(monkeypatch):
     from models.conversation import MergeConversationsRequest
 
     monkeypatch.setattr(db, 'get_conversation', lambda *a, **kw: {'id': 'r', 'recording': True})
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
     with pytest.raises(HTTPException) as error:
         routes.merge_conversations(MergeConversationsRequest(conversation_ids=['r', 'c']), BackgroundTasks(), 'u')
@@ -1161,6 +1172,7 @@ def test_merge_rejects_recording_before_admission(monkeypatch):
 
 def test_reprocess_rejects_recording_before_processing(monkeypatch):
     monkeypatch.setattr(db, 'get_conversation', lambda *a, **kw: {'id': 'r', 'recording': True})
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
     with pytest.raises(HTTPException) as error:
         routes.reprocess_conversation('r', uid='u')
@@ -1363,3 +1375,67 @@ def test_late_audio_on_a_settled_recording_rearms_the_builder(monkeypatch, befor
     monkeypatch.setattr(v3_triggers, 'changed', lambda uid, cid, **_: calls.append((uid, cid)))
     assert db.update_conversation('u', 'r', update) is True
     assert calls == ([('u', 'r')] if rearmed else [])
+
+
+def test_preview_is_a_live_read_without_admission(monkeypatch):
+    url = '/v1/conversations/live/preview'
+    route = next(
+        r for r in routes.router.routes if r.matches({'type': 'http', 'path': url, 'method': 'GET'})[0] == Match.FULL
+    )
+    assert route.endpoint is routes.get_live_preview
+    monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda *_: pytest.fail('capability'))
+    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda *_: pytest.fail('beta'))
+    monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: True)
+    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: False)
+    assert route.endpoint('u') == {'v3': False, 'conversation': None}
+    monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: False)
+    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: pytest.fail('read past the limit'))
+    assert route.endpoint('u') == {'v3': False, 'conversation': None}
+
+
+@pytest.mark.parametrize('preview', [True, False])
+def test_live_overview_is_only_the_encrypted_gist_for_current_words(monkeypatch, preview):
+    from models.conversation import ConversationsLiveResponse
+
+    at = datetime.now(timezone.utc)
+    row = {
+        'id': 'open',
+        'created_at': at,
+        'started_at': at,
+        'finished_at': at,
+        'status': 'in_progress',
+        'tile_state': 'live',
+        'structured': {'title': 'Launch', 'overview': 'Not the gist'},
+        'v3_derived': True,
+        'v3_recording_ids': ['source'],
+        'sync_content_revision': 1,
+        'v3_live_title_state': 'published',
+        'v3_early_name': {
+            'covered': 1,
+            'ciphertext': encrypt('Due Friday.', 'u'),
+            'sources': [{'sync_content_revision': 1}],
+        },
+    }
+    from unittest.mock import Mock
+
+    source = {'sync_content_revision': 1}
+    client = Mock()
+    client.get_all.return_value = [Mock(id='source', to_dict=lambda: source)]
+    monkeypatch.setattr(routes.conversations_v3_live, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: True)
+    _serve_live(monkeypatch, {'row': row})
+    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
+
+    def read():
+        output = routes.get_live_preview('u') if preview else routes.get_live_conversation('u', 'store')
+        return ConversationsLiveResponse(**output).model_dump(exclude_unset=True)['conversation']
+
+    wire = read()
+    assert wire['structured'] == {'title': 'Launch', 'overview': 'Due Friday.'}
+    assert wire['finished_at'] == at and wire['v3_recording_ids'] == ['source']
+    assert 'v3_early_name' not in wire
+    source['sync_content_revision'] = 2
+    assert read()['structured'] == {'title': 'Launch'}
+    source['sync_content_revision'] = 1
+    row['sync_content_revision'] = 2
+    assert read()['structured'] == {'title': 'Launch'}

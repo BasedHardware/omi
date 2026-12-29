@@ -56,6 +56,7 @@ class FcmTokenRegistration {
     required this.readTimeZone,
     required this.persist,
     required this.requiresApns,
+    this.requestApns,
     this.onDiagnostic,
     this.deadline = const Duration(seconds: 20),
     this.retryDelays = const [
@@ -76,6 +77,12 @@ class FcmTokenRegistration {
   final Future<String> Function() readTimeZone;
   final FcmTokenPersistence persist;
   final bool requiresApns;
+
+  /// Asks the OS to deliver the APNs token again. Under the UIScene launch the first
+  /// delivery can reach the Firebase plugin before Firebase is configured or before
+  /// this engine's plugin is listening, and nothing re-delivers it, so every retry
+  /// would read null. Re-requesting from here runs after both are ready.
+  final Future<void> Function()? requestApns;
   final void Function(PushRegistrationStage, PushRegistrationResult)? onDiagnostic;
   final Duration deadline;
   final List<Duration> retryDelays;
@@ -177,6 +184,10 @@ class FcmTokenRegistration {
         if (!_current(owner, epoch)) return false;
         if (apns == null || apns.isEmpty) {
           _record(stage, PushRegistrationResult.unavailable);
+          final request = requestApns;
+          if (request != null) {
+            unawaited(Future<void>.sync(request).catchError((Object _) {}));
+          }
           return false;
         }
       }

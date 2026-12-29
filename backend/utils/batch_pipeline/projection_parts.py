@@ -34,21 +34,41 @@ def bounded_projection_words(words, duration):
     return [{**word, 'timestamp': [min(value, duration) for value in word['timestamp']]} for word in words]
 
 
-def align_projection_words(words, payload, segment_id):
-    """Preserve provider grouping while keeping point words out of voice evidence."""
+def align_projection_words(words, payload, segment_id, *, go=False):
+    """Preserve provider grouping while keeping point words out of voice evidence.
+
+    ``go``: Go Batch wrote the lines (``assign_segments.go``), and every point word is a line of its own there.
+    """
     from utils.conversations.final_pass_assignment import assign_words
 
     aligned = words if payload.get('recovery_version') == 1 else assign_words(words, payload['diarization']['turns'])
+    if go:
+        return [
+            (
+                {**word, 'speaker': f'BATCH_UNASSIGNED_{segment_id}_point_{index}'}
+                if word['timestamp'][0] == word['timestamp'][1]
+                else word
+            )
+            for index, word in enumerate(aligned)
+        ]
     # Point words have text but no captured voice evidence. The legacy grouper
     # must not merge them with positive-duration neighbours in either producer.
-    return [
-        (
-            {**word, 'speaker': f'BATCH_UNASSIGNED_{segment_id}_point_{index}'}
-            if word['timestamp'][0] == word['timestamp'][1]
-            else word
-        )
-        for index, word in enumerate(aligned)
-    ]
+    grouped = []
+    point_at = None
+    point_words = set()
+    for word in aligned:
+        start, end = word['timestamp']
+        if start != end:
+            point_at = None
+            grouped.append(word)
+            continue
+        if start != point_at:
+            point_at = start
+            point_words.clear()
+        if word['word'] not in point_words:
+            point_words.add(word['word'])
+            grouped.append({**word, 'speaker': f'BATCH_UNASSIGNED_{segment_id}_point_{start}'})
+    return grouped
 
 
 def _recovery_part_id(item, index):
@@ -59,6 +79,10 @@ def _recovery_part_id(item, index):
     # cannot replace each other's transcripts.
     first = round(item.capture_at * 16000)
     return 'receipt-part-' + uuid5(NAMESPACE_URL, f'{item.conversation_id}:{first}:{index}').hex
+
+
+def projection_part_id(segment_id, index):
+    return uuid5(NAMESPACE_URL, f'batch-part:{segment_id}:{index}').hex
 
 
 def split_result(item, payload):
@@ -90,7 +114,7 @@ def split_result(item, payload):
         end = max([group['end'], *(word['timestamp'][1] for word in selected)])
         part = replace(
             item,
-            segment_id=uuid5(NAMESPACE_URL, f'batch-part:{item.segment_id}:{index}').hex,
+            segment_id=projection_part_id(item.segment_id, index),
             capture_at=item.capture_at + start,
             duration_seconds=end - start,
             conversation_id=_recovery_part_id(item, index),
