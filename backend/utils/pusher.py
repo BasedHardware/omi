@@ -145,6 +145,7 @@ async def connect_to_trigger_pusher(
     audio_timeline: Optional[int] = None,
     record_close_protocol: Optional[int] = None,
     *,
+    original_confirmations: Optional[int] = None,
     pushd_url: str | None = None,
     mirror_url: str | None = None,
     reconnect: bool = False,
@@ -172,6 +173,8 @@ async def connect_to_trigger_pusher(
             extra: dict[str, Any] = {}
             if record_close_protocol is not None:
                 extra['record_close_protocol'] = record_close_protocol
+            if original_confirmations is not None:
+                extra['original_confirmations'] = original_confirmations
             if pushd_url is not None:
                 extra['pushd_url'] = pushd_url
             result = await _connect_to_trigger_pusher(uid, sample_rate, client_kind, audio_timeline, **extra)
@@ -209,6 +212,7 @@ async def _connect_to_trigger_pusher(
     audio_timeline: Optional[int] = None,
     record_close_protocol: Optional[int] = None,
     *,
+    original_confirmations: Optional[int] = None,
     pushd_url: str | None = None,
 ):
     try:
@@ -233,6 +237,8 @@ async def _connect_to_trigger_pusher(
             params.append(('audio_timeline', audio_timeline))
         if record_close_protocol is not None:
             params.append(('record_close_protocol', record_close_protocol))
+        if original_confirmations is not None:
+            params.append(('original_confirmations', original_confirmations))
         query = urlencode(params)
         ws_url = urlunsplit(
             (

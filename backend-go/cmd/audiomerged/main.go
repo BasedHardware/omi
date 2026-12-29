@@ -72,15 +72,21 @@ func serve(ctx context.Context, cfg playbackwire.MergeConfig) (err error) {
 	}
 	owner := routing{cfg, docs}
 	codec := crypt.New(cfg.Secret)
-	sources := pw.Chunks{Docs: docs, Objects: storage.Objects, Codec: &codec, Regional: cfg.Regional, AAC: cfg.AAC(), DisableGapped: cfg.DisableGapped,
+	reg := prometheus.NewRegistry()
+	lookups, err := pw.NewLookups(reg)
+	if err != nil {
+		return err
+	}
+	sources := pw.Chunks{Docs: docs, Objects: storage.Objects, Codec: &codec, Regional: cfg.Regional, AAC: cfg.AAC(), DisableGapped: cfg.DisableGapped, ListRegional: cfg.ListRegional, Lookups: lookups,
 		RawEnabled: func(string) bool { return cfg.ReadArchive() }, Buckets: owner.buckets, Opus: func(rate int) (pw.Decoder, error) { return opusdec.NewOpus(rate) }}
 	damaged := audiospans.NewDamageCounter()
+	reg.MustRegister(damaged)
 	w, err := pw.New(startup, pw.Config{OrdinaryAudio: playbackwire.OrdinaryAudio, ObserveDamage: damaged.Inc, Docs: docs, Redis: redis, Stage: cfg.Stage, Bucket: owner.bucket, CheckWrite: writeGate(pushdowner.Store{Docs: docs, Clock: clock.System{}}), Cutover: owner.cutover,
 		Objects: storage.Objects, Sources: sources, Queue: queue, Clock: clock.System{}, OnDemand: cfg.OnDemand(), MaxAttempts: cfg.MaxAttempts()})
 	if err != nil {
 		return err
 	}
-	server, err := listener(cfg, w, damaged, idtoken.Validate)
+	server, err := listener(cfg, w, reg, idtoken.Validate)
 	if err != nil {
 		return err
 	}
@@ -107,7 +113,7 @@ func dispatcher(ctx context.Context, cfg cloudtasks.Config) (*cloudtasks.Dispatc
 	return cloudtasks.New(cfg)
 }
 
-func listener(cfg playbackwire.MergeConfig, w synchttp.AudioMerge, damaged prometheus.Counter, validate apix.TokenValidator) (*apix.Server, error) {
+func listener(cfg playbackwire.MergeConfig, w synchttp.AudioMerge, reg *prometheus.Registry, validate apix.TokenValidator) (*apix.Server, error) {
 	auth, err := apix.NewInternalOIDC(apix.OIDCConfig{Audience: cfg.Tasks.Audience, Invoker: cfg.Tasks.ServiceAccount}, validate)
 	if err != nil {
 		return nil, err
@@ -118,8 +124,6 @@ func listener(cfg playbackwire.MergeConfig, w synchttp.AudioMerge, damaged prome
 	}
 	auths := make(apix.Authenticators)
 	auths[apix.AuthInternalOIDC] = auth
-	reg := prometheus.NewRegistry()
-	reg.MustRegister(damaged)
 	s, err := apix.New(cfg.Shell, auths, unused{}, unused{}, reg, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err

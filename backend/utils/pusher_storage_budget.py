@@ -78,3 +78,5 @@ class RetainedPcmWindow:
     conversation_id: str | None
     start: float | None
     observation: 'LiveAudioWindow'
+    # Monotonic deadline for Listen's confirmation of this window's original; 0 never waits.
+    confirm_by: float = 0.0

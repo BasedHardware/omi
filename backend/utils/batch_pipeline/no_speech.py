@@ -108,7 +108,7 @@ def _raw_refs(storage_client, uid, cid):
     for index, (source_bucket, blob) in enumerate(
         chain(
             ((private_cloud_sync_bucket, blob) for blob in legacy),
-            ((source.name, blob) for source, blob, _ in regional),
+            ((source.name, blob) for source, blob, *_ in regional),
         )
     ):
         if index >= MAX_RAW_OBJECTS:
