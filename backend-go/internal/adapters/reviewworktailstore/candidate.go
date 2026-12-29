@@ -3,6 +3,7 @@ package reviewworktailstore
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"maps"
 	"time"
@@ -31,7 +32,12 @@ func (s *Store) Candidate(ctx context.Context, c apix.Call, q api.Request) (api.
 			}
 			proposal = proposalFor(row, "conversation", "conversation", str(q.Body["conversation_id"]))
 		}
-		return t.create(proposal, q.Key)
+		record, err := t.create(proposal, q.Key)
+		if conflict, ok := errors.AsType[*apix.Error](err); ok && q.Op == api.Create && conflict.Status == 409 {
+			// The key can never succeed. Released Mac apps retry a 409 without end and drop the row after three 422s.
+			return nil, &apix.Error{Status: 422, Reason: conflict.Reason, Detail: conflict.Detail}
+		}
+		return record, err
 	})
 }
 

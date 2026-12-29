@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -66,12 +67,21 @@ func candidateRoute(path string, validate func(Document) validation, create func
 			return apix.Output{}, apix.Invalid(issues...)
 		}
 		row, err := create(ctx, c, generation, key, d)
-		return apix.Output{Body: row}, resolutionError(err)
+		return apix.Output{Body: row}, createError(path, err)
 	})
 	r.Policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 	r.Policy.Headers = []string{keyName, generationHeader}
 	r.Policy.AuthActivity = apix.AuthWithActivityHooks
 	return r
+}
+
+// createError refuses a spent key with 422 on direct creation. That request can never succeed, and released Mac apps
+// retry a 409 without end but drop the row after three 422s.
+func createError(path string, err error) error {
+	if conflict, ok := errors.AsType[ResolutionConflictError](err); ok && path == "/v1/candidates" {
+		return &apix.Error{Status: 422, Reason: "candidate_resolution_conflict", Detail: conflict.Error()}
+	}
+	return resolutionError(err)
 }
 
 func summaryIssues(d Document) validation {

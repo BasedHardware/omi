@@ -198,7 +198,7 @@ const proposal = `{"subject_kind":"task","proposed_action":"create","task_change
 func TestCandidateLifecycle(t *testing.T) {
 	f := live(t)
 	d := f.call(t, "POST /v1/candidates", proposal, "k", 200)
-	f.call(t, "POST /v1/candidates", strings.Replace(proposal, "call", "mail", 1), "k", 409)
+	f.call(t, "POST /v1/candidates", strings.Replace(proposal, "call", "mail", 1), "k", 422)
 	route := "POST /v1/candidates/" + str(d["candidate_id"]) + "/accept"
 	if f.call(t, route, "", "", 200)["newly_resolved"] != true || f.call(t, route, "", "", 200)["newly_resolved"] != false {
 		t.Fatal("unstable acceptance")
@@ -215,6 +215,7 @@ func TestCandidateLifecycle(t *testing.T) {
 	f.seed(t, "conversations/c", doc{"structured": doc{"action_items": []any{"write"}}})
 	ref := `{"conversation_id":"c","action_item_index":0,"expected_description":"write"}`
 	f.call(t, "POST /v1/candidates/from-conversation", strings.Replace(ref, "write", "stale", 1), "summary", 409)
+	f.call(t, "POST /v1/candidates/from-conversation", ref, "k", 409)
 	prepared := f.call(t, "POST /v1/candidates/from-conversation", ref, "summary", 200)
 	receipt := f.call(t, "POST /v1/candidates/"+str(prepared["candidate_id"])+"/accept", `{"summary_item":`+ref+`}`, "", 200)
 	items := array(obj(f.read(t, "conversations/c")["structured"])["action_items"])
