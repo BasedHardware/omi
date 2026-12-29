@@ -85,7 +85,10 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
 
     try:
         retry = policy.explicit_retry(row, kwargs.get('trigger'))
-        requested = kwargs.get('trigger') == ProcessingTrigger.MERGE or (retry and not kwargs.get('automatic_retry'))
+        # A merge that starts with a desktop row can wait, deferred, for the owner to open it.
+        requested = kwargs.get('trigger') in (ProcessingTrigger.MERGE, ProcessingTrigger.FIRST_OPEN) or (
+            retry and not kwargs.get('automatic_retry')
+        )
         with leases.keepalive(uid, 'summary-' + conversation.id, token), fence.writer(
             uid, conversation.id, token, requested
         ):
