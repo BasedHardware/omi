@@ -195,3 +195,17 @@ func recordFirstDispatch(ctx context.Context, tx pgx.Tx, uid, id string, now tim
 		WHERE uid=$1 AND session_id=$2`, uid, id, disposition.Terminal(), now.Add(summaryBackoff), state)
 	return err
 }
+
+// SummaryRetrySessions counts each (uid, session_id) once, regardless of the
+// retry count or which replica last dispatched it. Match session_summary_ready.
+// A reopened summary also uses retry_at for its ordinary quiet period, even
+// before dispatch. Exclude those follow-ups and include uninstrumented first
+// summaries, whose disposition can be NULL.
+func (s *Store) SummaryRetrySessions(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM sessions
+		WHERE deleted_at IS NULL AND conversation_id IS NOT NULL AND summary_at IS NULL
+		AND revision=flushed AND revision>0 AND summary_retry_at IS NOT NULL
+		AND summary_disposition IS DISTINCT FROM 'reopened'`).Scan(&n)
+	return n, err
+}

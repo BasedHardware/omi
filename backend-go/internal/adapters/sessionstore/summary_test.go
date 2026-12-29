@@ -144,3 +144,29 @@ func TestSummaryTargetsRotateDeferredBatch(t *testing.T) {
 		t.Fatalf("retries: %v", rows)
 	}
 }
+
+func TestSummaryRetrySessions(t *testing.T) {
+	s, _ := testStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('a'),('b')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed,summary_retry_at,summary_disposition,summary_committed_retries)
+ VALUES ('a','same','one',1,2,1,1,now(),'deferred',300),
+ ('b','same','two',1,2,1,1,now()+interval '1 minute',NULL,NULL),
+ ('a','late','three',1,2,1,1,now(),'reopened',NULL),
+ ('a','new','four',1,2,1,1,NULL,NULL,NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int64) {
+		t.Helper()
+		if n, err := s.SummaryRetrySessions(ctx); err != nil || n != want {
+			t.Fatalf("retry sessions = %d, %v, want %d", n, err, want)
+		}
+	}
+	check(2)
+	if _, err := s.pool.Exec(ctx, `UPDATE sessions SET summary_retry_at=NULL,summary_at=now() WHERE session_id='same'`); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+}

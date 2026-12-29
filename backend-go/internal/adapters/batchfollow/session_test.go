@@ -1,9 +1,11 @@
 package batchfollow
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -326,6 +328,10 @@ func TestSummaryReplayDeniedOnPromotedQueue(t *testing.T) {
 }
 
 func TestSummaryDeletionFence(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
 	db := docstoretest.Open(t)
 	row := session.Session{UID: "owner", ID: "session", ConversationID: "conversation"}
 	out := SessionOutbox{Docs: db.Store}
@@ -340,8 +346,12 @@ func TestSummaryDeletionFence(t *testing.T) {
 		{session.WAL, session.ErrDeleted},
 		{session.NativeRecord, session.ErrDeleted},
 	} {
+		logs.Reset()
 		row.Kind = tc.kind
 		got, err := out.EnqueueSession(t.Context(), a, row, time.Unix(900, 0))
+		if blocked := strings.Contains(logs.String(), `"cause":"account_deletion"`); blocked != (tc.want == docstore.ErrOwnerDeleting) || strings.Contains(logs.String(), row.UID) || strings.Contains(logs.String(), row.ConversationID) {
+			t.Fatalf("unexpected deletion log for %q: %s", tc.kind, logs.String())
+		}
 		if got != session.SummaryDeferred || !errors.Is(err, tc.want) {
 			t.Fatalf("kind %q: %v, %v", tc.kind, got, err)
 		}

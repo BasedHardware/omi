@@ -389,6 +389,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	if s.chunkRecovery.on() {
 		group.Go(func() { s.recoverChunks(ctx, logger) })
 	}
+	group.Go(func() { s.tick(ctx, logger, "summary_retries", time.Minute, s.ages.refreshSummaryRetries) })
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
 	group.Go(func() { s.tick(ctx, logger, "retention_seed", 10*time.Second, s.retentionPass) })
 	if s.audio != nil {

@@ -93,6 +93,7 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		// Account deletion can be cancelled. ErrDeleted would permanently
 		// retire this upload session and refuse subsequent audio.
 		if kind, _ := row.Kind.Normalize(); kind == session.ExternalUpload {
+			warnSummary(ctx, err)
 			return session.SummaryDeferred, err
 		}
 		return session.SummaryDeferred, session.ErrDeleted
@@ -186,6 +187,8 @@ func sessionWakeName(rowID, token string, generation int64) string {
 func warnSummary(ctx context.Context, err error) {
 	cause := "transaction"
 	switch {
+	case errors.Is(err, docstore.ErrOwnerDeleting):
+		cause = "account_deletion"
 	case errors.Is(err, session.ErrDeleted):
 		return
 	case errors.Is(err, session.ErrInvalid):
