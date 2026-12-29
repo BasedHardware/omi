@@ -84,7 +84,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	store.Copies = objects
-	configureRecording(startup, cfg, store, logger)
+	configureRecording(startup, cfg, store, objects, logger)
 	store.RegisterFinalTry(registry)
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	sampler, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
@@ -123,7 +123,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	registerSessionPrivacy(mux, privacyAuth, privacy)
 	registerRecordRetention(mux, privacyAuth, store)
 	registerSessionCoverDue(mux, privacyAuth, store)
-	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, gate: eraseGate(docs), purgeMetrics: newPurgeMetrics(registry)}
+	purger := sessionPurger{paused: cfg.audioPurgePaused, store: privacy, queue: q, docs: docs, objects: objects, gate: eraseGate(docs), purgeMetrics: newPurgeMetrics(registry)}
 	outbox, err := openSessionOutbox(ctx, s.summary, writer)
 	if err != nil {
 		closeRuntime()

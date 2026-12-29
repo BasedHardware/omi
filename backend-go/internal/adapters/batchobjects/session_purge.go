@@ -21,6 +21,18 @@ var (
 // owner's SQL rows and narrows a conversation purge to that chunk's versions.
 // It stops cleanly once spent says so, and reports whether everything is gone.
 func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string, spent func() bool) (bool, error) {
+	return s.removeVersions(ctx, uid, chunk, spent, false)
+}
+
+// RemoveHeld leaves the staging source and shared originals untouched.
+func (s SessionObjects) RemoveHeld(ctx context.Context, uid, chunk string, spent func() bool) (bool, error) {
+	if chunk == "" {
+		return false, ErrStagingChunk
+	}
+	return s.removeVersions(ctx, uid, chunk, spent, true)
+}
+
+func (s SessionObjects) removeVersions(ctx context.Context, uid, chunk string, spent func() bool, heldOnly bool) (bool, error) {
 	if uid == "" || s.Objects == nil || s.Bucket == "" || strings.Contains(s.Bucket, "/") ||
 		!strings.HasPrefix(s.Namespace, "batch_pipeline_") || strings.Contains(s.Namespace, "/") {
 		return false, errors.New("invalid session staging scope")
@@ -32,7 +44,11 @@ func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string, spe
 		}
 		prefix += chunk + "/"
 	}
-	for _, root := range []string{prefix, heldPrefix(prefix)} {
+	roots := []string{prefix, heldPrefix(prefix)}
+	if heldOnly {
+		roots = roots[1:]
+	}
+	for _, root := range roots {
 		for {
 			gone, err := s.deletePage(ctx, root, spent)
 			if err != nil || !gone && spent() {

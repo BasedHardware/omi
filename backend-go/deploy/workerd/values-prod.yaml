@@ -1,3 +1,5 @@
+GO_ALLOWANCE_COLDLINE_COPY_ENABLED: "false"
+CONVERSATIONS_V3_AUDIO_PURGE_PAUSED: "true"
 GO_RECORDING_SHADOW: "false"
 environment: prod
 # SCA-6184 cutover: the finalization docstore database. Rollback: "" ((default) nam5).
