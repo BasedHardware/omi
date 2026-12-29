@@ -294,3 +294,26 @@ func TestRebuildSessionIndexMatchesCheckingEveryLine(t *testing.T) {
 		}
 	}
 }
+
+func TestRebuildSessionKeepsFallbackScope(t *testing.T) {
+	incoming, err := BuildAssignmentIncoming(AssignmentBuildInput{
+		Media: AssignmentMedia{SegmentID: "a", Duration: 2, AudioSeconds: 2, RecoveryVersion: 1,
+			Words: []AssignmentWord{{Text: "first", Start: 1, End: 1.5, Speaker: "SPEAKER_00"}}},
+		AuthoritativeLabels: true, VendorTurns: true, UUIDv5URL: func(s string) string { return s },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans := []SessionSpan{
+		{Start: 0, End: 2, Scope: "final:batch:a", Incoming: incoming},
+		sessionChunk(1, 3, sessionLine{2, 3, "second", ""}),
+	}
+	current := AssignmentRow{"started_at": partAt(0)}
+	for range 2 {
+		rows := RebuildSession(current, partAt(0), spans)
+		if len(rows) != 2 || rows[0]["text"] != "First" || rows[0]["speaker_id_scope"] != "sync:a" || rows[1]["text"] != "second" {
+			t.Fatalf("overlapping upload lost speech: %v", rows)
+		}
+		current["transcript_segments"] = rows
+	}
+}

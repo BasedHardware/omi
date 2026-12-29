@@ -28,8 +28,8 @@ only gates phone-first uploads. Both use the same UID bucket and deny takes prio
 Under the full policy Basic has no recurring
 cloud seconds. A verified declined first trial charge grants 48 hours once,
 independent of notification delivery. The first pendant pairing grants seven days
-once, from the stored `first_device_paired_at`
-([change note](changes/2026-12-23-first-pairing-window.md)). Sync returns 202 `kept_on_device`
+once. Earlier pendant use can establish expiry even with a late or missing stamp
+([percentage admission](changes/2026-12-28-pendant-use.md), [original window](changes/2026-12-23-first-pairing-window.md)). Sync returns 202 `kept_on_device`
 with reason `keep_on_device` only with `X-Omi-Phone-First: 1`. Otherwise the
 definitive refusal is 429 `cloud_admission_refused` with Retry-After 86400
 and no rate-limit reason header. Unresolved lookups return 503 with

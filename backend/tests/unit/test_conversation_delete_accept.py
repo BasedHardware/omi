@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
@@ -21,7 +22,7 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import Aborted, InvalidArgument
 
 from database import conversation_batch_purge_jobs as purge_jobs
-from database import conversation_tombstones, legal_holds
+from database import conversation_tombstones, legal_holds, merged_sources
 from database.account_deletion_projection_fence import ACCOUNT_DELETION_COLLECTION
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from routers import conversations
@@ -38,6 +39,7 @@ from tests.unit.test_conversation_delete_gate_wait import (  # noqa: F401 - fixt
     GATE_PATH,
     HOLD_PATH,
     UID,
+    _Snapshot,
     _Transaction,
     _gate_doc,
     gate_client,
@@ -152,6 +154,7 @@ def cascade(monkeypatch, plane):
     monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **k: {})
     monkeypatch.setattr(conversations, 'retraction_can_be_skipped', lambda *args, **kwargs: True)
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items_by_conversation', lambda *a, **k: [])
+    monkeypatch.setattr(conversations.action_items_db, 'get_action_items', lambda *a, **k: [])
     monkeypatch.setattr(conversations.action_items_db, 'delete_action_items_for_conversation', MagicMock())
     monkeypatch.setattr(conversations, 'db_client_module', MagicMock(db=plane))
 
@@ -351,13 +354,14 @@ def test_a_tap_takes_the_voice_samples_of_a_conversation_that_an_app_had_removed
     _delete_from(cascade, 'windows', query)
     assert _conversation_path('c1') not in plane.docs
     first, erased = dict(_tombstone(plane, 'c1')), list(cascade.erased)
-    for platform, asked in (('windows', '?cascade=true'), (None, '?cascade=true'), ('ios', '')):
+    # A repeat with more than the first delete covered is in test_wider_delete_firestore.py.
+    for platform, asked in (('windows', query), (None, query), ('ios', '')):
         _delete_from(cascade, platform, asked)
     assert cascade.erased == erased and _tombstone(plane, 'c1') == first
     _delete_from(cascade, 'ios')
     # The row is gone, so a failed attempt would look finished to the next tap. The runner owes it instead.
     assert cascade.erased == erased and _erasure(plane, 'c1')
-    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True, 'delete_scope': 'everything'}
     _delete_from(cascade, 'ios')
     _drain_erasures(plane, cascade)
     assert cascade.erased == [*erased, 'c1'] and not _erasure(plane, 'c1')
@@ -374,9 +378,17 @@ def test_a_tap_on_a_conversation_that_a_merge_removed_changes_nothing(plane, cas
     assert cascade.erased == [] and _tombstone(plane, 'c1') == marker and 'erases_voice_samples' not in marker
 
 
+@pytest.fixture
+def unlisted(monkeypatch):
+    """No living conversation lists the ID. test_shared_conversation_audio.py runs the real queries."""
+    lookup = MagicMock(return_value=False)
+    monkeypatch.setattr(merged_sources, 'listed_by_a_living', lookup)
+    return lookup
+
+
 @pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])
 @pytest.mark.parametrize('taught', [True, False])
-@pytest.mark.usefixtures('stored_rows')
+@pytest.mark.usefixtures('stored_rows', 'unlisted')
 def test_a_row_that_a_merge_took_over_keeps_its_voices(plane, cascade, monkeypatch, road, taught):
     """A merge by hand removes its sources and leaves no marker. An old list on a phone still shows them."""
     plane.docs.pop(_conversation_path('c1'))
@@ -392,11 +404,12 @@ def test_a_row_that_a_merge_took_over_keeps_its_voices(plane, cascade, monkeypat
 
 
 @pytest.mark.usefixtures('stored_rows')
-def test_a_delete_waits_if_it_cannot_tell_whether_a_merge_took_the_row_over(plane, cascade, monkeypatch):
+def test_a_delete_waits_if_it_cannot_tell_whether_a_merge_took_the_row_over(plane, cascade, monkeypatch, unlisted):
     plane.docs.pop(_conversation_path('c1'))
     monkeypatch.setattr(conversations, 'has_voice_samples_taught_from', MagicMock(side_effect=ConnectionError))
     assert _accept_behind_peer(cascade).status_code == 503
     assert _tombstone(plane, 'c1') is None and cascade.erased == []
+    unlisted.assert_not_called()  # the merge check refused, before the lookup
 
 
 @pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])
@@ -934,7 +947,7 @@ def test_free_gate_keeps_the_synchronous_cascade(plane, cascade):
 def test_response_audio_purge_is_owed_before_the_204_and_settled_once_it_succeeds(plane, cascade, monkeypatch):
     owed_when_purged = []
 
-    def purge(uid, conversation_id, *, source_ids, keep_shared_originals):
+    def purge(uid, conversation_id, *, source_ids, owner_delete, keep_shared_originals):
         owed_when_purged.append(_erasure(plane, conversation_id))
 
     monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', purge)
@@ -953,7 +966,7 @@ def test_unfinished_response_audio_purge_stays_owed_and_the_runner_erases_it(pla
 
     attempts = []
 
-    def purge_fails_once(uid, conversation_id, *, source_ids, keep_shared_originals):
+    def purge_fails_once(uid, conversation_id, *, source_ids, owner_delete, keep_shared_originals):
         attempts.append(conversation_id)
         if len(attempts) == 1:
             raise StoragePrefixPurgeError('owner storage list failed in sync: backendError')
@@ -971,6 +984,34 @@ def test_unfinished_response_audio_purge_stays_owed_and_the_runner_erases_it(pla
     outcomes, _ = _drain_erasures(plane, cascade, passes=1)
     assert outcomes == ['erased'] and _erasure(plane, 'c1') is None
     assert len(attempts) == 2 and attempts[-1] == 'c1'
+
+
+def test_an_undecided_source_is_accepted_and_the_runner_finishes_the_delete(plane, cascade, monkeypatch):
+    finish = conversations.delete_conversation_and_frame_evidence
+    undecided = MagicMock(side_effect=conversation_tombstones.SourcesUndecided('c1'))
+    monkeypatch.setattr(conversations, 'delete_conversation_and_frame_evidence', undecided)
+    monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', undecided)
+    response = _accept_behind_peer(cascade)
+    assert response.status_code == 204 and response.headers['X-Omi-Delete-Outcome'] == 'accepted_deferred'
+    assert _hidden(plane, 'c1') and _erasure(plane, 'c1')['audio_purge_revision'] is None
+    _advance(plane, conversations.AUDIO_PURGE_REDRIVE_SECONDS)
+    with pytest.raises(conversation_tombstones.SourcesUndecided):
+        _drain_erasures(plane, cascade, passes=1)
+    assert _hidden(plane, 'c1') and _erasure(plane, 'c1')['last_outcome'] == 'failed'
+
+    monkeypatch.setattr(conversations, 'delete_conversation_and_frame_evidence', finish)
+    monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', MagicMock())
+    _advance(plane, 3600)
+    assert _drain_erasures(plane, cascade, passes=1)[0] == ['erased']
+    assert _conversation_path('c1') not in plane.docs and _erasure(plane, 'c1') is None
+
+
+def test_an_undecided_source_answers_503_where_no_runner_comes_back(plane, cascade, monkeypatch):
+    undecided = MagicMock(side_effect=conversation_tombstones.SourcesUndecided('c1'))
+    monkeypatch.setattr(conversations, 'delete_conversation_and_frame_evidence', undecided)
+    with TestClient(cascade.app) as client:
+        assert client.delete('/v1/conversations/c1').status_code == 503
+    assert _conversation_path('c1') in plane.docs and _tombstone(plane, 'c1')
 
 
 def test_delete_answers_503_when_the_audio_purge_cannot_be_owed(plane, cascade, monkeypatch):
@@ -1045,6 +1086,9 @@ def test_delete_holds_one_audio_gate_through_every_blob_delete(
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
     monkeypatch.setattr(storage, '_get_storage_client', lambda: _Client({'private': private}))
     monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: 'canonical')
+    monkeypatch.setattr(storage.audio_purge, '_open_paths', lambda _: set())
+    monkeypatch.setattr(storage.audio_purge, '_left_before', lambda _: {})
+    monkeypatch.setattr(storage.audio_purge, '_is_needed_by', lambda uid, deleting, name: name != deleting)
     monkeypatch.setattr(_Blob, 'metadata', {'conversation_id': 'c1'}, raising=False)
     monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
     place_transaction = legal_holds._place_legal_hold_transaction.to_wrap
@@ -1102,11 +1146,12 @@ def test_hold_between_request_and_response_audio_gates_leaves_release_follow_up(
     monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: 'canonical')
     delete_packs = MagicMock()
     delete_prefixes = MagicMock()
+    monkeypatch.setattr('database.merged_sources.claim', lambda uid, cid, listed, **_: list(dict.fromkeys(listed)))
     monkeypatch.setattr(storage.audio_packs, 'delete_conversation', delete_packs)
     monkeypatch.setattr(storage, 'delete_conversation_audio_files', delete_prefixes)
     monkeypatch.setattr(legal_holds, '_place_legal_hold_transaction', legal_holds._place_legal_hold_transaction.to_wrap)
 
-    def place_hold_before_first_audio_attempt(uid, conversation_id, *, source_ids, keep_shared_originals):
+    def place_hold_before_first_audio_attempt(uid, conversation_id, *, source_ids, owner_delete, keep_shared_originals):
         assert plane.docs[GATE_PATH]['kind'] == 'explicit_memory_deletion'
         assert plane.docs[GATE_PATH]['state'] == 'completed'
         assert _conversation_path('c1') not in plane.docs
@@ -1140,7 +1185,7 @@ def test_hold_between_request_and_response_audio_gates_leaves_release_follow_up(
         ('canonical', UID, 'c1'),
         ('canonical', UID, 'donor-a'),
     }
-    delete_prefixes.assert_called_once_with(UID, 'c1', keep_shared_originals=True)
+    delete_prefixes.assert_called_once_with(UID, 'c1', owner_delete=True, keep_shared_originals=True)
 
 
 def test_eraser_owes_merge_donor_audio_recorded_at_acceptance(plane, cascade):
@@ -1263,6 +1308,7 @@ def test_non_cascade_delete_purges_primary_audio_under_audio_gate_without_cascad
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
     monkeypatch.setattr(storage, '_get_storage_client', lambda: _Client({'private': private}))
+    monkeypatch.setattr(storage.audio_purge, '_left_before', lambda _: {})
     monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
 
     seen_gates = []
@@ -1303,7 +1349,7 @@ def test_non_cascade_audio_purge_error_returns_503_retains_parent_and_retries(pl
     )
     calls = []
 
-    def flaky_purge(uid, conversation_id, *, source_ids=None, keep_shared_originals=False):
+    def flaky_purge(uid, conversation_id, *, source_ids=None, owner_delete=False, keep_shared_originals=False):
         calls.append((uid, conversation_id, list(source_ids or [])))
         if len(calls) == 1:
             raise err
@@ -1411,3 +1457,182 @@ def test_gate_wait_and_running_check_forbid_account_deletion_or_unreadable_as_pe
             peer_kinds=frozenset({forbidden}),
         ):
             pass
+
+
+EXPECTED = 'X-Omi-Expected-Updated-At'
+EPOCH = '1970-01-01T00:00:00Z'  # _Snapshot.update_time
+
+
+@pytest.mark.parametrize('road', ['immediate', 'busy', 'peer_at_gate', 'held', 'held_partial', 'partial'])
+@pytest.mark.parametrize('change', ['microsecond', 'missing', 'redirect', 'manual_merge', 'unavailable'])
+def test_conditional_delete_checks_the_transaction_before_any_effect(plane, cascade, monkeypatch, road, change):
+    if road.startswith('held'):
+        _hold(plane)
+    elif road in ('busy', 'peer_at_gate'):
+        plane.docs[GATE_PATH] = _gate_doc()
+        if road == 'peer_at_gate':
+            monkeypatch.setattr(conversations, '_same_account_delete_running', lambda *args: False)
+    row = plane.docs[_conversation_path('c1')]
+    row['updated_at'] = _Snapshot.update_time  # A stored timestamp has no authority.
+    row['sync_merged_from'] = 'invalid'  # A stale request must not even enumerate the donors.
+    if change == 'missing':
+        del plane.docs[_conversation_path('c1')]
+    elif change == 'redirect':
+        row['sync_merged_into'] = 'c2'
+    elif change == 'manual_merge':
+        row['transcript_corrections_moved_to'] = 'c2'
+    elif change == 'unavailable':
+        monkeypatch.setattr(_Snapshot, 'update_time', None)
+    else:
+        monkeypatch.setattr(_Snapshot, 'update_time', _Snapshot.update_time + timedelta(microseconds=1))
+
+    def state():
+        return {key: value for key, value in plane.docs.items() if key != GATE_PATH}
+
+    before = deepcopy(state())
+    with TestClient(cascade.app) as client:
+        url = '/v1/conversations/c1' + ('' if road.endswith('partial') else '?cascade=true')
+        response = client.delete(url, headers={EXPECTED: EPOCH, 'X-Delete-Intent': 'person'})
+    if change == 'unavailable':
+        assert response.status_code == 503
+    else:
+        assert (response.status_code, response.json()) == (412, {'detail': 'conversation_revision_changed'})
+    assert 'X-Omi-Delete-Outcome' not in response.headers
+    assert state() == before and not cascade.erased and not cascade.voices_hidden and not cascade.sent
+    conversations.delete_owner_prompt_embedding_cache.assert_not_called()
+    conversations.delete_privacy_conversation_audio.assert_not_called()
+    conversations.action_items_db.delete_action_items_for_conversation.assert_not_called()
+    conversations.delete_vector.assert_not_called()
+    conversations.record_product_event.assert_not_called()
+
+
+@pytest.mark.parametrize('road', ['immediate', 'busy', 'peer_at_gate', 'held', 'held_partial', 'partial'])
+def test_lost_204_never_rearms_changes_scope_or_accepts_a_live_reuse(plane, cascade, monkeypatch, road):
+    if road.startswith('held'):
+        _hold(plane)
+    elif road in ('busy', 'peer_at_gate'):
+        plane.docs[GATE_PATH] = _gate_doc()
+        if road == 'peer_at_gate':
+            monkeypatch.setattr(conversations, '_same_account_delete_running', lambda *args: False)
+    partial = road.endswith('partial')
+    path = '/v1/conversations/c1'
+    url = path if partial else path + '?cascade=true'
+    headers = {EXPECTED: EPOCH, 'X-Delete-Intent': 'person'}
+    with TestClient(cascade.app) as client:
+        first = client.delete(url, headers=headers)
+        assert first.status_code == 204
+        assert _tombstone(plane, 'c1')['owner_delete'] == {
+            'revision': _Snapshot.update_time,
+            'cascade': not partial,
+            'voice_samples': not partial,
+        }
+        assert _hidden(plane, 'c1')
+        if road in ('held', 'busy', 'peer_at_gate'):
+            assert _erasure(plane, 'c1') and not cascade.erased
+        before = deepcopy(plane.docs)
+        effects = (list(cascade.erased), list(cascade.voices_hidden))
+        monkeypatch.setattr(_Snapshot, 'update_time', _Snapshot.update_time + timedelta(seconds=5))
+        retry = client.delete(url, headers={**headers, EXPECTED: '1970-01-01T01:00:00.000000+01:00'})
+        assert (retry.status_code, retry.content, retry.headers['X-Omi-Delete-Outcome']) == (
+            204,
+            b'',
+            'already_deleted',
+        )
+        assert client.delete(url, headers={**headers, EXPECTED: '1970-01-01T00:00:00.000001Z'}).status_code == 412
+        assert client.delete(path + ('?cascade=true' if partial else ''), headers=headers).status_code == 412
+        if not partial:
+            assert client.delete(url, headers={EXPECTED: EPOCH}).status_code == 412
+        assert before == plane.docs
+        plane.docs[_conversation_path('c1')] = {'id': 'c1', 'deleted': False}
+        assert client.delete(url, headers=headers).status_code == 412
+        assert not _hidden(plane, 'c1')
+        assert (cascade.erased, cascade.voices_hidden) == effects
+        conversations.record_product_event.assert_called_once()
+
+
+def test_conditional_retry_finds_a_delete_committed_during_the_owner_read(plane, cascade, monkeypatch):
+    url = '/v1/conversations/c1?cascade=true'
+    headers = {EXPECTED: EPOCH, 'X-Delete-Intent': 'person'}
+    with TestClient(cascade.app) as client:
+        original = deepcopy(plane.docs)
+        assert client.delete(url, headers=headers).status_code == 204
+        committed = deepcopy(plane.docs)
+        assert _conversation_path('c1') not in committed
+
+        # The first DELETE commits just as the retry reads the owner's conversation.
+        plane.docs.clear()
+        plane.docs.update(original)
+
+        def finish_first_delete(*args, **kwargs):
+            plane.docs.clear()
+            plane.docs.update(deepcopy(committed))
+            return None
+
+        monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', finish_first_delete)
+        retry = client.delete(url, headers=headers)
+        assert (retry.status_code, retry.headers.get('X-Omi-Delete-Outcome')) == (204, 'already_deleted')
+        # A cached negative from before the first commit must not mask its receipt either.
+        monkeypatch.setattr(conversation_tombstones, 'decide', lambda *args, **kwargs: True)
+        assert client.delete(url, headers=headers).status_code == 204
+        assert client.delete(url, headers={EXPECTED: EPOCH}).status_code == 412
+        assert plane.docs == committed
+        assert cascade.erased == ['c1']
+        conversations.record_product_event.assert_called_once()
+
+
+def test_conditional_retry_keeps_held_voice_repair_with_the_runner(plane, cascade, monkeypatch):
+    _hold(plane)
+    url = '/v1/conversations/c1?cascade=true'
+    headers = {EXPECTED: EPOCH, 'X-Delete-Intent': 'person'}
+    with TestClient(cascade.app) as client:
+        with monkeypatch.context() as outage:
+            outage.setattr(
+                'utils.conversations.merge_conversations.hide_held_voice_samples',
+                MagicMock(side_effect=RuntimeError('synthetic outage')),
+            )
+            assert client.delete(url, headers=headers).status_code == 503
+        assert _tombstone(plane, 'c1')[conversation_tombstones.ERASES_VOICE_SAMPLES] is True
+        assert _erasure(plane, 'c1') and not cascade.voices_hidden
+        before = deepcopy(plane.docs)
+        retry = client.delete(url, headers=headers)
+        assert (retry.status_code, retry.headers.get('X-Omi-Delete-Outcome')) == (204, 'already_deleted')
+        assert plane.docs == before
+
+    assert _drain_erasures(plane, cascade, passes=1)[0] == ['held']
+    assert cascade.voices_hidden == ['c1'] and not cascade.erased
+    _hold(plane, active=False)
+    _advance(plane, purge_jobs.HOLD_RECHECK_SECONDS + 1)
+    assert _drain_erasures(plane, cascade, passes=1)[0] == ['erased']
+    assert cascade.erased == ['c1']
+
+
+def test_held_partial_delete_continues_after_release_with_the_confirmed_scope(plane, cascade, monkeypatch):
+    _hold(plane)
+    accept = conversation_tombstones.accept_deletion
+
+    def release_after_accept(*args, **kwargs):
+        accept(*args, **kwargs)
+        monkeypatch.setattr(_Snapshot, 'update_time', _Snapshot.update_time + timedelta(seconds=2))
+        _hold(plane, active=False)
+
+    monkeypatch.setattr(conversation_tombstones, 'accept_deletion', release_after_accept)
+    with TestClient(cascade.app) as client:
+        response = client.delete('/v1/conversations/c1', headers={EXPECTED: EPOCH})
+    assert (response.status_code, response.headers['X-Omi-Delete-Outcome']) == (204, 'tombstoned')
+    assert cascade.erased == ['c1'] and not _erasure(plane, 'c1')
+    assert _tombstone(plane, 'c1')['legal_hold_deferred'] is False
+    conversations.action_items_db.delete_action_items_for_conversation.assert_not_called()
+
+
+def test_precommit_handoff_to_acceptance_still_requires_the_original_revision(plane, cascade, monkeypatch):
+    def unresolved(*args, **kwargs):
+        assert kwargs['condition'].revision == _Snapshot.update_time
+        monkeypatch.setattr(_Snapshot, 'update_time', _Snapshot.update_time + timedelta(microseconds=1))
+        raise conversation_tombstones.SourcesUndecided
+
+    monkeypatch.setattr(conversation_tombstones, 'record_deletion', unresolved)
+    with TestClient(cascade.app) as client:
+        response = client.delete('/v1/conversations/c1?cascade=true', headers={EXPECTED: EPOCH})
+    assert (response.status_code, response.json()) == (412, {'detail': 'conversation_revision_changed'})
+    assert not _tombstone(plane, 'c1') and not _erasure(plane, 'c1') and not _hidden(plane, 'c1')
+    conversations.record_product_event.assert_not_called()

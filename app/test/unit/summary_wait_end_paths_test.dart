@@ -29,7 +29,7 @@ Map<String, dynamic> _row(String id, String tile, {Map<String, dynamic> extra = 
     };
 
 ConversationByIdResult _read(String id, String tile) =>
-    (item: ServerConversation.fromJson(_row(id, tile)), ok: true, inaccessible: false);
+    (item: ServerConversation.fromJson(_row(id, tile)), ok: true, inaccessible: false, transcriptUnavailable: false);
 
 ApiResult<ConversationsLiveRead> _live(bool v3, {Map<String, dynamic>? conversation}) =>
     ApiSuccess(ConversationsLiveRead.fromGeneratedWireJson({'v3': v3, 'conversation': conversation}));
@@ -98,7 +98,8 @@ void main() {
         ConversationByIdResult titled(String tile, {bool locked = true}) => (
               item: ServerConversation.fromJson(_row('c', tile, extra: {'title_locked': locked})),
               ok: true,
-              inaccessible: false
+              inaccessible: false,
+              transcriptUnavailable: false
             );
         var outline = titled('transcribing', locked: false);
         final provider = ConversationsV3Provider(

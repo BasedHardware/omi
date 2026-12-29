@@ -286,3 +286,59 @@ def test_billing_table_without_env_or_config_raises(monkeypatch):
         monkeypatch.delenv(var, raising=False)
     with pytest.raises(reconcile_module.finops_config.ConfigError):
         reconcile_module.billing_table()
+
+
+@pytest.mark.parametrize(
+    "aggregate,status,exit_code",
+    [
+        ((100, 24, 24), "ready", 0),
+        ((0, 0, 0), "export_lag", 4),
+        ((100, 20, 20), "export_lag", 4),
+        ((0, 24, 0), "no_matching_reads", 4),
+        ((100, 24, 19), "partial_reads", 4),
+        ((0, 24, 24), "zero_usage", 4),
+    ],
+)
+def test_billing_coverage_controls_scoring(monkeypatch, capsys, aggregate, status, exit_code):
+    monkeypatch.setattr(reconcile_module, "fetch_billing", lambda start: aggregate)
+    monkeypatch.setattr(reconcile_module, "fetch_ledger", lambda start: _records(instrumented=100))
+    assert reconcile_module.main(["--day", DAY]) == exit_code
+    result = json.loads(capsys.readouterr().out)
+    assert result["billing_status"] == status
+    assert result["outcome"] == ("healthy" if exit_code == 0 else "incomplete")
+    assert (result["billed"], result["project_hours"], result["read_hours"]) == aggregate
+
+
+def test_billing_query_includes_named_and_regional_databases(monkeypatch, capsys):
+    import io
+
+    import google.auth
+
+    class Credentials:
+        token = "test"
+
+        def refresh(self, request):
+            pass
+
+    queries = []
+
+    def query(request, timeout):
+        queries.append(json.loads(request.data)["query"])
+        return io.BytesIO(b'{"jobComplete":true,"rows":[{"f":[{"v":"100"},{"v":"24"},{"v":"24"}]}]}')
+
+    monkeypatch.setattr(google.auth, "default", lambda **kwargs: (Credentials(), None))
+    monkeypatch.setattr(reconcile_module, "billing_table", lambda: "test.billing.export")
+    monkeypatch.setattr(reconcile_module.urllib.request, "urlopen", query)
+    monkeypatch.setattr(reconcile_module, "fetch_ledger", lambda start: _records(instrumented=100))
+    assert reconcile_module.main(["--day", DAY]) == 0
+    assert json.loads(capsys.readouterr().out)["billed"] == 100
+    assert "sku.description LIKE 'Cloud Firestore Read Ops%'" in queries[0]
+    assert "usage.unit = 'requests'" in queries[0]
+    assert "service.description = 'App Engine'" in queries[0]
+
+    # A missing aggregate is a malformed response, not an empty export.
+    monkeypatch.setattr(
+        reconcile_module.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(b'{"jobComplete":true}')
+    )
+    assert reconcile_module.main(["--day", DAY]) == 4
+    assert json.loads(capsys.readouterr().out)["billing_status"] == "query_failed"

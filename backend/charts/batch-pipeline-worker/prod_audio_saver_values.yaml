@@ -1,0 +1,7 @@
+# Render only templates/audio-saver.yaml over prod. Apply separately from the worker release.
+# Start with --set audioSaver.replicas=1. See docs/runbooks/batch-runtime-ramp.md.
+audioSaver:
+  enabled: true
+  replicas: 6
+  parallel: 4
+  stopUsd: ""

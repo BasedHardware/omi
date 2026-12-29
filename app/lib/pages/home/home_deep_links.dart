@@ -22,6 +22,8 @@ import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
 import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/conversation_detail/transcript_unavailable.dart';
+import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
 import 'package:omi/pages/home/item_list_sheet.dart';
 import 'package:omi/pages/memories/page.dart';
@@ -29,6 +31,7 @@ import 'package:omi/pages/memories/widgets/memory_edit_sheet.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/pages/settings/data_privacy_page.dart';
 import 'package:omi/pages/settings/device_settings.dart';
+import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/pages/settings/wrapped_2025_page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
@@ -292,6 +295,8 @@ Future<bool> openHomeDeepLink(
           switch (id) { 'data-privacy' => const DataPrivacyPage(), 'device' => const DeviceSettings(), _ => null };
       // Onto Settings, not from Home: with two panes that would take the pane Settings just got.
       if (page != null) unawaited(Navigator.of(context).push(omiPageRoute<void>(builder: (_) => page)));
+    case 'integrations':
+      unawaited(routeToPage(context, const IntegrationsPage()));
     case 'memories':
     case 'facts':
       unawaited(routeToPage(context, const MemoriesPage()));
@@ -318,6 +323,21 @@ Future<bool> openHomeDeepLink(
         case ConversationOpenLocked():
           OmiMissingTarget.conversationLocked.show(context);
           return false;
+        case ConversationOpenTranscriptUnavailable(:final preview):
+          final cached = context.read<ConversationProvider?>()?.conversations.where((row) => row.id == id).firstOrNull;
+          if (cached != null && !cached.isLocked) {
+            unawaited(routeToPage(context, ConversationDetailPage(conversation: cached)));
+            return true;
+          }
+          unawaited(routeToPage(
+              context,
+              TranscriptUnavailablePage(
+                preview: preview,
+                id: id,
+                read: conversationById ?? openConversationById,
+                canOpen: () => readUid() == uid && (canOpen?.call() ?? true),
+              )));
+          return true;
         case ConversationOpenUnreachable():
           OmiMissingTarget.offline.show(context, onRetry: () {
             if (context.mounted) {

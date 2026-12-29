@@ -25,6 +25,7 @@ Documents: `users/{uid}/folders/{id}` (fields exactly Python's `FolderEntity`: `
 | An update never creates a missing folder | `TestUpdateOfAMissingFolderIsNotFoundAndCreatesNothing` |
 | A reorder gives named folders their index; one unknown id refuses the whole request, including an id deleted a moment ago | `TestReorderSetsEachFoldersIndexAndRefusesUnknownIDs`, `TestReorderOfAFolderDeletedMeanwhileIsRefused` |
 | A move writes only `folder_id` and `folder_user_set`, and recounts the folder left and the folder entered in the same transaction | `TestMoveFilesTheConversationMarksTheChoiceAndRecountsBothFolders`, `TestMoveWithinOneFolderStampsItTwiceAndKeepsItsCount` |
+| Failed and deleted rows stay out of recounts and membership changes even when both marks apply. | `TestMoveAndDeleteLeaveFailedAndDeletedConversationsOutOfCounts` |
 | A null and an empty target are each stored as sent | `TestMoveOutOfEveryFolderStoresWhatWasSent` |
 | A missing, deleted, recording or locked conversation, or a missing folder, refuses the move with nothing written; the conversation is checked first | `TestMoveRefusesMissingDeletedRecordingAndLockedConversationsAndMissingFolders` |
 | A move and a concurrent finalization write of the same conversation both land: the user's folder wins, finalization's fields survive, and counts match membership | `TestMoveAndFinalizationWriteNeitherLosesTheOther` |
@@ -36,8 +37,8 @@ Documents: `users/{uid}/folders/{id}` (fields exactly Python's `FolderEntity`: `
 
 ## Known limits
 
-- `countMembers` reads one projected document per member (see its `CLEANUP-NOTE` and
-  `docs/ports/folders/requests/docstore-count-children.md`).
+- `countMembers` uses a count aggregation and projected queries for excluded rows.
+  Raw recording replacements and dream duplicates still differ from Python.
 - A bulk move reads its conversations one RPC at a time inside the transaction.
 - `UnportedViews` is a stand-in: the rendered conversation belongs to the conversations
   unit (`docs/ports/folders/requests/conversation-views.md`).

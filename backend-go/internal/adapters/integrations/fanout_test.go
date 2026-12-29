@@ -66,10 +66,14 @@ func startFanout(t *testing.T, bench docstoretest.Bench, receiver *httptest.Serv
 
 func startObservedFanout(t *testing.T, bench docstoretest.Bench, receiver *httptest.Server, f finalizer) *queuetest.Harness {
 	t.Helper()
-	h := queuetest.Open(t, queuetest.Policy(), queue.Kind{
+	policy := queuetest.Policy()
+	policy.Workers = 2
+	h := queuetest.Open(t, policy, queue.Kind{
 		Name: "test_finalization", Formats: []int{1}, Steps: []string{"integrations"}, Causes: integrationfanout.Causes(),
 	})
-	f.service = integrationfanout.Service{Sender: testSender(t, receiver, 2*time.Second), Receipts: Receipts{Store: bench.Store}}
+	setRow(t, bench, conversationPath, map[string]any{"status": "completed"})
+	receipts := Receipts{Store: bench.Store}
+	f.service = integrationfanout.Service{Sender: testSender(t, receiver, 2*time.Second), Receipts: receipts, Conversations: receipts}
 	h.Start(map[string]queue.Handler{"test_finalization": f})
 	return h
 }

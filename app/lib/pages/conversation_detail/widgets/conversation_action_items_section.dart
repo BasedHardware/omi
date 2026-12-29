@@ -302,11 +302,13 @@ class ConversationActionItemsSection extends StatefulWidget {
     required this.items,
     required this.conversationId,
     required this.onShowInTranscript,
+    this.readOnly = false,
     this.searchQuery = '',
     this.currentResultIndex = -1,
     this.searchResultOffset = 0,
   });
 
+  final bool readOnly;
   final List<ActionItem> items;
   final String conversationId;
   final ValueChanged<List<String>> onShowInTranscript;
@@ -467,7 +469,9 @@ class _ConversationActionItemsSectionState extends State<ConversationActionItems
                   Flexible(
                     child: Text(
                       l10n.tasks,
-                      style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w600),
+                      style: OmiType.subhead.copyWith(
+                          color: widget.readOnly ? OmiColors.textTertiary : OmiColors.textSecondary,
+                          fontWeight: FontWeight.w600),
                     ),
                   ),
                 ],
@@ -491,6 +495,7 @@ class _ConversationActionItemsSectionState extends State<ConversationActionItems
                       final anchor = owningRow == identity ? _rowKeys.putIfAbsent(identity, () => GlobalKey()) : null;
                       return _ActionItemRow(
                         key: Key('conversation-action-item-row-$identity'),
+                        readOnly: widget.readOnly,
                         rowAnchorKey: anchor,
                         item: active[i],
                         meta: ActionItemMeta.of(active[i], l10n: l10n, dates: dates),
@@ -523,6 +528,7 @@ class _ActionItemRow extends StatelessWidget {
     super.key,
     required this.item,
     required this.meta,
+    required this.readOnly,
     required this.adding,
     required this.failed,
     required this.linked,
@@ -538,6 +544,7 @@ class _ActionItemRow extends StatelessWidget {
 
   final ActionItem item;
   final ActionItemMeta meta;
+  final bool readOnly;
   final bool adding;
   final bool failed;
   final bool linked;
@@ -599,18 +606,18 @@ class _ActionItemRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final secondary = OmiType.footnote.copyWith(color: OmiColors.textSecondary);
+    final secondary = OmiType.footnote.copyWith(color: readOnly ? OmiColors.textTertiary : OmiColors.textSecondary);
     final owner = meta.owner;
     final due = meta.due;
     return GestureDetector(
       key: Key('conversation-action-item-gestures-${item.description.hashCode}'),
-      onLongPress: () => _showMenu(context),
+      onLongPress: readOnly ? null : () => _showMenu(context),
       child: Semantics(
         key: Key('conversation-action-item-semantics-${item.description.hashCode}'),
         label: item.description,
         value: item.completed ? context.l10n.completedStatus : context.l10n.notCompletedStatus,
-        onTap: () => onToggle(!item.completed),
-        onLongPress: () => _showMenu(context),
+        onTap: readOnly ? null : () => onToggle(!item.completed),
+        onLongPress: readOnly ? null : () => _showMenu(context),
         child: MergeSemantics(
           child: Padding(
             key: rowAnchorKey,
@@ -620,8 +627,12 @@ class _ActionItemRow extends StatelessWidget {
               children: [
                 IconButton(
                   key: Key('conversation-action-item-toggle-${item.description.hashCode}'),
-                  tooltip: item.completed ? context.l10n.reopenTask : context.l10n.completeTask,
-                  onPressed: () => onToggle(!item.completed),
+                  tooltip: readOnly
+                      ? null
+                      : item.completed
+                          ? context.l10n.reopenTask
+                          : context.l10n.completeTask,
+                  onPressed: readOnly ? null : () => onToggle(!item.completed),
                   icon: Icon(item.completed ? Icons.check_circle : Icons.radio_button_unchecked),
                   color: item.completed ? OmiColors.success : OmiColors.textTertiary,
                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -637,7 +648,7 @@ class _ActionItemRow extends StatelessWidget {
                           children: _highlightedSpans(
                               item.description,
                               OmiType.callout.copyWith(
-                                color: item.completed ? OmiColors.textSecondary : OmiColors.textPrimary,
+                                color: item.completed ? secondary.color : OmiColors.textPrimary,
                                 decoration: item.completed ? TextDecoration.lineThrough : null,
                               ),
                               searchIndex: 0),
@@ -686,7 +697,7 @@ class _ActionItemRow extends StatelessWidget {
                           ),
                         ),
                       ],
-                      if (adding || failed || linked || added) ...[
+                      if (!readOnly && (adding || failed || linked || added)) ...[
                         const SizedBox(height: OmiSpacing.xxs),
                         Text(
                           adding

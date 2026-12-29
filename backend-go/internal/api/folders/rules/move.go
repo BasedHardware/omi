@@ -34,8 +34,8 @@ func DecideConversation(exists bool, fields map[string]any) MoveRefusal {
 }
 
 // Member is what a conversation contributes to folder counts: the folder it is in ("" for
-// none) and whether it is counted. A conversation is counted only when its stored discarded
-// field is exactly false, which is what the count query matches.
+// none) and whether it is counted. The count query requires discarded=false
+// and subtracts failed and deleted rows. The caller screens pre-pairing marks.
 type Member struct {
 	Folder  string
 	Counted bool
@@ -48,7 +48,7 @@ func MemberOf(fields map[string]any) Member {
 		member.Folder = folder
 	}
 	if discarded, isBool := fields["discarded"].(bool); isBool {
-		member.Counted = !discarded
+		member.Counted = !discarded && fields["deleted"] != true && fields["status"] != "failed"
 	}
 	return member
 }

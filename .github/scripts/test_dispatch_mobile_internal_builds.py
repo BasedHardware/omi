@@ -565,7 +565,7 @@ class TestGithubAndroidDistribution(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode == 0, passes, result.stderr)
 
-    def test_version_lookup_takes_a_bundle_list_above_the_linux_variable_limit(self):
+    def _version_lookup(self, failures=0, error=""):
         outputs = {
             "get-latest-testflight-build-number": '{"version": "1.0.621", "buildNumber": "1958"}',
             "get-latest-app-store-build-number": '{"version": "1.0.620", "buildNumber": "1900"}',
@@ -579,18 +579,51 @@ class TestGithubAndroidDistribution(unittest.TestCase):
             (root / "bin").mkdir()
             for name, output in outputs.items():
                 (root / name).write_text(output, encoding="utf-8")
+            stub = """#!/bin/sh
+echo "$1" >> calls
+if [ "$1" = tracks ] && [ "$(grep -c ^tracks calls)" -le "$FAILURES" ]; then
+    echo 'partial response'
+    echo "$ERROR" >&2
+    exit 1
+fi
+cat "$1"
+"""
             for name in ("app-store-connect", "google-play"):
-                (root / "bin" / name).write_text(f'#!/bin/sh\ncat "{cwd}/$1"\n', encoding="utf-8")
+                (root / "bin" / name).write_text(stub, encoding="utf-8")
                 (root / "bin" / name).chmod(0o755)
+            (root / "bin/sleep").write_text("#!/bin/sh\necho sleep >> calls\n")
+            (root / "bin/sleep").chmod(0o755)
             (root / "scripts").symlink_to(REPO_ROOT / "app/scripts")
             (root / "pubspec.yaml").write_text("version: 1.0.600+1\n", encoding="utf-8")
             result = self._run_step(
                 "Resolve the version from TestFlight, App Store and Play", cwd, APP_STORE_CONNECT_ISSUER_ID="x",
                 APP_STORE_CONNECT_KEY_IDENTIFIER="x", APP_STORE_CONNECT_PRIVATE_KEY="x",
                 GCLOUD_SERVICE_ACCOUNT_CREDENTIALS="x", APP_ID="1", PACKAGE_NAME="p", GITHUB_ENV=f"{cwd}/env",
+                FAILURES=str(failures), ERROR=error,
             )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((root / "env").read_text(encoding="utf-8").splitlines()[1], "BUILD_NUMBER=2000")
+            env = root / "env"
+            return result, (root / "calls").read_text().splitlines(), env.read_text() if env.exists() else ""
+
+    def test_version_lookup_takes_a_bundle_list_above_the_linux_variable_limit(self):
+        result, calls, env = self._version_lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(env.splitlines()[1], "BUILD_NUMBER=2000")
+        self.assertEqual(calls.count("tracks"), 1)
+
+    def test_only_unavailable_production_lookup_retries_once_without_partial_output(self):
+        unavailable = "The service is currently unavailable."
+        for failures, message, reads in ((1, unavailable, 2), (2, unavailable, 2), (1, "Permission denied", 1)):
+            with self.subTest(failures=failures, message=message):
+                result, calls, env = self._version_lookup(failures, message)
+                self.assertEqual(calls.count("tracks"), reads)
+                self.assertEqual(calls.count("sleep"), reads - 1)
+                self.assertEqual(calls.count("bundles"), 1)
+                if failures < reads:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("BUILD_NUMBER=2000", env)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(env, "")
 
     def test_dispatch_pins_source_as_input(self):
         with patch.object(mod, "_github_request", return_value={"workflow_run_id": 123}) as request:

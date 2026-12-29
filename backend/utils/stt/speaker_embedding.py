@@ -11,6 +11,7 @@ from scipy.spatial.distance import cdist
 
 from config.refactor_modes import shadow_or_serve
 from utils.speakers import embedding_cache
+from utils.stt import server_text_send
 
 from utils.executors import storage_executor, run_blocking
 from utils.http_client import get_stt_client
@@ -171,12 +172,14 @@ def extract_embedding_from_bytes(
 
     api_url = _get_api_url()
 
+    use_cache = use_cache and not server_text_send.guarded_source()
     cache_key, cached = _cached(audio_data, api_url) if use_cache else (None, None)
     if cached is not None:
         return cached
     files = {'file': (filename, audio_data, 'audio/wav')}
     post = client.post if client is not None else httpx.post
     _record_pilot_embedding_call()
+    server_text_send.check_source()
     response = post(f"{api_url}/v2/embedding", files=files, timeout=timeout)
     response.raise_for_status()
 

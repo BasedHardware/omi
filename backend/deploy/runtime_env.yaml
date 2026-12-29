@@ -5533,7 +5533,9 @@ environments:
             FIRST_SUMMARY_DEADLINE_SECONDS: {value: '60', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
-            CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
+            CONVERSATIONS_V3_LIVE_TITLE:
+              value: 'on'
+              category: ops_kill
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -6915,6 +6917,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            OMI_CPU_SAMPLER: {value: '0', category: rollout}
+            OMI_CPU_SAMPLER_FRACTION: {value: '1', category: rollout}
             RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
@@ -7424,7 +7428,7 @@ environments:
             LANGCHAIN_PROJECT:
               value: production
               category: integrations
-            LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
+            LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
             REDIS_DB_HOST:
               value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
             REDIS_DB_PORT:

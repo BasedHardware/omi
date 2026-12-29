@@ -9,6 +9,12 @@
       "omi-batch-delivered-share-stale"
     ]
   },
+  "conversations-v3": {
+    "description": "Only the two muted conversation builder alerts for SCA-11246.",
+    "dashboard_files": [],
+    "alert_sources": ["alerts/conversations-v3.json"],
+    "alert_uids": []
+  },
   "device-signals": {
     "description": "Routing only for the two existing WAL backlog and wedge count Prometheus shadows (SCA-3922). No dashboards or original alerts.",
     "dashboard_files": [],

@@ -15,6 +15,9 @@ from testing.import_isolation import AutoMockModule, load_module_fresh, stub_mod
 # duration guard, which measures the call phase only.
 import utils.memory.learned_today  # noqa: F401
 
+# Loaded once here: a fresh recap_window would otherwise load the Firestore SDK a second time.
+import utils.action_item_visibility  # noqa: F401
+
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
@@ -72,6 +75,9 @@ def _loaded_other_notifications() -> Iterator[tuple[ModuleType, ModuleType]]:
         'models.notification_message': _module(
             'models.notification_message',
             NotificationMessage=notification_message,
+        ),
+        'utils.conversations.recap_cards': _module(
+            'utils.conversations.recap_cards', app_cards=lambda _uid, rows: rows, whole_ids=None
         ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',

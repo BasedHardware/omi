@@ -18,6 +18,7 @@ import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/models/transcription_allowance.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/capture/free_tier_on_device_stt_flag.dart';
 import 'package:omi/services/capture/on_device_stt_preparer.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
@@ -55,6 +56,9 @@ bool freeOutOfCloudMinutes(UserSubscriptionResponse subscription) {
 
 /// What Restore Purchases found: a paid plan, the free plan, or no answer.
 enum RestoreOutcome { paid, free, failed }
+
+/// [UsageProvider.codeAccount]: the account session and the uid that signs the requests.
+typedef CodeAccount = (int, String?);
 
 class UsageProvider with ChangeNotifier {
   UsageProvider({
@@ -243,6 +247,51 @@ class UsageProvider with ChangeNotifier {
   int get accountSession => _sessionGeneration;
 
   int get accountSessionGeneration => _sessionGeneration;
+
+  /// Whom a code belongs to. On an account switch the signing account changes first and the session, with
+  /// [clearUserData], a moment later or not at all.
+  CodeAccount get codeAccount => (_sessionGeneration, AuthService.instance.signingUid);
+
+  /// Codes [_codesOwner] sent whose answer has not come. The server may still be applying one, so nothing is offered
+  /// ([codePending]) until the plan is Pro, the server refuses the code or the app starts again: they are not stored.
+  final _pendingCodes = <String>{};
+  CodeAccount? _codesOwner;
+
+  List<String> get pendingCodes => _codesOwner == codeAccount ? List.of(_pendingCodes) : const [];
+
+  bool get codePending => _pendingCodes.isNotEmpty && _codesOwner == codeAccount && !hasActivePlan;
+
+  bool get hasActivePlan {
+    final plan = subscription?.subscription;
+    return plan != null && plan.plan.isPaid && plan.status == SubscriptionStatus.active;
+  }
+
+  /// False when an earlier try of [code] is still without an answer.
+  bool addPendingCode(String code) {
+    if (_codesOwner != codeAccount) _forgetCodes();
+    _codesOwner = codeAccount;
+    final added = _pendingCodes.add(code);
+    if (added) notifyListeners();
+    return added;
+  }
+
+  void removePendingCode(String code) {
+    if (_pendingCodes.remove(code)) notifyListeners();
+  }
+
+  /// The server said yes to one of them; the plan may show it a little later.
+  bool get codeAccepted => _codeAccepted && _codesOwner == codeAccount;
+  bool _codeAccepted = false;
+
+  void markCodeAccepted() {
+    _codeAccepted = true;
+    notifyListeners();
+  }
+
+  void _forgetCodes() {
+    _pendingCodes.clear();
+    _codeAccepted = false;
+  }
 
   /// A cancelled choice ends its retry identity. An in-flight request owns its
   /// identity until it answers, even if another surface is postponed.
@@ -586,6 +635,7 @@ class UsageProvider with ChangeNotifier {
   /// The reader may be offered the new-owner price on this build at all.
   bool get mayOfferNewOwnerPrice =>
       showSubscriptionUI &&
+      !codePending &&
       !playBilledPurchaser &&
       !buysThroughPlay &&
       !billingProviderUnknown &&
@@ -709,6 +759,7 @@ class UsageProvider with ChangeNotifier {
     _subscriptionReadAt = null;
     _subscriptionAge = null;
     _sessionGeneration++;
+    _forgetCodes();
     _cloudHeldKeys.clear();
     _cloudHeldInFlight.clear();
     _isSubscriptionLoading = false;
@@ -849,6 +900,7 @@ class UsageProvider with ChangeNotifier {
         return;
       }
       _subscription = subscription;
+      if (hasActivePlan) _forgetCodes();
       if (subscription.subscription.plan.isPaid && subscription.subscription.billedByPlay) {
         PlayRestoreFlow.instance.restored();
       }

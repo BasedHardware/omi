@@ -745,6 +745,7 @@ class Conversation(BaseModel):
     # Server-only context. These values are never serialized into API responses or notes writes.
     _pending_task_capture: Optional[str] = PrivateAttr(default=None)
     _capture_group_member_context: Optional[Dict[str, Any]] = PrivateAttr(default=None)
+    _tasks_left_out: List[Any] = PrivateAttr(default_factory=list)  # Stored tasks that are not in these notes.
 
     content_kind: Optional[ContentKind] = None
     discarded: bool = False

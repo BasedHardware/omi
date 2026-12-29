@@ -31,6 +31,7 @@ redrive delay and every waiting obligation was queued again).
 """
 
 import logging
+import os
 import statistics
 import time
 from contextlib import contextmanager
@@ -69,6 +70,7 @@ ERASURE_SCAN_FACTOR = 4
 # At one pass a minute this sends twice that, with a little over: 2 * 55 = 110.
 # It leaves the other kinds their share of the queue, which starts 5 tasks a second, 300 a minute. With every
 # kind at its limit a pass sends 236: 50 batch purges, 50 erasures, these and at most 16 delayed ones.
+# Archive cleanups are scanned separately, with the same limit; they are few, so a pass stays near that figure.
 MAX_SESSION_AUDIO_PER_PASS = 120
 
 
@@ -115,20 +117,54 @@ def settle_interrupted_delete(uid: str, conversation_id: str, scope: conversatio
         logger.warning('event=conversation_delete action=settle outcome=error exc=%s', type(error).__name__)
 
 
+def run_session_audio(job: str, generation: int) -> str:
+    from database import session_audio_purge_jobs
+    from utils.batch_pipeline.go_session_audio import erase_saved_audio
+    from utils.other.storage import sweep_originals
+
+    return session_audio_purge_jobs.run(job, generation, erase=erase_saved_audio, sweep_originals=sweep_originals)
+
+
+def run_source(job: str, generation: int) -> str:
+    return purge_jobs.run_source(job, generation, erase=_erase_owed_source)
+
+
+def _erase_owed_source(uid: str, parent: str, source: str) -> None:
+    """Resume just the claimed donor, leaving the former parent's other sources alone."""
+    from database import conversations_v3_backfill_runs
+    from utils.conversations.merge_conversations import erase_claimed_source
+    from utils.other import lake_wipe
+    from utils.other.storage import audio_packs, get_canonical_audio_bucket
+    from utils.speech_profile_deletion import delete_voice_samples_taught_from
+
+    scope = purge_jobs.owed_source_scope(uid, parent, source)
+    lake_wipe.purge_conversation_lake_objects(uid, source)
+    if os.getenv('BUCKET_CANONICAL_AUDIO'):
+        audio_packs.delete_conversation(get_canonical_audio_bucket(), uid, source)
+    conversations_v3_backfill_runs.purge_conversation_priors(uid, [source], 'deleted')
+    voices = conversation_tombstones.erases_voice_samples(uid, parent)
+    erase_claimed_source(uid, source, voices, scope=scope, source_of=parent)
+    if voices:
+        delete_voice_samples_taught_from(uid, [source])
+
+
 def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     """Dispatch due obligations: new deletes, lost tasks, exhausted retries, released holds."""
     if not is_conversation_batch_purge_dispatch_configured():
         return {}
     marks = [_clock()]
-    # This scan drives the overdue alert even if another queue cannot be read.
+    # These scans drive the overdue alerts even if another queue cannot be read.
     audio = purge_jobs.due_jobs(limit=MAX_SESSION_AUDIO_PER_PASS, collection=SESSION_AUDIO_COLLECTION)
-    marks.append(_clock())
-    due = purge_jobs.due_jobs(limit=limit)
     marks.append(_clock())
     accepted = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=purge_jobs.ERASURE_COLLECTION)
     marks.append(_clock())
+    try:
+        due = purge_jobs.due_jobs(limit=limit)
+    finally:
+        marks.append(_clock())
+        # Check interrupted deletes even on a failed batch read, outside the three timed reads.
+        partial = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=PARTIAL_ERASURE_COLLECTION)
     read_seconds = [end - start for start, end in zip(marks, marks[1:])]
-    partial = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=PARTIAL_ERASURE_COLLECTION)
     delayed, delayed_counts = _choose_delayed(due, accepted + partial, limit, read_seconds)
     # Accepted deletes first, then deletes whose request did not finish.
     erasures = [(purge_jobs.ERASURE_COLLECTION, snapshot) for snapshot in accepted]
@@ -248,7 +284,7 @@ def _dispatch(snapshot: Any, collection: str, counts: dict[str, int]) -> bool:
     if purge_jobs.lease_held(row):
         counts['skipped'] += 1  # a run owns it; claim_dispatch would refuse too
         return False
-    previous = int(row.get('generation') or 0)
+    previous = purge_jobs.dispatch_generation(row)
     if previous and _task_pending(job, previous, kind, counts):
         # That task will run this generation; a new one would only queue behind it.
         purge_jobs.defer(

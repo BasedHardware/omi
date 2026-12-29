@@ -248,8 +248,9 @@ INTENTIONAL_BUDGET_CHANGES = {
     # iOS Compile Check: the 40-min ceiling sat below the measured cold path
     # (39:25 real steps + ~1 min post-job Post Setup Flutter cache save, run
     # 39634604539 attempt 1), cancelling a healthy cold job after every real
-    # step passed. 50 restores wedge headroom; budget_p50 stays 19.
-    ("mobile-app-checks.yml", "ios-compile-check", "timeout-minutes"): "50",
+    # step passed. SCA-11555 adds a 10-min checkout cap and 10-min hydration
+    # recovery, so 65 admits both plus that cold path; budget_p50 stays 19.
+    ("mobile-app-checks.yml", "ios-compile-check", "timeout-minutes"): "65",
     # The same full-suite runner now feeds a lightweight check with the original name.
     ("mobile-app-checks.yml", "dart-shards", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "dart-shards", "timeout-minutes"): "65",

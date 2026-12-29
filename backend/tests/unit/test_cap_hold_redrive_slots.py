@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.unit.fixtures.work_contracts import assert_resume
 from utils.sync import cap_hold_redrive as redrive, cap_work_budget
 
 
@@ -103,23 +104,6 @@ async def _until(predicate):
             return True
         await asyncio.sleep(0)
     return False
-
-
-async def test_fast_owner_keeps_draining_while_a_slow_peer_is_in_its_first_turn(monkeypatch):
-    ring = Ring(monkeypatch, ['fast', 'slow'])
-    seen = []
-
-    async def slow():
-        seen.append(await _until(lambda: ring.turns.count('fast') == 20))
-        return False
-
-    async def fast():
-        return ring.turns.count('fast') < 20
-
-    ring.script = {'slow': slow, 'fast': fast}
-    assert (await redrive.sweep())['visited'] == 2
-    assert seen == [True]
-    assert ring.turns.count('fast') == 20 and ring.turns.count('slow') == 1
 
 
 async def test_freed_slots_go_to_the_next_owners_once_around_the_rotation(monkeypatch):
@@ -352,17 +336,40 @@ async def test_budget_stops_an_owner_who_still_has_work(monkeypatch, parallel, b
     assert ring.turns == ['a'] * turns
 
 
-async def test_budget_expiring_during_refill_keeps_cursor_before_unvisited_owner(monkeypatch):
+@pytest.mark.parametrize('head', ['slow', 'failed'])
+async def test_blocked_head_during_refill(monkeypatch, head):
+    # Path order governs admission. A running owner must not serialize its peers.
+    uids = ['u0', 'u1', 'u2', 'u3']
     monkeypatch.setenv('CAP_HOLD_REDRIVE_CHOICES_PAGE', '2')
-    ring = Ring(monkeypatch, ['u0', 'u1', 'u2', 'u3'])
+    ring = Ring(monkeypatch, uids)
     read = ring._page
 
-    def page(kind, *, after, limit):
+    async def blocked():
+        if head == 'failed':
+            raise RuntimeError('worker unavailable')
+        assert await _until(lambda: ring.turns.count('u1') == 20)
+        return False
+
+    async def healthy():
+        return head == 'slow' and ring.turns.count('u1') < 20
+
+    def interrupted(kind, *, after, limit):
         if ring.turns:
-            ring.now = 1300.0  # budget expires while the refill page is being read
+            ring.now = 1300.0
         return read(kind, after=after, limit=limit)
 
-    monkeypatch.setattr(redrive.store, 'page', page)
+    ring.script = {'u0': blocked, 'u1': healthy}
+    monkeypatch.setattr(redrive.store, 'page', interrupted)
     await redrive.sweep()
-    assert ring.turns == ['u0', 'u1']
+    first = ring.first_turns()
+    assert first == uids[:2]
+    assert ring.turns.count('u0') == 1
+    assert ring.turns.count('u1') == (20 if head == 'slow' else 1)
     assert ring.cursor == ring.rows[1].reference.path
+
+    monkeypatch.setattr(redrive.store, 'page', read)
+    ring.script, ring.now = {}, 1000.0
+    ring.turns.clear()
+    await redrive.sweep()
+    assert_resume(uids, first, ring.turns)
+    assert ring.turns == uids[2:] + uids[:2]

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -55,6 +57,66 @@ void main() {
       expect(saved.speechSampleTranscripts, ['Synthetic sample']);
       expect(saved.speechSamplesVersion, 3);
       expect(saved.colorIdx, 2);
+    }
+  });
+
+  test('saving a rename after a failed pin does not restore the pin', () async {
+    final reply = Completer<bool>();
+    final provider = PeopleProvider(setPinned: (_, __) => reply.future, renamePerson: (_, __) async => true);
+    addTearDown(provider.dispose);
+    final pin = provider.setPinned(alice.id, true);
+    final dialogPerson = provider.people.first;
+    expect(dialogPerson.pinned, isTrue);
+    reply.complete(false);
+    expect(await pin, isFalse);
+
+    expect(await provider.updatePersonProvider(dialogPerson, 'Alicia'), isTrue);
+    for (final person in [provider.people.first, SharedPreferencesUtil().cachedPeople.first]) {
+      expect(person.name, 'Alicia');
+      expect(person.pinned, isFalse);
+      expect(person.pinnedAt, isNull);
+    }
+  });
+
+  test('rename preserves a pending pin until its failure rolls back only the pin', () async {
+    final renameReply = Completer<bool>();
+    final pinReply = Completer<bool>();
+    final provider = PeopleProvider(setPinned: (_, __) => pinReply.future, renamePerson: (_, __) => renameReply.future);
+    addTearDown(provider.dispose);
+    final rename = provider.updatePersonProvider(provider.people.first, 'Alicia');
+    final pin = provider.setPinned(alice.id, true);
+    renameReply.complete(true);
+    expect(await rename, isTrue);
+    expect(provider.people.first.pinned, isTrue);
+    expect(SharedPreferencesUtil().cachedPeople.first.pinned, isFalse);
+
+    pinReply.complete(false);
+    expect(await pin, isFalse);
+    for (final person in [provider.people.first, SharedPreferencesUtil().cachedPeople.first]) {
+      expect(person.name, 'Alicia');
+      expect(person.pinned, isFalse);
+      expect(person.pinnedAt, isNull);
+    }
+  });
+
+  test('saving a rename does not restore a sample deleted while the dialog was open', () async {
+    SharedPreferencesUtil().cachedPeople = [
+      alice.copyWith(speechSamples: ['sample.wav'])
+    ];
+    final provider = PeopleProvider(
+      renamePerson: (_, __) async => true,
+      deleteSample: (_, __, ___) async => true,
+      loadPeople: () async => null,
+    );
+    addTearDown(provider.dispose);
+    final dialogPerson = provider.people.single;
+    await provider.deletePersonSample(alice.id, 'sample.wav');
+    expect(provider.people.single.speechSamples, isEmpty);
+
+    expect(await provider.updatePersonProvider(dialogPerson, 'Alicia'), isTrue);
+    for (final person in [provider.people.single, SharedPreferencesUtil().cachedPeople.single]) {
+      expect(person.name, 'Alicia');
+      expect(person.speechSamples, isEmpty);
     }
   });
 
@@ -140,6 +202,48 @@ void main() {
     await provider.deletePersonSample('voice', 'b.wav');
     expect(stored, ['c.wav']);
     expect(provider.people.single.speechSamples, ['c.wav']);
+  });
+
+  test('a late refresh cannot restore a sample after the post-delete reload', () async {
+    final stale = Completer<PeopleListResponse>();
+    final original = Person.fromJson({
+      ...alice.toJson(),
+      'speech_samples': ['a.wav'],
+    });
+    SharedPreferencesUtil().cachedPeople = [original];
+    var reads = 0;
+    final provider = PeopleProvider(
+      deleteSample: (_, __, ___) async => true,
+      loadPeople: () => ++reads == 1 ? stale.future : Future.value(PeopleListResponse(people: [alice])),
+    );
+    addTearDown(provider.dispose);
+    final refresh = provider.refresh();
+    await provider.deletePersonSample(alice.id, 'a.wav');
+    stale.complete(PeopleListResponse(people: [original]));
+    await refresh;
+    for (final person in [provider.people.single, SharedPreferencesUtil().cachedPeople.single]) {
+      expect(person.speechSamples ?? [], isEmpty);
+    }
+  });
+
+  test('a failed reload cannot pair a deleted transcript with the next sample', () async {
+    SharedPreferencesUtil().cachedPeople = [
+      Person(
+        id: 'voice',
+        name: 'Test',
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+        speechSamples: ['a.wav', 'b.wav'],
+        speechSampleTranscripts: ['first', 'second'],
+      ),
+    ];
+    final provider = PeopleProvider(deleteSample: (_, __, ___) async => true, loadPeople: () async => null);
+    addTearDown(provider.dispose);
+    await provider.deletePersonSample('voice', 'a.wav');
+    for (final person in [provider.people.single, SharedPreferencesUtil().cachedPeople.single]) {
+      expect(person.speechSamples, ['b.wav']);
+      expect(person.speechSampleTranscripts, ['second']);
+    }
   });
 
   test('deleting one of several samples keeps readiness until refresh', () async {

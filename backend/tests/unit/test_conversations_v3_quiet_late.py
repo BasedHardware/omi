@@ -10,7 +10,7 @@ import logging
 import pytest
 
 from database import conversations_v3 as store
-from utils.conversations.v3 import policy, quiet_late, service
+from utils.conversations.v3 import delivery_origin, policy, quiet_late, service
 from utils.other import recap_window
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import (
@@ -248,7 +248,19 @@ async def test_a_card_that_was_finished_in_time_stays_ordinary(strict, monkeypat
     assert finished(strict, 'a')['v3_process_pending'] is True
     strict.rows[path('a')].update(v3_pending=True, v3_pending_since=READY)
     await run(strict, monkeypatch, NOW)
-    assert not finished(strict, 'a').get('v3_quiet_repair')
+    row = finished(strict, 'a')
+    assert not row.get('v3_quiet_repair')
+    assert service.writers.prepare_sweep_summary('synthetic', row['id'], row, NOW, firestore_client=strict)
+    assert strict.rows[path(row['id'])]['v3_quiet_repair']
+
+
+@pytest.mark.asyncio
+async def test_sweep_silences_a_late_manual_end_at_planning(strict, monkeypatch):  # noqa: F811
+    put(strict, synced('a', T0, 1000, READY, v3_manual_end=True))
+    with delivery_origin('sweep'):
+        await run(strict, monkeypatch, NOW)
+    card = finished(strict, 'a')
+    assert policy.manual_intent(card) and card['v3_quiet_repair']
 
 
 @pytest.mark.asyncio

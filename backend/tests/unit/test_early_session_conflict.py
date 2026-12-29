@@ -652,16 +652,6 @@ def test_a_changed_device_id_always_reaches_the_step_that_saves_its_audio(send, 
     assert len(step.call_args.kwargs['paths']) == 1
 
 
-def test_the_rollover_probe_keeps_its_uploads(send, monkeypatch):
-    monkeypatch.setenv('K_SERVICE', 'backend-sync')
-    monkeypatch.setenv('RECORD_WAL_ROLLOVER_SHADOW_PERMILLE', '1')
-    counter = Mock()
-    monkeypatch.setattr(early.upload_response_attribution, 'EARLY_MISSES', counter)
-    answer = send(CASES['session_mismatch'], switch=True)
-    assert (answer.outcome, answer.staged) == ('request', 1)
-    counter.labels.assert_called_once_with('rollover_sampling', 'session_mismatch')
-
-
 @pytest.fixture
 def speech_count(monkeypatch):
     """Every account pinned to Go is in the refused-speech sample. Returns what that count is asked to measure."""

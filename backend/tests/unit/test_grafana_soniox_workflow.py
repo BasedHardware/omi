@@ -49,7 +49,8 @@ def test_soniox_scope_is_prod_gated_and_skips_every_dashboard_write():
 
     assert (
         step_by_name(steps, 'Provision dashboards')['if']
-        == "github.event_name != 'workflow_dispatch' || (inputs.alert_scope == 'all' && inputs.scope != 'device-signals')"
+        == "github.event_name != 'workflow_dispatch' || (inputs.alert_scope == 'all' && "
+        "(inputs.scope == 'full' || inputs.scope == 'census'))"
     )
     # A Soniox dispatch owns no dashboard, and a scoped census dispatch owns no
     # Business board (SCA-2119); both exclusions must hold together.
@@ -125,7 +126,7 @@ def test_scoped_dispatch_wiring_is_pinned():
     inputs = workflow['on']['workflow_dispatch']['inputs']
     steps = workflow['jobs']['provision']['steps']
 
-    assert inputs['scope']['options'] == ['full', 'census', 'device-signals']
+    assert inputs['scope']['options'] == ['full', 'census', 'device-signals', 'conversations-v3']
     assert inputs['scope']['default'] == 'full'
 
     refusal = step_by_name(steps, 'Refuse a scoped dispatch outside production')
@@ -367,8 +368,9 @@ def run_alert_validation(cwd, **overrides):
         {'ALERT_OPERATION': 'restore'},
     ],
 )
-def test_device_signals_rejects_other_alert_modes_or_targets(override):
-    inputs = {'ALERT_SCOPE': 'all', 'MONITORING_SCOPE': 'device-signals', **override}
+@pytest.mark.parametrize('scope', ['device-signals', 'conversations-v3'])
+def test_alert_only_scopes_reject_other_alert_modes_or_targets(override, scope):
+    inputs = {'ALERT_SCOPE': 'all', 'MONITORING_SCOPE': scope, **override}
     assert run_alert_validation(WORKFLOW.parents[2], **inputs).returncode != 0
 
 

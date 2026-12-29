@@ -270,7 +270,7 @@ def _sweep_marker(client, ref) -> int:
     return sweep(client.transaction(max_attempts=1))
 
 
-def sweep_due_parts(now: datetime, *, firestore_client=None) -> int:
+def sweep_due_parts(now: datetime, *, firestore_client=None, raise_on_error=False) -> int:
     """Discover one page through the shared cursor, then independently fence each deletion."""
     client = firestore_client or get_data_plane_firestore_client()
     checkpoint = client.collection(CHECKPOINT_COLLECTION).document(CHECKPOINT_ID)
@@ -300,7 +300,7 @@ def sweep_due_parts(now: datetime, *, firestore_client=None) -> int:
                 or any(not item or item in ('.', '..') for item in fields)
             ):
                 tx.set(checkpoint, {})
-                return []
+                return None
             query = query.start_after([stamp, client.document(path)])
         found = list(query.stream(transaction=tx, timeout=10, retry=None))
         if len(found) == MAX_MARKERS_PER_SWEEP:
@@ -319,12 +319,19 @@ def sweep_due_parts(now: datetime, *, firestore_client=None) -> int:
     try:
         found = discover(client.transaction(max_attempts=1))
     except GoogleAPICallError:
+        if raise_on_error:
+            raise
         logger.warning('event=v3_transcript_retirement phase=discovery outcome=unconfirmed')
         return 0
     except ValueError as error:
-        if not isinstance(error.__cause__, GoogleAPICallError):
+        if raise_on_error or not isinstance(error.__cause__, GoogleAPICallError):
             raise
         logger.warning('event=v3_transcript_retirement phase=discovery outcome=unconfirmed')
+        return 0
+    if found is None:
+        # Commit the cursor reset, but don't count a skipped scan as a clean pass.
+        if raise_on_error:
+            raise RuntimeError('invalid transcript retirement checkpoint')
         return 0
     removed = 0
     failures = 0
@@ -339,4 +346,6 @@ def sweep_due_parts(now: datetime, *, firestore_client=None) -> int:
         removed,
         failures,
     )
+    if failures and raise_on_error:
+        raise RuntimeError('transcript part retirement failed for one or more markers')
     return removed

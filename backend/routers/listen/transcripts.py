@@ -26,7 +26,16 @@ from config.refactor_modes import serving_for
 from utils.metrics import OMI_CAPTURE_EVIDENCE_ENVELOPES_TOTAL
 
 
+from google.api_core.exceptions import Forbidden, Unauthorized
+
 from database.live_producer import LiveProducer
+from models.finalization_owner import FinalizationOwnedElsewhere
+from database.conversation_effect_fence import (
+    ConversationEffectFenced,
+    require_active_account,
+    require_conversation_not_tombstoned,
+)
+from database.outbox_firestore import FirestoreEnrichmentOutbox
 from database.firestore_read_metrics import FirestoreReadSite
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource
@@ -45,11 +54,12 @@ from models.transcript_segment import (
 from routers.listen.persistence import ConversationCache
 from routers.listen.contracts import persisted_started_seconds
 from utils.app_integrations import trigger_realtime_integrations
-from utils.enrichment.outbox import mark as mark_enrichment
+from utils.enrichment import outbox as enrichment, tail_repair
 from utils.audio_timeline import UNPLACED_SEGMENT_OFFSET
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.recorded_time import is_late, recorded_span
 from utils.sync.late_audio import ingest_late_transcript
+from utils.sync.stage import InvalidSyncStage
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.metrics import (
     OMI_AUDIO_TIMELINE_SEGMENTS_TOTAL,
@@ -123,12 +133,39 @@ def _observe_embedding_admission(speaker, raw, enabled):
         _observe_refusal(speaker, 'already_mapped', raw.get('speaker_id_scope'))
 
 
-def _queue_end_tail_rewrite(uid: str, conversation_id: str, language: str) -> None:
-    """Pre-End speech landed after the conversation was finalized: queue its summary rewrite."""
+def _stage_tail_rewrite(
+    uid: str, conversation_id: str, client, transaction, current: dict, updates: dict, deferred: bool
+):
     try:
-        mark_enrichment(uid, conversation_id, language, end_tail=True)
+        if not enrichment.owns_runtime():
+            return None
+    except InvalidSyncStage:
+        # Without a known stage neither the queue nor a repair marker has a
+        # safe destination. Keep the speech and report only after commit.
+        return functools.partial(
+            record_fallback,
+            component='sync_dispatch',
+            from_mode='end_tail',
+            to_mode='none',
+            reason='unconfigured',
+            outcome='degraded',
+            log=logger,
+        )
+    if deferred:
+        return tail_repair.remember(client, transaction, uid, conversation_id, current, updates, time.time())
+    require_active_account(transaction, client, uid)
+    require_conversation_not_tombstoned(transaction, client, uid, conversation_id)
+    now = time.time()
+    try:
+        wake = tail_repair.enqueue(FirestoreEnrichmentOutbox(client), transaction, uid, conversation_id, current, now)
+    except (ConversationEffectFenced, FinalizationOwnedElsewhere, Forbidden, Unauthorized, PermissionError):
+        raise
     except Exception as error:
-        logger.warning('event=end_tail_schedule outcome=failed exception_type=%s', type(error).__name__)
+        raise enrichment.tail_refresh.EnqueueFailed() from error
+    if current.get(enrichment.tail_refresh.PENDING):
+        transaction.delete(tail_repair.marker(client, uid, conversation_id))
+        updates[enrichment.tail_refresh.PENDING] = None
+    return wake
 
 
 class LateTranscriptReplyError(RuntimeError):
@@ -458,7 +495,7 @@ class TranscriptProcessor:
                         return_segments=True,
                     )
                     if isinstance(written, list) and conversation_id == self.host.state.current_conversation_id:
-                        self.cache.update_segments(written)
+                        self.cache.update_segments(conversation_id, written)
                         accepted = next((s for s in written if s['id'] == segment_id), None)
                         if accepted is not None:
                             self.host.send_event(TranslationEvent(segments=[accepted]))
@@ -493,7 +530,12 @@ class TranscriptProcessor:
             snapshot['data_protection_level'] = self.cache.protection_level
             try:
                 assigned = await self.host.persistence.call(
-                    ingest_late_transcript, self.host.request.uid, snapshot, fresh_segments
+                    ingest_late_transcript,
+                    self.host.request.uid,
+                    snapshot,
+                    fresh_segments,
+                    custom_stt=getattr(self.host, 'use_custom_stt', None),
+                    session_sync=getattr(self.host, 'private_cloud_sync_enabled', None),
                 )
             except SyncAssignmentSuperseded:
                 # The retry anchor is user-managed, so the chunk is already
@@ -562,7 +604,7 @@ class TranscriptProcessor:
                 [segment.model_dump() for segment in targets],
                 live_segments=fresh,
                 **self._producer_kwargs(),
-                on_end_tail=functools.partial(_queue_end_tail_rewrite, self.host.request.uid, conversation.id),
+                stage_tail_rewrite=functools.partial(_stage_tail_rewrite, self.host.request.uid, conversation.id),
                 live_capture_reasons={str(s.id): s.capture_window_reason for s in segments},
                 **snapshot_proofs(self._capture_merge_tails, conversation.id, segments),
                 started_at=started_at,
@@ -624,7 +666,7 @@ class TranscriptProcessor:
             removed = written.removed_ids
             if speaker_dirty and getattr(self.host.state, 'speaker_map_version', 0) == speaker_version:
                 self.host.state.speaker_map_dirty = False
-            self.cache.update_segments(serialised)
+            self.cache.update_segments(conversation.id, serialised)
         if photos:
             stored = await self.host.persistence.call(
                 conversations_db.store_conversation_photos, self.host.request.uid, conversation.id, photos
@@ -733,7 +775,7 @@ class TranscriptProcessor:
             return
         if isinstance(written, list):
             serialised = written
-        self.cache.update_segments(serialised)
+        self.cache.update_segments(conversation.id, serialised)
         changed_while_writing = getattr(self.host.state, 'speaker_map_version', 0) != speaker_version
         if not changed_while_writing:
             self.host.state.speaker_map_dirty = False

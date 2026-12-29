@@ -8,6 +8,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 if str(BACKEND_DIR) not in sys.path:
@@ -49,6 +50,33 @@ def _metrics(source: str):
 
 
 class PrometheusGmpKeepTest(unittest.TestCase):
+    def test_search_hydration_is_kept_on_serving_profiles(self):
+        for profile in ('sidecar', 'backend_integration', 'backend_sync', 'sync'):
+            config = BACKEND_DIR / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
+            rules = check.profile_rules(config.read_text(encoding='utf-8'))
+            for suffix in (
+                'calls_total',
+                'step_duration_seconds_bucket',
+                'step_duration_seconds_count',
+                'step_duration_seconds_sum',
+            ):
+                with self.subTest(profile=profile, suffix=suffix):
+                    self.assertTrue(check.kept(rules, f'omi_mcp_search_conversations_hydrate_{suffix}'))
+
+    def test_plain_conversation_search_is_kept_on_serving_profiles(self):
+        for profile in ('sidecar', 'backend_integration', 'backend_sync', 'sync'):
+            with self.subTest(profile=profile):
+                config = BACKEND_DIR / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
+                rules = check.profile_rules(config.read_text(encoding='utf-8'))
+                self.assertTrue(check.kept(rules, 'omi_conversation_plain_search_total'))
+
+    def test_transcript_omissions_are_kept_on_serving_profiles(self):
+        for profile in ('sidecar', 'backend_integration', 'backend_sync', 'sync'):
+            with self.subTest(profile=profile):
+                config = BACKEND_DIR / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
+                rules = check.profile_rules(config.read_text(encoding='utf-8'))
+                self.assertTrue(check.kept(rules, 'omi_journey_transcript_omissions_total'))
+
     def test_pre_fix_vocabulary_counter_fails(self):
         found, unresolved = _metrics(PRE_FIX_VOCABULARY)
         self.assertEqual([], unresolved)
@@ -224,6 +252,43 @@ class PrometheusGmpKeepTest(unittest.TestCase):
             f'omi_(z_.*|z_{over_cap})',
         ):
             self.assertEqual([], self._redundant(regex), regex)
+
+    def _run_with_keep(self, relative_path, keep_dirs=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            deploy = root / 'backend/deploy'
+            file = deploy / relative_path
+            file.parent.mkdir(parents=True)
+            file.write_text('omi_example_total\n', encoding='utf-8')
+            for path in check.SYNC_FAMILY_PROFILES:
+                (root / path).write_text(PROFILE, encoding='utf-8')
+            if keep_dirs is not None:
+                extra = PROFILE.replace('action: keep', f'action: keep\n          keepDirs: {keep_dirs}')
+                (deploy / 'cloud_run_gmp_extra.yaml').write_text(extra, encoding='utf-8')
+            # This fixture has no metric definitions to compare with the production baseline.
+            with patch.object(check, 'findings', return_value=[]):
+                return check.run(root)
+
+    def test_orphan_keep_file(self):
+        path = 'cloud_run_gmp_sync_family.d/foo.keep'
+        for dirs in (None, 'cloud_run_gmp_sync_family.d'):
+            with self.subTest(keep_dirs=dirs):
+                (problem,) = self._run_with_keep(path, dirs)
+                self.assertIn(f'backend/deploy/{path}', problem)
+                self.assertIn('no backend/deploy/cloud_run_gmp_*.yaml profile reads this file via keepDirs', problem)
+
+    def test_referenced_keep_file(self):
+        self.assertEqual(
+            [], self._run_with_keep('cloud_run_gmp_sync_family.d/foo.keep', '[cloud_run_gmp_sync_family.d]')
+        )
+
+    def test_loose_keep_file(self):
+        (problem,) = self._run_with_keep('orphan.keep')
+        self.assertIn('backend/deploy/orphan.keep', problem)
+
+    def test_nested_keep_file_is_not_in_referenced_directory(self):
+        (problem,) = self._run_with_keep('nested/sync.d/foo.keep', '[sync.d]')
+        self.assertIn('backend/deploy/nested/sync.d/foo.keep', problem)
 
     def test_check_flag_reports_kept_and_dropped_names(self):
         root = Path(tempfile.mkdtemp())

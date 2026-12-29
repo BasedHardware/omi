@@ -19,6 +19,8 @@ type FlagRule struct {
 	DenyUIDs  []string
 	Surfaces  []string
 	Platforms []string
+	// UIDPayloads is served to one account in place of Payload. It never admits the account.
+	UIDPayloads map[string]string
 }
 
 // Resolved is a flag's answer for one account.
@@ -51,6 +53,16 @@ func RuleFromDoc(key string, doc map[string]any) (FlagRule, error) {
 	rule := FlagRule{Key: key, Active: doc["active"] == true, Rollout: rollout, Platforms: platforms}
 	rule.Variant = text(doc["variant"])
 	rule.Payload = text(doc["payload"])
+	if byUID, isMap := doc["uid_payloads"].(map[string]any); isMap {
+		for uid, value := range byUID {
+			if payload := text(value); payload != "" {
+				if rule.UIDPayloads == nil {
+					rule.UIDPayloads = map[string]string{}
+				}
+				rule.UIDPayloads[uid] = payload
+			}
+		}
+	}
 	if rule.AllowUIDs, err = pyStrList(doc["allow_uids"]); err != nil {
 		return FlagRule{}, err
 	}
@@ -208,7 +220,11 @@ func Evaluate(rule FlagRule, uid, platform string, bucket float64) Resolved {
 			return Resolved{}
 		}
 	}
-	return Resolved{Enabled: true, Variant: rule.Variant, Payload: rule.Payload}
+	payload := rule.Payload
+	if own, found := rule.UIDPayloads[uid]; found {
+		payload = own
+	}
+	return Resolved{Enabled: true, Variant: rule.Variant, Payload: payload}
 }
 
 // RolloutBucket turns the first 15 hex digits of sha1("{key}.{uid}") into the account's

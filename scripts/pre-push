@@ -1045,6 +1045,14 @@ print_pre_push_elapsed() {
   fi
 }
 
+# The fast gate only runs edited tests and the full gate caps its selection.
+# Check the reviewed People scopes directly before either can omit the audit.
+if changed_matches 'backend/database/*.py' 'backend/routers/*.py' 'backend/utils/*.py' \
+    'backend/docs/people-generation-writers.json' 'backend/scripts/people_generation_inventory.py'; then
+  require_backend_python
+  run_step "$BACKEND_PYTHON" backend/scripts/people_generation_inventory.py
+fi
+
 if ! pre_push_full_requested; then
   echo "Fast pre-push (OMI_PREPUSH_FULL=1 git push runs the full local gate)."
   CI_PREDICTION_SELECTION=$("$PYTHON_BIN" scripts/pre_push_ci_prediction.py --changed-files "$CHANGED_FILES_LIST" --base "$BASE_REF")

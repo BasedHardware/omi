@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/idtoken"
@@ -55,24 +54,6 @@ type sessionRuntime struct {
 	close             func()
 }
 
-var errPrivacyMigrationLock = errors.New("privacy_migration_lock_timeout")
-
-func migrateSession(ctx context.Context, databaseURL string) error {
-	pool, err := openPostgresPool(ctx, databaseURL)
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-	if err := sessionstore.New(pool, nil).Migrate(ctx); err != nil {
-		return err
-	}
-	privacyErr := sessionprivacy.New(pool).Migrate(ctx)
-	if pg, ok := errors.AsType[*pgconn.PgError](privacyErr); ok && pg.Code == "55P03" {
-		return errPrivacyMigrationLock
-	}
-	return privacyErr
-}
-
 func newCustodyFailures() *prometheus.CounterVec {
 	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_custody_failures_total",
@@ -112,9 +93,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, err
 	}
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
-	ambientText := newAmbientText(registry)
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
-		ObserveAmbientText: ambientText.Observe,
+		ObserveAmbientText: newAmbientText(registry).Observe,
+		ObserveCaptureText: newCaptureText(registry),
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 		PartsEnabled:       s.parts.admits,
 	}
@@ -188,7 +169,29 @@ func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, 
 	return sampler, ages, failures, nil
 }
 
+func quietUploads(registry *prometheus.Registry) func(session.Route) {
+	count := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_quiet_uploads_total",
+		Help: "Upload pieces below two seconds of speech settled after two successful empty replies.",
+	}, []string{"pair"})
+	registry.MustRegister(count)
+	modulateFirst := count.WithLabelValues("modulate_soniox")
+	sonioxFirst := count.WithLabelValues("soniox_modulate")
+	return func(last session.Route) {
+		switch last {
+		case session.Soniox:
+			modulateFirst.Inc()
+		case session.Modulate:
+			sonioxFirst.Inc()
+		case session.GPU:
+			return
+		}
+	}
+}
+
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, sampler *leader, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
+	gpu.observeQuiet = quietUploads(registry)
+	gpu.observeEmpty = emptyReplyLengths(registry)
 	gpu.store.ObserveDeletion = newDeletionMetrics(registry)
 	gpu.store.ObserveServerText = newServerTextMetrics(registry)
 	var count429 map[session.Route]func()
@@ -402,7 +405,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
 	group.Go(func() { s.tick(ctx, logger, "unpublished_sessions", time.Minute, s.ages.refreshUnpublished) })
-	group.Go(func() { s.tick(ctx, logger, "age_sample", 30*time.Second, s.ages.refresh) })
+	s.sample(ctx, logger, &group)
 	if s.gpu.routes != nil {
 		group.Go(func() { s.tick(ctx, logger, "route_depth", time.Minute, s.gpu.routes.refresh) })
 	}

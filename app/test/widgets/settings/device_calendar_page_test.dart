@@ -6,17 +6,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/http/api/calendar_meetings.dart';
 import 'package:omi/backend/http/api/integrations.dart';
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/pages/apps/providers/add_app_provider.dart';
 import 'package:omi/pages/settings/device_calendar_detail_page.dart';
+import 'package:omi/pages/settings/google_calendar_selection_page.dart';
 import 'package:omi/pages/settings/integrations_page.dart';
-import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
-import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/services/integrations/device_calendar_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
-import '../../../integration_test/visual_audit/fakes.dart' show InertAddAppProvider;
 import '../../helpers/render_shells.dart';
+import '../../pages/settings/connect_agent/connect_agent_fixture.dart' show FakeAgentBackend;
 
 /// Synthetic calendars only: two accounts plus a local calendar.
 const _calendars = [
@@ -96,17 +94,6 @@ class _Backend {
   }
 }
 
-class _NoChatApps extends MessagingChannelsProvider {
-  _NoChatApps() : super(readLocalFlag: (_) => false);
-  @override
-  Future<void> load() async {}
-}
-
-AppProvider _emptyCatalog() => AppProvider()
-  ..retrieveAppsGroupedOverride = (() async => const <Map<String, dynamic>>[])
-  ..getEnabledAppsOverride = (() async => const [])
-  ..retrievePopularAppsOverride = (() async => const []);
-
 void main() {
   setUpAll(() async {
     PlatformManager.initializeForLocalHarness();
@@ -150,34 +137,31 @@ void main() {
       ..connected['gmail'] = true;
     await pumpRenderApp(
       tester,
-      const IntegrationsPage(),
-      providers: [
-        ChangeNotifierProvider<IntegrationProvider>.value(value: backend.provider()),
-        ChangeNotifierProvider<AppProvider>.value(value: _emptyCatalog()),
-        ChangeNotifierProvider<AddAppProvider>(create: (_) => InertAddAppProvider()),
-        ChangeNotifierProvider<MessagingChannelsProvider>(create: (_) => _NoChatApps()),
-      ],
+      IntegrationsPage(service: FakeAgentBackend().service()),
+      providers: [ChangeNotifierProvider<IntegrationProvider>.value(value: backend.provider())],
     );
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
     await settleRenderFrames(tester);
 
     final nativeCalendar = find.text('Apple Calendar');
     final googleCalendar = find.text('Google Calendar');
-    final googleSettings = find.byKey(const ValueKey('google_calendar_selection_entry'));
-    expect(tester.getTopLeft(nativeCalendar).dy, lessThan(tester.getTopLeft(googleSettings).dy));
     expect(tester.getTopLeft(nativeCalendar).dy, lessThan(tester.getTopLeft(googleCalendar).dy));
     expect(find.text('Gmail'), findsNothing);
     await captureRenderFrame(tester, '001-mobile-ios-integrations-device-calendar');
 
+    // A connected calendar opens its own page: which calendars Omi reads, and the way out.
     await tester.tap(googleCalendar);
+    await settleRenderFrames(tester);
+    expect(find.byType(GoogleCalendarSelectionPage), findsOneWidget);
+    await tester.tap(find.text('Disconnect').last);
     await settleRenderFrames(tester);
     expect(find.text('Disconnect Gmail and Google Calendar?'), findsOneWidget);
     await tester.tap(find.text('Disconnect').last);
-    await settleRenderFrames(tester);
+    await settleRenderFrames(tester, frames: 12);
 
     expect(backend.deleted, ['google_calendar']);
+    expect(find.byType(GoogleCalendarSelectionPage), findsNothing);
     expect(googleCalendar, findsNothing);
-    expect(googleSettings, findsNothing);
     expect(nativeCalendar, findsOneWidget);
     await drainToasts(tester);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));

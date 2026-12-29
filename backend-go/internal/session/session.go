@@ -91,6 +91,28 @@ type ObjectRef struct {
 	Generation int64
 }
 
+// StagedCopy says what the bucket has of the staged audio a chunk names.
+type StagedCopy int
+
+// A stored copy goes by its age. A hold keeps one whatever its age.
+const (
+	NoCopy StagedCopy = iota
+	CopyStored
+	CopyHeld
+)
+
+// LockedUploads is when the copies were written that an operator locks in the bucket
+// for up to 60 days, because audio that waits for minutes had no other copy.
+type LockedUploads struct{ From, Until time.Time }
+
+// LockedInDecember are the hours of the locks of December 2026.
+func LockedInDecember() LockedUploads {
+	return LockedUploads{
+		From:  time.Date(2026, 12, 23, 20, 45, 0, 0, time.UTC),
+		Until: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC),
+	}
+}
+
 // Chunk capture clocks are seconds since Unix epoch. SpeechSeconds and Result
 // are populated at settlement. Result uses the existing batch worker JSON.
 type Chunk struct {

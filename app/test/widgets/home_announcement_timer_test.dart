@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:firebase_auth/firebase_auth.dart' show User, UserMetadata;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:nested/nested.dart';
 import 'package:provider/provider.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -20,6 +23,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
 import 'package:omi/pages/chat/chat_route.dart';
@@ -29,7 +33,14 @@ import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/home/home_navigation.dart';
+import 'package:omi/pages/episodes/live_episode_page.dart';
+import 'package:omi/backend/schema/episode.dart';
+import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/pages/home/page.dart';
+import 'package:omi/pages/home/widgets/battery_info_widget.dart';
+import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
+import 'package:omi/pages/settings/settings_attention.dart';
+import 'package:omi/services/dev_controls/addressability_catalog.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/providers/action_items_provider.dart';
@@ -57,6 +68,7 @@ import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
 
 import '../../integration_test/journeys/support/hermetic_boot.dart';
+import '../../integration_test/perf/perf_scenarios.dart' show HarnessLiveCapture;
 import '../helpers/render_shells.dart';
 import '../support/crashlytics_recorder.dart';
 
@@ -188,6 +200,7 @@ void main() {
         tester.view.physicalSize = const Size(890, 626);
         await settleRenderFrames(tester, frames: 12);
         expect(askBar, findsNothing, reason: 'Ask Omi is beside it');
+        expect(find.descendant(of: find.byType(HomePage), matching: find.text('Today')), findsOneWidget);
         expect(tester.getRect(find.byType(ChatPage)), const Rect.fromLTRB(445, 0, 890, 626));
         expect(find.byKey(const Key('chat_close')), findsNothing, reason: 'nothing opened it');
         expect(find.byType(ConversationDetailPage), findsNothing);
@@ -328,6 +341,272 @@ void main() {
         await _closePanes(tester);
       });
     }
+  });
+
+  // The strip under that clock holds each page's controls (OmiSideRail), at the insets iOS 27.2 reports.
+  group('iPhone Duo side rail', () {
+    setUpAll(loadFonts);
+    const closed = Size(466, 678);
+    const open = Size(951, 669);
+    const strip = 84.0;
+    const closedEdge = EdgeInsets.fromLTRB(0, 0, strip, 34);
+    const openEdge = EdgeInsets.fromLTRB(0, 20, strip, 20);
+    final home = find.byType(HomePage);
+
+    /// Runs [body] as on iOS, where the strip is.
+    Future<void> onDuo(
+      WidgetTester tester,
+      Future<void> Function() body, {
+      Brightness brightness = Brightness.dark,
+      Size size = closed,
+      EdgeInsets padding = closedEdge,
+    }) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await _pumpHomeInPanes(tester,
+            brightness: brightness,
+            size: size,
+            padding: padding,
+            conversations: _talkedConversations(),
+            sideRail: true);
+        await body();
+        await _closePanes(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    }
+
+    /// [control] is in the strip, below the system's items, and big enough to hit.
+    void expectInStrip(WidgetTester tester, Finder control, {Size window = closed, double from = 174}) {
+      final rect = tester.getRect(control);
+      expect(rect.left, greaterThanOrEqualTo(window.width - strip), reason: '$control $rect');
+      expect(rect.right, lessThanOrEqualTo(window.width), reason: '$control $rect');
+      expect(rect.top, greaterThan(from), reason: '$control $rect');
+      expect(rect.shortestSide, greaterThanOrEqualTo(44), reason: '$control $rect');
+    }
+
+    final ask = find.byKey(const ValueKey('home_ask_omi_bar'));
+
+    for (final brightness in Brightness.values) {
+      testWidgets('closed, Home, a conversation and Ask Omi keep their controls there (${brightness.name})',
+          (tester) async {
+        await onDuo(tester, brightness: brightness, () async {
+          final buttons = [
+            for (final key in ['home_calendar_button', 'home_search_button']) find.byKey(ValueKey(key)),
+            find.byType(SettingsGearButton),
+            find.byKey(OmiKeys.homeTabHome),
+            find.byKey(OmiKeys.homeTabTasks),
+            ask,
+          ];
+          for (final button in buttons) {
+            expect(button, findsOneWidget);
+            expectInStrip(tester, button);
+          }
+          for (var i = 1; i < buttons.length; i++) {
+            expect(tester.getRect(buttons[i]).top, greaterThanOrEqualTo(tester.getRect(buttons[i - 1]).bottom));
+          }
+          expect(find.byType(HomeChatBarBackdrop), findsNothing, reason: 'nothing covers the foot of the list');
+          expect(find.byType(HomeTabSwitcher), findsNothing);
+          expect(tester.getRect(find.byType(BatteryInfoWidget)).right, closeTo(closed.width - strip - 16, 6));
+          expect(
+              tester.getRect(find.byType(ConversationListItem).first).right, lessThanOrEqualTo(closed.width - strip));
+          await captureRenderFrame(tester, 'rail-home-${brightness.name}', boundaryKey: _panesBoundary);
+
+          await tester.tap(find.byKey(OmiKeys.homeTabTasks));
+          await settleRenderFrames(tester);
+          expect(tester.element(home).read<HomeProvider>().selectedIndex, HomeProvider.tasksTab);
+          expect(ask, findsOneWidget, reason: 'Ask Omi stays put on both tabs');
+          await captureRenderFrame(tester, 'rail-tasks-${brightness.name}', boundaryKey: _panesBoundary);
+          await tester.tap(find.byKey(OmiKeys.homeTabHome));
+          await settleRenderFrames(tester);
+
+          final askAt = tester.getRect(ask);
+          await tester.tap(find.byType(ConversationListItem).first);
+          await settleRenderFrames(tester, frames: 20);
+          final detail = find.byType(ConversationDetailPage);
+          Finder inDetail(Finder finder) => find.descendant(of: detail, matching: finder);
+          for (final control in [
+            inDetail(find.byType(OmiBackButton)),
+            find.byKey(const Key('conversation_star')),
+            find.byKey(const Key('conversation_share')),
+            find.byKey(const Key('conversation_more')),
+            find.byKey(const Key('conversation_rail_ask_omi')),
+          ]) {
+            expect(control, findsOneWidget);
+            expectInStrip(tester, control);
+          }
+          expect(tester.getRect(find.byKey(const Key('conversation_rail_ask_omi'))), askAt,
+              reason: 'Ask Omi does not move between pages');
+          await captureRenderFrame(tester, 'rail-conversation-${brightness.name}', boundaryKey: _panesBoundary);
+
+          tester.element(find.byType(HomePage, skipOffstage: false)).read<MessageProvider>()
+            ..messages = _dinnerChat()
+            ..notifyListeners();
+          await tester.tap(find.byKey(const Key('conversation_rail_ask_omi')));
+          await settleRenderFrames(tester, frames: 20);
+          final mic = find.byKey(const Key('chat_rail_mic'));
+          expectInStrip(tester, find.byKey(const Key('chat_close')));
+          expectInStrip(tester, mic);
+          expect(find.byType(EndDrawerButton), findsNothing);
+          expect(find.byIcon(FontAwesomeIcons.microphone.data), findsOneWidget, reason: 'one mic, in the rail');
+          await captureRenderFrame(tester, 'rail-chat-${brightness.name}', boundaryKey: _panesBoundary);
+
+          await tester.enterText(find.byKey(const ValueKey('omi.chat.input')), 'And who drives?');
+          await tester.pump();
+          expect(mic, findsNothing);
+          expect(tester.getRect(find.byKey(const ValueKey('omi.chat.send'))).right, lessThan(closed.width - strip));
+
+          await tester.tap(find.byKey(const Key('chat_close')));
+          await settleRenderFrames(tester, frames: 20);
+          expect(find.byType(ChatPage), findsNothing);
+          await tester.tap(inDetail(find.byType(OmiBackButton)));
+          await settleRenderFrames(tester, frames: 20);
+          expect(detail, findsNothing);
+        });
+      });
+    }
+
+    testWidgets('closed, a recording keeps Finish in the page and Pause above Ask Omi', (tester) async {
+      final capture = HarnessLiveCapture();
+      addTearDown(capture.dispose);
+      await onDuo(tester, () async {
+        capture.onSegmentReceived(_dinnerLines());
+        const page = LiveEpisodePage();
+        unawaited(globalNavigatorKey.currentState!.push(omiPageRoute<void>(
+          page: page,
+          builder: (_) => ChangeNotifierProvider<CaptureProvider>.value(value: capture, child: page),
+        )));
+        await settleRenderFrames(tester, frames: 20);
+        final pause = find.byKey(const Key('capture_pause_button'));
+        final askLive = find.byKey(const Key('live_rail_ask_omi'));
+        expectInStrip(tester, askLive);
+        expectInStrip(tester, pause);
+        expect(tester.getRect(pause).bottom, lessThan(tester.getRect(askLive).top));
+        final finish = tester.getRect(find.byKey(const Key('process_now_button')));
+        expect(finish.right, lessThan(closed.width - strip));
+        await captureRenderFrame(tester, 'rail-recording', boundaryKey: _panesBoundary);
+
+        // A Live Activity makes the island taller, and the rail starts lower.
+        final back = find.descendant(of: find.byType(LiveEpisodePage), matching: find.byType(OmiBackButton));
+        final usual = tester.getRect(back).top;
+        OmiRailSpace.systemItemsEnd.value = 230;
+        addTearDown(() => OmiRailSpace.systemItemsEnd.value = null);
+        await tester.pump();
+        expect(tester.getRect(back).top, greaterThan(usual));
+        expect(tester.getRect(back).top, greaterThan(230));
+        OmiRailSpace.systemItemsEnd.value = null;
+      });
+    });
+
+    testWidgets('closed, a recording with episodes on uses the strip too, and keeps Wrap up in the page',
+        (tester) async {
+      final capture = HarnessLiveCapture();
+      addTearDown(capture.dispose);
+      await onDuo(tester, () async {
+        final episodes = EpisodeProvider(
+          fetchLive: () async => const ApiSuccess(EpisodeRead(enabled: true)),
+          lookup: (_) async => const ApiSuccess(EpisodeRead.disabled),
+        )..debugSetLive(null);
+        addTearDown(episodes.dispose);
+        capture.onSegmentReceived(_dinnerLines());
+        const page = LiveEpisodePage();
+        unawaited(globalNavigatorKey.currentState!.push(omiPageRoute<void>(
+          page: page,
+          builder: (_) => MultiProvider(providers: [
+            ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+            ChangeNotifierProvider<EpisodeProvider?>.value(value: episodes),
+          ], child: page),
+        )));
+        await settleRenderFrames(tester, frames: 20);
+        final live = find.byKey(const Key('live_episode_page'));
+        expect(live, findsOneWidget);
+        expectInStrip(tester, find.descendant(of: find.byType(LiveEpisodePage), matching: find.byType(OmiBackButton)));
+        expectInStrip(tester, find.byKey(const Key('capture_pause_button')));
+        expectInStrip(tester, find.byKey(const Key('live_rail_ask_omi')));
+        expect(find.byKey(const Key('live_episode_more')), findsNothing);
+        expect(tester.getRect(find.byKey(const Key('episode_wrap_up_button'))).right, lessThan(closed.width - strip));
+        await captureRenderFrame(tester, 'rail-recording-episodes', boundaryKey: _panesBoundary);
+      });
+    });
+
+    for (final (name, size, padding) in const [
+      ('closed', closed, closedEdge),
+      ('an ordinary phone', Size(393, 852), EdgeInsets.only(top: 59, bottom: 34)),
+    ]) {
+      testWidgets('$name, what a chat is about keeps its remove control, also over the keyboard', (tester) async {
+        await onDuo(tester, size: size, padding: padding, () async {
+          final messages = tester.element(home).read<MessageProvider>();
+          await tester.tap(find.byType(ConversationListItem).first);
+          await settleRenderFrames(tester, frames: 20);
+          final rail = find.byKey(const Key('conversation_rail_ask_omi'));
+          await tester.tap(rail.evaluate().isNotEmpty ? rail : find.bySemanticsLabel('Ask Omi').last);
+          await settleRenderFrames(tester, frames: 20);
+          final about = find.textContaining('About: Dinner, a Mall Walk');
+          final remove = find.descendant(
+              of: find.ancestor(of: about, matching: find.byType(Row)).first, matching: find.byIcon(Icons.close));
+          expect(tester.getRect(remove).right, lessThan(size.width - padding.right));
+
+          messages
+            ..messages = _dinnerChat()
+            ..historyProblem = const ApiProblem(ApiProblemKind.transport)
+            ..selectedFiles = [for (var i = 0; i < 4; i++) File('/tmp/$i.pdf')]
+            ..selectedFileTypes = List.filled(4, 'file')
+            ..notifyListeners();
+          await settleRenderFrames(tester);
+          expect(find.text('Try Again'), findsOneWidget);
+          await tester.showKeyboard(find.byKey(const ValueKey('omi.chat.input')));
+          tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+          await settleRenderFrames(tester);
+          expect(tester.takeException(), isNull);
+          expect(find.text('Try Again'), findsNothing, reason: 'back when the keyboard closes');
+          await tester.tap(remove);
+          await tester.pump();
+          expect(about, findsNothing);
+          tester.view.viewInsets = FakeViewPadding.zero;
+          messages
+            ..selectedFiles = []
+            ..selectedFileTypes = []
+            ..notifyListeners();
+          await settleRenderFrames(tester);
+          expect(find.text('Try Again'), findsOneWidget);
+          tester.view.physicalSize = Size(size.width, 540);
+          await settleRenderFrames(tester);
+          expect(find.text('Try Again'), findsOneWidget, reason: 'a split screen without a keyboard keeps it');
+        });
+      });
+    }
+
+    testWidgets('unfolded, only the page beside the strip uses it, and folding keeps the page', (tester) async {
+      await onDuo(tester, size: open, padding: openEdge, () async {
+        tester.element(home).read<MessageProvider>()
+          ..messages = _dinnerChat()
+          ..notifyListeners();
+        await settleRenderFrames(tester);
+        expect(find.byType(HomeTabSwitcher), findsOneWidget, reason: 'Home does not touch the strip');
+        expectInStrip(tester, find.byKey(const Key('chat_rail_mic')), window: open, from: 243);
+        await captureRenderFrame(tester, 'rail-unfolded-home', boundaryKey: _panesBoundary);
+
+        await tester.tap(find.byType(ConversationListItem).first);
+        await settleRenderFrames(tester, frames: 20);
+        final detail = find.byType(ConversationDetailPage);
+        final state = tester.state(detail);
+        expectInStrip(tester, find.byKey(const Key('conversation_star')), window: open, from: 243);
+        expectInStrip(tester, find.byKey(const Key('conversation_rail_ask_omi')), window: open, from: 243);
+        final title = find.descendant(of: detail, matching: find.textContaining('Dinner, a Mall Walk'));
+        expect(tester.getRect(title.first).top, greaterThanOrEqualTo(36), reason: 'a gap where the top bar was');
+        await captureRenderFrame(tester, 'rail-unfolded-conversation', boundaryKey: _panesBoundary);
+
+        const insets = FakeViewPadding(top: 82, bottom: 20);
+        tester.view
+          ..padding = insets
+          ..viewPadding = insets
+          ..physicalSize = open.flipped;
+        await settleRenderFrames(tester, frames: 12);
+        expect(tester.state(detail), same(state));
+        expect(find.byKey(const Key('conversation_rail_ask_omi')), findsNothing, reason: 'no strip upright');
+        expect(find.byKey(const Key('conversation_star')), findsOneWidget, reason: 'back in the top bar');
+      });
+    });
   });
 
   testWidgets('HomePage announcement delay is cancelled on dispose', (tester) async {
@@ -523,6 +802,7 @@ Future<void> _pumpHomeInPanes(
   Size size = const Size(466, 678),
   EdgeInsets padding = EdgeInsets.zero,
   List<ServerConversation>? conversations,
+  bool sideRail = false,
 }) async {
   _stubPlugins();
   await installCrashlyticsRecorder();
@@ -547,7 +827,7 @@ Future<void> _pumpHomeInPanes(
   addTearDown(JourneyHermeticBoot.stop);
   final panes = OmiPanesController();
   await JourneyHermeticBoot.pumpPage(tester,
-      page: OmiPaneHost(primary: const HomePage(), companion: (_) => const ChatPage(resting: true)),
+      page: OmiPaneHost(primary: const HomePage(), companion: (_) => const ChatPage(resting: true), sideRail: sideRail),
       providers: [
         ..._homeProviders(),
         ChangeNotifierProvider<ConversationProvider>(
@@ -584,6 +864,59 @@ Future<void> _closePanes(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 5));
 }
 
+List<TranscriptSegment> _dinnerLines() => [
+      for (final (i, (user, text)) in const [
+        (true, 'So the plan is to walk first and eat after, if the table works out.'),
+        (false, 'Right, I will call them before noon. If they cannot take six, we go to the noodle place.'),
+        (true, 'Perfect. I can bring the car around at nine, from the north entrance.'),
+        (false, 'Then everyone brings their own water, and we decide the evening after lunch.'),
+      ].indexed)
+        TranscriptSegment(
+          id: 'dinner-$i',
+          text: text,
+          speaker: user ? 'SPEAKER_00' : 'SPEAKER_01',
+          isUser: user,
+          personId: null,
+          start: i * 9,
+          end: i * 9 + 8,
+          translations: [],
+        ),
+    ];
+
+/// The sample feed with a transcript in the newest one, so its page offers Ask Omi.
+List<ServerConversation> _talkedConversations() {
+  final [first, ...rest] = _longConversations();
+  return [
+    ServerConversation(
+      id: first.id,
+      createdAt: first.createdAt,
+      startedAt: first.startedAt,
+      finishedAt: first.finishedAt,
+      structured: first.structured,
+      transcriptSegments: _dinnerLines(),
+      status: first.status,
+    ),
+    ...rest,
+  ];
+}
+
+List<ServerMessage> _dinnerChat() => [
+      ServerMessage('m1', DateTime(2026, 12, 24, 11, 17), 'What did we decide about dinner?', MessageSender.human,
+          MessageType.text, null, false, [], [], []),
+      ServerMessage(
+          'm2',
+          DateTime(2026, 12, 24, 11, 18),
+          'Dinner is at seven, if the table for six is confirmed by noon.\n\nIf it is not, you go to the noodle '
+              'place next to the station.',
+          MessageSender.ai,
+          MessageType.text,
+          null,
+          false,
+          [],
+          [],
+          []),
+    ];
+
 /// A long title and summary, so a page that ran under the clock would show it.
 List<ServerConversation> _longConversations() {
   final [first, ...rest] = sampleHomeConversations();
@@ -619,9 +952,12 @@ class _SystemColumn extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (padding.horizontal == 0) return;
     final x = padding.right > 0 ? size.width - 48.5 : 48.5;
+    // The closed screen has only a camera above its clock.
+    final up = size.width < 480 ? 92.0 : 0.0;
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset(x, 86), width: 37, height: 122), const Radius.circular(19)),
+          Rect.fromCenter(center: Offset(x, up > 0 ? 44 : 86), width: 37, height: up > 0 ? 37 : 122),
+          const Radius.circular(19)),
       Paint()..color = const Color(0xFF3A3A3C),
     );
     final clock = TextPainter(
@@ -630,9 +966,9 @@ class _SystemColumn extends CustomPainter {
           text: '11:18',
           style: TextStyle(fontFamily: 'SF Pro Display', fontSize: 17, fontWeight: FontWeight.w600, color: color)),
     )..layout();
-    clock.paint(canvas, Offset(x - clock.width / 2, 170));
+    clock.paint(canvas, Offset(x - clock.width / 2, 170 - up));
     canvas.drawCircle(
-        Offset(x, 222),
+        Offset(x, 222 - up),
         20,
         Paint()
           ..color = color

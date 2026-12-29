@@ -213,7 +213,7 @@ COST = {
     "app/test/pages/conversations/home_phone_mic_test.dart": (1.57, 10.04),
     "app/test/pages/conversations/home_v3_test.dart": (1.50, 34.13),
     "app/test/pages/conversations/offline_sync_recording_blocks_test.dart": (2.94, 10.17),
-    "app/test/pages/settings/connect_agent/connect_agent_page_test.dart": (1.33, 11.10),
+    "app/test/pages/settings/connect_agent/integrations_agents_test.dart": (1.33, 11.10),
     "app/test/pages/settings/people_page_test.dart": (1.13, 10.49),
     "app/test/perf/foreground_budget_test.dart": (2.06, 10.54),
     "app/test/perf/locked_minute_budget_test.dart": (1.50, 64.86),

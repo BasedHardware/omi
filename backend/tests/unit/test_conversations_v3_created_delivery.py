@@ -13,7 +13,7 @@ import yaml
 from database import conversations_v3 as store, conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 from utils.app_integrations import ExternalIntegrationFanoutError
-from utils.conversations.v3 import created, outline, planner, processing, service
+from utils.conversations.v3 import created, delivery_origin, outline, planner, processing, service
 from utils.conversations.v3.finish_stamp import FINALIZATION_FINISH_OBSERVED_AT, FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.other.request_deadline import RequestDeadlineExceeded
@@ -56,9 +56,10 @@ def delivery(strict, monkeypatch):
         'pending_created',
         lambda uid: [
             key[-1] for key, row in strict.rows.items() if key[2] == 'conversations' and row.get('v3_created_pending')
-        ],
+        ][: writers.CREATED_PAGE],
     )
-    monkeypatch.setattr(created.conversations_db, 'get_conversation', lambda uid, cid: dict(strict.rows[C]))
+    monkeypatch.setattr(created, 'stored_row', lambda uid, cid: dict(strict.rows[C]))
+    monkeypatch.setattr(created, 'visible_cards', lambda _uid, rows, budget: rows)
     monkeypatch.setattr(created, 'deserialize_conversation', lambda data: SimpleNamespace(id=data['id']))
     sent, wakes, failures = [], [], []
 
@@ -354,7 +355,7 @@ async def test_marked_created_delivery_preserves_claim_and_owed_marker(strict, d
         strict.rows[C].update(finalization_engine=engine, finalization_owner_epoch=1)
         return dict(strict.rows[C])
 
-    monkeypatch.setattr(created.conversations_db, 'get_conversation', read_after_claim)
+    monkeypatch.setattr(created, 'stored_row', read_after_claim)
     assert await created.deliver('synthetic') == 0
     blocked = dict(strict.rows[C])
     assert not delivery.sent and not delivery.wakes
@@ -376,6 +377,7 @@ async def test_delivery_is_exactly_once_across_redrains_and_re_notes(strict, del
     assert len(delivery.sent) == 1
     uid, cid, kwargs = delivery.sent[0]
     assert (uid, cid) == ('synthetic', 'c')
+    assert kwargs.pop('still_owed') and kwargs.pop('on_refused')
     assert kwargs == {'idempotency_key': 'v3-created:c', 'require_delivery': True, 'last_delivery_attempt': False}
     assert strict.rows[C]['v3_created_pending'] is False and strict.rows[C]['v3_created_delivered_at']
 
@@ -614,8 +616,8 @@ async def test_a_row_that_turned_private_after_its_claim_is_never_sent(strict, d
     strict.rows[C] = derived()
     settle(strict)
     monkeypatch.setattr(
-        created.conversations_db,
-        'get_conversation',
+        created,
+        'stored_row',
         lambda uid, cid: {**strict.rows[C], 'data_protection_level': 'private'},
     )
     assert await created.deliver('synthetic') == 0
@@ -627,7 +629,7 @@ async def test_a_row_that_turned_private_after_its_claim_is_never_sent(strict, d
 async def test_an_unreadable_payload_stays_owed_instead_of_counting_as_delivered(strict, delivery, monkeypatch):
     strict.rows[C] = derived()
     settle(strict)
-    monkeypatch.setattr(created.conversations_db, 'get_conversation', lambda uid, cid: None)
+    monkeypatch.setattr(created, 'stored_row', lambda uid, cid: None)
     assert await created.deliver('synthetic') == 0
     assert delivery.sent == [] and strict.rows[C]['v3_created_pending'] is True
     assert 'v3_created_delivered_at' not in strict.rows[C] and len(delivery.wakes) == 1
@@ -811,3 +813,32 @@ def test_worker_that_read_before_repair_cannot_begin_even_on_retry(strict):
     strict.rows[C] = dict(row, v3_quiet_repair=True)
     token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
     assert not writers.begin_processing('synthetic', row, token, force=True, firestore_client=strict)
+
+
+@pytest.mark.asyncio
+async def test_sweep_continues_after_a_page_it_withheld(strict, delivery):
+    for i in range(writers.CREATED_PAGE):
+        strict.rows[(*C[:-1], str(i))] = derived(
+            v3_created_pending=True, v3_notes_written=True, finished_at=datetime.now(timezone.utc) - timedelta(days=2)
+        )
+    strict.rows[C] = derived(
+        v3_created_pending=True, v3_notes_written=True, finished_at=datetime.now(timezone.utc) - timedelta(minutes=5)
+    )
+    with delivery_origin('sweep'):
+        assert await created.deliver('synthetic') == 0
+        assert not delivery.sent and len(delivery.wakes) == 1
+        assert await created.deliver('synthetic') == 1
+    assert len(delivery.sent) == len(delivery.wakes) == 1
+    assert not any(row['v3_created_pending'] for row in strict.rows.values())
+
+
+@pytest.mark.asyncio
+async def test_sweep_skips_a_full_page_of_expired_deliveries_without_chaining(strict, delivery):
+    for i in range(writers.CREATED_PAGE):
+        strict.rows[(*C[:-1], str(i))] = derived(
+            v3_created_pending=True, v3_notes_written=True, finished_at=datetime.now(timezone.utc) - timedelta(days=8)
+        )
+    with delivery_origin('sweep'):
+        assert await created.deliver('synthetic') == 0
+    assert not delivery.sent and not delivery.wakes
+    assert all(row['v3_created_pending'] for row in strict.rows.values())

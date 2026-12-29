@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/api/idtoken"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/playbackwire"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -25,11 +26,11 @@ func TestSelectedInternalListener(t *testing.T) {
 	env := map[string]string{"AUDIO_MERGE_HANDLER_URL": "https://worker.example" + path,
 		"GOOGLE_CLOUD_PROJECT": "demo", "REDIS_DB_HOST": "localhost", "SYNC_TASKS_PROJECT": "demo", "SYNC_TASKS_LOCATION": "test", "AUDIO_MERGE_TASKS_QUEUE": "test", "SYNC_TASKS_INVOKER_SA": "tasks@example.invalid", "BUCKET_PRIVATE_CLOUD_SYNC": "private", "ENCRYPTION_SECRET": "test", "OMI_ENV_STAGE": "dev"}
 	get := func(key string) string { return env[key] }
-	if _, err := readConfig(get); err == nil {
+	if _, err := playbackwire.ReadMergeConfig(get); err == nil {
 		t.Fatal("default mount")
 	}
 	env["AUDIO_MERGE_WORKER_ENABLED"] = "true"
-	cfg, err := readConfig(get)
+	cfg, err := playbackwire.ReadMergeConfig(get)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestSelectedInternalListener(t *testing.T) {
 		route, token, body string
 		code               int
 	}{
-		{path, "wrong", file, 403}, {path, cfg.tasks.ServiceAccount, file, 409}, {path, cfg.tasks.ServiceAccount, conversation, 409}, {"/v1/sync/audio/urls", cfg.tasks.ServiceAccount, file, 404},
+		{path, "wrong", file, 403}, {path, cfg.Tasks.ServiceAccount, file, 409}, {path, cfg.Tasks.ServiceAccount, conversation, 409}, {"/v1/sync/audio/urls", cfg.Tasks.ServiceAccount, file, 404},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.route, strings.NewReader(tc.body))
 		req.Header.Set("Authorization", "Bearer "+tc.token)
@@ -65,7 +66,7 @@ func TestSelectedInternalListener(t *testing.T) {
 	}
 	env["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED"] = "true"
 	env["BUCKET_AUDIO_CANONICAL_REGIONAL"] = "private"
-	if _, err = readConfig(get); err == nil {
+	if _, err = playbackwire.ReadMergeConfig(get); err == nil {
 		t.Fatal("aliased regional bucket")
 	}
 }
@@ -90,17 +91,17 @@ func TestRedisTLSFollowsPythonEnv(t *testing.T) {
 	env := map[string]string{"AUDIO_MERGE_WORKER_ENABLED": "true", "AUDIO_MERGE_HANDLER_URL": "https://worker.example/v2/audio-merge-jobs/run",
 		"GOOGLE_CLOUD_PROJECT": "demo", "REDIS_DB_HOST": "localhost", "SYNC_TASKS_PROJECT": "demo", "SYNC_TASKS_LOCATION": "test", "AUDIO_MERGE_TASKS_QUEUE": "test", "SYNC_TASKS_INVOKER_SA": "tasks@example.invalid", "BUCKET_PRIVATE_CLOUD_SYNC": "private", "ENCRYPTION_SECRET": "test", "OMI_ENV_STAGE": "dev"}
 	get := func(key string) string { return env[key] }
-	cfg, err := readConfig(get)
-	if err != nil || cfg.redis.TLS || cfg.redis.TLSCA != "" {
-		t.Fatalf("default redis = %+v, %v", cfg.redis, err)
+	cfg, err := playbackwire.ReadMergeConfig(get)
+	if err != nil || cfg.Redis.TLS || cfg.Redis.TLSCA != "" {
+		t.Fatalf("default redis = %+v, %v", cfg.Redis, err)
 	}
 	env["REDIS_DB_TLS"], env["REDIS_DB_TLS_CA_CERT"] = "yes", "/etc/redis/ca.pem"
-	cfg, err = readConfig(get)
-	if err != nil || !cfg.redis.TLS || cfg.redis.TLSCA != "/etc/redis/ca.pem" || cfg.redis.Addr != "localhost:6379" {
-		t.Fatalf("TLS redis = %+v, %v", cfg.redis, err)
+	cfg, err = playbackwire.ReadMergeConfig(get)
+	if err != nil || !cfg.Redis.TLS || cfg.Redis.TLSCA != "/etc/redis/ca.pem" || cfg.Redis.Addr != "localhost:6379" {
+		t.Fatalf("TLS redis = %+v, %v", cfg.Redis, err)
 	}
 	env["REDIS_DB_TLS"] = "enable"
-	if _, err = readConfig(get); err == nil || !strings.Contains(err.Error(), "REDIS_DB_TLS") {
+	if _, err = playbackwire.ReadMergeConfig(get); err == nil || !strings.Contains(err.Error(), "REDIS_DB_TLS") {
 		t.Fatalf("unknown REDIS_DB_TLS: %v", err)
 	}
 }

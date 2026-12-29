@@ -46,6 +46,25 @@ def test_transaction_and_lifecycle_proofs_are_in_the_emulator_ci_lane():
     assert any('run-emulator-proofs.sh' in step.get('run', '') for step in steps)
 
 
+def test_lifecycle_cache_skips_both_snapshot_steps_but_always_verifies():
+    # Run 52401376840 timed out fetching the same pinned closure on a fresh queue ref.
+    steps = _workflow('backend-emulator-proofs.yml')['jobs']['emulator-proofs']['steps']
+    restore = next(step for step in steps if step.get('id') == 'lifecycle-cache')
+    save = next(step for step in steps if step.get('uses', '').startswith('actions/cache/save@'))
+    assert 'if' not in restore
+    assert save['with'] == restore['with']
+    assert "github.ref == 'refs/heads/main'" in save['if']
+    by_name = {step.get('name'): step for step in steps}
+    refresh = by_name['Refresh lifecycle package indexes']
+    download = by_name['Download lifecycle packages']
+    install = by_name['Install lifecycle local services']
+    verify = by_name['Verify lifecycle dependencies']
+    assert refresh['if'] == download['if'] == "steps.lifecycle-cache.outputs.cache-hit != 'true'"
+    assert 'if' not in install and 'if' not in verify
+    assert steps.index(restore) < steps.index(refresh) < steps.index(download) < steps.index(install)
+    assert steps.index(install) < steps.index(verify) < steps.index(save)
+
+
 @pytest.mark.parametrize('case', ['full', 'protected', 'affected', 'empty-deals'])
 def test_emulator_deals_run_every_proof_exactly_once(monkeypatch, case):
     monkeypatch.syspath_prepend(str(ROOT / 'backend/scripts'))
@@ -334,3 +353,46 @@ def test_stack_callers_use_the_same_lease_expressions_as_listen_and_pusher():
             for name, job_name, _, step in callers:
                 for key in LEASE_FALLBACKS:
                     assert step['with'][key.lower()] == env[key], f'{name}:{job_name} vs {workflow} {key}'
+
+
+def test_account_wipe_replay_gets_the_regular_shards_postgres(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / 'backend/scripts'))
+    from scripts import select_emulator_proofs as selector
+
+    job = _workflow('backend-emulator-proofs.yml')['jobs']['emulator-proofs']
+    checkout = next(step for step in job['steps'] if step.get('id') == 'checkout')
+    recovery = next(step for step in job['steps'] if 'SPARSE_PATTERNS' in step.get('env', {}))
+    for paths in (checkout['with']['sparse-checkout'], recovery['env']['SPARSE_PATTERNS']):
+        assert 'backend-go/internal/queue/migrations' in paths.split()
+
+    node = 'tests/integration/test_conversation_batch_purge_emulator.py::test_account_wipe_fences_late_intake_mark_and_redefer'
+    proofs = list(selector.inventory())
+    [index] = [i for i, (_, _, command) in enumerate(proofs) if command.endswith(node)]
+    assert str(index) in selector.select(['README.md'], proofs).split(',')
+    [purge] = [cmd for label, _, cmd in proofs if label.startswith('conversation purge')]
+    assert f'--deselect {node}' in purge
+    probe = tmp_path / 'python'
+    probe.write_text('#!/bin/sh\nprintf "%s|%s\\n" "$TEST_DATABASE_URL" "$*" > "$RESULT"\n')
+    probe.chmod(0o700)
+    # A single selected command is dealt to the first regular shard.
+    for shard in ('timing', '1/6'):
+        result = tmp_path / 'invocation'
+        env = dict(
+            os.environ,
+            PYTHON=str(probe),
+            RESULT=str(result),
+            GITHUB_ACTIONS='true',
+            TEST_DATABASE_URL='must-not-inherit',
+            FIRESTORE_EMULATOR_HOST='127.0.0.1:1',
+            EMULATOR_PROOF_SELECTION=str(index),
+            EMULATOR_PROOF_SHARD=shard,
+            OMI_PROOF_POSTGRES_16='1',
+        )
+        subprocess.run(['bash', str(ROOT / 'backend/scripts/run-emulator-proofs.sh')], env=env, check=True)
+        if shard == 'timing':
+            assert not result.exists()
+        else:
+            assert result.read_text().strip() == (
+                'host=127.0.0.1 port=15432 user=postgres password=test dbname=proof_1|'
+                f'-m testing.required_proof --expected-count 4 {node}'
+            )
