@@ -72,6 +72,9 @@ int led_start()
         ASSERT_TRUE(nrfx_dppi_channel_enable(&dppi, pulse_end) == NRFX_SUCCESS);
     }
     ASSERT_TRUE(nrfx_dppi_channel_enable(&dppi, period_start) == NRFX_SUCCESS);
+    /* Never stopped: a colour change would trigger STOP and START within one
+     * 32 kHz period, and the RTC may drop the START. */
+    nrf_rtc_task_trigger(NRF_RTC0, NRF_RTC_TASK_START);
 
     led_ready = true;
     LOG_INF("LEDs started");
@@ -110,9 +113,6 @@ void set_led_pwm(led_color_t color, uint8_t level)
             nrf_gpiote_te_default(gpiote.p_reg, led_channel[color]);
         }
         led_ticks[color] = ticks;
-
-        bool run = is_dimmed(led_ticks[LED_RED]) || is_dimmed(led_ticks[LED_GREEN]) || is_dimmed(led_ticks[LED_BLUE]);
-        nrf_rtc_task_trigger(NRF_RTC0, run ? NRF_RTC_TASK_START : NRF_RTC_TASK_STOP);
     }
 
     k_spin_unlock(&led_lock, key);

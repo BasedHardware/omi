@@ -4,8 +4,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Test hook: runs once, at the start of the next CRC. */
+static void (*z_crc_update_hook)(void) __attribute__((unused));
+
 static inline uint32_t crc32_ieee_update(uint32_t crc, const uint8_t *data, size_t len)
 {
+    if (z_crc_update_hook) {
+        void (*hook)(void) = z_crc_update_hook;
+        z_crc_update_hook = NULL;
+        hook();
+    }
     crc = ~crc;
     for (size_t i = 0; i < len; i++) {
         crc ^= data[i];

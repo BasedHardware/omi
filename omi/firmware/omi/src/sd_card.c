@@ -258,8 +258,8 @@ static int64_t batch_dirty_since_ms;
 
 /* Copy of the open batch in RAM that neither MCUboot nor the C runtime touches,
  * so a watchdog reset or a crash loses none of the records still waiting for the
- * card. The header is sealed after each record: a reset part way through one
- * leaves the records before it valid. */
+ * card. The header is sealed after each record, and a batch that does not match
+ * the ring on the card is ignored. */
 #define RETAINED_BATCH_MAGIC 0x4F4D4254U
 struct retained_batch {
     uint32_t magic;
@@ -387,10 +387,14 @@ static void retain_batch(void)
     size_t len = (current_batch_packets - have) * RAW_AUDIO_PACKET_BYTES;
     memcpy(retained_batch.payload + offset, current_batch + RAW_BATCH_HEADER_BYTES + offset, len);
 
+    /* The old header stays valid for the earlier records until it is replaced, so
+     * the slow part comes first: a reset during it costs one record, not all. */
+    crc = crc32_ieee_update(crc, retained_batch.payload + offset, len);
+    compiler_barrier();
     retained_batch.packets = current_batch_packets;
     retained_batch.data_id = ring_data_id;
     retained_batch.base_seq = current_batch_base_seq;
-    retained_batch.payload_crc = crc32_ieee_update(crc, retained_batch.payload + offset, len);
+    retained_batch.payload_crc = crc;
     retained_batch.magic = RETAINED_BATCH_MAGIC;
     retained_batch.header_crc = retained_batch_header_crc();
 }
@@ -402,7 +406,10 @@ static void restore_retained_batch(void)
         retained_batch.data_id != ring_data_id || retained_batch.base_seq != current_batch_base_seq ||
         retained_batch.packets <= current_batch_packets || retained_batch.packets > RAW_PACKETS_PER_BATCH ||
         retained_batch.payload_crc !=
-            crc32_ieee(retained_batch.payload, retained_batch.packets * RAW_AUDIO_PACKET_BYTES)) {
+            crc32_ieee(retained_batch.payload, retained_batch.packets * RAW_AUDIO_PACKET_BYTES) ||
+        memcmp(retained_batch.payload,
+               current_batch + RAW_BATCH_HEADER_BYTES,
+               current_batch_packets * RAW_AUDIO_PACKET_BYTES) != 0) {
         return;
     }
 
@@ -2264,7 +2271,7 @@ void sd_notify_ble_state(bool connected)
     /* Connect: publish buffered audio before the app first asks for the ring.
      * Disconnect: records marked as sent live may never have reached the phone,
      * so write what is buffered now. Records still queued behind this request
-     * are caught by timed_flush_due(), which allows one second without a link. */
+     * are caught by timed_flush_due() within one batch. */
     if (connected != ble_connected) {
         sd_req_t req = {0};
         req.type = REQ_FLUSH;

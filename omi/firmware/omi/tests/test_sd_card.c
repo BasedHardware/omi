@@ -1448,10 +1448,34 @@ static void test_retained_batch_survives_reset(void)
     printf("retained_batch ok\n");
 }
 
+static struct retained_batch retained_mid_update;
+static void snapshot_retained(void)
+{
+    retained_mid_update = retained_batch;
+}
+
+/* A reset while a record is being added keeps the records before it. */
+static void test_retained_batch_reset_mid_update(void)
+{
+    disk_reset();
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    push_records(5, 0x55, 0, 0);
+    z_crc_update_hook = snapshot_retained;
+    push_records(1, 0x56, 0, 0);
+    CHECK(z_crc_update_hook == NULL && retained_mid_update.packets == 5);
+    retained_batch = retained_mid_update;
+    warm_reset();
+    CHECK(sd_mount() == 0);
+    CHECK(current_batch_dirty && current_batch_packets == 5);
+    printf("retained_batch_mid_update ok\n");
+}
+
 static void test_retained_batch_rejects_foreign_data(void)
 {
-    /* Damaged payload, damaged header, power loss: only the card counts. */
-    for (int damage = 0; damage < 3; damage++) {
+    /* Damaged payload, damaged header, power loss, or records an older image wrote
+     * in the meantime: only the card counts. */
+    for (int damage = 0; damage < 4; damage++) {
         disk_reset();
         ram_reset();
         CHECK(sd_mount() == 0);
@@ -1462,6 +1486,10 @@ static void test_retained_batch_rejects_foreign_data(void)
             retained_batch.payload[4 * RAW_AUDIO_PACKET_BYTES] ^= 1U;
         } else if (damage == 1) {
             retained_batch.packets = 5000;
+        } else if (damage == 3) {
+            retained_batch.payload[0] ^= 1U;
+            retained_batch.payload_crc = crc32_ieee(retained_batch.payload, 5 * RAW_AUDIO_PACKET_BYTES);
+            retained_batch.header_crc = retained_batch_header_crc();
         }
         if (damage == 2) {
             ram_reset();
@@ -1689,6 +1717,7 @@ int main(void)
     test_advance_rules();
     test_timed_flush_policy();
     test_retained_batch_survives_reset();
+    test_retained_batch_reset_mid_update();
     test_retained_batch_rejects_foreign_data();
     test_full_live_batch_single_write();
     test_peek_info_never_writes();
