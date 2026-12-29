@@ -577,6 +577,32 @@ async def test_first_notes_by_request_on_old_speech_deliver_once(strict, deliver
     assert len(delivery.sent) == 1
 
 
+@pytest.mark.parametrize('late', [False, True])
+@pytest.mark.parametrize('trigger, asked', [(ProcessingTrigger.CAPTURE_END, False), (ProcessingTrigger.MERGE, True)])
+def test_quiet_first_notes_wake_the_memory_stage(strict, delivery, monkeypatch, trigger, asked, late):
+    strict.rows[C] = derived(finished_at=AT, structured={}, v3_speech_landed_at=AT)
+    monkeypatch.setattr(processing.models, 'notes_mode', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(processing, 'enqueue', Mock())
+    wake = Mock(side_effect=RuntimeError)  # A lost wake must not fail notes that are already stored.
+    monkeypatch.setattr(processing, 'enqueue_memory', wake)
+    conversation = SimpleNamespace(id='c', is_locked=False, finished_at=AT, model_dump=lambda: dict(strict.rows[C]))
+
+    def write(uid, language, conversation, *, persistence_observer, **kwargs):
+        notes = {'status': 'completed', 'structured': {'title': 'Plan', 'overview': 'Notes'}}
+        quiet = processing.fence.stage_quiet_notes(strict.rows[C], notes, [])
+        strict.rows[C].update(notes)
+        processing.fence.record_persistence_outcome(uid, 'c', None, quiet=quiet)
+        persistence_observer(True)
+        if late:
+            raise RequestDeadlineExceeded('memory')
+        return SimpleNamespace(status='completed', home_hidden=False, structured=SimpleNamespace(title='Plan'))
+
+    with pytest.raises(RequestDeadlineExceeded) if late else nullcontext():
+        processing.run_external(write, 'synthetic', 'en', conversation, trigger=trigger)
+    assert bool(strict.rows[C].get('v3_memory_pending')) is not asked
+    assert wake.call_count == (0 if asked else 1)
+
+
 def test_explicit_retry_settle_wakes_the_owner_to_deliver(monkeypatch):
     monkeypatch.setattr(processing.leases, 'acquire', lambda *a: 'token')
     monkeypatch.setattr(processing.leases, 'keepalive', lambda *a: nullcontext())

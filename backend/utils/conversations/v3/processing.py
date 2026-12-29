@@ -15,7 +15,7 @@ from utils.conversations.processing_retry import ProcessingNotCompleted
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.summary_delivery import present
 from utils.conversations.v3 import Conflict, models, policy
-from utils.conversations.v3.triggers import enqueue
+from utils.conversations.v3.triggers import enqueue, enqueue_memory
 from utils.llm.notes_observability import notes_stage
 from utils.other.request_deadline import RequestDeadlineExceeded
 from utils.observability.fallback import record_fallback
@@ -75,7 +75,7 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
     backfilled = bool(row.get('backfilled'))
     backfill_prior: dict | None = {} if backfilled else None
     persisted = []
-    armed = False
+    armed = quiet = False
     observer = kwargs.pop('persistence_observer', None)
 
     def observed(current):
@@ -129,6 +129,7 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                             notes=True,
                             content_hash=content_hash,
                         )
+                        quiet = fence.persisted_quietly()
                     except Conflict as settle_error:
                         raise error from settle_error
                     raise
@@ -154,6 +155,7 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                     notes=not transcript_only,
                     content_hash=content_hash,
                 )
+                quiet = fence.persisted_quietly()
             except Conflict as error:
                 if str(error) != 'processing_source_changed':
                     raise
@@ -167,6 +169,12 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
             return result
     finally:
         leases.release(uid, 'summary-' + conversation.id, token)
+        if quiet:
+            # Quiet notes leave their memories to the memory stage, as in the builder's drain.
+            try:
+                enqueue_memory(uid)
+            except Exception as error:
+                logger.warning('event=v3_quiet_memory outcome=wake_error exception_type=%s', type(error).__name__)
         if armed:
             # Retry/reprocess settles outside the builder's drain: wake the owner so the drain delivers
             # the conversation-created fanout. A lost wake waits for the owner's next reconcile.
