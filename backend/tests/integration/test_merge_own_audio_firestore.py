@@ -64,7 +64,7 @@ def world(monkeypatch, tmp_path):
 
 def test_closing_manual_admission_does_not_interrupt_an_accepted_merge(world, monkeypatch):
     world.ordinary('a', (0, 10, 1))
-    world.ordinary('b', (100, 10, 2))
+    world.v3('b', 'rec', 100, 10, 2)
     world.seed()
     job = conversation_merge_jobs.admit(world.uid, ['a', 'b'], False)
     assert job

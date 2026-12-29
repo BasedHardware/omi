@@ -106,7 +106,6 @@ def conv():
         "firebase_admin.credentials": AutoMockModule("firebase_admin.credentials"),
         "firebase_admin.firestore": AutoMockModule("firebase_admin.firestore"),
         "google.cloud.firestore": AutoMockModule("google.cloud.firestore"),
-        "google.cloud.firestore_v1": AutoMockModule("google.cloud.firestore_v1"),
         "utils.other.endpoints": endpoints_stub,
         "utils.other.storage": AutoMockModule("utils.other.storage"),
         "utils.other.object_lake": object_lake_stub,
