@@ -307,10 +307,12 @@ static void z_reset_all(void)
     cached_ring_id = 0;
     info_requested = 0;
     read_request_pending = 0;
-    atomic_set(&stop_requested, 0);
 #ifdef OMI_CV1_BASELINE_STORAGE_SOURCE
+    atomic_set(&stop_requested, 0);
     reset_transfer_state();
 #else
+    atomic_set(&read_generation, 0);
+    worker_read_generation = 0;
     reset_transfer_state(NULL);
 #endif
     info_deadline = read_deadline = 0;
@@ -520,6 +522,44 @@ static void test_clear_terminates_read(void)
 }
 
 #ifndef OMI_CV1_BASELINE_STORAGE_SOURCE
+static void test_stop_before_read_begins(void)
+{
+    uint8_t read[9] = {CMD_RING_READ};
+    uint8_t stop = CMD_STOP_SYNC;
+    for (int queued = 0; queued <= 1; queued++) {
+        z_reset_all();
+        z_connect(&z_conn_b);
+        z_sd_ready = false;
+        z_send_cmd(&z_conn_b, read, sizeof(read));
+        if (!queued) {
+            z_run(1);
+            CHECK(read_request_pending && read_deadline > 0);
+        }
+        z_send_cmd(&z_conn_b, &stop, 1);
+        z_sd_ready = true;
+        z_run(3);
+        CHECK(!read_request_pending && read_deadline == 0);
+        CHECK(z_read_calls == 0 && z_bulk_starts == 0);
+        CHECK(z_find_notify(NOTIFY_READ_BEGIN, &z_conn_b, 0) < 0);
+        CHECK(z_find_notify(NOTIFY_DATA, &z_conn_b, 0) < 0);
+        CHECK(z_advance_calls == 0 && z_sd.read_seq == 0);
+    }
+
+    /* A fresh READ can arrive before the worker observes the stop. */
+    z_reset_all();
+    z_connect(&z_conn_b);
+    z_send_cmd(&z_conn_b, read, sizeof(read));
+    z_send_cmd(&z_conn_b, &stop, 1);
+    sys_put_be64(37, read + 1);
+    z_send_cmd(&z_conn_b, read, sizeof(read));
+    z_run(3);
+    int begin = z_find_notify(NOTIFY_READ_BEGIN, &z_conn_b, 0);
+    CHECK(begin >= 0 && sys_get_be64(z_notifies[begin].data + 1) == 37);
+    CHECK(z_read_calls == 1 && z_advance_calls == 0);
+    CHECK(!transfer_active && !z_fast_profile && z_conn_b.refs == 0);
+    printf("stop_before_read_begins ok\n");
+}
+
 static void test_empty_read_and_stop_profile(void)
 {
     z_reset_all();
@@ -678,6 +718,7 @@ int main(void)
     test_clear_terminates_read();
     test_status_polls_during_stalled_drain();
 #ifndef OMI_CV1_BASELINE_STORAGE_SOURCE
+    test_stop_before_read_begins();
     test_empty_read_and_stop_profile();
     test_idle_worker_waits_for_wake();
     test_read_error_ack_retries_on_nomem();
