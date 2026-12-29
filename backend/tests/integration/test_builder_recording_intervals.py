@@ -15,7 +15,7 @@ from tests.integration.test_conversations_v3_fewer_requests_firestore import (
     whole_prompt,
 )
 from utils.conversations import lifecycle, recording_intervals
-from utils.conversations.v3 import Conflict, service
+from utils.conversations.v3 import service
 
 
 def complete(arm, rid):
@@ -51,6 +51,17 @@ def complete(arm, rid):
         'earlier',
         'pending',
         'outside',
+        'append',
+        'unplaced',
+        'unplaced_other',
+        'unplaced_outside',
+        'mixed_timeout',
+        'mixed_overflow',
+        'mixed_sync',
+        'old_overflow',
+        'old_malformed',
+        'mixed',
+        'overflow_race',
         'unrelated',
         'unknown_actor',
         'kept_by_merge',
@@ -73,12 +84,20 @@ async def test_new_recording(pair, monkeypatch, case):
     a: dict = recording('a', DAY, 12)
     arm.coll.document('a').set(a)
     start = DAY + timedelta(seconds=-3 if case == 'earlier' else 1)
-    b: dict = recording('b', start, 24 if case == 'outside' else 12, sync_live_target=False, sync_content_revision=1)
+    b: dict = recording(
+        'b',
+        start,
+        24 if case in ('outside', 'append', 'unplaced_outside') else 12,
+        sync_live_target=False,
+        sync_content_revision=1,
+    )
     for i, line in enumerate(b['transcript_segments']):
         line['speaker_id_scope'] = 'sync:device'
+        if case.startswith('unplaced'):
+            line['audio_alignment'] = 'unplaced'
         line['text'] = (
             a['transcript_segments'][i]['text']
-            if i < 12 and case != 'unrelated'
+            if i < 12 and case not in ('unrelated', 'unplaced_other')
             else f'This orchard has {i} green apple trees growing next to our house by the river bank'
         )
     ref = arm.coll.document('b')
@@ -102,13 +121,25 @@ async def test_new_recording(pair, monkeypatch, case):
         assert store.mark_pending(uid, 'b', firestore_client=arm.client)
     else:
         ref.set(b)
+    mixed = case.startswith('mixed') or case in ('old_malformed', 'old_overflow')
+    if mixed:
+        other: dict = recording('live', DAY + timedelta(hours=5), 12)
+        if case == 'mixed_sync':
+            for line in other['transcript_segments']:
+                line['speaker_id_scope'] = 'sync:other'
+        arm.coll.document('live').set(other)
+    if case in ('old_overflow', 'old_malformed', 'overflow_race'):
+        old = DAY - timedelta(days=400)
+        for i in range({'old_malformed': 1, 'old_overflow': 64, 'overflow_race': 65}[case]):
+            cut = dict(spans[0], start=old, end=None if case == 'old_malformed' else old + timedelta(seconds=5))
+            arm.coll.document(f'old{i}').set({'started_at': old, 'deleted_spans': [cut]})
     if case == 'unknown_actor':
         marker.set({'deleted_at': DAY})
     elif case in ('kept_by_merge', 'sync_merged_into', 'erased_with'):
         marker.update({case: 'survivor'})
     elif case == 'not_by_person':
         marker.update({'delete_scope': 'not_by_person'})
-    elif case == 'timeout':
+    elif case in ('timeout', 'mixed_timeout'):
         get = type(marker).get
 
         def read(doc, *args, **kw):
@@ -123,16 +154,16 @@ async def test_new_recording(pair, monkeypatch, case):
         original.update({'transcript_segments': [{'start': 0, 'end': 6}]})
     elif case == 'missing_id':
         original.update({'deleted_spans': [dict(spans[0], conversation_id=None)]})
-    elif case == 'malformed':
+    elif case in ('malformed', 'mixed', 'mixed_sync'):
         original.update({'deleted_spans': [dict(spans[0], end=DAY - timedelta(seconds=1))]})
-    elif case == 'overflow':
-        for i in range(64):
-            arm.coll.document(f'extra{i}').set({'deleted_spans': spans})
-    elif case == 'race':
+    elif case in ('overflow', 'mixed_overflow'):
+        for i in range(129):
+            arm.coll.document(f'extra{i}').set({'started_at': DAY, 'deleted_spans': spans})
+    elif case in ('race', 'overflow_race'):
         original.update({'deleted_spans': []})
 
     def outline(_, messages):
-        if case == 'race':
+        if case in ('race', 'overflow_race'):
             original.update({'deleted_spans': spans})
         return answer(messages, by=whole_prompt)
 
@@ -143,29 +174,66 @@ async def test_new_recording(pair, monkeypatch, case):
     monkeypatch.setattr(service, 'enqueue', Mock())
     races = Mock()
     monkeypatch.setattr(service.metrics, 'RACES', races)
-    retry = case in ('timeout', 'unreadable', 'missing_text', 'missing_id', 'malformed', 'overflow')
+    retry = case.startswith('mixed') or case in (
+        'timeout',
+        'unreadable',
+        'missing_text',
+        'missing_id',
+        'malformed',
+        'overflow',
+    )
+    race = case in ('race', 'overflow_race')
+    outcome = await service.reconcile(uid, background=True)
+    assert outcome == ('blocked' if retry else 'raced' if race else 'committed')
     if retry:
-        with pytest.raises(Conflict, match='^copy_evidence_unavailable$'):
-            await service.reconcile(uid, background=True)
-    else:
-        assert await service.reconcile(uid, background=True) == ('raced' if case == 'race' else 'committed')
+        lease = arm.user.collection('conversation_v3_leases').document('builder').get().to_dict()
+        assert lease['v3_blocked_reason'] == 'copy_evidence_unavailable' and lease['v3_backoff_until']
     assert ref.get().get('transcript_segments') == b['transcript_segments']
-    if retry or case in ('later', 'earlier', 'pending', 'race'):
-        assert not any(s.to_dict().get('v3_derived') for s in arm.coll.stream())
+    if mixed:
+        assert complete(arm, 'live')['v3_recording_ids'] == ['live']
+        assert model.called and 'of a about the plan' not in str(model.call_args_list)
+    if retry or race or mixed or case in ('later', 'earlier', 'pending', 'unplaced'):
+        assert not any(
+            s.to_dict().get('v3_derived') and 'b' in s.to_dict()['v3_recording_ids'] for s in arm.coll.stream()
+        )
         assert not ref.get().get('claims')
-        assert ref.get().get('v3_pending') == (retry or case == 'race')
-        summaries.assert_not_called()
-        if case == 'race':
-            assert model.called
-            races.labels.assert_called_once_with('source_changed')
-        else:
-            model.assert_not_called()
+        assert ref.get().get('v3_pending') == (retry or race)
+        if not mixed:
+            summaries.assert_not_called()
+            if race:
+                assert model.called
+                races.labels.assert_called_once_with('source_changed')
+            else:
+                model.assert_not_called()
         return
     result = complete(arm, 'b')
-    expected = b['transcript_segments'][12:] if case == 'outside' else b['transcript_segments']
+    expected = (
+        b['transcript_segments'][12:] if case in ('outside', 'append', 'unplaced_outside') else b['transcript_segments']
+    )
     assert [s['text'] for s in result['transcript_segments']] == [s['text'] for s in expected]
-    if case == 'outside':
+    if case in ('outside', 'append', 'unplaced_outside'):
         assert model.called and 'Synthetic line' not in str(model.call_args_list)
+        if case == 'append':
+            lines = b['transcript_segments']
+            for i in range(24, 27):
+                lines.append(
+                    dict(lines[-1], id=f'b-s{i}', text=f'Harvest {i} begins tomorrow', start=i * 8, end=i * 8 + 6)
+                )
+            ref.update(
+                {
+                    'transcript_segments': lines,
+                    'finished_at': start + timedelta(seconds=214),
+                    'sync_content_revision': 2,
+                }
+            )
+        assert store.mark_pending(uid, 'b', firestore_client=arm.client)
+        model.reset_mock()
+        assert await service.reconcile(uid, background=True) == 'committed'
+        cards = [store.decode_row(uid, s) for s in arm.coll.stream() if s.to_dict().get('v3_derived')]
+        words = [line['text'] for card in cards if card for line in card['transcript_segments']]
+        assert words and 'Synthetic line' not in str(words) and 'Synthetic line' not in str(model.call_args_list)
+        if case == 'append':
+            assert 'Harvest 26 begins tomorrow' in words
 
 
 @pytest.mark.asyncio

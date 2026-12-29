@@ -135,6 +135,7 @@ BLOCKED = frozenset(
         'v3_multipart_budget',
         'v3_multipart_writer_disabled',
         'recording_decode_unavailable',
+        'copy_evidence_unavailable',
         'account_deletion',
         'document_too_large',
         'request_too_large',
@@ -1964,16 +1965,14 @@ def _resolve_quarantine_anchor(uid, recordings):
     )
 
 
-async def _builder_evidence(uid, eligible, existing, derive):
+async def _builder_evidence(uid, eligible, existing, recordings, derive):
     if any(recording_intervals.has_sync(r) for r in eligible):
-        return await run_blocking(
-            db_executor, recording_intervals.builder_evidence, uid, eligible, existing, derive=derive
-        )
-    return {}
+        select = recording_intervals.builder_evidence
+        return await run_blocking(db_executor, select, uid, eligible, existing, recordings, derive=derive)
+    return {}, set()
 
 
 async def _select_outline_groups(groups, recordings, eligible, existing, conversation_id, copies):
-    # Both outline policies must skip paid work before building prompts or consulting a paid cache.
     for group in groups:
         if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
             group['_v3_historical'] = True
@@ -2201,7 +2200,7 @@ async def reconcile(
             return 'stored'
         now = datetime.now(timezone.utc)
         eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
-        copies = await _builder_evidence(uid, eligible, existing, derive)
+        copies, held_sync = await _builder_evidence(uid, eligible, existing, recordings, derive)
         if not derive and not on_open:
             # Trial telemetry (SCA-6161): age of the pending rows this live pass already loaded, from
             # v3_pending_since. Same rows, no extra read. Backfill/derive and single-conversation
@@ -2499,6 +2498,7 @@ async def reconcile(
             now=now,
         )
         pass_timing.mark('after')
+        recording_intervals.require_available(held_sync)
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('committed').inc())
         deferred = preview_wakes(rows, recordings)
     except Conflict as error:

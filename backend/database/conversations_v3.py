@@ -2800,9 +2800,8 @@ def commit_projection(
         observed = {}
         batch_moved = set()
         staged.clear()
-        staged.update(
-            rows=[row for raw, row in zip(batch_rows, batch_prepared) if not raw.get('deleted')], recordings={}
-        )
+        staged['rows'] = [row for raw, row in zip(batch_rows, batch_prepared) if not raw.get('deleted')]
+        staged['recordings'] = {}
         now = datetime.now(timezone.utc)
         lease_snapshot = held.get(transaction=tx)
         lease = lease_snapshot.to_dict() or {}
@@ -3363,9 +3362,8 @@ def commit_projection(
                 metrics.safe_metric(lambda row=row: metrics.terminal_failure(row.get('v3_process_failure_reason')))
                 summary_auto_retry_arm.arm_after_commit(uid, row, firestore_client=client)
         if index != len(batches) - 1:
-            # Read back only after our commit; any external race is checked
-            # again by the next transaction's revision fence. Pending stays
-            # set until the final batch, so an interrupted prefix self-heals.
+            # Read back after our commit. The next transaction fences external changes.
+            # Pending stays set until the final batch, so an interrupted prefix self-heals.
             for rid in recordings:
                 snapshot = coll.document(rid).get()
                 current = snapshot.to_dict() or {}
@@ -3412,6 +3410,8 @@ def commit_projection(
                         )
                         raise Conflict('source_changed')
                     moved.add(rid)
+                else:
+                    recording_intervals.advance_evidence(recordings, rid, snapshot.update_time)
                 recordings[rid] = {
                     **recordings[rid],
                     'claims': current.get('claims') or [],

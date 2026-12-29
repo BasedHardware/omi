@@ -104,6 +104,17 @@ def _timed(row):
         yield segment, origin + timedelta(seconds=start), origin + timedelta(seconds=end)
 
 
+def _window(targets):
+    left = min(instant(r['started_at']) for r in targets) - sync_repeats.WINDOW
+    ends = []
+    for row in targets:
+        ends.append(instant(row.get('finished_at') or row['started_at']))
+        ends.extend(b for _, _, b in _timed(row) if b is not None)
+        ends.extend(b for _, b in cut_windows(row))
+        ends.extend(instant(c['end']) for c in row.get('claims') or () if c.get('end'))
+    return left, max(ends) + sync_repeats.WINDOW
+
+
 def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None, transaction=None):
     """None means incomplete. Two separate queries include documents that lack the other field."""
     targets = [
@@ -129,28 +140,18 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
         client = client if client is not None else get_firestore_client()
         coll = client.collection('users').document(uid).collection('conversations')
         found = {}
-        overflow = False
-        for field in _FIELDS:
-            docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65)
-            overflow |= len(docs) == 65
-            found.update((doc.id, doc) for doc in docs)
-            if versions is not None:
-                versions.update(((field, d.id), d.update_time) for d in docs)
-        # A builder must fence the entire result, including an empty one. The bounded
-        # time fallback used by readers cannot establish that no range was added.
-        if versions is not None and overflow:
-            return None
-        if transaction is not None or not found:
+        # Repeat the chosen query and clock bounds even when selection emptied the input.
+        recheck = versions if transaction is not None else None
+        bounded = recheck is not None and recheck['bounded']
+        if not bounded:
+            for field in _FIELDS:
+                docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65)
+                bounded |= len(docs) == 65
+                found.update((doc.id, doc) for doc in docs)
+        if not found and versions is None:
             return {}
-        left = min(instant(r['started_at']) for r in targets) - sync_repeats.WINDOW
-        ends = []
-        for row in targets:
-            ends.append(instant(row.get('finished_at') or row['started_at']))
-            ends.extend(b for _, _, b in _timed(row) if b is not None)
-            ends.extend(b for _, b in cut_windows(row))
-            ends.extend(instant(c['end']) for c in row.get('claims') or () if c.get('end'))
-        right = max(ends) + sync_repeats.WINDOW
-        if overflow:
+        left, right = recheck['window'] if recheck is not None else _window(targets)
+        if bounded:
             query = coll.where(filter=FieldFilter('started_at', '>=', left - timedelta(days=1)))
             docs = read(query.where(filter=FieldFilter('started_at', '<=', right)), _LIMIT)
             if len(docs) == _LIMIT:
@@ -159,7 +160,22 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
         near = {}
         for rid, doc in found.items():
             raw = doc.to_dict()
-            if any(a < right and b > left for a, b in cut_windows(raw)):
+            try:
+                cuts = cut_windows(raw)
+            except (ValueError, OverflowError):
+                if versions is None:
+                    raise
+                start = instant(raw['started_at'])
+                end = instant(raw['finished_at']) if raw.get('finished_at') else start + timedelta(days=1)
+                if end < left or start > right:
+                    continue
+                raise
+            if any(a < right and b > left for a, b in cuts):
+                if versions is not None:
+                    origin = instant(raw['started_at'])
+                    if bounded and not left - timedelta(days=1) <= origin <= right:
+                        # A known overlap outside the bounded reread cannot be fenced.
+                        return None
                 if raw.get('owner_uid', uid) != uid or raw.get('data_protection_level') == 'private':
                     return None
                 if versions is not None and any(
@@ -167,7 +183,9 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 ):
                     return None
                 near[rid] = doc
-        if not near:
+        if versions is not None:
+            versions.update(window=(left, right), bounded=bounded, near={rid: d.update_time for rid, d in near.items()})
+        if transaction is not None or not near:
             return {}
         if budget:
             budget.charge(len(near))
@@ -238,18 +256,19 @@ def line_key(segment):
     return tuple(segment.get(k) for k in ('id', 'start', 'end', 'text', 'speaker_id_scope'))
 
 
-def matching_lines(row, sources):
+def matching_lines(row, sources, *, builder=False):
     """Pure mapping from origin to whole copy lines on the absolute clock."""
-    sync = []
+    sync, unplaced = [], []
     result = {}
     for s, a, b in _timed(row):
         if not sync_repeats.is_sync(s, row):
             continue
         if a is None:
-            result.setdefault(None, {})[line_key(s)] = (
-                instant(row['started_at']),
-                instant(row.get('finished_at') or row['started_at']),
-            )
+            span = instant(row['started_at']), instant(row.get('finished_at') or row['started_at'])
+            if builder and sources and s.get('audio_alignment') == 'unplaced':
+                unplaced.append((s, span))
+            else:
+                result.setdefault(None, {})[line_key(s)] = span
             continue
         sync.append(dict(start=a, end=b, text=s['text'], segment=s, conversation_id=row['id']))
     sync.sort(key=lambda line: line['start'])
@@ -268,6 +287,17 @@ def matching_lines(row, sources):
     if sources is None:
         covers[None] = []
     for cid, candidates in covers.items():
+        # An unplaced line has no trustworthy offset. Require identical words on a nearby cut.
+        for segment, (a, b) in unplaced:
+            tokens = sync_repeats.Cover(a, b, segment['text']).tokens
+            if tokens and any(
+                c.tokens == tokens and c.start < b + sync_repeats.WINDOW and c.end > a - sync_repeats.WINDOW
+                for c in candidates
+            ):
+                # The planner uses the stored offsets for claims even when playback is unplaced.
+                start = a + timedelta(seconds=float(segment.get('start') or 0))
+                end = a + timedelta(seconds=float(segment.get('end') or 0))
+                result.setdefault(cid, {})[line_key(segment)] = (start, max(end, start + timedelta(microseconds=1)))
         matches = sync_repeats.hide(sync, candidates, recordings={row['id']: row})
         for line, match in zip(sync, matches, strict=True):
             a, b = line['start'], line['end']
@@ -287,28 +317,32 @@ def matching_lines(row, sources):
     return result
 
 
+def _claimed(claim, a, b):
+    if claim.get('start') is None or claim.get('end') is None:
+        return True
+    start, end = instant(claim['start']), instant(claim['end'])
+    return start < b and max(end, start + timedelta(microseconds=1)) > a
+
+
 def selection(row, sources, *, card=None, existing=None, new_card=False):
     target = row if card is None else card
     ranges = own_windows(row, target.get('id')) if card is not None else cut_windows(row)
     # The prompt sees the same decoded rows we already selected before grouping.
-    if (existing is not None and '_v3_evidence' in row) or not has_sync(row) or sources == {}:
+    if not has_sync(row) or sources == {} or (existing is not None and '_v3_evidence' in row and not row.get('claims')):
         return ranges, {}
     created = target.get('_v3_created') if existing is not None else getattr(target, 'created', None)
     now = datetime.now(timezone.utc)
     omitted = {}
-    for cid, lines in matching_lines(row, sources).items():
+    for cid, lines in matching_lines(row, sources, builder=new_card or existing is not None).items():
         if new_card and cid not in sources.records and len(sources.records) >= 64:
-            raise Conflict('copy_evidence_unavailable')
+            sources.incomplete = True
+            break
         mark = None if sources is None else sources.record(cid)
         for key, (a, b) in lines.items():
             at = created
             if existing is not None and card is None:
                 # Background passes can contain both prior cards and first outlines.
-                owners = {
-                    c['conversation_id']
-                    for c in row.get('claims') or ()
-                    if instant(c['start']) < b and instant(c['end']) > a
-                }
+                owners = {c['conversation_id'] for c in row.get('claims') or () if _claimed(c, a, b)}
                 at = (
                     now
                     if not owners
@@ -319,47 +353,97 @@ def selection(row, sources, *, card=None, existing=None, new_card=False):
                 # Shared by every projection in the export page, including project_card.
                 sources.incomplete = True
             DECISIONS.labels(decision).inc()
+            if new_card and any(_claimed(c, a, b) for c in row.get('claims') or ()):
+                continue
             if decision in ('later', 'unavailable'):
                 omitted[key] = a, b
     return ranges, omitted
 
 
-def builder_evidence(uid, eligible, existing, *, derive):
-    """Select on decoded inputs before grouping. Published recordings retain their claims and anchors."""
-    linked = {rid for card in existing.values() for rid in recording_ids(card)}
+def require_available(held):
+    if held:
+        raise Conflict('copy_evidence_unavailable')
+
+
+def _exclude_held(held, recordings, existing, eligible):
+    # A card and its claimed sources must be replanned together. Leave the whole linked set untouched.
+    while True:
+        cards = {cid for cid, card in existing.items() if held.intersection(recording_ids(card))}
+        cards.update(c['conversation_id'] for rid in held for c in recordings.get(rid, {}).get('claims') or ())
+        linked = {rid for cid in cards for rid in recording_ids(existing.get(cid, {}))}
+        linked.update(
+            rid
+            for rid, row in recordings.items()
+            if any(c['conversation_id'] in cards for c in row.get('claims') or ())
+        )
+        if linked <= held:
+            break
+        held.update(linked)
+    eligible[:] = [r for r in eligible if r['id'] not in held]
+    if not eligible:
+        require_available(held)
+    for rid in held:
+        recordings.pop(rid, None)
+    for cid in cards:
+        existing.pop(cid, None)
+
+
+def builder_evidence(uid, eligible, existing, recordings, *, derive):
+    """Select unclaimed lines on decoded inputs before grouping. Never change stored speech."""
     fresh = [
         row
         for row in eligible
         if not derive
-        and not row.get('claims')
         and not shows_deletion(row)
-        and row['id'] not in linked
         and isinstance(row.get('transcript_segments'), list)
         and has_sync(row)
+        and all(c.get('start') is not None and c.get('end') is not None for c in row.get('claims') or ())
     ]
     versions = {} if fresh else None
     sources = evidence(uid, eligible, versions=versions)
+    held = set()
     for row in fresh:
-        if sources is None:
-            raise Conflict('copy_evidence_unavailable')
-        row['_v3_evidence'] = versions
-        _, omitted = selection(row, sources, new_card=True)
-        if sources and sources.incomplete:
-            raise Conflict('copy_evidence_unavailable')
+        probe, local = versions, sources
+        if local is None and len(fresh) > 1:
+            # A page can exceed its evidence budget or contain a bad cut near just one source.
+            probe = {}
+            local = evidence(uid, [row], versions=probe)
+        if local is None:
+            held.add(row['id'])
+            continue
+        if local:
+            local.incomplete = False
+        _, omitted = selection(row, local, new_card=True)
+        if local and local.incomplete:
+            held.add(row['id'])
+            continue
+        row['_v3_evidence'] = probe
         if omitted:
             row['_v3_exact_capture_input'] = True
             row['transcript_segments'] = [s for s in row['transcript_segments'] if line_key(s) not in omitted]
-    return sources
+    if held:
+        _exclude_held(held, recordings, existing, eligible)
+    return sources, held
 
 
 def check_builder_evidence(uid, recordings, client, transaction):
+    checked = set()
     for row in recordings.values():
-        # outline.SETTLE_UNTIL excludes the whole recording from this plan and keeps it pending.
-        # Its next pass must read fresh evidence before it can contribute to a card.
-        if '_v3_evidence' in row and not row.get('_v3_settle_until'):
-            current = {}
-            if evidence(uid, [], client=client, versions=current, transaction=transaction) is None:
-                raise Conflict('copy_evidence_unavailable')
-            if current != row['_v3_evidence']:
-                raise Conflict('source_changed')
-            break
+        # A settling recording contributes nothing to this plan and will be checked on its next pass.
+        probe = row.get('_v3_evidence')
+        if probe is None or id(probe) in checked or row.get('_v3_settle_until'):
+            continue
+        checked.add(id(probe))
+        current = dict(probe)
+        if evidence(uid, [], client=client, versions=current, transaction=transaction) is None:
+            raise Conflict('copy_evidence_unavailable')
+        if current != probe:
+            raise Conflict('source_changed')
+
+
+def advance_evidence(recordings, rid, revision):
+    """A verified inter-batch readback can advance a source written by this commit."""
+    for row in recordings.values():
+        probe = row.get('_v3_evidence')
+        if probe and rid in probe['near']:
+            probe['near'][rid] = revision

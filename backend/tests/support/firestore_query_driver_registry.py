@@ -234,7 +234,7 @@ BODY_DIGEST = {
     'database.merged_sources.recheck': '60b2d16683b758836fa5b50c3f2f4047a5cdf8fc293bd242c3f9459d79959c66',
     'database.merged_sources.claim': 'f06d37186368b34b923ce20a9b2ae8b682e22121d934f4742eef4293e4dbca31',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
-    'database.conversations_v3.commit_projection': 'cb64f9ed5443ec0e5749264d1523f02293e45f9906f7d2299c6f619dca5458bd',
+    'database.conversations_v3.commit_projection': 'a752879334c890ee0ad5cb9ca66c2d6019ce7d09c221893f0a78db27dcbc5565',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
@@ -522,8 +522,8 @@ _add(
         neutrals={
             'budget': (None, 'Only limits elapsed time and charges the same documents'),
             'cards': (False, 'Input selection only, same queries for recording references'),
-            'versions': (None, 'Builder records update times and refuses overflow before the fallback'),
-            'transaction': (None, 'Commit repeats only the two masked range queries'),
+            'versions': (None, 'Builder records the selected query bounds and update times'),
+            'transaction': (None, 'Commit repeats the range queries or their bounded fallback'),
         },
         setup=_range_page,
     )
@@ -4604,7 +4604,7 @@ for entry in (
         'Re-reviewed 2026-12-26: a commit reads the tombstones of the recordings that join a conversation, by ID in one '
         'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query. '
         'Task removals use the conversation snapshot already read by the revision fence. '
-        'New sync inputs recheck the two bounded recording interval queries in the transaction before writes.',
+        'Sync inputs recheck the same bounded interval queries before writes. Verified batch readback advances revisions.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
