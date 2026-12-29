@@ -1,3 +1,5 @@
+[English](CONTRIBUTING.md) | [اردو](CONTRIBUTING.ur.md)
+
 # Contributing to Omi
 
 ## Choose your path
