@@ -64,7 +64,7 @@ from config import historical_tier
 from config.firestore_read_levers import lever_enabled
 from config import reliability_experiments
 from config import play_billing as play_billing_config
-from utils.conversations import historical_projection, home_step, transcribing_hold, wider_delete
+from utils.conversations import historical_projection, home_step, transcribing_hold, transcript_preview, wider_delete
 from utils.conversations.list_filters import aware_datetime, reject_oversized_filter
 from database.vector_db import (
     delete_action_item_vector,
@@ -2425,26 +2425,7 @@ def get_conversation_by_id(
             model = Conversation.model_validate(projected)
         except ValidationError:
             raise HTTPException(status_code=503, detail='transcript_unavailable') from None
-        preview = model.model_dump(
-            mode='json',
-            include={
-                'id',
-                'created_at',
-                'started_at',
-                'finished_at',
-                'source',
-                'status',
-                'discarded',
-                'structured',
-                'apps_results',
-            },
-        )
-        preview['transcript_unavailable'] = True
-        return JSONResponse(
-            status_code=503,
-            headers={'Cache-Control': 'no-store'},
-            content={'detail': 'transcript_unavailable', 'conversation': preview},
-        )
+        return transcript_preview.summary_only(model)
     _assert_detail_request(conversation, source, include_discarded)
     if isinstance(conversation, media_disclosure.IntervalView):
         return conversation
