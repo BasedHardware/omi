@@ -18,6 +18,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import FailedPrecondition, NotFound
+from prometheus_client import REGISTRY
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
 import database.button_agents as button_agents_db
@@ -715,7 +716,14 @@ def test_webhook_delivery_check(client, db, webhook_server, delays, monkeypatch,
     monkeypatch.setattr(lead_agent_db, 'record_delivery_error', record)
     breaker = MagicMock()
     monkeypatch.setattr(voice_inbox, 'get_webhook_circuit_breaker', lambda _: breaker)
+    labels = {
+        'event_type': 'voice_prompt',
+        'result': 'unavailable' if isinstance(decisions[-1], OSError) else 'blocked',
+    }
+    name = 'omi_webhook_delivery_checks_total'
+    before = REGISTRY.get_sample_value(name, labels) or 0
     _deliver(client)
+    assert REGISTRY.get_sample_value(name, labels) == before + len(decisions) - posts
     assert delays == waits
     assert len(webhook_server.requests) == posts
     assert check.call_args_list == [call(UID, fresh=True)] * len(decisions)
@@ -733,7 +741,7 @@ async def test_delivery_check_time_does_not_reduce_receiver_timeout(public_dns, 
         public_dns['agent.example.com'].append('1.1.1.1')
     attempts = []
 
-    async def slow_check(uid):
+    async def slow_check(uid, *, event_type):
         await asyncio.sleep(0.3)
 
     async def respond(request):
