@@ -105,9 +105,9 @@ def search(monkeypatch):
     monkeypatch.setattr(db, 'prepare_mcp_card_for_read', prepare)
     monkeypatch.setattr(conversations.media_disclosure, 'visible_cards', disclose)
 
-    def run():
+    def run(*, mcp_search=False):
         return conversations.search_conversation_hits(
-            'owner', 'query', limit=5, start_dt=None, end_dt=None
+            'owner', 'query', limit=5, start_dt=None, end_dt=None, mcp_search=mcp_search
         ).conversations
 
     return SimpleNamespace(run=run, steps=steps, calls=calls, reads=reads, clock=clock, ids=ids, faults=faults)
@@ -141,6 +141,21 @@ def test_summed_steps_do_not_change_reads_or_results(search):
     }
     search.calls.labels.assert_called_once_with('1_5', '1_5', 'ok')
     search.calls.labels.return_value.inc.assert_called_once_with()
+
+
+def test_only_hosted_search_reports_disclosure_budget(search, monkeypatch):
+    observed = []
+    monkeypatch.setattr(
+        conversations.ListReadBudget, 'observe', lambda budget, outcome: observed.append((budget.route, outcome))
+    )
+    expected = search.run()
+    assert observed == []
+    assert search.run(mcp_search=True) == expected
+    search.faults['privacy_disclosure'] = db.transcript_multipart.MultipartReadExpired()
+    with pytest.raises(ToolExecutionError) as error:
+        search.run(mcp_search=True)
+    assert error.value.http_status == 503
+    assert observed == [('mcp-conversation-search', 'complete'), ('mcp-conversation-search', 'error')]
 
 
 def test_inline_only(search):

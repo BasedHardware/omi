@@ -287,7 +287,16 @@ def test_card_source_deadline_retries_both_references_before_disclosure(page, ca
         assert [row['id'] for row in response.json()] == [str(i) for i in range(1, 12)]
 
 
-@pytest.mark.parametrize('route,remaining,expected', [('developer-conversations', 1, 1), ('mcp', 24, 2)])
+@pytest.mark.parametrize(
+    'route,remaining,expected',
+    [
+        ('developer-conversations', 1, 1),
+        ('mcp-conversation-search', 24, 4),
+        ('mcp-conversation-search', 5, 3),
+        ('mcp-conversation-search', 1, 1),
+        ('mcp', 24, 2),
+    ],
+)
 def test_source_retry_respects_clock_and_other_routes(route, remaining, expected):
     now = [0]
     budget = ListReadBudget(route=route, deadline_monotonic=24, clock=lambda: now[0])

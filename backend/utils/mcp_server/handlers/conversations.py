@@ -1356,7 +1356,11 @@ def search_conversation_hits(
     vector_ids = [str(cid) for cid in vector_ids or []]
     keyword_ids = [str(cid) for cid in keyword_ids or []]
 
-    budget = ListReadBudget(deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS)
+    budget = ListReadBudget(
+        deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS,
+        started_monotonic=started,
+        route='mcp-conversation-search' if mcp_search else '',
+    )
 
     # Recheck hydrated dates so stale indexes cannot widen the authorized window.
     @search_timing.timed_hydration
@@ -1383,10 +1387,16 @@ def search_conversation_hits(
         ]
 
     ranked = search_views.merge_search_ids(vector_ids, keyword_ids, len(vector_ids) + len(keyword_ids))
-    conversations = hydrate(ranked[:limit])
-    if len(conversations) < limit and len(ranked) > limit:
-        # Backfill stale index hits from at most another limit ids.
-        conversations += hydrate(ranked[limit:])
+    outcome = 'error'
+    try:
+        conversations = hydrate(ranked[:limit])
+        if len(conversations) < limit and len(ranked) > limit:
+            # Backfill stale index hits from at most another limit ids.
+            conversations += hydrate(ranked[limit:])
+        outcome = 'complete'
+    finally:
+        if mcp_search:
+            budget.observe(outcome)
     # Degraded when either index could not be asked, or no semantic hit survived hydration.
     if not keyword_ok or (
         semantic_on and (not vectors_ok or not any(str(c.get('id')) in set(vector_ids) for c in conversations))
