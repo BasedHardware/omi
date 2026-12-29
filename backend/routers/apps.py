@@ -311,7 +311,7 @@ def _prepare_catalog_tool_review(app: dict, updates: dict) -> None:
 
 
 def _invalidate_catalog_update(app: dict, updates: dict) -> None:
-    if (app.get('approved') and not app.get('private')) or app.get('has_draft'):
+    if (app.get('approved') and (not app.get('private') or updates.get('private') is False)) or app.get('has_draft'):
         invalidate_approved_apps_cache()
     if app.get('is_popular') and ('approved' in updates or 'is_popular' in updates or 'private' in updates):
         invalidate_popular_apps_cache()
@@ -3108,6 +3108,7 @@ def set_app_popular(app_id: str, value: bool = Query(...), secret_key: str = Hea
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     if not set_app_popular_if_active_db(app_id, value):
         raise HTTPException(status_code=404, detail='App not found')
+    invalidate_approved_apps_cache()
     delete_app_cache_by_id(app_id)
     invalidate_popular_apps_cache()
     return {'status': 'ok'}

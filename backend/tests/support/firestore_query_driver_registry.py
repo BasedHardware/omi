@@ -335,7 +335,8 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-28: forwards extra_fields, which widens the select projection only; query shape unchanged.
     'database.action_items._harvest_legacy_docs': 'bd675660b1345dfba7fd8562342a91af774b1c7b303fa6cfd1192931a3baf28d',
     'database.action_items._probe_legacy_completion_rows': '57a375ed6e56cdd9c6156ef4cee5944dbfb089a2477844c5b9c52de9a3214a30',
-    'database.apps._fetch_public_approved_apps': 'dc2bc8f17ce102a65e8ab8a5f70e52914019e6bbd5528329c6a879aa85776ffd',
+    # Re-reviewed 2026-12-29. Only the catalog cache keys and return metadata changed.
+    'database.apps._fetch_public_approved_apps': 'a04948b9658bf5b83315dfbf50b5561ffde5a99f9fc0998861f28b4b7610225b',
     # Re-reviewed: quiet admission uses the shared speech clock; query/read shapes are unchanged.
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
@@ -1316,6 +1317,7 @@ _add(
         },
         patchers=(
             _memory_cache_passthrough('database.apps.get_memory_cache'),
+            _redis_noop('database.apps.public_catalog_generation'),
             _redis_noop('database.apps.get_public_approved_apps_cache'),
             _redis_noop('database.apps.set_public_approved_apps_cache'),
         ),

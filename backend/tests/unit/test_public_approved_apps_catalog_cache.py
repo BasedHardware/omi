@@ -33,6 +33,7 @@ from database import fsr_read_cache  # noqa: E402
 from database import redis_db  # noqa: E402
 from database.cache_manager import InMemoryCacheManager  # noqa: E402
 from routers import apps as apps_router  # noqa: E402
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
 from utils import apps as apps_utils  # noqa: E402
 
 KEY = redis_db.PUBLIC_APPROVED_APPS_CACHE_KEY
@@ -82,7 +83,9 @@ def test_catalog_is_fetched_once_per_process_and_kept_for_ten_minutes(catalog, r
     memory, firestore_reads = catalog
     redis_reads = []
     original = apps_db.get_public_approved_apps_cache
-    monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda: redis_reads.append(1) or original())
+    monkeypatch.setattr(
+        apps_db, 'get_public_approved_apps_cache', lambda generation: redis_reads.append(1) or original(generation)
+    )
 
     for _ in range(5):
         assert [a['id'] for a in apps_db.get_public_approved_apps_cached_db()] == ['a1', 'a2']
@@ -450,3 +453,125 @@ def test_v2_excludes_personas_and_keeps_reviews_separate(browse, monkeypatch):
         response = client.get('/v2/apps', params={'category': 'productivity', 'include_reviews': reviews})
         assert response.status_code == 200
         assert [(app['id'], app['rating_count']) for app in response.json()['data']] == [('a1', count)]
+
+
+def test_cold_review_mode_after_missed_approval_reloads_source_catalog(browse, catalog, monkeypatch):
+    rows, _, _, _ = browse
+    assert len(apps_utils.get_approved_available_apps()) == 2
+    stale = catalog[0].get(KEY)
+    rows['new'] = _app('new')
+    monkeypatch.setattr(apps_db, 'get_public_approved_apps_db', lambda: list(rows.values()))
+    catalog_cache.delete_public_approved_apps_cache()  # no local pub/sub delivery
+    # Another pod started filling the compressed entry before the approval.
+    catalog_cache.set_public_approved_apps_cache(stale, 600, stale.generation)
+
+    assert [app.id for app in apps_utils.get_approved_available_apps(True)] == ['a1', 'a2', 'new']
+    assert catalog[0].get(KEY).generation == catalog_cache.public_catalog_generation()
+
+
+def test_failed_generation_bump_retries_outside_writer_pool(browse, redis, monkeypatch):
+    rows, _, _, _ = browse
+    assert len(apps_utils.get_approved_available_apps()) == 2
+    rows['a1']['private'] = True
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
+    with monkeypatch.context() as writer:
+        exhausted = Mock()
+        exhausted.pipeline.side_effect = ConnectionError('writer pool full')
+        writer.setattr(redis_db, 'r', exhausted)
+        writer.setattr(redis_db, 'create_bounded_redis_client', lambda timeout: redis)
+        catalog_cache.delete_public_approved_apps_cache()
+
+    # This reader received no pub/sub message.
+    assert [app.id for app in apps_utils.get_approved_available_apps()] == ['a2']
+
+
+def test_failed_invalidation_surfaces_and_still_drops_local_views(browse, catalog, redis, monkeypatch):
+    apps_utils.get_approved_available_apps()
+    apps_utils.get_approved_available_apps(True)
+    monkeypatch.setattr(redis, 'pipeline', Mock(side_effect=ConnectionError('offline')))
+    monkeypatch.setattr(redis_db, 'create_bounded_redis_client', lambda timeout: redis)
+    with pytest.raises(ConnectionError, match='offline'):
+        apps_utils.invalidate_approved_apps_cache()
+    for key in [KEY, *apps_db.PUBLIC_APPROVED_APPS_REVIEW_KEYS]:
+        assert catalog[0].get(key) is None
+    apps_db.get_pubsub_manager().publish_invalidation.assert_called_once()
+
+
+def test_retained_writer_reads_only_that_owner_even_after_cold_fill(browse, redis):
+    _, _, markers, _ = browse
+    root = fsr_read_cache._root('deletion_marker_cache', 'second')
+    redis.sadd(root + ':writers', 'abandoned')
+    assert len(apps_utils.get_approved_available_apps()) == 2
+    markers.assert_called_once_with({'creator', 'second'})
+    markers.reset_mock()
+    markers.side_effect = lambda owners: owners - {'second'}
+    for _ in range(2):
+        assert [app.id for app in apps_utils.get_approved_available_apps()] == ['a1']
+    assert [call.args for call in markers.call_args_list] == [({'second'},), ({'second'},)]
+
+
+def test_owner_migration_rechecks_new_creator_even_after_partial_failure(browse, monkeypatch):
+    rows, _, markers, _ = browse
+    assert len(apps_utils.get_approved_available_apps()) == 2
+    markers.side_effect = lambda owners: owners - {'new-owner'}
+
+    def stream():
+        yield Mock(id='a1')
+        raise RuntimeError('interrupted')
+
+    collection = Mock()
+    collection.where.return_value.stream.return_value = stream()
+    collection.document.return_value.update.side_effect = rows['a1'].update
+    monkeypatch.setattr(apps_db, 'db', Mock(collection=Mock(return_value=collection)))
+    with pytest.raises(RuntimeError, match='interrupted'):
+        apps_db.migrate_app_owner_id_db('new-owner', 'creator')
+    assert [app.id for app in apps_utils.get_approved_available_apps()] == ['a2']
+
+
+def test_popular_write_changes_group_on_warm_view(browse, monkeypatch):
+    rows, _, _, _ = browse
+    monkeypatch.setattr(apps_router, 'has_valid_admin_key', lambda key: True)
+    monkeypatch.setattr(
+        apps_router, 'set_app_popular_if_active_db', lambda key, value: rows[key].update(is_popular=value) or True
+    )
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', Mock())
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', Mock())
+    api = FastAPI()
+    api.include_router(apps_router.router)
+    client = TestClient(api)
+    assert client.get('/v2/apps').json()['groups'][0]['capability']['id'] == 'chat'
+    apps_router.set_app_popular('a1', True, 'admin')
+    group = client.get('/v2/apps').json()['groups'][0]
+    assert group['capability']['id'] == 'popular'
+    assert [app['id'] for app in group['data']] == ['a1']
+
+
+def test_public_mcp_sign_in_changes_invalidate_after_commit(browse):
+    rows, _, _, _ = browse
+    rows['a1']['external_integration'] = {'mcp_oauth_tokens': {'access_token': 'old', 'refresh_token': 'refresh'}}
+    path = ('plugins_data', 'a1')
+    store = StrictFirestore({path: rows['a1']}, require_begun=True)
+
+    def required():
+        rows['a1'] = store.rows[path]
+        return apps_utils.get_approved_available_apps()[0].external_integration.mcp_sign_in_required
+
+    assert not required()
+    assert apps_db.mark_mcp_sign_in_required('a1', 'creator', 'old', 'refresh', firestore_client=store)
+    assert required()
+    committed, _ = apps_db.commit_mcp_oauth_token_refresh(
+        'a1', 'refresh', {'access_token': 'new'}, firestore_client=store
+    )
+    assert committed and not required()
+
+
+def test_owner_edit_republishing_approved_private_app_invalidates_catalog(browse, monkeypatch):
+    rows, _, _, _ = browse
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', Mock())
+    rows['a1']['private'] = True
+    assert [app.id for app in apps_utils.get_approved_available_apps()] == ['a2']
+    before = dict(rows['a1'])
+    rows['a1']['private'] = False
+    apps_router._invalidate_catalog_update(before, {'id': 'a1', 'private': False})
+    assert [app.id for app in apps_utils.get_approved_available_apps()] == ['a1', 'a2']

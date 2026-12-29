@@ -769,8 +769,10 @@ def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
     reuse = default_on('PUBLIC_APPS_VIEW_CACHE_ENABLED')
 
     def fetch_and_process() -> _PublicCatalog:
-        apps = _PublicCatalog(public_catalog_generation() if reuse else None)
-        usable_apps = _records_with_ids(get_public_approved_apps_cached_db())
+        generation = public_catalog_generation() if reuse else None
+        records = get_public_approved_apps_cached_db(generation=generation)
+        apps = _PublicCatalog(records.generation if generation is not None else None)
+        usable_apps = _records_with_ids(records)
         if apps.generation is not None:
             # The shared catalog supplies discovery order only. Validate live parents once,
             # before enrichment, so we never build a second set of models on a cold miss.

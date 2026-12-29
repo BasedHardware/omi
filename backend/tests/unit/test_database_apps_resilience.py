@@ -56,7 +56,10 @@ def test_set_app_popular_uses_set_merge(monkeypatch):
     fake_coll.document.return_value = fake_doc
     monkeypatch.setattr(apps_db, 'db', fake_db)
 
+    invalidate = MagicMock()
+    monkeypatch.setattr(apps_db, 'invalidate_public_approved_apps_cache', invalidate)
     apps_db.set_app_popular_db('app-123', True)
+    invalidate.assert_called_once_with()
 
     fake_db.collection.assert_called_once_with('plugins_data')
     fake_coll.document.assert_called_once_with('app-123')

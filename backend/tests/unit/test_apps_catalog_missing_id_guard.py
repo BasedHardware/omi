@@ -67,10 +67,10 @@ def _patch_public_set(monkeypatch, records, *, from_cache):
     monkeypatch.setattr(apps_db, 'get_memory_cache', _PassThroughCache)
     monkeypatch.setattr(apps_db, 'set_public_approved_apps_cache', lambda *a, **kw: None)
     if from_cache:
-        monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda: [dict(r) for r in records])
+        monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda generation: [dict(r) for r in records])
         monkeypatch.setattr(apps_db, 'get_public_approved_apps_db', _unreachable_db)
     else:
-        monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda: None)
+        monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda generation: None)
         monkeypatch.setattr(apps_db, 'get_public_approved_apps_db', lambda: [dict(r) for r in records])
     monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {})
     monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {})

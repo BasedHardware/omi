@@ -115,9 +115,10 @@ def env(monkeypatch):
 
     monkeypatch.setattr(apps_db, 'db', firestore)
     monkeypatch.setattr(apps_db, 'get_memory_cache', lambda: memory)
-    monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda: cache.get(CATALOG_KEY))
+    monkeypatch.setattr(apps_db, 'public_catalog_generation', lambda: b'')
+    monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda generation: cache.get(CATALOG_KEY))
     monkeypatch.setattr(
-        apps_db, 'set_public_approved_apps_cache', lambda data, ttl=None: cache.__setitem__(CATALOG_KEY, data)
+        apps_db, 'set_public_approved_apps_cache', lambda data, ttl, generation: cache.__setitem__(CATALOG_KEY, data)
     )
     monkeypatch.setattr(apps_mod, 'get_enabled_apps', lambda uid: set())
     monkeypatch.setattr(apps_mod, 'get_apps_installs_count', lambda ids: {})

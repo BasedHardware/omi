@@ -20,6 +20,7 @@ from .cache import get_memory_cache, get_pubsub_manager
 from .apps_catalog_cache import (
     delete_public_approved_apps_cache,
     get_public_approved_apps_cache,
+    public_catalog_generation,
     set_public_approved_apps_cache,
 )
 from .redis_db import (
@@ -214,18 +215,25 @@ PUBLIC_APPROVED_APPS_MEMORY_TTL_SECONDS = 60 * 10
 PUBLIC_APPROVED_APPS_REVIEW_KEYS = tuple(f'{PUBLIC_APPROVED_APPS_CACHE_KEY}:reviews={n}' for n in (0, 1))
 
 
-def _fetch_public_approved_apps() -> List[Dict[str, Any]]:
-    cached = get_public_approved_apps_cache()
+class _CatalogRecords(list[dict[str, Any]]):
+    def __init__(self, records: list[dict[str, Any]], generation: bytes | None):
+        super().__init__(records)
+        self.generation = generation
+
+
+def _fetch_public_approved_apps() -> _CatalogRecords:
+    generation = public_catalog_generation()
+    cached = get_public_approved_apps_cache(generation)
     if cached:
         logger.info('get_public_approved_apps_data from Redis cache')
-        return [redact_app_credentials(app) for app in cached]
+        return _CatalogRecords([redact_app_credentials(app) for app in cached], generation)
     logger.info('get_public_approved_apps_data from db')
     reduced = [App.reduce_dict(app) for app in get_public_approved_apps_db()]
-    set_public_approved_apps_cache(reduced, PUBLIC_APPROVED_APPS_REDIS_TTL_SECONDS)
-    return reduced
+    set_public_approved_apps_cache(reduced, PUBLIC_APPROVED_APPS_REDIS_TTL_SECONDS, generation)
+    return _CatalogRecords(reduced, generation)
 
 
-def get_public_approved_apps_cached_db() -> List[Dict[str, Any]]:
+def get_public_approved_apps_cached_db(*, generation: bytes | None = None) -> _CatalogRecords:
     """The approved+public app set (reduced, credential-redacted records) through the shared caches.
 
     One process-wide copy (singleflight, `PUBLIC_APPROVED_APPS_MEMORY_TTL_SECONDS`) in front of one
@@ -236,20 +244,30 @@ def get_public_approved_apps_cached_db() -> List[Dict[str, Any]]:
     The returned list and its records are shared by every caller in the process: copy a record
     before changing it.
     """
-    apps = get_memory_cache().get_or_fetch(
-        PUBLIC_APPROVED_APPS_CACHE_KEY, _fetch_public_approved_apps, ttl=PUBLIC_APPROVED_APPS_MEMORY_TTL_SECONDS
-    )
-    return cast(List[Dict[str, Any]], apps or [])
+    memory = get_memory_cache()
+
+    def load() -> _CatalogRecords:
+        return memory.get_or_fetch(
+            PUBLIC_APPROVED_APPS_CACHE_KEY, _fetch_public_approved_apps, ttl=PUBLIC_APPROVED_APPS_MEMORY_TTL_SECONDS
+        )
+
+    apps = load()
+    if generation is not None and apps.generation != generation:
+        memory.delete(PUBLIC_APPROVED_APPS_CACHE_KEY)
+        apps = load()
+    return apps
 
 
 def invalidate_public_approved_apps_cache() -> None:
     """Drop the catalog and the list views built from it here, in Redis, and on every other instance."""
     keys = [PUBLIC_APPROVED_APPS_CACHE_KEY, *PUBLIC_APPROVED_APPS_REVIEW_KEYS]
-    memory_cache = get_memory_cache()
-    delete_public_approved_apps_cache()
-    for key in keys:
-        memory_cache.delete(key)
-    get_pubsub_manager().publish_invalidation(keys)
+    try:
+        delete_public_approved_apps_cache()
+    finally:
+        memory_cache = get_memory_cache()
+        for key in keys:
+            memory_cache.delete(key)
+        get_pubsub_manager().publish_invalidation(keys)
 
 
 def invalidate_popular_apps_cache_db() -> None:
@@ -273,6 +291,7 @@ def is_listable_popular_app(app: Dict[str, Any]) -> bool:
 def set_app_popular_db(app_id: str, popular: bool) -> None:
     app_ref = db.collection(apps_collection).document(app_id)
     app_ref.set({'is_popular': popular}, merge=True)
+    invalidate_public_approved_apps_cache()
 
 
 def set_app_popular_if_active_db(app_id: str, popular: bool, *, firestore_client: Any = None) -> bool:
@@ -400,10 +419,10 @@ def mark_mcp_sign_in_required(
     app_ref = client.collection(apps_collection).document(app_id)
 
     @transactional
-    def _mark(transaction: Any) -> bool:
+    def _mark(transaction: Any) -> tuple[bool, bool]:
         snapshot = app_ref.get(transaction=transaction)
         if not snapshot.exists:
-            return False
+            return False, False
         current = _typed_doc(snapshot)
         integration = current.get('external_integration') or {}
         tokens = integration.get('mcp_oauth_tokens') or {}
@@ -412,14 +431,18 @@ def mark_mcp_sign_in_required(
             or tokens.get('access_token') != refused_access_token
             or tokens.get('refresh_token') != refused_refresh_token
         ):
-            return False
+            return False, False
         if is_creator_deletion_blocked_for_write(current.get('uid'), client=client, transaction=transaction):
-            return False
+            return False, False
         if not integration.get('mcp_sign_in_required'):
             transaction.update(app_ref, {'external_integration.mcp_sign_in_required': True})
-        return True
+            return True, current.get('approved') is True and is_listable_popular_app(current)
+        return True, False
 
-    return _mark(client.transaction())
+    marked, public_changed = _mark(client.transaction())
+    if public_changed:
+        invalidate_public_approved_apps_cache()
+    return marked
 
 
 def set_mcp_code_verifier(app_id: str, code_verifier: str, *, firestore_client: Any = None) -> bool:
@@ -517,15 +540,15 @@ def commit_mcp_oauth_token_refresh(
     app_ref = client.collection(apps_collection).document(app_id)
 
     @transactional
-    def _commit(transaction: Any) -> tuple[bool, Optional[Dict[str, Any]]]:
+    def _commit(transaction: Any) -> tuple[bool, Optional[Dict[str, Any]], bool]:
         snapshot = app_ref.get(transaction=transaction)
         if not snapshot.exists:
-            return False, None
+            return False, None, False
         current = _typed_doc(snapshot)
         if expected_uid is not None and current.get('uid') != expected_uid:
-            return False, None
+            return False, None, False
         if is_creator_deletion_blocked_for_write(current.get('uid'), client=client, transaction=transaction):
-            return False, None
+            return False, None, False
         raw_integration: object = current.get('external_integration')
         integration: Dict[str, Any] = (
             dict(cast(Dict[str, Any], raw_integration)) if isinstance(raw_integration, dict) else {}
@@ -533,7 +556,7 @@ def commit_mcp_oauth_token_refresh(
         raw_tokens: object = integration.get('mcp_oauth_tokens')
         stored_tokens: Dict[str, Any] = dict(cast(Dict[str, Any], raw_tokens)) if isinstance(raw_tokens, dict) else {}
         if not expected_refresh_token or stored_tokens.get('refresh_token') != expected_refresh_token:
-            return False, dict(stored_tokens)
+            return False, dict(stored_tokens), False
 
         updated_tokens: Dict[str, Any] = dict(stored_tokens)
         access_token = refreshed_tokens.get('access_token')
@@ -562,9 +585,15 @@ def commit_mcp_oauth_token_refresh(
                 }
             },
         )
-        return True, updated_tokens
+        public_changed = bool(
+            integration.get('mcp_sign_in_required') and current.get('approved') and is_listable_popular_app(current)
+        )
+        return True, updated_tokens, public_changed
 
-    return _commit(client.transaction())
+    committed, tokens, public_changed = _commit(client.transaction())
+    if public_changed:
+        invalidate_public_approved_apps_cache()
+    return committed, tokens
 
 
 def update_app_in_db(app_data: Dict[str, Any]) -> None:
@@ -966,9 +995,16 @@ def get_omi_persona_apps_by_uid_db(uid: str) -> List[Dict[str, Any]]:
 def migrate_app_owner_id_db(new_id: str, old_id: str) -> None:
     filters = [FieldFilter('uid', '==', old_id)]
     apps_ref = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).stream()
-    for app in apps_ref:
-        app_ref = db.collection(apps_collection).document(app.id)
-        app_ref.update({'uid': new_id})
+    changed = False
+    try:
+        for app in apps_ref:
+            app_ref = db.collection(apps_collection).document(app.id)
+            app_ref.update({'uid': new_id})
+            changed = True
+    finally:
+        # The query can fail after an earlier parent has already changed owners.
+        if changed:
+            invalidate_public_approved_apps_cache()
 
 
 def create_api_key_db(app_id: str, api_key_data: Dict[str, Any]) -> Dict[str, Any]:

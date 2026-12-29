@@ -272,17 +272,26 @@ def cached_catalog_creators(owners: set[str], fetch: Callable[[set[str]], set[st
                 pipe.get(key)
                 pipe.time()
                 writing_now, tokens, raw, (seconds, micros) = pipe.execute()
+            # The aggregate EXISTS keeps the common path cheap. Only expand positive
+            # results, since a crashed writer intentionally keeps its own fence forever.
+            writers: set[str] = set()
+            if writing_now:
+                with client.pipeline() as pipe:
+                    for root in roots:
+                        pipe.exists(root + ':writers')
+                    writers = {uid for uid, busy in zip(ids, pipe.execute(), strict=True) if busy}
             generations = [_decode(token) for token in tokens]
             deadline = (seconds + ttl('FSR_DELETION_NEGATIVE_TTL_SECONDS', 30)) * 1000 + micros // 1000
             refresh = owners
             allowed: set[str] = set()
-            if not writing_now and raw:
+            if raw:
                 cached = json.loads(raw)
                 # Ordinary auth reads also create/expire generation keys. Refresh only changed
                 # owners and retain the original deadline for everyone else.
                 refresh = {
                     uid for uid, old, new in zip(ids, cached['generations'], generations, strict=True) if old != new
                 }
+                refresh.update(writers)
                 allowed = set(cached['allowed']) - refresh
                 if not refresh:
                     return allowed
@@ -301,8 +310,10 @@ def cached_catalog_creators(owners: set[str], fetch: Callable[[set[str]], set[st
                 return {
                     uid for uid, old, new in zip(ids, tokens, current, strict=True) if old == new and uid in allowed
                 }
-            if not writing_now:
-                payload = json.dumps({'generations': generations, 'allowed': sorted(allowed), 'deadline': deadline})
+            if refresh - writers:
+                payload = json.dumps(
+                    {'generations': generations, 'allowed': sorted(allowed - writers), 'deadline': deadline}
+                )
                 client.set(key, payload, pxat=deadline)
         except Exception:
             _failure(family, 'publish')

@@ -40,9 +40,11 @@ def _invalidate_catalog_keys(keys: List[str]) -> None:
     (an app just made private, say) until the Redis TTL. Redis goes first: dropping the process copy
     first would let a concurrent request refill it from the stale Redis copy for another TTL.
     """
-    if PUBLIC_APPROVED_APPS_CACHE_KEY in keys:
-        delete_public_approved_apps_cache()
-    _invalidate_keys(keys)
+    try:
+        if PUBLIC_APPROVED_APPS_CACHE_KEY in keys:
+            delete_public_approved_apps_cache()
+    finally:
+        _invalidate_keys(keys)
 
 
 def _ensure_initialized() -> None:
