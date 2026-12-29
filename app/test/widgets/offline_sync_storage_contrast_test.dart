@@ -59,11 +59,9 @@ void main() {
         )),
       ));
       await tester.pumpAndSettle();
-      for (final label in [
-        'Already uploaded',
-        'Not uploaded yet',
-        'Transcribed. Removing the phone copy loses nothing.'
-      ]) {
+      expect(find.text('Transcribed. Removing the phone copy loses nothing.'), findsNothing);
+      expect(find.text('Already uploaded'), findsNothing);
+      for (final label in ['Recordings', 'Not uploaded yet']) {
         final text = find.text(label);
         expect(text, findsOneWidget);
         final card = text.evaluate().single.findAncestorWidgetOfExactType<Material>()!;
@@ -117,7 +115,7 @@ void main() {
       await tester.pumpAndSettle();
       final context = tester.element(find.byType(OfflineSyncStorageSheet));
       final l10n = AppLocalizations.of(context);
-      expect(find.text(l10n.storageUploadedTitle), findsOneWidget);
+      expect(find.text(l10n.recordings), findsOneWidget);
       expect(find.text(l10n.storageNotUploadedTitle), findsOneWidget);
       for (final label in [
         l10n.storageFreeUpSpace,

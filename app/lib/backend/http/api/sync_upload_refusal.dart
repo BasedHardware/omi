@@ -75,6 +75,8 @@ ApiResult<SyncUploadRefusalBody> decodeSyncUploadRefusal(http.Response response)
 /// for that conversation's registered record before it can prove coverage.
 const recordCapturePending = 'record_capture_pending';
 
+const _dailyRetryCodes = {'record_capture_conflict', 'sync_batch_privacy_blocked'};
+
 bool isRecordingScopedSyncWaitReasonCode(String? reasonCode) => reasonCode == recordCapturePending;
 
 // Keep a bounded machine token in debug exports, never a message, URL or free text.
@@ -82,7 +84,7 @@ bool isRecordingScopedSyncWaitReasonCode(String? reasonCode) => reasonCode == re
 final _serverCode = RegExp(r'^[a-z][a-z0-9_]{0,63}$');
 
 /// The top-level server code. Only [isRecordingScopedSyncWaitReasonCode] grants
-/// a recording-scoped wait. Every other code is diagnostic only.
+/// a recording-scoped wait. An explicit 409 wait holds only the submitted files.
 String? syncUploadServerWaitReasonCode(http.Response response) {
   try {
     final decoded = jsonDecode(response.body);
@@ -174,6 +176,19 @@ class SyncUploadHttpException implements Exception {
 
   const SyncUploadHttpException(this.statusCode, this.message,
       {this.retryAfterSeconds, this.reasonCode, this.recordingWaitSeconds, this.serverCode});
+
+  bool get requiresDailyRetry => statusCode == 409 && _dailyRetryCodes.contains(reasonCode);
+
+  factory SyncUploadHttpException.refused(http.Response response) {
+    // The analytics decoder accepts nested or trimmed codes. Only an exact top-level code controls retries.
+    final code = response.statusCode == 409 ? syncUploadServerWaitReasonCode(response) : null;
+    return SyncUploadHttpException(
+      response.statusCode,
+      'Upload failed unexpectedly',
+      reasonCode: _dailyRetryCodes.contains(code) ? code : null,
+      serverCode: syncUploadRefusalServerCode(response),
+    );
+  }
 
   factory SyncUploadHttpException.server(http.Response response) => SyncUploadHttpException(
         response.statusCode,

@@ -118,6 +118,8 @@ class SyncUploadGate {
 
   bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
 
+  bool isDailyRetryWaiting(String? filePath) => _recordingWaits.isDailyRetryWaiting(filePath);
+
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
     if (!_recordingWaits.hasActiveWaits) return false;
     return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
@@ -257,7 +259,10 @@ class SyncUploadGate {
       final attemptWaitKeys = coverageRecovery
           ? {if (RecordingWaitDeferrals.key(filePath: files.single.path) case final key?) key}
           : waitKeys;
-      if (!coverageRecovery && waitKeys.any(_recordingWaits.isWaiting)) throw const SyncRecordingWaitException();
+      if (files.any((file) => isDailyRetryWaiting(file.path)) ||
+          (!coverageRecovery && waitKeys.any(_recordingWaits.isWaiting))) {
+        throw const SyncRecordingWaitException();
+      }
 
       final owner = SharedPreferencesUtil().uid;
       final attemptId = _attemptIdFactory();
@@ -395,6 +400,9 @@ class SyncUploadGate {
             retryAfterSeconds: error.retryAfterSeconds,
             reason: RateLimitReason.backendBusy,
           );
+        }
+        if (error is SyncUploadHttpException && error.requiresDailyRetry && owner == SharedPreferencesUtil().uid) {
+          await _recordingWaits.deferDailyRetry(files.map((file) => file.path));
         }
         if (error is SyncUploadHttpException && isRecordingScopedSyncWaitReasonCode(error.reasonCode)) {
           if (owner == SharedPreferencesUtil().uid) {

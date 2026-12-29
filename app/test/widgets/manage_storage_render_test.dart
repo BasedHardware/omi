@@ -134,14 +134,6 @@ void main() {
             onDeletePendingOnOmi: () {},
             onDeleteSavedBackups: () {},
             onDeleteAll: () {},
-            // As on the Auto Sync page.
-            footer: OmiSettingsRow.toggle(
-              leading: const Icon(Icons.auto_delete_outlined),
-              title: AppLocalizations.of(context).autoRemoveSyncedCopiesTitle,
-              subtitle: AppLocalizations.of(context).autoRemoveSyncedCopiesDays(7),
-              value: true,
-              onChanged: (_) {},
-            ),
           ),
         ),
         title: 'Manage Storage',
@@ -150,7 +142,10 @@ void main() {
         padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xl),
         brightness: brightness,
       );
+      expect(find.text('Recordings'), findsOneWidget);
+      expect(find.text('522h'), findsOneWidget);
       expect(find.text('440h'), findsOneWidget);
+      expect(find.text('Auto-Remove Synced Copies'), findsNothing);
       expect(find.text('Delete from this phone'), findsOneWidget);
       expect(find.text('71h'), findsOneWidget);
       expect(find.text('Delete from your Omi'), findsOneWidget);

@@ -1340,6 +1340,58 @@ void main() {
       answer = () => recordWait;
     });
 
+    for (final code in ['record_capture_conflict', 'sync_batch_privacy_blocked']) {
+      test('$code keeps the file through repeated daily refusals without a retry limit', () async {
+        final phone = ledger();
+        final copy = await seed(phone);
+        final start = now;
+        answer = () => SyncUploadHttpException.refused(http.Response('{"code":"$code"}', 409));
+        for (final day in [0, 1, 2, 3, 61, 62]) {
+          now = start.add(Duration(days: day));
+          final before = posts.length;
+          await phone.syncAll();
+          expect(posts, hasLength(before + 1));
+          now = now.add(const Duration(days: 1)).subtract(const Duration(milliseconds: 1));
+          await phone.syncAll();
+          expect(posts, hasLength(before + 1));
+          expect(copy.status, WalStatus.miss);
+          expect(copy.retryCount, 0);
+          expect(copy.jobId, isNull);
+          expect(copy.uploadedAt, 0);
+          expect(await File('${tempDir.path}/copy.bin').readAsBytes(), [1, 0, 0, 0, 42]);
+        }
+      });
+
+      for (final restart in [false, true]) {
+        test('$code uploads once after the server permits it, restart=$restart', () async {
+          var phone = ledger();
+          await seed(phone);
+          answer = () => SyncUploadHttpException.refused(http.Response('{"code":"$code"}', 409));
+          await phone.syncAll();
+          expect(posts, hasLength(1));
+
+          // Only the server response changes. The phone has no new setting to read.
+          answer = () => null;
+          if (restart) phone = ledger()..testWals = await WalFileManager.loadWals();
+          final copy = phone.testWals.single;
+          now = now.add(const Duration(hours: 23, minutes: 59));
+          await phone.syncAll();
+          expect(posts, hasLength(1));
+          expect(copy.status, WalStatus.miss);
+          expect(copy.jobId, isNull);
+          now = now.add(const Duration(minutes: 1));
+          await phone.syncAll();
+          expect(copy.status, WalStatus.uploaded);
+          expect(copy.jobId, 'accepted');
+          await phone.syncAll();
+          expect(posts, [
+            ['copy.bin'],
+            ['copy.bin']
+          ]);
+        });
+      }
+    }
+
     test('the first three answers keep the 30 minute retry, the fourth waits six hours', () async {
       final sync = ledger();
       final copy = await seed(sync);

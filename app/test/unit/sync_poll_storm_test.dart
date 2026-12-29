@@ -27,6 +27,8 @@ import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 
+import '../support/custody_test_helpers.dart';
+
 class _Listener implements IWalSyncListener {
   @override
   void onWalUpdated() {}
@@ -66,6 +68,7 @@ void main() {
   late DateTime now;
   late SyncRateLimiter limiter;
   setUp(() async {
+    useRecordingSession();
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();

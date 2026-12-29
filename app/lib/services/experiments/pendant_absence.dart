@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -75,7 +76,7 @@ class PendantAbsence {
     final anchor = max(_prefs.getInt(_lastConnectionKey(uid)), _prefs.getInt(_absenceStartKey(uid)));
     if (anchor == 0) return null;
     final days = _now().difference(DateTime.fromMillisecondsSinceEpoch(anchor)).inDays;
-    return days >= 3 ? days : null;
+    return days >= RetentionKnob.pendantAbsenceDays.value ? days : null;
   }
 
   String get _today {

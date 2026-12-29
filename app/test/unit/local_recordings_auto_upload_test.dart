@@ -16,6 +16,7 @@ import '../support/custody_test_helpers.dart';
 void main() {
   late Directory dir;
   setUp(() async {
+    useRecordingSession();
     dir = await custodyDirectory();
   });
   tearDown(() async {

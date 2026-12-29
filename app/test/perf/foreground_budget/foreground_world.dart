@@ -573,8 +573,8 @@ class _Listener implements IWalSyncListener {
 const _day = 86400;
 const _mb = 1024 * 1024;
 
-/// The 7-day retention sweep over [recordings] rows of which [doomed] are expired live-write copies
-/// (`liveFileWriteId` set, files on disk), run in front on the production SQLite index.
+/// Measure the same expired file count with replaceable playback copies.
+/// Every other row has an original but no server receipt.
 Future<ForegroundRun> runRetentionSweep({required int recordings, required int doomed}) async {
   TestWidgetsFlutterBinding.ensureInitialized();
   final documents = await Directory.systemTemp.createTemp('omi-foreground-retention-');
@@ -587,59 +587,80 @@ Future<ForegroundRun> runRetentionSweep({required int recordings, required int d
       (call) async => call.method == 'getApplicationDocumentsDirectory' ? documents.path : null,
     );
     walSqliteStoreOverride = true;
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     await WalFileManager.init();
+    var free = 768 * _mb - doomed;
     final sync = LocalWalSyncImpl(
       _Listener(),
-      freeDiskBytes: () async => 50 * 1024 * _mb,
-      walFileLength: (_) async => 10 * _mb,
+      freeDiskBytes: () async => free,
+      walFileLength: (_) async => 1,
       retentionPayload: () async => null,
       retentionV2Off: () => false,
-      playbackCopyPath: (filePath) async => '${documents.path}/${filePath!.split('/').last}',
+      playbackCopyPath: (filePath) async => '${documents.path}/$filePath',
     );
     SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    Wal row(double daysAgo, int offset) {
-      final end = now - (daysAgo * _day).round() + offset;
-      return Wal(
-        timerStart: end - 60,
+    await Directory('${documents.path}/$walPlaybackCopyDirectory').create();
+    final expired = <Wal>[];
+    final kept = <Wal>[];
+    final originals = <File, List<int>>{};
+    for (var i = 0; i < recordings; i++) {
+      final cache = i < doomed;
+      final start = now - 9 * _day + i;
+      final id = cache ? null : LiveWalReceipt.newId();
+      final name = id == null
+          ? '$walPlaybackCopyDirectory/pc_$i.bin'
+          : LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_${start}_$i.bin', id);
+      final wal = Wal(
+        timerStart: start,
         codec: BleAudioCodec.opus,
         seconds: 60,
         status: WalStatus.synced,
         storage: WalStorage.disk,
-        filePath: 'retention_${end}_$offset.bin',
-        syncedAt: now - (daysAgo * _day).round(),
+        filePath: name,
+        syncedAt: start,
         ownerUid: 'owner',
+        playbackCopy: cache,
       );
+      final file = File('${documents.path}/$name');
+      if (cache) {
+        expired.add(wal);
+        file.writeAsBytesSync([1]);
+      } else {
+        wal.liveFileWriteId = id;
+        // An old job can have this status without proving the bytes.
+        wal.audioEvidence = i.isEven ? WalAudioEvidence.serverAudio : WalAudioEvidence.transcriptOnly;
+        kept.add(wal);
+        originals[file] = [i & 255, i >> 8];
+        file.writeAsBytesSync(originals[file]!);
+      }
     }
-
-    final expired = <Wal>[];
-    for (var i = 0; i < doomed; i++) {
-      final wal = row(8 + i / 1000, i);
-      final id = LiveWalReceipt.newId();
-      wal
-        ..filePath = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_${wal.timerStart}_$i.bin', id)
-        ..liveFileWriteId = id;
-      await File('${documents.path}/${wal.filePath}').writeAsBytes([1]);
-      expired.add(wal);
-    }
-    final kept = [for (var i = 0; i < recordings - doomed; i++) row(1 + i / 10000, 10000 + i)];
     sync.testWals = [...kept, ...expired];
 
     final counts = _Counts();
     final visitsBefore = walReferenceCheckVisitsForTesting;
     final basenamesBefore = Wal.basenameComputations;
     await counts.during(sync.enforceSyncedCopyRetentionForTesting);
-    expect(expired.where(sync.testWals.contains), isEmpty, reason: 'the sweep must remove every expired copy\'s row');
-    for (final wal in expired) {
-      expect(File('${documents.path}/${wal.filePath}').existsSync(), isFalse, reason: 'and its file');
-    }
     counts.counters['reference_check_visits'] = walReferenceCheckVisitsForTesting - visitsBefore;
     counts.counters['basename_computations'] = Wal.basenameComputations - basenamesBefore;
+    void checkOriginals() {
+      expect(sync.testWals, orderedEquals(kept));
+      for (final entry in originals.entries) {
+        expect(entry.key.readAsBytesSync(), entry.value);
+      }
+    }
+
+    checkOriginals();
+    for (final wal in expired) {
+      expect(File('${documents.path}/${wal.filePath}').existsSync(), isFalse, reason: 'expired playback copy');
+    }
+    free = 768 * _mb + 1;
+    expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
+    checkOriginals();
     return ForegroundRun('retention_sweep', recordings, counts.counters, {'rows': recordings, 'doomed': doomed});
   } finally {
     walSqliteStoreOverride = sqliteBefore;
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     await documents.delete(recursive: true);
   }
 }

@@ -278,11 +278,11 @@ void main() {
       final live = wal(WalStatus.miss, storage: WalStorage.mem);
       final rows = [synced, syncedOnDevice, miss, ring, refused, accepted, live];
 
-      expect(storageClearTargets(rows, StorageClearScope.uploaded), [synced]);
+      expect(storageClearTargets(rows, StorageClearScope.uploaded), isEmpty);
       expect(storageClearTargets(rows, StorageClearScope.notUploadedPhone), [miss]);
       expect(storageClearTargets(rows, StorageClearScope.notUploadedOmi), [ring]);
       expect(storageClearTargets(rows, StorageClearScope.all), [synced, syncedOnDevice, miss, ring, refused]);
-      expect(StorageAmounts.of(rows).uploadedSeconds, synced.seconds);
+      expect(StorageAmounts.of(rows).uploadedSeconds, 0, reason: 'a synced status does not prove another copy');
     });
 
     test('amounts are hours by place, with the fresh pendant backlog when the ring row is unlisted', () {
@@ -294,7 +294,9 @@ void main() {
         ],
         freshDeviceSeconds: 39600,
       );
-      expect(amounts.uploadedSeconds, 3600);
+      expect(amounts.uploadedSeconds, 0, reason: 'a missing original cannot offer an hour to free');
+      expect(amounts.uploadedCount, 0);
+      expect(amounts.allSeconds, 11400, reason: 'explicit deletion is still available');
       expect(amounts.phonePendingSeconds, 600);
       expect(amounts.devicePendingSeconds, 7200);
       expect(amounts.pendingCount, 2);
@@ -316,6 +318,64 @@ void main() {
       expect(reading.devicePendingSeconds, 39600);
       expect(reading.pendingCount, 2);
       expect(reading.devicePendingCount, 1);
+    });
+
+    test('Free up space requires one flat cache name and an explicit current owner', () {
+      Wal copy(String? file, {String? owner = 'owner'}) => Wal(
+            timerStart: next += 60,
+            codec: BleAudioCodec.opus,
+            storage: WalStorage.disk,
+            status: WalStatus.synced,
+            device: 'omi',
+            playbackCopy: true,
+            filePath: file,
+            ownerUid: owner,
+            seconds: 60,
+          );
+      final good = copy('omi_playback/one.bin');
+      final unsafe = [
+        for (final file in <String?>[
+          null,
+          '',
+          'one.bin',
+          '/omi_playback/one.bin',
+          'omi_playback',
+          'omi_playback/',
+          'omi_playback/.',
+          'omi_playback/..',
+          'omi_playback/nested/one.bin',
+          'omi_playback/../one.bin',
+          'omi_playback//one.bin',
+          r'omi_playback/..\one.bin',
+          'omi_playback/one\x00.bin',
+        ])
+          copy(file),
+        for (final owner in <String?>[null, '', 'legacy', 'other']) copy('omi_playback/foreign.bin', owner: owner),
+        copy('omi_playback/missing.bin')..markAudioReclaimed(),
+        copy('omi_playback/writing.bin')..status = WalStatus.miss,
+        copy('omi_playback/on-card.bin')..storage = WalStorage.sdcard,
+        wal(WalStatus.synced)..audioEvidence = WalAudioEvidence.serverAudio,
+        wal(WalStatus.synced)..audioEvidence = WalAudioEvidence.transcriptOnly,
+        wal(WalStatus.synced)
+          ..syncedAt = 1
+          ..uploadedAt = 1,
+      ];
+      final rows = [...unsafe, good];
+      for (final uid in <String?>[null, '', 'legacy']) {
+        expect(storageClearTargets(rows, StorageClearScope.uploaded, ownerUid: uid), isEmpty);
+      }
+      expect(storageClearTargets(rows, StorageClearScope.uploaded, ownerUid: 'owner'), [good]);
+      final amounts = StorageAmounts.of(rows, ownerUid: 'owner');
+      expect((amounts.uploadedCount, amounts.uploadedSeconds), (1, 60));
+    });
+
+    test('a second reference keeps the file even if its row cannot be cleared', () {
+      final first = wal(WalStatus.synced)..filePath = 'shared.bin';
+      final second = wal(WalStatus.uploaded)..filePath = '/documents/shared.bin';
+      final result = verifyStorageClear(targets: [first], current: [second], elapsed: Duration.zero, failed: false);
+      expect(result.complete, isFalse);
+      expect(result.deletedSeconds, 0);
+      expect(result.remainingCount, 1);
     });
 
     test('fresh pendant duration fills a listed zero-second row without adding a target', () {

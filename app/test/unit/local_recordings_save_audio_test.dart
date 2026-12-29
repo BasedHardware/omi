@@ -33,6 +33,7 @@ void main() {
   const share = MethodChannel('dev.fluttercommunity.plus/share');
 
   setUp(() async {
+    useRecordingSession();
     dir = await custodyDirectory();
     shares = [];
     shareResult = 'dev.fluttercommunity.plus/share/success';
@@ -406,7 +407,7 @@ void main() {
         reason: 'nothing is adopted into the WAL index');
   });
 
-  test('the real census lists a finished batch recording nothing adopted, never one still being written', () async {
+  test('native recordings enter the export through their recording rows', () async {
     await audio(1710000000);
     final ledger = await custodyLedger();
     await NativeRecordingIntake(ledger).scan(); // adopted: a recording row, never listed again here
@@ -424,8 +425,8 @@ void main() {
       ),
     );
 
-    expect([for (final f in files) f.path], [finished.path]);
-    expect(files.single.info.timerStart, 1720000000);
+    expect(files, isEmpty);
+    expect((await ledger.getAllWals()).single.timerStart, 1710000000);
     expect(finished.readAsBytesSync(), [4, 0, 0, 0, 1, 1, 2, 2]);
   });
 

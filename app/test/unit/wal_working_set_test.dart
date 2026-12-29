@@ -71,6 +71,7 @@ Wal _row(
   WalStatus status = WalStatus.synced,
   String? file,
   String? conversationId,
+  bool playbackCopy = false,
   int seconds = 60,
 }) =>
     Wal(
@@ -83,10 +84,14 @@ Wal _row(
       device: 'omi-1',
       ownerUid: owner,
       conversationId: conversationId,
+      playbackCopy: playbackCopy,
       filePath: file ?? 'audio_omi1_opus_16000_1_fs160_${owner}_$n.bin',
       capturedOnDeviceOnly: false,
       syncedAt: status == WalStatus.synced ? _t0 + n * 60 + 120 : 0,
     );
+
+Wal _cache(int n, {String? name}) =>
+    _row(n, playbackCopy: true, file: '$walPlaybackCopyDirectory/${name ?? 'pc_$n.bin'}');
 
 // Runs on the SQLite reader worker: a summary slow enough that a commit would visibly queue behind it.
 int _slowColdSummary(List<Wal> rows) {
@@ -116,19 +121,36 @@ void main() {
     }
   }
 
+  Future<void> seedUploads(List<Wal> rows, {bool files = false}) async {
+    for (final row in rows) {
+      if (!row.playbackCopy) row.audioEvidence = WalAudioEvidence.serverAudio;
+    }
+    await seed(rows, files: files);
+  }
+
   Future<LocalWalSyncImpl> startLedger(
-      {Future<bool?> Function()? existingRetentionOff,
+      {Iterable<Wal> leasedCopies = const [],
+      Future<bool?> Function()? existingRetentionOff,
       bool Function()? workerMutationsOff,
+      Future<int?> Function(Wal)? walFileLength,
       int freeBytes = 64 << 30}) async {
     final sync = LocalWalSyncImpl(_Listener(),
         freeDiskBytes: () async => freeBytes,
+        walFileLength: walFileLength,
         periodic: (_, __) => _NoTimer(),
         workerMutationsOff: workerMutationsOff,
         existingRetentionOff: existingRetentionOff);
     ledgers.add(sync);
+    // Startup expires even "Always" playback copies. Lease them until the sweep under test.
+    final leases = leasedCopies.map((w) => w.id).toList();
+    sync.leasePlayback(leases);
     sync.start();
     await sync.walReady;
     await pumpEventQueue(times: 20);
+    if (leases.isNotEmpty) {
+      expect(await sync.applySyncedCopyRetention(), 0);
+      sync.releasePlayback(leases);
+    }
     return sync;
   }
 
@@ -137,7 +159,8 @@ void main() {
 
   setUp(() async {
     dir = await Directory.systemTemp.createTemp('wal-working-set-');
-    // "Always" keeps retention out of tests that are not about it.
+    Directory('${dir.path}/$walPlaybackCopyDirectory').createSync();
+    // "Always" keeps original retention out of tests that are not about it.
     SharedPreferences.setMockInitialValues({'uid': _owner, 'unlimitedLocalStorageEnabled': true});
     await SharedPreferencesUtil.init();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -174,13 +197,18 @@ void main() {
             WalFileManager.warmTerminalRows = size;
             final rows = [
               for (var i = 0; i < size - doomed; i++) _row(i, owner: 'owner-b')..syncedAt = 2000000000,
-              for (var i = size - doomed; i < size; i++) _row(i),
+              for (var i = size - doomed; i < size; i++) purge ? _row(i) : _cache(i),
             ];
-            await seed(rows);
+            await seedUploads(rows);
             for (final wal in rows.skip(size - doomed)) {
               File('${dir.path}/${wal.filePath}').writeAsBytesSync([1]);
             }
-            final sync = await startLedger(existingRetentionOff: () async => true, workerMutationsOff: () => rollback);
+            final sync = await startLedger(
+                leasedCopies: purge ? const [] : rows.skip(size - doomed),
+                walFileLength: rollback ? (_) async => 1 : null,
+                freeBytes: 600 << 20,
+                existingRetentionOff: () async => true,
+                workerMutationsOff: () => rollback);
             autoRemove();
             final io = _CleanupIO();
             final opens = WalSqliteStore.opensForTesting;
@@ -219,17 +247,26 @@ void main() {
 
       test('existing install respects playback leases and keeps metadata rollback=$rollback', () async {
         final held = _row(1), expired = _row(2);
-        await seed([held, expired], files: true);
-        final sync = await startLedger(existingRetentionOff: () async => false, workerMutationsOff: () => rollback);
-        sync.leasePlayback([held.id]);
+        final leased = _cache(3), stale = _cache(4);
+        await seedUploads([held, expired, leased, stale], files: true);
+        final sync = await startLedger(
+            leasedCopies: [leased, stale],
+            freeBytes: 600 << 20,
+            existingRetentionOff: () async => false,
+            workerMutationsOff: () => rollback);
+        sync.leasePlayback([held.id, leased.id]);
         SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
         expect(await sync.applySyncedCopyRetention(), 1);
-        expect(onDisk(held), isTrue);
-        expect(onDisk(expired), isFalse);
-        sync.releasePlayback([held.id]);
+        expect(onDisk(leased), isTrue);
+        expect(onDisk(stale), isFalse);
+        expect([held, expired].every(onDisk), isTrue);
+        sync.releasePlayback([held.id, leased.id]);
         expect(await sync.applySyncedCopyRetention(), 1);
-        expect(store((s) => s.allRows()).every((row) => row['audio_reclaimed'] == true && row['file_path'] == null),
-            isTrue);
+        expect(onDisk(leased), isFalse);
+        expect([held, expired].every(onDisk), isTrue);
+        final rows = store((s) => s.allRows());
+        expect(rows.map((r) => r['file_path']), unorderedEquals([held.filePath, expired.filePath]));
+        expect(rows.where((r) => r['audio_reclaimed'] == true), isEmpty);
       });
 
       test('startup retries a deleted owner tombstone and keeps the other account rollback=$rollback', () async {
@@ -249,27 +286,34 @@ void main() {
         final mine = _row(10, file: 'audio_shared.bin');
         final other = _row(1, owner: 'owner-b', file: '/old/audio_shared.bin')..syncedAt = 2000000000;
         final writing = _row(11);
-        await seed([other, mine, writing]);
+        await seedUploads([other, mine, writing]);
         for (final wal in [mine, writing]) {
           File('${dir.path}/${wal.filePath}').writeAsBytesSync([1]);
         }
-        final sync = await startLedger(existingRetentionOff: () async => true, workerMutationsOff: () => rollback);
+        final sync = await startLedger(
+            freeBytes: 600 << 20, existingRetentionOff: () async => true, workerMutationsOff: () => rollback);
         sync.testWals.single.isSyncing = true;
         autoRemove();
-        expect(await sync.applySyncedCopyRetention(), 1);
+        expect(await sync.applySyncedCopyRetention(), 0);
+        expect(stored(mine), isTrue);
         expect(onDisk(mine), isTrue);
         expect(onDisk(writing), isTrue);
-        expect(await sync.purgeAccountWals(_owner), 1);
+        sync.testWals.single.isSyncing = false;
+        expect(await sync.purgeAccountWals(_owner), 2);
         expect(stored(other), isTrue);
         expect(onDisk(mine), isTrue);
         expect(onDisk(writing), isFalse);
       });
 
-      test('failed unlink and already missing audio recover on retry rollback=$rollback', () async {
-        final a = _row(1), b = _row(2);
+      test('failed unlink and already missing playback copies recover on retry rollback=$rollback', () async {
+        final a = _cache(1), b = _cache(2);
         await seed([a, b]);
         final blocked = Directory('${dir.path}/${b.filePath}')..createSync();
-        final sync = await startLedger(existingRetentionOff: () async => true, workerMutationsOff: () => rollback);
+        final sync = await startLedger(
+            leasedCopies: [a, b],
+            freeBytes: 600 << 20,
+            existingRetentionOff: () async => true,
+            workerMutationsOff: () => rollback);
         autoRemove();
         expect(await sync.applySyncedCopyRetention(), 1);
         expect(stored(a), isFalse);
@@ -283,9 +327,10 @@ void main() {
 
     test('an active writer joining during the count keeps its audio', () async {
       WalFileManager.warmTerminalRows = 1;
-      final expired = _row(1), keeper = _row(2)..syncedAt = 2000000000;
-      await seed([expired, keeper], files: true);
-      final sync = await startLedger(existingRetentionOff: () async => true);
+      final expired = _cache(1), keeper = _row(2)..syncedAt = 2000000000;
+      await seedUploads([_row(0), expired, keeper], files: true);
+      final sync =
+          await startLedger(leasedCopies: [expired], freeBytes: 600 << 20, existingRetentionOff: () async => true);
       final writer = _row(3, status: WalStatus.miss, file: '/previous/${expired.filePath}');
       WalFileManager.afterColdReferenceRead = () async {
         WalFileManager.afterColdReferenceRead = null;
@@ -299,10 +344,11 @@ void main() {
 
     test('a peer commit after counting fences the unlink, retry sees the new reference', () async {
       WalFileManager.warmTerminalRows = 1;
-      final mine = _row(1), keeper = _row(2)..syncedAt = 2000000000;
+      final mine = _cache(1), keeper = _row(2)..syncedAt = 2000000000;
       final peer = _row(3, owner: 'owner-b', file: mine.filePath)..syncedAt = 2000000000;
-      await seed([mine, keeper], files: true);
-      final sync = await startLedger(existingRetentionOff: () async => true);
+      await seedUploads([_row(0), mine, keeper], files: true);
+      final sync =
+          await startLedger(leasedCopies: [mine], freeBytes: 600 << 20, existingRetentionOff: () async => true);
       WalFileManager.afterColdReferenceRead = () async {
         WalFileManager.afterColdReferenceRead = null;
         store((s) => s.applyDelta(changed: [(row: peer.toJson(), original: null)]));
@@ -380,6 +426,9 @@ void main() {
       File('${dir.path}/$name').writeAsBytesSync([1, 0, 0, 0, 5]);
       SharedPreferencesUtil().uid = 'owner-b';
       final sync = await startLedger();
+      // Startup also scans native files. Finish it, then make the row cold before the ownership check.
+      await sync.intakeNativeRecordings();
+      sync.evictColdHistory();
       expect(sync.nativeWalForFileName(name), isNull, reason: 'cold at boot');
 
       await NativeRecordingIntake(sync).scan();
@@ -554,11 +603,12 @@ void main() {
       final rows = [
         for (var i = 0; i < 40; i++)
           Wal.fromJson(_row(i).toJson()
-            ..['timer_start'] = now - 86400 * 20 + i * 60
-            ..['synced_at'] = now - 86400 * 19 + i),
+            // Synced long before the dates [LocalAudioRetention.keepsUploadWindow] keeps, for as long as it keeps them.
+            ..['timer_start'] = now - 86400 * 60 + i * 60
+            ..['synced_at'] = now - 86400 * 59 + i),
       ];
-      await seed(rows, files: true);
-      final sync = await startLedger();
+      await seedUploads(rows, files: true);
+      final sync = await startLedger(freeBytes: 600 << 20);
       final pager = SyncedHistoryPager(() {})..observe(sync);
       sync.didChangeAppLifecycleState(AppLifecycleState.paused);
       await pumpEventQueue(times: 20);
@@ -573,11 +623,13 @@ void main() {
       // ignore: avoid_print
       print('M7 background: cold reads ${WalFileManager.coldReadsForTesting - reads}');
       expect(WalFileManager.coldReadsForTesting - reads, 0);
-      expect(cold.where(stored), hasLength(cold.length), reason: 'cold copies wait for the foreground');
+      expect(cold.where(stored), hasLength(cold.length), reason: 'background leaves cold originals stored');
 
       sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
-      await sync.applySyncedCopyRetention();
-      expect(cold.where(stored), isEmpty, reason: 'the foreground sweep reaches them');
+      expect(await sync.applySyncedCopyRetention(), 0);
+      expect(WalFileManager.coldReadsForTesting, greaterThan(reads));
+      expect(cold.every(stored), isTrue);
+      expect(cold.every(onDisk), isTrue);
       expect(pager.summary, isNull, reason: 'a summary pass starts when a screen reads totals');
       for (var i = 0; i < 200 && pager.summary == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -603,7 +655,7 @@ void main() {
       expect(frame.sourceClockEpoch, 2);
     });
 
-    test('Free up space and Delete everything remove cold rows and their files', () async {
+    test('Free up space protects cold originals and Delete everything removes their rows and files', () async {
       final rows = [
         for (var i = 0; i < 30; i++) _row(i),
         for (var i = 30; i < 35; i++) _row(i, status: WalStatus.outsideRecoveryWindow),
@@ -616,6 +668,11 @@ void main() {
       expect(cold.length, rows.length - 15);
 
       await sync.deleteAllSyncedWals(nowSeconds: DateTime.now().millisecondsSinceEpoch ~/ 1000);
+      for (final wal in rows) {
+        expect(stored(wal), isTrue, reason: wal.filePath);
+        expect(onDisk(wal), isTrue, reason: wal.filePath);
+      }
+      await sync.deleteAllSyncedWals(includeUnconfirmed: true);
       for (final wal in rows.where((w) => w.status == WalStatus.synced)) {
         expect(stored(wal), isFalse, reason: wal.filePath);
         expect(onDisk(wal), isFalse, reason: wal.filePath);
@@ -639,6 +696,21 @@ void main() {
       expect(store((s) => s.byFilePath(shared)).map((r) => r['owner_uid']), ['owner-b'],
           reason: 'the warm row is gone; the cold row naming the file remains');
       expect(File('${dir.path}/$shared').existsSync(), isTrue, reason: 'still referenced by cold history');
+    });
+
+    test('one delete removes an old history row whose audio is already gone, and only that row', () async {
+      final rows = [for (var i = 0; i < 30; i++) _row(i)];
+      for (final row in rows.take(20)) {
+        row.markAudioReclaimed();
+      }
+      await seedUploads(rows);
+      final sync = await startLedger();
+      final page = (await WalFileManager.readColdRows(const WalColdQuery())).rows.map((r) => r.$2).toList();
+      final target = page.firstWhere((w) => w.audioReclaimed);
+      await sync.deleteWal(target);
+      final left = store((s) => s.allRows()).map((r) => r['timer_start']);
+      expect(left, hasLength(29));
+      expect(left, isNot(contains(target.timerStart)));
     });
 
     test('account purge deletes the account\'s cold rows by owner_uid and keeps everyone else\'s', () async {
@@ -685,7 +757,7 @@ void main() {
       expect(asB.map((w) => w.timerStart).toList(), [...asB.map((w) => w.timerStart)]..sort((a, b) => b - a));
     });
 
-    test('retention deletes expired cold copies and leaves none of what it kept in RAM', () async {
+    test('retention preserves old originals on disk and evicts cold history from RAM', () async {
       SharedPreferences.setMockInitialValues({'uid': _owner, 'autoRemoveSyncedCopies': true});
       await SharedPreferencesUtil.init();
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -696,12 +768,11 @@ void main() {
             ..['timer_start'] = now - 86400 * 40 + i * 60
             ..['synced_at'] = now - 86400 + i), // confirmed yesterday: kept
       ];
-      await seed(rows, files: true);
-      final sync = await startLedger();
-      await sync.applySyncedCopyRetention();
-      expect(rows.take(30).any(stored), isFalse);
-      expect(rows.take(30).any(onDisk), isFalse);
-      expect(rows.skip(30).every(stored), isTrue);
+      await seedUploads(rows, files: true);
+      final sync = await startLedger(freeBytes: 600 << 20);
+      expect(await sync.applySyncedCopyRetention(), 0);
+      expect(rows.every(stored), isTrue);
+      expect(rows.every(onDisk), isTrue);
       expect(sync.testWals.where((w) => w.status == WalStatus.synced).length, lessThanOrEqualTo(10),
           reason: 'kept cold rows were evicted again');
     });
@@ -911,17 +982,19 @@ void main() {
         Wal at(Wal wal, {required int start, required int synced}) => Wal.fromJson(wal.toJson()
           ..['timer_start'] = start
           ..['synced_at'] = synced);
-        // Captured 35 days ago; A confirmed 34 days ago (expired), B yesterday (kept).
-        final a = at(_row(0, owner: 'owner-a', file: shared), start: now - 86400 * 35, synced: now - 86400 * 34);
+        // Only B's cache can expire in this session. A's cache must stay private and intact.
+        final foreign = at(_cache(2), start: now - 86400 * 36, synced: now - 86400 * 35);
+        final copy =
+            at(_cache(0, name: shared)..ownerUid = 'owner-b', start: now - 86400 * 35, synced: now - 86400 * 34);
         final b = at(_row(1, owner: 'owner-b', file: shared), start: now - 86400 * 35 + 60, synced: now - 86400);
         final recent = [
           for (var i = 0; i < 12; i++)
             at(_row(10 + i, owner: 'owner-b'), start: now - 86400 + i * 60, synced: now - 600),
         ];
-        await seed([a, b, ...recent], files: true);
-        // Existing-install retention off: the legacy 30-day sweep runs.
-        final sync = await startLedger(existingRetentionOff: () async => true);
-        expect(sync.testWals.any((w) => w.filePath == shared), isFalse, reason: 'A and B start cold');
+        await seedUploads([foreign, copy, b, ...recent], files: true);
+        final sync = await startLedger(
+            leasedCopies: [foreign, copy], freeBytes: 600 << 20, existingRetentionOff: () async => true);
+        expect(sync.testWals.any((w) => w.filePath == shared), isFalse, reason: 'the original starts cold');
 
         Future<void>? readIn;
         WalFileManager.afterColdReferenceRead = () async {
@@ -932,14 +1005,18 @@ void main() {
           // Free up space may wait for the sweep; it must not deadlock it.
           await Future.any([readIn!, Future<void>.delayed(const Duration(seconds: 1))]);
         };
-        SharedPreferencesUtil().autoRemoveSyncedCopies = true; // the legacy 30-day sweep, from here on only
-        await sync.applySyncedCopyRetention();
+        SharedPreferencesUtil().autoRemoveSyncedCopies = true;
+        expect(await sync.applySyncedCopyRetention(), 1);
         expect(readIn, isNotNull, reason: 'the read-in ran during the count');
-        await readIn;
+        await readIn!.timeout(const Duration(seconds: 5));
         WalFileManager.afterColdReferenceRead = null;
 
-        expect(store((s) => s.byFilePath(shared)).map((r) => r['owner_uid']), ['owner-b'],
-            reason: 'A expired and went; B is kept');
+        expect(stored(foreign), isTrue);
+        expect(File('${dir.path}/${foreign.filePath}').readAsBytesSync(), [1, 2, 3]);
+        expect(sync.testWals.any((w) => w.filePath == foreign.filePath), isFalse);
+        expect(stored(copy), isFalse);
+        expect(onDisk(copy), isTrue, reason: 'the shared basename blocks unlinking during hydration');
+        expect(store((s) => s.byFilePath(shared)).map((r) => r['owner_uid']), ['owner-b']);
         expect(File('${dir.path}/$shared').readAsBytesSync(), [1, 2, 3], reason: 'B keeps its audio');
       });
     }
@@ -953,30 +1030,36 @@ void main() {
         ..['synced_at'] = synced);
       // 30 expired copies: one full batch of 25, then the rest.
       final expired = [
-        for (var i = 0; i < 30; i++) at(_row(i), start: now - 86400 * 35 + i * 60, synced: now - 86400 * 34),
+        for (var i = 0; i < 30; i++) at(_cache(i), start: now - 86400 * 35 + i * 60, synced: now - 86400 * 34),
       ];
       final recent = [
         for (var i = 0; i < 12; i++) at(_row(50 + i), start: now - 86400 + i * 60, synced: now - 600),
       ];
-      await seed([...expired, ...recent], files: true);
-      final sync = await startLedger(existingRetentionOff: () async => true);
+      await seedUploads([...expired, ...recent], files: true);
+      final sync =
+          await startLedger(leasedCopies: expired, freeBytes: 600 << 20, existingRetentionOff: () async => true);
       var reads = 0;
+      var finished = false;
+      Future<void>? writer;
       WalFileManager.afterColdReferenceRead = () async {
         if (++reads > 1) throw const FileSystemException('cold read failed');
         // After the first batch's unlinks, a row joins the ledger: the next batch recounts.
-        unawaited(() async {
-          // Zero-delay polls run ahead of the sweep's own yield between batches.
-          for (var i = 0; i < 1000000 && expired.where((w) => !onDisk(w)).length < 25; i++) {
+        writer = () async {
+          // Yield with the sweep between batches and stop even on an early return.
+          while (!finished && expired.where((w) => !onDisk(w)).length < 25) {
             await Future<void>.delayed(Duration.zero);
           }
-          sync.testWals.add(_row(100, status: WalStatus.miss));
-        }());
+          if (!finished) sync.testWals.add(_row(100, status: WalStatus.miss));
+        }();
       };
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       try {
         await sync.applySyncedCopyRetention();
-      } catch (_) {}
-      WalFileManager.afterColdReferenceRead = null;
+      } finally {
+        finished = true;
+        await writer;
+        WalFileManager.afterColdReferenceRead = null;
+      }
       expect(reads, 2, reason: 'the recount ran and failed');
       final unlinked = expired.where((w) => !onDisk(w)).toList();
       expect(unlinked, hasLength(greaterThanOrEqualTo(25)));
@@ -1254,64 +1337,69 @@ void main() {
     });
   });
 
-  // #28815's existing-install retention reclaims rows outside the working set straight in SQLite.
-  group('confirmed-copy reclaim and cold rows', () {
+  group('cold rows reclaimed by earlier versions', () {
     setUp(() async {
       WalFileManager.warmTerminalRows = 10;
       SharedPreferences.setMockInitialValues({'uid': _owner, 'autoRemoveSyncedCopies': false});
       await SharedPreferencesUtil.init();
     });
 
-    test('a hydrate racing a reclaim never adopts or writes back a reclaimed file_path', () async {
+    test('a hydrate racing a sweep never adopts or writes back a previously reclaimed file_path', () async {
       final rows = [for (var i = 0; i < 60; i++) _row(i)];
-      await seed(rows, files: true);
-      var enabled = false, reads = 0;
-      late final LocalWalSyncImpl sync;
-      Future<void>? hydrate;
-      List<Wal>? adopted; // what the ledger holds the moment the hydrate returns (before any evict)
-      sync = await startLedger(existingRetentionOff: () async {
-        // The second unlink batch: the first batch's files are gone, their rows not yet committed.
-        if (enabled && ++reads == 3) {
-          hydrate = sync
-              .prepareStorageClear(StorageClearScope.uploaded)
-              .then((_) => adopted = [...sync.testWals, ...sync.testForeignWals, ...sync.testRetiredWals]);
-        }
-        return !enabled;
-      });
-      expect(sync.testWals, hasLength(10));
-      enabled = true;
-      final removed = await sync.applySyncedCopyRetention();
-      expect(hydrate, isNotNull, reason: 'the hydrate started mid-pass');
-      await hydrate;
-      final unlinked = rows.where((w) => !onDisk(w)).toList();
-      expect(unlinked, isNotEmpty);
-      expect(removed, unlinked.length);
-
-      final ledger = adopted!;
-      expect(ledger.length, greaterThan(10), reason: 'cold rows were read in');
-      for (final wal in unlinked) {
-        expect(stored(wal), isFalse, reason: '${wal.filePath} committed as reclaimed');
-        for (final held in ledger.where((w) => w.timerStart == wal.timerStart)) {
-          expect((held.filePath, held.audioReclaimed), (null, true), reason: 'hydrated after the commit');
-        }
+      // Model an older engine finishing a batch of 25 while this one selects rows.
+      final previous = rows.take(25).toList(), originals = rows.skip(25).toList();
+      await seedUploads(rows);
+      for (final row in originals) {
+        File('${dir.path}/${row.filePath}').writeAsBytesSync([1, 2, 3]);
       }
-      // A working-set write-back of everything the ledger held resurrects nothing.
+      var enabled = false;
+      final sync = await startLedger(freeBytes: 600 << 20, existingRetentionOff: () async => !enabled);
+      expect(sync.testWals, hasLength(10));
+      Future<void>? hydrate;
+      final worker = WalSqliteOp.retainedCopies.readOnly
+          ? WalFileManager.sqliteReaderForTesting
+          : WalFileManager.sqliteWorkerForTesting;
+      worker.onRequestForTesting = (request) {
+        if ((request as List).first != WalSqliteOp.retainedCopies.index || hydrate != null) return;
+        hydrate = sync.prepareStorageClear(StorageClearScope.uploaded);
+        store((s) => s.applyDelta(changed: [
+              for (final w in previous)
+                (original: w.toJson(), row: {...w.toJson(), 'file_path': null, 'audio_reclaimed': true})
+            ]));
+      };
+      addTearDown(() => worker.onRequestForTesting = null);
+      enabled = true;
+      expect(await sync.applySyncedCopyRetention(), 0);
+      expect(hydrate, isNotNull, reason: 'the hydrate started mid-pass');
+      await hydrate!.timeout(const Duration(seconds: 5));
+
+      final ledger = [...sync.testWals, ...sync.testForeignWals, ...sync.testRetiredWals];
+      expect(ledger.length, greaterThan(10), reason: 'cold rows were read in');
+      for (final row in previous) {
+        expect(stored(row), isFalse);
+        final held = ledger.singleWhere((w) => w.timerStart == row.timerStart);
+        expect((held.filePath, held.audioReclaimed), (null, true));
+      }
       await WalFileManager.saveWals(ledger);
-      expect(unlinked.any(stored), isFalse);
+      expect(previous.any(stored), isFalse);
+      expect(originals.every(stored), isTrue);
+      expect(originals.every(onDisk), isTrue);
       expect(store((s) => s.rowCount), rows.length);
     });
 
-    test('a reclaimed cold row reads back reclaimed and counts as no reference', () async {
+    test('a previously reclaimed cold row reads back reclaimed and counts as no reference', () async {
       final rows = [for (var i = 0; i < 30; i++) _row(i)];
-      await seed(rows, files: true);
-      var enabled = false;
-      final sync = await startLedger(existingRetentionOff: () async => !enabled);
-      enabled = true;
-      expect(await sync.applySyncedCopyRetention(), rows.length);
+      final names = {for (final w in rows) w.filePath!.toLowerCase()};
+      for (final row in rows.take(20)) {
+        row.markAudioReclaimed();
+      }
+      await seedUploads(rows);
+      final sync = await startLedger(freeBytes: 600 << 20, existingRetentionOff: () async => false);
+      expect(await sync.applySyncedCopyRetention(), 0);
       final cold = (await WalFileManager.readColdRows(const WalColdQuery())).rows.map((r) => r.$2).toList();
-      expect(cold, isNotEmpty);
+      expect(cold, hasLength(20));
       expect(cold.every((w) => w.audioReclaimed && w.filePath == null), isTrue);
-      expect(await WalFileManager.coldFileReferences({for (final w in rows) w.filePath!.toLowerCase()}), isEmpty);
+      expect(await WalFileManager.coldFileReferences(names), isEmpty);
     });
   });
 

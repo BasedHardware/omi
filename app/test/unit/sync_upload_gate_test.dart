@@ -452,6 +452,48 @@ void main() {
     expect(limiter.isLimited, isFalse);
   });
 
+  test('conflicts survive restart, spare new files and allow one retry per day', () async {
+    await SharedPreferencesUtil().saveString('uid', 'fixture-owner');
+    var now = DateTime.utc(2026, 12, 1);
+    final sent = <String>[];
+    final old = File('old.bin'), sibling = File('sibling.bin'), fresh = File('fresh.bin');
+    SyncUploadGate restart() => SyncUploadGate(
+          limiter: limiter,
+          clock: () => now,
+          recordingWaits: RecordingWaitDeferrals(() => now, persist: true),
+          fairUseStatusLoader: () async => null,
+          uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async {
+            sent.addAll(files.map((file) => file.path));
+            if (files.singleOrNull == fresh) return UploadFilesResult.queued('fresh');
+            throw SyncUploadHttpException.refused(http.Response('{"code":"record_capture_conflict"}', 409));
+          },
+        );
+
+    final refused = throwsA(isA<SyncUploadHttpException>().having((e) => e.statusCode, 'status', 409));
+    final waiting = throwsA(isA<SyncRecordingWaitException>());
+    await expectLater(restart().upload([old, sibling], recordingGroup: 'shared'), refused);
+    final gate = restart();
+    expect((await gate.upload([fresh], recordingGroup: 'shared')).jobId, 'fresh');
+    expect(limiter.isLimited, isFalse);
+    now = now.add(const Duration(days: 1)).subtract(const Duration(milliseconds: 1));
+    await expectLater(gate.upload([old], recordingGroup: 'shared'), waiting);
+    await expectLater(gate.upload([sibling]), waiting);
+    now = now.add(const Duration(milliseconds: 1));
+    await Future.wait([
+      expectLater(gate.upload([old]), refused),
+      expectLater(gate.upload([old], recordingGroup: 'shared'), waiting),
+    ]);
+    expect(sent, [old.path, sibling.path, fresh.path, old.path]);
+  });
+
   test('single-file coverage recovery preserves the sibling recording wait', () async {
     final prefs = SharedPreferencesUtil();
     await prefs.saveString('uid', 'recovery-test-owner');
@@ -493,6 +535,31 @@ void main() {
       gate.upload([File('sibling.bin')], recordingGroup: 'shared'),
       throwsA(isA<SyncRecordingWaitException>()),
     );
+  });
+
+  test('due coverage recovery cannot bypass a later file conflict', () async {
+    final prefs = SharedPreferencesUtil();
+    await prefs.saveString('uid', 'coverage-conflict');
+    final now = DateTime.now();
+    final file = File('conflict.bin');
+    final coverage = WalCoverageWaits(
+      () => now.subtract(const Duration(days: 2)),
+      prefs.getString,
+      prefs.saveString,
+    );
+    await coverage.remember(
+        prefs.uid,
+        [
+          {'name': file.path, 'sha256': 'b' * 64}
+        ],
+        'test',
+        null,
+        30);
+    expect(syncWalCoverageRecoveryDue(file.path), isTrue);
+    final conflict = SyncUploadHttpException.refused(http.Response('{"code":"record_capture_conflict"}', 409));
+    final gate = failingGate(conflict);
+    await expectLater(gate.upload([file], recordingGroup: 'g'), throwsA(same(conflict)));
+    await expectLater(gate.upload([file], recordingGroup: 'g'), throwsA(isA<SyncRecordingWaitException>()));
   });
 
   test('an unscoped 503 with Retry-After still pauses the account', () async {

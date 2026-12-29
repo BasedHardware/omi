@@ -124,13 +124,15 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     await _retentionSweepInFlight?.then<void>((_) {}, onError: (Object _) {});
     if (!_isCurrent(generation)) return 0;
     final ownerless = _ownerlessOwnerUid();
-    bool owned(Wal wal) => (wal.ownerUid ?? ownerless) == uid;
+    bool owned(Wal wal) => wal.playbackCopy ? wal.isPlaybackCopyOf(uid) : (wal.ownerUid ?? ownerless) == uid;
     if (_coldBefore != null) {
       // The account's cold history goes too: read all of it in by owner_uid.
       await _hydrateCold(WalColdQuery(owners: [uid, if (uid == ownerless) null]));
       if (!_isCurrent(generation)) return 0;
     }
     final doomed = [..._wals, ..._retiredWals, ..._foreignWals].where(owned).toList();
+    // An older batch row can still be waiting for intake.
+    doomed.removeWhere((wal) => wal.ownerUid == null && wal.fileBasename.startsWith('audio_omibatch'));
     final unindexedPurge = await _purgeUnindexedAccountWals({uid}, generation);
     final unindexedRemoved = unindexedPurge.removed;
     var referenceScanIncomplete = unindexedPurge.referenceScanIncomplete;

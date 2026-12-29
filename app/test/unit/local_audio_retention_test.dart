@@ -47,6 +47,7 @@ Wal _wal(
     status: status,
     storage: storage,
     holdForUser: hold,
+    audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
     filePath: 'retention_${end}_$offset.bin',
     syncedAt: syncedAt >= 0 ? syncedAt : _now - ((confirmedDaysAgo ?? daysAgo) * _day).round(),
   );
@@ -191,12 +192,13 @@ void main() {
     late Directory documents;
     var v2Off = false;
     var stats = 0;
+    var freeBytes = 600 * _mb;
 
     setUp(() async {
       TestWidgetsFlutterBinding.ensureInitialized();
       documents = await Directory.systemTemp.createTemp('local_audio_retention_');
       addTearDown(() => documents.delete(recursive: true));
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({'uid': 'owner'});
       await SharedPreferencesUtil.init();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('plugins.flutter.io/path_provider'),
@@ -208,28 +210,97 @@ void main() {
       await WalFileManager.init();
       v2Off = false;
       stats = 0;
+      freeBytes = 600 * _mb;
       sync = LocalWalSyncImpl(
         _Listener(),
-        freeDiskBytes: () async => 50 * 1024 * _mb,
+        freeDiskBytes: () async => freeBytes,
         walFileLength: (_) async {
           stats++;
-          return 10 * _mb;
+          return 1;
         },
-        retentionPayload: () async => null,
+        // Isolate the age and size rules from the optional low-disk expansion of the plan.
+        retentionPayload: () async => {'low_disk': false},
         retentionV2Off: () => v2Off,
         playbackCopyPath: (filePath) async => '${documents.path}/${filePath!.split('/').last}',
       );
     });
 
-    test('new installs: the 7-day policy deletes expired confirmed audio and keeps everything else', () async {
+    Wal playbackCopy(String name, {int offset = 0}) {
+      final end = _now - 9 * _day + offset;
+      File('${documents.path}/$name').writeAsBytesSync([1, 2, 3]);
+      return Wal(
+        timerStart: end - 60,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.synced,
+        storage: WalStorage.disk,
+        device: 'omi',
+        filePath: '$walPlaybackCopyDirectory/$name',
+        ownerUid: 'owner',
+        playbackCopy: true,
+      );
+    }
+
+    test('a stale cache bit cannot unlink a recording in Documents on a sweep or sign-out', () async {
+      SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      final row = playbackCopy('audio_original.bin')..filePath = 'audio_original.bin';
+      final file = File('${documents.path}/audio_original.bin');
+      sync.testWals = [row];
+      expect(await sync.applySyncedCopyRetention(), 0);
+      expect(sync.testWals, [row]);
+      sync.clearUserData();
+      await sync.playbackCopyIdle;
+      await pumpEventQueue();
+      expect(await file.readAsBytes(), [1, 2, 3]);
+    });
+
+    test('automatic cleanup rejects nested and relative playback paths', () async {
+      SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      final invalid = [
+        for (final leaf in ['.', '..', 'sub/audio.bin', '../audio.bin'])
+          playbackCopy('audio.bin')..filePath = '$walPlaybackCopyDirectory/$leaf'
+      ];
+      sync.testWals = [...invalid];
+      expect(await sync.applySyncedCopyRetention(), 0);
+      expect(sync.testWals, unorderedEquals(invalid));
+      sync.clearUserData();
+      await sync.playbackCopyIdle;
+      await pumpEventQueue();
+      expect(await File('${documents.path}/audio.bin').readAsBytes(), [1, 2, 3]);
+    });
+
+    test('the 7-day policy keeps every original under pressure, including confirmed uploads', () async {
       SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
       final old = _wal(8);
       final fresh = _wal(2);
       final waiting = _wal(30, status: WalStatus.miss, syncedAt: 0);
       final sole = _wal(30, onDevice: true);
       sync.testWals = [old, fresh, waiting, sole];
-      expect(await sync.enforceSyncedCopyRetentionForTesting(), 1);
-      expect(sync.testWals, [fresh, waiting, sole]);
+      final file = await File('${documents.path}/${old.filePath}').writeAsBytes([1, 2]);
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(sync.testWals, [old, fresh, waiting, sole]);
+      expect(await file.readAsBytes(), [1, 2]);
+    });
+
+    test('legacy retention skips measurements of originals under pressure and after recovery', () async {
+      SharedPreferencesUtil().autoRemoveSyncedCopies = true;
+      final row = _wal(40);
+      final file = await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2]);
+      var free = 768 * _mb - 1;
+      final ledger = LocalWalSyncImpl(
+        _Listener(),
+        freeDiskBytes: () async => free,
+        walFileLength: (_) async {
+          stats++;
+          return file.length();
+        },
+      )..testWals = [row];
+      expect(await ledger.applySyncedCopyRetention(), 0);
+      free = 768 * _mb;
+      expect(await ledger.applySyncedCopyRetention(), 0);
+      expect(stats, 0);
+      expect(await file.readAsBytes(), [1, 2]);
+      expect(ledger.testWals, [row]);
     });
 
     test('Always keeps everything, under either policy', () async {
@@ -240,56 +311,61 @@ void main() {
       expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
     });
 
-    test('a leased file survives until the player releases it', () async {
+    test('releasing a playback lease allows cleanup of the cache alone', () async {
       SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
       final old = _wal(9);
-      sync.testWals = [old];
-      sync.leasePlayback([old.id]);
+      final copy = playbackCopy('pc_player.bin');
+      final file = File('${documents.path}/pc_player.bin');
+      sync.testWals = [old, copy];
+      sync.leasePlayback([copy.id]);
       expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
-      sync.releasePlayback([old.id]);
+      expect(await file.readAsBytes(), [1, 2, 3]);
+      sync.releasePlayback([copy.id]);
       expect(await sync.enforceSyncedCopyRetentionForTesting(), 1);
+      expect(await file.exists(), isFalse);
+      expect(sync.testWals, [old]);
     });
 
-    test('20k confirmed rows: one quick pass, no per-file stat while under the cap', () async {
+    test('20k confirmed originals stay on disk without stats even under pressure', () async {
       SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
       final rows = [for (var i = 0; i < 20000; i++) _wal(8 + i / 1000, offset: i)];
       final recent = [for (var i = 0; i < 500; i++) _wal(1 + i / 1000, offset: 30000 + i)];
       sync.testWals = [...rows, ...recent];
+      freeBytes = 50 * 1024 * _mb;
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(sync.testWals, hasLength(20500));
+      expect(stats, 0, reason: '500 recent minutes of Opus are far under the 2 GB cap');
+      freeBytes = 600 * _mb;
       final clock = Stopwatch()..start();
       final removed = await sync.enforceSyncedCopyRetentionForTesting();
       clock.stop();
       // ignore: avoid_print
       print('retention pass over 20500 rows: ${clock.elapsedMilliseconds} ms');
-      expect(removed, 20000);
-      expect(sync.testWals, hasLength(500));
-      expect(stats, 0, reason: '500 recent minutes of Opus are far under the 2 GB cap');
+      expect(removed, 0);
+      expect(sync.testWals, hasLength(20500));
+      expect(stats, 0);
       expect(clock.elapsed, lessThan(const Duration(seconds: 10)), reason: '${clock.elapsedMilliseconds} ms');
     });
 
-    test('6,800 rows, 500 doomed live-write copies: reference checks reuse each row\'s basename', () async {
+    test('6,800 rows, 500 expired playback copies: reference checks reuse each row\'s basename', () async {
       SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
       final doomed = <Wal>[];
       final files = <File>[];
       for (var i = 0; i < 500; i++) {
-        final row = _wal(8 + i / 1000, offset: i);
-        final id = LiveWalReceipt.newId();
-        row
-          ..filePath = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_${row.timerStart}_$i.bin', id)
-          ..liveFileWriteId = id;
-        files.add(await File('${documents.path}/${row.filePath}').writeAsBytes([1]));
-        doomed.add(row);
+        final name = 'pc_sweep_$i.bin';
+        doomed.add(playbackCopy(name, offset: i));
+        files.add(File('${documents.path}/$name'));
       }
-      // 30 s each: under the size cap, so exactly the 500 expired copies are doomed.
       final kept = [for (var i = 0; i < 6300; i++) _wal(1 + i / 10000, offset: 10000 + i)..seconds = 30];
       sync.testWals = [...kept, ...doomed];
       Wal.basenameComputations = 0;
       walReferenceCheckVisitsForTesting = 0;
-      await sync.enforceSyncedCopyRetentionForTesting();
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 500);
       // ignore: avoid_print
       print('reference check visits: $walReferenceCheckVisitsForTesting (rows 6800, doomed 500)');
       expect(walReferenceCheckVisitsForTesting, lessThanOrEqualTo(6800 + 500),
           reason: 'one count per sweep and one lookup per doomed row, not rows x doomed');
-      expect(doomed.where(sync.testWals.contains), isEmpty, reason: 'every doomed live-write row went');
+      expect(doomed.where(sync.testWals.contains), isEmpty, reason: 'every expired cache row went');
       expect(sync.testWals, hasLength(kept.length), reason: 'only the 500 were doomed');
       for (final file in files) {
         expect(await file.exists(), isFalse);
@@ -302,24 +378,27 @@ void main() {
     for (final liveFirst in [true, false]) {
       test(
           'two expired rows name one file, one of them live-write (${liveFirst ? 'live' : 'plain'} first): '
-          'the last reference unlinks it', () async {
+          'only the last manual delete unlinks it', () async {
         SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
         final id = LiveWalReceipt.newId();
         final name = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_mixed.bin', id);
-        // Deletion goes oldest first.
         final live = _wal(liveFirst ? 9 : 8, offset: 1)
           ..filePath = name
           ..liveFileWriteId = id;
         final plain = _wal(liveFirst ? 8 : 9, offset: 2)..filePath = name;
         final file = await File('${documents.path}/$name').writeAsBytes([1]);
         sync.testWals = [live, plain, _wal(1)];
-        expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
+        expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
+        expect(sync.testWals, containsAll([live, plain]));
+        await sync.deleteWal(liveFirst ? live : plain);
+        expect(await file.readAsBytes(), [1]);
+        await sync.deleteWal(liveFirst ? plain : live);
         expect(sync.testWals.where((w) => w.filePath == name), isEmpty);
         expect(await file.exists(), isFalse, reason: 'no row names it any more');
       });
     }
 
-    test('a malformed receipt on a shared live row keeps that row and its file; the pass goes on (r3 #3)', () async {
+    test('a malformed receipt protects the shared live row across manual deletes (r3 #3)', () async {
       SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
       final id = LiveWalReceipt.newId();
       final name = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_bad.bin', id);
@@ -337,26 +416,15 @@ void main() {
       await File('${receipts.path}/$name.json').writeAsString('{not json');
       final kept = _wal(1);
       sync.testWals = [first, live, plain, kept];
-      expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(sync.testWals, [first, live, plain, kept]);
+      await sync.deleteWal(first);
+      await sync.deleteWal(live);
+      await sync.deleteWal(plain);
       expect(sync.testWals, [live, kept], reason: 'only the row with the bad receipt stays');
       expect(await firstFile.exists(), isFalse);
       expect(await file.exists(), isTrue, reason: 'the kept row still names it');
     });
-
-    Wal playbackCopy(String name) {
-      final end = _now - 9 * _day;
-      File('${documents.path}/$name').writeAsBytesSync([1, 2, 3]);
-      return Wal(
-        timerStart: end - 60,
-        codec: BleAudioCodec.opus,
-        seconds: 60,
-        status: WalStatus.synced,
-        storage: WalStorage.disk,
-        device: 'omi',
-        filePath: '$walPlaybackCopyDirectory/$name',
-        playbackCopy: true,
-      );
-    }
 
     LocalWalSyncImpl ledgerWithPathHook(void Function(String name) onPath) => LocalWalSyncImpl(
           _Listener(),
@@ -412,7 +480,7 @@ void main() {
       expect(File('${documents.path}/pc_leased.bin').existsSync(), isTrue);
     });
 
-    test('a single-row live-write delete counts as removed, so the pass saves', () async {
+    test('an original live write survives retention and a manual delete removes it', () async {
       SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
       final row = _wal(8);
       final id = LiveWalReceipt.newId();
@@ -421,7 +489,10 @@ void main() {
         ..liveFileWriteId = id;
       final file = await File('${documents.path}/${row.filePath}').writeAsBytes([1]);
       sync.testWals = [row, _wal(1)];
-      expect(await sync.enforceSyncedCopyRetentionForTesting(), 1);
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(await file.readAsBytes(), [1]);
+      await sync.deleteWal(row);
+      expect(sync.testWals, isNot(contains(row)));
       expect(await file.exists(), isFalse);
     });
 
@@ -431,12 +502,13 @@ void main() {
       var sweeps = 0;
       final ledger = LocalWalSyncImpl(
         _Listener(),
-        freeDiskBytes: () async {
+        freeDiskBytes: () async => 600 * _mb,
+        walFileLength: (_) async => 1,
+        retentionPayload: () async {
           sweeps++;
           await gate.future;
-          return 50 * 1024 * _mb;
+          return {'low_disk': false};
         },
-        retentionPayload: () async => null,
         retentionV2Off: () => false,
       );
       ledger.testWals = [_wal(8), _wal(1)];
@@ -450,12 +522,11 @@ void main() {
       expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0, reason: 'skipped while a purge waits');
       expect(sweeps, 1);
       gate.complete();
-      // The running sweep stops at its next row for the purge; the next trigger deletes.
       expect(await joined, await first);
       await purge;
-      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 1);
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
       expect(sweeps, 2);
-      expect(ledger.testWals, hasLength(1));
+      expect(ledger.testWals, hasLength(2));
     });
 
     test('the cap in play stats only the rows the age rule keeps', () async {
@@ -464,18 +535,19 @@ void main() {
       // 2 GB × 0.8 needs about 6,000 estimated Opus minutes inside the window.
       final kept = [for (var i = 0; i < 7000; i++) _wal(0.5 + i / 2000, offset: 10000 + i)];
       sync.testWals = [...old, ...kept];
-      await sync.enforceSyncedCopyRetentionForTesting();
+      freeBytes = 50 * 1024 * _mb;
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
       expect(stats, 7000);
     });
 
-    test('the kill switch restores the 30-day sweep for new installs', () async {
+    test('the legacy policy also keeps originals older than 30 days on new installs', () async {
       SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
       v2Off = true;
       final eightDays = _wal(8, offset: 1);
       final fortyDays = _wal(40, offset: 2);
       sync.testWals = [eightDays, fortyDays];
-      expect(await sync.enforceSyncedCopyRetentionForTesting(), 1);
-      expect(sync.testWals, [eightDays]);
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(sync.testWals, [eightDays, fortyDays]);
     });
 
     test('playback copies age out and missing ones are pruned under every policy, Always included', () async {
@@ -490,6 +562,7 @@ void main() {
           storage: WalStorage.disk,
           device: 'omi',
           filePath: '$walPlaybackCopyDirectory/$name',
+          ownerUid: 'owner',
           playbackCopy: true,
         );
         final file = File('${documents.path}/$name');
@@ -511,7 +584,7 @@ void main() {
       expect(File('${documents.path}/pc_old.bin').existsSync(), isFalse);
     });
 
-    test('a pending receipt protects an indexed copy until retirement', () async {
+    test('an indexed original survives both a pending receipt and its retirement', () async {
       final row = _wal(8);
       final id = LiveWalReceipt.newId();
       final name = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_${row.timerStart}.bin', id);
@@ -522,7 +595,10 @@ void main() {
       final receipts = await LiveWalReceipt.directory(documents).create();
       final pending = await File('${receipts.path}/$name.json').writeAsString('{}');
       final ledger = LocalWalSyncImpl(_Listener(),
-          loadWals: () async => [row], persistWals: (_) async {}, existingRetentionOff: () async => false);
+          freeDiskBytes: () async => 600 * _mb,
+          loadWals: () async => [row],
+          persistWals: (_) async {},
+          existingRetentionOff: () async => false);
       addTearDown(ledger.stop);
       // F1: before startup admission completes (walReady), existing-install retention must not run.
       expect(await ledger.applySyncedCopyRetention(), 0);
@@ -531,9 +607,10 @@ void main() {
       expect(await ledger.applySyncedCopyRetention(), 0);
       expect(await file.exists(), isTrue);
       await pending.delete();
-      expect(await ledger.applySyncedCopyRetention(), 1);
-      expect(await file.exists(), isFalse);
-      expect(row.custodyPath, isEmpty);
+      expect(await ledger.applySyncedCopyRetention(), 0);
+      expect(await file.readAsBytes(), [7]);
+      expect(row.custodyPath, name);
+      expect(row.audioReclaimed, isFalse);
     });
 
     for (final flag in ['true', 'absent', 'unreadable', 'false']) {
@@ -542,6 +619,7 @@ void main() {
         final row = _wal(8);
         final file = await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
         final ledger = LocalWalSyncImpl(_Listener(),
+            freeDiskBytes: () async => 600 * _mb,
             now: () => DateTime.fromMillisecondsSinceEpoch(_now * 1000),
             loadWals: () async => [row],
             persistWals: (_) async {},
@@ -561,18 +639,19 @@ void main() {
           expect(await ledger.applySyncedCopyRetention(), 0);
         });
         expect(await file.exists(), isTrue);
-        expect(await ledger.applySyncedCopyRetention(), flag == 'false' ? 1 : 0);
-        expect(await file.exists(), flag != 'false');
-        expect(row.audioReclaimed, flag == 'false');
+        expect(await ledger.applySyncedCopyRetention(), 0);
+        expect(await file.readAsBytes(), [1, 2, 3]);
+        expect(row.audioReclaimed, isFalse);
         expect(ledger.testWals, [row]);
       });
     }
 
-    test('reclaimed confirmed onDeviceOnly row clears local-only flags in inventory (F2)', () async {
+    test('existing installs preserve onDeviceOnly audio and its inventory flag under pressure (F2)', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = false;
-      final row = _wal(8)..onDeviceOnly = true;
-      await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
+      final row = _wal(80)..onDeviceOnly = true;
+      final file = await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
       final ledger = LocalWalSyncImpl(_Listener(),
+          freeDiskBytes: () async => 600 * _mb,
           now: () => DateTime.fromMillisecondsSinceEpoch(_now * 1000),
           loadWals: () async => [row],
           persistWals: (_) async {},
@@ -581,20 +660,21 @@ void main() {
       ledger.start();
       await ledger.walReady;
       expect(ledger.recordingInventorySnapshot['active']!.single.onDeviceOnly, isTrue);
-      expect(await ledger.applySyncedCopyRetention(), 1);
-      expect(row.audioReclaimed, isTrue);
-      expect(ledger.recordingInventorySnapshot['active']!.single.onDeviceOnly, isFalse);
+      expect(await ledger.applySyncedCopyRetention(), 0);
+      expect(await file.readAsBytes(), [1, 2, 3]);
+      expect(row.audioReclaimed, isFalse);
+      expect(ledger.recordingInventorySnapshot['active']!.single.onDeviceOnly, isTrue);
       expect(ledger.recordingInventorySnapshot['active']!.single.holdForUser, isFalse);
     });
 
-    test('upgraded installs keep the legacy sweep, which now never deletes a sole copy', () async {
+    test('upgraded installs with legacy auto-remove keep all originals', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       final old = _wal(40);
       final sole = _wal(40, onDevice: true);
       final recent = _wal(8);
       sync.testWals = [old, sole, recent];
-      expect(await sync.enforceSyncedCopyRetentionForTesting(), 1, reason: 'legacy 30 days, not the new 7');
-      expect(sync.testWals, [sole, recent]);
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(sync.testWals, [old, sole, recent]);
     });
   });
 

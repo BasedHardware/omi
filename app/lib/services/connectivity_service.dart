@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:internet_connection_checker_plus/internet_connection_checker_plus.dart';
 import 'package:omi/env/env.dart';
@@ -106,6 +105,8 @@ class ConnectivityService with WidgetsBindingObserver {
 
   bool _isConnected = true;
   bool get isConnected => _isConnected;
+  int _reconnections = 0;
+  int get reconnections => _reconnections;
   bool _isInitialized = false;
   Future<void>? _initializing;
   bool _disposed = false;
@@ -357,6 +358,7 @@ class ConnectivityService with WidgetsBindingObserver {
   void _updateConnectionState(bool newIsConnected) {
     if (_isConnected != newIsConnected) {
       _isConnected = newIsConnected;
+      if (newIsConnected) _reconnections++;
       _connectionChangeController.add(_isConnected);
     }
     _reconcileOfflineRetry();

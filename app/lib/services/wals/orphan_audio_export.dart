@@ -28,7 +28,7 @@ class OrphanAudioExportFile {
   final bool matchesAccount;
 }
 
-/// The owner_unknown files on this phone, finished native batch recordings nothing adopted, and
+/// The owner_unknown files on this phone, mobile batch recordings, and
 /// audio only a quarantined (damaged) WAL index lists, unless that index names another account for
 /// it, oldest first. Only the last can match the signed-in account: no record names an owner for
 /// the others, and audio file names carry none. Empty when no one is signed in, when the
@@ -65,14 +65,12 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
     if (!census.complete || census.summary['memory_snapshot_available'] != true) return const [];
     final files = <OrphanAudioExportFile>[];
     for (final file in census.orphans) {
+      // Native batches become available through their admitted ledger rows.
+      if (p.basename(file.filePath).startsWith('audio_omibatch')) continue;
       if (file.classification == 'owner_unknown' && file.info != null) {
         files.add(OrphanAudioExportFile(path: file.filePath, info: file.info!, bytes: file.bytes));
         continue;
       }
-      // The classifier calls every native batch file (`audio_omibatch*`, `audio_omimobilebatch*`)
-      // `working` by name, before parsing it, so a finished batch recording intake never adopted
-      // lands there too. Take the finished ones (`.bin`, not `.part`/`.torn`) whose name parses;
-      // one still being written exports what it holds so far.
       if (file.classification == 'working' && file.filePath.endsWith('.bin')) {
         final info = BatchRecordingInfo.fromFileName(p.basename(file.filePath));
         if (info != null) files.add(OrphanAudioExportFile(path: file.filePath, info: info, bytes: file.bytes));
@@ -82,6 +80,7 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
     // finished files whose name says how to decode them; never another account's.
     for (final file in census.quarantinedIndexAudio) {
       if (file.namesAnotherAccount) continue;
+      if (!file.namesThisAccount && p.basename(file.filePath).startsWith('audio_omibatch')) continue;
       final info = BatchRecordingInfo.fromFileName(p.basename(file.filePath));
       if (info != null) {
         files.add(OrphanAudioExportFile(

@@ -9,6 +9,7 @@ import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
+import 'package:omi/services/retention_tuning.dart';
 
 final now = DateTime(2026, 11, 27, 14, 0);
 final today = DateTime(2026, 11, 27);
@@ -224,6 +225,39 @@ void main() {
     expect(prompt(m: true, r: true), HomePrompt.freeMinutes);
     expect(prompt(r: true), HomePrompt.review);
     expect(prompt(), isNull);
+  });
+
+  test('a tuning order moves the listed prompts first and never drops or outranks a fixed one', () {
+    HomePrompt? prompt(List<String> order, {bool p = false, bool v = true, bool g = true, bool r = true}) => homePrompt(
+        paymentIssue: p,
+        voiceProfileMissing: v,
+        deviceGuideDue: g,
+        freeMinutesWarning: true,
+        newOwnerReminder: true,
+        lockedToday: true,
+        reviewWaiting: r,
+        order: order);
+    expect(prompt(const []), HomePrompt.voiceProfile);
+    expect(prompt(const ['review']), HomePrompt.review);
+    expect(prompt(const ['review', 'device_guide'], r: false), HomePrompt.deviceGuide);
+    // A listed prompt with nothing to say gives way to the shipped order of the rest.
+    expect(prompt(const ['review'], r: false), HomePrompt.voiceProfile);
+    expect(prompt(const ['review'], r: false, v: false, g: false), HomePrompt.newOwnerOffer);
+    // Money and audio at risk stay first whatever the list says, and an unknown id is no prompt.
+    expect(prompt(const ['review'], p: true), HomePrompt.payment);
+    expect(prompt(const ['payment', 'nonsense'], r: false), HomePrompt.voiceProfile);
+    expect(
+        homePrompt(
+            paymentIssue: false,
+            monthlyMove: true,
+            phoneOnlyAlert: true,
+            planChoice: true,
+            voiceProfileMissing: false,
+            reviewWaiting: true,
+            order: const ['review']),
+        HomePrompt.monthlyMove);
+    // The reorderable ids are exactly the tunable list, in shipped order.
+    expect(homePromptIds.keys.toList(), RetentionList.homePromptOrder.allowed);
   });
 
   test('the confirmation of an automatic move to monthly waits for a declined charge and outranks the rest', () {

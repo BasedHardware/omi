@@ -47,7 +47,9 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
         result = reason;
         return false;
       }
-      final off = await (_orphanReclaimOffOverride ?? OrphanAudioReclaimPolicy.isOff)();
+      // Only the dry-run census reads the remote flag. This release cannot prove
+      // custody of an unindexed original, so production always stops here.
+      final off = await _orphanReclaimOffOverride?.call() ?? true;
       final blocked = fence() ?? (off ? 'kill_switch' : null);
       if (blocked != null) {
         result = blocked;

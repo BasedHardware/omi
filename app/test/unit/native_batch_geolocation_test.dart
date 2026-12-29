@@ -18,6 +18,7 @@ void main() {
   late Directory directory;
 
   setUp(() async {
+    useRecordingSession();
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     SyncRateLimiter.instance.clear();

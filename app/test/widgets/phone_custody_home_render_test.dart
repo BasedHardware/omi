@@ -29,6 +29,7 @@ class _EnvFields implements EnvFields {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(useRecordingSession);
   setUpAll(() async {
     Env.init(const _EnvFields());
     await loadFonts();
