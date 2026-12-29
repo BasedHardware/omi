@@ -54,11 +54,11 @@ def get_status(uid: str, job_id: str) -> dict | None:
     if expires_at is not None and expires_at <= datetime.now(timezone.utc):
         return None
 
-    # Rollbacks and holds share dead_letter with exhausted source cleanup.
-    if job['status'] == 'completed':
-        state, outcome = 'completed', 'success'
-    elif job.get('phase') in ('rolled_back', store.HELD):
+    # Go records rollbacks as completed. Python records rollbacks and holds as dead_letter.
+    if job.get('phase') in ('rolled_back', store.HELD):
         state = outcome = job['phase']
+    elif job['status'] == 'completed':
+        state, outcome = 'completed', 'success'
     elif job['status'] == 'dead_letter':
         state, outcome = 'dead_letter', 'failed'
     else:

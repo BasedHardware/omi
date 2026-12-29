@@ -249,6 +249,7 @@ def merge_status(conv, monkeypatch):
         ('queued', 'source_cleanup', None, 'queued', 'unknown'),
         ('leased', 'recovering', None, 'running', 'unknown'),
         ('completed', 'source_cleanup', None, 'completed', 'success'),
+        ('completed', 'rolled_back', None, 'rolled_back', 'rolled_back'),
         ('dead_letter', 'rolled_back', 'merge_target_unproven', 'rolled_back', 'rolled_back'),
         ('dead_letter', 'rolled_back', 'merge_lease_expired', 'rolled_back', 'rolled_back'),
         ('dead_letter', 'held', 'merge_deletion_unproven', 'held', 'held'),
