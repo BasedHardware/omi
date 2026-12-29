@@ -1586,6 +1586,7 @@ class TestVoiceMessageRuntimeErrorHandling:
             'PrerecordedSTTConfigurationError', (RuntimeError,), {}
         )
         fakes['utils.stt.pre_recorded'].prerecorded = MagicMock()
+        fakes['utils.stt.pre_recorded'].modulate_prerecorded_from_bytes = MagicMock()
         fakes['utils.stt.pre_recorded'].prerecorded_from_bytes = MagicMock()
         fakes['utils.stt.pre_recorded'].postprocess_words = MagicMock()
         fakes['utils.stt.pre_recorded'].get_deepgram_model_for_language = MagicMock(return_value=('en', 'nova-3'))

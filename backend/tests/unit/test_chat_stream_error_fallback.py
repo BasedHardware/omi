@@ -95,6 +95,7 @@ def _make_client():
     # speech as a TranscriptionFailure instead of continuing silently.
     pre_recorded.prerecorded = MagicMock(return_value=[{'word': 'hello'}])
     pre_recorded.prerecorded_from_bytes = MagicMock(return_value=[{'word': 'hello'}])
+    pre_recorded.modulate_prerecorded_from_bytes = MagicMock(return_value=[])
     pre_recorded.get_prerecorded_service = MagicMock(return_value=('parakeet', 'en', 'parakeet'))
     pre_recorded.PrerecordedSTTConfigurationError = type('PrerecordedSTTConfigurationError', (Exception,), {})
 

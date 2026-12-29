@@ -33,6 +33,7 @@ from config.stt_provider_policy import (
     SONIOX_PROVIDER,
     STTServingSurface,
     default_models_for_surface,
+    modulate_language_code,
     modulate_language_hint,
     normalized_stt_language,
     parakeet_supports_language,
@@ -682,7 +683,9 @@ def modulate_prerecorded_from_bytes(
     language: Optional[str] = None,
     *,
     language_hint: Optional[str] = None,
+    spoken_language: Optional[str] = None,
 ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
+    """``language_hint`` follows the hint policy; ``spoken_language`` is sent for every language Velma accepts."""
     logger.debug(f'modulate_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts}')
 
     server_text_send.require('modulate')
@@ -716,7 +719,7 @@ def modulate_prerecorded_from_bytes(
             )
         }
         data = {'speaker_diarization': str(diarize).lower()}
-        hint = modulate_language_hint(language_hint)
+        hint = modulate_language_code(spoken_language) or modulate_language_hint(language_hint)
         if hint:
             data['language'] = hint
 
@@ -804,6 +807,7 @@ def modulate_prerecorded_from_bytes(
                     return_language,
                     language,
                     language_hint=language_hint,
+                    spoken_language=spoken_language,
                 )
             raise RuntimeError(f'Modulate transcription failed after {attempts + 1} attempts') from e
         if attempts < 2 and _verification_deadline.get() is None and not _held_single_attempt.get():
@@ -815,6 +819,7 @@ def modulate_prerecorded_from_bytes(
                 return_language,
                 language,
                 language_hint=language_hint,
+                spoken_language=spoken_language,
             )
         raise RuntimeError(f'Modulate transcription failed after {attempts + 1} attempts') from e
 

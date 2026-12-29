@@ -340,13 +340,22 @@ The mobile `/v2/voice-messages` route uses the same pre-recorded decode and VAD 
 finds no speech, the SSE response ends with a typed `error:` frame whose error is `no_speech` and whose outcome is `expected_silence`; it
 never completes as an empty HTTP 200, and it records no chat-quota question.
 
-Room noise can pass VAD and come back as a stock word in an unrelated language. The same `no_speech` frame ends the stream when the
-transcript is one short word (once or repeated), every letter belongs to a script the user's primary language is not written in, and
-neither their live language profile nor a longer message among their last 30 main-chat rows shows that language
-(`utils/stt/stray_language.py`). Short means at most three letters in Chinese, Japanese, Korean and Thai script, where a few letters
-hold a whole question, and eight elsewhere. The check keeps Latin text and questions with numbers. A longer message in several
-scripts can show more than one language. A single fragment must still fit one language. An unset or `multi` primary language
-keeps the question, as does a failed lookup, which counts in `omi_fallback_total`.
+Room noise from an accidental press can pass VAD and come back as a sound ("Oh.") or as words in a language the user never speaks. The
+recognizer, which detects the language itself, does the same to a short real question. `utils/chat.py::_question_text` decides with three
+facts: the languages the transcript fits (its script, else the recognizer's label), the seconds of strict VAD speech, and the languages the
+user is known to speak (the request, their primary language, three live recordings, or a longer typed message among their last 30 main-chat
+rows; voice rows do not count). Only a transcript the user is not known to speak is checked further:
+
+- A sound on less than 0.6 s of speech ends as `no_speech`.
+- Enough speech keeps the transcript as heard, so a question in a new language is answered: 0.6 s when the primary language is English, 2 s
+  for another one, 0.25 s when none is set. A stock word (`stray_fragment_languages`) is not enough at any length.
+- Below that, a user whose language is not English gets the transcript of a second hearing told that language. It runs beside the first
+  one, only for clips with 0.25 to 2 s of speech and only when the first hearing went to the same recognizer without a language. The answer
+  waits at most 8 s for it, and a text with more words than the speech can hold is dropped.
+- With no usable second hearing, letters outside Latin script end as `no_speech`. Latin text is kept: it may be a name.
+
+`no_speech` ends the stream with the frame above: no chat row, answer, push or quota question. A failed lookup keeps the question and counts
+in `omi_fallback_total`; every decision counts in `omi_voice_question_check_total`.
 
 Every `/v4/listen` stream receives a durable, user-scoped `recording_session`
 resource before it creates or resumes a conversation. A client-generated

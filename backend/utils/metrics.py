@@ -1164,6 +1164,12 @@ OMI_TRANSCRIPTION_AUDIO_SECONDS_TOTAL = Counter(
     ['route', 'provider', 'outcome', 'client_platform'],
 )
 
+OMI_VOICE_QUESTION_CHECK_TOTAL = Counter(
+    'omi_voice_question_check_total',
+    'Transcribed voice questions after the noise and language check: kept, no_speech or own_language',
+    ['result'],
+)
+
 OMI_SYNC_TRANSCRIPTION_SEGMENTS_TOTAL = Counter(
     'omi_sync_transcription_segments_total',
     'Terminal semantic outcomes for sync transcription segments',
