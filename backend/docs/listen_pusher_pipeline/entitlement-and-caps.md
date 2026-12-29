@@ -31,7 +31,7 @@ independent of notification delivery. The first pendant pairing grants seven day
 once. Earlier pendant use can establish expiry even with a late or missing stamp
 ([percentage admission](changes/2026-12-28-pendant-use.md), [original window](changes/2026-12-23-first-pairing-window.md)). Sync returns 202 `kept_on_device`
 with reason `keep_on_device` only with `X-Omi-Phone-First: 1`. Otherwise the
-definitive refusal is 429 `cloud_admission_refused` with Retry-After 86400
+definitive refusal is 429 `cloud_admission_refused` with Retry-After 14400
 and no rate-limit reason header. Unresolved lookups return 503 with
 Retry-After 60. Neither refusal takes custody or parks the upload.
 

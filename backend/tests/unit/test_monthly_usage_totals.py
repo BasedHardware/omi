@@ -150,6 +150,7 @@ def test_free_and_paid_allowance_remain_identical_through_real_resolver(monkeypa
     monkeypatch.setattr(subscription, 'is_marketplace_reviewer', lambda uid: False)
     monkeypatch.setattr(subscription.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
     monkeypatch.setattr(subscription.credits, 'read_credit', lambda *a, **k: None)
+    monkeypatch.setattr(subscription.users_db, 'get_existing_user_subscription', lambda uid: None)
     member = Subscription(plan=plan, status=SubscriptionStatus.active)
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
     before = subscription.resolve_transcription_allowance('u', subscription=member, byok_active=False)

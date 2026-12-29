@@ -82,6 +82,7 @@ def _situate(
         lambda uid, *, firestore_client=None, provision=True: None if plan is None else SimpleNamespace(plan=plan),
         raising=False,
     )
+    monkeypatch.setattr(sub.users_db, 'get_existing_user_subscription', lambda uid: None, raising=False)
     monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
     monkeypatch.setattr(sub.credits, 'read_credit', lambda *a, **k: None)
     record = usage_record if usage_record is not None else {'transcription_seconds': used_seconds}

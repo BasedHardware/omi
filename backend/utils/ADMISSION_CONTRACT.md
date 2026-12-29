@@ -76,6 +76,8 @@ a percentage rollout can refuse. It counts uploads, not accounts, and retries co
   announces an ending that will not happen.
 - BYOK requires enrollment and the request's provider key. It cannot fund an
   Omi-paid dispatch. Support grants fund only their unspent seconds.
+- A paid plan whose period ended within a day or was never written (its renewal is not recorded yet) reads as
+  Free. `renewal_not_recorded` keeps it on the monthly answer. A failed read is unavailable, never a refusal.
 - Explicit user click is reserved and has no producer.
 - Marketplace reviewers and the release probe are adapter exemptions.
 - Basic's displayed limit grants no seconds. Ordinary free admission never

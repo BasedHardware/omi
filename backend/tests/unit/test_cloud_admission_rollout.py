@@ -164,6 +164,7 @@ def test_full_changes_listen_and_free_monthly_minutes(monkeypatch):
         sub.users_db, 'get_user_valid_subscription', lambda uid: SimpleNamespace(plan=sub.PlanType.basic)
     )
     monkeypatch.setattr(sub.users_db, 'is_byok_active', lambda uid: False)
+    monkeypatch.setattr(sub.users_db, 'get_existing_user_subscription', lambda uid: None)
     monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': 0})
     monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **kw: (None, None, None))
     for pct, monthly in ((100, False), (0, True)):
@@ -200,3 +201,52 @@ def test_full_preserves_funded_listen(monkeypatch, funding):
     if funding == 'pairing':
         monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END)
         assert not sub.has_transcription_credits('u')
+
+
+@pytest.mark.parametrize(
+    'plan,ended_ago,kept',
+    [
+        ('unlimited', 60, True),
+        ('unlimited', None, True),
+        ('unlimited', 86400, False),
+        ('basic', 60, False),
+        (None, None, False),
+    ],
+)
+def test_full_leaves_unrecorded_renewals_on_monthly_minutes(monkeypatch, plan, ended_ago, kept):
+    """The valid-subscription read answers Basic for a lapsed paid period, so only the stored row shows the payer."""
+    from types import SimpleNamespace
+    from utils import subscription as sub
+
+    enroll_full(monkeypatch)
+    end = None if ended_ago is None else PAIRED - ended_ago
+    stored = None if plan is None else SimpleNamespace(plan=plan, current_period_end=end)
+    basic = SimpleNamespace(plan=sub.PlanType.basic)
+    monkeypatch.setattr(sub.time, 'time', lambda: PAIRED)
+    monkeypatch.setattr(sub.users_db, 'get_user_valid_subscription', lambda uid: basic)
+    monkeypatch.setattr(sub.users_db, 'get_existing_user_subscription', lambda uid: stored)
+    monkeypatch.setattr(sub.users_db, 'is_byok_active', lambda uid: False)
+    monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': 0})
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **kw: (None, None, None))
+
+    answer = sub.resolve_transcription_allowance('u')
+
+    assert answer.managed is kept
+    assert answer.reason == ('plan_within_allowance' if kept else 'plan_allowance_exhausted')
+
+
+def test_full_answers_unavailable_when_the_stored_plan_cannot_be_read(monkeypatch):
+    from types import SimpleNamespace
+    from utils import subscription as sub
+
+    enroll_full(monkeypatch)
+    basic = SimpleNamespace(plan=sub.PlanType.basic)
+    monkeypatch.setattr(sub.users_db, 'get_user_valid_subscription', lambda uid: basic)
+    monkeypatch.setattr(sub.users_db, 'is_byok_active', lambda uid: False)
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **kw: (None, None, None))
+
+    def unreadable(uid):
+        raise RuntimeError('store down')
+
+    monkeypatch.setattr(sub.users_db, 'get_existing_user_subscription', unreadable)
+    assert sub.resolve_transcription_allowance('u').reason == 'allowance_unavailable'

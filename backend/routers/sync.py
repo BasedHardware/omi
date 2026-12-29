@@ -208,6 +208,7 @@ from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON
 from utils.subscription import (
     TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS,
     has_transcription_credits,
+    renewal_not_recorded,
     resolve_transcription_allowance,
 )
 from utils.sync import playback as sync_playback
@@ -325,7 +326,8 @@ SESSION_CLAIM_TRAILING_SLACK_SECONDS = 60.0
 
 
 def _enrolled_upload_allowance(uid: str, scope: str, byok_request: bool = False):
-    """Paid plans fall through. Named and full enforce free or missing subscriptions.
+    """Paid plans and renewals not recorded yet fall through to today's answer.
+    Named and full enforce other free or missing subscriptions.
     The phone-first canary also falls through on unknown plans and lookup errors.
     """
     try:
@@ -340,13 +342,21 @@ def _enrolled_upload_allowance(uid: str, scope: str, byok_request: bool = False)
             allowance = resolve_transcription_allowance(
                 uid, enforce=True, subscription=subscription, provision_subscription=False
             )
-            return None if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS else allowance
+            if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+                return None
+            return None if not allowance.managed and renewal_not_recorded(uid) else allowance
         if subscription is not None and plan != 'basic':
             return None
     except Exception:
         if scope == 'percent':
             return None
-    return resolve_transcription_allowance(uid, enforce=True)
+    allowance = resolve_transcription_allowance(uid, enforce=True)
+    if allowance.managed or allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+        return allowance
+    try:
+        return None if renewal_not_recorded(uid) else allowance
+    except Exception:
+        return replace(allowance, reason='allowance_unavailable')
 
 
 async def _offer_shadow_upload(**kwargs) -> None:
@@ -1220,7 +1230,8 @@ async def sync_local_files_v2(
             record_cloud_admission_refusal(allowance.reason, '429', upload_scope)
             return JSONResponse(
                 status_code=429,
-                headers={'Retry-After': '86400'},
+                # Apps before 1.0.622 keep this pause after an upgrade, so it bounds how long a new payer waits.
+                headers={'Retry-After': '14400'},
                 content={
                     'code': 'cloud_admission_refused',
                     'detail': 'Transcription for this plan runs on the phone; local audio was not consumed',

@@ -65,6 +65,7 @@ from utils.cloud_admission import (
     FundingReason,
     Grace,
     RefuseKeepOnDevice,
+    RefuseReason,
     admit_cloud,
     first_pairing_window_live,
 )
@@ -1668,6 +1669,20 @@ def _percentage_pairing_window(uid, subscription, now, firestore_client, *, cred
     return first_pairing_window_live(first_paired_at, now)
 
 
+PAID_RENEWAL_GRACE_SECONDS = 86400
+
+
+def renewal_not_recorded(uid: str) -> bool:
+    """A paid plan that reads as Free only because its period ended within a day or was never written.
+
+    Raises when the account cannot be read; callers answer unavailable, never a refusal.
+    """
+    stored = users_db.get_existing_user_subscription(uid)
+    if stored is None or not is_paid_plan(stored.plan):
+        return False
+    return not stored.current_period_end or time.time() - stored.current_period_end < PAID_RENEWAL_GRACE_SECONDS
+
+
 def resolve_transcription_allowance(
     uid: str,
     source: Optional[str] = None,
@@ -1685,9 +1700,11 @@ def resolve_transcription_allowance(
     """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission.
 
     ``enforce`` None follows named and full enrolment. For the percentage canary, sync passes True
-    to check the stamp and False for monthly admission, including history at exhaustion."""
+    to check the stamp and False for monthly admission, including history at exhaustion.
+    Only None applies ``renewal_not_recorded``; sync checks it itself after an explicit True."""
     now = time.time()
     limit = remaining = None
+    by_enrolment = enforce is None
     enforce = cloud_admission_enabled(uid) if enforce is None else enforce
     snapshots = []
     usage_read: list = []
@@ -1749,6 +1766,24 @@ def resolve_transcription_allowance(
                     now,
                     usage_read=usage_read,
                 )
+                if (
+                    by_enrolment
+                    and not is_paid_plan(subscription.plan)
+                    and admit_cloud(facts) == RefuseKeepOnDevice(RefuseReason.UNENTITLED)
+                    and renewal_not_recorded(uid)
+                ):
+                    return resolve_transcription_allowance(
+                        uid,
+                        source,
+                        subscription=subscription,
+                        usage=usage,
+                        byok_active=byok_active,
+                        omi_funded=omi_funded,
+                        firestore_client=firestore_client,
+                        ready_usage_only=ready_usage_only,
+                        support_credit=support_credit,
+                        enforce=False,
+                    )
     except Exception as exc:
         logger.warning('transcription allowance unavailable for uid=%s: %s', uid, type(exc).__name__)
         facts = Facts(now, unavailable=True)

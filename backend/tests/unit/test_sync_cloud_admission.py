@@ -12,6 +12,11 @@ from tests.unit.test_sync_capture_time_skew import client, _default_skew, _filen
 from utils.transcription_allowance import TranscriptionAllowance
 
 
+@pytest.fixture(autouse=True)
+def _free_account(monkeypatch):
+    monkeypatch.setattr(sync, 'renewal_not_recorded', lambda uid: False)
+
+
 @pytest.mark.parametrize(
     'phone,reason,status',
     [
@@ -50,7 +55,7 @@ def test_refusal_precedes_staging_and_custody(client, monkeypatch, tmp_path, pho
     if status == 202:
         assert response.json() == {'status': 'kept_on_device', 'reason_code': 'keep_on_device'}
     elif status == 429:
-        assert response.headers['Retry-After'] == '86400'
+        assert response.headers['Retry-After'] == '14400'
         assert response.json() == {
             'code': 'cloud_admission_refused',
             'detail': 'Transcription for this plan runs on the phone; local audio was not consumed',
@@ -405,6 +410,22 @@ def test_full_skips_free_gate_for_paid_and_trial_users(monkeypatch, plan, status
     monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolve)
     assert sync._enrolled_upload_allowance('u', 'full') is None
     resolve.assert_not_called()
+
+
+@pytest.mark.parametrize('scope', ['named', 'percent', 'full'])
+@pytest.mark.parametrize('kept', [True, False, None])
+def test_an_unrecorded_renewal_is_not_refused(monkeypatch, scope, kept):
+    refused = _answer(False, 'plan_allowance_exhausted')
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=SimpleNamespace(plan='basic')))
+    monkeypatch.setattr(sync.users_db, 'is_byok_active', Mock(return_value=False))
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', Mock(return_value=refused))
+    keeps = Mock(side_effect=RuntimeError('store down')) if kept is None else Mock(return_value=kept)
+    monkeypatch.setattr(sync, 'renewal_not_recorded', keeps)
+    answer = sync._enrolled_upload_allowance('u', scope)
+    if kept is None and scope != 'percent':
+        assert not answer.managed and answer.reason == 'allowance_unavailable'  # 503, retried; never a refusal
+    else:
+        assert answer is (refused if kept is False else None)
 
 
 def test_batch_fallback_checks_completed_record_alias(client, monkeypatch):

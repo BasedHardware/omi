@@ -236,6 +236,7 @@ def situate(monkeypatch, sub, *, used: int, credit=None, plan=PlanType.basic, re
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'someone-else')
     monkeypatch.delenv('SUPPORT_TRANSCRIPTION_CREDIT_ENABLED', raising=False)
     monkeypatch.setattr(sub.users_db, 'is_byok_active', lambda uid: False, raising=False)
+    monkeypatch.setattr(sub.users_db, 'get_existing_user_subscription', lambda uid: None, raising=False)
     monkeypatch.setattr(sub, 'get_byok_key', lambda provider: None)
     monkeypatch.setattr(
         sub.users_db, 'get_user_valid_subscription', lambda uid: SimpleNamespace(plan=plan), raising=False
