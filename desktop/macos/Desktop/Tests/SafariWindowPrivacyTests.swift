@@ -131,6 +131,27 @@ final class SafariWindowPrivacyTests: XCTestCase {
     }
   }
 
+  /// The two forms WebKit uses for a Web Inspector in its own window, in every language where they differ.
+  func testASeparateWebInspectorWindowIsNotCaptured() {
+    for title in [
+      "Web Inspector — %@", "Web Inspector [2] — %@", "مراقب الويب - %@", "مراقب الويب \u{200F}[2]— \u{200F}%@",
+      "Inspector web: %@", "Inspector web [2]: %@", "Inspector web [2] — %@", "Inspektor webu – %@",
+      "Inspektor webu [2] – %@", "Info om web — %@", "Info om web [2] – %@", "Webinformationen - %@",
+      "Webinformationen [2] — %@", "Επιθεωρητής Ιστού — %@", "Verkkoinspektori — %@", "Inspecteur web — %@",
+      "Inspecteur Web\u{00A0}– %@", "סוקר האינטרנט — %@", "वेब इंस्पेक्टर — %@", "Web inspektor — %@", "Webvizsgáló — %@",
+      "Inspector web - %@", "Inspektur Web — %@", "ウェブインスペクタ — %@", "ウェブインスペクタ[2] — %@", "웹 인스펙터 — %@",
+      "웹 인스펙터[2] — %@", "Pemeriksa Web — %@", "Webinfovenster — %@", "Nettinspektør – %@", "Inspektor www — %@",
+      "Inspetor Web — %@", "Inspetor web — %@", "Inspetor web — [2] — %@", "Inspector web — %@",
+      "Веб-инспектор\u{00A0}— %@", "Веб-инспектор [2]\u{00A0}— %@", "Webový inšpektor — %@", "Preglednik spleta – %@",
+      "Webbgranskare – %@", "ตัวตรวจสอบเว็บ — %@", "Web Denetçisi - %@", "Вебінспектор — %@", "Trình kiểm tra web — %@",
+      "Trình kiểm tra Web [2] — %@", "网页检查器 — %@", "網頁檢閲器 — %@", "網頁檢閱器 — %@",
+    ] {
+      XCTAssertTrue(isPrivate(title.replacingOccurrences(of: "%@", with: "localhost")), title)
+    }
+    XCTAssertFalse(isPrivate("Web Inspector tips"))
+    XCTAssertFalse(isPrivate("How to open Web Inspector — a guide"))
+  }
+
   func testInvisibleDirectionMarksDoNotHideAPrivateWindow() {
     for mark in ["\u{200E}", "\u{200F}", "\u{061C}", "\u{202C}", "\u{2069}", "\u{200F}\u{202C}"] {
       for (language, format, empty) in wording {

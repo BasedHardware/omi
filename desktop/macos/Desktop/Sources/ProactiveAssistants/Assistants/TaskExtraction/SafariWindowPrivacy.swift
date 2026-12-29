@@ -16,6 +16,7 @@ enum SafariWindowPrivacy {
     return !(privateEndings + lockedEndings).contains { title.hasSuffix($0) }
       && !title.hasPrefix(thaiPrivateOpening)
       && !(privateWords + lockedWords).contains { title == $0 || title.hasSuffix("(\($0))") }
+      && !isWebInspector(title)
   }
 
   /// Compared with the end of the title, so a page that only mentions private browsing is ordinary.
@@ -69,6 +70,25 @@ enum SafariWindowPrivacy {
     "Частный доступ с\u{00A0}защитой", "Zamknuté anonymné prezeranie", "Zaklenjeno zasebno brskanje",
     "Låst Privat surfning", "ล็อคการท่องเว็บแบบส่วนตัว", "Kilitli Özel Dolaşma", "Замикання приватного перегляду",
     "锁定的无痕浏览", "鎖定的私密瀏覽", "鎖定私密瀏覽",
+  ]
+
+  /// A separate Web Inspector window is titled "Web Inspector — <address>" or "Web Inspector [2] — <address>",
+  /// with no word on whether the page is private.
+  private static func isWebInspector(_ title: String) -> Bool {
+    inspectorNames.contains { name in
+      guard title.hasPrefix(name), let next = title.dropFirst(name.count).first(where: { !$0.isWhitespace })
+      else { return false }
+      return "—–-:[".contains(next)
+    }
+  }
+
+  private static let inspectorNames = [
+    "Web Inspector", "مراقب الويب", "Inspector web", "Inspektor webu", "Info om web", "Webinformationen",
+    "Επιθεωρητής Ιστού", "Verkkoinspektori", "Inspecteur web", "Inspecteur Web", "סוקר האינטרנט", "वेब इंस्पेक्टर",
+    "Web inspektor", "Webvizsgáló", "Inspektur Web", "ウェブインスペクタ", "웹 인스펙터", "Pemeriksa Web",
+    "Webinfovenster", "Nettinspektør", "Inspektor www", "Inspetor Web", "Inspetor web", "Веб-инспектор",
+    "Webový inšpektor", "Preglednik spleta", "Webbgranskare", "ตัวตรวจสอบเว็บ", "Web Denetçisi", "Вебінспектор",
+    "Trình kiểm tra web", "Trình kiểm tra Web", "网页检查器", "網頁檢閲器", "網頁檢閱器",
   ]
 
   private static let lockedEndings = lockedWords.flatMap { words in [", ", "، ", "、", "，"].map { $0 + words } }
