@@ -376,6 +376,38 @@ async def test_an_unsaved_name_neither_counts_nor_retries_by_itself(strict, card
     assert (state['words'], len(calls)) == (401, 2)
 
 
+@pytest.mark.asyncio
+async def test_first_names_come_before_rewrites(strict, card, redis, monkeypatch):
+    calls = card[1]
+    await tasks.early_name(card[0], 0)
+    line = early_name_budget.DAILY_USD * early_name_budget.REWRITE_SHARE
+    assert early_name_budget.reserve(line - spent(redis)) and early_name_budget.rewrites_allowed()
+    assert early_name_budget.reserve(0.01) and not early_name_budget.rewrites_allowed()
+
+    # Past the line a due rewrite is held: no call, and the saved name and gist stay on the card.
+    state = await add_words(strict, 20)
+    row = strict.rows[path(CID)]
+    assert (state['words'], len(calls)) == (20, 1) and 'attempt' in state and 'wake' not in state
+    assert row['structured']['title'] == NAME[0] and live.early_overview(UID, row) == NAME[1]
+
+    # A first name still goes through.
+    strict.rows[path(CID)] = make_card()
+    await tasks.early_name(request(strict.rows[path(CID)]), 0)
+    assert len(calls) == 2 and strict.rows[path(CID)]['structured']['title'] == NAME[0]
+
+    # Once there is budget again, the next new words bring the held rewrite.
+    redis.flushall()
+    state = await add_words(strict, 20)
+    assert (state['words'], len(calls)) == (40, 3)
+
+    # At the full limit neither gets a task or a model call.
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.invalid')
+    monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **options: pytest.fail('created'))
+    assert early_name_budget.reserve(early_name_budget.DAILY_USD - spent(redis))
+    triggers.enqueue_early_name(UID, CID, [9, 9])
+    assert not early_name_budget.reserve(models.early_cost({})) and not early_name_budget.rewrites_allowed()
+
+
 def test_the_series_survive_the_backend_sync_scrape_allow_list():
     config = yaml.safe_load((BACKEND / 'deploy' / 'cloud_run_gmp_backend_sync.yaml').read_text())
     rules = [rule['regex'] for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep']

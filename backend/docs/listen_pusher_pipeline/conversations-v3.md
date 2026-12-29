@@ -260,7 +260,8 @@ and project the current gist into `structured.overview` only for matching revisi
 Preview reads existing admission without renewing it. The gist stays separate from stored notes.
 `database/early_name_budget.py` holds two limits per UTC day, shared by all processes: $8.50 for names and
 $1 for preview polls (Python and Go). A task is paid before it is created and again for each retry.
-Asking for a task that already exists costs nothing. A model
+Asking for a task that already exists costs nothing. Past 70% of the names limit only first names are bought: a due
+rewrite keeps the saved title and gist (`rewrite_held` in the tasks counter). A model
 call reserves its largest cost first. Past the poll limit the preview answers like an account without v3,
 so Mac and web keep their ordinary list. Without an answer from Redis both limits count as reached.
 A finished card keeps `first_due` (its first quiet deadline) and `first_at` (its first early name).
