@@ -114,7 +114,8 @@ def test_audio_storage_equality():
     )
 
 
-@pytest.mark.parametrize('target', [900_000, 1_054_000])
+# Three full builds of a nearly full card take over 1 s of CPU in CI, so the unit guardrails job runs that case.
+@pytest.mark.parametrize('target', [pytest.param(900_000, marks=pytest.mark.slow), 1_054_000])
 def test_repeat_builds_reuse_the_stored_card(strict, monkeypatch, target):
     monkeypatch.setattr(conversations, '_prepare_conversation_for_write', real_prepare)
     monkeypatch.setenv('PLAYBACK_SPAN_READER_VERSION', 'z1')
