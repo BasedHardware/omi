@@ -136,16 +136,22 @@ class VoiceInboxConfigUpdate(BaseModel):
 
 
 class VoiceInboxConfigResponse(BaseModel):
+    """``ready`` only when real prompts reach this key. ``next_step`` says what is missing while they do not."""
+
     mode: Literal['webhook', 'long_poll']
     ready: bool
     webhook_url: Optional[str] = None
     webhook_secret: Optional[str] = None
     is_lead_agent: bool
     active_lead_agent_name: Optional[str] = None
+    next_step: Optional[str] = None
 
 
 class VoiceInboxStatusResponse(BaseModel):
-    """What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret."""
+    """What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret.
+
+    ``ready`` needs a working delivery setup and the Lead Agent role; ``listening`` is about delivery alone.
+    """
 
     mode: Optional[Literal['webhook', 'long_poll']] = None
     ready: bool
@@ -153,6 +159,7 @@ class VoiceInboxStatusResponse(BaseModel):
     webhook_url: Optional[str] = None
     is_lead_agent: bool
     active_lead_agent_name: Optional[str] = None
+    next_step: Optional[str] = None
     pending_count: int
     last_delivery_error: Optional[str] = None
     last_seen_at: Optional[datetime] = None
@@ -185,11 +192,16 @@ class VoiceInboxAck(BaseModel):
 
 
 class VoiceInboxTestResponse(BaseModel):
+    """``ok`` is about this one test. Real prompts arrive only while ``is_lead_agent`` is true."""
+
     ok: bool
     mode: Literal['webhook', 'long_poll']
     status_code: Optional[int] = None
     error: Optional[str] = None
     test_id: Optional[str] = None
+    is_lead_agent: bool
+    active_lead_agent_name: Optional[str] = None
+    next_step: Optional[str] = None
 
 
 def _reject_oauth_token(api_key: Optional[str] = Security(api_key_header)) -> None:
@@ -220,6 +232,16 @@ def _lead_status(uid: str, key_id: str) -> Dict[str, Any]:
     lead = resolve_lead_agent(uid)
     is_lead = lead is not None and lead.key_id == key_id
     return {'is_lead_agent': is_lead, 'active_lead_agent_name': lead.name if lead and not is_lead else None}
+
+
+def _next_step(lead: Dict[str, Any]) -> Optional[str]:
+    """What an agent that is not the Lead Agent must tell the user before it calls its setup done."""
+    if lead['is_lead_agent']:
+        return None
+    return (
+        f"Real pendant prompts go to {lead['active_lead_agent_name'] or 'Omi'}, not to you. Ask the user to select you "
+        'in the Omi app under Settings > Integrations. Setup is done only when is_lead_agent is true.'
+    )
 
 
 @dataclass(frozen=True)
@@ -489,7 +511,14 @@ async def configure_voice_inbox(
     if first_setup:  # A later one may come from the agent alone.
         agent_connected(auth.uid, auth.key_id)
     lead = await run_blocking(db_executor, _lead_status, auth.uid, auth.key_id)
-    return VoiceInboxConfigResponse(mode=body.mode, ready=True, webhook_url=url, webhook_secret=secret, **lead)
+    return VoiceInboxConfigResponse(
+        mode=body.mode,
+        ready=lead['is_lead_agent'],
+        webhook_url=url,
+        webhook_secret=secret,
+        next_step=_next_step(lead),
+        **lead,
+    )
 
 
 @router.get('/v1/mcp/voice-inbox/config', response_model=VoiceInboxStatusResponse, tags=['mcp'])
@@ -501,9 +530,11 @@ def get_voice_inbox_config(response: Response, auth: VoiceInboxOwner = Depends(g
         raise HTTPException(status_code=404, detail='API key not found')
     config = lead_agent_db.voice_inbox_config(key)
     status = lead_agent_db.voice_inbox_summary(key) or {'ready': False, 'listening': False}
+    lead = _lead_status(auth.uid, auth.key_id)
     return VoiceInboxStatusResponse(
-        **status,
-        **_lead_status(auth.uid, auth.key_id),
+        **{**status, 'ready': status['ready'] and lead['is_lead_agent']},
+        **lead,
+        next_step=_next_step(lead),
         webhook_url=config.get('webhook_url'),
         pending_count=len(voice_inbox_db.list_routed_messages(auth.uid, auth.key_id)),
         last_delivery_error=config.get('last_delivery_error'),
@@ -593,6 +624,11 @@ async def test_voice_inbox(auth: VoiceInboxOwner = Depends(get_voice_inbox_auth)
     if agent is None:
         raise HTTPException(status_code=404, detail='API key not found')
     sent = await _send_test_prompt(auth.uid, agent)
+    lead = await run_blocking(db_executor, _lead_status, auth.uid, auth.key_id)
+    if not lead['is_lead_agent']:
+        lead['next_step'] = _next_step(lead)
     if agent.webhook_url:
-        return VoiceInboxTestResponse(ok=sent.ok, mode='webhook', status_code=sent.status_code, error=sent.error)
-    return VoiceInboxTestResponse(ok=sent.ok, mode='long_poll', test_id=sent.test_id)
+        return VoiceInboxTestResponse(
+            ok=sent.ok, mode='webhook', status_code=sent.status_code, error=sent.error, **lead
+        )
+    return VoiceInboxTestResponse(ok=sent.ok, mode='long_poll', test_id=sent.test_id, **lead)

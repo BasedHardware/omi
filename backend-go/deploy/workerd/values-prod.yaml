@@ -15,6 +15,9 @@ podMonitoring:
 # SCA-9678: workerd admits native Record before the Python route (#29079/#29087) sends any; rollback "off".
 intake:
   nativeRecord: "on"
+  recordPrivateBucket: omi-private-cloud-sync
+  recordRegionalBucket: omi-audio-canonical-uc1
+  recordDerivedBucket: omi-audio-derived-uc1
   routeMetrics: "true"
   # SCA-10220: vendor calls per pod, Modulate+Soniox, so neither can starve the other. Two pods run 48 Modulate (Python
   # ran 64) and 14 Soniox. A roll can overlap four pods: 28 Soniox plus Python's bound of 20 stays under the documented

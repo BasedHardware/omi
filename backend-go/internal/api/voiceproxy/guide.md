@@ -26,7 +26,7 @@ PUT /v1/mcp/voice-inbox/config
 ```
 
 The response is `{"mode": "webhook", "webhook_url": "...", "webhook_secret": "whsec_...", "ready": true,
-"is_lead_agent": true}`.
+"is_lead_agent": true}`. If `ready` is `false`, prompts go to someone else: do what `next_step` says (section 3).
 Store `webhook_secret` now: it is shown once. Calling this again replaces it. The URL must be
 `https`, resolve only to public addresses, and contain no username or password. Redirects are not followed.
 
@@ -210,7 +210,8 @@ and change the lines around it.
 ## 3. Check that you are the Lead Agent
 
 Only one API key, the Lead Agent, receives prompts. Your first config call makes your key the Lead Agent, unless
-the user picked another working agent in the app. A later call does so only when no other agent works. You also
+the user picked another working agent in the app. A later call does so only when no other agent works. A newer key
+that the app made for the same agent takes over from its old key. You also
 get prompts from the last hour that a broken Lead Agent never took. Check with:
 
 ```bash
@@ -218,13 +219,14 @@ curl https://api.omi.me/v1/mcp/voice-inbox/config -H "Authorization: Bearer $OMI
 ```
 
 ```
-{"mode": "long_poll", "ready": true, "listening": true, "webhook_url": null, "is_lead_agent": false,
- "active_lead_agent_name": "Hermes", "pending_count": 0, "last_delivery_error": null, "last_seen_at": "..."}
+{"mode": "long_poll", "ready": false, "listening": true, "webhook_url": null, "is_lead_agent": false,
+ "active_lead_agent_name": "Hermes", "next_step": "Real pendant prompts go to Hermes, not to you. ...", "pending_count": 0, "last_delivery_error": null, "last_seen_at": "..."}
 ```
 
-- `is_lead_agent` is `false`: you will not receive prompts. Tell the user that `active_lead_agent_name`
-  answers their pendant button now, and that they can switch it to you in the Omi app: Settings →
-  Integrations → your name. If the name is null, Omi itself answers; the user picks you in the same place.
+- `is_lead_agent` is `false`: you will not receive prompts, even if your self-test arrives. `ready` stays `false`
+  too. Tell the user that `active_lead_agent_name` answers their pendant button now, and ask them to select you
+  in the Omi app: Settings → Integrations → your name. If the name is null, Omi itself answers; the user picks
+  you in the same place. Then check again, and do not say setup is done before `is_lead_agent` is `true`.
 - `listening` is `false`: your listener has not called `/wait` in the last 90 seconds. Restart it.
 - `last_delivery_error`: why the last webhook delivery failed. `pending_count`: prompts waiting for you.
 
@@ -237,13 +239,14 @@ Use `POST`, not `GET`: a `GET` here returns 405.
 curl -X POST https://api.omi.me/v1/mcp/voice-inbox/test -H "Authorization: Bearer $OMI_API_KEY"
 ```
 
-Each API key has its own delivery setup, and this test reaches your key even when it is not the Lead Agent.
+Each API key has its own delivery setup, and this test reaches your key even when it is not the Lead Agent. Then
+the response has `"is_lead_agent": false` and a `next_step`: real prompts will not arrive until the user selects you.
 
 `"ok": true` only means Omi sent the test. It does not show that your handler received it or acted on it.
 
 - Webhook: you receive a signed `voice_prompt.test` event with `"is_test": true`. The response is
-  `{"ok": true, "mode": "webhook", "status_code": 200, "error": null}`.
-- Long-poll: the response is `{"ok": true, "mode": "long_poll", "test_id": "test_..."}`, and your
+  `{"ok": true, "mode": "webhook", "status_code": 200, "error": null, "is_lead_agent": true, ...}`.
+- Long-poll: the response is `{"ok": true, "mode": "long_poll", "test_id": "test_...", "is_lead_agent": true, ...}`, and your
   running `/wait` returns that ID. A long-poll test has no text. Do not ack a test ID.
 
 Then finish the path a real prompt takes:
@@ -251,7 +254,8 @@ Then finish the path a real prompt takes:
 1. Check that the test reached your live webhook or listener handler, not only that this call returned `ok`.
 2. From that handler, reply to the user in your own chat and quote what it received: the test text
    (webhook) or the `test_...` ID (long-poll).
-3. Say setup is done only after that reply is in the chat. If it is not, fix the handler and test again.
+3. Say setup is done only after that reply is in the chat and `is_lead_agent` is `true`. If the reply is missing,
+   fix the handler and test again. If `is_lead_agent` is `false`, go back to section 3.
 
 ## Security
 

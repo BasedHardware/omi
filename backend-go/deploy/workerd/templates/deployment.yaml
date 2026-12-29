@@ -120,6 +120,15 @@ spec:
                   name: {{ . | quote }}
                   key: GO_BATCH_AUDIO_SAVER_KEY
             {{- end }}
+            {{- with .Values.intake.recordPrivateBucket }}
+            - {name: BUCKET_PRIVATE_CLOUD_SYNC, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.intake.recordRegionalBucket }}
+            - {name: BUCKET_AUDIO_CANONICAL_REGIONAL, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.intake.recordDerivedBucket }}
+            - {name: BUCKET_AUDIO_DERIVED, value: {{ . | quote }}}
+            {{- end }}
             - {name: GO_BATCH_SESSION_BUCKET, value: {{ .Values.intake.bucket | quote }}}
             - {name: GO_BATCH_SESSION_NAMESPACE, value: {{ .Values.intake.namespace | quote }}}
             - {name: GO_BATCH_COMPUTE_AUDIENCE, value: {{ .Values.intake.computeAudience | quote }}}

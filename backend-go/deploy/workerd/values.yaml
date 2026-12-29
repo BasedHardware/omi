@@ -27,6 +27,10 @@ intake:
   tlsSecret: ""
   edgeSecret: ""
   bucket: ""
+  # Source locations only. Python controls the retained-record cohort.
+  recordPrivateBucket: ""
+  recordRegionalBucket: ""
+  recordDerivedBucket: ""
   namespace: ""
   computeAudience: ""
   computeSubject: ""
