@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "Tento přepis momentálně nemůžeme načíst.",
     "connectDotStepPaste": "Vložte zkopírovanou zprávu do svého Dotu.",
     "connectDotSetUp": "Nastavit v Dotu",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Offline · Aktualizováno {time}",
+    "homeCouldNotRefreshUpdated": "Obnovení se nezdařilo · Aktualizováno {time}",
+    "homeLastUpdated": "Naposledy aktualizováno {time}"
 }

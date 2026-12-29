@@ -13007,7 +13007,7 @@
     "transcriptReadUnavailable": "Trenutno ne moremo naložiti tega prepisa.",
     "connectDotStepPaste": "Prilepite kopirano sporočilo v svoj Dot",
     "connectDotSetUp": "Nastavi v aplikaciji Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Brez povezave · Posodobljeno {time}",
+    "homeCouldNotRefreshUpdated": "Ni mogoče osvežiti · Posodobljeno {time}",
+    "homeLastUpdated": "Zadnja posodobitev {time}"
 }

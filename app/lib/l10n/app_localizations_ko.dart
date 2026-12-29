@@ -18309,16 +18309,16 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return '오프라인 · $time 업데이트됨';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return '새로고침할 수 없음 · $time 업데이트됨';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return '마지막 업데이트 $time';
   }
 }

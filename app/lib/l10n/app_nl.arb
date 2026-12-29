@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "We kunnen deze transcriptie nu niet laden.",
     "connectDotStepPaste": "Plak het gekopieerde bericht in je Dot",
     "connectDotSetUp": "Instellen in Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Offline · Bijgewerkt {time}",
+    "homeCouldNotRefreshUpdated": "Kan niet vernieuwen · Bijgewerkt {time}",
+    "homeLastUpdated": "Laatst bijgewerkt {time}"
 }

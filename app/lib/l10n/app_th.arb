@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "เราไม่สามารถโหลดบทถอดความนี้ได้ในขณะนี้",
     "connectDotStepPaste": "วางข้อความที่คัดลอกแล้วลงใน Dot ของคุณ",
     "connectDotSetUp": "ตั้งค่าใน Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "ออฟไลน์ · อัปเดตเมื่อ {time}",
+    "homeCouldNotRefreshUpdated": "รีเฟรชไม่สำเร็จ · อัปเดตเมื่อ {time}",
+    "homeLastUpdated": "อัปเดตล่าสุดเมื่อ {time}"
 }

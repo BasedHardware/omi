@@ -5575,7 +5575,7 @@
     "transcriptReadUnavailable": "Vi kan ikke indlæse denne udskrift lige nu.",
     "connectDotStepPaste": "Indsæt den kopierede besked i din Dot.",
     "connectDotSetUp": "Konfigurer i Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Offline · Opdateret {time}",
+    "homeCouldNotRefreshUpdated": "Kunne ikke opdatere · Opdateret {time}",
+    "homeLastUpdated": "Senest opdateret {time}"
 }

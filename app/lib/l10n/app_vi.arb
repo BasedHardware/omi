@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "Hiện tại chúng tôi không thể tải bản chép lời này.",
     "connectDotStepPaste": "Dán tin nhắn đã sao chép vào Dot của bạn",
     "connectDotSetUp": "Thiết lập trên Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Ngoại tuyến · Đã cập nhật {time}",
+    "homeCouldNotRefreshUpdated": "Không thể làm mới · Đã cập nhật {time}",
+    "homeLastUpdated": "Cập nhật lần cuối {time}"
 }

@@ -13007,7 +13007,7 @@
     "transcriptReadUnavailable": "Зараз мы не можам загрузіць гэтую транскрыпцыю.",
     "connectDotStepPaste": "Устаўце скапіяванае паведамленне ў ваш Dot.",
     "connectDotSetUp": "Наладзіць у Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Па-за сеткай · Абноўлена {time}",
+    "homeCouldNotRefreshUpdated": "Не ўдалося абнавіць · Абноўлена {time}",
+    "homeLastUpdated": "Апошняе абнаўленне {time}"
 }

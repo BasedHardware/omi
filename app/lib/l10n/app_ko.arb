@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "지금은 이 녹취록을 불러올 수 없습니다.",
     "connectDotStepPaste": "복사한 메시지를 Dot에 붙여넣으세요",
     "connectDotSetUp": "Dot에서 설정",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "오프라인 · {time} 업데이트됨",
+    "homeCouldNotRefreshUpdated": "새로고침할 수 없음 · {time} 업데이트됨",
+    "homeLastUpdated": "마지막 업데이트 {time}"
 }

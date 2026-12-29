@@ -18290,16 +18290,16 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'オフライン · $timeに更新';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return '更新できませんでした · $timeに更新';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return '最終更新 $time';
   }
 }

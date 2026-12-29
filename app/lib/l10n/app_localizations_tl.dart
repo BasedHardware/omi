@@ -18748,16 +18748,16 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Offline · Na-update $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Hindi na-refresh · Na-update $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Huling na-update $time';
   }
 }

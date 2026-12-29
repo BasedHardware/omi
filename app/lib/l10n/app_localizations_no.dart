@@ -18584,16 +18584,16 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Offline · Oppdatert $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Kunne ikke oppdatere · Oppdatert $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Sist oppdatert $time';
   }
 }

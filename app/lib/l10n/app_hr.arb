@@ -13007,7 +13007,7 @@
     "transcriptReadUnavailable": "Trenutačno ne možemo učitati ovu transkripciju.",
     "connectDotStepPaste": "Zalijepi kopiranu poruku u svoj Dot",
     "connectDotSetUp": "Postavi u Dotu",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Offline · Ažurirano {time}",
+    "homeCouldNotRefreshUpdated": "Osvježavanje nije uspjelo · Ažurirano {time}",
+    "homeLastUpdated": "Zadnje ažuriranje: {time}"
 }

@@ -18258,16 +18258,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return '离线 · 更新于 $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return '无法刷新 · 更新于 $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return '上次更新于 $time';
   }
 }

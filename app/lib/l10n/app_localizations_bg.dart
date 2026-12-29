@@ -18650,16 +18650,16 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Офлайн · Актуализирано $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Неуспешно опресняване · Актуализирано $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Последно актуализирано $time';
   }
 }

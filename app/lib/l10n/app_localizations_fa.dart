@@ -18576,16 +18576,16 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'آفلاین · $time به‌روزرسانی شد';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'بازخوانی نشد · $time به‌روزرسانی شد';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'آخرین به‌روزرسانی: $time';
   }
 }

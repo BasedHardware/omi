@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "Ara mateix no podem carregar aquesta transcripció.",
     "connectDotStepPaste": "Enganxeu el missatge copiat al vostre Dot.",
     "connectDotSetUp": "Configurar al Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Fora de línia · Actualitzat {time}",
+    "homeCouldNotRefreshUpdated": "No s'ha pogut actualitzar · Actualitzat {time}",
+    "homeLastUpdated": "Darrera actualització {time}"
 }

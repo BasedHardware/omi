@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "Tätä litterointia ei voi ladata juuri nyt.",
     "connectDotStepPaste": "Liitä kopioitu viesti Dotiisi",
     "connectDotSetUp": "Määritä Dotissa",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Offline · Päivitetty {time}",
+    "homeCouldNotRefreshUpdated": "Päivitys ei onnistunut · Päivitetty {time}",
+    "homeLastUpdated": "Viimeksi päivitetty {time}"
 }

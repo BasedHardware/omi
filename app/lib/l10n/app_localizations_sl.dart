@@ -18613,16 +18613,16 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Brez povezave · Posodobljeno $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Ni mogoče osvežiti · Posodobljeno $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Zadnja posodobitev $time';
   }
 }

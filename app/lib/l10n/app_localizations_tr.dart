@@ -18603,16 +18603,16 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Çevrimdışı · $time güncellendi';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Yenilenemedi · $time güncellendi';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Son güncelleme $time';
   }
 }

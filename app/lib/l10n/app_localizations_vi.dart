@@ -18592,16 +18592,16 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Ngoại tuyến · Đã cập nhật $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Không thể làm mới · Đã cập nhật $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Cập nhật lần cuối $time';
   }
 }

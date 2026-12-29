@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "Seda transkriptsiooni ei saa praegu laadida.",
     "connectDotStepPaste": "Kleepige kopeeritud sõnum oma Dot-i",
     "connectDotSetUp": "Seadista Dot-is",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Võrguühenduseta · Uuendatud {time}",
+    "homeCouldNotRefreshUpdated": "Värskendamine nurjus · Uuendatud {time}",
+    "homeLastUpdated": "Viimati uuendatud {time}"
 }

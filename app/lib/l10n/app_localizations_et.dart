@@ -18585,16 +18585,16 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Võrguühenduseta · Uuendatud $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Värskendamine nurjus · Uuendatud $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Viimati uuendatud $time';
   }
 }

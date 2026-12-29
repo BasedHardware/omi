@@ -18638,16 +18638,16 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Luar talian · Dikemas kini $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Tidak dapat muat semula · Dikemas kini $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Dikemas kini kali terakhir $time';
   }
 }

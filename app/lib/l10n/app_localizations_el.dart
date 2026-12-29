@@ -18738,16 +18738,16 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Εκτός σύνδεσης · Ενημερώθηκε $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Δεν ήταν δυνατή η ανανέωση · Ενημερώθηκε $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Τελευταία ενημέρωση $time';
   }
 }

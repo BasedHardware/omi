@@ -13007,7 +13007,7 @@
     "transcriptReadUnavailable": "در حال حاضر نمی‌توانیم این متن مکالمه را بارگذاری کنیم.",
     "connectDotStepPaste": "پیام کپی‌شده را در Dot خود بچسبانید",
     "connectDotSetUp": "راه‌اندازی در Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "آفلاین · {time} به‌روزرسانی شد",
+    "homeCouldNotRefreshUpdated": "بازخوانی نشد · {time} به‌روزرسانی شد",
+    "homeLastUpdated": "آخرین به‌روزرسانی: {time}"
 }

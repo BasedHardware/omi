@@ -13007,7 +13007,7 @@
     "transcriptReadUnavailable": "Hindi namin ma-load ang transcript na ito sa ngayon.",
     "connectDotStepPaste": "I-paste ang nakopyang mensahe sa iyong Dot",
     "connectDotSetUp": "I-set up sa Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Offline · Na-update {time}",
+    "homeCouldNotRefreshUpdated": "Hindi na-refresh · Na-update {time}",
+    "homeLastUpdated": "Huling na-update {time}"
 }

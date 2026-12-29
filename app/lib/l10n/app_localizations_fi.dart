@@ -18602,16 +18602,16 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Offline · Päivitetty $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Päivitys ei onnistunut · Päivitetty $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Viimeksi päivitetty $time';
   }
 }

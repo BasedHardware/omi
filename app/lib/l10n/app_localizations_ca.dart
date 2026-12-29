@@ -18692,16 +18692,16 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Fora de línia · Actualitzat $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'No s\'ha pogut actualitzar · Actualitzat $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Darrera actualització $time';
   }
 }

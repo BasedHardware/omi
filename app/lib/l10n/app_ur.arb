@@ -13007,7 +13007,7 @@
     "transcriptReadUnavailable": "ہم اس ٹرانسکرپٹ کو فی الحال لوڈ نہیں کر سکتے۔",
     "connectDotStepPaste": "کاپی کیا گیا پیغام اپنے Dot میں پیسٹ کریں",
     "connectDotSetUp": "Dot میں سیٹ اپ کریں",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "آفلائن · {time} کو اپ ڈیٹ ہوا",
+    "homeCouldNotRefreshUpdated": "تازہ کاری نہیں ہو سکی · {time} کو اپ ڈیٹ ہوا",
+    "homeLastUpdated": "آخری اپ ڈیٹ {time}"
 }

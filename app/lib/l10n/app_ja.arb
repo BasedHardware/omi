@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "ただいまこの文字起こしを読み込めません。",
     "connectDotStepPaste": "コピーしたメッセージをDotに貼り付けます",
     "connectDotSetUp": "Dotでセットアップ",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "オフライン · {time}に更新",
+    "homeCouldNotRefreshUpdated": "更新できませんでした · {time}に更新",
+    "homeLastUpdated": "最終更新 {time}"
 }

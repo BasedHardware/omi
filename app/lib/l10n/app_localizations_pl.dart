@@ -18641,16 +18641,16 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Offline · Zaktualizowano $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Nie można odświeżyć · Zaktualizowano $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Ostatnia aktualizacja $time';
   }
 }

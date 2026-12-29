@@ -18647,16 +18647,16 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'ಆಫ್‌ಲೈನ್ · $time ನಲ್ಲಿ ನವೀಕರಣ ಮಾಡಲಾಗಿದೆ';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'ರಿಫ್ರೆಶ್ ಮಾಡಲಾಗಲಿಲ್ಲ · $time ನಲ್ಲಿ ನವೀಕರಣ ಮಾಡಲಾಗಿದೆ';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'ಕೊನೆಯ ನವೀಕರಣ $time';
   }
 }

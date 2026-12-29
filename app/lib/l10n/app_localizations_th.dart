@@ -18496,16 +18496,16 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'ออฟไลน์ · อัปเดตเมื่อ $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'รีเฟรชไม่สำเร็จ · อัปเดตเมื่อ $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'อัปเดตล่าสุดเมื่อ $time';
   }
 }

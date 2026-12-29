@@ -18568,16 +18568,16 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'ऑफ़लाइन · $time को अपडेट किया गया';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'रीफ्रेश नहीं हो सका · $time को अपडेट किया गया';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'आखिरी बार $time को अपडेट किया गया';
   }
 }

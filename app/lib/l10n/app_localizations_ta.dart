@@ -18747,16 +18747,16 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'ஆஃப்லைன் · புதுப்பிக்கப்பட்டது $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'புதுப்பிக்க முடியவில்லை · புதுப்பிக்கப்பட்டது $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'கடைசியாகப் புதுப்பிக்கப்பட்டது $time';
   }
 }

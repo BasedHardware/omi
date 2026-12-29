@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "Kami tidak dapat memuatkan transkrip ini buat masa ini.",
     "connectDotStepPaste": "Tampal mesej yang disalin ke dalam Dot anda",
     "connectDotSetUp": "Sediakan dalam Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Luar talian · Dikemas kini {time}",
+    "homeCouldNotRefreshUpdated": "Tidak dapat muat semula · Dikemas kini {time}",
+    "homeLastUpdated": "Dikemas kini kali terakhir {time}"
 }

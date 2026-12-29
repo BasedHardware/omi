@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "Vi kan ikke laste inn denne transkripsjonen akkurat nå.",
     "connectDotStepPaste": "Lim inn den kopierte meldingen i din Dot",
     "connectDotSetUp": "Konfigurer i Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Offline · Oppdatert {time}",
+    "homeCouldNotRefreshUpdated": "Kunne ikke oppdatere · Oppdatert {time}",
+    "homeLastUpdated": "Sist oppdatert {time}"
 }

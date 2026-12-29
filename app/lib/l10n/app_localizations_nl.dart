@@ -18650,16 +18650,16 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Offline · Bijgewerkt $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Kan niet vernieuwen · Bijgewerkt $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Laatst bijgewerkt $time';
   }
 }

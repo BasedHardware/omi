@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "В момента не можем да заредим този транскрипт.",
     "connectDotStepPaste": "Поставете копираното съобщение във вашия Dot.",
     "connectDotSetUp": "Настройка в Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Офлайн · Актуализирано {time}",
+    "homeCouldNotRefreshUpdated": "Неуспешно опресняване · Актуализирано {time}",
+    "homeLastUpdated": "Последно актуализирано {time}"
 }

@@ -18618,16 +18618,16 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Neprisijungus · Atnaujinta $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Nepavyko atnaujinti · Atnaujinta $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Paskutinį kartą atnaujinta $time';
   }
 }

@@ -13007,7 +13007,7 @@
     "transcriptReadUnavailable": "ಈ ಪ್ರತಿಲಿಪಿಯನ್ನು ಪ್ರಸ್ತುತ ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ.",
     "connectDotStepPaste": "ನಕಲಿಸಿದ ಸಂದೇಶವನ್ನು ನಿಮ್ಮ Dot ಗೆ ಅಂಟಿಸಿ",
     "connectDotSetUp": "Dot ನಲ್ಲಿ ಸೆಟಪ್ ಮಾಡಿ",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "ಆಫ್‌ಲೈನ್ · {time} ನಲ್ಲಿ ನವೀಕರಣ ಮಾಡಲಾಗಿದೆ",
+    "homeCouldNotRefreshUpdated": "ರಿಫ್ರೆಶ್ ಮಾಡಲಾಗಲಿಲ್ಲ · {time} ನಲ್ಲಿ ನವೀಕರಣ ಮಾಡಲಾಗಿದೆ",
+    "homeLastUpdated": "ಕೊನೆಯ ನವೀಕರಣ {time}"
 }

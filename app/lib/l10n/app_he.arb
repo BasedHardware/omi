@@ -13007,7 +13007,7 @@
     "transcriptReadUnavailable": "אנחנו לא מצליחים לטעון את התמלול הזה כרגע.",
     "connectDotStepPaste": "הדבק את ההודעה שהועתקה ב-Dot שלך",
     "connectDotSetUp": "הגדר ב-Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "לא מקוון · עודכן {time}",
+    "homeCouldNotRefreshUpdated": "לא ניתן לרענן · עודכן {time}",
+    "homeLastUpdated": "עודכן לאחרונה {time}"
 }

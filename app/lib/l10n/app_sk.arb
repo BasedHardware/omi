@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "Tento prepis momentálne nemôžeme načítať.",
     "connectDotStepPaste": "Prilepte skopírovanú správu do svojho Dotu",
     "connectDotSetUp": "Nastaviť v aplikácii Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Offline · Aktualizované {time}",
+    "homeCouldNotRefreshUpdated": "Nepodarilo sa obnoviť · Aktualizované {time}",
+    "homeLastUpdated": "Posledná aktualizácia {time}"
 }

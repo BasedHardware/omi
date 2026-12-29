@@ -18763,16 +18763,16 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Hors ligne · Mis à jour $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Impossible d\'actualiser · Mis à jour $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Dernière mise à jour : $time';
   }
 }

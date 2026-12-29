@@ -13007,7 +13007,7 @@
     "transcriptReadUnavailable": "আমরা এখন এই প্রতিলিপি লোড করতে পারছি না।",
     "connectDotStepPaste": "কপি করা বার্তাটি আপনার Dot-এ পেস্ট করুন।",
     "connectDotSetUp": "Dot-এ সেটআপ করুন",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "অফলাইন · {time} আপডেট করা হয়েছে",
+    "homeCouldNotRefreshUpdated": "রিফ্রেশ করা যায়নি · {time} আপডেট করা হয়েছে",
+    "homeLastUpdated": "সর্বশেষ আপডেট {time}"
 }

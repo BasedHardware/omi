@@ -5568,7 +5568,7 @@
     "transcriptReadUnavailable": "Не удалось загрузить эту расшифровку.",
     "connectDotStepPaste": "Вставьте скопированное сообщение в свой Dot",
     "connectDotSetUp": "Настроить в Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Офлайн · Обновлено {time}",
+    "homeCouldNotRefreshUpdated": "Не удалось обновить · Обновлено {time}",
+    "homeLastUpdated": "Последнее обновление {time}"
 }

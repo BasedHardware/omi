@@ -18578,16 +18578,16 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'Offline · Aktualizováno $time';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'Obnovení se nezdařilo · Aktualizováno $time';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'Naposledy aktualizováno $time';
   }
 }

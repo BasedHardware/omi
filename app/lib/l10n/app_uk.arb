@@ -5533,7 +5533,7 @@
     "transcriptReadUnavailable": "Наразі не вдається завантажити цю транскрипцію.",
     "connectDotStepPaste": "Вставте скопійоване повідомлення у свій Dot",
     "connectDotSetUp": "Налаштувати в Dot",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Офлайн · Оновлено {time}",
+    "homeCouldNotRefreshUpdated": "Не вдалося оновити · Оновлено {time}",
+    "homeLastUpdated": "Останнє оновлення {time}"
 }

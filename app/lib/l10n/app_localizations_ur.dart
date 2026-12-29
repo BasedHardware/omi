@@ -18599,16 +18599,16 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'آفلائن · $time کو اپ ڈیٹ ہوا';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'تازہ کاری نہیں ہو سکی · $time کو اپ ڈیٹ ہوا';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'آخری اپ ڈیٹ $time';
   }
 }

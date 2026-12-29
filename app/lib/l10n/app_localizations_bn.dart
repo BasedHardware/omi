@@ -18570,16 +18570,16 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String homeOfflineUpdated(String time) {
-    return 'Offline · Updated $time';
+    return 'অফলাইন · $time আপডেট করা হয়েছে';
   }
 
   @override
   String homeCouldNotRefreshUpdated(String time) {
-    return 'Couldn\'t refresh · Updated $time';
+    return 'রিফ্রেশ করা যায়নি · $time আপডেট করা হয়েছে';
   }
 
   @override
   String homeLastUpdated(String time) {
-    return 'Last updated $time';
+    return 'সর্বশেষ আপডেট $time';
   }
 }

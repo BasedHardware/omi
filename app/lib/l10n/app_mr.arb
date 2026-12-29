@@ -13007,7 +13007,7 @@
     "transcriptReadUnavailable": "सध्या हा प्रतिलेख लोड होऊ शकत नाही.",
     "connectDotStepPaste": "कॉपी केलेला संदेश आपल्या Dot मध्ये पेस्ट करा",
     "connectDotSetUp": "Dot मध्ये सेटअप करा",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "ऑफलाइन · {time} अपडेट केलं",
+    "homeCouldNotRefreshUpdated": "रीफ्रेश करता आलं नाही · {time} अपडेट केलं",
+    "homeLastUpdated": "शेवटचं अपडेट {time}"
 }

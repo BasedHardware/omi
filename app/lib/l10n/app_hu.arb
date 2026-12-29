@@ -5626,7 +5626,7 @@
     "transcriptReadUnavailable": "Az átiratot most nem tudjuk betölteni.",
     "connectDotStepPaste": "Illeszd be a másolt üzenetet a Dotodba",
     "connectDotSetUp": "Beállítás a Dotban",
-    "homeOfflineUpdated": "Offline · Updated {time}",
-    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
-    "homeLastUpdated": "Last updated {time}"
+    "homeOfflineUpdated": "Offline · Frissítve: {time}",
+    "homeCouldNotRefreshUpdated": "Nem sikerült frissíteni · Frissítve: {time}",
+    "homeLastUpdated": "Utoljára frissítve: {time}"
 }
