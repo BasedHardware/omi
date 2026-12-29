@@ -117,6 +117,7 @@ _SOURCE_FIELDS = [
     'claims',
     'deleted_spans',
     'sync_content_revision',
+    'record_lane_owner',
     'sync_live_target',
     SEND_BLOCKED,
     *PAIRING_FIELDS,
@@ -724,8 +725,20 @@ def read_card(
     original_card = row
     releasing = False
     try:
+        if ids is None:
+            ids = []
+        if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
+            return CardRead(None, holds_deleted=True)
+        sources = page[0] if page else {}
+        if ids and page is None:
+            if firestore_client is None:
+                firestore_client = get_firestore_client()
+            sources = _load(firestore_client, firestore_client.collection('users').document(uid), ids)
         if copy_sources is ...:
-            copy_sources = copies.evidence(uid, [row], client=firestore_client)
+            source = sources[ids[0]][0] if owner_notes and len(ids) == 1 else None
+            copy_sources = (
+                {} if copies.live_batch(row, source) else copies.evidence(uid, [row], client=firestore_client)
+            )
         own, matched = copies.selection(row, copy_sources)
         if matched:
             row = dict(
@@ -734,22 +747,18 @@ def read_card(
         claims = row.get('claims', [])
         if not isinstance(claims, list):
             return CardRead(None, holds_deleted=True)
-        if ids is None or ids == []:
-            if (
-                not own
-                and not matched
-                and not claims
-                and not preview
-                and (not asks_origins or _merged_from(row) == [] and not row.get('sync_merged_from'))
-            ):
-                return CardRead(row)
-            ids = []
-        if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
-            return CardRead(None, holds_deleted=True)
+        if (
+            not ids
+            and not own
+            and not matched
+            and not claims
+            and not preview
+            and (not asks_origins or _merged_from(row) == [] and not row.get('sync_merged_from'))
+        ):
+            return CardRead(row)
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
-        sources = page[0] if page else _load(client, user, ids) if ids else {}
         anchors = page[2] if page else None
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []

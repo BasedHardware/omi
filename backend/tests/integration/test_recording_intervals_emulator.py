@@ -573,3 +573,44 @@ def test_phone_file_uses_recording_creation_time(world):
     with pytest.raises(HTTPException) as exc:
         audio.resolve(world.uid, card, alias)
     assert exc.value.status_code == 404
+
+
+@pytest.mark.parametrize(
+    'lane,scope,expected,target,revision,provider',
+    [
+        ('batch_live_v1', 'final:batch:unit', 0, None, None, {}),
+        ('batch_live_v1', 'final:batch:unit', 0, True, None, {}),
+        ('batch_live_v1', 'final:batch:unit', 2, False, None, {}),
+        ('batch_live_v1', 'sync:wal', 2, None, None, {}),
+        (None, 'final:batch:unit', 2, None, None, {}),
+        ('batch_live_v1', 'final:batch:unit', 2, True, 1, {}),
+        ('batch_live_v1', 'final:batch:unit', 2, True, None, {'timing_store': 'sync'}),
+    ],
+)
+def test_batch_note_copy_probes(pair, monkeypatch, lane, scope, expected, target, revision, provider):
+    arm = pair.old
+    source = recording('rec', DAY, 3, record_lane_owner=lane, claims=[span(0, 22, 'card')], v3_pending=False)
+    arm.coll.document('rec').set(dict(source, sync_live_target=target, sync_content_revision=revision))
+    card = recording(
+        'card',
+        DAY,
+        3,
+        recording=False,
+        v3_pending=False,
+        v3_derived=True,
+        v3_recording_ids=['rec'],
+        sync_content_revision=1,
+    )
+    card['transcript_segments'][0].update(speaker_id_scope=scope, provider_speaker=provider)
+    query = type(arm.coll.where(filter=FieldFilter('started_at', '>=', DAY)))
+    stream, probes = query.stream, []
+
+    def count_probe(self, *args, **kwargs):
+        if self._limit == 65:
+            probes.append(self)
+        return stream(self, *args, **kwargs)
+
+    monkeypatch.setattr(query, 'stream', count_probe)
+    view = media_disclosure.read_card(arm.user.id, 'card', card, owner=True, for_notes=True)
+    assert view.view is card
+    assert len(probes) == expected

@@ -57,6 +57,27 @@ def has_sync(row):
     return any(isinstance(s, dict) and sync_repeats.is_sync(s, row) for s in lines)
 
 
+def live_batch(row, source):
+    # A derived card has its own revision even for a live batch. Classify its unit scopes on the source.
+    return (
+        source is not None
+        and source.get('record_lane_owner') == 'batch_live_v1'
+        and source.get('recording') is True
+        and not source.get('sync_merged_into')
+        and not source.get('sync_merged_from')
+        and source.get('sync_live_target') is not False
+        and source.get('sync_content_revision') is None
+        and isinstance(row.get('transcript_segments'), list)
+        and all(
+            isinstance(s, dict)
+            and not sync_repeats.is_sync(s, source)
+            and isinstance(s.get('provider_speaker') or {}, dict)
+            and (s.get('provider_speaker') or {}).get('timing_store') != 'sync'
+            for s in row['transcript_segments']
+        )
+    )
+
+
 def _timed(row):
     origin = instant(row.get('started_at') or row.get('recorded_start'))
     for segment in row.get('transcript_segments') or ():
