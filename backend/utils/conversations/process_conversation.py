@@ -3828,6 +3828,14 @@ def _process_conversation_steps(
 
             submit_when_permanent(_run_webhook)
 
+            @no_provider_call
+            def _wake_agents():
+                from utils.voice_inbox import announce_conversation_ready  # Only the worker that sends it needs this.
+
+                announce_conversation_ready(uid, conversation)
+
+            submit_when_permanent(_wake_agents)
+
     if defer_derived_effects:
         if derived_effects_observer is not None:
             derived_effects_observer(inline_steps(derived_effects_steps))

@@ -44,8 +44,10 @@ def run_created_webhook(uid: str, conversation: Conversation) -> None:
     """
     if held_summary_active() or getattr(conversation, 'processing_tier', None) == 'historical':
         return
+    from utils.voice_inbox import announce_conversation_ready
     from utils.webhooks import conversation_created_webhook
 
+    announce_conversation_ready(uid, conversation)
     asyncio.run(conversation_created_webhook(uid, conversation))
 
 

@@ -23,7 +23,12 @@ from config.mcp_agents import (
     button_agent_id,
     key_supports_voice_inbox,
 )
-from database.voice_chat_wake import WaitUnavailable, publish_voice_inbox_message, wait_for_voice_inbox
+from database.voice_chat_wake import (
+    WaitUnavailable,
+    publish_voice_inbox_message,
+    split_wakes,
+    wait_for_voice_inbox,
+)
 from dependencies import ApiKeyAuth, api_key_header, get_mcp_api_key_auth, require_mcp_scope_auth
 from utils.agent_handoff import Sent, agent_connected, decline_handoff, retry_handoff, send_after_yes
 from utils.button_agents import parse_routine_trigger, routine_url, setup_step
@@ -32,6 +37,7 @@ from utils.http_client import UnsafeWebhookURLError
 from utils.other import endpoints as auth_endpoints
 from utils.scopes import has_scope
 from utils.voice_inbox import (
+    CONVERSATIONS_READ_SCOPE,
     LeadAgent,
     assert_webhook_url_allowed,
     delivery_error,
@@ -160,14 +166,24 @@ class VoiceInboxStatusResponse(BaseModel):
     is_lead_agent: bool
     active_lead_agent_name: Optional[str] = None
     next_step: Optional[str] = None
+    events: List[str] = []
     pending_count: int
     last_delivery_error: Optional[str] = None
     last_seen_at: Optional[datetime] = None
 
 
+class VoiceInboxEvents(BaseModel):
+    """What else wakes this key's agent. Independent of the Lead Agent role; an empty list turns all of it off."""
+
+    events: List[Literal['conversation.ready']] = Field(max_length=10)
+
+
 class VoiceInboxWake(BaseModel):
+    """``conversation_ids`` is present when conversations the agent asked to hear about became ready."""
+
     cursor: str
     message_ids: List[str]
+    conversation_ids: Optional[List[str]] = None
     pending_count: Optional[int] = None
 
 
@@ -217,6 +233,7 @@ def _reject_oauth_token(api_key: Optional[str] = Security(api_key_header)) -> No
 class VoiceInboxOwner:
     uid: str
     key_id: str
+    can_read_conversations: bool = False
 
 
 async def get_voice_inbox_auth(
@@ -225,7 +242,7 @@ async def get_voice_inbox_auth(
 ) -> VoiceInboxOwner:
     if not auth.key_id:
         raise HTTPException(status_code=403, detail='The voice inbox needs an MCP API key')
-    return VoiceInboxOwner(auth.uid, auth.key_id)
+    return VoiceInboxOwner(auth.uid, auth.key_id, has_scope(auth.scopes, CONVERSATIONS_READ_SCOPE))
 
 
 def _lead_status(uid: str, key_id: str) -> Dict[str, Any]:
@@ -536,9 +553,44 @@ def get_voice_inbox_config(response: Response, auth: VoiceInboxOwner = Depends(g
         **lead,
         next_step=_next_step(lead),
         webhook_url=config.get('webhook_url'),
+        events=lead_agent_db.event_names(key),
         pending_count=len(voice_inbox_db.list_routed_messages(auth.uid, auth.key_id)),
         last_delivery_error=config.get('last_delivery_error'),
     )
+
+
+@router.put('/v1/mcp/voice-inbox/events', response_model=VoiceInboxEvents, tags=['mcp'])
+def set_voice_inbox_events(
+    body: VoiceInboxEvents, response: Response, auth: VoiceInboxOwner = Depends(get_voice_inbox_auth)
+):
+    """Choose what else wakes this agent, over the delivery it already set up. Changes nothing else about the key."""
+    response.headers['Cache-Control'] = 'private, no-store'
+    if body.events and not auth.can_read_conversations:
+        raise HTTPException(
+            status_code=403, detail=f'Insufficient permissions. Required scope: {CONVERSATIONS_READ_SCOPE}'
+        )
+    key = lead_agent_db.get_owned_key(auth.uid, auth.key_id)
+    if key is None:
+        raise HTTPException(status_code=404, detail='API key not found')
+    if body.events and not lead_agent_db.voice_inbox_config(key).get('mode'):
+        raise HTTPException(status_code=409, detail='Set up delivery first: PUT /v1/mcp/voice-inbox/config')
+    events = list(dict.fromkeys(body.events))
+    try:
+        lead_agent_db.save_event_names(auth.key_id, events)
+    except NotFound as error:
+        raise HTTPException(status_code=404, detail='API key not found') from error
+    return VoiceInboxEvents(events=events)
+
+
+async def _ready_conversations(auth: VoiceInboxOwner, after: str) -> Optional[List[str]]:
+    """Look once, because the cursor of a new prompt passes any earlier conversation. Never holds up the prompt."""
+    if not auth.can_read_conversations:
+        return None
+    try:
+        _cursor_seen, ids = await wait_for_voice_inbox(auth.uid, auth.key_id, after, 0)
+    except WaitUnavailable:
+        return None
+    return split_wakes(ids)[1] or None
 
 
 def _cursor(moment: datetime) -> str:
@@ -570,6 +622,7 @@ async def wait_for_voice_prompts(
         return VoiceInboxWake(
             cursor=_cursor(pending[0]['created_at'] + timedelta(milliseconds=1)),
             message_ids=[message['id'] for message in reversed(pending)],
+            conversation_ids=await _ready_conversations(auth, after),
             pending_count=len(pending),
         )
     try:
@@ -577,15 +630,18 @@ async def wait_for_voice_prompts(
     except WaitUnavailable as exc:
         exc.log_refusal('voice-inbox')
         raise HTTPException(503, 'Voice wake temporarily unavailable', headers={'Retry-After': '5'}) from None
-    if ids:
+    ids, conversation_ids = split_wakes(ids)
+    if ids or conversation_ids:
         # Scope, key revocation, and deletion may change during the wait.
         current = await get_mcp_api_key_auth(request.headers.get('Authorization', ''), request, response)
         if current.key_id != auth.key_id or not has_scope(current.scopes, CHAT_READ_SCOPE):
             raise HTTPException(status_code=403, detail='Voice inbox access is no longer available')
+        if not has_scope(current.scopes, CONVERSATIONS_READ_SCOPE):
+            conversation_ids = []
     elif after_ms < int((started - CURSOR_OVERLAP).timestamp() * 1000):
         # Nothing older is pending. Move an idle cursor up so the next scan reads only recent rows.
         cursor = _cursor(started - CURSOR_OVERLAP)
-    return VoiceInboxWake(cursor=cursor, message_ids=ids)
+    return VoiceInboxWake(cursor=cursor, message_ids=ids, conversation_ids=conversation_ids or None)
 
 
 @router.get('/v1/mcp/voice-inbox', response_model=VoiceInboxResponse, tags=['mcp'])

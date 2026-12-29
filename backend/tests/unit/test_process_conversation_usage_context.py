@@ -13,6 +13,7 @@ process, both modules are loaded fresh inside a module-scoped fixture via the sa
 inside the ``with`` block is evicted on teardown so no stub-fed module leaks to other files.
 """
 
+import sys
 import re
 import threading
 from contextlib import contextmanager
@@ -557,6 +558,17 @@ def test_created_webhook_is_sent_during_processing_without_an_observer(monkeypat
     result, delivered = _run_merge_created_webhook_flow(monkeypatch)
 
     assert delivered == [("uid", result)]
+
+
+def test_agents_hear_about_a_new_conversation_once_its_record_is_permanent(monkeypatch):
+    announce = MagicMock()
+    monkeypatch.setitem(sys.modules, "utils.voice_inbox", MagicMock(announce_conversation_ready=announce))
+    held: list = []
+    result, _ = _run_merge_created_webhook_flow(monkeypatch, when_permanent=held.append)
+    announce.assert_not_called()
+    for start in held:
+        start()
+    announce.assert_called_once_with("uid", result)
 
 
 def test_a_merge_holds_its_tasks_goals_and_webhook_until_the_record_is_permanent(monkeypatch):
