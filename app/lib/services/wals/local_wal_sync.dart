@@ -4167,33 +4167,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
     if (captureRoot != _captureEvidenceRoot) {
       _captureEvidenceRoot = captureRoot;
-      // A restored WAL for the same root is the durable high-water mark.
-      // Never reuse an ordinal after an app restart or an index reload.
-      final prior = _wals
-          .where(
-            (wal) => wal.captureRoot == captureRoot && wal.sourceFrameStart != null,
-          )
-          .toList();
-      // Rows evicted to cold history keep their mark (wal_working_set.dart).
-      final evicted = captureRoot == null ? null : _evictedCaptureHighWater[captureRoot];
-      if (evicted != null) {
-        _sourceClockEpoch = max(evicted.epoch, prior.map((wal) => wal.sourceClockEpoch ?? 0).fold<int>(0, max));
-        _nextSourceFramePosition = max(
-            evicted.epoch == _sourceClockEpoch ? evicted.next : 0,
-            prior
-                .where((wal) => wal.sourceClockEpoch == _sourceClockEpoch)
-                .map((wal) => wal.sourceFrameStart! + wal.totalFrames)
-                .fold<int>(0, max));
-      } else if (captureRoot != null && prior.isNotEmpty) {
-        _sourceClockEpoch = prior.map((wal) => wal.sourceClockEpoch ?? 0).reduce(max);
-        _nextSourceFramePosition = prior
-            .where((wal) => wal.sourceClockEpoch == _sourceClockEpoch)
-            .map((wal) => wal.sourceFrameStart! + wal.totalFrames)
-            .reduce(max);
-      } else {
-        _nextSourceFramePosition = 0;
-        _sourceClockEpoch = 0;
-      }
+      final position = _sourceHighWater(captureRoot);
+      _sourceClockEpoch = position.$1;
+      _nextSourceFramePosition = position.$2;
     }
     int? liveOrdinal;
     int? liveEpoch;
@@ -4945,7 +4921,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             () => _uploadGate.upload(
               files,
               sessionCurrent: () =>
-                  current() && batchWals.every((w) => _walAdmittedAtLoad(w) && !_uploadTargetDeleted(w)),
+                  current() &&
+                  batchWals
+                      .every((w) => _walAdmittedAtLoad(w) && !_uploadTargetDeleted(w) && !_isDiscardedRecording(w)),
               onDispatch: () {
                 for (final wal in batchWals) {
                   wal.noteUploadStarted();
@@ -5417,7 +5395,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
               _isCurrent(generation) &&
               session == SharedPreferencesUtil().accountSession &&
               _walAdmittedAtLoad(walToSync) &&
-              !_uploadTargetDeleted(walToSync),
+              !_uploadTargetDeleted(walToSync) &&
+              !_isDiscardedRecording(walToSync),
           onDispatch: () {
             walToSync.noteUploadStarted();
             _observePendantWals([walToSync]);

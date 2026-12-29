@@ -438,12 +438,15 @@ post-cut ingress, same-second cuts, owner changes and durable source coordinates
 architecture documents the per-conversation close lifecycle.
 
 When Listen splits one capture into several cards, each `conversation_session` event names a session
-and its card. A new file that lies wholly inside the frames received under one event is uploaded with
-that pair. The row keeps the capture session in `source_recording_session_id` and stores the upload
+and its card. A new file linked to that card is uploaded with that pair when it lies wholly inside the
+card and at least two seconds of frames from both edges. The card starts at its event or, when the
+event came late on the same connection, at the previous card's cut, and ends where the next named card
+starts. Frames are counted, so a clock change does not move an edge. The owner and the source device
+must be the ones at the event. The row keeps the capture session in `source_recording_session_id` and stores the upload
 session in `recording_session_id`, so an earlier version retries the same pair. Both upload paths wait
-until the pair is on disk. Any other file (across a boundary, event late or missing, connection
-replaced, reloaded or already offered for upload) keeps the capture session with its card, and the
-server decides. A saved pair is never changed afterwards.
+until the pair is on disk. Any other file (near or across an edge, event missing, order of the cards or
+start of the next card unknown, reloaded or already offered for upload) keeps the capture session with
+its card, and the server decides. A saved pair is never changed afterwards.
 
 ## Recordings of a deleted conversation
 
@@ -451,7 +454,7 @@ A confirmed conversation deletion leaves a marker in preferences until its cache
 the marker goes, each of the owner's rows linked to that conversation is saved with
 `on_device_upload_failure: conversation_deleted`, and a waiting row becomes `synced`. If that write
 fails, the marker stays. Neither upload path sends such a row, including after a restart or when its
-accepted job later disappears. The file stays and Offline Sync lists it until the user removes it,
+accepted job later disappears. The mark and a discarded recording are checked again right before dispatch. The file stays and Offline Sync lists it until the user removes it,
 because the server never confirmed its audio. Automatic retention does not reclaim it. Guard:
 `unit/conversation_wal_snapshot_test.dart`.
 

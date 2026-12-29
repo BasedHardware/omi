@@ -49,6 +49,7 @@ void main() {
   var failuresRemaining = 0;
   Completer<void>? persistBarrier;
   Completer<void>? persistStarted;
+  var clockShift = Duration.zero;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'owner-a'});
@@ -63,9 +64,10 @@ void main() {
     failuresRemaining = 0;
     persistBarrier = null;
     persistStarted = null;
+    clockShift = Duration.zero;
     sync = LocalWalSyncImpl(
       _Listener(),
-      now: scheduler.clock.now,
+      now: () => scheduler.clock.now().add(clockShift),
       periodic: scheduler.periodic,
       freeDiskBytes: () async => 1 << 40,
       persistWals: (wals) async {
@@ -130,6 +132,12 @@ void main() {
     }
   }
 
+  /// Closes the current file, as the seal timer does.
+  Future<void> seal() async {
+    await sync.finalizeCurrentSession();
+    scheduler.clock.advanceTo(scheduler.clock.now().add(const Duration(seconds: 1)));
+  }
+
   /// The first card. [split]: Listen names the second card's pair before the first card closes, as the server does.
   Future<void> firstWindow({bool split = false, bool Function()? current}) async {
     listen('recording-1', 'first');
@@ -177,7 +185,8 @@ void main() {
   }
 
   /// Only durable rows survive: the live session, the index cache and in-memory markers are gone.
-  Future<void> reopen({String? recording, Future<SyncJobFetch> Function(String)? jobStatus}) async {
+  Future<void> reopen(
+      {String? recording, Future<SyncJobFetch> Function(String)? jobStatus, bool Function()? dispatchHeld}) async {
     await sync.stop();
     await WalFileManager.resetIndexStoreForTesting();
     await SharedPreferencesUtil.init();
@@ -194,6 +203,7 @@ void main() {
         uploader: uploadLocalFilesV2,
         fairUseStatusLoader: () async => {'stage': 'none'},
         recordingWaits: RecordingWaitDeferrals(scheduler.clock.now, persist: true),
+        dispatchHeld: dispatchHeld,
       ),
     );
     sync.setDeviceInfo('phone-mic', 'Phone Microphone');
@@ -222,6 +232,9 @@ void main() {
   const s1c1 = ('recording-1', 'first');
   const s1c2 = ('recording-1', 'second');
   const s2c2 = ('second-session', 'second');
+  const s1c3 = ('recording-1', 'third');
+  const s3c3 = ('third-session', 'third');
+  List<(String?, String?)> pairs() => [for (final w in sync.testWals) (w.uploadSessionId, w.conversationId)];
 
   /// Two cards with one file each: two ordinary recordings, or one recording that became two cards.
   /// [named]: Listen named the second card's own pair.
@@ -675,10 +688,14 @@ void main() {
       expect(sync.testWals.last.conversationId, isNull);
       tick();
       listen('second-session', 'second');
+      filler();
+      await seal();
       capture(7, 4);
       await sync.stampConversationSnapshot(await cut(), 'second');
+      // The stored high-water mark places the event, so the two seconds after it are the edge of the card.
+      expect(pairs(), [s1c1, s1c2, s1c2, s2c2]);
+      await sync.deleteWal(sync.testWals[2]);
       final rows = sync.testWals.toList();
-      expect([for (final w in rows) (w.uploadSessionId, w.conversationId)], [s1c1, s1c2, s2c2]);
       final audio = [for (final w in rows) await audioOf(w)];
 
       await reopen();
@@ -787,7 +804,7 @@ void main() {
   for (final (name, cards, expected) in [
     ('event 0.2 s after close', [(18673, 18675), (37604, 37606), (56009, 56011)], (187, 533, 3)),
     ('event 3 s before close', [(18673, 18643), (37604, 37574), (56009, 55979)], (187, 532, 4)),
-    ('event 90 s late, then never', [(18673, 18675), (37604, 38504), (56009, null)], (187, 365, 171)),
+    ('event 90 s late, then never', [(18673, 18675), (37604, 38504), (56009, null)], (187, 374, 162)),
   ]) {
     test('two hours, three splits: $name', () async {
       const names = ['first', 'second', 'third', 'fourth'];
@@ -868,6 +885,227 @@ void main() {
     await sync.stampConversationSnapshot(await cut(), 'first');
     expect((sync.testWals.last.uploadSessionId, sync.testWals.last.conversationId), s1c1);
   });
+
+  for (final (scenario, expected) in [
+    ('the connection named both cards', [s1c1, s1c2, s2c2, s2c2]),
+    ('a reconnect came first', [s1c1, s1c2, s1c2, s2c2]),
+    ('the earlier card closed under another id', [('recording-1', 'other'), s1c2, s1c2, s1c2]),
+    ('the earlier card never closed', [s1c2, s1c2, s1c2, s1c2]),
+  ]) {
+    test('files before a late event get its pair only from a known start of the card: $scenario', () async {
+      var connected = true;
+      listen('recording-1', 'first', current: () => connected);
+      capture(0, 3);
+      if (scenario == 'the earlier card never closed') {
+        await seal();
+      } else {
+        await sync.stampConversationSnapshot(await cut(), expected.first.$2);
+        tick();
+      }
+      filler();
+      await seal();
+      capture(3, 4);
+      await seal();
+      if (scenario == 'a reconnect came first') connected = false;
+      listen('second-session', 'second');
+      if (scenario == 'a reconnect came first') {
+        filler();
+        await seal();
+        await sync.deleteWal(sync.testWals.last);
+      }
+      capture(7, 4);
+      await sync.stampConversationSnapshot(await cut(), 'second');
+      expect(pairs(), expected);
+    });
+  }
+
+  for (final (before, after, expected) in [(199, 200, s1c2), (200, 199, s1c2), (200, 200, s2c2)]) {
+    test('a file $before frames after its card starts and $after before the next one', () async {
+      listen('recording-1', 'first');
+      capture(0, 3);
+      listen('second-session', 'second');
+      filler(before);
+      await sync.stampConversationSnapshot(await cut(), 'first');
+      tick();
+      capture(3, 4);
+      await seal();
+      filler(after);
+      listen('third-session', 'third');
+      capture(7, 1);
+      await sync.stampConversationSnapshot(await cut(), 'second');
+      expect(pairs(), [s1c1, expected, s1c2]);
+    });
+  }
+
+  test('two splits whose events arrive in the wrong order leave both cards on the capture session', () async {
+    listen('recording-1', 'first');
+    capture(0, 3);
+    listen('third-session', 'third');
+    filler();
+    listen('second-session', 'second');
+    filler();
+    await sync.stampConversationSnapshot(await cut(), 'first');
+    for (final (card, next) in [('second', null), ('third', 'fourth'), ('fourth', null)]) {
+      tick();
+      capture(3, 4);
+      await seal();
+      filler();
+      if (next != null) listen('$next-session', next);
+      filler();
+      await sync.stampConversationSnapshot(await cut(), card);
+    }
+    expect(pairs(), [
+      s1c1,
+      s1c2,
+      s1c2,
+      s1c3,
+      s1c3,
+      ('fourth-session', 'fourth'),
+      ('fourth-session', 'fourth'),
+    ]);
+  });
+
+  test('a card without speech that Listen drops unannounced costs only the card after it', () async {
+    await firstWindow(split: true);
+    filler();
+    for (final (card, next) in [('third', 'fourth'), ('fourth', null)]) {
+      if (card == 'third') listen('third-session', 'third');
+      filler();
+      await seal();
+      capture(3, 4);
+      if (next != null) listen('$next-session', next);
+      filler();
+      await sync.stampConversationSnapshot(await cut(), card);
+      tick();
+    }
+    expect(pairs(), [s1c1, s1c3, s1c3, ('fourth-session', 'fourth'), ('fourth-session', 'fourth')]);
+  });
+
+  for (final named in [false, true]) {
+    test('a next card named across a reconnect has an unknown start: ${named ? 'named' : 'not named'}', () async {
+      var connected = true;
+      await firstWindow(split: true, current: () => connected);
+      tick();
+      capture(3, 4);
+      final snapshot = await cut();
+      connected = false;
+      filler();
+      if (named) listen('third-session', 'third');
+      await sync.stampConversationSnapshot(snapshot, 'second');
+      expect(pairs(), [s1c1, named ? s1c2 : s2c2]);
+    });
+  }
+
+  for (final seconds in [-3, 0, 3]) {
+    test('the phone clock moving by $seconds s changes no pair and loses no audio', () async {
+      listen('recording-1', 'first');
+      capture(0, 3);
+      clockShift += Duration(seconds: seconds);
+      listen('second-session', 'second');
+      filler();
+      await sync.stampConversationSnapshot(await cut(), 'first');
+      tick();
+      capture(3, 4);
+      await seal();
+      clockShift += Duration(seconds: seconds);
+      filler();
+      await seal();
+      listen('third-session', 'third');
+      filler();
+      await sync.stampConversationSnapshot(await cut(), 'second');
+      expect(pairs(), [s1c1, s2c2, s1c2, s1c2]);
+      clockShift += Duration(seconds: seconds);
+      tick();
+      capture(7, 4);
+      await seal();
+      await sync.stampConversationSnapshot(await cut(), 'third');
+      expect(pairs().last, s3c3);
+      final stored = await WalFileManager.loadIndexedWals();
+      expect(stored.map((w) => w.totalFrames).toList()..sort(), [4, 4, 200, 200, 203]);
+      expect(await Future.wait(stored.map(audioOf)), everyElement(isNotEmpty));
+    });
+  }
+
+  test('a file from another device never gets the pair named for this one', () async {
+    await firstWindow(split: true);
+    tick();
+    sync.setDeviceInfo('another-device', 'Omi');
+    capture(3, 4);
+    await sync.stampConversationSnapshot(await cut(), 'second');
+    expect(pairs(), [s1c1, s1c2]);
+  });
+
+  test('a late event does not change a file already offered for upload', () async {
+    listen('recording-1', 'first');
+    capture(0, 3);
+    await sync.stampConversationSnapshot(await cut(), 'first');
+    tick();
+    filler();
+    await seal();
+    capture(3, 4);
+    await seal();
+    sync.testWals.last.noteUploadStarted();
+    capture(7, 4);
+    listen('second-session', 'second');
+    await sync.stampConversationSnapshot(await cut(), 'second');
+    expect(pairs(), [s1c1, s1c2, s1c2, s2c2]);
+  });
+
+  /// Three cards, each closed after Listen named the next one, with an edge file at the end of the second.
+  Future<void> threeCards() async {
+    await firstWindow(split: true);
+    tick();
+    capture(3, 4);
+    await seal();
+    filler();
+    listen('third-session', 'third');
+    filler();
+    await sync.stampConversationSnapshot(await cut(), 'second');
+    tick();
+    capture(7, 4);
+    await sync.stampConversationSnapshot(await cut(), 'third');
+    expect(pairs(), [s1c1, s2c2, s1c2, s3c3]);
+  }
+
+  for (final deleted in ['first', 'second', 'third']) {
+    for (final restart in [false, true]) {
+      test('a card deleted between the event and the upload takes only its own files: $deleted, restart $restart',
+          () async {
+        await threeCards();
+        if (!restart) await reopen();
+        await deleteCard(deleted);
+        if (restart) await reopen();
+        final posts = await peer({s1c1, s1c2, s2c2, s3c3});
+        await sync.syncAll();
+        await sendAll(manual: true);
+        expect(posts.map((p) => p.pair), unorderedEquals([s1c1, s1c2, s2c2, s3c3].where((p) => p.$2 != deleted)));
+        for (final wal in sync.testWals) {
+          expect(wal.status, wal.conversationId == deleted ? WalStatus.synced : WalStatus.uploaded);
+        }
+      });
+    }
+  }
+
+  for (final target in ['card', 'recording']) {
+    test('a $target deleted while its upload waits its turn is not sent', () async {
+      await splitCapture();
+      await sync.stampConversationSnapshot(await cut(), 'second');
+      Future<void>? deletion;
+      await reopen(dispatchHeld: () {
+        deletion ??= target == 'card'
+            ? SharedPreferencesUtil().recordConfirmedConversationDelete('first')
+            : sync.discardRecording('recording-1');
+        return false;
+      });
+      final posts = await peer({s1c1, s2c2});
+      await sync.syncAll();
+      await deletion;
+      expect(posts.map((p) => p.pair), [if (target == 'card') s2c2]);
+      await sync.syncAll();
+      expect(posts.map((p) => p.pair), [if (target == 'card') s2c2]);
+      expect(pairs(), target == 'card' ? [s1c1, s2c2] : isEmpty);
+    });
+  }
 
   for (final scenario in ['missing', 'cross-start', 'cross-end', 'stale', 'wrong-card', 'other-root', 'conflict']) {
     test('an unproven file goes out as before, with the capture session and its card: $scenario', () async {

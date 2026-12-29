@@ -16,14 +16,32 @@ typedef _FramePosition = (int epoch, int frame);
 
 bool _reaches(_FramePosition a, _FramePosition b) => a.$1 > b.$1 || (a.$1 == b.$1 && a.$2 >= b.$2);
 
-/// The pair one in-progress event named and the capture frames received while it held.
+/// At least two seconds of audio (the fastest codec has 100 frames a second). A file closer than this to
+/// the edge of its card may hold a neighbour's audio.
+const _cardEdgeFrames = 200;
+
+/// Across a restarted frame count only the frames since the restart are known to separate the two.
+bool _clearOf(_FramePosition before, _FramePosition after) =>
+    _reaches(after, before) && after.$2 - (after.$1 == before.$1 ? before.$2 : 0) >= _cardEdgeFrames;
+
+/// The pair one in-progress event named and where its card lies in the capture.
 class _ListenInterval {
-  _ListenInterval(ConversationSessionEvent event, this.root, this.start, this.current)
+  _ListenInterval(
+      ConversationSessionEvent event, this.owner, this.device, this.root, this.start, this.current, this.previous)
       : session = event.clientSessionId,
         conversation = event.recordingId;
-  final String session, conversation, root;
+  final String session, conversation, owner, device, root;
   final _FramePosition start;
   _FramePosition? end;
+
+  /// The pair the same connection named just before this one.
+  final _ListenInterval? previous;
+
+  /// The pair named after this one, on any connection.
+  _ListenInterval? next;
+
+  /// Where the phone cut this pair's card.
+  _FramePosition? cut;
 
   /// Whether the connection that named this pair is still live. A closed pair no longer needs it.
   bool Function() current;
@@ -31,15 +49,39 @@ class _ListenInterval {
 
   bool names(ConversationSessionEvent event) => session == event.clientSessionId && conversation == event.recordingId;
 
+  /// Where this pair's card starts: at its event or, when the event came late, at the last earlier cut.
+  /// Null while the card named just before is still open, because events can arrive in the wrong order.
+  _FramePosition? get _from {
+    _FramePosition? last;
+    for (var pair = previous; pair != null; pair = pair.previous) {
+      final cut = pair.cut;
+      if (cut == null && last == null) return null;
+      // Listen drops a card without speech and never closes it. A later cut settles the order.
+      if (cut != null && (last == null || _reaches(cut, last))) last = cut;
+    }
+    return last != null && _reaches(start, last) ? last : start;
+  }
+
+  /// Whether [wal], already linked to this pair's card, lies wholly inside it and clear of both edges.
   bool covers(Wal wal) {
-    final epoch = wal.sourceClockEpoch, first = wal.sourceFrameStart, until = end;
-    return !conflicting &&
-        wal.captureRoot == root &&
-        epoch != null &&
-        first != null &&
-        wal.totalFrames > 0 &&
-        _reaches((epoch, first), start) &&
-        (until == null || _reaches(until, (epoch, first + wal.totalFrames)));
+    final epoch = wal.sourceClockEpoch, first = wal.sourceFrameStart, from = _from, next = this.next;
+    if (conflicting ||
+        wal.ownerUid != owner ||
+        wal.device != device ||
+        wal.captureRoot != root ||
+        epoch == null ||
+        first == null ||
+        wal.totalFrames <= 0 ||
+        from == null ||
+        !_clearOf(from, (epoch, first))) {
+      return false;
+    }
+    final last = (epoch, first + wal.totalFrames), end = this.end;
+    if (end != null && !_clearOf(last, end)) return false;
+    if (next == null) return true;
+    // Named across a reconnect, the next card may have started any time before its event.
+    final until = identical(next.previous, this) ? next._from : null;
+    return until != null && _clearOf(last, until);
   }
 }
 
@@ -56,25 +98,25 @@ extension ListenSessionPairs on LocalWalSyncImpl {
         !current()) {
       return;
     }
-    // A delayed notification never covers already buffered frames.
-    final now = root == _captureEvidenceRoot ? (_sourceClockEpoch, _nextSourceFramePosition) : (0, 0);
+    final now = root == _captureEvidenceRoot ? (_sourceClockEpoch, _nextSourceFramePosition) : _sourceHighWater(root);
     if (!event.inProgress) {
       for (final pair in _listenIntervals.where((pair) => pair.root == root && pair.names(event))) {
         pair.end ??= now;
       }
       return;
     }
-    final open = _listenIntervals.where((pair) => pair.end == null).firstOrNull;
-    if (open != null) {
+    final last = _listenIntervals.lastOrNull;
+    final sameConnection = last != null && last.root == root && last.current();
+    if (last != null && last.end == null) {
       // A reconnect repeats the pair it resumed.
-      if (open.root == root && open.names(event)) {
-        open.current = current;
+      if (last.root == root && last.names(event)) {
+        last.current = current;
         return;
       }
-      if (open.root == root && open.current()) {
-        open.end = now;
+      if (sameConnection) {
+        last.end = now;
       } else {
-        _listenIntervals.remove(open);
+        _listenIntervals.remove(last);
       }
     }
     // Contradictory bindings cannot be resolved by choosing the last message.
@@ -85,7 +127,26 @@ extension ListenSessionPairs on LocalWalSyncImpl {
       }
       return;
     }
-    _listenIntervals.add(_ListenInterval(event, root, now, current));
+    final pair = _ListenInterval(event, owner, _deviceId ?? 'omi', root, now, current, sameConnection ? last : null);
+    last?.next = pair;
+    _listenIntervals.add(pair);
+  }
+
+  /// The position the next frame of [root] gets. Its restored and evicted rows are the durable high-water
+  /// mark, so a restart never reuses an ordinal.
+  _FramePosition _sourceHighWater(String? root) {
+    if (root == null) return (0, 0);
+    final rows = _wals.where((wal) => wal.captureRoot == root && wal.sourceFrameStart != null).toList();
+    // Rows evicted to cold history keep their mark (wal_working_set.dart).
+    final evicted = _evictedCaptureHighWater[root];
+    final epoch = rows.map((wal) => wal.sourceClockEpoch ?? 0).fold(evicted?.epoch ?? 0, max);
+    return (
+      epoch,
+      rows
+          .where((wal) => wal.sourceClockEpoch == epoch)
+          .map((wal) => wal.sourceFrameStart! + wal.totalFrames)
+          .fold(evicted != null && evicted.epoch == epoch ? evicted.next : 0, max)
+    );
   }
 }
 
@@ -116,6 +177,7 @@ class ConversationWalSnapshot {
   final Object _reservation;
   final Map<Wal, String?> _walRecordings;
   final List<_ListenInterval> _pairs;
+  final (String?, _FramePosition) _cut;
   String? _linkAwaitingSave;
 
   ConversationWalSnapshot._(
@@ -126,6 +188,7 @@ class ConversationWalSnapshot {
     this._reservation,
     this._walRecordings,
     this._pairs,
+    this._cut,
   );
 }
 
@@ -164,7 +227,8 @@ extension _ConversationWalSnapshots on LocalWalSyncImpl {
         for (final pair in _listenIntervals)
           if (pair.end != null || pair.current()) pair,
     ];
-    final snapshot = ConversationWalSnapshot._(this, generation, owner, recording, reservation, recordings, pairs);
+    final cut = (_captureEvidenceRoot, (_sourceClockEpoch, _nextSourceFramePosition));
+    final snapshot = ConversationWalSnapshot._(this, generation, owner, recording, reservation, recordings, pairs, cut);
 
     return _persistConversationCut(key, snapshot);
   }
@@ -203,6 +267,9 @@ extension _ConversationWalSnapshots on LocalWalSyncImpl {
     if (!_ownsConversationSnapshot(snapshot) || conversationId.isEmpty) return Future.value();
     return _enqueueBuffer(() async {
       if (!_ownsConversationSnapshot(snapshot)) return;
+      for (final pair in snapshot._pairs) {
+        if (pair.conversation == conversationId && pair.root == snapshot._cut.$1) pair.cut = snapshot._cut.$2;
+      }
       var stamped = 0;
       for (final wal in _wals) {
         if (!snapshot._walRecordings.containsKey(wal) ||
