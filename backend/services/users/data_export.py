@@ -377,6 +377,8 @@ def _iter_user_data_export_from_spool(
 
     try:
         for conv, copy_sources in pages():
+            if copy_sources is None:
+                incomplete = True
             if conv is None:
                 continue
             conv_id = conv.get('id')
@@ -478,7 +480,7 @@ def _iter_user_data_export_from_spool(
                 elif isinstance(conv_id, str) and conv.get('owner_uid') not in (None, '', uid):
                     audio.block(conv_id, 'unrecognized')
                 audio.observe(conv, whole=visible.row is conv and not visible.incomplete)
-            incomplete |= visible.incomplete
+            incomplete |= visible.incomplete or getattr(copy_sources, 'incomplete', False)
             if visible.row is not conv:
                 if visible.row and ranges and not conv.get('is_locked') and conv_id not in quarantined_conv_ids:
                     photo_ranges[conv_id] = ranges

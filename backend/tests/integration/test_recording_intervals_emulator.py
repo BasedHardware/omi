@@ -1,6 +1,7 @@
 """Synthetic recording clocks, using the loopback-only builder and replay fixtures."""
 
 import json
+import zlib
 from pathlib import Path
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, Mock
@@ -60,15 +61,16 @@ async def test_rejoined_intervals(held, monkeypatch, stage):
         DAY,
         5,
         v3_pending=False,
-        claims=[span(16, 22, 'card')],
-        deleted_spans=[span(9, 11)],
-        send_blocked_spans=[span(24, 30, 'other')],
         visibility='shared',
     )
     target.update(
         {**row, 'structured': {'title': 'Colors', 'overview': 'Four colors'}, 'record_projection_revision': 'ready'}
     )
     assert commit().outcome == 'committed'
+    # A rejoin requires an unclaimed target. These intervals are established before the read.
+    target.update(
+        dict(claims=[span(16, 22, 'card')], deleted_spans=[span(9, 11)], send_blocked_spans=[span(24, 30, 'other')])
+    )
     current = conversations.get_conversation(uid, target.id)
     assert not current['recording']
     card = recording(
@@ -447,7 +449,8 @@ def test_snapshot_identity(pair, when):
     snapshot = ref.get()
     row = SnapshotRow({'id': 'changed' if when == 'changed' else 'stored'}, None if when == 'missing' else snapshot)
     at = snapshot.create_time if when == 'equal' else DAY
-    assert copy_decision({'erases_voice_samples': True, 'accepted': at}, row.created) == 'prior_or_uncertain'
+    expected = 'prior_or_uncertain' if when == 'equal' else 'unavailable'
+    assert copy_decision({'erases_voice_samples': True, 'accepted': at}, row.created) == expected
     assert 'created' not in row
 
 
@@ -617,3 +620,45 @@ def test_batch_note_copy_probes(pair, monkeypatch, lane, scope, expected, target
     view = media_disclosure.read_card(arm.user.id, 'card', card, owner=True, for_notes=True)
     assert view.view is card
     assert len(probes) == expected
+
+
+@pytest.mark.parametrize('before', [True, False])
+@pytest.mark.parametrize('reader', ['public', 'batch', 'plain'])
+def test_copy_snapshot_order(pair, before, reader):
+    arm = pair.old
+    ref = arm.coll.document('mixed')
+    row = recording('mixed', DAY, 2, recording=False, v3_pending=False, visibility='shared')
+    row['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='sync:wal')
+    if reader == 'public':
+        row.update(
+            transcript_segments=zlib.compress(json.dumps(row['transcript_segments']).encode()),
+            transcript_segments_compressed=True,
+        )
+    if before:
+        ref.set(row)
+    arm.user.collection('deleted_conversations').document('part').set({'erases_voice_samples': True})
+    if not before:
+        ref.set(row)
+    original = recording('live', DAY, 1, deleted_spans=[span(0, 6)], v3_pending=False)
+    original['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='socket:0')
+    arm.coll.document('live').set(original)
+    if reader == 'public':
+        view = conversations.get_public_shared_conversation_bounded(
+            arm.user.id, ref.id, firestore_client=conversations.db
+        )
+        assert all('speaker_id_scope' not in s for s in view['transcript_segments'])
+    else:
+        if reader == 'batch':
+            (row,) = conversations.get_conversations_by_id_without_photos(arm.user.id, [ref.id])
+            assert row.created == ref.get().create_time
+            assert conversations.prepare_mcp_card_for_read(row, arm.user.id).created == row.created
+        view = media_disclosure.project_card(arm.user.id, ref.id, row)
+    texts = [s['text'] for s in view['transcript_segments']]
+    assert any('Synthetic line 1' in text for text in texts)
+    assert (LIVE_LINE in texts) == (before and reader != 'plain')
+
+
+def test_capture_point_claim_keeps_other_lines():
+    row = recording('capture', DAY, 2, status='in_progress', claims=[span(1, 1)])
+    view = media_disclosure.capture_view(row, {'part'})
+    assert [s['id'] for s in view['transcript_segments']] == ['capture-s1']

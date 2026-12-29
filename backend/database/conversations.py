@@ -774,7 +774,7 @@ def _decode_public_transcript_segments_bounded(
             if isinstance(speaker_id, int) and not isinstance(speaker_id, bool):
                 safe_segment['speaker_id'] = speaker_id
             if retain_anchors:
-                for field in ('id', 'segment_id'):
+                for field in ('id', 'segment_id', 'speaker_id_scope'):
                     value = segment.get(field)
                     if value is not None:
                         if not isinstance(value, str) or len(value) > 256:
@@ -3068,7 +3068,10 @@ def get_public_shared_conversation_bounded(
     )
     try:
         projected = project(uid, public_conversation, firestore_client=client)
-        card = project_card(uid, conversation_id, {**raw, **projected}, firestore_client=client)
+        # The bounded mask takes its identity from the document path.
+        source = SnapshotRow(dict(raw, id=conversation_id), snapshot)
+        candidate = SnapshotRow.projected(source, {**raw, **projected})
+        card = project_card(uid, conversation_id, candidate, firestore_client=client)
         if not card:
             return None
         segments = projected['transcript_segments'] = card['transcript_segments']
@@ -3078,7 +3081,7 @@ def get_public_shared_conversation_bounded(
         ):
             return None
         for segment in segments:
-            for field in ('id', 'segment_id', 'start', 'end'):
+            for field in ('id', 'segment_id', 'start', 'end', 'speaker_id_scope'):
                 segment.pop(field, None)
         projected.pop('id', None)
         projected.pop('has_transcript_corrections', None)
@@ -3664,7 +3667,8 @@ def get_home_hybrid_conversations(
 def prepare_mcp_card_for_read(data, uid, *, read_budget: Optional[ListReadBudget] = None):
     if not data:
         return None
-    prepared = prepare_conversation_for_read({**data, 'clock': None}, uid, read_budget=read_budget)
+    source = SnapshotRow.projected(data, {**data, 'clock': None})
+    prepared = prepare_conversation_for_read(source, uid, read_budget=read_budget)
     if prepared is not None:
         # The card mask omits span bounds, so hydration can synthesize an
         # arrival or replace a stored clock with the legacy fallback.
@@ -4697,8 +4701,10 @@ def _get_conversations_by_id(
                 data, include_discarded=include_discarded, include_recordings=include_recordings
             ):
                 continue
-            data['id'] = doc.id
-            conversations_by_id[doc.id] = data
+            data.setdefault('id', doc.id)
+            row = SnapshotRow(data, doc)
+            row['id'] = doc.id
+            conversations_by_id[doc.id] = row
         else:
             misses += 1
 

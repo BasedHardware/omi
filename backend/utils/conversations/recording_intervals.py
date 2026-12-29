@@ -34,6 +34,7 @@ class Sources(dict):
         self.markers = user.collection('deleted_conversations')
         self.budget = budget
         self.records = {}
+        self.incomplete = False
 
     def record(self, cid):
         if not isinstance(cid, str) or not cid or '/' in cid:
@@ -85,7 +86,12 @@ def _timed(row):
             continue
         start, end = segment.get('start'), segment.get('end')
         if (
-            not all(type(v) in (float, int) and isfinite(v) for v in (start, end))
+            not isinstance(start, (float, int))
+            or not isinstance(end, (float, int))
+            or isinstance(start, bool)
+            or isinstance(end, bool)
+            or not isfinite(start)
+            or not isfinite(end)
             or not 0 <= start <= end
             or segment.get('audio_alignment') == 'unplaced'
         ):
@@ -201,14 +207,10 @@ def copy_decision(mark, created):
         return 'merge'
     if mark.get(tombstones.ERASES_VOICE_SAMPLES) is not True:
         return 'unknown_actor'
+    if not isinstance(created, datetime) or not created.tzinfo:
+        return 'unavailable'
     accepted = mark.get('accepted')
-    if (
-        not isinstance(created, datetime)
-        or not isinstance(accepted, datetime)
-        or not created.tzinfo
-        or not accepted.tzinfo
-        or created <= accepted
-    ):
+    if not isinstance(accepted, datetime) or not accepted.tzinfo or created <= accepted:
         return 'prior_or_uncertain'
     return 'later'
 
@@ -239,7 +241,7 @@ def matching_lines(row, sources):
         cuts = cut_windows(other)
         spans = [*other.get('deleted_spans', []), *other.get(SEND_BLOCKED, [])]
         for segment, a, b in _timed(other):
-            if a is None:
+            if a is None or b is None:
                 continue
             for (start, end), span in zip(cuts, spans, strict=True):
                 if a < end and b > start:
@@ -291,6 +293,9 @@ def selection(row, sources, *, card=None, existing=None):
                     else existing.get(next(iter(owners)), {}).get('_v3_created') if len(owners) == 1 else None
                 )
             decision = copy_decision(mark, at)
+            if decision == 'unavailable' and sources is not None:
+                # Shared by every projection in the export page, including project_card.
+                sources.incomplete = True
             DECISIONS.labels(decision).inc()
             if decision in ('later', 'unavailable'):
                 omitted[key] = a, b

@@ -1966,6 +1966,26 @@ def _resolve_quarantine_anchor(uid, recordings):
     )
 
 
+async def _select_outline_groups(uid, groups, recordings, eligible, existing, conversation_id):
+    # Both outline policies must skip paid work before building prompts or consulting a paid cache.
+    for group in groups:
+        if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
+            group['_v3_historical'] = True
+    selected = groups
+    if any(recording_intervals.has_sync(r) or recording_intervals.cut_windows(r) for r in eligible):
+        copies = await run_blocking(db_executor, recording_intervals.evidence, uid, eligible)
+        selected = await run_blocking(
+            db_executor,
+            outline.selected_groups,
+            groups,
+            recordings,
+            copies,
+            existing,
+            existing.get(conversation_id),
+        )
+    return selected
+
+
 @_measure_reconcile_writes
 @card_trace.timed_pass
 @pass_timing.measured
@@ -2274,22 +2294,7 @@ async def reconcile(
                 cuts=owner_cuts,
                 silence_gap=silence_gap,
             )
-        # Both outline policies must skip paid work before building prompts or consulting a paid cache.
-        for group in groups:
-            if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
-                group['_v3_historical'] = True
-        selected = groups
-        if any(recording_intervals.has_sync(r) or recording_intervals.cut_windows(r) for r in eligible):
-            copies = await run_blocking(db_executor, recording_intervals.evidence, uid, eligible)
-            selected = await run_blocking(
-                db_executor,
-                outline.selected_groups,
-                groups,
-                recordings,
-                copies,
-                existing,
-                existing.get(conversation_id),
-            )
+        selected = await _select_outline_groups(uid, groups, recordings, eligible, existing, conversation_id)
         outlines, cache = await _reconcile_outlines(
             uid,
             key,
