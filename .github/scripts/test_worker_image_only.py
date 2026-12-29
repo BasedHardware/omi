@@ -1629,7 +1629,11 @@ esac
             # A premature report or a blocking rollout status fails this command.
             subprocess.run(["bash", "-ec", rollout["run"]], cwd=root, env=env, check=True)
 
+            output = root / "rollback-output"
+            env["GITHUB_OUTPUT"] = str(output)
+
             def inspect(rollback=True):
+                output.write_text("")
                 (root / "state.json").write_text(json.dumps(state))
                 script = report["run"].strip() + " --k8s-state state.json"
                 if not rollback:
@@ -1639,7 +1643,14 @@ esac
             result = inspect()
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("waiting for GPU", result.stdout)
+            self.assertEqual(output.read_text(), "gpu_hold=true\n")
+            marker = self.step("Batch rollout held for GPU capacity")
+            self.assertLess(self.steps.index(report), self.steps.index(marker))
+            self.assertIn("steps.rollout.outputs.gpu_hold != 'true'", report["if"])
+            self.assertEqual(marker["if"], "(steps.rollout.outputs.gpu_hold == 'true' || "
+                             f"steps.{report['id']}.outputs.gpu_hold == 'true') && inputs.worker_dry_run != true")
             self.assertEqual(inspect(rollback=False).returncode, 1)
+            self.assertEqual(output.read_text(), "")
 
             # HPA adds the pending pod between the first deployment and pod reads.
             before = copy.deepcopy(primary)
@@ -1658,6 +1669,7 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
 """)
 
             def live_report(snapshots):
+                output.write_text("")
                 (root / "calls").write_text("")
                 (root / "snapshots.json").write_text(json.dumps(snapshots))
                 result = subprocess.run(["bash", "-ec", report["run"]], cwd=root, env=env,
@@ -1684,10 +1696,13 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
             ])
             self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
 
+            self.assertEqual(output.read_text(), "")
+
             skew = dict(state, deployments=[before])
             recovered = live_report([skew, state])
             self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
             self.assertIn("waiting for GPU", recovered.stdout)
+            self.assertEqual(output.read_text(), "gpu_hold=true\n")
             # Scale-down removes the pending pod before the deployment read catches up.
             fewer = dict(state, pods=[running, second])
             scaled_down = live_report([fewer, dict(fewer, deployments=[before])])
@@ -1698,6 +1713,7 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
             self.assertIn("inconsistent with deployment counts", exhausted.stdout)
             with mock.patch.dict(second["status"]["containerStatuses"][0], imageID=NEW):
                 self.assertEqual(live_report([skew]).returncode, 1)
+                self.assertEqual(output.read_text(), "")
 
             for image_id in (NEW, ""):
                 with mock.patch.dict(second["status"]["containerStatuses"][0], imageID=image_id):
