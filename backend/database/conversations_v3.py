@@ -3381,9 +3381,8 @@ def commit_projection(
                 if recordings[rid].get('_v3_derive'):
                     # Our own committed conversion, not an external change.
                     owned |= {'recording', home_visibility_index.FIELD, 'v3_backfill_run', 'v3_backfill_prior'}
-                changed = conversation_headroom.unexpected_changes(
-                    observed[rid], current, owned, staged['recordings'].get(rid, ({}, {}))[1]
-                )
+                patch = staged['recordings'].get(rid, ({}, {}))[1]
+                changed = conversation_headroom.unexpected_changes(observed[rid], current, owned, patch)
                 if changed:
                     # Claims are ours between batches; any other protected change still conflicts.
                     fence = recordings[rid].get('_v3_fence')
@@ -3408,7 +3407,7 @@ def commit_projection(
                         raise Conflict('source_changed')
                     moved.add(rid)
                 else:
-                    recording_intervals.advance_evidence(recordings, rid, snapshot.update_time)
+                    recording_intervals.advance_evidence(recordings, rid, patch)
                 recordings[rid] = {
                     **recordings[rid],
                     'claims': current.get('claims') or [],

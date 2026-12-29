@@ -115,6 +115,14 @@ def _window(targets):
     return left, max(ends) + sync_repeats.WINDOW
 
 
+def _interval_state(raw, cuts):
+    """Only the selected ranges and their source metadata participate in the commit fence."""
+    spans = ((field, span['conversation_id']) for field in _FIELDS for span in raw.get(field, ()))
+    state = {key: raw[key] for key in _MASK if key not in _FIELDS and key in raw}
+    state['cuts'] = sorted(zip(spans, cuts, strict=True))
+    return state
+
+
 def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None, transaction=None):
     """None means incomplete. Two separate queries include documents that lack the other field."""
     targets = [
@@ -157,7 +165,7 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             if len(docs) == _LIMIT:
                 return None
             found.update((doc.id, doc) for doc in docs)
-        near = {}
+        near, states = {}, {}
         for rid, doc in found.items():
             raw = doc.to_dict()
             try:
@@ -183,8 +191,10 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 ):
                     return None
                 near[rid] = doc
+                if versions is not None:
+                    states[rid] = _interval_state(raw, cuts)
         if versions is not None:
-            versions.update(window=(left, right), bounded=bounded, near={rid: d.update_time for rid, d in near.items()})
+            versions.update(window=(left, right), bounded=bounded, near=states)
         if transaction is not None or not near:
             return {}
         if budget:
@@ -212,11 +222,12 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 return None
             loaded[doc.id] = dict(near[doc.id].to_dict(), transcript_segments=lines, updated_at=doc.update_time)
         return loaded if loaded.keys() == near.keys() else None
+    except (GoogleAPICallError, RetryError, TimeoutError):
+        if transaction is not None:
+            raise
+        return None
     except (
-        GoogleAPICallError,
         ListReadBudgetExhausted,
-        RetryError,
-        TimeoutError,
         TranscriptPointerError,
         TranscriptSegmentsDecodeError,
         KeyError,
@@ -454,6 +465,8 @@ def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None):
     ]
     versions = {} if fresh else None
     sources = evidence(uid, eligible, versions=versions)
+    # A successful per-recording lookup must also supply its exact marker decisions to the outline.
+    by_recording = dict.fromkeys(recordings, sources)
     held = set()
     for row in fresh:
         probe, local = versions, sources
@@ -472,6 +485,7 @@ def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None):
         ):
             held.add(row['id'])
             continue
+        by_recording[row['id']] = local
         row['_v3_evidence'] = probe
         if omitted:
             row['_v3_exact_capture_input'] = True
@@ -480,7 +494,7 @@ def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None):
         cards = _exclude_held(held, recordings, existing, eligible)
         if page is not None:
             page.interval_cards = cards
-    return sources, held
+    return by_recording, held
 
 
 def check_builder_evidence(uid, recordings, client, transaction):
@@ -492,15 +506,16 @@ def check_builder_evidence(uid, recordings, client, transaction):
             continue
         checked.add(id(probe))
         current = dict(probe)
-        if evidence(uid, [], client=client, versions=current, transaction=transaction) is None:
-            raise Conflict('copy_evidence_unavailable')
-        if current != probe:
+        result = evidence(uid, [], client=client, versions=current, transaction=transaction)
+        if result is None or current != probe:
             raise Conflict('source_changed')
 
 
-def advance_evidence(recordings, rid, revision):
-    """A verified inter-batch readback can advance a source written by this commit."""
+def advance_evidence(recordings, rid, patch):
+    """Advance only claims staged by our own batch. The next transaction checks the actual state."""
+    if 'claims' not in patch:
+        return
     for row in recordings.values():
         probe = row.get('_v3_evidence')
         if probe and rid in probe['near']:
-            probe['near'][rid] = revision
+            probe['near'][rid]['claims'] = patch['claims']

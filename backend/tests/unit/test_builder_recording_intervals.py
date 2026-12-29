@@ -5,6 +5,7 @@ from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import Aborted, RetryError, ServiceUnavailable
 
 from tests.unit.test_conversations_v3_sync_repeats import LIVE_LINE, T0, copy, live
 from utils.conversations import recording_intervals as intervals
@@ -114,3 +115,51 @@ def test_bounded_claim_needs_published_line(monkeypatch, owner):
     monkeypatch.setattr(intervals, 'evidence', lambda *a, **kw: sources)
     intervals.builder_evidence('owner', [row], {} if owner == 'absent' else existing, {row['id']: row}, derive=False)
     assert bool(row['transcript_segments']) == (owner in ('same_line', 'no_id'))
+
+
+def test_fallback_keeps_published_and_outside_lines_in_prompt(monkeypatch):
+    outside = 'The garden is blooming this spring.'
+    claim = {'start': T0, 'end': T0 + timedelta(seconds=5), 'conversation_id': 'card'}
+    good = copy((0, 5, LIVE_LINE), (10, 15, outside), claims=[claim])
+    other = dict(copy((0, 5, LIVE_LINE), started=T0 + timedelta(hours=5)), id='other')
+    rows = {'copy': good, 'other': other}
+    existing = {'card': {'_v3_created': T0, 'transcript_segments': good['transcript_segments'][:1]}}
+    client = Mock()
+    monkeypatch.setattr(intervals, 'get_firestore_client', lambda: client)
+    coll = client.collection.return_value.document.return_value.collection.return_value
+    source = Mock(id='live', update_time=T0)
+    source.to_dict.return_value = live((0, 5, LIVE_LINE), deleted_spans=[dict(claim, conversation_id='old')])
+    # The invalid cut is inside the page window but outside both individual recordings.
+    bad = Mock(id='bad')
+    bad.to_dict.return_value = live(started=T0 + timedelta(hours=2), deleted_spans=[dict(claim, end=None)])
+    coll.where.return_value.select.return_value.limit.return_value.stream.return_value = [source, bad]
+    client.get_all.return_value = [source]
+    marker = coll.parent.collection.return_value.document.return_value.get.return_value
+    marker.to_dict.return_value = {'erases_voice_samples': True}
+    marker.create_time = T0 + timedelta(minutes=1)
+    eligible = list(rows.values())
+    copies, held = intervals.builder_evidence('owner', eligible, existing, rows, derive=False)
+    assert not held and copies['other'] == {} and set(copies['copy'] or {}) == {'live'}
+    groups = outline.stretches([good], T0 + timedelta(hours=2))
+    selected = outline.selected_groups(groups, rows, copies, existing)
+    assert [line['text'] for group in selected for line in group['lines']] == [LIVE_LINE, outside]
+
+
+@pytest.mark.parametrize(
+    'error', [Aborted('abort'), ServiceUnavailable('down'), RetryError('retry', TimeoutError()), TimeoutError()]
+)
+def test_transaction_errors_reach_retry_wrapper(error):
+    client = Mock()
+    coll = client.collection.return_value.document.return_value.collection.return_value
+    coll.where.return_value.select.return_value.limit.return_value.stream.side_effect = error
+    row = copy((0, 5, LIVE_LINE))
+    assert intervals.evidence('owner', [row], client=client) is None
+    row['_v3_evidence'] = {'bounded': False, 'near': {}, 'window': (T0, T0 + timedelta(minutes=1))}
+    with pytest.raises(type(error)):
+        intervals.check_builder_evidence('owner', {'copy': row}, client, Mock())
+
+
+def test_incomplete_transaction_recheck_is_a_race(monkeypatch):
+    monkeypatch.setattr(intervals, 'evidence', Mock(return_value=None))
+    with pytest.raises(Conflict, match='^source_changed$'):
+        intervals.check_builder_evidence('owner', {'copy': {'_v3_evidence': {'near': {}}}}, Mock(), Mock())

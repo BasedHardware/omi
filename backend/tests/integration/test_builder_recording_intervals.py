@@ -71,6 +71,10 @@ def complete(arm, rid):
         'old_malformed',
         'mixed',
         'overflow_race',
+        'pending_write',
+        'modified_cut',
+        'blocked_cut',
+        'removed_cut',
         'unrelated',
         'unknown_actor',
         'kept_by_merge',
@@ -103,6 +107,7 @@ async def test_new_recording(pair, monkeypatch, case):
         sync_live_target=False,
         sync_content_revision=1,
     )
+    cut_changes = ('modified_cut', 'blocked_cut', 'removed_cut')
     for i, line in enumerate(b['transcript_segments']):
         line['speaker_id_scope'] = 'sync:device'
         if case.startswith('unplaced'):
@@ -110,7 +115,7 @@ async def test_new_recording(pair, monkeypatch, case):
         index = i - 12 if middle else i
         line['text'] = (
             a['transcript_segments'][index]['text']
-            if 0 <= index < 12 and case not in ('unrelated', 'unplaced_other')
+            if 0 <= index < 12 and case not in ('unrelated', 'unplaced_other', 'pending_write', *cut_changes)
             else f'This orchard has {i} green apple trees growing next to our house by the river bank'
         )
     ref = arm.coll.document('b')
@@ -180,10 +185,23 @@ async def test_new_recording(pair, monkeypatch, case):
             arm.coll.document(f'extra{i}').set({'started_at': DAY, 'deleted_spans': spans})
     elif case in ('race', 'overflow_race'):
         original.update({'deleted_spans': []})
+    elif case == 'pending_write':
+        original.update({'v3_pending': False})
+
+    pending_writes = []
 
     def outline(_, messages):
         if case in ('race', 'overflow_race'):
             original.update({'deleted_spans': spans})
+        elif case == 'pending_write':
+            store.mark_pending(uid, 'a', firestore_client=arm.client)
+            pending_writes.append(original.get().get('v3_pending'))
+        elif case == 'modified_cut':
+            original.update({'deleted_spans': [dict(spans[0], end=spans[0]['end'] + timedelta(seconds=1))]})
+        elif case == 'blocked_cut':
+            original.update({'send_blocked_spans': spans})
+        elif case == 'removed_cut':
+            original.update({'deleted_spans': []})
         return answer(messages, by=whole_prompt)
 
     model, summaries = Mock(side_effect=outline), AsyncMock(return_value='done')
@@ -202,9 +220,12 @@ async def test_new_recording(pair, monkeypatch, case):
         'malformed',
         'overflow',
     )
-    race = case in ('race', 'overflow_race')
+    race = case in ('race', 'overflow_race', *cut_changes)
     outcome = await service.reconcile(uid, background=True)
     assert outcome == ('raced' if race else 'committed')
+    if case == 'pending_write':
+        assert pending_writes and all(pending_writes)
+        races.labels.assert_not_called()
     if retry or case.startswith('defer_'):
         builder = arm.user.collection('conversation_v3_leases').document('builder')
         lease = builder.get().to_dict()
@@ -233,6 +254,8 @@ async def test_new_recording(pair, monkeypatch, case):
     if mixed:
         assert complete(arm, 'live')['v3_recording_ids'] == ['live']
         assert model.called and 'of a about the plan' not in str(model.call_args_list)
+        if case == 'mixed_sync':
+            assert 'of live about the plan' in str(model.call_args_list)
     if retry or race or mixed or case in ('later', 'earlier', 'pending', 'unplaced'):
         assert not any(
             s.to_dict().get('v3_derived') and 'b' in s.to_dict()['v3_recording_ids'] for s in arm.coll.stream()

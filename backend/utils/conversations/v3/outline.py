@@ -471,7 +471,7 @@ def selected_groups(groups, recordings, copies, existing, card=None):
     """Change the prompt and its cache identity without moving the planner's anchors or claims."""
     by_id = {}
     for rid in {line['conversation_id'] for group in groups for line in group['lines']}:
-        own, matched = recording_intervals.selection(recordings[rid], copies, card=card, existing=existing)
+        own, matched = recording_intervals.selection(recordings[rid], copies.get(rid), card=card, existing=existing)
         by_id[rid] = own, matched
     if not any(own or matched for own, matched in by_id.values()) and not any(
         recording_intervals.cut_windows(row) for row in recordings.values()
