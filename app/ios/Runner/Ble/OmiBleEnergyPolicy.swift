@@ -241,6 +241,11 @@ final class OmiRingReadDiagnostics {
         }
     }
 
+    // File-based firmware shares the characteristic. Only batch DATA inside a matched ring READ.
+    func isRingData(_ uuid: String, characteristic: String, data: Data) -> Bool {
+        data.first == 0x03 && data.count > 1 && characteristic.lowercased() == Self.characteristic && beganAt[uuid] != nil
+    }
+
     /// Consume before link teardown; a later reconnect starts a new observation.
     func disconnected(_ uuid: String, now: TimeInterval) -> [String: Any] {
         let began = beganAt.removeValue(forKey: uuid)
@@ -297,7 +302,9 @@ final class OmiBleAudioBatches<Link: AnyObject> {
         guard connections[uuid]?.link === link else { return }
         if connections[uuid]?.batches[stream] == nil {
             let token = UUID()
-            let cancel = schedule(isBackground ? 1.0 : 0.2) { [weak self] in
+            // A short deadline also in the background keeps the reader responsive to a stalled transfer.
+            let storage = stream.characteristic.lowercased() == OmiRingReadDiagnostics.characteristic
+            let cancel = schedule(storage ? 0.04 : (isBackground ? 1.0 : 0.2)) { [weak self] in
                 guard let self, self.connections[uuid]?.batches[stream]?.token == token else { return }
                 self.flush(uuid, stream: stream)
             }

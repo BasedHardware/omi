@@ -2828,7 +2828,8 @@ extension OmiBleManager: CBPeripheralDelegate {
             return
         }
         let isAudio = route.isAudio || (charUuid == Self.plaudNotify && data.first == 2)
-        if isAudio && bleAudioBatchingEnabled {
+        let ringData = ringReadDiagnostics.isRingData(uuid, characteristic: charUuid, data: data)
+        if bleAudioBatchingEnabled && (isAudio || ringData) {
             beginPowerPolicies(for: peripheral, uuid: uuid)
             audioBatches.append(uuid, link: peripheral, stream: route.stream, value: data)
             return
