@@ -275,10 +275,15 @@ class _PageColumn extends StatelessWidget {
     final size = MediaQuery.sizeOf(context);
     final rect = readable ?? _clearOfSides(Offset.zero & size, size, MediaQuery.paddingOf(context));
     if (rect.width == size.width) return child;
-    if (hostRail || (route is OmiPaneRoute && route.sideRail)) {
+    final own = hostRail || (route is OmiPaneRoute && route.sideRail);
+    // Until Home is there, this may be Home's own route in its first build, or sign-in.
+    final auto = scope.controller._home != null && route is OmiPaneRoute && !route.fullWindow && !sheet;
+    if (own || auto) {
       final space = OmiRailSpace._of(MediaQuery.of(context), scope.geometry);
       if (space != null) {
-        final page = _RailScope(space: space, content: rect, child: child);
+        final page = own
+            ? _RailScope(space: space, content: rect, child: child)
+            : _AutoRail(space: space, content: rect, child: child);
         return sheet ? page : ColoredBox(color: OmiColors.surface0, child: page);
       }
     }
