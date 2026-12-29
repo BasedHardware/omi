@@ -18526,4 +18526,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi не можа да качи файл в този формат. Свържете се с поддръжката за помощ.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

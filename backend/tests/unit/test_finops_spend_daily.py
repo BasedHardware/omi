@@ -807,11 +807,10 @@ def test_backfill_bounds_and_warnings(modules, monkeypatch, capsys):
         entry.dates_for_run(today, None, '', '2026-09-01')
     with pytest.raises(SystemExit, match='not settled'):
         entry.dates_for_run(today, None, '', '2026-11-07')
-    import subprocess
 
     monkeypatch.setattr(
-        subprocess,
-        'run',
+        entry,
+        '_run_producer',
         lambda *a, **k: SimpleNamespace(
             returncode=0,
             stdout='ok',
@@ -851,7 +850,7 @@ def test_backfill_lease_contention_is_incomplete_until_owner_finishes(modules, m
         return present
 
     monkeypatch.setattr(entry, 'load_present_days', discover)
-    monkeypatch.setattr(entry, 'subprocess_run', lambda date: runs.append(date) or 0)
+    monkeypatch.setattr(entry, 'subprocess_run', lambda date, **kwargs: runs.append(date) or 0)
     monkeypatch.setattr(entry, 'release_lease', releases.append)
     assert entry.main() != 0
     assert reads == [(day, day)]
@@ -1135,11 +1134,12 @@ def test_spend_backfill_window_and_cli(modules, monkeypatch):
     assert entry.spend_window(today, '2026-10-01') == ('2026-10-01', '2026-11-26')
     with pytest.raises(SystemExit, match='not settled'):
         entry.spend_window(today, '2026-11-27')
-    import subprocess
 
     seen = []
     monkeypatch.setattr(
-        subprocess, 'run', lambda argv, **k: seen.append(argv) or SimpleNamespace(returncode=0, stdout='', stderr='')
+        entry,
+        '_run_producer',
+        lambda argv, **k: seen.append(argv) or SimpleNamespace(returncode=0, stdout='', stderr=''),
     )
     assert entry.subprocess_run('2026-11-26', backfill_from='2026-10-01', spend_only=True) == 0
     assert seen[0][2:] == ['--date', '2026-11-26', '--load', '--backfill-from', '2026-10-01', '--spend-only']

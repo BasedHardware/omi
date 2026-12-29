@@ -56853,7 +56853,7 @@
         ]
       },
       "get": {
-        "description": "Detail responses include transcript fields when available. Locked or redacted conversations may include an empty transcript_segments array even though transcript data exists.",
+        "description": "Detail responses include transcript fields when available. Locked or redacted conversations may include an empty transcript_segments array even though transcript data exists. A 503 transcript_unavailable may include read-only conversation details without transcript fields.",
         "operationId": "get_conversation_by_id_v1_conversations__conversation_id__get",
         "parameters": [
           {

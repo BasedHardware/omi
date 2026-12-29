@@ -18185,4 +18185,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi에서 이 형식의 파일을 업로드하지 못했습니다. 도움이 필요하면 지원팀에 문의해 주세요.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

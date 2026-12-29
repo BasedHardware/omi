@@ -18523,4 +18523,7 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi ಈ ಫಾರ್ಮ್ಯಾಟ್‌ನ ಫೈಲ್ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಸಹಾಯಕ್ಕಾಗಿ ಬೆಂಬಲವನ್ನು ಸಂಪರ್ಕಿಸಿ.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

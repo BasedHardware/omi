@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "قد يتم فقدان الصوت بدون نسخة احتياطية مؤكدة ({duration}) نهائياً.",
     "exportIncomplete": "لم يتمكن Omi من تضمين جميع بياناتك. لم تتم مشاركة أي ملف.",
     "exportSaveFailed": "تعذر حفظ ملف التصدير على هذا الجهاز. تحقق من مساحة التخزين المتوفرة وحاول مرة أخرى.",
-    "syncInvalidFile": "لم يتمكن Omi من رفع ملف بهذه الصيغة. تواصل مع الدعم للحصول على مساعدة."
+    "syncInvalidFile": "لم يتمكن Omi من رفع ملف بهذه الصيغة. تواصل مع الدعم للحصول على مساعدة.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

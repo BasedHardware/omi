@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "L'àudio sense una còpia de seguretat confirmada ({duration}) es pot perdre permanentment.",
     "exportIncomplete": "Omi no ha pogut incloure totes les vostres dades. No s'ha compartit cap fitxer.",
     "exportSaveFailed": "No s'ha pogut desar l'exportació en aquest dispositiu. Comproveu l'emmagatzematge disponible i torneu-ho a provar.",
-    "syncInvalidFile": "Omi no ha pogut pujar un fitxer en aquest format. Contacteu amb el suport per obtenir ajuda."
+    "syncInvalidFile": "Omi no ha pogut pujar un fitxer en aquest format. Contacteu amb el suport per obtenir ajuda.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "Bản ghi âm chưa có bản sao lưu đã xác nhận ({duration}) có thể bị mất vĩnh viễn.",
     "exportIncomplete": "Omi không thể bao gồm tất cả dữ liệu của bạn. Không có tệp nào được chia sẻ.",
     "exportSaveFailed": "Không thể lưu tệp đã xuất trên thiết bị này. Kiểm tra dung lượng khả dụng và thử lại.",
-    "syncInvalidFile": "Omi không thể tải lên tệp ở định dạng này. Hãy liên hệ bộ phận hỗ trợ để được trợ giúp."
+    "syncInvalidFile": "Omi không thể tải lên tệp ở định dạng này. Hãy liên hệ bộ phận hỗ trợ để được trợ giúp.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }
