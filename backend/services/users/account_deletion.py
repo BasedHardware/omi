@@ -87,6 +87,7 @@ from config.account_deletion_grace import (
     account_deletion_grace_window,
     account_deletion_grace_window_days,
 )
+from utils.batch_pipeline import deletion_restart
 from utils.sync.cap_hold import read_held_audio_summary
 
 logger = logging.getLogger(__name__)
@@ -1066,6 +1067,11 @@ def restore_account_deletion(uid: str) -> dict[str, Any]:
         _run_immediate_deletion_steps(uid)
         deletion_grace_db.mark_user_deletion_grace_actions_complete(uid, str(marker.get('wipe_job_id') or ''))
     outcome = deletion_grace_db.restore_user_deletion(uid)
+    if outcome == 'restored':
+        try:
+            submit_with_context(cleanup_executor, deletion_restart.restart_owner, uid)
+        except Exception as error:  # The account is back. The reconciler restarts what its deletion had stopped.
+            logger.warning('restore_account restart not started: %s', type(error).__name__)
     return {
         'status': outcome,
         'restored': outcome == 'restored',
@@ -1207,7 +1213,8 @@ def reconcile_pending_deletion_wipes(limit: int = 100) -> dict[str, int]:
 
     Called by a periodic worker (cron, Cloud Scheduler, or startup hook) to drain
     incomplete grace actions, retryable wipes, released legal holds, and blocked owner-storage wipes
-    with a new approval or an explicit operator retry.
+    with a new approval or an explicit operator retry. It also finishes restarting the transcription units that a
+    deletion taken back since had stopped.
 
     Also recovers stale legacy ``'deleting_auth'`` records. The worker owns
     Firebase Auth deletion, so the durable intent itself is sufficient recovery
@@ -1242,4 +1249,8 @@ def reconcile_pending_deletion_wipes(limit: int = 100) -> dict[str, int]:
             summary['row_errors'] = scan.error
         return summary
     finally:
+        try:
+            deletion_restart.restart_due()
+        except Exception as e:
+            logger.error(f'delete_account restart of stopped units failed: {type(e).__name__}')
         account_deletion_recheck.run_monitoring_pass()

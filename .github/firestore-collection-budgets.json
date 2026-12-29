@@ -748,6 +748,32 @@
       "reviewed": "2026-12-01"
     },
     {
+      "site": "backend/database/batch_pipeline_deletion_restart.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline",
+      "unit": "one unit of a restored account, judged once by the restart",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-28",
+      "reads_per_unit_budget": 2002,
+      "reads_per_day_budget": 10010000,
+      "source": "utils/batch_pipeline/deletion_restart.py: the unit itself from a page of its account's stopped units, two indexed pages of at most NEIGHBOURS=1,000 units recorded around it (projected fields), and one read when a refusal names its reason. Only accounts with a restart mark are read, and a mark goes away after the first whole pass, or after a day of retries. Planning bound of 5,000 judged units a day x 2,002 = 10,010,000; each pass of the five-minute reconciler ends after 45 seconds.",
+      "retention": "The restart adds no rows. A unit it puts back is kept and removed as any other unit; one that stays closed keeps the retention it had."
+    },
+    {
+      "site": "backend/database/batch_pipeline_deletion_restart.py",
+      "expression": "f'{namespace}_provider_stt_outbox'",
+      "collection_pattern": "batch_pipeline_*_provider_stt_outbox",
+      "owner": "Goal: Pipeline",
+      "unit": "one unit of a restored account, judged once by the restart",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-28",
+      "reads_per_unit_budget": 2,
+      "reads_per_day_budget": 10000,
+      "source": "vendor_row in utils/batch_pipeline/deletion_restart.py: the wake row of one vendor unit, once before and once in the unit's own transaction. Same planning bound of 5,000 judged units a day x 2 = 10,000.",
+      "retention": "The restart opens an existing unit's row again through the outbox, which gives a closed row its own 14-day expires_at."
+    },
+    {
       "site": "backend/database/batch_pipeline_detach.py",
       "expression": "f'{namespace}_{ALLOWANCE_OWNERS}'",
       "collection_pattern": "batch_pipeline_*_allowance_holds",

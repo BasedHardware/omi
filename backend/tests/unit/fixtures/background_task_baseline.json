@@ -72,6 +72,13 @@
     },
     {
       "path": "services/users/account_deletion.py",
+      "function": "restore_account_deletion",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "first pass of the unit restart, only to make it prompt; the restore's transaction left its mark on the deletion marker, and the deletion reconciler finishes every marked restart"
+    },
+    {
+      "path": "services/users/account_deletion.py",
       "function": "run_deletion_wipe_with_lease",
       "kind": "start_background_task",
       "count": 1,

@@ -119,7 +119,7 @@ def _only_intent(plane):
 def test_erases_fenced_and_orphaned_audio_and_keeps_only_retained_transcribed_audio(plane, monkeypatch):
     erased = [
         plane.unit('a-retired', 'privacy_blocked', RETIRED),
-        # Lease recovery (quarantine_fenced) fences a unit without naming the reason.
+        # A row from before lease recovery (quarantine_fenced) named the reason.
         plane.unit('b-fenced', 'privacy_blocked'),
         plane.unit('c-deleted', 'privacy_blocked', 'conversation_deleted'),
         # An upload never admitted: nothing else owns its cleanup.

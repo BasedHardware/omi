@@ -2163,6 +2163,35 @@ _add(
 )
 _add(DriverEntry('database.backlog_release_reads.first_recordings', base={'uid': UID, 'limit': 20}))
 _add(DriverEntry('database.backlog_release_reads.deletion_markers', base={'uid': UID, 'limit': 2000}))
+# Restarting what a taken-back account deletion had stopped: the accounts it is due for, and one owner's units.
+_add(
+    DriverEntry(
+        'database.batch_pipeline_deletion_restart.due_owners',
+        base={'stage': 'prod', 'now': T0},
+        neutrals={'limit': _LIMIT},
+    )
+)
+_add(
+    DriverEntry(
+        'database.batch_pipeline_deletion_restart.units_in_state',
+        base={'namespace': 'batch_pipeline_prod', 'owner_key': 'owner-digest'},
+        domains={'state': ['privacy_blocked', 'provider_pending'], 'after': [None, (T0.timestamp(), 'unit-1')]},
+        neutrals={'limit': _LIMIT},
+    )
+)
+_add(
+    DriverEntry(
+        'database.batch_pipeline_deletion_restart.units_captured_between',
+        base={
+            'namespace': 'batch_pipeline_prod',
+            'owner_key': 'owner-digest',
+            'start': T0.timestamp(),
+            'end': T1.timestamp(),
+        },
+        domains={'merge_pending': [True, False]},
+        neutrals={'limit': _LIMIT},
+    )
+)
 _add(
     DriverEntry(
         'database.late_rollover_reads.deletions_since',

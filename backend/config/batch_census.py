@@ -954,6 +954,7 @@ JOB_STATE_MODULES = (
     'database/batch_pipeline_speech_redrive.py',
     'database/batch_pipeline_terminal_empty.py',
     'utils/batch_pipeline/owner_cancel.py',
+    'utils/batch_pipeline/deletion_restart.py',
 )
 
 # Reviewed non-job state payload sites inside those mixed-purpose modules, keyed
@@ -991,6 +992,7 @@ NON_JOB_STATE_MODULES = {
     'utils/batch_pipeline/record_wal_original.py': 'phone original reservation and acceptance in the intake ledger',
     'utils/batch_pipeline/backlog_heartbeat.py': 'fenced backlog release control gate; never a jobs document',
     'database/batch_pipeline_coalescing.py': 'request-lane intake coalescing, not a pipeline stock',
+    'database/batch_pipeline_deletion_restart.py': 'where a walk over a restored owner stopped, on the deletion marker',
     'database/batch_pipeline_shadow.py': 'shadow-lane documents',
     'database/batch_pipeline_projection.py': 'result documents',
     'database/batch_pipeline_projection_privacy.py': 'result documents',

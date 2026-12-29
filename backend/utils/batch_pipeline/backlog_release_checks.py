@@ -198,7 +198,7 @@ def _source(row: dict) -> str:
     return row.get('source') or 'omi'
 
 
-def _same_device(one: dict, other: dict) -> bool:
+def same_device(one: dict, other: dict) -> bool:
     """Of the same source, and not of two known different devices: an unknown one may be either."""
     ours, theirs = one.get('client_device_id'), other.get('client_device_id')
     return _source(one) == _source(other) and (not ours or not theirs or ours == theirs)
@@ -276,7 +276,7 @@ def already_recorded(facts: Any, uid: str, job: dict) -> bool:
         span
         for row in rows
         # A derived card repeats the recordings it was built from, and those are on the page themselves.
-        if row['id'] not in own and not row.get('v3_derived') and _same_device(binding, row)
+        if row['id'] not in own and not row.get('v3_derived') and same_device(binding, row)
         for span in _spans(row)
     ]
     return repeats(start, end, spans)
@@ -403,7 +403,7 @@ def _early_refusal(tx: Any, job: dict, now: float, spans: list[dict], placement:
     if reason := placement(job) or _privacy_refusal(tx, job):
         return reason
     # Released just before, and perhaps not written to a conversation yet.
-    heard = [(span['start'], span['end']) for span in spans if _same_device(_binding(job), span)]
+    heard = [(span['start'], span['end']) for span in spans if same_device(_binding(job), span)]
     return 'recorded' if repeats(job['capture_at'], job['capture_at'] + job['duration_seconds'], heard) else None
 
 

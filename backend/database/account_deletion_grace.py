@@ -8,6 +8,7 @@ from typing import Any, Literal, TypedDict
 
 from google.cloud.firestore_v1 import transactional
 
+from database import batch_pipeline_deletion_restart
 from database.account_deletion_marker import (
     account_deletion_document,
     account_deletion_firestore_client,
@@ -216,7 +217,13 @@ def _restore_user_deletion_txn(transaction, doc_ref, *, operation_id: str) -> st
     write_account_authority(
         transaction,
         doc_ref,
-        {'wipe_status': 'cancelled', 'wipe_cancelled_at': now, 'wipe_restored_at': now, **GRACE_FAILURE_RESET},
+        {
+            'wipe_status': 'cancelled',
+            'wipe_cancelled_at': now,
+            'wipe_restored_at': now,
+            **GRACE_FAILURE_RESET,
+            **batch_pipeline_deletion_restart.requested(now),
+        },
         preimage=snapshot,
         operation_id=operation_id,
     )

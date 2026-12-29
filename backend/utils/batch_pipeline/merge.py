@@ -26,6 +26,7 @@ from config.record_drain import capture_age_priority
 from config.record_latency import record_fresh_merge_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_engine_pin import read_pin
+from database.batch_pipeline_policy import is_reserved_recording
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_store import Store
@@ -401,17 +402,6 @@ def _native_predecessor(tx, job: dict, *, force_order: bool = False) -> dict | N
         if previous.get('state') != 'committed' and not _passed_by_siblings(previous):
             return previous if previous.get('segment_id') == sibling else {}
     return {}
-
-
-def _reserved_recording(job: dict) -> bool:
-    """All that an account moved to the Go engine still commits here."""
-    binding = job.get('projection_binding') or {}
-    return (
-        binding.get('native_record') is True
-        and binding.get('record_origin') is True
-        and job.get('record_lane_owner') in ('batch_live_v1', 'batch_sync_v1')
-        and binding.get('target_conversation_id') == job.get('conversation_id')
-    )
 
 
 def _eligible_predecessor(previous: dict, fresh: dict, owner_id: str, key: str) -> bool:
@@ -1097,7 +1087,7 @@ class OrderedMerge:
                 return None
             # Check the final selection, including fresh-first and recovery
             # bypasses. The Go session log never appends to this Python log.
-            if records_only and not _reserved_recording(candidate):
+            if records_only and not is_reserved_recording(candidate):
                 gate['engine_fenced'] = True
                 return None
             head['visited_ready'] = result_queue(candidate)
@@ -1255,7 +1245,7 @@ class OrderedMerge:
                 return now + (time.monotonic() - (held_lane or 0))
 
             def placement(row: dict) -> str | None:
-                if records_only and not _reserved_recording(row):
+                if records_only and not is_reserved_recording(row):
                     return 'engine'  # The Go session log takes it, or it waits for the account to move back.
                 if merge_markers(tx.get('jobs', row['segment_id'])) is None or tx.get('results', row['segment_id']):
                     return 'not_ready'  # The append below would refuse it, and the account with it.
