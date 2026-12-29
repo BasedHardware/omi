@@ -1,8 +1,9 @@
 # EXP-005 — one reminder after 3 days without a pendant connection
 
-Prepared December 22, 2026 for SCA-10470 and SCA-4816. No enrollment.
-This is a rebuild of the November 27 preregistration. Screen approval, repository
-gates and a separate launch decision are pending. Leave the enable rule absent.
+Revised December 28, 2026 for SCA-10470 and SCA-4816. Nobody has enrolled,
+so the primary outcome can still change under EXP-005. Screens were approved
+December 23 and the test was approved December 28 subject to working tracking.
+Leave the enable rule absent until the Churn lead verifies coverage.
 
 This file is the analysis contract. It is committed before the first enrollment and
 the implementation names this path. Changing the primary metric, the eligibility
@@ -14,7 +15,8 @@ retroactively.
 
 A person with a paired pendant who has not connected it for three days but still
 opens the app will reconnect more often if the app shows one reminder on open than
-if it shows nothing — and that reconnection reduces subscription cancellation.
+if it shows nothing. This test measures reconnecting. We do not expect to
+detect a change in cancellations.
 
 ## Why randomized
 
@@ -37,12 +39,10 @@ significant and meaningless number. The 50% holdout is what makes the estimate c
 
 ## Suppression scope (v1)
 
-**Launch decision required.** The 30-day display cap is per installation. It
-survives sign-out and account switches, so one account can suppress another on
-a shared phone. Reinstalling or using a second phone can show the same person
-another row. This falls short of a per-person limit. Before enabling, obtain
-explicit acceptance of that scope or implement an authenticated account-wide
-claim for both arms. Repeat exposure can change the effect in either direction.
+The 30-day display cap is per installation, accepted December 28. It survives
+sign-out and account switches, so one account can suppress another on a shared
+phone. Reinstalling or using a second phone can show the same person another
+row. Repeat exposure can change the effect in either direction.
 
 The app writes a local 30-day enrollment receipt per account in both arms.
 Regardless of receipt resets, count each uid only once, at its earliest Eligible
@@ -79,13 +79,27 @@ second surface. Holdout sees no reminder and spends no display or daily claim.
 
 ## Metrics
 
-**Primary outcome** is a successful pendant reconnection in the 168 hours
-after first enrollment. Count at least one mobile `Device Connected` with
-the pair `properties.type` and `properties.hardware_family` equal to
-`omi` and `omi_cv1` or `friendPendant` and `friend_pendant` in (start, start + 168h].
-The hardware family excludes DevKit, Neo and Glass despite a shared Omi type.
-This measures a new link observed by DeviceProvider on any of the person's
-phones. Attempts, taps, watches, pairing events and daily totals do not qualify.
+**Primary outcome** is at least one completed local day with
+`connected_seconds > 0` on an eligible pendant in `Mobile Device Health Daily`.
+Use the seven calendar dates immediately after first enrollment, excluding the
+enrollment date. A link established that day counts if it continues into day 1.
+This measures established link time. Android pending attempts can contribute
+to `connected_time_fraction`, so never use that field. A missing seconds value
+cannot establish a link.
+
+Use `device_model` equal to `Omi CV 1` or `Friend Pendant`. The latter is the
+Friend Pendant connector's model. Plain `Friend` is excluded by the CV1
+classifier, and Limitless is a separate type. The daily event lacks the type
+and advertised name used by the eligibility code. Generic fallbacks such as
+`Omi Device` can also describe a DevKit, so the strict filter can miss genuine
+CV1 days. Apply the same filter in both randomized arms.
+
+Use the local date in `day` even for late rows. Day 7 ends at the start of
+day 8. Allow seven further local days for backfill, so maturity begins at
+midnight on day 15 in the enrollment time zone. Include every mature account
+in its assigned arm. Count missing outcomes as zero and report by arm how many
+had no health row at all in days 1–7 and how many had no eligible model row.
+Differences in reporting or app use can bias the observed effect.
 
 **Secondary outcome** is a scheduled Stripe subscription cancellation within
 (start, start + 720h]. Use `Billing Subscription Cancellation Scheduled` from
@@ -97,35 +111,20 @@ all-store churn. Report separately and descriptively.
 interim look, rows dismissed more than 90% of the time with no reconnect lift, and any
 rise in notification opt-outs or app uninstalls.
 
-## Power — and what is not knowable yet
+## Power and readout schedule
 
-The reconnect baseline for the eligible population is **unmeasured**. The eligibility
-funnel is logged by the events above; the table gives planning scenarios. Fix the target
-before opening the roster and do not adapt it to observed outcomes.
+Use a 55% planning baseline from the related pendant-stop survey population.
+The target is 63%, an eight percentage point gain. For equal arms, two-sided
+α = 0.05 and 80% power, the normal approximation gives
 
-Two-proportion, two-sided α=0.05, power 0.80, 50/50:
-`n/arm = 7.85 × [p₀(1−p₀) + p₁(1−p₁)] / Δ²`
+`n/arm = (1.960 √(2 × .59 × .41) + .842 √(.55 × .45 + .63 × .37))² / .08² ≈ 592.3`.
 
-| Baseline reconnect (7 d) | Effect | n/arm | Total |
-| --- | --- | --- | --- |
-| 12% | +12 pp (2×) | 157 | 314 |
-| 12% | +6 pp | 552 | 1,104 |
-| 25% | +10 pp | 326 | 652 |
-| 10% | +5 pp | 683 | 1,366 |
+- **Interim** when both arms reach 297 mature accounts. Report intervals only.
+  Stop only for guardrail harm.
+- **Confirmatory** when both arms reach 593 mature accounts (1,186 total at
+  minimum). Include all mature accounts at each read, including any excess
+  in the larger arm. Do not adapt the target to observed outcomes.
 
-The baselines above are planning scenarios. Add 7 days of maturation to enrolment. Stated plainly: a single in-app row cannot plausibly move 30-day
-cancellation by a detectable amount. Cancellation is reported because the goal needs
-its direction and CI, not because a 30-day readback at this volume can confirm it.
-
-## Readout schedule
-
-Use the 12% to 18% planning scenario, 552 per arm. Read once at 276 mature
-accounts per arm and once when both arms reach 552. Include every mature
-account at the prespecified read, including any excess in the larger arm.
-
-- **Interim** at 50% of the primary target: report CI only. Stop **only** for guardrail harm.
-- **Confirmatory** at the powered total, counting only enrollments whose 7-day window
-  has fully elapsed.
 - **Cancellation readout** no earlier than 30 days after each enrollment, matured
   (`enrolled_at <= now() - INTERVAL 30 DAY`); reported as direction plus CI.
 
@@ -133,18 +132,14 @@ No dashboard-watching is promoted to a decision.
 
 ## Coverage required before enrollment
 
-**Current ingestion cannot measure this endpoint.** The keep list in
-`contracts/analytics/posthog.json` gives the new events and `Device Connected`
-the default 2% sample. Those rows support presence checks only. One person's
-probability of appearing depends on their number of links. Multiplying by 50
-cannot recover the fraction of people reconnecting.
-
-Keep enrollment off until an authorized, costed full-coverage stream exists
-for both arms and all outcome events over the full follow-up. New PostHog
-keep-list entries require a separate signed waiver. None is claimed here.
-Validate ingestion before enrollment and again before analysis. The reader
-rejects rows tagged as sampled, but cannot detect missing rows or stripped
-sampling tags.
+The proposed keep list covers Eligible, Shown, Tapped and Dismissed in full
+under the December 28 waiver. Daily health and the Stripe outcome already
+have full coverage in the configuration. Leave `Device Connected` sampled.
+The presence query checks delivery only. Before enrollment verify the merged
+keep list is applied and the mobile export includes the enrollment time zone,
+local day, model and established seconds. Check both arms and stream coverage
+again before analysis. The reader rejects sampled rows but cannot detect
+dropped events or stripped tags.
 
 ## Analysis
 
@@ -164,17 +159,19 @@ python3 -m unittest discover -s scripts/experiments
   arm for the same person invalidates the read.
 - `Pendant Reconnect Nudge Shown` supplies delivery diagnostics only. Deduplicate
   retries using `event_id`. Neither taps nor viewing are a condition for analysis.
-- `Device Connected` uses the exact `device.type.name` emitted by
-  `AnalyticsManager.deviceConnected` after device setup in `DeviceProvider.setConnectedDevice`.
+- `Mobile Device Health Daily` supplies the local day and link evidence.
   For all three mobile events use `client_app_profile=production` and
-  `properties.occurred_at`. In `app/lib/utils/analytics/analytics_manager.dart`,
-  `_track` records UTC at enqueue and delivery preserves it. The PostHog SDK
-  capture timestamp can be later. Do not substitute it or a daily bucket.
+  `properties.occurred_at` (UTC enqueue time) for the watermark. Convert first
+  Eligible to the event's IANA `properties.$timezone` to derive day zero.
+  Missing or invalid enrollment zones invalidate the export. Do not infer
+  the zone from UTC, a current profile or a delayed SDK capture timestamp.
+  Travel and different phones can shift local dates.
+
 - `Billing Subscription Cancellation Scheduled` uses the Stripe webhook creation
   time in `properties.occurred_at` from `backend/utils/observability/subscription_events.py`.
   Supply this server stream even though it has no mobile profile.
 
-Use only people whose full outcome window ends by the watermark. An absent
+Require the full window including any backfill allowance by the watermark. An absent
 outcome counts as zero, so confirm stream coverage before interpreting rates.
 Opt-outs, device clock error and dropped telemetry limit observation. Report
 numerators, denominators, Wilson 95% intervals for each proportion and the
@@ -183,7 +180,7 @@ Newcombe 95% interval. Empty samples have null estimates. No covariate adjustmen
 
 ## Kill switch
 
-`pendant-reconnect-nudge` (PostHog, read by the app) must be explicitly enabled for
-any user work. The app requires a fresh authenticated boolean true from the Omi
-flag store. Missing, inactive or unreadable answers suppress enrollment, events
-and display. Check that the roster is empty before any authorized start.
+The Churn lead verifies an empty roster and coordinates the authorized flag
+writer for `omi_flags/pendant-reconnect-nudge` in the Omi flag store. Enable
+for all eligible clients. The app assigns the 50% holdout locally. An absent,
+inactive or unreadable rule suppresses enrollment, events and display.

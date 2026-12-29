@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -177,22 +179,32 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 	}
 }
 
-// finishedSQL keeps one row per requested (uid, handle) and matching chunk,
-// duplicates included; as in statusSQL, each distinct handle is looked up once
-// and the owner filter and queue_tenants key apply outside the lookup.
-// Both lateral lookups are unique by primary key. LIMIT 1 keeps a large
-// waiter batch from turning either lookup into a full-table hash join.
-const finishedSQL = `WITH w AS (SELECT w.uid,w.handle FROM unnest($1::text[],$2::text[]) AS w(uid,handle)),
-		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.allowance_deadline,c.authorized_at,c.result,c.metadata FROM (SELECT DISTINCT handle FROM w) h
-			JOIN session_chunks c ON c.upload_ids @> ARRAY[h.handle])
-		SELECT w.uid, w.handle, c.state, ` + setAside + `,
-		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
-		c.result IS NOT NULL,COALESCE(s.conversation_id,''),
-		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false)
-		FROM w JOIN c ON c.handle=w.handle AND c.uid=w.uid
-		CROSS JOIN LATERAL (SELECT 1 FROM queue_tenants WHERE uid=w.uid LIMIT 1) t
-		LEFT JOIN LATERAL (SELECT deleted_at,revision,flushed,conversation_id,live,session_id
-			FROM sessions WHERE uid=c.uid AND session_id=c.session_id LIMIT 1) s ON true`
+// Group four distinct handles per GIN bitmap. One bitmap per handle repeats
+// the scan setup, while one unbounded overlap makes a hot owner compare every
+// matching chunk with every handle. Recheck the exact pair within its group.
+// Check each matched tenant once. Only the presence of each state matters
+// to waiting and Processed == Total.
+// Collapse identical states before the two primary-key lookups. A different
+// session, result presence or set-aside decision can change the answer.
+const finishedSQL = `WITH w AS MATERIALIZED (
+			SELECT uid,handle,(dense_rank() OVER (ORDER BY handle)-1)/4 AS grp
+			FROM (SELECT DISTINCT uid,handle FROM unnest($1::text[],$2::text[]) AS u(uid,handle)) pairs),
+		c AS MATERIALIZED (
+			SELECT g.grp,c.upload_ids,c.uid,c.session_id,c.state,c.allowance_deadline,c.authorized_at,
+				c.result IS NOT NULL AS has_result,c.metadata
+			FROM (SELECT grp,array_agg(DISTINCT handle) AS ids FROM w GROUP BY grp) g
+			JOIN session_chunks c ON c.upload_ids && g.ids),
+		m AS MATERIALIZED (
+			SELECT DISTINCT w.uid,w.handle,c.session_id,c.state,` + setAside + ` AS aside,c.has_result
+			FROM w JOIN c ON c.grp=w.grp AND c.uid=w.uid AND w.handle=ANY(c.upload_ids)),
+		tenants AS MATERIALIZED (
+			SELECT o.uid FROM (SELECT DISTINCT uid FROM m) o
+			CROSS JOIN LATERAL (SELECT 1 FROM queue_tenants WHERE uid=o.uid LIMIT 1) t)
+		SELECT m.uid,m.handle,m.state,m.aside,s.deleted_at IS NOT NULL,
+			COALESCE(s.revision>s.flushed,false),m.has_result,COALESCE(s.conversation_id,'')
+		FROM m JOIN tenants t ON t.uid=m.uid
+		LEFT JOIN LATERAL (SELECT deleted_at,revision,flushed,conversation_id
+			FROM sessions WHERE uid=m.uid AND session_id=m.session_id LIMIT 1) s ON true`
 
 // Upload names one admitted upload of one owner.
 type Upload struct{ UID, Handle string }
@@ -209,28 +221,30 @@ func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error
 	for i, u := range uploads {
 		uids[i], handles[i] = u.UID, u.Handle
 	}
-	rows, err := s.pool.Query(ctx, finishedSQL, uids, handles)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	// The array selectivity estimate on a large table can trigger expensive JIT
+	// compilation on every poll. SET LOCAL lasts only for this implicit transaction.
+	var batch pgx.Batch
+	batch.Queue("SET LOCAL jit = off")
 	statuses := map[Upload]*UploadStatus{}
-	for rows.Next() {
-		var u Upload
-		var state session.State
-		var aside, deleted, dirty, hasResult, creates bool
-		var cid string
-		if err := rows.Scan(&u.UID, &u.Handle, &state, &aside, &deleted, &dirty, &hasResult, &cid, &creates); err != nil {
-			return nil, err
+	batch.Queue(finishedSQL, uids, handles).Query(func(rows pgx.Rows) error {
+		for rows.Next() {
+			var u Upload
+			var state session.State
+			var aside, deleted, dirty, hasResult bool
+			var cid string
+			if err := rows.Scan(&u.UID, &u.Handle, &state, &aside, &deleted, &dirty, &hasResult, &cid); err != nil {
+				return err
+			}
+			status := statuses[u]
+			if status == nil {
+				status = &UploadStatus{}
+				statuses[u] = status
+			}
+			status.addChunk(&UploadResult{}, state, deleted, dirty, hasResult, cid, false, aside)
 		}
-		status := statuses[u]
-		if status == nil {
-			status = &UploadStatus{}
-			statuses[u] = status
-		}
-		status.addChunk(&UploadResult{}, state, deleted, dirty, hasResult, cid, creates, aside)
-	}
-	if err := rows.Err(); err != nil {
+		return rows.Err()
+	})
+	if err := s.pool.SendBatch(ctx, &batch).Close(); err != nil {
 		return nil, err
 	}
 	var finished []Upload

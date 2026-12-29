@@ -20,6 +20,21 @@ from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
 logger = logging.getLogger(__name__)
 QUIET_FIELD = 'v3_quiet_repair'
 AFTER = timedelta(days=1)
+SWEEP_MAX_AGE = timedelta(days=7)
+
+
+def sweep_age(row, now):
+    # The planner copies the latest source landing onto the card. A delayed upload
+    # must not be aged from the recording date when its words arrived later.
+    try:
+        ready = text_ready_at(row, ()) or policy.capture_clock(row.get('created_at'))
+    except (OSError, OverflowError, ValueError):
+        return None
+    return now - ready if ready else None
+
+
+def needs_silence(row, age):
+    return age > AFTER and not row.get(QUIET_FIELD)
 
 
 def text_ready_at(row, sources):

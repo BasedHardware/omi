@@ -665,6 +665,19 @@ def validate_manual_environment_dispatch(workflow_path: str, workflow: str) -> l
         return [f"{workflow_path}: {error}" for error in validate_admin_workflow(workflow)]
 
     errors: list[str] = []
+    if workflow_path in {".github/workflows/gcp_app.yml", ".github/workflows/gcp_frontend.yml"}:
+        # omi-deployer checks this exact trigger before dispatching a production SHA.
+        if '  push:\n    branches: ["development"]\n' not in workflow:
+            errors.append(f"{workflow_path}: only development pushes may deploy automatically")
+        for marker in (
+            "      product_source:\n",
+            'git merge-base --is-ancestor "$source_sha" "$GITHUB_SHA"',
+            'git archive "$source_sha" | tar -x -C "$product_dir"',
+            "product_source: ${{ steps.product.outputs.sha }}",
+            "product_context: ${{ steps.product.outputs.context }}",
+        ):
+            if marker not in workflow:
+                errors.append(f"{workflow_path}: missing pinned product source wiring {marker!r}")
     if MANUAL_ENVIRONMENT_INPUT not in workflow:
         errors.append(f"{workflow_path}: must expose the shared environment workflow_dispatch choice")
     expected_environment = f"environment: ${{{{ {DEPLOY_ENVIRONMENT_EXPRESSION} }}}}"
@@ -805,6 +818,8 @@ def validate_shared_actions(root: Path) -> list[str]:
             "refusing to create a public Cloud Run service outside development",
             "docker/build-push-action@",
             "google-github-actions/deploy-cloudrun@",
+            "skip_default_labels: true",
+            "commit-sha=${{ steps.candidate.outputs.sha }}",
             "no_traffic: ${{ steps.runtime-preflight.outputs.service_exists == 'true' }}",
             "--revision-suffix=",
             "--tag=",

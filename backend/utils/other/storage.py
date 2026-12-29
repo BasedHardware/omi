@@ -38,6 +38,7 @@ from config.record_wal_storage import canonical_regional_bucket, private_archive
 from utils.other.audio_singleflight import coalesce_rebuild
 from utils.other.playback_cache import write_once, cached_manifest
 from utils.other.playback_identity import playback_manifest_recovery_enabled
+from models.playback_spans import unpack_audio_file
 from config.repeat_work import playback_on_demand
 from utils.other.audio_archive_metrics import ARCHIVE_OBJECTS, ARCHIVE_BYTES
 from utils.other.audio_raw_read_metrics import log_failure
@@ -2262,13 +2263,12 @@ CONVERSATION_BUILD_FORMAT = 'dense-gap-collapse-spans-mp3-48k-16khz-v1'
 def compute_audio_files_fingerprint(
     audio_files: List[Dict[str, Any]], *, origin: Any = None, source_identity: bool = False
 ) -> str:
-    """Content fingerprint of a conversation's audio_files (id + chunk count +
-    last chunk timestamp per part, order-insensitive). Stamped on the doc at
-    build time; a mismatch with the current audio_files means the artifact is
-    stale. Also embedded in the Cloud Tasks task name so rebuilds after late
-    chunks aren't swallowed by named-task dedup. For v2 files the validated
-    chunk_spans layout is part of the fingerprint, so a span change (not just
-    last-timestamp/count) invalidates a stamped artifact."""
+    """Order-independent artifact and Cloud Tasks dedup key for the logical playback manifest.
+    Eager keys include each file id, count, last timestamp and validated span layout. A changed
+    span or late chunk must invalidate the saved artifact even when file ids are stable.
+    Storage encoding is never part of the identity.
+    """
+    logical_files = [unpack_audio_file(f) for f in audio_files]
     if source_identity or playback_on_demand():
         # Keep the logical IDs in the manifest for old client aliases. New IDs
         # already derive from every ordered source object generation/checksum.
@@ -2277,7 +2277,7 @@ def compute_audio_files_fingerprint(
                 key: af.get(key)
                 for key in ('id', 'source_fingerprint', 'chunk_timestamps', 'chunk_spans', 'started_at', 'duration')
             }
-            for af in audio_files
+            for af in logical_files
         ]
         return hashlib.sha256(
             json.dumps(
@@ -2291,7 +2291,7 @@ def compute_audio_files_fingerprint(
             ).encode()
         ).hexdigest()
     parts = []
-    for af in audio_files:
+    for af in logical_files:
         if not (af.get('id') and af.get('chunk_timestamps')):
             continue
         entry = [af['id'], len(af['chunk_timestamps']), round(sorted(af['chunk_timestamps'])[-1], 3)]

@@ -2,6 +2,10 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outline cache controls](../runbooks/conversation-flex-replay.md#outline-cache-controls) for the gateway wire contract and rollback.
 
+## Recovery task origin
+
+Reconcile tasks inherit optional `origin: "sweep"` for age checks on summaries and created deliveries.
+
 ## Transcript cleanup
 
 The internal `POST /v1/conversations-v3/sweep-transcript-parts` takes the sweep's service OIDC
