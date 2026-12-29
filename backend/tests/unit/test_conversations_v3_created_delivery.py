@@ -13,6 +13,7 @@ import yaml
 from database import conversations_v3 as store, conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 from utils.app_integrations import ExternalIntegrationFanoutError
+from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import created, delivery_origin, outline, planner, processing, service
 from utils.conversations.v3.finish_stamp import FINALIZATION_FINISH_OBSERVED_AT, FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
@@ -485,6 +486,34 @@ async def test_hidden_window_with_notes_owes_delivery_when_it_first_shows(builde
     rows = committed[0][4]
     assert [row['id'] for row in rows] == ['c']
     assert bool(rows[0].get('v3_created_pending')) is owed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'trigger, fields',
+    [
+        (ProcessingTrigger.MERGE, {'merge_target_job_id': 'job', 'v3_recording_ids': ['a', 'b']}),
+        (ProcessingTrigger.USER_REPROCESS, {'v3_speech_landed_at': AT, 'v3_recording_ids': ['a']}),
+    ],
+)
+async def test_first_notes_by_request_on_old_speech_deliver_once(strict, delivery, monkeypatch, trigger, fields):
+    # A merge creates its own stub. A retry can finish a visible card without another builder pass.
+    strict.rows[C] = derived(finished_at=AT, structured={}, **fields)
+    monkeypatch.setattr(processing.models, 'notes_mode', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(processing, 'enqueue', Mock())
+    conversation = SimpleNamespace(id='c', is_locked=False, finished_at=AT, model_dump=lambda: dict(strict.rows[C]))
+
+    def write(uid, language, conversation, *, persistence_observer, **kwargs):
+        strict.rows[C].update(status='completed', structured={'title': 'Plan', 'overview': 'Notes'})
+        persistence_observer(True)
+        return SimpleNamespace(status='completed', home_hidden=False, structured=SimpleNamespace(title='Plan'))
+
+    processing.run_external(write, 'synthetic', 'en', conversation, trigger=trigger)
+    assert strict.rows[C]['v3_created_pending'] and not strict.rows[C].get('v3_quiet_repair')
+    assert await created.deliver('synthetic') == 1
+    processing.run_external(write, 'synthetic', 'en', conversation, trigger=ProcessingTrigger.USER_REPROCESS)
+    assert await created.deliver('synthetic') == 0
+    assert len(delivery.sent) == 1
 
 
 def test_explicit_retry_settle_wakes_the_owner_to_deliver(monkeypatch):
