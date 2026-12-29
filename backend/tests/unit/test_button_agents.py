@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import json
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, call
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
@@ -23,7 +23,7 @@ from config.agent_handoff import BUTTON_TO_AGENT_ENV
 from routers import voice_inbox as routes
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
-from utils import http_client, voice_inbox
+from utils import http_client, voice_inbox, webhook_delivery
 from utils.mcp_server import events, transport
 from utils.mcp_server.auth import MCPAuthContext
 from utils.other import endpoints as auth_endpoints
@@ -518,6 +518,171 @@ def test_claude_is_not_asked_twice_when_it_may_have_started(app, db, outside, fa
     assert len(outside.requests) == tries
     outside.pushes.assert_awaited_once()
     assert outside.pushes.await_args.args[0].title == title
+
+
+@pytest.fixture(params=['claude', 'chatgpt'])
+def hosted_receiver(request, app, outside, monkeypatch):
+    if request.param == 'claude':
+        # Setup sends a test prompt before the per-test account stub is installed.
+        monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', MagicMock(return_value=False))
+        assert app.put('/v1/users/button-agents/claude', json={'pasted': PASTED}).status_code == 200
+        receiver = button_agents_db.CLAUDE_RECEIVER_ID
+    else:
+        receiver = app.portal.call(_subscribe)
+    outside.requests.clear()
+    return receiver
+
+
+@pytest.mark.parametrize(
+    'decisions, posts, waits',
+    [([True], 0, []), ([False, True], 1, [2]), ([OSError(), OSError(), OSError()], 0, [2, 5])],
+)
+def test_hosted_delivery_check(app, db, outside, hosted_receiver, monkeypatch, decisions, posts, waits):
+    check = MagicMock(side_effect=decisions)
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    breaker = MagicMock()
+    monkeypatch.setattr(voice_inbox, 'get_webhook_circuit_breaker', breaker)
+    before = dict(_row(db, hosted_receiver))
+    outside.answers = [503]
+    assert app.portal.call(_press, db) == 'pending'
+    assert check.call_args_list == [call(UID, fresh=True)] * len(decisions)
+    assert len(outside.requests) == posts
+    assert outside.delays == waits
+    assert _row(db, hosted_receiver) == before
+    expected = 'failed' if not posts and waits else None
+    assert db.docs[f'users/{UID}/messages/m1'].get('delivery_error') == expected
+    breaker.assert_not_called()
+    outside.pushes.assert_not_awaited()
+
+
+@pytest.mark.parametrize('disconnected', [False, True])
+def test_hosted_unavailable_check_keeps_receiver_result(app, db, outside, hosted_receiver, monkeypatch, disconnected):
+    agent = voice_inbox.resolve_lead_agent(UID)
+    assert agent is not None
+    check = MagicMock(side_effect=[False, OSError(), OSError()])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    if disconnected:
+        # The first resolution routes the press, the second starts its first attempt.
+        monkeypatch.setattr(voice_inbox, 'resolve_hosted_agent', MagicMock(side_effect=[agent, agent, None, None]))
+    outside.answers = [503]
+    assert app.portal.call(_press, db) == 'pending'
+    assert len(outside.requests) == 1 and outside.delays == [2, 5]
+    expected = 'unconfirmed' if agent.key_id == 'agent:chatgpt' else 'failed'
+    assert db.docs[f'users/{UID}/messages/m1']['delivery_error'] == expected
+    assert _row(db, hosted_receiver)['last_delivery_error'] == 'HTTP 503'
+    outside.pushes.assert_awaited_once()
+
+
+def test_hosted_disconnected_retries_check_before_notice(app, db, outside, hosted_receiver, monkeypatch):
+    agent = voice_inbox.resolve_lead_agent(UID)
+    assert agent is not None
+    check = MagicMock(side_effect=[OSError(), False])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    monkeypatch.setattr(voice_inbox, 'resolve_hosted_agent', MagicMock(side_effect=[agent, None, None]))
+    assert app.portal.call(_press, db) == 'pending'
+    assert outside.delays == [2] and outside.requests == []
+    assert db.docs[f'users/{UID}/messages/m1']['delivery_error'] == 'not_connected'
+    outside.pushes.assert_awaited_once()
+
+
+def test_hosted_delivery_check_recovers(app, db, outside, hosted_receiver, monkeypatch):
+    check = MagicMock(side_effect=[OSError(), False])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    assert app.portal.call(_press, db) == 'delivered'
+    assert check.call_args_list == [call(UID, fresh=True)] * 2
+    assert len(outside.requests) == 1 and outside.delays == [2]
+    assert _row(db, hosted_receiver)['delivered_count'] == 1
+    outside.pushes.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_hosted_delivery_check_interrupted_during_retry(db, outside, monkeypatch):
+    receiver = await _subscribe()
+    outside.requests.clear()
+    before = dict(_row(db, receiver))
+    check = MagicMock(side_effect=OSError())
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    monkeypatch.setattr(voice_inbox.asyncio, 'sleep', AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        await _press(db)
+    check.assert_called_once_with(UID, fresh=True)
+    assert outside.requests == []
+    assert db.docs[f'users/{UID}/messages/m1']['delivery_error'] == 'failed'
+    assert _row(db, receiver) == before
+    outside.pushes.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'first, expected, receiver_error',
+    [
+        (None, 'failed', None),
+        (503, 'unconfirmed', 'HTTP 503'),
+        (httpx.ConnectError('offline'), 'failed', 'ConnectError'),
+    ],
+)
+async def test_hosted_cancel_during_check_preserves_delivery_state(
+    db, outside, monkeypatch, first, expected, receiver_error
+):
+    receiver = await _subscribe()
+    outside.requests.clear()
+    before = dict(_row(db, receiver))
+    if isinstance(first, httpx.ConnectError):
+        addresses = [(2, 1, 6, '', (ip, 0)) for ip in ('93.184.216.34', '1.1.1.1')]
+        monkeypatch.setattr(http_client.socket, 'getaddrinfo', lambda *_a, **_k: addresses)
+    outside.answers = [first]
+    checks = [None, asyncio.CancelledError()] if first is not None else [asyncio.CancelledError()]
+    monkeypatch.setattr(voice_inbox, 'check_delivery', AsyncMock(side_effect=checks))
+    with pytest.raises(asyncio.CancelledError):
+        await _press(db)
+    assert db.docs[f'users/{UID}/messages/m1']['delivery_error'] == expected
+    if receiver_error:
+        assert len(outside.requests) == 1
+        assert _row(db, receiver)['last_delivery_error'] == receiver_error
+        outside.pushes.assert_awaited_once()
+    else:
+        assert outside.requests == []
+        assert _row(db, receiver) == before
+        outside.pushes.assert_not_awaited()
+
+
+def test_hosted_delivery_checks_each_address(app, db, outside, hosted_receiver, monkeypatch):
+    check = MagicMock(side_effect=[False, True])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    addresses = [(2, 1, 6, '', (ip, 0)) for ip in ('93.184.216.34', '1.1.1.1')]
+    monkeypatch.setattr(http_client.socket, 'getaddrinfo', lambda *_a, **_k: addresses)
+    outside.answers = [httpx.ConnectError('unreachable')]
+    before = dict(_row(db, hosted_receiver))
+    assert app.portal.call(_press, db) == 'pending'
+    assert check.call_args_list == [call(UID, fresh=True)] * 2
+    assert len(outside.requests) == 1 and outside.delays == []
+    assert _row(db, hosted_receiver) == before
+    outside.pushes.assert_not_awaited()
+
+
+def test_hosted_delivery_check_before_disconnection_notice(app, db, outside, hosted_receiver, monkeypatch):
+    check = MagicMock(side_effect=[True])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    agent = voice_inbox.resolve_lead_agent(UID)
+    assert agent is not None
+    button_agents_db.delete_receiver(UID, hosted_receiver)
+    app.portal.call(voice_inbox.deliver_voice_prompt, UID, agent, 'm1', 'test', datetime.now(timezone.utc))
+    check.assert_called_once_with(UID, fresh=True)
+    assert outside.requests == []
+    outside.pushes.assert_not_awaited()
+
+
+@pytest.mark.parametrize('decision', [True, OSError()])
+def test_hosted_test_delivery_check(app, db, outside, hosted_receiver, monkeypatch, decision):
+    check = MagicMock(side_effect=[decision])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    before = dict(_row(db, hosted_receiver))
+    tested = app.post('/v1/users/lead-agent/test').json()
+    assert (tested['ok'], tested['error']) == (False, 'delivery_unavailable')
+    check.assert_called_once_with(UID, fresh=True)
+    assert outside.requests == []
+    assert _row(db, hosted_receiver) == before
+    outside.pushes.assert_not_awaited()
 
 
 def test_the_person_chooses_between_agents_that_are_set_up(app, db, outside):

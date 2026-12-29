@@ -1,5 +1,6 @@
 """Lead Agent selection, the agent-facing voice inbox, and signed webhook delivery."""
 
+import asyncio
 import hashlib
 import hmac
 import io
@@ -10,7 +11,7 @@ import subprocess
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import httpx
 import pytest
@@ -28,7 +29,7 @@ from database import voice_chat_wake
 from routers import api_key_management, voice_inbox as routes
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
-from utils import http_client, voice_inbox
+from utils import http_client, voice_inbox, webhook_delivery
 from utils.other import endpoints as auth_endpoints
 from utils.voice_inbox_guide import HOOK_SCRIPT, LONG_POLL_LISTENER, VOICE_INBOX_GUIDE
 
@@ -698,6 +699,131 @@ def _deliver(client):
     agent = voice_inbox.resolve_agent(UID, KEY)
     created_at = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
     client.portal.call(voice_inbox.deliver_voice_prompt, UID, agent, 'm1', 'buy café milk', created_at)
+
+
+@pytest.mark.parametrize(
+    'decisions, posts, waits',
+    [([True], 0, []), ([False, True], 1, [2]), ([OSError(), OSError(), OSError()], 0, [2, 5])],
+)
+def test_webhook_delivery_check(client, db, webhook_server, delays, monkeypatch, decisions, posts, waits):
+    _configure_webhook(client)
+    _add_prompt(db, 'm1')
+    webhook_server.statuses = [503]
+    check = MagicMock(side_effect=decisions)
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    record = MagicMock()
+    monkeypatch.setattr(lead_agent_db, 'record_delivery_error', record)
+    breaker = MagicMock()
+    monkeypatch.setattr(voice_inbox, 'get_webhook_circuit_breaker', lambda _: breaker)
+    _deliver(client)
+    assert delays == waits
+    assert len(webhook_server.requests) == posts
+    assert check.call_args_list == [call(UID, fresh=True)] * len(decisions)
+    breaker.record_success.assert_not_called()
+    assert breaker.record_failure.call_count == posts
+    assert breaker.release_unused_probe.call_count == len(decisions) - posts
+    record.assert_not_called()
+    assert db.docs[f'users/{UID}/messages/m1']['delivery_status'] == 'pending'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fallback', [False, True])
+async def test_delivery_check_time_does_not_reduce_receiver_timeout(public_dns, monkeypatch, fallback):
+    if fallback:
+        public_dns['agent.example.com'].append('1.1.1.1')
+    attempts = []
+
+    async def slow_check(uid):
+        await asyncio.sleep(0.3)
+
+    async def respond(request):
+        attempts.append(request.url.host)
+        await asyncio.sleep(0.35)
+        if fallback and len(attempts) == 1:
+            raise httpx.ConnectError('unreachable')
+        return httpx.Response(200)
+
+    monkeypatch.setattr(voice_inbox, 'check_delivery', slow_check)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(voice_inbox, 'get_pinned_delivery_client', lambda: client)
+        if fallback:
+            # Two addresses share one receiver budget, even with a separate check for each.
+            with pytest.raises(TimeoutError):
+                await voice_inbox.post_checked('https://agent.example.com/h', b'', {}, 0.5, uid=UID)
+            assert attempts == ['93.184.216.34', '1.1.1.1']
+        else:
+            response = await voice_inbox.post_checked('https://agent.example.com/h', b'', {}, 0.5, uid=UID)
+            assert response.status_code == 200
+
+
+@pytest.mark.parametrize('fallback', [False, True])
+def test_webhook_unavailable_check_keeps_developer_failure(
+    client, db, webhook_server, public_dns, delays, monkeypatch, fallback
+):
+    _configure_webhook(client)
+    _add_prompt(db, 'm1')
+    webhook_server.statuses = [503]
+    if fallback:
+        public_dns['agent.example.com'] = ['93.184.216.34', '1.1.1.1']
+        request = AsyncMock(side_effect=httpx.ConnectError('unreachable'))
+        monkeypatch.setattr(voice_inbox, 'get_pinned_delivery_client', lambda: MagicMock(request=request))
+    check = MagicMock(side_effect=[False] + [OSError()] * (3 if fallback else 2))
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    breaker = MagicMock()
+    monkeypatch.setattr(voice_inbox, 'get_webhook_circuit_breaker', lambda _: breaker)
+    _deliver(client)
+    assert delays == [2, 5]
+    breaker.record_failure.assert_called_once_with()
+    assert breaker.release_unused_probe.call_count == 2
+    expected = 'ConnectError' if fallback else 'HTTP 503'
+    assert db.docs[f'mcp_api_keys/{KEY}']['voice_inbox']['last_delivery_error'] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('blocked', [False, True])
+async def test_hosted_unavailable_check_resend(db, delays, monkeypatch, blocked):
+    agent = voice_inbox.LeadAgent('agent:chatgpt', 'ChatGPT', receiver_id='chat')
+    _add_prompt(db, 'm1', key_id=agent.key_id)
+    monkeypatch.setattr(voice_inbox, 'resolve_hosted_agent', lambda *_: None)
+    check = MagicMock(side_effect=[OSError(), OSError(), True if blocked else OSError()])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    push, record = AsyncMock(), MagicMock()
+    monkeypatch.setattr(voice_inbox, 'dispatch_notification_async', push)
+    monkeypatch.setattr(button_agents_db, 'record_delivery', record)
+    await voice_inbox.deliver_voice_prompt(UID, agent, 'm1', 'test', datetime.now(timezone.utc))
+    assert delays == [2, 5]
+    push.assert_not_awaited()
+    record.assert_not_called()
+    assert (voice_inbox_db.claim_unsent(UID, 'm1', KEY, 'Hermes') is not None) == (not blocked)
+
+
+@pytest.mark.parametrize('decision', [True, OSError()])
+def test_prompt_test_delivery_check(client, app_test, webhook_server, monkeypatch, decision):
+    _configure_webhook(client)
+    check = MagicMock(side_effect=[decision, decision])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    record = MagicMock()
+    monkeypatch.setattr(lead_agent_db, 'record_delivery_error', record)
+    assert app_test().json()['ok'] is False
+    assert client.post('/v1/mcp/voice-inbox/test').json()['ok'] is False
+    assert check.call_args_list == [call(UID, fresh=True)] * 2
+    assert webhook_server.requests == []
+    record.assert_not_called()
+
+
+def test_webhook_delivery_checks_each_address(client, db, public_dns, delays, monkeypatch):
+    _configure_webhook(client)
+    _add_prompt(db, 'm1')
+    public_dns['agent.example.com'] = ['93.184.216.34', '1.1.1.1']
+    check = MagicMock(side_effect=[False, True])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    request = AsyncMock(side_effect=httpx.ConnectError('unreachable'))
+    monkeypatch.setattr(voice_inbox, 'get_pinned_delivery_client', lambda: MagicMock(request=request))
+    _deliver(client)
+    request.assert_awaited_once()
+    assert check.call_args_list == [call(UID, fresh=True)] * 2
+    assert delays == []
+    assert db.docs[f'users/{UID}/messages/m1']['delivery_status'] == 'pending'
 
 
 def test_webhook_delivery_retries_then_marks_delivered(client, db, webhook_server, delays):

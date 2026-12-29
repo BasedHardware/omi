@@ -1,15 +1,18 @@
 """Hermetic developer webhook delivery checks: DNS pinning, rejection and safe logs."""
 
+import asyncio
+import json
 import logging
 import socket
 import ssl
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import httpx
 import pytest
 
+from database import webhook_health
 from models.users import WebhookType
-from utils import http_client, webhooks
+from utils import http_client, webhook_delivery, webhooks
 
 PUBLIC_IP = '8.8.8.8'
 URL = 'https://receiver.example/hook?token=secret-query'
@@ -47,7 +50,9 @@ async def test_target_that_turns_private_after_save_is_rejected(delivery):
     dns.side_effect = [_addresses(PUBLIC_IP), _addresses('10.0.0.5')]
     # The setter validates, but stores the original URL instead of this pinned target.
     assert http_client.safe_request_target(URL)[0] == f'https://{PUBLIC_IP}/hook?token=secret-query'
-    response = await webhooks._post_dev_webhook('test', URL, retry_delays=(1, 5, 30), idempotency_key='event')
+    response = await webhooks._post_dev_webhook(
+        'test', URL, dlq_uid='uid', retry_delays=(1, 5, 30), idempotency_key='event'
+    )
     assert response.status_code == 400
     assert dns.call_count == 2
     client.post.assert_not_awaited()
@@ -61,7 +66,7 @@ async def test_target_that_turns_private_after_save_is_rejected(delivery):
 async def test_mixed_public_private_answers_are_rejected(delivery, ips):
     client, dns, _ = delivery
     dns.return_value = _addresses(*ips)
-    response = await webhooks._post_dev_webhook('test', URL, retry_delays=(1, 5))
+    response = await webhooks._post_dev_webhook('test', URL, dlq_uid='uid', retry_delays=(1, 5))
     assert response.status_code == 400
     client.post.assert_not_awaited()
     webhooks.asyncio.sleep.assert_not_awaited()
@@ -74,7 +79,7 @@ async def test_retry_resolves_and_pins_again_with_stable_idempotency(delivery, f
     dns.side_effect = [_addresses(PUBLIC_IP), _addresses('1.1.1.1')]
     client.post.side_effect = [first_result, httpx.Response(200)]
     response = await webhooks._post_dev_webhook(
-        'test', URL, json={'event': 1}, retry_delays=(1,), idempotency_key='stable-event'
+        'test', URL, dlq_uid='uid', json={'event': 1}, retry_delays=(1,), idempotency_key='stable-event'
     )
     assert response.status_code == 200
     assert dns.call_count == 2
@@ -95,7 +100,7 @@ async def test_retry_that_turns_private_stops_and_discards_previous_response(del
     client, dns, _ = delivery
     dns.side_effect = [_addresses(PUBLIC_IP), _addresses('192.168.1.10')]
     client.post.return_value = httpx.Response(503)
-    response = await webhooks._post_dev_webhook('test', URL, retry_delays=(1, 5, 30))
+    response = await webhooks._post_dev_webhook('test', URL, dlq_uid='uid', retry_delays=(1, 5, 30))
     assert response.status_code == 400
     assert client.post.await_count == 1
     assert dns.call_count == 2
@@ -109,7 +114,12 @@ async def test_host_port_and_sni_override_untrusted_kwargs_without_mutating_them
     headers = {'host': 'wrong.example', 'Content-Type': 'application/json', 'Idempotency-Key': 'supplied'}
     extensions = {'sni_hostname': 'wrong.example', 'custom': 'value'}
     await webhooks._post_dev_webhook(
-        'test', 'https://receiver.example:8443/hook', headers=headers, extensions=extensions, retry_delays=()
+        'test',
+        'https://receiver.example:8443/hook',
+        dlq_uid='uid',
+        headers=headers,
+        extensions=extensions,
+        retry_delays=(),
     )
     call = client.post.await_args
     assert call.args[0] == f'https://{PUBLIC_IP}:8443/hook'
@@ -137,7 +147,7 @@ async def test_host_port_and_sni_override_untrusted_kwargs_without_mutating_them
 async def test_legacy_invalid_stored_url_returns_rejection(delivery, url):
     client, dns, _ = delivery
     dns.return_value = _addresses('127.0.0.1' if 'localhost' in url else PUBLIC_IP)
-    response = await webhooks._post_dev_webhook('test', url, retry_delays=(1, 5, 30))
+    response = await webhooks._post_dev_webhook('test', url, dlq_uid='uid', retry_delays=(1, 5, 30))
     assert response.status_code == 400
     client.post.assert_not_awaited()
     webhooks.asyncio.sleep.assert_not_awaited()
@@ -148,7 +158,7 @@ async def test_legacy_invalid_stored_url_returns_rejection(delivery, url):
 async def test_unresolvable_stored_host_is_non_retryable(delivery):
     client, dns, _ = delivery
     dns.side_effect = socket.gaierror('no records')
-    response = await webhooks._post_dev_webhook('test', URL, retry_delays=(1, 5))
+    response = await webhooks._post_dev_webhook('test', URL, dlq_uid='uid', retry_delays=(1, 5))
     assert response.status_code == 400
     assert dns.call_count == 1
     client.post.assert_not_awaited()
@@ -165,7 +175,7 @@ async def test_redirect_is_not_followed_even_if_client_or_caller_enables_it(deli
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle), follow_redirects=True) as client:
         monkeypatch.setattr(webhooks, 'get_pinned_delivery_client', lambda: client)
-        response = await webhooks._post_dev_webhook('test', URL, retry_delays=(), follow_redirects=True)
+        response = await webhooks._post_dev_webhook('test', URL, dlq_uid='uid', retry_delays=(), follow_redirects=True)
     assert response.status_code == 302
     assert len(seen) == 1
     assert seen[0].url.host == PUBLIC_IP
@@ -182,6 +192,7 @@ async def test_success_and_failure_logs_redact_userinfo_query_and_fragment(deliv
         await webhooks._post_dev_webhook(
             'test',
             'https://secret-user:secret-password@receiver.example/hook?token=secret-query#secret-fragment',
+            dlq_uid='uid',
             retry_delays=(),
         )
     assert 'url=https://receiver.example/hook' in caplog.text
@@ -227,6 +238,228 @@ WEBHOOK_TYPES = [
     WebhookType.audio_bytes,
     WebhookType.button_event,
 ]
+
+
+@pytest.fixture
+def delivery_check(monkeypatch):
+    check = MagicMock(return_value=False)
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    monkeypatch.setattr(webhooks, '_get_dev_webhook_retry_delays', lambda: (1, 5))
+    return check
+
+
+def _assert_no_outcome(cb):
+    cb.release_unused_probe.assert_called_once_with()
+    cb.record_failure.assert_not_called()
+    cb.record_success.assert_not_called()
+    webhooks.record_dev_webhook_failure.assert_not_called()
+    webhooks.record_dev_webhook_success.assert_not_called()
+    webhooks.disable_user_webhook_db.assert_not_called()
+    webhooks.send_notification.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', WEBHOOK_TYPES)
+@pytest.mark.parametrize(
+    'decisions, posts, delays',
+    [
+        ([True], 0, []),
+        ([False, True], 1, [1]),
+    ],
+    ids=['blocked', 'blocked-on-retry'],
+)
+async def test_delivery_stops_without_an_endpoint_outcome(delivery, delivery_check, kind, decisions, posts, delays):
+    client, _, cb = delivery
+    delivery_check.side_effect = decisions
+    client.post.return_value = httpx.Response(503)
+    await _deliver(kind)
+    assert client.post.await_count == posts
+    fresh = kind not in (WebhookType.realtime_transcript, WebhookType.audio_bytes)
+    assert delivery_check.call_args_list == [call('uid', fresh=fresh)] * len(decisions)
+    assert webhooks.asyncio.sleep.await_args_list == [call(delay) for delay in delays]
+    _assert_no_outcome(cb)
+    webhooks.enqueue_dev_webhook_dlq.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', WEBHOOK_TYPES)
+async def test_unavailable_check_queues_after_retries_without_endpoint_failure(delivery, delivery_check, kind):
+    client, _, cb = delivery
+    delivery_check.side_effect = OSError()
+    await _deliver(kind)
+    client.post.assert_not_awaited()
+    fresh = kind not in (WebhookType.realtime_transcript, WebhookType.audio_bytes)
+    assert delivery_check.call_args_list == [call('uid', fresh=fresh)] * 3 + [call('uid', fresh=True)]
+    assert webhooks.asyncio.sleep.await_args_list == [call(1), call(5)]
+    _assert_no_outcome(cb)
+    webhooks.enqueue_dev_webhook_dlq.assert_called_once()
+    assert webhooks.enqueue_dev_webhook_dlq.call_args.kwargs['error'] == 'DeliveryCheckUnavailable'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'outcome, status, error', [(httpx.Response(503), 503, 'HTTP 503'), (httpx.ConnectError('down'), 0, 'ConnectError')]
+)
+@pytest.mark.parametrize('fallback', [False, True])
+async def test_unavailable_check_keeps_last_endpoint_result(delivery, delivery_check, outcome, status, error, fallback):
+    client, dns, cb = delivery
+    if fallback:
+        dns.return_value = _addresses(PUBLIC_IP, '1.1.1.1')
+    delivery_check.side_effect = [False] + [OSError()] * (4 if fallback else 3)
+    client.post.side_effect = [outcome]
+    await _deliver(WebhookType.memory_created)
+    client.post.assert_awaited_once()
+    cb.record_failure.assert_called_once_with()
+    webhooks.record_dev_webhook_failure.assert_called_once_with('uid', WebhookType.memory_created, status, error)
+    assert webhooks.enqueue_dev_webhook_dlq.call_args.kwargs['error'] == error
+
+
+@pytest.mark.asyncio
+async def test_marker_timeout_releases_slot_without_post(delivery, monkeypatch):
+    client, _, _ = delivery
+    slot = asyncio.Semaphore(1)
+    monkeypatch.setattr(webhooks, 'get_webhook_semaphore', lambda: slot)
+
+    slots = []
+
+    async def stalled(*args, **kwargs):
+        slots.append(slot.locked())
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(webhook_delivery, 'run_blocking', stalled)
+    with pytest.raises(webhook_delivery.DeliveryCheckUnavailable):
+        async with asyncio.timeout(3):
+            await webhooks._post_dev_webhook('test', URL, dlq_uid='uid', retry_delays=())
+    assert slots == [True, False]  # Last check before POST inside the slot, queue check outside.
+    assert not slot.locked()
+    client.post.assert_not_awaited()
+    webhooks.enqueue_dev_webhook_dlq.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', WEBHOOK_TYPES)
+@pytest.mark.parametrize('recover', [False, True])
+async def test_delivery_when_allowed(delivery, delivery_check, kind, recover):
+    client, _, cb = delivery
+    delivery_check.side_effect = [OSError(), False] if recover else [False]
+    await _deliver(kind)
+    fresh = kind not in (WebhookType.realtime_transcript, WebhookType.audio_bytes)
+    assert delivery_check.call_args_list == [call('uid', fresh=fresh)] * (2 if recover else 1)
+    assert webhooks.asyncio.sleep.await_args_list == ([call(1)] if recover else [])
+    client.post.assert_awaited_once()
+    cb.record_success.assert_called_once_with()
+    cb.record_failure.assert_not_called()
+    webhooks.record_dev_webhook_success.assert_called_once_with('uid', kind)
+    webhooks.record_dev_webhook_failure.assert_not_called()
+    webhooks.disable_user_webhook_db.assert_not_called()
+    webhooks.send_notification.assert_not_called()
+    webhooks.enqueue_dev_webhook_dlq.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_delivery_checks_each_address(delivery, delivery_check):
+    client, dns, cb = delivery
+    dns.return_value = _addresses(PUBLIC_IP, '1.1.1.1')
+    delivery_check.side_effect = [False, True]
+    client.post.side_effect = httpx.ConnectError('unreachable')
+    await _deliver(WebhookType.button_event)
+    client.post.assert_awaited_once()
+    assert delivery_check.call_args_list == [call('uid', fresh=True)] * 2
+    webhooks.asyncio.sleep.assert_not_awaited()
+    _assert_no_outcome(cb)
+    webhooks.enqueue_dev_webhook_dlq.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_delivery_checks_each_chunk(delivery, delivery_check):
+    client, _, cb = delivery
+    delivery_check.side_effect = [False, True]
+    await webhooks.send_audio_bytes_developer_webhook('uid', 8000, bytearray(48000))
+    client.post.assert_awaited_once()
+    assert delivery_check.call_args_list == [call('uid', fresh=False)] * 2
+    assert len(client.post.await_args.kwargs['content']) == 16000
+    webhooks.asyncio.sleep.assert_not_awaited()
+    _assert_no_outcome(cb)
+    webhooks.enqueue_dev_webhook_dlq.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('circuit_open', [False, True])
+@pytest.mark.parametrize('decision', [True, OSError()])
+async def test_delivery_checks_before_queueing(delivery, delivery_check, decision, circuit_open, monkeypatch):
+    client, _, cb = delivery
+    cb.allow_request.return_value = not circuit_open
+    client.post.return_value = httpx.Response(400)
+    delivery_check.side_effect = [decision] if circuit_open else [False, decision]
+    redis = MagicMock()
+    monkeypatch.setattr(webhook_health, 'r', redis)
+    monkeypatch.setattr(webhooks, 'enqueue_dev_webhook_dlq', webhook_health.enqueue_dev_webhook_dlq)
+    monkeypatch.setattr(
+        webhooks, '_build_conversation_webhook_payload_sync', lambda *_: {'id': 'card', 'text': 'private'}
+    )
+    await webhooks.conversation_created_webhook('uid', MagicMock(id='card', is_locked=False))
+    assert client.post.await_count == (0 if circuit_open else 1)
+    delivery_check.assert_called_with('uid', fresh=True)
+    if decision is True:
+        redis.lpush.assert_not_called()
+        webhooks.record_dev_webhook_failure.assert_not_called()
+        webhooks.send_notification.assert_not_called()
+        return
+    redis.lpush.assert_called_once()
+    entry = json.loads(redis.lpush.call_args.args[1])
+    assert entry['source_id'] == 'card' and 'private' not in str(entry)
+    if circuit_open:
+        assert entry['error'] == 'circuit_open'
+        cb.record_failure.assert_not_called()
+    else:
+        cb.record_failure.assert_called_once_with()
+        webhooks.record_dev_webhook_failure.assert_called_once_with('uid', WebhookType.memory_created, 400, 'HTTP 400')
+
+    # Resubmitting the queued reference through the sender requires a new decision.
+    delivery_check.reset_mock()
+    delivery_check.side_effect = [True]
+    client.post.reset_mock()
+    with pytest.raises(webhook_delivery.DeliveryBlocked):
+        await webhooks._post_dev_webhook(
+            entry['webhook_name'],
+            entry['webhook_url'],
+            dlq_uid='uid',
+            source_id=entry['source_id'],
+            build_json=lambda: {'id': entry['source_id']},
+            idempotency_key=entry['idempotency_key'],
+        )
+    delivery_check.assert_called_once_with('uid', fresh=True)
+    client.post.assert_not_awaited()
+    redis.lpush.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', [WebhookType.realtime_transcript, WebhookType.audio_bytes])
+async def test_delivery_checks_live_queue_write_fresh(delivery, delivery_check, kind):
+    client, _, cb = delivery
+    client.post.return_value = httpx.Response(400)
+    delivery_check.side_effect = [False, True]
+    await _deliver(kind)
+    assert delivery_check.call_args_list == [call('uid', fresh=False), call('uid', fresh=True)]
+    _assert_no_outcome(cb)
+    webhooks.enqueue_dev_webhook_dlq.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('decision', [True, OSError('sensitive')])
+async def test_delivery_checks_before_forwarding_reply(delivery, delivery_check, decision, caplog):
+    client, _, cb = delivery
+    delivery_check.side_effect = [False, decision]
+    client.post.return_value = httpx.Response(200, json={'message': 'Synthetic reply'})
+    with caplog.at_level(logging.INFO, logger=webhooks.__name__):
+        await _deliver(WebhookType.realtime_transcript)
+    client.post.assert_awaited_once()
+    cb.record_success.assert_called_once_with()
+    cb.record_failure.assert_not_called()
+    assert delivery_check.call_args_list == [call('uid', fresh=False)] * 2
+    webhooks.send_notification.assert_not_called()
+    assert 'realtime_transcript_webhook: skipped reply' in caplog.messages
+    assert 'Synthetic reply' not in caplog.text and 'sensitive' not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -322,7 +555,7 @@ async def test_pinned_ip_connects_and_each_hostname_gets_tls_verification(pinned
     # No environment proxy may replace the pinned direct connection.
     assert client._mounts == {}
     for host in ('first.example', 'second.example'):
-        response = await webhooks._post_dev_webhook('test', f'https://{host}/hook', retry_delays=())
+        response = await webhooks._post_dev_webhook('test', f'https://{host}/hook', dlq_uid='uid', retry_delays=())
         assert response.status_code == 200
     assert network.connects == [(PUBLIC_IP, 443), (PUBLIC_IP, 443)]
     assert network.tls_names == ['first.example', 'second.example']
@@ -338,7 +571,9 @@ async def test_pinning_preserves_legacy_url_basic_auth(delivery, monkeypatch):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
         monkeypatch.setattr(webhooks, 'get_pinned_delivery_client', lambda: client)
-        response = await webhooks._post_dev_webhook('test', 'https://user:pass@receiver.example/hook', retry_delays=())
+        response = await webhooks._post_dev_webhook(
+            'test', 'https://user:pass@receiver.example/hook', dlq_uid='uid', retry_delays=()
+        )
     assert response.status_code == 200
     assert seen[0].url.host == PUBLIC_IP
     assert seen[0].headers['Authorization'] == 'Basic dXNlcjpwYXNz'
@@ -350,7 +585,7 @@ async def test_unreachable_first_address_falls_back_to_next_safe_answer(delivery
     client, dns, _ = delivery
     dns.return_value = _addresses(PUBLIC_IP, '1.1.1.1')
     client.post.side_effect = [httpx.ConnectError('first address down'), httpx.Response(200)]
-    response = await webhooks._post_dev_webhook('test', URL, retry_delays=(1, 5))
+    response = await webhooks._post_dev_webhook('test', URL, dlq_uid='uid', retry_delays=(1, 5))
     assert response.status_code == 200
     calls = client.post.await_args_list
     assert [call.args[0] for call in calls] == [
@@ -368,7 +603,7 @@ async def test_all_safe_addresses_unreachable_fails_the_attempt(delivery):
     dns.return_value = _addresses(PUBLIC_IP, '1.1.1.1')
     client.post.side_effect = httpx.ConnectError('all addresses down')
     with pytest.raises(httpx.ConnectError):
-        await webhooks._post_dev_webhook('test', URL, retry_delays=())
+        await webhooks._post_dev_webhook('test', URL, dlq_uid='uid', retry_delays=())
     assert client.post.await_count == 2
 
 
