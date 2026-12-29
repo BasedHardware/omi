@@ -882,6 +882,5 @@ def erase_saved_audio(uid: str, conversation_ids: list[str]) -> None:
 
     Not the delete path's purge: that also covers original recordings, which a survivor may still need.
     """
-    with storage.audio_purge_gate(uid):
-        for conversation_id in conversation_ids:
-            storage.delete_conversation_chunks(uid, conversation_id)
+    for conversation_id in conversation_ids:
+        storage.delete_conversation_chunks(uid, conversation_id)

@@ -7,13 +7,13 @@ from typing import Any
 
 from prometheus_client import Counter
 
-from config.conversations_v3 import released_audio_purge_paused
 from database import conversation_merge_jobs as store, conversation_merge_policy, kept_originals, legal_holds
-from database import raw_live_routes
+from database import merged_sources, raw_live_routes
 from database.listen_audio_writers import REVISIONS
 from models.finalization_owner import python_owns_finalization
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
+from utils.other import storage
 from config.audio_outbox import HOLD_SECONDS
 from config.record_wal_storage import raw_live_regional_bucket
 
@@ -319,7 +319,6 @@ def resume_source_cleanup(job: dict) -> bool:
     from database import conversations, conversations_v3
     from utils.conversations import merge_conversations
     from utils.notification_dispatch import dispatch_merge_completed
-    from utils.other import storage
 
     owner, target = job['uid'], job['merge_target_id']
     checkpoint(job['job_id'], job['lease_epoch'])
@@ -343,18 +342,22 @@ def resume_source_cleanup(job: dict) -> bool:
         source = conversations.get_conversation_raw_snapshot(owner, cid)
         if source is None:
             # Its owner can have deleted it before the cleanup came here. That delete can still wait for a link.
-            if released_audio_purge_paused():
-                kept_originals.leave(storage.get_private_cloud_sync_bucket(), owner, cid, target)
+            kept_originals.leave(
+                storage.get_private_cloud_sync_bucket(),
+                owner,
+                cid,
+                target,
+                donors=merged_sources.erased_with(owner, cid),
+            )
             continue
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:
             raise MergeLeaseLost('merge source binding changed; retain it')
         if source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source:
             # The prior delivery already replaced this Go-bound source with its redirect.
             continue
-        if enforces_audio(job):
-            claim = store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
-            merge_conversations.delete_merged_source(owner, cid, target, merge_claim=claim)
-        else:
-            merge_conversations.delete_merged_source(owner, cid, target)
+        claim = store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
+        merge_conversations.delete_merged_source(
+            owner, cid, target, **{('merge_claim' if enforces_audio(job) else 'cleanup'): claim}
+        )
     dispatch_merge_completed(owner, target, job['conversation_ids'])
     return True

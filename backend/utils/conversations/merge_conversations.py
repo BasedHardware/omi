@@ -578,7 +578,7 @@ def perform_merge_async(
 
             checkpoint()
             claim = None
-            if enforce_audio and merge_job_id:
+            if merge_job_id:
                 claim = lifecycle_service.merge_jobs.store.CleanupClaim(
                     merge_job_id, merge_lease_epoch, new_conversation_id
                 )
@@ -588,7 +588,7 @@ def perform_merge_async(
                 on_authoritative_retraction=mark_source_deletion_started,
                 historical_source_ids=historical_source_ids,
                 merged_into=new_conversation_id,
-                **({'merge_claim': claim} if claim else {}),
+                **({('merge_claim' if enforce_audio else 'cleanup'): claim} if claim else {}),
             )
 
         # 10. Send FCM notification
@@ -1300,6 +1300,7 @@ def delete_conversation_with_sync_sources(
     *,
     merged_into: Optional[str] = None,
     merge_claim=None,
+    cleanup=None,
     conversation_row: Optional[Dict] = None,
     claimed_sources: Optional[List[str]] = None,
 ) -> None:
@@ -1336,10 +1337,18 @@ def delete_conversation_with_sync_sources(
         store = conversation_tombstones.db
         scope = conversation_tombstones.owner_scope(uid, conversation_id, firestore_client=store)
     for source_id in sources:
-        erase_claimed_source(uid, source_id, voice_samples_too, merged_into, scope=scope, source_of=conversation_id)
+        erase_claimed_source(
+            uid,
+            source_id,
+            voice_samples_too,
+            merged_into,
+            scope=scope,
+            source_of=conversation_id,
+            **({'cleanup': merge_claim or cleanup} if merge_claim or cleanup else {}),
+        )
     if voice_samples_too:
         delete_voice_samples_taught_from(uid, [conversation_id, *claimed_sources], **_merged_by_hand(row))
-    record_destination(uid, conversation_id, row, merged_into, released_audio_purge_paused)
+    record_destination(uid, conversation_id, row, merged_into)
     _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 
@@ -1365,7 +1374,7 @@ def _kept_by(scope: Optional['conversation_tombstones.DeleteScope']) -> Dict[str
     return {'keep_tasks': True, 'keep_memories': scope is not conversation_tombstones.DeleteScope.WITH_MEMORIES}
 
 
-def erase_claimed_source(uid, source_id, voice_samples_too, merged_into=None, *, scope=None, source_of):
+def erase_claimed_source(uid, source_id, voice_samples_too, merged_into=None, *, scope=None, source_of, cleanup=None):
     # Erasure must invalidate the donor's custody fence before any
     # prefix is removed. Leave the cascade retryable on write failure.
     # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
@@ -1377,6 +1386,8 @@ def erase_claimed_source(uid, source_id, voice_samples_too, merged_into=None, *,
             **({'kept_by_merge': True} if merged_into else {}),
         )
     kept = {} if merged_into else _kept_by(scope)
+    if cleanup is not None:
+        kept['cleanup'] = cleanup
     _delete_conversation_and_related_data(
         uid, source_id, purge_sync_sources=False, merged_into=merged_into, source_of=source_of, **kept
     )
@@ -1392,6 +1403,7 @@ def _delete_conversation_and_related_data(
     purge_sync_sources: bool = True,
     merged_into: Optional[str] = None,
     merge_claim=None,
+    cleanup=None,
     source_of: Optional[str] = None,
     keep_memories: bool = False,
     keep_tasks: bool = False,
@@ -1477,7 +1489,12 @@ def _delete_conversation_and_related_data(
     try:
         if merged_into:
             delete_conversation_audio_files(
-                uid, conversation_id, merged_into=merged_into, keep_shared_originals=released_audio_purge_paused()
+                uid,
+                conversation_id,
+                merged_into=merged_into,
+                keep_shared_originals=released_audio_purge_paused(),
+                **({'source_of': source_of} if source_of else {}),
+                **({'merge_claim': merge_claim or cleanup} if merge_claim or cleanup else {}),
             )
         else:
             # The owner's look at the conversation that had taken this one in passes over what names only this one.
@@ -1506,6 +1523,7 @@ def _delete_conversation_and_related_data(
                     uid,
                     conversation_id,
                     merged_into=merged_into,
+                    **({'cleanup': cleanup} if cleanup else {}),
                     **({'merge_claim': merge_claim} if merge_claim else {}),
                 )
             else:
@@ -1630,9 +1648,11 @@ def _handle_merge_failure(
             logger.error(f"Error resetting status for {conv_id}: {e}")
 
 
-def delete_merged_source(uid: str, conversation_id: str, target_id: str, *, merge_claim=None) -> None:
+def delete_merged_source(uid: str, conversation_id: str, target_id: str, *, merge_claim=None, cleanup=None) -> None:
     """Replay the existing idempotent derived/source retraction for a sealed merge."""
-    _delete_conversation_and_related_data(uid, conversation_id, merged_into=target_id, merge_claim=merge_claim)
+    _delete_conversation_and_related_data(
+        uid, conversation_id, merged_into=target_id, merge_claim=merge_claim, cleanup=cleanup
+    )
     # The merge-source delete path also owns the sibling ledger row; the
     # conversation delete above normally removes it, and this is idempotent.
     conversations_db.delete_pipeline_ledger_row(uid, conversation_id)

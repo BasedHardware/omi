@@ -826,7 +826,7 @@ AUDIO_PURGES = Counter(
     'Released-recording audio purge steps: custody invalidated, held, intakes or Go speech unfinished, audio erased',
     ['outcome'],
 )
-for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'go_waiting', 'erased'):
+for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'go_waiting', 'blocked', 'erased'):
     AUDIO_PURGES.labels(outcome)
 
 

@@ -5997,14 +5997,25 @@ for _entry in (
     ),
     DriverEntry(
         'database.merged_sources._open_merge',
-        base={'uid': UID, 'source': 'conv-1', 'tx': ref_transaction()},
+        base={'uid': UID, 'tx': ref_transaction()},
+        domains={'source': ['conv-1', ['conv-1', 'conv-2']], 'cleanup': [None, 'job-1']},
+    ),
+    DriverEntry(
+        'database.merged_sources.recording_in_merge',
+        base={'uid': UID, 'recording': 'conv-1'},
+        domains={'tx': [None, ref_transaction()]},
     ),
     DriverEntry(
         'database.merged_sources.listed_by_a_living',
-        base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
-        neutrals={'charge': _BUDGET},
+        base={'uid': UID, 'besides': 'conv-2'},
+        neutrals={
+            'charge': _BUDGET,
+            'cleanup': (None, 'Point reads validate the lease. _open_merge drives both limits.'),
+            'former': ((), 'Filters returned rows only.'),
+        },
         domains={
             'tx': [None, ref_transaction()],
+            'source': ['conv-1', ['conv-1', 'conv-3']],
             'lists': [merged_sources.LISTS, merged_sources.NAMES],
             'into': [None, 'conv-3'],
         },

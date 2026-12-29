@@ -8,12 +8,12 @@ from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
 from database import archive_links as links, conversation_tombstones as tombstones, kept_originals, legal_holds
-from database import session_audio_purge_jobs as jobs
+from database import conversation_merge_jobs as merge_jobs, session_audio_purge_jobs as jobs
 from database.privacy_check_metrics import ORIGINALS_OWED, ORIGINALS_OWED_AGE
 from tests.integration.test_audio_link_cleanup_emulator import PAUSED_REPLAY_OUTCOME
 from tests.integration.test_audio_link_cleanup_emulator import original, records, register, setup, sweep  # noqa: F401
@@ -56,9 +56,30 @@ def card(plane, cid, **row):  # noqa: F811
     ref.set({'id': cid, 'status': 'completed', 'created_at': jobs._now(), **row})
 
 
+def sealed(plane, merge, cid='a', target='m'):
+    """A leased cleanup, including the destination that already lists this source."""
+    source = plane.client.document(f'users/{plane.uid}/conversations/{cid}')
+    source.update(dict(status='merging', merge_job_id=cid, transcript_corrections_moved_to=target))
+    ref = plane.client.collection(merge_jobs.COLLECTION).document(cid)
+    ref.set(
+        dict(
+            uid=plane.uid,
+            kind=merge_jobs.KIND,
+            status='leased',
+            phase='source_cleanup',
+            conversation_ids=[cid],
+            merge_target_id=target,
+            lease_epoch=1,
+            lease_expires_at=jobs._now() + timedelta(minutes=1),
+        )
+    )
+    merge.delete_merged_source(plane.uid, cid, target, merge_claim=merge_jobs.CleanupClaim(cid, 1, target))
+    ref.update({'status': 'completed', 'phase': 'done'})
+
+
 def destinations(plane):  # noqa: F811
     rows = [row.get().to_dict() for row in records(plane)]
-    assert all(row['last_outcome'] == 'shared' and 'original_due' not in row for row in rows)
+    assert all(row['last_outcome'] in ('shared', 'lineage') and 'original_due' not in row for row in rows)
     assert all(row['original_owner'] == plane.uid for row in rows)
     return {row['original_id']: row['original_merged_into'] for row in rows}
 
@@ -92,18 +113,19 @@ def test_merge_records_each_source(plane, bucket, merge, monkeypatch, names, lin
     assert not copy.exists() and not plane.client.document(f'users/{plane.uid}/conversations/a').get().exists
 
 
-@pytest.mark.parametrize('value, stays', [('', True), ('true', True), ('flase', True), ('false', False)])
-def test_only_a_clear_no_ends_the_pause(plane, bucket, merge, monkeypatch, value, stays):  # noqa: F811
+@pytest.mark.parametrize('value', ['', 'true', 'flase', 'false'])
+def test_a_merge_records_custody_in_both_states(plane, bucket, merge, monkeypatch, value):  # noqa: F811
     monkeypatch.setenv(PAUSE, value)
     blob = original(plane, bucket, cid='a')
     merge.delete_merged_source(plane.uid, 'a', 'm')
-    assert blob.exists() is stays and destinations(plane) == ({'a': 'm'} if stays else {})
+    assert blob.exists() and destinations(plane) == {'a': 'm'}
 
 
-def test_a_source_without_originals_is_not_recorded(plane, bucket, merge):  # noqa: F811
+def test_a_source_is_recorded_before_its_first_upload(plane, bucket, merge):  # noqa: F811
     others = original(plane, bucket, cid='x'), original(plane, bucket, cid='multiple', name='n', conversation_ids='{')
     merge.delete_merged_source(plane.uid, 'a', 'm')
-    assert all(blob.exists() for blob in others) and destinations(plane) == {}
+    assert all(blob.exists() for blob in others) and destinations(plane) == {'a': 'm'}
+    assert not jobs.shared_originals(plane.uid) and not jobs.shared_page(plane.client, jobs._now())
 
 
 def test_words_that_reach_a_living_conversation_after_the_merge(plane, bucket, merge):  # noqa: F811
@@ -125,7 +147,7 @@ def test_the_owner_deletes_the_merged_conversation(plane, bucket, sent, merge, n
     blob = original(plane, bucket, **names)
     for source in 'ab':
         merge.delete_merged_source(plane.uid, source, 'm')
-    assert destinations(plane) == {'a': 'm'} and _pass(sent) == [] and blob.exists()
+    assert destinations(plane) == {'a': 'm', 'b': 'm'} and _pass(sent) == [] and blob.exists()
     owner_deletes(plane, 'm')
     assert _pass(sent) == [] and tombstones.is_deleted(plane.uid, 'm')
     assert blob.exists() == ('a' in destinations(plane))
@@ -140,11 +162,11 @@ def test_repeats_and_later_merges(plane, bucket, merge):  # noqa: F811
     assert [row.get().to_dict() for row in records(plane)] == [first] and blob.exists()
     assert decisions() == [count + 1 for count in decided]
     merge.delete_merged_source(plane.uid, 'm', 'n')  # The original does not name ``m``.
-    assert destinations(plane) == {'a': 'm'}
+    assert destinations(plane) == {'a': 'm', 'm': 'n'}
     for _ in range(2):
         card(plane, 'a')
         merge.delete_merged_source(plane.uid, 'a', 'other')
-        assert destinations(plane) == {'a': 'm'} and blob.exists()
+        assert destinations(plane) == {'a': 'm', 'm': 'n'} and blob.exists()
         assert jobs.originals_ref(plane.client, plane.uid, 'a').get().get('original_conflict')
 
 
@@ -160,7 +182,12 @@ def test_the_record_of_an_earlier_delete_waits_no_more(plane, bucket, merge, out
     clocks = {'original_due', 'original_overdue_at', 'original_open', 'original_held', 'dispatched_at'}
     kept = {field: value for field, value in before.items() if field not in clocks}
     assert [row.id for row in records(plane)] == [ref.id] and blob.exists() and destinations(plane) == {'a': 'm'}
-    assert ref.get().to_dict() == {**kept, 'last_outcome': 'shared', 'original_merged_into': 'm'}
+    assert ref.get().to_dict() == {
+        **kept,
+        'last_outcome': 'shared',
+        'original_merged_into': 'm',
+        'original_claimants': [],
+    }
     assert decisions() == [decided[0], decided[1] + (outcome != 'shared')]
 
 
@@ -209,24 +236,20 @@ def test_a_resumed_cleanup_settles_a_source_whose_row_is_gone(
     assert ref.get().to_dict()['last_outcome'] == 'open' and blob.exists()
     assert resume() and resume()
     link.delete()
-    if paused:
-        assert destinations(plane) == {'a': 'merged'} and _pass(sent) == [] and blob.exists()
-    else:
-        assert ref.get().to_dict()['original_due'] and 'original_merged_into' not in ref.get().to_dict()
+    assert destinations(plane) == {'a': 'merged'} and _pass(sent) == [] and blob.exists()
 
 
 @pytest.mark.parametrize('error', [ServiceUnavailable('down'), RuntimeError('unknown')], ids=['down', 'unknown'])
-def test_a_record_that_cannot_be_written_does_not_stop_the_merge(
-    plane, bucket, merge, monkeypatch, error  # noqa: F811
-):
+def test_cleanup_retries_the_custody_write(plane, bucket, merge, monkeypatch, error):  # noqa: F811
     monkeypatch.setattr(kept_originals, 'run_in_transaction', Mock(side_effect=error))
     blob, copy = original(plane, bucket, cid='a'), _store(plane, bucket, 'a')
     failed = kept_originals.KEPT.labels('failed')._value.get()
-    merge.delete_merged_source(plane.uid, 'a', 'm')
+    with pytest.raises(type(error)):
+        merge.delete_merged_source(plane.uid, 'a', 'm')
     assert (
         blob.exists() and destinations(plane) == {} and kept_originals.KEPT.labels('failed')._value.get() == failed + 1
     )
-    assert not copy.exists() and not plane.client.document(f'users/{plane.uid}/conversations/a').get().exists
+    assert copy.exists() and plane.client.document(f'users/{plane.uid}/conversations/a').get().exists
 
 
 def test_an_account_that_is_being_deleted_gets_no_record(plane, bucket, monkeypatch):  # noqa: F811
@@ -234,7 +257,8 @@ def test_an_account_that_is_being_deleted_gets_no_record(plane, bucket, monkeypa
     monkeypatch.setattr(kept_originals.time, 'sleep', waits)
     blob = original(plane, bucket, cid='a')
     legal_holds.acquire_destructive_operation(plane.uid, kind='account_deletion', token='wipe')
-    kept_originals.leave(bucket, plane.uid, 'a', 'm')
+    with pytest.raises(legal_holds.DestructiveOperationInProgress):
+        kept_originals.leave(bucket, plane.uid, 'a', 'm')
     assert blob.exists() and destinations(plane) == {} and [call.args[0] for call in waits.call_args_list] == [1, 3, 6]
 
 
@@ -248,10 +272,11 @@ def test_a_delete_that_is_over_soon_is_waited_for(plane, bucket, merge, monkeypa
 
 
 def test_a_legal_hold_changes_nothing(plane, bucket, merge):  # noqa: F811
-    """A hold permits recording merge custody."""
+    """A hold permits recording custody and stops prefix removal."""
     legal_holds.place_legal_hold(plane.uid, issuer='legal_hold_service')
     blob = original(plane, bucket, cid='a')
-    merge.delete_merged_source(plane.uid, 'a', 'm')
+    with pytest.raises(legal_holds.LegalHoldActive):
+        merge.delete_merged_source(plane.uid, 'a', 'm')
     assert blob.exists() and destinations(plane) == {'a': 'm'}
 
 
@@ -264,17 +289,18 @@ def test_what_a_later_delete_owes_is_counted_with_its_age(plane, bucket, sent, m
     """The owner deletes the conversation that a merge had put the words into, or one that took it in later."""
     named = {'external_data': {'merge_metadata': {listed: ['a', 'b', 'gone']}}}
     card(plane, 'm', **named)
-    card(plane, 'n', **named)
     blob = original(plane, bucket, cid='a')
-    merge.delete_merged_source(plane.uid, 'a', 'm')
+    sealed(plane, merge)
     assert _pass(sent) == [] and owed() == (0, 0)  # Its words live in ``m``.
-    merge.delete_merged_source(plane.uid, 'm', 'n')
+    card(plane, 'n', external_data={'merge_metadata': {'source_conversation_ids': ['m'], 'earlier_source_ids': ['a']}})
+    sealed(plane, merge, 'm', 'n')
     assert _pass(sent) == [] and owed() == (0, 0)  # A merge deletes for nobody.
     with deferred_batch_purges(plane.uid):
         tombstones.record_deletion(plane.uid, 'n', owes=tombstones.DeleteScope.CONVERSATION)
     merge.delete_conversation_with_sync_sources(plane.uid, 'n')
-    (row,) = records(plane)
-    assert row.get().get('original_owed_at') and destinations(plane) == {'a': 'm'}
+    row = jobs.originals_ref(plane.client, plane.uid, 'a')
+    assert {ref.get().get('original_id') for ref in records(plane)} == {'a', 'm'}
+    assert all(ref.get().get('original_due') and ref.get().get('original_owed_at') for ref in records(plane))
     row.update({'original_owed_at': jobs._now() - timedelta(days=9)})
     merge.delete_conversation_with_sync_sources(plane.uid, 'n', conversation_row=named)  # A repeat keeps the age.
     assert _pass(sent) == [] and blob.exists()
@@ -303,7 +329,7 @@ def test_a_repeated_delete_keeps_what_is_owed(  # noqa: F811
     card(plane, 'm', external_data={'merge_metadata': {'source_conversation_ids': ['a']}})
     blob = original(plane, bucket, cid='a')
     link = register(plane, blob)
-    merge.delete_merged_source(plane.uid, 'a', 'm')
+    sealed(plane, merge)
     app_deletes('m')
     ref = jobs.originals_ref(plane.client, plane.uid, 'a')
     since = jobs._now() - timedelta(days=9)
@@ -331,7 +357,7 @@ def test_the_record_goes_with_its_original(plane, bucket, sent, merge, app_delet
     job = dict(uid=plane.uid, kind='conversation_merge', status='completed', phase='done', merge_target_id='m')
     plane.client.document('conversation_finalization_jobs/merge').set({**job, 'conversation_ids': ['a']})
     blob = original(plane, bucket, cid='a')
-    merge.delete_merged_source(plane.uid, 'a', 'm')
+    sealed(plane, merge)
     for cid in order:
         app_deletes(cid)
     assert not blob.exists() and records(plane) == []
@@ -344,16 +370,19 @@ def test_a_cleanup_after_the_delete_of_the_merged_conversation(plane, bucket, se
     tombstones.record_deletion(plane.uid, 'm', **({'kept_by_merge': True} if by == 'a merge' else {}))
     for _ in range(2):
         card(plane, 'a')
-        merge.delete_merged_source(plane.uid, 'a', 'm')
+        sealed(plane, merge)
         (row,) = [row.get().to_dict() for row in records(plane)]
         assert (
-            blob.exists() and destinations(plane) == {'a': 'm'} and ('original_owed_at' in row) == (by == 'its owner')
+            blob.exists()
+            and row['original_merged_into'] == 'm'
+            and ('original_owed_at' in row) == (by == 'its owner')
+            and ('original_due' in row) == (by == 'its owner')
         )
         assert _pass(sent) == [] and owed() == (0, 0)
 
 
 @pytest.mark.parametrize('why', ['down', 'silent', 'silent at the write', 'closed at the write', 'an unreadable list'])
-def test_a_count_that_fails_does_not_stop_the_delete(  # noqa: F811
+def test_a_delete_retries_until_the_ancestor_is_armed(  # noqa: F811
     plane, bucket, merge, app_deletes, monkeypatch, why  # noqa: F811
 ):
     unreadable = why == 'an unreadable list'
@@ -361,29 +390,39 @@ def test_a_count_that_fails_does_not_stop_the_delete(  # noqa: F811
     card(plane, 'm', external_data={'merge_metadata': listed})
     blob, failed = original(plane, bucket, cid='a'), kept_originals.KEPT.labels('uncounted')._value.get()
     others, copy = original(plane, bucket, cid='x', name='others'), _store(plane, bucket, 'x')
-    merge.delete_merged_source(plane.uid, 'a', 'm')
+    sealed(plane, merge)
     with socket.create_server(('127.0.0.1', 0)) as silent, monkeypatch.context() as patch:
         port = 1 if why == 'closed at the write' else silent.getsockname()[1]
         patch.setenv('FIRESTORE_EMULATOR_HOST', f'127.0.0.1:{port}')
         stalled = firestore.Client(project=plane.client.project, credentials=AnonymousCredentials())
 
-        def read(refs, **options):
-            for row in plane.client.get_all(refs, **options):
-                row._reference = stalled.document(row.reference.path)
-                yield row
+        ref = jobs.originals_ref(plane.client, plane.uid, 'a')
+        run = kept_originals.run_in_transaction
 
-        client = {
-            'down': Mock(get_all=Mock(side_effect=ServiceUnavailable('down'))),
-            'silent': stalled,
-            'an unreadable list': plane.client,
-        }.get(why, Mock(get_all=read, wraps=plane.client))
-        patch.setattr(kept_originals, 'get_firestore_client', lambda: client)
+        def interrupt(client, body, *args, **options):
+            def attempt(tx):
+                if why == 'down':
+                    raise ServiceUnavailable('down')
+                if why == 'silent':
+                    stalled.document(ref.path).get(timeout=2, retry=None)
+                body(tx, *args)
+                if 'at the write' in why:
+                    stalled.document(ref.path).update({'original_owed_at': jobs._now()}, timeout=2, retry=None)
+
+            return run(client, attempt, **options)
+
+        patch.setattr(kept_originals, 'run_in_transaction', interrupt)
         start = time.monotonic()
-        # The voices of a tapped delete read the same list first, and stop on it.
-        app_deletes('m', **({'headers': {}} if unreadable else {}))
+        error = TypeError if unreadable else DeadlineExceeded if why.startswith('silent') else ServiceUnavailable
+        with pytest.raises(error):
+            app_deletes('m', **({'headers': {}} if unreadable else {}))
         assert time.monotonic() - start < 12
-    assert not plane.client.document(f'users/{plane.uid}/conversations/m').get().exists
+    target = plane.client.document(f'users/{plane.uid}/conversations/m')
+    assert target.get().exists and 'original_due' not in ref.get().to_dict()
     assert plane.client.document(f'users/{plane.uid}/conversations/x').get().exists
-    # The earlier source record and the owner mark are independent of the age counter.
-    assert not blob.exists() and others.exists() and copy.exists()
+    assert others.exists() and copy.exists()
+    if unreadable:
+        target.update({'external_data.merge_metadata.earlier_source_ids': []})
+    merge.delete_conversation_with_sync_sources(plane.uid, 'm')
+    assert not target.get().exists and ref.get().get('original_due') and blob.exists()
     assert kept_originals.KEPT.labels('uncounted')._value.get() == failed + 1

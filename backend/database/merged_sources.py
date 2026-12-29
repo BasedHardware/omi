@@ -96,13 +96,17 @@ def merged_from(uid: str, conversation_id: str) -> list[str]:
     return list(job.get('conversation_ids') or []) if ours else []
 
 
-def _open_merge(client: Any, uid: str, source: str, tx: Any, **limits: Any) -> bool:
+def _open_merge(client: Any, uid: str, source: str | list[str], tx: Any, *, cleanup=None, **limits: Any) -> bool:
     """Whether a merge of this source can still move it. A finished merge and one that gave up cannot."""
     from database.conversation_merge_jobs import COLLECTION, KIND
 
     jobs = (
         client.collection(COLLECTION)
-        .where(filter=firestore.FieldFilter('conversation_ids', 'array_contains', source))
+        .where(
+            filter=firestore.FieldFilter(
+                'conversation_ids', 'array_contains_any' if isinstance(source, list) else 'array_contains', source
+            )
+        )
         .where(filter=firestore.FieldFilter('uid', '==', uid))
         .where(filter=firestore.FieldFilter('kind', '==', KIND))
     )
@@ -111,40 +115,62 @@ def _open_merge(client: Any, uid: str, source: str, tx: Any, **limits: Any) -> b
         raise tombstones.HeldMerge('a merge awaits a decision')
     for status in ('queued', 'leased'):
         at_work = jobs.where(filter=firestore.FieldFilter('status', '==', status))
-        if list(at_work.limit(1).stream(transaction=tx, **limits)):
+        limit = 2 if cleanup and status == 'leased' else 1
+        if any(
+            status != 'leased' or job.id != cleanup for job in at_work.limit(limit).stream(transaction=tx, **limits)
+        ):
             return True
     return False
+
+
+def recording_in_merge(client: Any, uid: str, recording: str, tx: Any, **limits: Any) -> bool:
+    """Recording release requires a settled merge even when stale card listings can be ignored."""
+    return _open_merge(client, uid, recording, tx, **limits)
 
 
 def listed_by_a_living(
     client: Any,
     uid: str,
-    source: str,
+    source: str | list[str],
     besides: str,
     tx: Any = None,
     lists: Any = LISTS,
     *,
     into: str | None = None,
     charge: Any = None,
+    cleanup=None,
+    former=(),
     **limits: Any
 ) -> bool:
     """Whether a conversation that lives on names this source. Raises while a merge can still change the answer.
     ``limits`` go to each read."""
     if charge:
         charge(3)
-    if _open_merge(client, uid, source, tx, **limits):
+    exempt = None
+    if cleanup is not None:
+        ref = client.collection('users').document(uid).collection('conversations').document(besides)
+        parent = ref.get(transaction=tx).to_dict() or {}
+        cleanup.check(client, tx, uid, besides, parent)
+        if source != besides and source not in named_by(parent):
+            raise tombstones.SourcesUndecided('merge source changed')
+        exempt, into = cleanup.job_id, cleanup.target
+    if _open_merge(client, uid, source, tx, cleanup=exempt, **limits):
         raise tombstones.SourcesUndecided('a merge of the source is open')
     conversations = client.collection('users').document(uid).collection('conversations')
 
     def read(cid: str) -> dict[str, Any]:
         if charge:
             charge(1)
-        fields = ['deleted', 'sync_merged_into']
+        fields = ['deleted', 'sync_merged_into', UNRESOLVED_SOURCES]
         found = conversations.document(cid).get(field_paths=fields, transaction=tx, **limits)
         return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
     for field in lists:
-        query = conversations.where(filter=firestore.FieldFilter(field, 'array_contains', source))
+        query = conversations.where(
+            filter=firestore.FieldFilter(
+                field, 'array_contains_any' if isinstance(source, list) else 'array_contains', source
+            )
+        )
         query = query.select(['deleted', 'sync_merged_into', 'merge_job_id']).limit(_LISTING_PAGE)
         for _ in range(_LISTING_PAGES):
             if charge:
@@ -156,6 +182,10 @@ def listed_by_a_living(
             for snapshot in page:
                 row = {'deleted': False, **(snapshot.to_dict() or {})}
                 if snapshot.id in (source, besides, into):
+                    continue
+                # A Go redirect repointed directly at the recording supersedes the intermediate
+                # recording's old source list. Other lists and active merges still protect it.
+                if field == 'sync_merged_from' and snapshot.id in former and not row.get('merge_job_id'):
                     continue
                 if merge_end(snapshot.id, row, read, stop=besides) not in (None, besides, into):
                     return True
