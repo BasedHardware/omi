@@ -36,6 +36,8 @@ def conv():
         return "test-uid"
 
     def _fake_with_rate_limit(dependency, _policy):
+        if _policy == 'conversations:merge':
+            return lambda: dependency()
         return dependency
 
     endpoints_stub.get_current_user_uid = _fake_get_current_user_uid
@@ -196,6 +198,37 @@ def test_merge_atomic_admission_loss_schedules_nothing(conv, monkeypatch):
     assert error.value.status_code == 409
     legacy_claim.assert_not_called()
     assert tasks.tasks == []
+
+
+@pytest.mark.parametrize('setting', ['false', ' OFF ', '0', 'no'])
+def test_paused_manual_merge_leaves_sources_and_quota_untouched(conv, monkeypatch, setting):
+    from inspect import signature
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    def unexpected():
+        pytest.fail('closed admission must precede the quota check')
+
+    app = FastAPI()
+    app.include_router(conv.router)
+    limited = signature(conv.merge_conversations).parameters['uid'].default.dependency
+    app.dependency_overrides[limited] = unexpected
+    read = MagicMock()
+    admit = MagicMock()
+    run = MagicMock()
+    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', read)
+    monkeypatch.setattr(conv.lifecycle_service.merge_jobs, 'admit', admit)
+    monkeypatch.setattr(conv.lifecycle_service.merge_jobs, 'run', run)
+    monkeypatch.setenv('MANUAL_CONVERSATION_MERGE_ENABLED', setting)
+    with TestClient(app) as client:
+        response = client.post('/v1/conversations/merge', json={'conversation_ids': ['c1', 'c2']})
+    assert response.status_code == 409
+    assert 'Retry-After' not in response.headers
+    assert response.json() == {'detail': 'manual_merge_unavailable'}
+    read.assert_not_called()
+    admit.assert_not_called()
+    run.assert_not_called()
 
 
 @pytest.mark.parametrize('mode', ['off', 'shadow', 'serve'])

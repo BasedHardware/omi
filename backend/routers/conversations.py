@@ -62,6 +62,7 @@ from utils.client_device import delete_was_tapped
 from utils.conversations import end_checkpoint, speaker_budget
 from config import historical_tier
 from config.firestore_read_levers import lever_enabled
+from config.refactor_modes import default_on
 from config import reliability_experiments
 from config import play_billing as play_billing_config
 from utils.conversations import historical_projection, home_step, transcribing_hold, transcript_preview, wider_delete
@@ -4750,7 +4751,18 @@ def test_prompt(
 # *********************************************
 
 
-@router.post('/v1/conversations/merge', response_model=MergeConversationsResponse, tags=['conversations'])
+async def _require_manual_merge_enabled(_uid: str = Depends(auth.get_current_user_uid)) -> None:
+    # Authenticate first, then refuse new requests before charging the merge quota.
+    if not default_on('MANUAL_CONVERSATION_MERGE_ENABLED'):
+        raise HTTPException(status_code=409, detail='manual_merge_unavailable')
+
+
+@router.post(
+    '/v1/conversations/merge',
+    response_model=MergeConversationsResponse,
+    tags=['conversations'],
+    dependencies=[Depends(_require_manual_merge_enabled)],
+)
 def merge_conversations(
     request: MergeConversationsRequest,
     background_tasks: BackgroundTasks,
