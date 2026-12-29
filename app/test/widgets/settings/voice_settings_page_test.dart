@@ -45,6 +45,7 @@ Future<void> _pump(
   AssistantVoicesApi? api,
   Future<void> Function(String voiceId)? onPreview,
   Future<void> Function()? onStopPreview,
+  Future<bool> Function()? probeDeviceSpeaker,
 }) async {
   tester.view.physicalSize = const Size(1200, 4000);
   tester.view.devicePixelRatio = 1;
@@ -54,7 +55,12 @@ Future<void> _pump(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
-      home: VoiceSettingsPage(api: api ?? _api(), onPreview: onPreview, onStopPreview: onStopPreview),
+      home: VoiceSettingsPage(
+        api: api ?? _api(),
+        onPreview: onPreview,
+        onStopPreview: onStopPreview,
+        probeDeviceSpeaker: probeDeviceSpeaker,
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -105,6 +111,15 @@ void main() {
     expect(SharedPreferencesUtil().readChatRepliesAloud, isFalse);
     expect(find.text('Kore'), findsOneWidget);
   });
+
+  for (final supported in [false, true]) {
+    testWidgets('wearable voice route is offered only when supported ($supported)', (tester) async {
+      await _pump(tester, probeDeviceSpeaker: () async => supported);
+      await tester.tap(find.byKey(const ValueKey('settings_row_voiceResponseMode')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('voice_response_mode_3')), supported ? findsOneWidget : findsNothing);
+    });
+  }
 
   testWidgets('read-aloud toggle persists per account without touching voice mode', (tester) async {
     await _pump(tester);

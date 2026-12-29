@@ -33,8 +33,11 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'deviceSupportsMultiFileSync',
   'deviceOnboardingCompleted',
   'lastKnownFirmwareVersion',
+  'singleTapAction',
+
   FirmwareUpdateHold.storageKey,
   'doubleTapAction',
+  'tripleTapAction',
   'omiButtonActionsEnabled',
   'companionAssociationPrompted',
   'autoSyncOfflineRecordings',

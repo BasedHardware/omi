@@ -11,7 +11,14 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 class VoiceSettingsPage extends StatefulWidget {
-  const VoiceSettingsPage({super.key, this.api, this.onPreview, this.onStopPreview, this.onRevokeReadAloud});
+  const VoiceSettingsPage({
+    super.key,
+    this.api,
+    this.onPreview,
+    this.onStopPreview,
+    this.onRevokeReadAloud,
+    this.probeDeviceSpeaker,
+  });
 
   final AssistantVoicesApi? api;
 
@@ -20,6 +27,7 @@ class VoiceSettingsPage extends StatefulWidget {
   final Future<void> Function()? onStopPreview;
 
   final void Function()? onRevokeReadAloud;
+  final Future<bool> Function()? probeDeviceSpeaker;
 
   @override
   State<VoiceSettingsPage> createState() => _VoiceSettingsPageState();
@@ -214,6 +222,8 @@ class _VoiceSettingsPageState extends State<VoiceSettingsPage> {
         return context.l10n.voiceResponseOff;
       case 2:
         return context.l10n.voiceResponseAlways;
+      case 3:
+        return context.l10n.voiceResponseOmiDevice;
       case 1:
       default:
         return context.l10n.voiceResponseHeadphonesOnly;
@@ -221,14 +231,23 @@ class _VoiceSettingsPageState extends State<VoiceSettingsPage> {
   }
 
   Future<void> _showModeSheet() async {
+    final probe = widget.probeDeviceSpeaker ?? OmiVoicePlaybackService.instance.hasConnectedOmiDeviceSpeaker;
+    var hasDeviceSpeaker = false;
+    try {
+      hasDeviceSpeaker = await probe();
+    } catch (_) {
+      // A failed capability probe does not offer an unverified audio route.
+    }
+    if (!mounted || _ownerChanged) return;
     final current = _prefs.voiceResponseMode;
     final picked = await showOmiSheet<int>(
       context: context,
       title: context.l10n.voiceResponseModeTitle,
       builder: (sheetContext) => OmiSettingsGroup(
         children: [
-          for (final mode in const [0, 1, 2])
+          for (final mode in [0, 1, 2, if (hasDeviceSpeaker) 3])
             OmiSettingsRow(
+              key: ValueKey('voice_response_mode_$mode'),
               title: _voiceResponseModeLabel(mode),
               trailing: mode == current ? Icon(Icons.check, color: OmiColors.textPrimary, size: 20) : null,
               showChevron: false,

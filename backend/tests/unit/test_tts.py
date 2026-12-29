@@ -156,6 +156,29 @@ async def test_route_legacy_rollback_requires_elevenlabs_key(monkeypatch):
     assert exc_info.value.status_code == 503
 
 
+@pytest.mark.asyncio
+async def test_wearable_pcm_route_has_its_own_content_type_and_legacy_fallback(monkeypatch):
+    async def open_pcm(**kwargs):
+        assert kwargs['client'] == 'mobile'
+
+        async def samples():
+            yield b'\x80\x01'
+
+        return samples()
+
+    monkeypatch.setattr(tts_router, 'run_blocking', _allow_rate_limit)
+    monkeypatch.setattr(tts_router, 'get_tts_provider', lambda: 'gemini')
+    monkeypatch.setattr(tts_router, 'open_gemini_pcm16_stream', open_pcm)
+    request = TtsSynthesizeRequest(text='hello')
+    response = await tts_router.tts_synthesize_pcm(request, uid='u')
+    assert response.media_type == 'audio/pcm'
+    assert b''.join([chunk async for chunk in response.body_iterator]) == b'\x80\x01'
+
+    monkeypatch.setattr(tts_router, 'get_tts_provider', lambda: 'legacy')
+    with pytest.raises(HTTPException) as exc_info:
+        await tts_router.tts_synthesize_pcm(request, uid='u')
+    assert exc_info.value.status_code == 503
+
 @pytest.mark.parametrize('limiter', ['request', 'character'])
 def test_rate_limit_outage_refuses_mobile_synthesis(monkeypatch, limiter):
     from fastapi import FastAPI

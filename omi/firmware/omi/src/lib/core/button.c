@@ -23,6 +23,7 @@
 #include "led.h"
 #include "mic.h"
 #include "speaker.h"
+#include "tap_sequence.h"
 #include "transport.h"
 #include "wdog_facade.h"
 #include "wdog_supervisor_zephyr.h"
@@ -45,6 +46,8 @@ static struct bt_uuid_128 button_uuid =
     BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x23BA7924, 0x0000, 0x1000, 0x7450, 0x346EAC492E92));
 static struct bt_uuid_128 button_characteristic_data_uuid =
     BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x23BA7925, 0x0000, 0x1000, 0x7450, 0x346EAC492E92));
+static struct bt_uuid_128 button_characteristic_taps_uuid =
+    BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x23BA7926, 0x0000, 0x1000, 0x7450, 0x346EAC492E92));
 
 static struct bt_gatt_attr button_service_attr[] = {
     BT_GATT_PRIMARY_SERVICE(&button_uuid),
@@ -52,6 +55,13 @@ static struct bt_gatt_attr button_service_attr[] = {
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
                            BT_GATT_PERM_READ,
                            button_data_read_characteristic,
+                           NULL,
+                           NULL),
+    BT_GATT_CCC(button_ccc_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+    BT_GATT_CHARACTERISTIC(&button_characteristic_taps_uuid.uuid,
+                           BT_GATT_CHRC_NOTIFY,
+                           BT_GATT_PERM_NONE,
+                           NULL,
                            NULL,
                            NULL),
     BT_GATT_CCC(button_ccc_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
@@ -140,6 +150,8 @@ struct pending_tap {
     int64_t due;
     enum tap_phase phase;
     unsigned retries;
+    uint16_t sequence;
+    uint8_t count;
 };
 static struct pending_tap taps[16];
 static struct k_spinlock tap_lock;
@@ -155,13 +167,24 @@ static bool notify_can_retry(int error)
 static void send_tap(struct pending_tap *tap, bool ordered)
 {
     uint8_t payload[12] = {DOUBLE_TAP};
-    sys_put_le32(tap->marker, payload + 8);
-    int err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, sizeof(payload));
+    size_t length = sizeof(payload);
+    const struct bt_gatt_attr *attr = &button_service.attrs[1];
+    if (tap->count) {
+        attr = &button_service.attrs[4];
+        payload[0] = TAP_SEQUENCE_END;
+        payload[1] = tap->count;
+        sys_put_le16(tap->sequence, payload + 2);
+        sys_put_le32(tap->marker, payload + 4);
+        length = 8;
+    } else {
+        sys_put_le32(tap->marker, payload + 8);
+    }
+    int err = bt_gatt_notify(tap->conn, attr, payload, length);
     if (ordered && tap->marker) {
         /* Try the same short retries as audio while the pusher still owns the order. */
         for (int attempt = 0; attempt < 2 && notify_can_retry(err); attempt++) {
             k_sleep(K_MSEC(1));
-            err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, sizeof(payload));
+            err = bt_gatt_notify(tap->conn, attr, payload, length);
         }
     }
     if (err) {
@@ -242,9 +265,8 @@ void button_audio_frame(struct bt_conn *conn, uint32_t frame, bool sent, uint16_
     }
 }
 
-static void notify_double_tap(void)
+static void queue_tap_checkpoint(uint16_t sequence, uint8_t count)
 {
-    final_button_state[0] = DOUBLE_TAP;
     struct bt_conn *conn = get_current_connection_ref();
     if (!conn) {
         return;
@@ -260,6 +282,8 @@ static void notify_double_tap(void)
             taps[i] = (struct pending_tap){
                 .conn = conn,
                 .frame = frame,
+                .sequence = sequence,
+                .count = count,
                 .due = k_uptime_get() + (frame ? 2000 : 0),
                 .phase = frame ? TAP_WAIT_FRAME : TAP_READY,
             };
@@ -271,6 +295,33 @@ static void notify_double_tap(void)
     k_spin_unlock(&tap_lock, key);
     LOG_ERR("Double tap queue full");
     bt_conn_unref(conn);
+}
+
+static void notify_double_tap(void)
+{
+    final_button_state[0] = DOUBLE_TAP;
+    queue_tap_checkpoint(0, 0);
+}
+
+static uint16_t tap_sequence_id;
+
+static void notify_tap_sequence(enum tap_sequence_event event, uint8_t count)
+{
+    if (event == TAP_SEQUENCE_END) {
+        // Keep END behind its captured audio frame, just like legacy double tap.
+        queue_tap_checkpoint(tap_sequence_id, count);
+        return;
+    }
+    if (count == 1) {
+        tap_sequence_id++;
+    }
+    uint8_t payload[8] = {TAP_SEQUENCE_TAP, count};
+    sys_put_le16(tap_sequence_id, payload + 2);
+    struct bt_conn *conn = get_current_connection_ref();
+    if (conn != NULL) {
+        bt_gatt_notify(conn, &button_service.attrs[4], payload, sizeof(payload));
+        bt_conn_unref(conn);
+    }
 }
 
 static inline void notify_long_tap()
@@ -290,6 +341,8 @@ static inline void notify_long_tap()
 #define POWEROFF_RELEASE_WAIT_MS 60000
 #define POWEROFF_RELEASE_POLL_MS 50
 
+static struct tap_sequence tap_seq;
+
 void check_button_level(struct k_work *work_item)
 {
     ARG_UNUSED(work_item);
@@ -299,7 +352,17 @@ void check_button_level(struct k_work *work_item)
     bool pressed = (gpio_pin_get_dt(&usr_btn) == 1);
     atomic_set(&was_pressed, pressed ? 1 : 0);
 
-    enum omi_button_fsm_event ev = omi_button_fsm_step(&button_gesture_fsm, pressed, k_uptime_get());
+    int64_t now = k_uptime_get();
+    if (button_gesture_fsm.state != OMI_BTN_WAIT_RELEASE) {
+        uint8_t tap_count = 0;
+        enum tap_sequence_event event =
+            tap_sequence_update_with_gap(&tap_seq, pressed, (uint32_t) now, DOUBLE_TAP_WINDOW, &tap_count);
+        if (event != TAP_SEQUENCE_NONE) {
+            notify_tap_sequence(event, tap_count);
+        }
+    }
+
+    enum omi_button_fsm_event ev = omi_button_fsm_step(&button_gesture_fsm, pressed, now);
 
     switch (ev) {
     case OMI_BTN_EV_SINGLE_TAP:
@@ -388,6 +451,7 @@ int button_init()
         return 0;
     }
 
+    tap_seq = (struct tap_sequence){0};
     omi_button_fsm_init(&button_gesture_fsm,
                         (struct omi_button_fsm_config){
                             .tap_max_ms = TAP_THRESHOLD,

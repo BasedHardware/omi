@@ -53,6 +53,7 @@ import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/capture/button_action.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/geolocation.dart';
@@ -806,6 +807,7 @@ class CaptureController extends ChangeNotifier
       _audioSubscriptionErrors?.cancel();
       _blePhotoStream?.cancel();
       _bleButtonStream?.cancel();
+      _bleButtonTapsStream?.cancel();
     });
   }
 
@@ -1375,6 +1377,14 @@ class CaptureController extends ChangeNotifier
   get bleBytesStream => _bleBytesStream;
 
   StreamSubscription? _bleButtonStream;
+  StreamSubscription? _bleButtonTapsStream;
+
+  /// Capability gate (discovered taps characteristic). Sticky for the
+  /// connected device so legacy actions stay suppressed while streamButton
+  /// re-attaches mid-gesture.
+  bool _deviceHasButtonTaps = false;
+  late ButtonTapDispatcher _tapDispatcher = ButtonTapDispatcher(_tapActionForCount);
+  final _sequencedTapDispatchers = <int, ButtonTapDispatcher>{};
   int _buttonBinding = 0;
   DateTime? _voiceCommandSession;
   _VoiceCommandTrigger? _voiceCommandTrigger;
@@ -2546,7 +2556,152 @@ class CaptureController extends ChangeNotifier
       'retained': listener == null && previous != null,
     }));
     if (_bleButtonStream != null) unawaited(_sendNativeVoiceQuestions(deviceId));
+    if (link != null) await _streamButtonTaps(deviceId, link, binding);
   }
+
+  Future<void> _streamButtonTaps(String deviceId, DeviceConnection connection, int binding) async {
+    if (!connection.supportsButtonTaps) return;
+    StreamSubscription? listener;
+    listener = await connection.getBleButtonTapsListener(onTapsReceived: (value) {
+      if (_captureControllerDisposed || _recordingDevice?.id != deviceId ||
+          listener == null || !identical(listener, _bleButtonTapsStream)) return;
+      _onButtonTaps(deviceId, value, link: connection);
+    });
+    if (_captureControllerDisposed || binding != _buttonBinding || _recordingDevice?.id != deviceId) {
+      await listener?.cancel();
+      return;
+    }
+    if (listener == null) return;
+    _tapDispatcher = ButtonTapDispatcher(_tapActionForCount);
+    _sequencedTapDispatchers.clear();
+    _bleButtonTapsStream = lifetime.takeSubscription(_bleButtonTapsStream, listener);
+    _deviceHasButtonTaps = true;
+  }
+
+  void _onButtonTaps(String deviceId, List<int> value, {DeviceConnection? link}) {
+    if (value.length < 2) return;
+    if (deviceOnboardingProvider?.isOnboardingActive == true) {
+      return;
+    }
+    final event = value[0];
+    final count = value[1];
+    // CV1 includes a sequence ID and an audio checkpoint on END. Older
+    // firmware and DevKit still use the original two-byte notifications.
+    final sequence = value.length >= 8 ? value[2] | (value[3] << 8) : null;
+    final ButtonTapDispatcher? dispatcher;
+    int? pendantEndPacket;
+    if (sequence == null) {
+      dispatcher = _tapDispatcher;
+    } else if (event == 1) {
+      if (_sequencedTapDispatchers.length >= 16 && !_sequencedTapDispatchers.containsKey(sequence)) {
+        _sequencedTapDispatchers.remove(_sequencedTapDispatchers.keys.first);
+      }
+      dispatcher = _sequencedTapDispatchers.putIfAbsent(
+        sequence,
+        () => ButtonTapDispatcher(_tapActionForCount, waitForEnd: true),
+      );
+    } else if (event == 2) {
+      dispatcher = _sequencedTapDispatchers.remove(sequence);
+      if ((value[6] & 1) != 0) pendantEndPacket = value[4] | (value[5] << 8);
+    } else {
+      return;
+    }
+    final action = switch (event) {
+      1 => dispatcher?.onTap(count),
+      2 => dispatcher?.onSequenceEnd(count),
+      _ => null,
+    };
+    if (action == null) return;
+    if (_omiButtonActionsDisabled) return;
+    if (action == ButtonAction.askQuestion) {
+      _handleButtonEvent(deviceId, count == 2 ? 2 : 1, fromTaps: true, link: link);
+      return;
+    }
+    if (_isProcessingButtonEvent) return;
+    _lockedPark.unpark('button');
+    _runButtonAction(action, deviceId: deviceId, link: link, trackDoubleTap: count == 2, pendantEndPacket: pendantEndPacket);
+  }
+
+  ButtonAction _tapActionForCount(int count) {
+    final prefs = _preferences;
+    switch (count) {
+      case 1:
+        return prefs.doubleTapAsks ? ButtonAction.none : resolveSingleTapAction(prefs.singleTapAction);
+      case 2:
+        return resolveDoubleTapAction(prefs.doubleTapAction);
+      case 3:
+        return resolveTripleTapAction(prefs.tripleTapAction);
+      default:
+        return ButtonAction.none;
+    }
+  }
+
+  void _runButtonAction(ButtonAction action, {required String deviceId, DeviceConnection? link, required bool trackDoubleTap, int? pendantEndPacket}) {
+    if (action == ButtonAction.none || action == ButtonAction.askQuestion || _isProcessingButtonEvent) return;
+    if (action == ButtonAction.endConversation && !_finalizeGate.allowsDoubleTap) return;
+    _buttonPress++;
+    unawaited(_acknowledgeButton(deviceId, link));
+    switch (action) {
+      case ButtonAction.toggleMute:
+        if (trackDoubleTap) {
+          _togglePauseByDoubleTap(deviceId, link);
+          return;
+        }
+        _isProcessingButtonEvent = true;
+        if (isPaused) {
+          if (trackDoubleTap) PlatformManager.instance.analytics.omiDoubleTap(feature: 'unmute');
+          resumeDeviceRecording(
+            source: trackDoubleTap ? CaptureMuteSource.pendantDoubleTap : CaptureMuteSource.other,
+          ).then((_) {
+            _isProcessingButtonEvent = false;
+          }).catchError((e) {
+            Logger.debug("Error resuming device recording: $e");
+            _isProcessingButtonEvent = false;
+          });
+        } else {
+          if (trackDoubleTap) PlatformManager.instance.analytics.omiDoubleTap(feature: 'mute');
+          pauseDeviceRecording(
+            source: trackDoubleTap ? CaptureMuteSource.pendantDoubleTap : CaptureMuteSource.other,
+          ).then((_) {
+            _isProcessingButtonEvent = false;
+          }).catchError((e) {
+            Logger.debug("Error pausing device recording: $e");
+            _isProcessingButtonEvent = false;
+          });
+        }
+        break;
+      case ButtonAction.starConversation:
+        if (!isConversationMarkedForStarring) {
+          markConversationForStarring();
+          if (trackDoubleTap) PlatformManager.instance.analytics.omiDoubleTap(feature: 'star_conversation');
+          HapticFeedback.mediumImpact();
+        } else {
+          unmarkConversationForStarring();
+          if (trackDoubleTap) PlatformManager.instance.analytics.omiDoubleTap(feature: 'unstar_conversation');
+          HapticFeedback.lightImpact();
+        }
+        break;
+      case ButtonAction.endConversation:
+        if (!_finalizeGate.allowsDoubleTap) return;
+        if (trackDoubleTap) PlatformManager.instance.analytics.omiDoubleTap(feature: 'process_conversation');
+        HapticFeedback.lightImpact();
+        unawaited(
+          forceProcessingCurrentConversation(manualFinish: true, pendantEndPacket: pendantEndPacket).catchError(
+            (Object error, StackTrace stack) => _reportDetachedCaptureError('capture_process_now', error, stack),
+          ),
+        );
+        break;
+      case ButtonAction.askQuestion:
+      case ButtonAction.none:
+        break;
+    }
+  }
+
+  @visibleForTesting
+  set deviceHasButtonTapsForTesting(bool value) => _deviceHasButtonTaps = value;
+
+  @visibleForTesting
+  void handleButtonTapsForTesting(String deviceId, List<int> value) => _onButtonTaps(deviceId, value);
 
   @visibleForTesting
   void handleButtonEventForTesting(String deviceId, int buttonState, {int? pendantEndPacket}) {
@@ -2555,7 +2710,7 @@ class CaptureController extends ChangeNotifier
 
   /// [pendantEndPacket]: on a double tap from newer firmware, the last audio packet captured before
   /// the tap (end checkpoint).
-  void _handleButtonEvent(String deviceId, int buttonState, {DeviceConnection? link, int? pendantEndPacket}) {
+  void _handleButtonEvent(String deviceId, int buttonState, {DeviceConnection? link, bool fromTaps = false, int? pendantEndPacket}) {
     final tutorial = deviceOnboardingProvider;
     final doubleTapAsks = tutorial?.isOnboardingActive != true && SharedPreferencesUtil().doubleTapAsks;
     if (doubleTapAsks && (buttonState == 1 || buttonState == 3 || buttonState == 5)) return;
@@ -2578,6 +2733,8 @@ class CaptureController extends ChangeNotifier
       if (_voiceCommandSession != null && !_voiceCommandStartedDuringOnboarding) cancelActiveVoiceSession();
     }
 
+    if (!fromTaps && _deviceHasButtonTaps && (buttonState == 1 || buttonState == 2) &&
+        tutorial?.isOnboardingActive != true) return;
     // Omi button actions are disabled by the user: skip action handling but
     // onboarding (handled above) still receives button events regardless.
     if (_omiButtonActionsDisabled && deviceOnboardingProvider?.isOnboardingActive != true) {
@@ -2591,6 +2748,12 @@ class CaptureController extends ChangeNotifier
     }
 
     if (buttonState == (doubleTapAsks ? 2 : 1)) {
+      final action = doubleTapAsks ? ButtonAction.askQuestion : resolveSingleTapActionForSession(
+          SharedPreferencesUtil().singleTapAction, onboardingAskQuestionStep: tutorial?.isOnboardingActive == true);
+      if (action != ButtonAction.askQuestion) {
+        _runButtonAction(action, deviceId: deviceId, link: link, trackDoubleTap: false);
+        return;
+      }
       _toggleVoiceCommandSession(deviceId, link);
       return;
     }
@@ -2604,42 +2767,8 @@ class CaptureController extends ChangeNotifier
         return;
       }
 
-      final doubleTapAction = SharedPreferencesUtil().doubleTapAction;
-      // Just finished: nothing more to end, so no accepted tick.
-      if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
-      _buttonPress++;
-      unawaited(_acknowledgeButton(deviceId, link));
-
-      if (doubleTapAction == 1) {
-        _togglePauseByDoubleTap(deviceId, link);
-      } else if (doubleTapAction == 2) {
-        // Star ongoing conversation (doesn't end it)
-        Logger.debug("Double tap: marking conversation for starring");
-        if (!isConversationMarkedForStarring) {
-          markConversationForStarring();
-          PlatformManager.instance.analytics.omiDoubleTap(feature: 'star_conversation');
-          HapticFeedback.mediumImpact();
-        } else {
-          // Toggle off if already marked
-          unmarkConversationForStarring();
-          PlatformManager.instance.analytics.omiDoubleTap(feature: 'unstar_conversation');
-          HapticFeedback.lightImpact();
-        }
-      } else {
-        // End conversation and process (default)
-        Logger.debug("Double tap: processing conversation");
-        PlatformManager.instance.analytics.omiDoubleTap(feature: 'process_conversation');
-        HapticFeedback.lightImpact(); // The tap's only feedback on the phone until the processing row.
-        unawaited(
-          forceProcessingCurrentConversation(manualFinish: true, pendantEndPacket: pendantEndPacket).catchError(
-            (Object error, StackTrace stack) => _reportDetachedCaptureError(
-              'capture_process_now',
-              error,
-              stack,
-            ),
-          ),
-        );
-      }
+      _runButtonAction(resolveDoubleTapAction(SharedPreferencesUtil().doubleTapAction),
+          deviceId: deviceId, link: link, trackDoubleTap: true, pendantEndPacket: pendantEndPacket);
       return;
     }
 
@@ -2657,8 +2786,6 @@ class CaptureController extends ChangeNotifier
       unawaited(_acknowledgeButton(deviceId, link));
     }
 
-    // Legacy support: release (end voice command) - older firmware
-    // End on release if a voice command session is active
     if (buttonState == 5 &&
         _voiceCommandSession != null &&
         _voiceCommandTrigger == _VoiceCommandTrigger.legacyLongPress) {
@@ -3522,6 +3649,11 @@ class CaptureController extends ChangeNotifier
     final buttonStream = _bleButtonStream;
     _bleButtonStream = null;
     await buttonStream?.cancel();
+    final tapsStream = _bleButtonTapsStream;
+    _bleButtonTapsStream = null;
+    _deviceHasButtonTaps = false;
+    _sequencedTapDispatchers.clear();
+    await tapsStream?.cancel();
     _stopMetricsTracking();
     if (disableNativeBackground) {
       await _preferences.saveBool('nativeBleForegroundReady', false);

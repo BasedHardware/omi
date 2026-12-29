@@ -8976,6 +8976,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get voiceResponseAlways => 'ಯಾವಾಗಲೂ';
 
   @override
+  String get voiceResponseOmiDevice => 'Omi ಸಾಧನ';
+
+  @override
   String get agreeAndContinue => 'ಒಪ್ಪಿಗೆ ಮತ್ತು ಮುಂದುವರಿಯಿರಿ';
 
   @override
@@ -11193,6 +11196,18 @@ class AppLocalizationsKn extends AppLocalizations {
   String participantsSummaryUncounted(String name) {
     return '$name ಮತ್ತು ಇತರರು';
   }
+
+  @override
+  String get singleTap => 'ಒಂದು ಟ್ಯಾಪ್';
+
+  @override
+  String get singleTapAction => 'ಒಂದು ಟ್ಯಾಪ್ ಕ್ರಿಯೆ';
+
+  @override
+  String get tripleTap => 'ಮೂರು ಬಾರಿ ಟ್ಯಾಪ್';
+
+  @override
+  String get tripleTapAction => 'ಮೂರು ಬಾರಿ ಟ್ಯಾಪ್ ಕ್ರಿಯೆ';
 
   @override
   String get deviceOnboardingVoiceReplyTitle => 'Omi ಉತ್ತರಗಳನ್ನು ಕೇಳಿ';

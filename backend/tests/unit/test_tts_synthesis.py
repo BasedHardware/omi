@@ -273,3 +273,18 @@ def test_pcm_mime_rejects_a_rate_that_does_not_match_ffmpeg_input():
 def test_pcm_mime_rejects_parameters_that_do_not_match_ffmpeg_input(mime_type, message):
     with pytest.raises(tts.TtsResponseError, match=message):
         tts._validate_pcm_mime_type(mime_type)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(shutil.which('ffmpeg') is None, reason='FFmpeg is verified in serving-image smoke tests')
+async def test_pcm_endpoint_transcodes_gemini_to_16khz_raw_mono(monkeypatch):
+    client = _FakeClient(_FakeResponse(lines=_sse_audio_lines(_pcm_tone())))
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setattr(tts, 'get_tts_client', lambda: client)
+    semaphore = asyncio.Semaphore(1)
+    monkeypatch.setattr(tts, 'get_tts_semaphore', lambda: semaphore)
+
+    output = await _collect(await tts.open_gemini_pcm16_stream(text='Hello', voice_id='Charon', client='mobile'))
+    samples = struct.unpack('<4000h', output)
+    assert max(samples) > 3000 and min(samples) < -3000
+    assert client.context.exited and not semaphore.locked()
