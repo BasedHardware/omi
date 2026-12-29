@@ -58,6 +58,7 @@ from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.lifecycle_clocks import utc
 from utils.conversations.recorded_time import write_span
 from utils.observability.fallback import record_fallback
+from utils.observability.reasons import HeldReplayRefusalReason, ReasonFamily, reason_label
 from utils.other.owned_paths import is_sync_path_segment
 
 logger = logging.getLogger(__name__)
@@ -98,7 +99,11 @@ _OLDEST = Gauge(
 )
 _SCAN_LIMIT = Counter('omi_sync_held_replay_scan_limit_total', 'Manifest requests reaching the deferred page limit')
 _REFUSALS = Counter('omi_sync_held_replay_refusals_total', 'Held replay commits deferred by target state', ['reason'])
-_REFUSAL_COUNTERS = {reason: _REFUSALS.labels(reason=reason) for reason in ('claim', 'cut', 'transferred', 'erasure')}
+_REFUSAL_COUNTERS = {
+    reason.value: _REFUSALS.labels(reason=reason_label(ReasonFamily.HELD_CONTENT, reason, HeldReplayRefusalReason))
+    for reason in HeldReplayRefusalReason
+    if reason is not HeldReplayRefusalReason.UNKNOWN
+}
 
 
 class _ReplayRefused(HeldUnitConflict):
