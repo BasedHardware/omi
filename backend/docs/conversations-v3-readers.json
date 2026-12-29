@@ -839,6 +839,10 @@
     "policy": "both",
     "reason": "Owner-scoped sync measurement checks recording-layer live intervals and deletion markers. Only aggregate counts and durations leave the observer."
   },
+  "backend/utils/conversations/recording_intervals.py:collection": {
+    "policy": "both",
+    "reason": "Owner-scoped range evidence for the current page. Nearby recording lines are used only to compare sync copies."
+  },
   "backend/utils/conversations/media_disclosure.py:collection": {
     "policy": "both",
     "reason": "Owner-scoped masked recording metadata and claim checks before disclosing derived conversation intervals."
