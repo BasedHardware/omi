@@ -183,6 +183,10 @@ struct SettingsSearchItem: Identifiable {
       keywords: ["encrypt", "security", "end to end"], section: .privacy, icon: "lock.shield",
       settingId: "privacy.encryption"),
     SettingsSearchItem(
+      name: "Your Screen", subtitle: "What Omi sends from your screen",
+      keywords: ["screen", "screenshot", "pictures", "text"], section: .privacy,
+      icon: "lock.shield", settingId: "privacy.screen"),
+    SettingsSearchItem(
       name: "What We Track", subtitle: "See the usage data Omi collects",
       keywords: ["tracking", "analytics", "telemetry", "data collection"], section: .privacy,
       icon: "lock.shield", settingId: "privacy.tracking"),

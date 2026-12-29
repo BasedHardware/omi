@@ -393,6 +393,28 @@ extension SettingsContentView {
         }
       }
 
+      // What Omi sends from the screen. Content, so it stays out of the usage card below.
+      settingsCard(settingId: "privacy.screen") {
+        VStack(alignment: .leading, spacing: OmiSpacing.sm) {
+          HStack(spacing: OmiSpacing.sm) {
+            Image(systemName: "display")
+              .scaledFont(size: OmiType.body)
+              .foregroundColor(Ink.secondary)
+              .frame(width: 20)
+
+            Text("Your Screen")
+              .scaledFont(size: OmiType.body, weight: .medium)
+              .foregroundColor(Ink.primary)
+          }
+
+          VStack(alignment: .leading, spacing: OmiSpacing.xs) {
+            trackingItem("Text on your screen is sent to Omi's servers")
+            trackingItem("Some screen pictures go to AI providers for memories, tasks, suggestions and meeting notes")
+            trackingItem("Some screen pictures are saved with your conversations")
+          }
+        }
+      }
+
       // What We Track
       settingsCard(settingId: "privacy.tracking") {
         VStack(alignment: .leading, spacing: OmiSpacing.md) {
@@ -423,8 +445,6 @@ extension SettingsContentView {
 
           if isTrackingExpanded {
             VStack(alignment: .leading, spacing: OmiSpacing.xs) {
-              trackingItem("Text on your screen, sent to Omi's servers")
-              trackingItem("Some screen pictures, sent for memories, tasks, suggestions and meeting notes")
               trackingItem("Onboarding steps completed")
               trackingItem("Settings changes")
               trackingItem("App installations and usage")
