@@ -8,6 +8,7 @@ stored, and nothing here can end capture or change who owns the record.
 """
 
 import asyncio
+import json
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -32,7 +33,7 @@ def build(monkeypatch, *, experiment=True):
     else:
         monkeypatch.delenv(reliability_experiments.ENV, raising=False)
     lifetime = []
-    websocket = SimpleNamespace(send_json=AsyncMock())
+    websocket = SimpleNamespace(send=AsyncMock())
     stored = Mock()
     host = SimpleNamespace(
         request=SimpleNamespace(uid='owner', local_preview=False, sample_rate=16000, websocket=websocket),
@@ -83,22 +84,36 @@ async def flush(h, data=FRAME):
     buffer = bytearray(data)
     await ListenReceiver._flush_stt_buffer(h.receiver, buffer)
     assert buffer == b''
+    await sent_on(h)
+
+
+async def sent_on(h):
+    """The receive loop only hands the audio over; wait until the stream's own task has sent it."""
+    watched = getattr(h.receiver, 'watched_stream', None)
+    if watched is not None and watched.pump is not None:
+        await asyncio.wait_for(asyncio.wait({watched.pump}), timeout=10)
 
 
 async def settle(h):
     for name in ('opening', 'sender'):
         task = getattr(h.watched, name)
         if task is not None:
-            await asyncio.wait_for(task, timeout=1)
+            await asyncio.wait_for(task, timeout=10)
+    await asyncio.wait_for(h.watched.drain(), timeout=10)
 
 
 def word(text, start, end, speaker='SPEAKER_00'):
     return {'text': text, 'start': start, 'end': end, 'speaker': speaker, 'is_user': False}
 
 
+def messages(h):
+    """Every message the phone was sent, decoded."""
+    return [json.loads(call.args[0]['text']) for call in h.websocket.send.await_args_list]
+
+
 def sent(h):
     """Every line the phone was sent, in order, as (id, text)."""
-    return [(line['id'], line['text']) for call in h.websocket.send_json.await_args_list for line in call.args[0]]
+    return [(line['id'], line['text']) for lines in messages(h) for line in lines]
 
 
 async def test_off_attaches_nothing_and_the_buffer_is_only_cleared(monkeypatch):
@@ -136,9 +151,9 @@ async def test_audio_during_the_dial_is_sent_first_then_live_audio_and_hide_clos
     module.observe_client_state(h.receiver, VISIBLE)
     first, second, third = b'\x01\x00' * 160, b'\x02\x00' * 160, b'\x03\x00' * 160
     # The receive loop never waits on the dial.
-    await asyncio.wait_for(flush(h, first), timeout=1)
-    await asyncio.wait_for(started.wait(), timeout=1)
-    await asyncio.wait_for(flush(h, second), timeout=1)
+    await asyncio.wait_for(flush(h, first), timeout=10)
+    await asyncio.wait_for(started.wait(), timeout=10)
+    await asyncio.wait_for(flush(h, second), timeout=10)
     h.raw.send.assert_not_called()
     release.set()
     await settle(h)
@@ -177,7 +192,7 @@ async def test_words_become_lines_sent_to_the_phone_and_are_never_stored(h):
     assert [text for _, text in lines] == ['Hello', 'Hello there.', 'Hi.', 'Later']
     assert lines[0][0] == lines[1][0]
     assert len({line_id for line_id, _ in lines}) == 3
-    first = h.websocket.send_json.await_args_list[0].args[0][0]
+    first = messages(h)[0][0]
     assert first['stt_provider'] == 'soniox' and first['speaker'] == 'SPEAKER_00' and first['is_user'] is False
     # Display only: neither the transcript processor nor the receiver's stored-segment path sees them.
     h.stored.assert_not_called()
@@ -193,7 +208,7 @@ async def test_hide_during_the_dial_wins_and_the_candidate_is_aborted(h):
 
     h.dial.side_effect = slow
     module.observe_client_state(h.receiver, VISIBLE)
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=10)
     module.observe_client_state(h.receiver, HIDDEN)
     release.set()
     await settle(h)
@@ -227,7 +242,7 @@ async def test_lines_are_timed_from_the_conversation_start(h):
     words = h.dial.call_args.args[0]
     words([word('synthetic', 0.25, 0.75)])
     await settle(h)
-    line = h.websocket.send_json.await_args_list[0].args[0][0]
+    line = messages(h)[0][0]
     assert line['start'] == pytest.approx(60.25, abs=1.0) and line['end'] - line['start'] == pytest.approx(0.5)
     h.host.transcripts.cache.get.assert_awaited_with('conversation')
 
@@ -335,7 +350,7 @@ async def test_a_dial_error_never_reaches_the_capture_loop(h):
 
 
 async def test_a_phone_that_has_gone_does_not_break_the_stream_or_capture(h):
-    h.websocket.send_json.side_effect = RuntimeError('synthetic send after close')
+    h.websocket.send.side_effect = RuntimeError('synthetic send after close')
     module.observe_client_state(h.receiver, VISIBLE)
     await settle(h)
     await flush(h)

@@ -191,6 +191,10 @@ def _websocket_status(error: BaseException) -> Optional[int]:
         return None
 
 
+class SonioxSendRefused(Exception):
+    """The stream's owner may not send to the provider any more."""
+
+
 class SafeSonioxSocket(STTSocket):
     """Streaming socket for Soniox real-time.
 
@@ -232,6 +236,8 @@ class SafeSonioxSocket(STTSocket):
         except Exception:
             self.disable_capture_axis_diagnostics()
         self._ws: Any = ws
+        # Asked right before every write, however long the data waited in the queue. None: always allowed.
+        self.may_send: Callable[[], bool] | None = None
         self.stream_end = ProviderStreamEnd(SONIOX_SERVICE_NAME, ws)
         self._opened_at = time.monotonic()
         self._stream_transcript = stream_transcript
@@ -600,6 +606,8 @@ class SafeSonioxSocket(STTSocket):
             self._finalizes_started += 1
         written = False
         try:
+            if self.may_send is not None and not self.may_send():
+                raise SonioxSendRefused()
             await self._ws.send(data)
             written = True
             self._last_write_at = time.monotonic()
@@ -676,6 +684,8 @@ class SafeSonioxSocket(STTSocket):
                         self._send_queue.discard(data)
                 if isinstance(data, bytes):
                     self._audio_sent = True
+        except SonioxSendRefused:
+            self._closed = True  # Not a provider failure: its owner closes the transport.
         except AudioDeliveryExpired:
             self._mark_dead('live audio delivery expired', typed_reason=LOCAL_DELIVERY_EXPIRED)
         except RecoveryWriteStalled:
@@ -933,6 +943,7 @@ async def process_audio_soniox(
     *,
     profile: LiveLanguageProfile | None = None,
     idle_budget: SonioxIdleBudget | None = None,
+    may_send: Callable[[], bool] | None = None,
 ) -> STTSocket:
     api_key = os.getenv('SONIOX_API_KEY', '').strip()  # A stray newline would corrupt the header.
     if not api_key:
@@ -987,7 +998,7 @@ async def process_audio_soniox(
     url = SONIOX_WS_URL
 
     async def connect(callback: Any) -> SafeSonioxSocket:
-        return await _open_soniox(config, url, callback, preseconds)
+        return await _open_soniox(config, url, callback, preseconds, may_send)
 
     sock = await connect(stream_transcript)
     # The receiver-owned budget already resolved the uid-hash cohort against the
@@ -1001,7 +1012,15 @@ async def process_audio_soniox(
     return sock
 
 
-async def _open_soniox(config: Dict[str, Any], url: str, stream_transcript: Any, preseconds: int) -> SafeSonioxSocket:
+async def _open_soniox(
+    config: Dict[str, Any],
+    url: str,
+    stream_transcript: Any,
+    preseconds: int,
+    may_send: Callable[[], bool] | None = None,
+) -> SafeSonioxSocket:
+    if may_send is not None and not may_send():
+        raise SonioxSendRefused()
     sample_rate = config['sample_rate']
     start_message = {name: value for name, value in config.items() if name != 'api_key'}
     logger.info('Connecting to Soniox streaming sample_rate=%s', sample_rate)
@@ -1038,6 +1057,8 @@ async def _open_soniox(config: Dict[str, Any], url: str, stream_transcript: Any,
         _rate_limit_persistent_error('429 responses continued through the bounded connect retry window', force=True)
         raise SonioxRateLimitError('Soniox real-time connect rate limited after bounded retries') from last_rate_limit
     try:
+        if may_send is not None and not may_send():
+            raise SonioxSendRefused()
         await ws.send(json.dumps(start_message))
     except BaseException:
         try:
@@ -1047,6 +1068,7 @@ async def _open_soniox(config: Dict[str, Any], url: str, stream_transcript: Any,
         raise
     loop = asyncio.get_running_loop()
     sock = SafeSonioxSocket(ws, stream_transcript, loop, preseconds=preseconds, sample_rate=sample_rate)
+    sock.may_send = may_send
     observe_connect_seconds(SONIOX_SERVICE_NAME, time.monotonic() - started)
     logger.info('Soniox streaming connection established')
     return sock
