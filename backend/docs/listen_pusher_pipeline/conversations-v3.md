@@ -251,15 +251,16 @@ gist. It also carries the source speech revisions and landing times in recording
 One attempt per input, refunded only for a missing gateway lane. A crash after the claim
 waits for new words. A crash before the task exists is repaired by the builder's own redelivery:
 it plans the same open row and submits the same task name. If words landed that the card does not
-show yet, the task drops its wake, and the builder pass those words are owed plans the next one. A rewrite needs half as many
-words again as the last saved name read, and at least 20. Smaller additions renew coverage after quiet without
+show yet, the task drops its wake, and the builder pass those words are owed plans the next one. A rewrite needs as many new
+words as the last saved name read, and at least 20. Smaller additions renew coverage after quiet without
 moving that word count. A failed or refused call does not move it either, and waits for new words.
 
 `GET /v1/conversations/live` and `GET /v1/conversations/live/preview` expose the open title
 and project the current gist into `structured.overview` only for matching revisions.
 Preview reads existing admission without renewing it. The gist stays separate from stored notes.
 `database/early_name_budget.py` holds two limits per UTC day, shared by all processes: $8.50 for names and
-$1 for preview polls (Python and Go). A task is paid before it is created and again for each retry. A model
+$1 for preview polls (Python and Go). A task is paid before it is created and again for each retry.
+Asking for a task that already exists costs nothing. A model
 call reserves its largest cost first. Past the poll limit the preview answers like an account without v3,
 so Mac and web keep their ordinary list. Without an answer from Redis both limits count as reached.
 A finished card keeps `first_due` (its first quiet deadline) and `first_at` (its first early name).
