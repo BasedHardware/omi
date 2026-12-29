@@ -5,7 +5,7 @@
 /// | Need | Use |
 /// |---|---|
 /// | Colour, type, radius, spacing, motion, haptics | `OmiColors`, `OmiType`, `OmiRadius`, `OmiSpacing`, `OmiMotion.of(context)`, `OmiHaptics` |
-/// | A pushed page | `Scaffold(appBar: AppBar(leading: const OmiBackButton(), title: Text(...)))` — the theme gives the black bar, centred 17pt title, white icons |
+/// | A pushed page | `Scaffold(appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(...)))` — the theme gives the black bar, centred 17pt title, white icons |
 /// | Leaving a modal (sheet, full-screen dialog, viewer) | trailing `OmiCloseButton` |
 /// | A bottom sheet | `showOmiSheet(context:, title:, builder:)`; an editing sheet `showOmiEditSheet` |
 /// | A row's long-press menu | `showOmiRowMenu(context, title:, actions:)` |

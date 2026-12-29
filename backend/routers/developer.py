@@ -1676,11 +1676,11 @@ def get_conversations(
                         "folder_id",
                         *transcribing_hold.READ_FIELDS,
                     ],
-                    marker_timeout_limit=budget.remaining_seconds if budget is not None else None,
                     **budget_kwargs,
                 )
             except ToolExecutionError as exc:
-                raise HTTPException(status_code=exc.http_status or 400, detail=exc.message) from exc
+                headers = {'Retry-After': '60'} if exc.http_status == 503 else None
+                raise HTTPException(status_code=exc.http_status or 400, detail=exc.message, headers=headers) from exc
             has_more = next_cursor is not None
         else:
             if cursor:
@@ -1690,10 +1690,12 @@ def get_conversations(
             # Defined after cached_external_list(..., locals()) so the cache key is unchanged.
             page: dict = {}
             stage = 'filtered_page'
-            conversations = conversations_db.get_conversations_without_photos(
+            conversations = external_lists.developer_conversation_page(
+                conversations_db.get_conversations_without_photos,
                 uid,
                 limit + 1,
                 offset,
+                include_transcript=include_transcript,
                 include_discarded=False,
                 presentation=True,
                 statuses=["completed"],

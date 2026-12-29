@@ -22,7 +22,7 @@ class MoreAgentsPage extends StatelessWidget {
     final l10n = context.l10n;
     AgentRow listed(ComputerAgent agent) => AgentRow(agents: agents, agent: KeyAgent.listed(agent));
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.moreAgents)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.moreAgents)),
       body: ListenableBuilder(
         listenable: agents,
         builder: (context, _) => ListView(

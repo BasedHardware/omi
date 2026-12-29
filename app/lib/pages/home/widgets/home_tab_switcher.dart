@@ -20,18 +20,25 @@ void _select(void Function(int index, bool isRepeat) onTabTap, int index, bool i
 
 /// Home and Tasks in iPhone Duo's side rail: the same two places as [HomeTabSwitcher], as symbols.
 class HomeRailTabs extends StatelessWidget {
-  const HomeRailTabs({super.key, required this.onTabTap});
+  const HomeRailTabs({super.key, required this.onTabTap, this.onPage = false});
 
   /// See [HomeTabSwitcher.onTabTap].
   final void Function(int index, bool isRepeat) onTabTap;
+
+  /// On a page above both: neither is where the reader is, so neither is filled.
+  final bool onPage;
 
   @override
   Widget build(BuildContext context) {
     final selected = context.select<HomeProvider, int>((home) => home.selectedIndex);
     const places = [(HomeProvider.homeTab, 'Home'), (HomeProvider.tasksTab, 'Tasks')];
     return OmiRailTabs(
-      selected: selected == HomeProvider.homeTab ? 0 : 1,
-      onTap: (at) => _select(onTabTap, places[at].$1, places[at].$1 == selected, places[at].$2),
+      selected: onPage
+          ? -1
+          : selected == HomeProvider.homeTab
+              ? 0
+              : 1,
+      onTap: (at) => _select(onTabTap, places[at].$1, !onPage && places[at].$1 == selected, places[at].$2),
       tabs: [
         OmiRailTab(
           key: OmiKeys.homeTabHome,

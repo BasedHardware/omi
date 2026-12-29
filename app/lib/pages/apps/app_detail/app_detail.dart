@@ -441,7 +441,7 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
             isIntegration && app.externalIntegration?.setupInstructionsFilePath?.isNotEmpty == true;
         bool hasAuthSteps = isIntegration && app.externalIntegration?.authSteps.isNotEmpty == true;
         return Scaffold(
-          appBar: AppBar(
+          appBar: OmiPageBar(
             elevation: 0,
             automaticallyImplyLeading: false,
             leading: const Center(child: OmiBackButton.circled()),
@@ -461,11 +461,13 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
                   onPressed: _openAppHome,
                 ),
               if (!isLoading && !app.private)
-                Builder(
-                  builder: (context) => OmiIconButton.filled(
-                    icon: const FaIcon(FontAwesomeIcons.arrowUpFromBracket, size: 16),
-                    label: l10n.share,
-                    onPressed: () => _shareApp(context),
+                OmiSymbol(
+                  child: Builder(
+                    builder: (context) => OmiIconButton.filled(
+                      icon: const FaIcon(FontAwesomeIcons.arrowUpFromBracket, size: 16),
+                      label: l10n.share,
+                      onPressed: () => _shareApp(context),
+                    ),
                   ),
                 ),
               if (appProvider.isAppOwner && !isLoading)
