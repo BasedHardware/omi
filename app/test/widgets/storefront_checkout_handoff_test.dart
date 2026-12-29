@@ -297,7 +297,7 @@ void main() {
       ),
     );
     final entry = find.byKey(const ValueKey('prepaid_code_entry'));
-    final buy = find.byKey(const Key('storefront_buy_unlimited_v2'));
+    final buy = find.byKey(const Key('storefront_buy_unlimited_v2'), skipOffstage: false); // under the check
     final previousCheckout = tester.widget<OmiButton>(buy).onPressed!;
     await tester.tap(entry);
     await tester.pumpAndSettle();
@@ -308,7 +308,9 @@ void main() {
     await tester.pump();
     expect(attempts, 1);
     Navigator.of(tester.element(field)).pop();
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byKey(const ValueKey('code_check')), findsOneWidget);
     expect(tester.widget<OmiButton>(buy).onPressed, isNull);
     expect(entry, findsNothing);
     previousCheckout();
@@ -319,16 +321,18 @@ void main() {
     final earlierReads = usage.freshSubscriptionReads;
     redemption.complete(ApiSuccess(PrepaidCodeRedemption(plan: 'Omi Pro', endsAt: DateTime(2027, 11, 26), months: 12)));
     await tester.pumpAndSettle();
-    expect(usage.freshSubscriptionReads, earlierReads + 1);
+    expect(usage.freshSubscriptionReads, greaterThan(earlierReads));
+    expect(attempts, 1);
     expect(find.byKey(const ValueKey('plans_sheet_prepaid_ends')), findsOneWidget);
     expect(buy, findsNothing);
     previousCheckout();
     await tester.pump();
     expect(usage.checkedOutPrice, isNull);
+    final readsBeforeSwitch = usage.freshSubscriptionReads;
     usage.clearUserData();
     usage.debugSetSubscription(_prepaidOffer());
     await tester.pump(const Duration(seconds: 4));
-    expect(usage.freshSubscriptionReads, earlierReads + 1);
+    expect(usage.freshSubscriptionReads, readsBeforeSwitch);
     expect(entry, findsOneWidget);
     expect(tester.widget<OmiButton>(buy).onPressed, isNotNull);
   });

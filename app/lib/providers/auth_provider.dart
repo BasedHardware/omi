@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -21,8 +22,13 @@ import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/notifications.dart';
+import 'package:omi/services/quiet_repeat.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/startup_auth.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -130,39 +136,111 @@ class AuthenticationProvider extends BaseProvider {
   String _startupUid = '';
   String? _deletionStatusUid;
   Future<ApiResult<AccountDeletionStatus>>? _deletionStatus;
+  int _deletionCheck = 0;
+  final _deletionRepeat = QuietRepeat();
 
   Future<ApiResult<AccountDeletionStatus>> checkAccountDeletion({bool refresh = false}) {
     final uid = _auth.currentUser?.uid;
     if (refresh || uid != _deletionStatusUid || _deletionStatus == null) {
+      _endDeletionCheck();
       _deletionStatusUid = uid;
-      _deletionStatus = _readDeletionStatusForOwner(uid);
+      _deletionStatus = _readDeletionStatusForOwner(uid, _deletionCheck);
     }
     return _deletionStatus!;
   }
 
-  Future<ApiResult<AccountDeletionStatus>> _readDeletionStatusForOwner(String? uid) async {
-    if (uid == null || uid.isEmpty) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+  /// Whether [user] is the onboarded account this phone was last signed in to, with no deletion the
+  /// server has reported. Never a permission: only its checks let the account in.
+  static bool isKnownAccount(User? user) {
     final prefs = SharedPreferencesUtil();
+    return user != null &&
+        !user.isAnonymous &&
+        canUseCachedAccountOffline(
+          uid: user.uid,
+          startupUid: prefs.uid,
+          pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(user.uid) ? user.uid : '',
+          onboardingCompleted: prefs.onboardingCompleted,
+        );
+  }
+
+  void _endDeletionCheck() {
+    _deletionCheck++;
+    _deletionRepeat.reset();
+  }
+
+  Future<ApiResult<AccountDeletionStatus>> _readDeletionStatusForOwner(String? uid, int check) async {
+    if (uid == null || uid.isEmpty) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+    await keepReturnedAccount(uid);
+    final prefs = SharedPreferencesUtil();
+    final result = await _askDeletionStatus(
+      uid,
+      allowCachedOfflineAccount: canUseCachedAccountOffline(
+        uid: uid,
+        startupUid: _startupUid,
+        pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(uid) ? uid : '',
+        onboardingCompleted: prefs.onboardingCompleted,
+      ),
+    );
+    if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
+      if (data.answered) {
+        await _useDeletionAnswer(uid, data);
+      } else {
+        _askDeletionStatusLater(uid, check);
+      }
+    }
+    return result;
+  }
+
+  Future<ApiResult<AccountDeletionStatus>> _askDeletionStatus(
+    String uid, {
+    required bool allowCachedOfflineAccount,
+  }) async {
     final auth = AuthService.instance;
     final result = await readForSettledSession(
-      read: () => requestDeletionStatus(
-        allowCachedOfflineAccount: canUseCachedAccountOffline(
-          uid: uid,
-          startupUid: _startupUid,
-          pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(uid) ? uid : '',
-          onboardingCompleted: prefs.onboardingCompleted,
-        ),
-      ),
+      read: () => requestDeletionStatus(allowCachedOfflineAccount: allowCachedOfflineAccount),
       session: () => auth.captureSessionSnapshot(expectedUid: uid),
       isCurrent: auth.isSessionSnapshotCurrent,
     );
-    if (_auth.currentUser?.uid != uid) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
-    if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
-      final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
-      final changed = data.pendingDeletion ? pending.add(uid) : pending.remove(uid);
-      if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
+    return _auth.currentUser?.uid == uid ? result : const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+  }
+
+  Future<void> _rememberDeletion(String uid, bool deleting) async {
+    final prefs = SharedPreferencesUtil();
+    final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
+    final changed = deleting ? pending.add(uid) : pending.remove(uid);
+    if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
+  }
+
+  /// For the server's answer, at the start or later. Without one, nothing about the account's recordings changes.
+  Future<void> _useDeletionAnswer(String uid, AccountDeletionStatus answer) async {
+    final wasDeleting = SharedPreferencesUtil().getStringList(_pendingDeletionUidsKey).contains(uid);
+    await _rememberDeletion(uid, !opensAccount(answer));
+    if (const {AccountStanding.active, AccountStanding.billingFailed}.contains(answer.standing)) {
+      // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
+      if (wasDeleting) AuthService.instance.accountReturned(uid);
+      await dropPutOffDeletion(uid);
     }
-    return result;
+    await settleDeletedAccount(uid, answer.standing);
+  }
+
+  /// The account is in the app although the server has not said whether it is being deleted. Asks until
+  /// it does, and closes the app if it is.
+  void _askDeletionStatusLater(String uid, int check) {
+    bool ended() => check != _deletionCheck || _requiresReauthentication || _auth.currentUser?.uid != uid;
+    if (ended()) return;
+    _deletionRepeat.next(() async {
+      if (ended()) return;
+      final result = await _askDeletionStatus(uid, allowCachedOfflineAccount: false);
+      if (ended()) return;
+      if (result is! ApiSuccess<AccountDeletionStatus>) return _askDeletionStatusLater(uid, check);
+      await _useDeletionAnswer(uid, result.data);
+      if (opensAccount(result.data) || ended()) return;
+      _deletionStatus = Future.value(result);
+      // A new tree, so that no page of the account stays open on top.
+      _accountGeneration++;
+      resetAccountNavigator();
+      notifyListeners();
+    });
   }
 
   /// One question to the server. Tests stand in for it here.
@@ -209,6 +287,7 @@ class AuthenticationProvider extends BaseProvider {
         );
         this.user = user;
         if (user == null) {
+          _endDeletionCheck();
           _deletionStatus = null;
           _deletionStatusUid = null;
         }
@@ -229,7 +308,8 @@ class AuthenticationProvider extends BaseProvider {
           prefs.givenName = profile.givenName;
         }
         final cutoverOwner = (user != null && !user.isAnonymous) ? user.uid : null;
-        unawaited(AccountCutoverRuntime.instance.bindAuthenticatedOwner(cutoverOwner));
+        // The start skips this check when the sign-in itself is slow, so it has the same limit here.
+        unawaited(AccountCutoverRuntime.instance.bindAuthenticatedOwner(cutoverOwner, waitAtMost: startupAuthTimeout));
         notifyListeners();
         await SiriIntegration.instance.accountChanged(user);
       });
@@ -269,6 +349,10 @@ class AuthenticationProvider extends BaseProvider {
         _requiresReauthentication = true;
         _sessionExpirationReason = event.reason;
         _sessionExpirationGeneration++;
+        final expired = _user?.uid;
+        if (event.reason == AuthSessionExpirationReason.accountDeleted && expired != null) {
+          unawaited(_rememberDeletion(expired, true));
+        }
         user = null;
         authToken = null;
         notifyListeners();
@@ -286,6 +370,7 @@ class AuthenticationProvider extends BaseProvider {
 
   @override
   void dispose() {
+    _endDeletionCheck();
     _authStateSubscription?.cancel();
     _idTokenSubscription?.cancel();
     _siriIdTokenSubscription?.cancel();
@@ -512,7 +597,7 @@ class AuthenticationProvider extends BaseProvider {
       }
       final deletion = await checkAccountDeletion(refresh: true);
       if (_auth.currentUser?.uid != newUid) return;
-      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when !status.pendingDeletion) {
+      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when opensAccount(status)) {
         NotificationService.instance.saveNotificationToken();
         try {
           final timeZone = (await FlutterTimezone.getLocalTimezone()).identifier;
@@ -533,6 +618,10 @@ class AuthenticationProvider extends BaseProvider {
   static const termsOfServiceUrl = 'https://www.omi.me/pages/terms-of-service';
   static const privacyPolicyUrl = 'https://www.omi.me/pages/privacy';
 
+  /// These pages load third-party scripts, so iPhone opens them in the browser, not inside the app.
+  static LaunchMode get legalPageMode =>
+      defaultTargetPlatform == TargetPlatform.iOS ? LaunchMode.externalApplication : LaunchMode.inAppBrowserView;
+
   void openTermsOfService() {
     _launchUrl(termsOfServiceUrl);
   }
@@ -548,7 +637,7 @@ class AuthenticationProvider extends BaseProvider {
       return;
     }
 
-    await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
+    await launchUrl(uri, mode: legalPageMode);
   }
 
   Future<ProviderLinkResult?> linkWithGoogle({

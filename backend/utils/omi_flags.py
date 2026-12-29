@@ -51,6 +51,8 @@ class FlagRule:
     deny_uids: frozenset[str] = frozenset()
     surfaces: tuple[str, ...] = ()
     platforms: tuple[str, ...] = ()
+    # Payload served to one account in place of ``payload``. It never admits the account.
+    uid_payloads: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_doc(cls, key: str, doc: Mapping[str, Any]) -> 'FlagRule':
@@ -58,6 +60,7 @@ class FlagRule:
         pct = float(doc.get('rollout_percentage') or 0)
         variant = doc.get('variant')
         payload = doc.get('payload')
+        uid_payloads = doc.get('uid_payloads')
         return cls(
             key=key,
             active=doc.get('active') is True,
@@ -68,6 +71,11 @@ class FlagRule:
             deny_uids=frozenset(str(u) for u in doc.get('deny_uids') or ()),
             surfaces=tuple(str(s) for s in doc.get('surfaces') or ()),
             platforms=platforms,
+            uid_payloads=(
+                {str(uid): text for uid, text in uid_payloads.items() if isinstance(text, str) and text}
+                if isinstance(uid_payloads, dict)
+                else {}
+            ),
         )
 
 
@@ -113,7 +121,7 @@ def _evaluate(rule: FlagRule, uid: str, platform: str | None) -> Resolved:
             return Resolved(False)
         if rule.rollout_percentage < 100 and rollout_hash(rule.key, uid) >= rule.rollout_percentage / 100:
             return Resolved(False)
-    return Resolved(True, rule.variant, rule.payload)
+    return Resolved(True, rule.variant, rule.uid_payloads.get(uid, rule.payload))
 
 
 def admits_everyone(rule: FlagRule) -> bool:

@@ -53,7 +53,7 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.packing_counterfactual import job_observation, sampled as packing_sampled
 from utils.batch_pipeline.control import activate, consume_frontier_hint, field, migrate_legacy, read_control
 from utils.batch_pipeline.errors import error_site_field, validate_worker_failure
-from utils.batch_pipeline.held_terminal import retained_digest_changed_held
+from utils.batch_pipeline.held_terminal import refused_for_good
 from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from utils.batch_pipeline.retry_policy import quarantine_job, expire_lease, observe_recovery
 from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_enabled, held_redrive_counter_enabled
@@ -211,9 +211,6 @@ def _prefer_merge_head(
     try:
         for linked in (previous, head):
             tx.check_privacy(linked['owner_id'], job_privacy_conversation_ids(linked), linked.get('privacy_generation'))
-            check_journal = getattr(tx, 'check_journal', None)  # PullTransaction; see check_unit_privacy
-            if check_journal is not None:
-                check_journal(linked['owner_id'], linked.get('journal_generation'))
         if not stage_in_transaction(
             tx, head, 'scheduler', observations=observations, candidates=candidates
         ).head_priority:
@@ -1541,9 +1538,9 @@ class Scheduler:
             if checked is None:
                 return None
             job, _ = checked(tx, job['segment_id'])
-            if not operator and retained_digest_changed_held(job):
-                # A repeatedly disagreeing pinned source can never satisfy its
-                # manifest; automatic intake redrive must not spend a requeue.
+            if not operator and refused_for_good(job):
+                # Deleted audio, or a source that can never satisfy its
+                # manifest: automatic intake redrive must not spend a requeue.
                 return None
             return Scheduler.requeue_quarantined_in_transaction(tx, job, now)
         control = read_control(tx, scheduler_control_key(job['owner_key']))

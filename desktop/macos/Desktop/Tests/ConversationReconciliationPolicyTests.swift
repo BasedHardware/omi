@@ -70,6 +70,38 @@ final class ConversationReconciliationPolicyTests: XCTestCase {
     XCTAssertTrue(result.conversations[0].transcriptSegments.isEmpty, "An included empty transcript is authoritative")
   }
 
+  func testDetailWithoutAHomeStepKeepsTheTranscriptionStepUntilATranscriptArrives() {
+    var row = makeConversation(id: "remote", title: "", status: .processing)
+    row.homeStep = "transcribing"
+    var detail = makeConversation(id: "remote", title: "", status: .processing)
+    detail.transcriptSegmentsIncluded = true
+    let kept = ConversationReconciliationPolicy.retainingHomeFailure(server: detail, current: row)
+    XCTAssertEqual(kept.displayState, .awaitingTranscription(.transcribing))
+
+    detail.transcriptSegments = [
+      TranscriptSegment(id: "s1", text: "Hello", speaker: nil, isUser: true, personId: nil, start: 0, end: 1)
+    ]
+    let transcribed = ConversationReconciliationPolicy.retainingHomeFailure(server: detail, current: row)
+    XCTAssertEqual(transcribed.displayState, .processing)
+  }
+
+  func testPendingEditKeepsTheTranscriptionWait() {
+    let late = ServerConversation(
+      id: "late", createdAt: Date(timeIntervalSince1970: 1_000), startedAt: nil, finishedAt: nil,
+      structured: Structured(title: "", overview: "", emoji: "", category: "", actionItems: [], events: []),
+      transcriptSegments: [], transcriptSegmentsIncluded: false, geolocation: nil, photos: [], appsResults: [],
+      source: nil, language: nil, status: .completed, homeStep: "failed", tileState: "transcribing",
+      transcriptionWaitState: "overdue", transcriptionAdmission: "allowance_held", discarded: false,
+      deleted: false, isLocked: false, starred: false, folderId: nil, inputDeviceName: nil)
+    var mutation = ConversationPendingMutation()
+    mutation.setTitle("Mine")
+    let edited = ConversationReconciliationPolicy.apply(mutation: mutation, to: late)
+    XCTAssertEqual(edited.transcriptionWait, .held)
+    XCTAssertEqual(edited.transcriptionWaitState, "overdue")
+    XCTAssertEqual(edited.tileState, "transcribing")
+    XCTAssertEqual(edited.displayTitle, "Mine")
+  }
+
   func testStaleLocalTitleDoesNotMaskServerWithoutPendingMutation() {
     let local = makeConversation(id: "c1", title: "Local stale")
     let server = makeConversation(id: "c1", title: "Server fresh")

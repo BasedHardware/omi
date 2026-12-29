@@ -89,7 +89,7 @@ def nest_usage_fields(update: Dict[str, Any]) -> Dict[str, Any]:
     usage documents are written with ``set(merge=True)`` because they must be created on first use, so a
     key like ``chat.gpt-4o.input_tokens`` lands as ONE top-level field whose name contains dots — the
     counter still increments correctly, but nothing is nested, and every reader that walks
-    ``feature -> model -> counter`` (``get_usage_summary``, ``_aggregate_summary``,
+    ``feature -> model -> counter`` (``_aggregate_summary``,
     ``get_plan_usage_report``) skips it and reports empty usage.
 
     Every dot in these keys is a separator by construction: the model name, the cost-exclusion label and
@@ -494,44 +494,6 @@ def _aggregate_summary(data: Dict[str, Any]) -> Dict[str, Dict[str, int]]:
     return summary
 
 
-def get_usage_summary(uid: str, days: int = 30) -> Dict[str, Dict[str, int]]:
-    """
-    Get aggregated LLM usage summary for the last N days.
-
-    Args:
-        uid: User ID
-        days: Number of days to aggregate
-
-    Returns:
-        Dict with total usage by feature
-    """
-    user_ref = db.collection("users").document(uid)
-    usage_collection = user_ref.collection("llm_usage")
-
-    # Query last N days
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    cutoff_id = f"{cutoff.year}-{cutoff.month:02d}-{cutoff.day:02d}"
-
-    # The value of a `__name__` filter must be a Key, not a string: Firestore answers
-    # `400 __key__ filter value must be a Key` otherwise, so this raised on every call.
-    docs = usage_collection.where("__name__", ">=", usage_collection.document(cutoff_id)).stream()
-
-    # Aggregate by feature
-    summary: Dict[str, Dict[str, int]] = {}
-
-    for doc in docs:
-        data = _typed_doc(doc)
-        partial = _aggregate_summary(data)
-        for feature, tokens in partial.items():
-            if feature not in summary:
-                summary[feature] = {"input_tokens": 0, "output_tokens": 0, "call_count": 0}
-            summary[feature]["input_tokens"] += tokens["input_tokens"]
-            summary[feature]["output_tokens"] += tokens["output_tokens"]
-            summary[feature]["call_count"] += tokens["call_count"]
-
-    return summary
-
-
 def _features_from_summary(summary: Dict[str, Dict[str, int]], limit: int) -> List[Dict[str, Any]]:
     features: List[Dict[str, Any]] = []
     for feature, tokens in summary.items():
@@ -548,22 +510,6 @@ def _features_from_summary(summary: Dict[str, Dict[str, int]], limit: int) -> Li
 
     features.sort(key=lambda x: x["total_tokens"], reverse=True)
     return features[:limit]
-
-
-def get_top_features(uid: str, days: int = 30, limit: int = 3) -> List[Dict[str, Any]]:
-    """
-    Get top features by total token usage.
-
-    Args:
-        uid: User ID
-        days: Number of days to aggregate
-        limit: Number of top features to return
-
-    Returns:
-        List of dicts with feature name and total tokens, sorted by usage
-    """
-    summary = get_usage_summary(uid, days)
-    return _features_from_summary(summary, limit)
 
 
 def get_global_top_features(days: int = 30, limit: int = 3) -> List[Dict[str, Any]]:
@@ -792,7 +738,7 @@ def get_plan_usage_report(uid: str, days: int = 30) -> Dict[str, Dict[str, Any]]
     usage_collection = db.collection('users').document(uid).collection('llm_usage')
     report: Dict[str, Dict[str, Any]] = {}
 
-    # A `__name__` filter takes a Key, not a string (see get_usage_summary above).
+    # A `__name__` filter takes a Key, not a string.
     for doc in usage_collection.where('__name__', '>=', usage_collection.document(cutoff_id)).stream():
         data = _typed_doc(doc)
         plan_usage = data.get('plan_usage')

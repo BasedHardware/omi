@@ -212,16 +212,20 @@ def test_sync_redirect_cycle_is_bounded_as_assignment_conflict_subtype():
     assert exc_info.value.subtype == 'redirect_cycle'
 
 
-@pytest.mark.parametrize('redirect', [False, True])
-def test_tombstoned_explicit_target_falls_back_without_overriding_temporal_assignment(redirect):
+@pytest.mark.parametrize('merged_into', [None, 'gone', 'later-live', 'other-live'])
+def test_a_removed_explicit_target_leads_to_the_living_one_from_that_time_or_falls_back(merged_into):
     store = StrictFirestore()
     target = dict(live_stub('live', 1000), deleted=True)
-    if redirect:
-        target['sync_merged_into'] = 'other-live'
-        store.rows[('users', 'u', 'conversations', 'other-live')] = live_stub('other-live', 1000)
+    if merged_into:
+        target['sync_merged_into'] = merged_into
+    for cid, start in (('other-live', 1000), ('later-live', 9000)):
+        if cid == merged_into:
+            store.rows[('users', 'u', 'conversations', cid)] = live_stub(cid, start)
     store.rows[('users', 'u', 'conversations', 'live')] = deepcopy(target)
     row, created, _ = intake(store, capture(0), target_id='live')
-    assert created and row['id'] == 'chunk-000' and not row['sync_live_target']
+    follows = merged_into == 'other-live'
+    assert row['id'] == ('other-live' if follows else 'chunk-000') and created is not follows
+    assert bool(row['sync_live_target']) is follows
     assert store.rows[('users', 'u', 'conversations', 'live')] == target
 
 

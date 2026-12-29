@@ -16,6 +16,7 @@ import uuid
 import base64
 from datetime import datetime, timezone
 from typing import Optional
+from config.agent_handoff import CAN_ASK_HEADER
 from utils.executors import db_executor, llm_executor, run_blocking
 from utils import feature_activity
 from config.on_demand_gates import CHAT
@@ -390,7 +391,8 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
     if chat_session:
         chat_db.add_message_to_chat_session(uid, chat_session.id, message.id)
 
-    _persist_message(uid, message.model_dump())
+    # An agent that Omi passes this message on to acknowledges it by its id.
+    _persist_message(uid, message.model_dump(), document_id=message.id if typed_origin else None)
 
     # Check for goal progress (background) — rate-limited to one call per user per 5 min
     if runtime is None and goals_background_llm_enabled() and try_acquire_goal_extraction_lock(uid):
@@ -485,6 +487,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
             # One grounded next question, as a chip the client can tap. Empty for
             # any turn that failed or has nothing to go one hop further into.
             content_blocks=[dict(receipt.content_block) for receipt in callback_data.get('action_receipts', ())]
+            + list(callback_data.get('agent_handoffs', ()))
             + (
                 [dict(type='itemLink', **item) for item in callback_data.get('channel_items', ())]
                 if runtime is not None and runtime.surface != 'app'
@@ -693,6 +696,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
                 device_tool_names=set(data.device_tools or ()),
                 shaped_invocation=True,
                 typed_message_id=message.id if typed_origin else None,
+                can_ask_agent=options.headers.get(CAN_ASK_HEADER) == '1',
             )
             async with closing_async_stream(producer):
                 async for chunk in producer:
@@ -785,7 +789,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
     return reply_sink.response(observed_stream, media_type="text/event-stream")
 
 
-def _persist_message(uid, document):
+def _persist_message(uid, document, *, document_id=None):
     runtime = surface_runtime.get()
     if runtime is not None and runtime.surface != 'app':
         if runtime.guard is not None:
@@ -798,7 +802,7 @@ def _persist_message(uid, document):
             data_usage='user_serving_only',
         )
         return runtime.persist(uid, document, runtime.session_id)
-    return chat_db.add_message(uid, document)
+    return chat_db.add_message(uid, document, document_id=document_id)
 
 
 def _assert_target_surface(surface, session, runtime):

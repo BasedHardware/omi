@@ -805,7 +805,7 @@ WORKERD_HELM_FRAGMENTS = (
     'check-intake-transition.sh "$ACTION" "$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"',
     'check-intake-transition.sh restore "" "$install_values" "$prior_values"',
     # Both ways back to an earlier revision keep a setting changed outside Helm instead of overwriting it.
-    "if: env.ACTION == 'ledger' || inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback'\n",
+    "if: env.ACTION != 'rollback' || env.RELEASE != 'prod-omi-batchshadow' || inputs.workerd_helm_revision != '0'\n",
     'python3 ledger-control/.github/scripts/workerd_restore.py "$RUNNER_TEMP/restore" | tee -a "$GITHUB_STEP_SUMMARY"',
     'if [[ -d "$RUNNER_TEMP/restore" ]]; then',
     'if [[ "$REVISION" == 0 ]]; then',
@@ -846,13 +846,14 @@ def validate_workerd_helm_job(text: str) -> list[str]:
     ledger = job.find("name: Compare workerd ledgers")
     migrate = job.find("name: Run migration Job")
     install = job.find("name: Install chart")
+    floor = job.find("name: Verify workerd install floor")
     identity = job.find("name: Verify release identity")
     approved = job.find("name: Admit approved migrations")
     claims = job.find("name: Admit isolated claims")
     applied = job.find("name: Compare ledgers after approved migrations")
     preflight = job.find("name: Verify runtime schema")
     recheck = job.find("name: Recheck the rollback target immediately before install")
-    if not 0 <= identity < ledger < approved < claims < migrate < applied < preflight < recheck < install:
+    if not 0 <= floor < identity < ledger < approved < claims < migrate < applied < preflight < recheck < install:
         errors.append("workerd helm must verify identity before migration or preflight and recheck before install")
     for fragment in ("gcloud run", "--to-revisions", "update-traffic"):
         if fragment in job:

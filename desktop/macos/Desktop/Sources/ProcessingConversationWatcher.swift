@@ -57,6 +57,13 @@ final class ProcessingConversationWatcher: ObservableObject {
 
   private var tasks: [String: Task<Void, Never>] = [:]
   private var stalledReported: Set<String> = []
+  /// Rows last seen in a state other than processing, and when one of them was processed again.
+  /// The server sends no such time: `arrival_at` keeps the first arrival.
+  private var settledIDs: Set<String> = []
+  private var restarts: [String: Date] = [:]
+  /// How often each row of an unknown status was asked about. One pass over the backoff is the
+  /// limit: nothing says such a row will ever settle.
+  private var unknownAsks: [String: Int] = [:]
 
   init(
     fetch: @escaping Fetch,
@@ -101,7 +108,12 @@ final class ProcessingConversationWatcher: ObservableObject {
 
   /// Which rows the watcher should be following.
   static func shouldWatch(_ conversation: ServerConversation) -> Bool {
-    conversation.displayState == .processing
+    conversation.displayState == .processing || conversation.displayState == .unknown || isTranscribing(conversation)
+  }
+
+  /// Followed to its transcript, but never timed: the stall clock is the summary's.
+  private static func isTranscribing(_ conversation: ServerConversation) -> Bool {
+    conversation.status == .processing && conversation.transcriptionWait == .transcribing
   }
 
   var watchedIDs: Set<String> { Set(tasks.keys) }
@@ -110,12 +122,45 @@ final class ProcessingConversationWatcher: ObservableObject {
     settlingDerivedIDs.contains(conversationID)
   }
 
+  /// When this Mac last saw the conversation go back to processing, if it did.
+  func restartedAt(_ conversationID: String) -> Date? {
+    restarts[conversationID]
+  }
+
+  /// Opening a conversation that waited for it starts its wait. The cache does not know which ones
+  /// waited, so one opened before the server's first list starts its wait as well.
+  func opened(_ conversation: ServerConversation) {
+    guard conversation.deferred || (conversation.isFromCache && Self.shouldWatch(conversation)) else { return }
+    reprocessStarted(conversation.id)
+  }
+
+  /// Reprocess was tapped, or a waiting conversation was opened: its wait starts now, also when the row already looked stuck.
+  func reprocessStarted(_ conversationID: String) {
+    restarts[conversationID] = now()
+    stalledReported.remove(conversationID)
+  }
+
+  /// The request failed, so the row offers Reprocess again. After a timeout the server may still
+  /// be working, and the new wait stands.
+  func reprocessFailed(_ conversationID: String, error: Error) {
+    guard (error as? URLError)?.code != .timedOut else { return }
+    restarts[conversationID] = nil
+  }
+
   /// Reconcile with the currently visible list: start following new
   /// processing rows, stop following rows that left the list or resolved
   /// through another path (a `memory_created` refresh, a reprocess).
   func sync(with conversations: [ServerConversation]) {
-    let wanted = conversations.filter(Self.shouldWatch)
+    for conversation in conversations where conversation.displayState != .unknown {
+      unknownAsks[conversation.id] = nil
+    }
+    let wanted = conversations.filter { Self.shouldWatch($0) && !hasAskedEnough(about: $0) }
     let wantedIDs = Set(wanted.map(\.id))
+    // The cache shows a row that waits to be opened as processing.
+    for row in wanted where !row.isFromCache && settledIDs.remove(row.id) != nil {
+      reprocessStarted(row.id)
+    }
+    settledIDs.formUnion(conversations.map(\.id).filter { !wantedIDs.contains($0) })
     for (id, task) in tasks where !wantedIDs.contains(id) {
       task.cancel()
       tasks.removeValue(forKey: id)
@@ -133,18 +178,30 @@ final class ProcessingConversationWatcher: ObservableObject {
     settlingDerivedIDs.removeAll()
   }
 
+  private func hasAskedEnough(about conversation: ServerConversation) -> Bool {
+    conversation.displayState == .unknown
+      && unknownAsks[conversation.id, default: 0] >= Self.pollDelaysSeconds.count
+  }
+
   private func follow(_ initial: ServerConversation) async {
     let id = initial.id
+    var latest = initial
     var attempt = 0
     reportStalledIfNeeded(initial)
     while !Task.isCancelled {
+      guard !hasAskedEnough(about: latest) else {
+        tasks.removeValue(forKey: id)
+        return
+      }
+      if latest.displayState == .unknown { unknownAsks[id, default: 0] += 1 }
       let delay = Self.pollDelay(attempt: attempt)
       attempt += 1
       guard (try? await sleeper(UInt64(delay * 1_000_000_000))) != nil, !Task.isCancelled else { return }
       guard let fetched = try? await fetch(id), !Task.isCancelled else {
-        reportStalledIfNeeded(initial)
+        reportStalledIfNeeded(latest)
         continue
       }
+      latest = fetched
       if Self.shouldWatch(fetched) {
         // Still processing. Detail responses carry transcript segments the
         // list omitted, so publishing keeps the provisional title current.
@@ -159,7 +216,7 @@ final class ProcessingConversationWatcher: ObservableObject {
 
   private func resolve(_ fetched: ServerConversation) {
     let id = fetched.id
-    let elapsed = Int(ConversationProcessingProgress.elapsed(for: fetched, now: now()))
+    let elapsed = Int(ConversationProcessingProgress.elapsed(for: fetched, restartedAt: restarts[id], now: now()))
     let outcome = fetched.status == .failed ? "failed" : "completed"
     tasks.removeValue(forKey: id)
     if fetched.status == .completed {
@@ -179,10 +236,13 @@ final class ProcessingConversationWatcher: ObservableObject {
   }
 
   private func reportStalledIfNeeded(_ conversation: ServerConversation) {
-    let elapsed = ConversationProcessingProgress.elapsed(for: conversation, now: now())
-    guard ConversationProcessingProgress.phase(elapsed: elapsed) == .stalled,
+    guard conversation.displayState == .processing else { return }
+    let (restartedAt, now) = (restarts[conversation.id], now())
+    guard
+      ConversationProcessingProgress.phase(for: conversation, restartedAt: restartedAt, now: now) == .stalled,
       stalledReported.insert(conversation.id).inserted
     else { return }
+    let elapsed = ConversationProcessingProgress.elapsed(for: conversation, restartedAt: restartedAt, now: now)
     onStalled(conversation.id, Int(elapsed))
   }
 }

@@ -3,6 +3,7 @@ import { requireScope } from "@/lib/auth";
 import { getDb } from "@/lib/firebase/admin";
 import { hasScope } from "@/lib/admin-access";
 import { auditUserDataRead } from "@/lib/audit-user-read";
+import { openAccounts } from "@/lib/deletion-marks";
 
 export const dynamic = "force-dynamic";
 
@@ -132,11 +133,6 @@ export async function GET(request: NextRequest) {
         .limit(500)
         .get();
 
-      const knownUserMessages = knownUserSnapshot.docs
-        .map((doc) => doc.data())
-        .filter(isSampleable) as { text: string }[];
-      yourQuestions = extractTopQuestions(knownUserMessages, KNOWN_USER_UID);
-
       // 2. Sample from a few other active users (avoid collection group index requirements)
       const usersSnap = await db.collection("users").limit(30).get();
       const otherUids = usersSnap.docs
@@ -156,12 +152,20 @@ export async function GET(request: NextRequest) {
         )
       );
 
+      // Read last, so an account that is deleted meanwhile is left out too.
+      const open = await openAccounts(db, [KNOWN_USER_UID, ...otherUids]);
+      const knownUserMessages = knownUserSnapshot.docs
+        .filter(() => open.has(KNOWN_USER_UID))
+        .map((doc) => doc.data())
+        .filter(isSampleable) as { text: string }[];
+      yourQuestions = extractTopQuestions(knownUserMessages, KNOWN_USER_UID);
+
       const otherMessages = otherResults
-        .filter(
-          (r): r is PromiseFulfilledResult<FirebaseFirestore.QuerySnapshot> =>
-            r.status === "fulfilled"
+        .flatMap((result, i) =>
+          result.status === "fulfilled" && open.has(otherUids[i])
+            ? result.value.docs.map((doc) => doc.data())
+            : []
         )
-        .flatMap((r) => r.value.docs.map((doc) => doc.data()))
         .filter(isSampleable) as { text: string }[];
 
       allUsersQuestions = extractTopQuestions(otherMessages, "all_users");

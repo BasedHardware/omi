@@ -92,10 +92,10 @@ Future<({List<App> apps, Map<String, dynamic> pagination, Map<String, dynamic>? 
 }) async {
   final url = '${Env.apiBaseUrl}v2/apps?category=$category&offset=$offset&limit=$limit&include_reviews=$includeReviews';
   final response = await makeApiCall(url: url, headers: {}, body: '', method: 'GET');
+  if (response == null || response.statusCode != 200 || response.body.isEmpty) {
+    throw Exception('Failed to load apps');
+  }
   try {
-    if (response == null || response.statusCode != 200 || response.body.isEmpty) {
-      return (apps: <App>[], pagination: {'total': 0, 'count': 0, 'offset': offset, 'limit': limit}, category: null);
-    }
     final data = wire.GeneratedAppCatalogResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     final apps = (data.data ?? const <wire.GeneratedAppCatalogItem>[])
         .map(App.fromGeneratedCatalogItem)
@@ -107,7 +107,7 @@ Future<({List<App> apps, Map<String, dynamic> pagination, Map<String, dynamic>? 
   } catch (e, stackTrace) {
     Logger.debug(e.toString());
     PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
-    return (apps: <App>[], pagination: {'total': 0, 'count': 0, 'offset': offset, 'limit': limit}, category: null);
+    rethrow;
   }
 }
 
@@ -115,10 +115,10 @@ Future<({List<Map<String, dynamic>> groups, Map<String, dynamic>? capability, in
     retrieveCapabilityAppsGroupedByCategory({required String capability, bool includeReviews = true}) async {
   final url = '${Env.apiBaseUrl}v2/apps/capability/$capability/grouped?include_reviews=$includeReviews';
   final response = await makeApiCall(url: url, headers: {}, body: '', method: 'GET');
+  if (response == null || response.statusCode != 200 || response.body.isEmpty) {
+    throw Exception('Failed to load apps');
+  }
   try {
-    if (response == null || response.statusCode != 200 || response.body.isEmpty) {
-      return (groups: <Map<String, dynamic>>[], capability: null, totalApps: 0);
-    }
     final data = wire.GeneratedAppCatalogResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     final List<Map<String, dynamic>> parsed = [];
     for (final group in data.groups ?? const <wire.GeneratedAppCatalogGroup>[]) {
@@ -135,7 +135,7 @@ Future<({List<Map<String, dynamic>> groups, Map<String, dynamic>? capability, in
   } catch (e, stackTrace) {
     Logger.debug(e.toString());
     PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
-    return (groups: <Map<String, dynamic>>[], capability: null, totalApps: 0);
+    rethrow;
   }
 }
 
@@ -164,11 +164,11 @@ Future<({List<App> apps, Map<String, dynamic> pagination, Map<String, dynamic>? 
 
   final url = '${Env.apiBaseUrl}v2/apps/search?${params.join('&')}';
   final response = await makeApiCall(url: url, headers: {}, body: '', method: 'GET');
+  if (response == null || response.statusCode != 200 || response.body.isEmpty) {
+    throw Exception('Failed to search apps');
+  }
 
   try {
-    if (response == null || response.statusCode != 200 || response.body.isEmpty) {
-      return (apps: <App>[], pagination: {'total': 0, 'count': 0, 'offset': offset, 'limit': limit}, filters: null);
-    }
     final data = wire.GeneratedAppSearchResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     final apps = (data.data ?? const <wire.GeneratedAppCatalogItem>[])
         .map(App.fromGeneratedCatalogItem)
@@ -180,7 +180,7 @@ Future<({List<App> apps, Map<String, dynamic> pagination, Map<String, dynamic>? 
   } catch (e, stackTrace) {
     Logger.debug(e.toString());
     PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
-    return (apps: <App>[], pagination: {'total': 0, 'count': 0, 'offset': offset, 'limit': limit}, filters: null);
+    rethrow;
   }
 }
 
@@ -213,16 +213,13 @@ Future<List<App>> retrievePopularApps() async {
       var apps = (jsonDecode(response.body) as List<dynamic>)
           .map((item) => App.fromGenerated(wire.GeneratedAppBaseModel.fromJson(item as Map<String, dynamic>)))
           .toList();
-      apps = apps.where((p) => !p.deleted).toList();
-      SharedPreferencesUtil().appsList = apps;
-      return apps;
+      return apps.where((p) => !p.deleted).toList();
     } catch (e, stackTrace) {
       Logger.debug(e.toString());
       PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
-      return SharedPreferencesUtil().appsList;
     }
   }
-  return SharedPreferencesUtil().appsList;
+  return [];
 }
 
 Future<List<String>> getEnabledAppsServer() async {
@@ -774,10 +771,12 @@ Future<String?> generateAppIcon(String name, String description, String category
 }
 
 // API Keys
+
+/// Throws when the keys could not be read, which is not the same as having none.
 Future<List<AppApiKey>> listApiKeysServer(String appId) async {
   var response = await makeApiCall(url: '${Env.apiBaseUrl}v1/apps/$appId/keys', headers: {}, body: '', method: 'GET');
+  if (response == null || response.statusCode != 200) throw Exception('Failed to load API keys');
   try {
-    if (response == null || response.statusCode != 200) return [];
     // The key schema carries an optional `secret`; never echo the body into logs.
     Logger.debug('listApiKeysServer: ${response.statusCode}');
     return (jsonDecode(response.body) as List)
@@ -787,7 +786,7 @@ Future<List<AppApiKey>> listApiKeysServer(String appId) async {
   } catch (e, stackTrace) {
     Logger.debug(e.toString());
     PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
-    return [];
+    rethrow;
   }
 }
 

@@ -22,6 +22,7 @@ type Plans interface {
 type ChannelConfig struct {
 	Policies       map[string]integrations.ChannelPolicy
 	KillSwitchPath string
+	stage          string
 }
 
 type link struct {

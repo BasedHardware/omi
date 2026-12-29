@@ -144,6 +144,21 @@ func TestRecoveredChunkIsMeteredOnce(t *testing.T) {
 	}
 }
 
+// A piece that failed gave its reserved seconds back. A rescue takes them again, or they would be used twice.
+func TestRecoveredChunkReservesItsSecondsAgain(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.failAsOldWorker(session.Modulate)
+	f.exec(`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"free_period":"2026-12","free_reserved":7,"free_settled":true}'`)
+	f.exec(`INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES ('owner','monthly:2026-12','2026-12','processing',5)`)
+	f.reopen(1)
+	var seconds float64
+	var settled bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT r.seconds,c.metadata ? 'free_settled' FROM session_audio_reservations r,session_chunks c
+ WHERE r.request_key='monthly:2026-12'`).Scan(&seconds, &settled); err != nil || seconds != 12 || settled {
+		t.Fatalf("reserved %v, settled %t: %v; want 12 and false", seconds, settled, err)
+	}
+}
+
 // liveClaim is a live recording with one card that claims this many seconds of it.
 func liveClaim(seconds int64) map[string]any {
 	start := int64(handoverKeyStart)
@@ -405,16 +420,18 @@ func TestChunkRecoverySetting(t *testing.T) {
 	}
 }
 
-type goneCopy struct{}
+type oneCopy session.StagedCopy
 
-func (goneCopy) Stored(context.Context, queue.Admitting, []session.Chunk) ([]bool, error) {
-	return []bool{false}, nil
+func (c oneCopy) Stored(context.Context, queue.Admitting, []session.Chunk) ([]session.StagedCopy, error) {
+	return []session.StagedCopy{session.StagedCopy(c)}, nil
 }
 
 func TestRecoveryMissingCopy(t *testing.T) {
 	f := newHandoverFixture(t)
 	f.failAsOldWorker(session.Modulate)
-	f.gpu.store.Copies = goneCopy{}
+	f.gpu.store.Copies = oneCopy(session.CopyHeld) // A lock on a copy is no reason to give its audio up.
+	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"sendable": 1.0})
+	f.gpu.store.Copies = oneCopy(session.NoCopy)
 	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"copy_gone": 1.0})
 	wantOutcomes(t, f.rescue(chunkRecovery{limit: 1}), map[string]any{"copy_gone": 1.0})
 	f.want(session.Failed, session.Modulate)

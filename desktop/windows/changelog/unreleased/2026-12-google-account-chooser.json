@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Signing in with Google again after signing out now asks which account to use."
+  ]
+}

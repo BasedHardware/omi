@@ -28,6 +28,7 @@ from prometheus_client import Gauge
 from database import batch_census_export, stuck_people
 from database._client import get_data_plane_firestore_client
 from utils.executors import db_executor, run_blocking, submit_with_context
+from utils.sync import waiting_uploads
 from utils.sync.upload_response_attribution import attribute
 
 logger = logging.getLogger(__name__)
@@ -96,7 +97,8 @@ def classify(answer: Any) -> str | None:
     return _CAUSES.get(branch) or _CAUSES.get(reason) or fallback
 
 
-def _record(uid: str, names: list[str], outcome: str) -> None:
+def _record(uid: str, names: list[str], outcome: str, waits: bool) -> None:
+    waiting_uploads.observe(uid, names, waiting_uploads.WAITS if waits else outcome)
     try:
         if not batch_census_export.enabled():
             return
@@ -118,7 +120,7 @@ def _observe(uid: str, names: list[str], answer: Any) -> None:
     try:
         outcome = classify(answer)
         if outcome is not None and names:
-            submit_with_context(db_executor, _record, uid, names, outcome)
+            submit_with_context(db_executor, _record, uid, names, outcome, waiting_uploads.proves_waiting(answer))
     except Exception as error:  # Measurement must never change the answer.
         logger.warning('event=stuck_people_record outcome=dropped exception_type=%s', type(error).__name__)
 

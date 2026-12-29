@@ -225,3 +225,52 @@ def test_every_prod_service_that_exports_tasks_can_renew_task_app_sign_ins():
     needed = {'GOOGLE_TASKS_CLIENT_ID', 'GOOGLE_TASKS_CLIENT_SECRET', 'ASANA_CLIENT_ID', 'ASANA_CLIENT_SECRET'}
     missing = {name: sorted(needed - set(service.get('secrets') or {})) for name, service in services.items()}
     assert {name: keys for name, keys in missing.items() if keys} == {}
+
+
+def test_record_repair_hold_requires_matching_serving_and_producer_pins(monkeypatch):
+    services = COMPOSER['compose_manifest']()['environments']['prod']['cloud_run']['services']
+    manifest = 'RECORD_REPAIR_HOLD_MANIFEST_JSON'
+    assert all(manifest not in service['secrets'] for service in services.values())
+    for service in services.values():
+        service['env']['RECORD_REPAIR_HOLD_REVISION']['value'] = '7'
+    services['backend-integration']['env']['RECORD_REPAIR_HOLD_REVISION']['value'] = ''
+    with pytest.raises(ValueError, match='revisions differ'):
+        COMPOSER['_bind_repair_hold'](services)
+    services['backend-integration']['env']['RECORD_REPAIR_HOLD_REVISION']['value'] = '7'
+    assert COMPOSER['_bind_repair_hold'](services) == '7'
+    for service in services.values():
+        assert service['secrets'][manifest] == {'secret': 'record-repair-hold', 'version': '7'}
+    check = COMPOSER['_check_repair_charts']
+    values = {'recordRepairHold': {'enabled': True, 'revision': '7', 'secretName': 'record-repair-hold-7'}}
+    monkeypatch.setitem(check.__globals__, '_load_yaml', lambda path: values)
+    check('7')
+    with pytest.raises(ValueError, match='Cloud Run'):
+        check('')
+    with pytest.raises(ValueError, match='Cloud Run'):
+        check('8')
+
+
+def test_request_tracing_is_off_in_production():
+    names = {'LANGCHAIN_TRACING', 'LANGCHAIN_TRACING_V2', 'LANGSMITH_TRACING', 'LANGSMITH_TRACING_V2'}
+
+    def settings(node):
+        if isinstance(node, dict):
+            if node.get('name') in names:
+                yield node['name'], node.get('value')
+            for key, value in node.items():
+                if key in names:
+                    yield key, value.get('value') if isinstance(value, dict) else value
+                yield from settings(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from settings(value)
+
+    sources = [
+        yaml.load((ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=SAFE_LOADER)['environments']['prod']
+    ]
+    sources += [yaml.load((ROOT / 'backend/deploy/ops/prod.yaml').read_text(), Loader=SAFE_LOADER)]
+    charts = sorted((ROOT / 'backend/charts').glob('*/prod_*values.yaml'))
+    sources += [yaml.load(path.read_text(), Loader=SAFE_LOADER) for path in charts]
+    found = [setting for source in sources for setting in settings(source)]
+    assert len(found) >= 7
+    assert {value for _, value in found} == {'false'}

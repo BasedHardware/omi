@@ -38,7 +38,8 @@ class AppLocalizationsBg extends AppLocalizations {
       'Облачните копия се изтриват от акаунта ви и всички синхронизирани устройства. След като изтече времето за отмяна, изтриването е окончателно.';
 
   @override
-  String get deleteConversationMessage => 'Това ще изтрие и свързаните спомени, задачи и аудио файлове.';
+  String get deleteConversationMessage =>
+      'Изтриват се и свързаните задачи, аудиозаписи и спомени. Спомените, които сте написали или редактирали, остават.';
 
   @override
   String get confirm => 'Потвърди';
@@ -1544,7 +1545,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Запазено на този телефон. Изпраща се само към вашия доставчик на транскрипция.';
+      'Ключът за API се съхранява на този телефон и се изпраща на вашия доставчик на транскрипция.';
 
   @override
   String get host => 'Хост';
@@ -3238,6 +3239,10 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get public => 'Публичен';
+
+  @override
+  String get transcriptEditLimitReached =>
+      'Достигнат е лимитът за редакции на този транскрипт. Промяната ви не беше запазена.';
 
   @override
   String get failedToSaveCheckConnection => 'Неуспешно запазване. Проверете връзката си.';
@@ -9234,6 +9239,9 @@ class AppLocalizationsBg extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Приложи към текущия план';
 
   @override
+  String get monthlyProCodeOnly => 'Този код е за месечния план на Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -9835,7 +9843,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Изключете, за да спрете изпращането на необработен звук към Omi. Транскрипции и данни, нужни за облачните функции, все още може да се изпращат към Omi.';
+      'Ако изключите тази опция, ще спре изпращането на копие от аудиото на живо заедно с транскрипцията от вашия доставчик. Гласовите въпроси и други функции все още могат да изпращат аудио до Omi.';
 
   @override
   String get findDevice => 'Намери';
@@ -10063,7 +10071,8 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Това ще изтрие и техните спомени, задачи и аудио файлове.';
+  String get deleteConversationsMessage =>
+      'Изтриват се и свързаните задачи, аудиозаписи и спомени. Спомените, които сте написали или редактирали, остават.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -13325,7 +13334,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get paywallTrialHeadline => 'Ето как работи вашият безплатен пробен период.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Неограничени резюмета, запазени завинаги';
+  String get paywallTrialSlideSummariesTitle => 'Неограничени резюмета, винаги отворени с Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13353,7 +13362,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Имена на говорители, открити автоматично';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Неограничени въпроси, във всеки разговор';
+  String get paywallTrialSlideAskTitle => '1000 въпроса на месец за всички разговори';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Напишете последващ имейл от тази среща.';
@@ -13398,7 +13407,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get paywallTrialProofLabel => 'Какво казват хората';
 
   @override
-  String get paywallTrialFeatureAsk => 'Неограничен Ask Omi';
+  String get paywallTrialFeatureAsk => '1000 въпроса към Omi на месец';
 
   @override
   String get paywallTrialBilledMonthly => 'Таксуване месечно';
@@ -13715,13 +13724,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get connectChatGptTitle => 'Свързване на ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Отваряме Omi в ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Докоснете „Свързване“, след това влезте в Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Върнете се в Omi';
+  String get connectChatGptStepSend => 'Изпратете съобщението, което написахме вместо вас';
 
   @override
   String get openChatGpt => 'Отвори ChatGPT';
@@ -13770,11 +13776,6 @@ class AppLocalizationsBg extends AppLocalizations {
   String get copyPrompt => 'Копирай подканата';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name е свързан';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Да се отмени ли ключът на $name?';
   }
@@ -13789,11 +13790,6 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Нужен е по-голям достъп. Свържи отново, за да поправиш.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name все още не е свързан';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Все още няма обобщение';
@@ -14094,7 +14090,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Резюмето също е създадено на този iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Пазите всичко на този телефон, затова няма резюме.';
+  String get onDeviceWhyNoSummary => 'Резюметата за транскрипции на устройството са изключени, затова няма резюме.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Защо Omi Cloud написа това резюме';
@@ -14114,10 +14110,11 @@ class AppLocalizationsBg extends AppLocalizations {
   String get onDeviceRedoHint => 'Надстройте до Omi Pro за разделяне на говорителите и по-висока точност';
 
   @override
-  String get onDeviceKeepEverything => 'Пазене на всичко на този телефон';
+  String get onDeviceKeepEverything => 'Без резюмета за транскрипции на устройството';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Само транскрипти, без резюмета';
+  String get onDeviceKeepEverythingSubtitle =>
+      'За транскрипциите на устройството не се създават автоматични резюмета. Omi все още може да получава звук при транскрипция на живо и синхронизиране с облака, а текст при чат, редактиране или след изключване на тази настройка.';
 
   @override
   String get onDeviceAfterLiveHours => 'Когато достигнете лимита си';
@@ -14245,25 +14242,16 @@ class AppLocalizationsBg extends AppLocalizations {
   String get processingPaused => 'Обработката е на пауза. Достигнахте лимита за този месец.';
 
   @override
-  String get processingStored =>
-      'Записите и транскрипциите ви са запазени. Чакащите записи ще останат така, докато изберете да ги обработите.';
+  String get processingStored => 'Вашите записи са запазени за по-късно.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration чакат · Обработката сега използва около $percent% от месечния лимит';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Около $hours часа обработка · $percent% от лимита за този месец.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% от времето за този месец.';
   }
 
   @override
   String get processingNewestFirst =>
       'Ще обработим първо най-новите записи до наличния лимит. Останалите ще продължат да чакат.';
-
-  @override
-  String get processingAction => 'Обработване на чакащите записи';
 
   @override
   String get processingProgress => 'Обработване на чакащите ви записи…';
@@ -15330,6 +15318,11 @@ class AppLocalizationsBg extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Вашият план Omi не стартира. Обновете картата си, за да го включите.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Обновете картата, за да запазите $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Обновете картата, за да възстановите $plan';
   }
@@ -16200,6 +16193,20 @@ class AppLocalizationsBg extends AppLocalizations {
   String get activityOnThisPhone => 'На този телефон';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Не успяхме да определим от кой профил са направени $count записа на този телефон. Те остават на телефона.',
+      many: 'Не успяхме да определим от кой профил са направени $count записа на този телефон. Те остават на телефона.',
+      few: 'Не успяхме да определим от кой профил са направени $count записа на този телефон. Те остават на телефона.',
+      one: 'Не успяхме да определим от кой профил е направен $count запис на този телефон. Той остава на телефона.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16314,9 +16321,6 @@ class AppLocalizationsBg extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Използвате друго устройство? Вижте всички поддържани устройства';
 
   @override
-  String get connectAgentChatApps => 'Чат приложения';
-
-  @override
   String get connectClaudeTitle => 'Свързване с Claude';
 
   @override
@@ -16327,6 +16331,30 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Докоснете „Добавяне“, после „Свързване“ и влезте в Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Наречете го Omi и поставете това, което копирахме';
+
+  @override
+  String get connectClaudeStepApi => 'Докоснете API, после „Създаване“';
+
+  @override
+  String get connectClaudeStepToken => 'Копирайте токена, върнете се и го поставете';
+
+  @override
+  String get connectClaudePasteEmpty => 'Няма какво да се постави. Първо го копирайте в Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Това не е токенът. Копирайте го в Claude и го поставете тук.';
+
+  @override
+  String get connectClaudeRejected => 'Claude не прие този токен. Създайте нов в Claude и го поставете.';
+
+  @override
+  String get connectClaudeStepLink => 'Докоснете „Готово“, копирайте връзката на API, върнете се и я поставете';
+
+  @override
+  String get connectClaudeLinkMissing => 'Това не е връзката на API. Копирайте я в Claude и я поставете тук.';
 
   @override
   String get connectClaudeOpen => 'Копирай връзката и отвори Claude';
@@ -16805,9 +16833,6 @@ class AppLocalizationsBg extends AppLocalizations {
   String get connectAgentKeyWhat => 'Ключ';
 
   @override
-  String get connectAgentYourAgents => 'Други агенти';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Прекъсване на връзката с $name?';
   }
@@ -16835,6 +16860,12 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Друго';
+
+  @override
+  String get moreAgents => 'Още агенти';
+
+  @override
+  String get moreApps => 'Още приложения';
 
   @override
   String get connectAgentAgents => 'Агенти';
@@ -17899,6 +17930,21 @@ class AppLocalizationsBg extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Възстановяването не завърши';
 
   @override
+  String get summaryReadingTranscript => 'Четене на транскрипта…';
+
+  @override
+  String get summaryGeneratingTitle => 'Генериране на заглавие…';
+
+  @override
+  String get summarySafeToLeave => 'Работи във фонов режим · може да напуснете безопасно';
+
+  @override
+  String get summaryStageTranscriptReady => 'Транскриптът е готов';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Заглавие и задачи';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Вашият безплатен план прави транскрипция на телефона ви. Надградете, за да правите транскрипция в облака.';
 
@@ -17985,32 +18031,12 @@ class AppLocalizationsBg extends AppLocalizations {
       'Надградете за транскрипти в облака в реално време и етикети на говорителите без чакане на зарядно.';
 
   @override
-  String get leadAgentTitle => 'Водещ агент';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Докоснете медальона си и говорете. $name получава това, което казвате, и отговаря в собствения си чат.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name все още няма настроен глас. Копирайте тази инструкция и я поставете в чата с $name. Всичко, което кажете преди това, ще чака.';
+    return '$name все още няма настроен глас. Копирайте тази подсказка и я поставете при $name, така че агентът да може да отговаря на бутона на медальона.';
   }
 
   @override
   String get leadAgentCopySetupPrompt => 'Копирай инструкцията за гласова настройка';
-
-  @override
-  String get leadAgentStatusListening => 'Водещ · Слуша';
-
-  @override
-  String get leadAgentStatusWebhook => 'Водещ · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Водещ · Изчаква офлайн';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Гласът е готов';
 
   @override
   String leadAgentSentTo(String name) {
@@ -18028,65 +18054,65 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Позволявате ли на персоната да използва частни данни?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Да направите ли персоната публична?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '„$name“ е публична. Хората, които разговарят с нея, могат да научат всичко, което тя използва.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'В момента това може да включва частните ви спомени и скорошните ви разговори.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'След като „$name“ стане публична, хората, които разговарят с нея, ще могат да научат всичко, което тя използва. Изберете какво да бъде това.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Използвай само публични данни';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Само спомени, отметнати като публични, и вашите публикации в X. Omi пренаписва вашата персона и описанието ѝ, за да съответстват на това.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Разреши частни данни';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Също и частните ви спомени и скорошните ви разговори. Други хора могат да разберат какво има в тях.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Нищо не се променя, докато не изберете. Можете да отговорите или да промените това в Настройки, под Данни и поверителност.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'Можете да промените това по-късно в Настройки, под Данни и поверителност.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Запазено. Omi пренаписва вашата персона.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Запазено. Вашата персона може да използва частни данни.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Публична персона';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Какво могат да научат хората от вашата персона';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Използва само публични спомени и публикации в X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Може да използва частни спомени и разговори';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Още не е избрана. Може да използва скорошни разговори';
 
   @override
   String get freshNoOmiGetOne => 'Нямате Omi? Вземете си';
@@ -18293,6 +18319,216 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Ще ви напомним, преди пробният ви период да изтече.';
+
+  @override
+  String get doubleTapAskOmi => 'Попитай Omi (единичното докосване е изключено)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Резюмето е променено, затова редакцията ви не е запазена. Докоснете два пъти резюмето, за да видите текста си.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Изборът ви е запазен, но $appName все още не получава задачите ви.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName не потвърди, че актуализацията е завършила. Изчакайте малко и опитайте отново, за да проверите версията.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi все още е на пауза';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Този телефонен номер изглежда невалиден. Проверете го или добавете кода на държавата.';
+
+  @override
+  String get planChangedNowMessage => 'Новият ви план вече е активен.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Безплатният ви пробен период продължава. Новият ви план започва, когато той свърши.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Промяната е планирана! Годишният ви план продължава до края на фактурационния период, след което автоматично преминава към месечен.';
+
+  @override
+  String get transcriptLineChanged =>
+      'Този ред се промени, докато редактирахте. Отворете го отново, за да го коригирате.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Приложението ви е готово, но иконата му не беше създадена. Изпратете подсказката отново, за да повторите само иконата.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Неуспешна транскрипция';
+
+  @override
+  String get tasksLoadFailed => 'Не можаха да се заредят вашите задачи.';
+
+  @override
+  String get couldNotLoadTask => 'Тази задача не можа да се зареди';
+
+  @override
+  String get homeLockedProcess => 'Докоснете, за да обработите';
+
+  @override
+  String get processingLimitReached => 'Достигнат е месечният лимит';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Обработка на $count записа?',
+      one: 'Обработка на $count запис?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Около $count минути',
+      one: 'Около $count минута',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Около $hours часа',
+      one: 'Около $hours час',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Изчакване на звук';
+
+  @override
+  String get agentHandoffNotDelivered => 'Не е доставено';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Не е потвърдено';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name може вече да е получил това. Проверете в $name, преди да поискате отново.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name достигна лимита си';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name не е свързан';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Не е изпратено. Omi не може да направи това сам.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Изпращат се и последните съобщения от чата.';
+
+  @override
+  String get agentHandoffIncluded => 'Включено в по-късна заявка.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Следващия път Omi изпраща веднага, при нужда с последните съобщения.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name ще отговаря и на бутона на медальона вместо Omi. Можете да промените това в „Интеграции“.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Бутон на медальона';
+
+  @override
+  String get pendantButtonOmiDetail => 'Отговаря при натискане на бутона на медальона';
+
+  @override
+  String pendantButtonPressOnce(String name) {
+    return 'Натиснете веднъж, за да говорите с $name';
+  }
+
+  @override
+  String get pendantButtonNeedsSetup => 'Нуждае се от настройка на гласа';
+
+  @override
+  String get pendantButtonSendTest => 'Изпрати тест';
+
+  @override
+  String get pendantButtonTestDelivered => 'Доставено';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Доставено за $latencyMs мс';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Гласовата пощенска кутия още не е настроена';
+
+  @override
+  String get pendantButtonTestNotListening => 'Агентът не слуша в момента';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Услугата за събуждане не е достъпна — опитайте отново';
+
+  @override
+  String get pendantButtonTestTimeout => 'Изтече времето за изчакване на webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL е отхвърлен';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook върна код $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Твърде много тестове. Изчакайте минута и опитайте отново.';
+
+  @override
+  String get pendantButtonTestFailed => 'Тестът не беше изпратен. Опитайте отново.';
+
+  @override
+  String get updatePaymentMethod => 'Актуализирай метода за плащане';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Аудиото без потвърдено резервно копие ($duration) може да бъде безвъзвратно загубено.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi не можа да включи всички ваши данни. Не беше споделен нито един файл.';
+
+  @override
+  String get exportSaveFailed =>
+      'Експортът не можа да бъде запазен на това устройство. Проверете наличното място и опитайте отново.';
+
+  @override
+  String get syncInvalidFile => 'Omi не можа да качи файл в този формат. Свържете се с поддръжката за помощ.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 
   @override
   String get trialReminderManageTitle => 'Manage your trial';

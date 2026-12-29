@@ -8,7 +8,7 @@
 // four sources instead of five is still a verdict; one failing source must not
 // blank the whole block. Nothing here throws.
 import { net } from 'electron'
-import { getAbortSignal, getBackendSession } from '../core/session'
+import { getAbortSignal, getBackendSession, getSessionEpoch } from '../core/session'
 import { getLatestProfileText } from '../aiUserProfile/service'
 import { MAX_GOALS, MAX_MEMORIES, MAX_TASKS, type FocusContextData } from './prompt'
 
@@ -18,7 +18,10 @@ const CACHE_TTL_MS = 120_000
 type Goal = { title: string; description?: string | null }
 type Task = { description: string; priority?: string | null }
 
-let cache: { at: number; goals: Goal[]; tasks: Task[]; memories: string[] } | null = null
+type Cached = { at: number; epoch: number; goals: Goal[]; tasks: Task[]; memories: string[] }
+
+// Good only for the session it was loaded under.
+let cache: Cached | null = null
 
 // Fail-open: [] on no-session, non-OK status, or any thrown error (see the
 // module header). Never throws.
@@ -97,24 +100,27 @@ async function fetchCoreMemories(): Promise<string[]> {
   })
 }
 
-/** Assemble the context data. Cached 120s; the clock is `now`'s Date. */
+/** Assemble the context data. Cached 120s per session; the clock is `now`'s Date. */
 export async function loadFocusContext(now: Date = new Date()): Promise<FocusContextData> {
   const nowMs = now.getTime()
-  if (!cache || nowMs - cache.at >= CACHE_TTL_MS) {
+  const epoch = getSessionEpoch()
+  let current = cache
+  if (!current || current.epoch !== epoch || nowMs - current.at >= CACHE_TTL_MS) {
     const [goals, tasks, memories] = await Promise.all([
       fetchGoals(),
       fetchTasks(),
       fetchCoreMemories()
     ])
-    cache = { at: nowMs, goals, tasks, memories }
+    current = { at: nowMs, epoch, goals, tasks, memories }
+    if (getSessionEpoch() === epoch) cache = current
   }
   return {
     // Read every time — it's an in-memory cache of the backend profile (the
     // service refetches it in the background), so it costs nothing here.
     profileText: getLatestProfileText(),
-    goals: cache.goals,
-    tasks: cache.tasks,
-    memories: cache.memories,
+    goals: current.goals,
+    tasks: current.tasks,
+    memories: current.memories,
     now
   }
 }

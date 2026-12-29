@@ -17,5 +17,7 @@
   no deploy. No rule means no lookups. A wait for a slot longer than 2 seconds is followed by a new privacy check.
 - **Metrics.** `omi_go_unit_evidence_total{outcome}` (`held`: outside the rollout) and `omi_go_unit_slot_waits_total`.
 - **Order.** `workerd` first. Then the rule at 10%. Either side alone behaves as before.
+- **Line numbers (2026-12-26).** Go gives each word without length its own line; Python joins them. Python now numbers the
+  lines of a Go piece as Go does. Before, every later line in that piece was refused. Rollback: revert.
 
 Older conversations are not changed. Their repair is separate work.

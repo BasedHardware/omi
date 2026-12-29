@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { Mic, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { transcribeVoiceMessage } from '@/lib/api';
@@ -32,6 +32,13 @@ export function InlineVoiceRecorder({
   const audioChunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const durationIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const isMountedRef = useRef(true);
+
+  // The recorder's stop handler outlives the render that started recording.
+  const transcriptHandler = useRef(onTranscript);
+  useLayoutEffect(() => {
+    transcriptHandler.current = onTranscript;
+  }, [onTranscript]);
 
   // Check if browser supports recording
   const isSupported =
@@ -42,7 +49,9 @@ export function InlineVoiceRecorder({
 
   // Cleanup on unmount
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (durationIntervalRef.current) {
         clearInterval(durationIntervalRef.current);
       }
@@ -61,7 +70,7 @@ export function InlineVoiceRecorder({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!isCurrentSession()) {
+      if (!isMountedRef.current || !isCurrentSession()) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -87,7 +96,10 @@ export function InlineVoiceRecorder({
         // Stop all tracks
         stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
-        if (!isCurrentSession()) return;
+        if (!isCurrentSession()) {
+          setState('idle');
+          return;
+        }
 
         // Process audio
         const audioBlob = new Blob(audioChunksRef.current, {
@@ -132,7 +144,7 @@ export function InlineVoiceRecorder({
       const transcript = await transcribeVoiceMessage(audioBlob);
       if (!isCurrentSession()) return;
       if (transcript) {
-        onTranscript(transcript);
+        transcriptHandler.current(transcript);
       } else {
         setError('No speech detected');
       }

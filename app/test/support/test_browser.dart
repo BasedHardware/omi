@@ -13,6 +13,10 @@ class TestBrowser {
   Completer<bool>? pending;
   final launches = <(String, bool, bool)>[];
 
+  /// Links meant for an app only. They fail like on Android while [appInstalled] is false.
+  final appLaunches = <String>[];
+  bool appInstalled = false;
+
   void install() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'canLaunch') {
@@ -21,6 +25,10 @@ class TestBrowser {
       }
       if (call.method == 'launch') {
         final arguments = call.arguments as Map;
+        if (arguments['universalLinksOnly'] == true) {
+          appLaunches.add(arguments['url'] as String);
+          return appInstalled ? true : throw PlatformException(code: 'ACTIVITY_NOT_FOUND');
+        }
         launches.add((arguments['url'] as String, arguments['useWebView'] as bool, arguments['useSafariVC'] as bool));
         return pending?.future ?? opened;
       }

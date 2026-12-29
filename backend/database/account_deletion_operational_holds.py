@@ -5,9 +5,13 @@ campaigns must supply a reviewed, exact-generation plan on the server-owned
 deletion marker. Legal holds, retention, and unknown metadata remain protected.
 """
 
+from concurrent.futures import FIRST_EXCEPTION, Future, wait
 from datetime import datetime, timezone
 import hashlib
+from itertools import groupby, islice
 import json
+import threading
+import time
 from typing import Any, Callable, TypeGuard
 
 from google.api_core.exceptions import Forbidden, GoogleAPICallError, NotFound, PreconditionFailed
@@ -16,6 +20,12 @@ from database import audio_purge
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.legal_holds import assert_account_deletion_permitted, assert_destructive_gate_still_ours
 
+# An account purge checks its right to continue before every page of names, and inside a page once
+# this much time has passed: the check renews a run lock that lasts 180 seconds.
+ACCOUNT_PURGE_PAGE_NAMES = 500
+ACCOUNT_PURGE_CHECK_SECONDS = 60.0
+# Runs one call on a bounded pool; None deletes in the caller's thread.
+PurgeSubmit = Callable[..., Future[int]]
 OPERATIONAL_HOLD_RELEASE_PLAN_MAX_OBJECTS = 20_000
 OPERATIONAL_HOLD_RELEASE_PLAN_SHARDS = 'operational_hold_release_plan_shards'
 _HASH_PREFIX_LAYOUT = 'sha256-prefix-v1'
@@ -95,15 +105,32 @@ def delete_owner_bucket_prefix(
     account_deletion_uid: str | None = None,
     tolerate_object_races: bool = True,
     object_name_allowed: Callable[[str], bool] | None = None,
+    before_page: Callable[[], None] | None = None,
+    purge_submit: Callable[[], PurgeSubmit | None] | None = None,
 ) -> int:
     """Purge and verify owner generations, honoring approved operational holds.
 
     ``object_name_allowed`` scopes both deletion and verification when a raw
     storage prefix can contain complete generated names owned by another UID.
     Every retained candidate still passes the same hold and generation gates.
+    An account purge needs ``before_page``, which raises when the wipe may not
+    continue, and asks ``purge_submit`` how to run each page.
     """
     listing_kwargs = {'versions': True} if real_gcs else {}
-    if account_deletion_uid is None and tolerate_object_races:
+    if account_deletion_uid is not None:
+        if before_page is None:
+            raise ValueError('an account purge needs the check that it may continue')
+        return _delete_account_bucket_prefix(
+            bucket,
+            prefix,
+            account_deletion_uid,
+            real_gcs=real_gcs,
+            listing_kwargs=listing_kwargs,
+            object_name_allowed=object_name_allowed,
+            before_page=before_page,
+            purge_submit=purge_submit,
+        )
+    if tolerate_object_races:
         return _delete_conversation_bucket_prefix(
             bucket,
             prefix,
@@ -118,10 +145,6 @@ def delete_owner_bucket_prefix(
         if object_name_allowed is None or object_name_allowed(blob.name)
     ]
     for blob in blobs:
-        if account_deletion_uid is not None:
-            assert_no_protected_object_hold(blob)
-            if getattr(blob, 'temporary_hold', None) is True or getattr(bucket, 'name', None) == 'syncing-local':
-                release_operational_hold_for_account_deletion(account_deletion_uid, blob)
         if real_gcs:
             audio_purge.delete_generation(blob)
         else:
@@ -132,6 +155,119 @@ def delete_owner_bucket_prefix(
     ):
         raise RuntimeError('owner storage purge left objects under the owner prefix')
     return len(blobs)
+
+
+def _delete_account_bucket_prefix(
+    bucket: Any,
+    prefix: str,
+    uid: str,
+    *,
+    real_gcs: bool,
+    listing_kwargs: dict[str, bool],
+    object_name_allowed: Callable[[str], bool] | None,
+    before_page: Callable[[], None],
+    purge_submit: Callable[[], PurgeSubmit | None] | None,
+) -> int:
+    """Delete one owner prefix page by page. A later attempt lists, and continues with, what is left."""
+
+    def owned() -> Any:
+        for blob in bucket.list_blobs(prefix=prefix, **listing_kwargs):
+            if object_name_allowed is None or object_name_allowed(blob.name):
+                yield blob
+
+    def erase(versions: list[Any], may_go_on: Callable[[], bool]) -> int:
+        for blob in versions:
+            if not may_go_on():
+                break
+            if getattr(blob, 'temporary_hold', None) is True or getattr(bucket, 'name', None) == 'syncing-local':
+                release_operational_hold_for_account_deletion(uid, blob)
+            try:
+                if real_gcs:
+                    audio_purge.delete_generation(blob)
+                else:
+                    blob.delete()
+            except NotFound:
+                pass  # Already gone, as after a retried DELETE. The closing listing proves it.
+        return len(versions)
+
+    # Versions of one name stay together: Cloud Storage limits how fast one name may change.
+    names = (list(versions) for _, versions in groupby(owned(), key=lambda blob: blob.name))
+    deleted = 0
+    while page := list(islice(names, ACCOUNT_PURGE_PAGE_NAMES)):
+        before_page()
+        held = False
+        for blob in (blob for versions in page for blob in versions):
+            assert_no_protected_object_hold(blob)
+            held = held or getattr(blob, 'temporary_hold', None) is True
+        # A held object stops the purge there: in listing order nothing behind it goes first.
+        submit = purge_submit() if purge_submit is not None and not held else None
+        if submit is not None:
+            deleted += _erase_page_in_pool(page, erase, submit, before_page)
+            continue
+        may_go_on = _asked_again_every_minute(before_page)
+        deleted += sum(erase(versions, may_go_on) for versions in page)
+    if any(True for _ in owned()):
+        raise RuntimeError('owner storage purge left objects under the owner prefix')
+    return deleted
+
+
+def _asked_again_every_minute(may_continue: Callable[[], None]) -> Callable[[], bool]:
+    """For one file at a time. ``may_continue`` raises when the wipe may not go on."""
+    asked = time.monotonic()
+
+    def may_go_on() -> bool:
+        nonlocal asked
+        if time.monotonic() - asked >= ACCOUNT_PURGE_CHECK_SECONDS:
+            may_continue()
+            asked = time.monotonic()
+        return True
+
+    return may_go_on
+
+
+def _erase_page_in_pool(
+    page: list[list[Any]],
+    erase: Callable[[list[Any], Callable[[], bool]], int],
+    submit: PurgeSubmit,
+    may_continue: Callable[[], None],
+) -> int:
+    """Run one page on the pool. Any way out of here leaves no delete running or able to start."""
+    # Workers count themselves, because a submit that raises can still have queued its work. One that starts after
+    # the end deletes nothing.
+    state, running, ended = threading.Condition(), 0, False
+
+    def erase_unless_ended(versions: list[Any]) -> int:
+        nonlocal running
+        with state:
+            running += 1
+        try:
+            return erase(versions, lambda: not ended)
+        finally:
+            with state:
+                running -= 1
+                state.notify_all()
+
+    futures: list[Future[int]] = []
+    try:
+        for versions in page:
+            futures.append(submit(erase_unless_ended, versions))
+        deleted, waiting = 0, set(futures)
+        while waiting:
+            wait(waiting, timeout=ACCOUNT_PURGE_CHECK_SECONDS, return_when=FIRST_EXCEPTION)
+            settled = {future for future in waiting if future.done()}
+            deleted += sum(future.result() for future in settled)
+            waiting -= settled
+            if waiting:
+                may_continue()
+        return deleted
+    finally:
+        with state:
+            ended = True
+        for future in futures:
+            future.cancel()
+        with state:
+            # A delete that outlived this attempt would run beside the next one.
+            state.wait_for(lambda: not running)
 
 
 def _storage_error_reason(error: GoogleAPICallError) -> str:

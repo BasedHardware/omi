@@ -15,6 +15,7 @@ private final class FakeNotificationSettingsRemote: NotificationSettingsRemote, 
   var getCount = 0
   var updates: [(enabled: Bool?, frequency: Int?)] = []
   var beforeGet: (() async -> Void)?
+  var duringUpdate: (() async -> Void)?
 
   func get() async throws -> NotificationSettingsResponse {
     getCount += 1
@@ -26,6 +27,7 @@ private final class FakeNotificationSettingsRemote: NotificationSettingsRemote, 
 
   func update(enabled: Bool?, frequency: Int?) async throws -> NotificationSettingsResponse {
     updates.append((enabled, frequency))
+    await duringUpdate?()
     if updateResults.isEmpty {
       return NotificationSettingsResponse(enabled: enabled ?? true, frequency: frequency ?? 0)
     }
@@ -169,6 +171,81 @@ final class NotificationSettingsSyncCoordinatorTests: XCTestCase {
     XCTAssertEqual(fixture.remote.updates[0].enabled, true)
     XCTAssertEqual(fixture.remote.updates[0].frequency, 5)
     XCTAssertFalse(NotificationService.hasPendingNotificationSettingsSync(defaults: fixture.defaults))
+  }
+
+  func testPendingChangeIsSentOnlyForTheAccountThatMadeIt() async throws {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    let fixture = try makeFixture()
+    defer { fixture.tearDown() }
+    let defaults = fixture.defaults
+    await owners.establish(authOwnerID: "settings-owner-a")
+    defaults.set(false, forKey: NotificationService.masterEnabledDefaultsKey)
+    defaults.set(1, forKey: NotificationService.frequencyDefaultsKey)
+    let revision = NotificationService.beginNotificationSettingsSync(defaults: defaults)
+
+    await owners.establish(authOwnerID: "settings-owner-b")
+    XCTAssertFalse(NotificationService.hasPendingNotificationSettingsSync(defaults: defaults))
+    fixture.coordinator.enqueue(enabled: false, frequency: 1, revision: revision)
+    await fixture.coordinator.waitUntilIdleForTesting()
+    XCTAssertEqual(fixture.remote.updates.count, 0, "a queued change is not sent for the next account")
+
+    await owners.establish(authOwnerID: "settings-owner-a")
+    XCTAssertTrue(NotificationService.hasPendingNotificationSettingsSync(defaults: defaults))
+
+    await owners.establish(authOwnerID: "settings-owner-b")
+    fixture.remote.getResult = .success(NotificationSettingsResponse(enabled: true, frequency: 4))
+    await fixture.coordinator.reconcile()
+    await fixture.coordinator.waitUntilIdleForTesting()
+    XCTAssertTrue(NotificationService.areNotificationsEnabled(defaults: defaults))
+    XCTAssertEqual(NotificationService.currentFrequencyLevel(defaults: defaults), 4)
+
+    await owners.establish(authOwnerID: "settings-owner-a")
+    XCTAssertFalse(
+      NotificationService.hasPendingNotificationSettingsSync(defaults: defaults),
+      "the local pair now mirrors another account and must not be sent for this one")
+    XCTAssertEqual(fixture.remote.updates.count, 0)
+    await owners.restore()
+  }
+
+  func testAQueuedChangeIsNotSentOnceAnotherAccountHasItsOwn() async throws {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    let fixture = try makeFixture()
+    defer { fixture.tearDown() }
+    let defaults = fixture.defaults
+    await owners.establish(authOwnerID: "settings-owner-a")
+    fixture.remote.duringUpdate = {
+      await owners.establish(authOwnerID: "settings-owner-b")
+      _ = NotificationService.beginNotificationSettingsSync(defaults: defaults)
+    }
+    for frequency in 1...2 {
+      let revision = NotificationService.beginNotificationSettingsSync(defaults: defaults)
+      fixture.coordinator.enqueue(enabled: true, frequency: frequency, revision: revision)
+    }
+    await fixture.coordinator.waitUntilIdleForTesting()
+
+    XCTAssertEqual(fixture.remote.updates.map(\.frequency), [1])
+    XCTAssertTrue(NotificationService.hasPendingNotificationSettingsSync(defaults: defaults))
+    await owners.restore()
+  }
+
+  func testAChangeMadeWhileSignedOutBelongsToTheFirstAccountThatSignsIn() async throws {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    let fixture = try makeFixture()
+    defer { fixture.tearDown() }
+    await owners.establish(authOwnerID: nil)
+    fixture.coordinator.start()
+    await fixture.coordinator.waitUntilIdleForTesting()
+    _ = NotificationService.beginNotificationSettingsSync(defaults: fixture.defaults)
+
+    await owners.establish(authOwnerID: "settings-owner-a")
+    fixture.remote.beforeGet = { await owners.establish(authOwnerID: "settings-owner-b") }
+    await fixture.coordinator.reconcile()
+    XCTAssertFalse(NotificationService.hasPendingNotificationSettingsSync(defaults: fixture.defaults))
+    XCTAssertEqual(fixture.remote.updates.count, 0)
+
+    await owners.establish(authOwnerID: "settings-owner-a")
+    XCTAssertTrue(NotificationService.hasPendingNotificationSettingsSync(defaults: fixture.defaults))
+    await owners.restore()
   }
 
   func testRevisionRaceDuringGetPreservesLocalAndDoesNotHydrate() async throws {

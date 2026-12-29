@@ -9,7 +9,7 @@ description = "Python SDK for Omi wearable device"
 readme = "README.md"
 license = {text = "MIT"}
 authors = [
-    {name = "Omi Community", email = "support@omi.me"},
+    {name = "Omi Community", email = "help@omi.me"},
     {name = "Tae", email = "0xkevtae@gmail.com"}
 ]
 classifiers = [

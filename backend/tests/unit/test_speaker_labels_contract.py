@@ -501,7 +501,7 @@ def test_successful_rejection_preserves_opaque_ids_with_safe_telemetry_and_marke
     records = [record for record in caplog.records if record.name == speaker_review.logger.name]
     assert len(records) == 1
     message = records[0].getMessage()
-    assert re.search(r'conversation_hash=[0-9a-f]{12} segment_hash=[0-9a-f]{12}', message)
+    assert message == 'speaker_id_review surface=sync outcome=corrected'
     assert document_id not in message and segment_id not in message
     assert 'private@local' not in message
     for record in caplog.records:

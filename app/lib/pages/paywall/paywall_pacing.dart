@@ -28,6 +28,13 @@ abstract final class PaywallPacing {
 
   static void markHomeOfferSeen() => _homeOfferUid = SharedPreferencesUtil().uid;
 
+  /// This account put away an offer that is not a paywall (Home's free-minutes row, the new-owner
+  /// row or its sheet) in this app session. A Pro moment waits for a later one.
+  static bool get offerDeclined => _declinedUid != null && _declinedUid == SharedPreferencesUtil().uid;
+  static String? _declinedUid;
+
+  static void markOfferDeclined() => _declinedUid = SharedPreferencesUtil().uid;
+
   /// Surfaces that decided to open a paywall which has not recorded itself yet.
   static int _presenting = 0;
 
@@ -61,12 +68,14 @@ abstract final class PaywallPacing {
   @visibleForTesting
   static void resetSession() {
     _homeOfferUid = null;
+    _declinedUid = null;
     _presenting = 0;
   }
 
-  /// A paywall is on its way to the screen, or one appeared within [within].
-  static bool shownRecently({DateTime? now, Duration within = window}) {
-    if (_presenting > 0) return true;
+  /// A paywall is on its way to the screen, or one appeared within [within]. [holding]: the caller's
+  /// own [present] is running, so that one does not count.
+  static bool shownRecently({DateTime? now, Duration within = window, bool holding = false}) {
+    if (_presenting > (holding ? 1 : 0)) return true;
     final last = SharedPreferencesUtil().getInt(_key);
     if (last <= 0) return false;
     return (now ?? DateTime.now()).difference(DateTime.fromMillisecondsSinceEpoch(last)) < within;

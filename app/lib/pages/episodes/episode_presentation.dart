@@ -96,6 +96,8 @@ abstract final class EpisodePresentation {
       audioInterrupted: interruption == CaptureInterruption.micTaken,
       reconnecting: interruption == CaptureInterruption.recovering,
       paused: provider.isPaused || provider.isCallActive,
+      pausePending: provider.isPaused && provider.pausePending,
+      resumePending: provider.isPaused && provider.pausePending && provider.resumePending,
       pendantNoAudio: pendantLive && !pendantPaused && provider.pendantCaptureActionRequired,
       pendantUnverified: pendantLive && !pendantPaused && !provider.pendantCaptureVerified,
       transcriptionUnavailable: provider.terminalTranscriptionFailure != null || provider.localSttFailure != null,

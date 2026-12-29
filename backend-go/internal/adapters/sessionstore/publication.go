@@ -19,9 +19,6 @@ type PublicationTarget struct {
 	UID, ID string
 }
 
-const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
-    AND c.state IN ('pending','reserved'))`
-
 const publicationTargetsSQL = `SELECT uid, session_id FROM session_publication_targets($1, $2)`
 
 // PublicationTargets lists sessions due for publication.
@@ -333,11 +330,15 @@ func lockPublication(ctx context.Context, tx pgx.Tx, prior session.Session) erro
 // publishable reads the session's transcribed chunks and the upload handles they answer.
 // The session interval also includes admitted chunks without a transcript result.
 func publishable(ctx context.Context, tx pgx.Tx, row *session.Session) ([]rules.Captured[session.Chunk], []string, error) {
+	filter, err := publicationFilter(ctx, tx, row)
+	if err != nil {
+		return nil, nil, err
+	}
 	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,COALESCE(c.result_revision,0),
 		EXISTS (SELECT 1 FROM session_chunks
 		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
 		FROM session_chunks c
-		WHERE c.uid=$1 AND c.session_id=$2 AND `+transcribed, row.UID, row.ID)
+		WHERE c.uid=$1 AND c.session_id=$2 AND `+filter, row.UID, row.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -400,7 +401,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 		return tx.Commit(ctx)
 	}
 	if errors.Is(err, session.ErrDeleted) {
-		if err = markSessionDeleted(ctx, tx, a.Tenant(), id); err != nil {
+		if err = endLost(ctx, tx, row, err); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)
@@ -465,7 +466,7 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		}
 		err = discard.DiscardEmpty(ctx, a, row)
 		if errors.Is(err, session.ErrDeleted) {
-			if err = markSessionDeleted(ctx, tx, row.UID, id); err != nil {
+			if err = endLost(ctx, tx, row, err); err != nil {
 				return err
 			}
 			return tx.Commit(ctx)

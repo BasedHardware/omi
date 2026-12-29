@@ -48,11 +48,6 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
                 conversation_ids=unit_privacy_ids(job),
                 expected_generation=job.get('privacy_generation'),
             )
-            # A revoked journal generation leaves the account privacy row unchanged.
-            if job.get('journal_generation') is not None:
-                from database.pendant_journal_intake import check_journal_generation
-
-                check_journal_generation(client, transaction, job['owner_id'], job['journal_generation'])
         except BatchPrivacyBlocked as error:
             if awaits_link(job, error):
                 return False

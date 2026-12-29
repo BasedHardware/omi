@@ -94,7 +94,7 @@ def built_from_omi(persona: Mapping[str, Any]) -> bool:
 
 
 def short_persona_prompt(name: str) -> str:
-    """Stands in until a rebuild finishes. Holds nothing but the persona's name."""
+    """Stands in until a rebuild finishes, and for anyone but the owner. Holds nothing but the persona's name."""
     return (
         f'You are {name} AI, a persona created by {name}. Be friendly and brief. '
         f'You have no facts about {name} yet: say so when asked, and never make any up.'

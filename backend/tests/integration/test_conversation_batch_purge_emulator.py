@@ -21,14 +21,20 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+import requests
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import FailedPrecondition, ServiceUnavailable
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
+from google.oauth2 import id_token
 from prometheus_client import REGISTRY
 
 from database import batch_privacy_late_intents as late_intents, batch_privacy_late_sweeps as late_sweeps
+from database import batch_go_privacy, batch_pipeline_conversation_purge, batch_pipeline_conversation_purge_scans
+from database import conversation_batch_purge_jobs as purge_jobs
+from database import go_conversation_purge
+from routers import users as users_router
 from database.batch_pipeline_store import FirestoreStore
 from config.firestore_read_levers import _parse as parse_levers
 from config.policy import BatchUnitPolicy
@@ -447,6 +453,7 @@ def _reconcile(monkeypatch):
     from utils.conversations import deletion_batch_purge
 
     sent = []
+    monkeypatch.setattr(deletion_batch_purge, '_clock', lambda: 0.0)  # A loaded test host is not a slow Firestore.
     monkeypatch.setattr(deletion_batch_purge, 'conversation_batch_purge_consumer_ready', lambda: True)
     monkeypatch.setattr(deletion_batch_purge, 'conversation_batch_purge_task_pending', lambda *a, **k: False)
     monkeypatch.setattr(
@@ -498,6 +505,121 @@ def test_reconciled_purge_erases_only_its_conversation_then_clears(monkeypatch, 
     assert not plane.client.collection(purge_jobs.COLLECTION).document(job).get().exists
     assert _owed(plane, job) == []
     assert _quick(job, generation) == 'missing'
+
+
+@pytest.fixture
+def purge_task(monkeypatch, plane):
+    # Start with no Go notice, as when the original deletion notice was already acknowledged.
+    plane.client.document(f'users/{plane.uid}/deleted_conversations/notice').set({'id': 'notice'})
+    job = purge_jobs.job_ref(plane.client, plane.uid, 'notice')
+    job.set(purge_jobs.arm_fields(plane.uid, 'notice'))
+    generation, _ = purge_jobs.claim_dispatch(job.id)
+    monkeypatch.setattr(batch_pipeline_conversation_purge_scans, 'enabled', lambda: False)
+    monkeypatch.setattr(batch_pipeline_conversation_purge, 'purge_conversation', MagicMock())
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'fixture')
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', plane.uid)
+    monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'true')
+    monkeypatch.setattr(id_token, 'fetch_id_token', lambda *_: 'fixture')
+    app = FastAPI()
+    app.include_router(users_router.router)
+    app.dependency_overrides[users_router.verify_conversation_batch_purge_cloud_tasks_oidc] = lambda: 0
+    with TestClient(app) as client:
+
+        def deliver():
+            return client.post(
+                '/v1/conversations/deletion-batch-purges/run', json={'job_id': job.id, 'generation': generation}
+            )
+
+        yield deliver
+
+
+@pytest.mark.parametrize('status', [503, 400, 401, 403])
+def test_rejected_notice_retries_independently_after_purge(monkeypatch, plane, purge_task, caplog, status):
+    post = MagicMock()
+    monkeypatch.setattr(requests.Session, 'post', post)
+    reply = post.return_value.__enter__.return_value
+    reply.status_code = status
+    reply.text = 'private response'
+    response = purge_task()
+    assert response.status_code == 200 and response.json()['outcome'] == 'purged'
+    assert purge_task().json()['outcome'] == 'missing'
+    assert post.call_count == 1
+    rejection = 'transient' if status == 503 else 'permanent'
+    assert f'status={status} rejection={rejection}' in caplog.text
+    assert 'private response' not in caplog.text
+
+    [notice] = list(plane.client.collection(purge_jobs.COLLECTION).stream())
+    assert set(notice.to_dict()) == {'go_owner', 'conversation_id', 'go_notice_due_at'}
+    assert go_conversation_purge.reconcile() == 0  # workerd still refuses
+    assert post.call_count == 2
+    assert notice.reference.get().get('go_notice_due_at') > datetime.now(timezone.utc)
+    assert go_conversation_purge.reconcile() == 0 and post.call_count == 2
+
+    monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
+    notice.reference.update({'go_notice_due_at': datetime.now(timezone.utc)})
+    assert go_conversation_purge.reconcile() == 0 and post.call_count == 2
+    assert notice.reference.get().exists
+    monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'true')
+    reply.status_code = 204
+    notice.reference.update({'go_notice_due_at': datetime.now(timezone.utc)})
+    assert go_conversation_purge.reconcile() == 1
+    assert not notice.reference.get().exists
+    assert go_conversation_purge.reconcile() == 0 and post.call_count == 3
+    for call in post.call_args_list:
+        assert call.args == ('https://fixture.invalid/internal/batch/privacy/conversation-delete',)
+        assert call.kwargs['json'] == {'version': 1, 'uid': plane.uid, 'conversation_id': 'notice'}
+
+
+def test_rejected_notice_write_failure_keeps_purge_retryable(monkeypatch, plane, purge_task):
+    send = MagicMock(side_effect=batch_go_privacy.NoticeRejected(503))
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    ref = MagicMock()
+    ref.set.side_effect = ServiceUnavailable('notice store unavailable')
+    monkeypatch.setattr(go_conversation_purge, 'notice', lambda *_: (ref, {}))
+    response = purge_task()
+    assert response.status_code == 500 and response.json()['status'] == 'retry'
+    ref.set.assert_called_once()
+    job = purge_jobs.job_ref(plane.client, plane.uid, 'notice').get()
+    assert job.get('last_outcome') == 'failed' and job.get('due_at')
+    send.side_effect = None
+    assert purge_task().json()['outcome'] == 'purged'
+
+
+def test_unrelated_purge_failure_still_retries(monkeypatch, plane, purge_task):
+    purge = MagicMock(side_effect=RuntimeError('synthetic purge failure'))
+    monkeypatch.setattr(batch_pipeline_conversation_purge, 'purge_conversation', purge)
+    response = purge_task()
+    assert response.status_code == 500 and response.json()['status'] == 'retry'
+    [job] = list(plane.client.collection(purge_jobs.COLLECTION).stream())
+    assert job.get('last_outcome') == 'failed' and job.get('due_at')
+
+
+def test_rejected_notice_only_rearms_affected_delayed_members(monkeypatch, plane):
+    for cid in ('accepted', 'refused'):
+        plane.client.document(f'users/{plane.uid}/deleted_conversations/{cid}').set({'id': cid})
+        job, fields = purge_jobs.post_window_job(plane.client, plane.uid, cid)
+        job.set(fields, merge=True)
+    now = purge_jobs._now() + timedelta(days=2)
+    monkeypatch.setattr(purge_jobs, '_now', lambda: now)
+    batch = plane.client.batch()
+    go_conversation_purge.arm(batch, plane.client, plane.uid, 'refused', {'sync_batch_session_id': 'session'})
+    batch.commit()
+    previous = go_conversation_purge.notice(plane.client, plane.uid, 'refused')[0].get()
+    generation, _ = purge_jobs.claim_dispatch(job.id)
+    monkeypatch.setattr(batch_pipeline_conversation_purge, 'purge_conversations', MagicMock())
+    monkeypatch.setattr(batch_go_privacy, 'in_privacy_scope', lambda _uid: True)
+    monkeypatch.setattr(batch_go_privacy, '_target', lambda: ('https://fixture.invalid', 'fixture'))
+    send = MagicMock(side_effect=[batch_go_privacy.NoticeRejected(503), None])
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    assert _quick(job.id, generation) == 'purged'
+    assert [call.args[1]['conversation_id'] for call in send.call_args_list] == ['refused', 'accepted']
+    [notice] = list(plane.client.collection(purge_jobs.COLLECTION).stream())
+    assert notice.get('conversation_id') == 'refused' and notice.get('go_notice_due_at')
+    # An acknowledgement for the notice read before the purge cannot clear this re-arm.
+    with pytest.raises(FailedPrecondition):
+        previous.reference.delete(option=plane.client.write_option(last_update_time=previous.update_time))
+    assert notice.reference.get().exists
 
 
 def test_hold_between_purge_units_stops_erasure_until_release(monkeypatch, plane, route):
@@ -1006,8 +1128,9 @@ def test_delayed_pass_keeps_every_member_under_a_legal_hold(plane, route, monkey
     legal_holds.place_legal_hold(plane.uid, issuer='admin')
     now = datetime.now(timezone.utc) + timedelta(days=2)
     monkeypatch.setattr(jobs, '_now', lambda: now)
-    [(leader, generation)] = _reconcile(monkeypatch)
-    assert _quick(leader, generation) == 'held'
+    assert _reconcile(monkeypatch) == []  # Nothing starts for a held person.
+    leader = jobs.post_window_job(plane.client, plane.uid, cids[0])[0].id  # Nor does a run already sent erase.
+    assert _quick(leader, jobs.claim_dispatch(leader)[0]) == 'held'
     assert [_results_left(plane, cid) for cid in cids] == [1, 1]
     assert len(list(plane.client.collection(jobs.COLLECTION).stream())) == 2
 
@@ -3264,11 +3387,13 @@ def test_non_cascade_audio_purge_failure_and_legal_hold_on_emulator(monkeypatch,
 
     attempts = []
 
-    def fail_once(uid, cid, *, source_ids=None):
+    def fail_once(uid, cid, *, source_ids=None, owner_delete=False, keep_shared_originals=False):
         attempts.append(cid)
         if len(attempts) == 1:
             raise StoragePrefixPurgeError('synthetic gcs failure')
-        storage.delete_privacy_conversation_audio(uid, cid, source_ids=source_ids)
+        storage.delete_privacy_conversation_audio(
+            uid, cid, source_ids=source_ids, owner_delete=owner_delete, keep_shared_originals=keep_shared_originals
+        )
 
     monkeypatch.setattr(route.routes, 'delete_privacy_conversation_audio', fail_once)
 

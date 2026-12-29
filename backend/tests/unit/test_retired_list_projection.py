@@ -49,6 +49,7 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
     client = SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda key: root))
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
     monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_drafts', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     outbox = MagicMock()
 
@@ -122,6 +123,7 @@ def test_real_conversation_route_preserves_locked_allowance_recovery(monkeypatch
         'list_read_budget_for_request',
         lambda *a, **k: SimpleNamespace(
             truncated=False,
+            exhaustion_reason=None,
             remaining_seconds=30.0,
             observe=lambda outcome: None,
         ),

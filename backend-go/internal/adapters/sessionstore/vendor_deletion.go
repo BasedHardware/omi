@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -14,7 +16,7 @@ const deletedBinding = `( s.deleted_at IS NOT NULL OR EXISTS(SELECT FROM session
  AND p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))))`
 
 const vendorBinding = ` SELECT DISTINCT s.session_id,COALESCE(s.conversation_id,''),COALESCE(s.target_conversation_id,''),
- c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + deletedBinding
+ c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + deletedBinding + "," + finalTry
 
 const chunkBindingSQL = vendorBinding + ` FROM session_chunks c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`
 
@@ -26,11 +28,11 @@ const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,capture_
 // the lease was granted. No SQL connection is held during the document read.
 // A handle asks only whether its whole upload is deleted, so a cut inside one
 // chunk is a no. That chunk still cannot be sent: its own check refuses it.
-func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) error {
+func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) error {
 	if err := a.Err(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+	ctx, cancel := context.WithTimeout(caller, 350*time.Millisecond)
 	defer cancel()
 	query, arg := chunkBindingSQL, string(key)
 	if handle != "" {
@@ -42,19 +44,19 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 	}
 	defer rows.Close()
 	var ids []docstore.DeletionBinding
-	var fenced bool
+	var fenced, extra bool
 	for rows.Next() {
 		var sid, cid, target string
 		var deleted bool
 		var binding docstore.DeletionBinding
-		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted); err != nil {
+		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted, &extra); err != nil {
 			return err
 		}
 		if deleted {
 			fenced = true
 			continue
 		}
-		binding.IDs = []string{sid, cid, target}
+		binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
 		ids = append(ids, binding)
 	}
 	if err = rows.Err(); err != nil {
@@ -71,6 +73,18 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 		}
 		return session.ErrPrivacyPending
 	}
+	if err := s.checkDeletionBindings(ctx, a, ids, handle); err != nil {
+		return err
+	}
+	if extra && handle == "" {
+		finalCtx, stop := context.WithTimeout(caller, 2*time.Second)
+		defer stop()
+		return s.checkFinal(finalCtx, a, key)
+	}
+	return nil
+}
+
+func (s *Store) checkDeletionBindings(ctx context.Context, a queue.Admitting, ids []docstore.DeletionBinding, handle string) error {
 	if s.ReadDeletion == nil {
 		return session.ErrPrivacyPending
 	}
@@ -112,32 +126,43 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
 	}
 	deleted := errors.Is(cause, session.ErrDeleted)
 	longest := 100.0
-	if UnsettledDeletion(cause) {
+	switch {
+	case errors.Is(cause, ErrServerTextOff):
+		longest = serverTextPause.Seconds()
+	case UnsettledDeletion(cause):
 		longest = 750
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks SET
- state=CASE WHEN $4 THEN 'failed' ELSE 'pending' END,
- settled_at=CASE WHEN $4 THEN statement_timestamp() END,
- attempts=attempts-CASE WHEN $4 THEN 0 ELSE 1 END,
+	var extra bool
+	var charged string // the month whose claim reserved the chunk's seconds
+	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
+ state=CASE WHEN $4 OR `+finalTry+` THEN 'failed' ELSE 'pending' END,
+ settled_at=CASE WHEN $4 OR `+finalTry+` THEN statement_timestamp() END,
+ attempts=attempts-CASE WHEN $4 OR `+finalTry+` THEN 0 ELSE 1 END,
  metadata=CASE WHEN $5 OR NOT EXISTS(SELECT FROM soniox_staging j WHERE j.path=metadata->>'vendor_job'
    AND j.retry_at > statement_timestamp()+`+refusalPause+`+interval '2 minutes') THEN metadata-'vendor_job' ELSE metadata END,
  paid=paid OR $5,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
  ready_at=statement_timestamp()+`+refusalPause+`
  FROM (SELECT 0.8+0.4*random() AS jitter) spread
  WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'
- AND route IN ('modulate','soniox') AND result IS NULL AND (authorized_at IS NOT NULL)=$6`,
-		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest)
+ AND route IN ('modulate','soniox') AND result IS NULL AND (authorized_at IS NOT NULL)=$6
+ RETURNING COALESCE(metadata->>'free_period',''),`+finalTry,
+		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest).Scan(&charged, &extra)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return session.ErrLease
+	}
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return session.ErrLease
-	}
 	if stage == AfterReply {
-		s.observeResent(settledAudio{l.Chunk.Route, l.Chunk.CaptureEnd - l.Chunk.CaptureStart}, true)
+		s.observeResent(settledAudio{l.Chunk.Route, l.Chunk.CaptureEnd - l.Chunk.CaptureStart, false}, true)
 	}
-	if deleted {
-		s.releaseSettled(ctx, a.Tenant())
+	if extra && stage == BeforeGrant {
+		s.finalOutcome("before_grant", 1)
+	} else if extra {
+		s.finalOutcome("failed_again", 1)
+	}
+	if (deleted || extra) && charged != "" {
+		s.releaseSettled(ctx, a, charged)
 	}
 	return nil
 }
@@ -173,6 +198,8 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 		outcome = "span_overlap"
 	case errors.Is(err, docstore.ErrSpanUnknown):
 		outcome = "span_unknown"
+	case errors.Is(err, docstore.ErrSendBlocked), errors.Is(err, errFinalRefused):
+		outcome = "send_blocked"
 	case errors.Is(err, docstore.ErrPath):
 		outcome = "invalid_binding"
 	case err != nil:
@@ -180,6 +207,10 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 	}
 	if s.ObserveDeletion != nil {
 		s.ObserveDeletion(string(stage), outcome)
+	}
+	if err == nil && stage != AfterReply {
+		// Sound already sent cannot be called back. Before a send, it waits.
+		err = s.CheckServerText(ctx, a, "vendor")
 	}
 	if err != nil && !deleted {
 		return errors.Join(session.ErrPrivacyPending, err)
@@ -190,5 +221,6 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 // UnsettledDeletion reports a binding that a repeated read cannot resolve
 // soon. Its reply holds audio that may be deleted, so nobody should wait on it.
 func UnsettledDeletion(err error) bool {
-	return errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown) || errors.Is(err, docstore.ErrPath)
+	return errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown) || errors.Is(err, docstore.ErrPath) ||
+		errors.Is(err, docstore.ErrSendBlocked) || errors.Is(err, errFinalRefused)
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
@@ -20,9 +21,11 @@ func (nopPort) Commit(context.Context, string, bool, pushd.SealedWindow) (pushd.
 func (nopPort) Begin(context.Context, string, string, string) (bool, bool, error) {
 	return false, false, nil
 }
-func (nopPort) Renew(context.Context, string, string, string) (bool, error)   { return false, nil }
-func (nopPort) Clear(context.Context, string, string, string) error           { return nil }
-func (nopPort) Seal(context.Context, string, string) (sealOutcome, error)     { return "", nil }
+func (nopPort) Renew(context.Context, string, string, string) (bool, error) { return false, nil }
+func (nopPort) Clear(context.Context, string, string, string) error         { return nil }
+func (nopPort) Seal(context.Context, string, string) (sealOutcome, pushdrecord.Projection, error) {
+	return "", pushdrecord.Projection{}, nil
+}
 func (nopPort) MarkFailed(context.Context, string, string) error              { return nil }
 func (nopPort) Abandon(context.Context, string, string, string) (bool, error) { return false, nil }
 func (nopPort) Mark(context.Context, string, []string) error                  { return nil }
@@ -32,7 +35,7 @@ func (nopPort) Lease(string) tokenLease                                       { 
 // leaves custody incomplete, and serve refused.
 func TestCustodyPortsAreCompleteOnlyWithEveryPort(t *testing.T) {
 	t.Parallel()
-	windows := newWindowBuffer(func(int, string, bool) windowBuffer { return nopPort{} })
+	windows := newWindowBuffer(func(int, string, bool, bool) windowBuffer { return nopPort{} })
 	all := custodyPorts{writer: nopPort{}, windows: windows, tokens: nopPort{}, debt: nopPort{}}
 	if !all.complete() {
 		t.Fatal("every port present must be complete")
@@ -58,3 +61,9 @@ func TestCustodyPortsAreCompleteOnlyWithEveryPort(t *testing.T) {
 		t.Fatalf("serve without custody ports: %v", err)
 	}
 }
+
+func (nopPort) WaitForProjection(context.Context, string, string, float64) (bool, error) {
+	return false, nil
+}
+
+func (nopPort) Conflicts(pushd.Audio, int) bool { return false }

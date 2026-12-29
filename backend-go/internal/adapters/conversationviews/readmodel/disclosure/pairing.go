@@ -13,14 +13,15 @@ import (
 // skewMargin is pre_pairing_quarantine.SKEW_MARGIN.
 const skewMargin = 15 * time.Minute
 
-// pairingAllows is media_disclosure.pairing_allows: a capture whose clock is not trusted is shown
+// PairingAllows is media_disclosure.pairing_allows: a capture whose clock is not trusted is shown
 // only when it ends up after the owner's device was paired. Quarantine stamps came later than
 // some of these rows. Every other row is allowed without a read.
-func (c *Cards) pairingAllows(row map[string]any) (bool, error) {
+func (c *Cards) PairingAllows(row map[string]any) (bool, error) {
 	if readmodel.Quarantined(row) {
 		return false, nil
 	}
-	if row["capture_time_trust"] != "untrusted" || truthy(row["manual_end"]) {
+	// early_recording_opened (OPENED_FIELD): Support opened exactly this recording or card for its owner.
+	if row["capture_time_trust"] != "untrusted" || truthy(row["manual_end"]) || row["early_recording_opened"] == true {
 		return true, nil
 	}
 	captured := earliest(row["started_at"], row["finished_at"])

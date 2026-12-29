@@ -17,13 +17,19 @@ from utils.agent_capabilities.limits import SessionLimits
 from utils.agent_capabilities.session import Session, serialized_bytes
 from utils.llm.shaped_agent import Turn
 
+
+@pytest.fixture(autouse=True)
+def no_conversation_markers(monkeypatch):
+    monkeypatch.setattr(search.conversation_markers, 'deleted_ids', lambda *args, **kwargs: set())
+
+
 NOW = datetime(2026, 10, 15, 12, tzinfo=timezone.utc)
 
 
 def search_source(monkeypatch, rows):
     monkeypatch.setattr(search.dream_history, 'history_page', lambda *a, **kw: list(rows))
 
-    async def load(self, ref, request=None):
+    async def load(self, ref, request=None, *, checked=()):
         return rows[ref.partition('/')[2]]
 
     monkeypatch.setattr(search.OwnerSearch, 'read', load)
@@ -162,7 +168,7 @@ async def test_lexical_page_cursor_is_not_published_when_hydration_stops_early(m
 
     fallbacks = []
 
-    async def load(self, ref, request=None):
+    async def load(self, ref, request=None, *, checked=()):
         if ref.endswith('/unavailable'):
             raise HTTPException(404, 'Synthetic missing capture')
         return {'content': 'x' * 2000}
@@ -172,7 +178,7 @@ async def test_lexical_page_cursor_is_not_published_when_hydration_stops_early(m
     monkeypatch.setattr(search, 'record_fallback', lambda **kw: fallbacks.append(kw))
     result = await source.search(Search(query='Synthetic', collections=['conversations'], limit=2), byte_budget=500)
     assert result['counts']['failed_paths'] == 0 and fallbacks == []
-    assert result['unavailable_refs'] == ['conversations/unavailable']
+    assert result['counts']['unavailable'] == 1 and 'conversations/unavailable' not in str(result)
     assert result['results'][0]['ref'] == 'conversations/oversized'
     assert result['cursors'] == {'conversations': 'lexical:2'} and result['complete'] is True
 
@@ -214,7 +220,7 @@ async def test_lexical_partial_page_does_not_advance_when_other_collection_used_
     source = search_source(monkeypatch, {'person': {'name': 'Synthetic person'}})
     monkeypatch.setattr(search, 'keyword_search_conversation_ids', lambda **kw: ['first', 'second', 'tail'])
 
-    async def load(self, ref, request=None):
+    async def load(self, ref, request=None, *, checked=()):
         return {'name': 'Synthetic person'} if ref.startswith('people/') else {'content': 'Synthetic capture'}
 
     monkeypatch.setattr(search.OwnerSearch, 'read', load)

@@ -18,7 +18,7 @@ from database import conversations_v3 as store
 from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database import conversations_v3_backfill_runs as runs
 from database import conversations_v3_leases as leases
-from database import home_visibility_index
+from database import home_visibility_index, transcript_pointer
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.conversations import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION, has_created_calendar_events
@@ -26,7 +26,7 @@ from database.owner_edit_fields import OWNER_EDIT_FIELDS as OWNER_EDIT_FIELDS
 from database.conversations_v3_undo_removals import removal_ref
 from database.home_feed_fields import COMMIT_STAMPED_FIELDS
 from database.recurring_voice_privacy import filter_processing_write
-from database.transcript_pointer import TranscriptBlobAbsent, TranscriptShredded
+from database.transcript_pointer import MultipartTranscriptUnreadable, TranscriptBlobAbsent, TranscriptShredded
 from utils.conversations.v3 import Conflict, policy
 
 # Documents (sources and rows) one partition's started_at read may return; more blocks the partition.
@@ -103,7 +103,7 @@ def summary_edited(raw):
 
 def live_source_block(raw):
     """Why a source recording must not be replanned now (None: it is sealed and settled)."""
-    if raw.get('deleted') or raw.get('sync_merged_into'):
+    if raw.get('deleted') or raw.get('sync_merged_into') or raw.get(policy.OWNER_DELETED):
         return 'deleted'
     if raw.get('discarded'):
         return 'discarded'
@@ -249,7 +249,15 @@ def load_live_rederive(uid, *, since, until, run_id, firestore_client=None):
             reason = 'source_missing'
         try:
             row = store.decode_row(uid, snapshot)
-        except (ValueError, TypeError, FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, Conflict):
+        except (
+            ValueError,
+            TypeError,
+            FileNotFoundError,
+            TranscriptBlobAbsent,
+            TranscriptShredded,
+            MultipartTranscriptUnreadable,
+            Conflict,
+        ):
             row = None
         if row is None:
             # Undecodable: kept as it is, and its claims still fence the replan.
@@ -312,7 +320,10 @@ def owner_changed(row, entry):
     the prior document, and a retired row must still be the run's bridge to its survivor.
     """
     raw = entry.get('raw') or {}
-    if any(row.get(field) != raw.get(field) for field in (ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION)):
+    if any(
+        row.get(field) != raw.get(field)
+        for field in (ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION, 'action_item_refresh')
+    ):
         return True
     if entry.get('baseline'):
         return owner_surface(row) != entry['baseline']
@@ -550,6 +561,7 @@ def undo_live_rederive(uid, held_leases, run_id, entries, *, firestore_client=No
         for entry in entries:
             if entry['id'] in ours and not entry.get('created'):
                 restore[entry['id']] = dict(entry['raw'])
+                transcript_pointer.require_own_reference(uid, entry['id'], restore[entry['id']], 'rederive_undo')
                 filter_processing_write(tx, user, restore[entry['id']])
         rids = {c['recording_id'] for e in entries if e['id'] in ours for c in e.get('claims') or []}
         rids.update(rid for cid in ours for rid in (current[cid] or {}).get('v3_recording_ids') or [])

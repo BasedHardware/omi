@@ -124,6 +124,68 @@ void main() {
     });
   });
 
+  testWidgets('a late failure cannot bring back the warning after a successful refresh', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final store = MemoryYourDaysCacheStore();
+      await _source(store: store).refresh(DayRange.single(_now));
+      final release = Completer<void>();
+      var first = true;
+      final source = YourDaysSource(
+        store: store,
+        loadRecaps: ({int limit = 30, int offset = 0}) async => (items: <DailySummary>[], ok: true),
+        loadConversations: (start, end) async {
+          if (first && start == dayOnly(_now)) {
+            first = false;
+            await release.future;
+            return (items: <ServerConversation>[], ok: false, truncated: false);
+          }
+          return (items: <ServerConversation>[], ok: true, truncated: false);
+        },
+      );
+      await tester.pumpWidget(_app(YourDaysPage(source: source, loadRecapSettings: () async => null)));
+      await tester.pump();
+      expect(first, isFalse);
+      await tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+      release.complete();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('your_days_week_partial')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('a late successful count clears a failed refresh warning and updates the cache', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final store = MemoryYourDaysCacheStore();
+      final range = DayRange.single(_now);
+      await _source(store: store).refresh(range);
+      final release = Completer<void>();
+      var first = true;
+      final source = YourDaysSource(
+        store: store,
+        loadRecaps: ({int limit = 30, int offset = 0}) async => (items: <DailySummary>[], ok: true),
+        loadConversations: (start, end) async {
+          if (start != dayOnly(_now)) return (items: <ServerConversation>[], ok: true, truncated: false);
+          if (!first) return (items: <ServerConversation>[], ok: false, truncated: false);
+          first = false;
+          await release.future;
+          return (items: [_c('one', _now)], ok: true, truncated: false);
+        },
+      );
+      await tester.pumpWidget(_app(YourDaysPage(source: source, loadRecapSettings: () async => null)));
+      await tester.pump();
+      expect(first, isFalse);
+      await tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+      await tester.pump();
+      expect(find.byKey(const Key('your_days_week_partial')), findsOneWidget);
+      release.complete();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('your_days_week_partial')), findsNothing);
+      expect(find.text('1 conversation'), findsOneWidget);
+      expect(YourDaysSource(store: store).snapshot(range).counts[dayOnly(_now)], 1);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   testWidgets('a failed conversation read says so and keeps the last good counts', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       var countsOk = true;
@@ -308,6 +370,44 @@ void main() {
       await tester.fling(find.byKey(const ValueKey('your_days_day_2026-12-04')), const Offset(-300, 0), 1500);
       await tester.pumpAndSettle();
       expect(find.text('Nov 29 – Dec 5'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('in the trailing pane a swipe steps weeks across its whole width but for its own edges', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(890, 626);
+      addTearDown(tester.view.reset);
+      final panes = OmiPanesController();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: navigator,
+        navigatorObservers: [panes],
+        locale: const Locale('en', 'US'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (_, child) => OmiPanes(controller: panes, child: child!),
+        onGenerateRoute: (_) => omiPageRoute<void>(
+          builder: (_) => OmiPaneHost(primary: const Scaffold(), companion: (_) => const Scaffold()),
+        ),
+      ));
+      navigator.currentState!.push(omiPageRoute<void>(
+        builder: (_) => YourDaysPage(source: _source(), loadRecapSettings: () async => null),
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(YourDaysPage)), const Rect.fromLTRB(445, 0, 890, 626));
+      expect(find.text('Nov 29 – Dec 5'), findsOneWidget);
+
+      final y = tester.getCenter(find.byKey(const ValueKey('your_days_day_2026-12-04'))).dy;
+      // Right of the pane's middle: past the pane's width when measured from the window.
+      await tester.flingFrom(Offset(700, y), const Offset(150, 0), 1500);
+      await tester.pumpAndSettle();
+      expect(find.text('Nov 22 – Nov 28'), findsOneWidget);
+      // The pane's own edge still belongs to the back swipe.
+      await tester.flingFrom(Offset(884, y), const Offset(-300, 0), 1500);
+      await tester.pumpAndSettle();
+      expect(find.text('Nov 22 – Nov 28'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   });

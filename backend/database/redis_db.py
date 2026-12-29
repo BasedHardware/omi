@@ -6,8 +6,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, Union, cast
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import redis
+from database import marketplace_installs as installs
 import logging
 
 from database import api_key_cache
@@ -27,6 +29,7 @@ from database.redis_connection import (
     create_bounded_redis_client as create_bounded_redis_client,
     create_shared_redis_client,
 )
+from database.redis_claims import claim_key, claim_member
 from utils.other.request_deadline import request_deadline_remaining_seconds
 
 r: Any = create_shared_redis_client(**_redis_connection_kwargs())
@@ -181,6 +184,12 @@ def set_generic_cache(path: str, data: object, ttl: int) -> None:
 @try_catch_decorator
 def delete_generic_cache(path: str) -> None:
     r.delete(_generic_cache_key(path))
+
+
+@try_catch_decorator
+def release_generic_cache(path: str, data: object) -> None:
+    """Delete the entry only while it still holds what the caller wrote."""
+    release_token_lock(_generic_cache_key(path), json.dumps(data, default=str))
 
 
 _PUBLISH_BETA_POINTER_CACHE = r.register_script("""
@@ -514,12 +523,12 @@ def get_user_app_subscription_customer_id(app_id: str, uid: str) -> Optional[str
     return val.decode()
 
 
-def enable_app(uid: str, app_id: str) -> bool:
-    return bool(r.sadd(f'users:{uid}:enabled_plugins', app_id))
+def enable_app(uid: str, app_id: str, counted: bool = False) -> bool:
+    return bool(r.eval(installs.ENABLE, 3, *installs.keys(uid, app_id), app_id, uid, int(counted)))
 
 
 def disable_app(uid: str, app_id: str) -> bool:
-    return bool(r.srem(f'users:{uid}:enabled_plugins', app_id))
+    return bool(r.eval(installs.DISABLE, 3, *installs.keys(uid, app_id), app_id, uid))
 
 
 def is_app_enabled(uid: str, app_id: str) -> bool:
@@ -561,14 +570,6 @@ def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
 
 def set_app_installs_count(app_id: str, count: int) -> None:
     r.set(f'plugins:{app_id}:installs', count)
-
-
-def increase_app_installs_count(app_id: str) -> None:
-    r.incr(f'plugins:{app_id}:installs')
-
-
-def decrease_app_installs_count(app_id: str) -> None:
-    r.decr(f'plugins:{app_id}:installs')
 
 
 def get_apps_installs_count(app_ids: List[str]) -> Dict[str, int]:
@@ -980,6 +981,18 @@ def cache_mcp_api_key(hashed_key: str, user_id: str, ttl: int = 3600) -> None:
     api_key_cache.fill_if_active(r, "mcp", hashed_key, [(f'mcp_api_key:{hashed_key}', user_id)], ttl)
 
 
+@try_catch_decorator
+def mark_app_delivery_settled(delivery_key: str, app_id: str, ttl: int = 7 * 24 * 60 * 60) -> None:
+    """Remember that this app answered this delivery, so a retry owed to another app skips it."""
+    r.set(f'app_delivery_settled:{delivery_key}:{app_id}', '1', ex=ttl)
+
+
+@try_catch_decorator
+def is_app_delivery_settled(delivery_key: str, app_id: str) -> bool:
+    """Whether this app already answered this delivery. A Redis error delivers again rather than never."""
+    return r.exists(f'app_delivery_settled:{delivery_key}:{app_id}') == 1
+
+
 def claim_mcp_key_first_use(key_id: str, ttl: int = 7 * 24 * 60 * 60) -> bool:
     """True for the first caller to report this MCP key's first use (telemetry only).
 
@@ -1210,14 +1223,8 @@ def claim_payment_recovery_notification(uid: str, invoice_id: str) -> bool:
     same invoice. Redis errors deliberately propagate so the webhook remains
     retryable and cannot send without a confirmed claim.
     """
-    return bool(
-        r.set(
-            f'users:{uid}:payment_recovery_notification:{invoice_id}',
-            '1',
-            nx=True,
-            ex=PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS,
-        )
-    )
+    key = f'users:{uid}:payment_recovery_notification:{invoice_id}'
+    return claim_key(r, key, PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS)
 
 
 def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
@@ -1583,8 +1590,10 @@ def try_acquire_user_platform_write_lock(uid: str, platform: str, ttl: int = 600
         return True
 
 
-def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
-    """Mark that user has updated personas (expires at the user's next midnight).
+def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> Optional[str]:
+    """Mark that user has updated personas (expires at the user's next midnight). Returns the mark.
+
+    None: there is one already, for example of a refresh that started at the same moment.
 
     A UTC expiry frees the gate mid-afternoon west of UTC, which hands the user a
     second persona regeneration inside one of their days.
@@ -1595,12 +1604,16 @@ def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
     now = datetime.now(zone)
     tomorrow = datetime.combine(now.date() + timedelta(days=1), _time.min, tzinfo=zone)
     ttl = max(1, int((tomorrow - now).total_seconds()))
-    r.set(f'users:{uid}:persona_updated', '1', ex=ttl)
+    mark = uuid4().hex
+    return mark if r.set(f'users:{uid}:persona_updated', mark, ex=ttl, nx=True) else None
 
 
-def clear_persona_update_timestamp(uid: str) -> None:
-    """Let the next persona refresh run today."""
-    r.delete(f'users:{uid}:persona_updated')
+def clear_persona_update_timestamp(uid: str, mark: Optional[str] = None) -> None:
+    """Let the next persona refresh run today. With ``mark``, only while no other refresh has set its own."""
+    if mark is None:
+        r.delete(f'users:{uid}:persona_updated')
+    else:
+        release_token_lock(f'users:{uid}:persona_updated', mark)
 
 
 def can_update_persona(uid: str) -> bool:
@@ -1666,11 +1679,7 @@ def get_task_share(token: str) -> Optional[Dict[str, Any]]:
 @try_catch_decorator
 def try_accept_task_share(token: str, uid: str) -> bool:
     """Atomically mark a task share as accepted. Returns True on first acceptance, False if already accepted."""
-    key = f'task_share:{token}:accepted'
-    if r.sadd(key, uid) == 1:
-        r.expire(key, TASK_SHARE_TTL)
-        return True
-    return False
+    return claim_member(r, f'task_share:{token}:accepted', uid, TASK_SHARE_TTL)
 
 
 def undo_accept_task_share(token: str, uid: str) -> None:
@@ -1700,14 +1709,12 @@ def get_chat_share(token: str) -> Optional[Dict[str, Any]]:
 
 def try_acquire_daily_summary_lock(uid: str, date: str, ttl: int = 60 * 60 * 2) -> bool:
     """Atomically acquire lock BEFORE expensive LLM work. Returns True if acquired, False if another job instance already holds it."""
-    result = r.set(f'users:{uid}:daily_summary_lock:{date}', '1', ex=ttl, nx=True)
-    return result is not None
+    return claim_key(r, f'users:{uid}:daily_summary_lock:{date}', ttl)
 
 
 def try_acquire_ai_profile_refresh_lock(uid: str, ttl: int = 10 * 60) -> bool:
     """Exclusive in-progress AI-profile refresh for one owner; released when the run ends."""
-    result = r.set(f'users:{uid}:ai_profile_refresh_lock', '1', ex=ttl, nx=True)
-    return result is not None
+    return claim_key(r, f'users:{uid}:ai_profile_refresh_lock', ttl)
 
 
 # The cooldown value also records independent demand while a conversation
@@ -1878,8 +1885,7 @@ def try_acquire_goal_extraction_lock(uid: str, ttl: int = 300) -> bool:
 
 def try_acquire_conversation_goal_lock(uid: str, conversation_id: str, ttl: int = 3600) -> bool:
     """Idempotency lock: one goal extraction per conversation. Returns True if acquired."""
-    result = r.set(f'users:{uid}:conv_goal_lock:{conversation_id}', '1', ex=ttl, nx=True)
-    return result is not None
+    return claim_key(r, f'users:{uid}:conv_goal_lock:{conversation_id}', ttl)
 
 
 def release_conversation_goal_lock(uid: str, conversation_id: str) -> None:
@@ -1901,8 +1907,7 @@ def try_consume_screen_frame_jti(jti: str, ttl: int = APPROVAL_JTI_CONSUME_TTL_S
     defense (contract §5: "atomically consume jti (Redis SETNX with TTL)
     before writing") — it must run before any bytes are written to GCS.
     """
-    result = r.set(f'screen_frame:jti:{jti}', '1', ex=ttl, nx=True)
-    return result is not None
+    return claim_key(r, f'screen_frame:jti:{jti}', ttl)
 
 
 def reserve_screen_frame_adjudication_attempt(
@@ -1919,9 +1924,8 @@ def reserve_screen_frame_adjudication_attempt(
     fingerprint — 409).
     """
     key = f'screen_frame:adjudication:{uid}:{purpose}:{attempt_id}'
-    payload = _serialize_cache_value({'fingerprint': fingerprint, 'response': None})
-    claimed = r.set(key, payload, ex=ttl, nx=True)
-    if claimed:
+    payload = _serialize_cache_value({'fingerprint': fingerprint, 'response': None, 'claim': uuid4().hex})
+    if claim_key(r, key, ttl, value=payload):
         return None
     existing = _deserialize_cache_value(r.get(key))
     if not isinstance(existing, dict):

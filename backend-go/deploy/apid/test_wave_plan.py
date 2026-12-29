@@ -193,7 +193,8 @@ def test_prod_values_load_held_manifest_and_mcp_hosted_after_sync_upload_at_weig
     assert expected["secretEnv"].count(cursor) == 1
     assert [e for e in expected["secretEnv"] if e != cursor] == held["secretEnv"]
     cards = wave_plan.values("developer-cards")
-    assert cards == {**expected, "allowlist": [*expected["allowlist"], "developer-cards"]}
+    dream = {"name": "DREAM_AGENT_ELIGIBILITY", "value": "paid"}
+    assert cards == {**expected, "allowlist": [*expected["allowlist"], "developer-cards"], "env": [dream, *expected["env"]]}
     expected = cards
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
@@ -596,6 +597,20 @@ def test_a_boosted_wave_cannot_take_weight_until_apid_carries_the_boost(monkeypa
         assert wave_plan.current_weight(apply(live, wave_plan.plan(live, name, 0, 10)), name) == 10
 
 
+def test_prod_monthly_usage_settings_match_python():
+    backend = HERE.parents[2] / "backend"
+    env = {entry["name"]: entry["value"] for entry in wave_plan.values("developer-cards")["env"]}
+    for name in ("backend-listen/prod_omi_backend_listen_values.yaml", "pusher/prod_omi_pusher_values.yaml"):
+        values = yaml.safe_load((backend / "charts" / name).read_text())
+        launch, = (entry["value"] for entry in values["env"] if entry["name"] == "SUBSCRIPTION_LAUNCH_DATE")
+        assert env["SUBSCRIPTION_LAUNCH_DATE"] == launch
+    overlay = yaml.safe_load((backend / "deploy/runtime_env/prod.overlay.yaml").read_text())["overlay"]
+    incumbent = overlay["cloud_run"]["services"]["backend"]["env"]
+    assert env["FSR_USAGE_MONTH_TOTAL_EPOCH"] == incumbent["FSR_USAGE_MONTH_TOTAL_EPOCH"]["value"]
+    for key in ("usage_month_total", "usage_month_cache"):
+        assert json.loads(env["FIRESTORE_READ_LEVERS"])[key] == json.loads(incumbent["FIRESTORE_READ_LEVERS"]["value"])[key]
+
+
 def test_boosted_rate_limits_match_python():
     """Each wave route names its Python policy exactly when RATE_LIMIT_BOOST multiplies it
     (backend/route_policy_manifest.yaml, backend/utils/rate_limit_config.py)."""
@@ -942,22 +957,23 @@ def test_gate_refuses_unattributable_observations(obs, name, weight):
 
 
 def test_cli(tmp_path):
-    (tmp_path / "map.json").write_text(json.dumps(snapshot()))
+    live = snapshot(wave_plan.rule(wave_plan.wave("2A"), 10))
+    (tmp_path / "map.json").write_text(json.dumps(live))
     (tmp_path / "obs.json").write_text(json.dumps(observation()))
     apid, python = dumps()
     (tmp_path / "apid.json").write_text(json.dumps(apid))
     (tmp_path / "py.json").write_text(json.dumps(python))
     cli = [sys.executable, HERE / "wave_plan.py"]
     run = lambda *a: json.loads(subprocess.check_output([*cli, *a]))
-    patch = run("plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "10")
-    assert wave_plan.current_weight(apply(snapshot(), patch), "2A") == 10
-    assert run("current", tmp_path / "map.json", "--wave", "2A") == {"wave": "2A", "weight": 0}
+    patch = run("plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "10", "--to-weight", "100")
+    assert wave_plan.current_weight(apply(live, patch), "2A") == 100
+    assert run("current", tmp_path / "map.json", "--wave", "2A") == {"wave": "2A", "weight": 10}
     assert run("gate", tmp_path / "obs.json", "--wave", "2A", "--revision", REVISION, "--weight", "10")["decision"] == "ADVANCE"
     assert run("values", "--wave", "2A") == wave_plan.values("2A")
     audit = run("audit", tmp_path / "apid.json", tmp_path / "py.json")
     assert sorted(audit.pop("path_rule_unsafe")) == sorted(MCP_PATH_WARNINGS)
     assert audit == {"clean": True, "problems": []}
-    python.remove({"method": "GET", "path": "/v1/daily-score"})
+    python.remove({"method": "GET", "path": "/v1/static-map"})
     (tmp_path / "py.json").write_text(json.dumps(python))
     assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
     assert subprocess.run([*cli, "plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "100"],
@@ -1438,7 +1454,7 @@ def test_sync_upload_requires_pinned_env_and_exact_writes(tmp_path):
 
 # --- Graduated routes: the Python handler is deleted -----------------------------------------
 
-@pytest.mark.parametrize("name", ["2B", "2C", "receipts-wait", "2E"])
+@pytest.mark.parametrize("name", ["2A", "2B", "2C", "receipts-wait", "2E"])
 def test_a_wave_with_a_graduated_route_never_goes_below_100(name):
     w = wave_plan.wave(name)
     assert wave_plan.graduated(w)

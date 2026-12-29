@@ -25,3 +25,9 @@ intake:
   chunkRecovery: "count"
   # SCA-10741: also matches the running Deployment. Playback saving stays paused.
   saveSessionAudio: "off"
+  # The key alone opens four routes to the saver. Saving stays off.
+  audioSaverSecret: "go-playback-saver"
+  # SCA-2520: parts are on only for the accounts listed in this ConfigMap, which Release keeps by hand. No list, or an
+  # empty one, means nobody. To stop, empty it and restart the pods: an install never creates, fills or clears it.
+  multipartWrites: "on"
+  multipartWriteCohortConfigMap: "prod-omi-workerd-parts-list"

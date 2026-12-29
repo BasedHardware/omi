@@ -27,3 +27,17 @@ def read_product(reader, *args, **kwargs):
     ):
         return None
     return row
+
+
+def read_live_product(reader, uid, conversation_id, **kwargs):
+    """Check the conversation's current visibility before returning linked items."""
+    from database import conversation_markers
+
+    if kwargs.get('field_paths') is not None:
+        kwargs['field_paths'] = list(dict.fromkeys([*kwargs['field_paths'], 'id', 'deleted']))
+    row = read_product(reader, uid, conversation_id, **kwargs)
+    if row is None or row.get('deleted'):
+        return None
+    ids = conversation_markers.marker_ids(conversation_id, row.get('id'))
+    client, budget = kwargs.get('firestore_client'), kwargs.get('budget')
+    return None if conversation_markers.deleted_ids(uid, ids, client=client, budget=budget, compact=True) else row

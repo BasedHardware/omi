@@ -164,7 +164,7 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  Future<void> parkNativelyThenUnlock({bool proofLags = false}) async {
+  Future<void> parkNativelyThenUnlock({bool proofLags = false, Duration parked = Duration.zero}) async {
     emit(20, 1); // A: before the park, into an open Standard batch file.
     await world.settle();
     expect(lane.eligible, isTrue, reason: 'batch A is open when the park starts');
@@ -189,7 +189,8 @@ void main() {
       await world.settle();
     }
     expect(world.controller.lockedUplinkParkForTesting.nativeActive, isTrue);
-    // B is captured natively. Unlock within the batch grant's two minutes.
+    // B is captured natively, with no Dart burst timer.
+    if (parked != Duration.zero) await world.elapse(parked);
     world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
     await world.settle();
     emit(20, 3); // C: after the native interval.
@@ -327,6 +328,19 @@ void main() {
     await grant();
     await parkNativelyThenUnlock();
     expect(nativeCalls.where((c) => c == 'enterLockedPark'), hasLength(1));
+    expectNoFileSpansNative();
+  });
+
+  test('a long native park hands off the original id and resumes with a fresh listen id', () async {
+    await grant();
+    final original = world.controller.activeRecordingId;
+    final sockets = world.sockets.length;
+    await parkNativelyThenUnlock(parked: const Duration(hours: 4));
+    await world.elapse(const Duration(seconds: 2));
+    expect(nativeArgs.single['recordingSessionId'], original);
+    expect(world.sockets.length, sockets + 1);
+    expect(world.socketRecordingIds.last, isNot(original));
+    expect(world.socketRecordingIds.last, world.controller.activeRecordingId);
     expectNoFileSpansNative();
   });
 

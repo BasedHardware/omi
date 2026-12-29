@@ -13,7 +13,7 @@ final class StubServer: URLProtocol {
     enum Reply { case status(Int, String), offline }
     private static let lock = NSLock()
     private static var replies: [Reply] = []
-    private static var seen: [(token: String, at: Date)] = []
+    private static var seen: [(token: String, at: Date, url: URL)] = []
 
     static func reset(_ next: [Reply]) {
         lock.lock()
@@ -21,7 +21,7 @@ final class StubServer: URLProtocol {
         seen = []
         lock.unlock()
     }
-    static var requests: [(token: String, at: Date)] {
+    static var requests: [(token: String, at: Date, url: URL)] {
         lock.lock()
         defer { lock.unlock() }
         return seen
@@ -32,7 +32,7 @@ final class StubServer: URLProtocol {
     override func stopLoading() {}
     override func startLoading() {
         Self.lock.lock()
-        Self.seen.append((request.value(forHTTPHeaderField: "Authorization") ?? "", Date()))
+        Self.seen.append((request.value(forHTTPHeaderField: "Authorization") ?? "", Date(), request.url!))
         let reply = Self.replies.count > 1 ? Self.replies.removeFirst() : Self.replies[0]
         Self.lock.unlock()
         switch reply {
@@ -287,6 +287,31 @@ struct BatchAudioEnergyTests {
         let background = OmiLockedParkUploader.backgroundConfiguration()
         check(!background.isDiscretionary && background.sessionSendsLaunchEvents && background.allowsCellularAccess)
         check(background.timeoutIntervalForResource == 3600)
+
+        // Only the cut adjoining the live socket may use its identity. Exercise both
+        // the durable stamp and the real URLSession request, including a retry.
+        let parked = uploader()
+        parked.tokenProvider = { _, _, done in done("token") }
+        let writer = OmiBatchAudioWriter(defaults: defaults, uploader: parked)
+        check(writer.enterLockedPark(config))
+        StubServer.reset([accepted, .status(503, ""), accepted])
+        for index in 1...2 {
+            check(writer.handle(peripheralUuid: "DEVICE", serviceUuid: "svc", characteristicUuid: "audio",
+                                value: Data([UInt8(index), 0, 0, 5])))
+            writer.stop("rotate")
+            writer.queue.sync {}
+            eventually("park upload") {
+                (try? FileManager.default.contentsOfDirectory(atPath: dir.path)
+                    .filter { $0.hasSuffix(".uploaded.json") }.count) == index
+            }
+        }
+        let files = writer.exitLockedPark()
+        let stamps = try files.map { try stamp($0)["recordingSessionId"] as? String }
+        let queries = StubServer.requests.map { $0.url.query }
+        precondition(stamps == ["session", nil] && queries == ["recording_session_id=session", nil, nil],
+                     "park stamps=\(stamps), queries=\(queries)")
+        let later = try stamp(files[1])
+        check(later["uid"] as? String == "owner" && later["postHandoff"] as? Bool == true)
 
         // Every cut asks for a token. A 401 forces exactly one refresh.
         var asked: [Bool] = []

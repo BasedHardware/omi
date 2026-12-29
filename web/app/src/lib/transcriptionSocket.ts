@@ -364,22 +364,22 @@ export class TranscriptionSocket {
     let deviceIdHash: string | null;
     let uid: string | undefined;
     try {
-      token = await getIdToken();
+      uid = auth.currentUser?.uid;
+      if (!uid) {
+        throw new Error('Not authenticated');
+      }
+      this.ownerUid ??= uid;
+      if (uid !== this.ownerUid) {
+        throw new Error('Signed in to a different account');
+      }
+
+      token = await getIdToken(uid);
       if (!token) {
         throw new Error('Not authenticated');
       }
       deviceIdHash = await getWebDeviceIdHash();
       if (!deviceIdHash) {
         throw new Error('Browser device identity is unavailable');
-      }
-
-      uid = auth.currentUser?.uid;
-      if (!uid) {
-        throw new Error('User ID not available');
-      }
-      this.ownerUid ??= uid;
-      if (uid !== this.ownerUid) {
-        throw new Error('Signed in to a different account');
       }
     } catch (err) {
       if ((this.state as ConnectionState) !== 'connecting') throw err; // Stopped meanwhile

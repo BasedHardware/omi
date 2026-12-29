@@ -3,6 +3,7 @@
 from google.cloud import firestore
 
 from config.capture_retention import RETAINED_AT
+from database import record_repair_hold as repair_hold
 from config.record_audio import record_identity
 from database._client import run_transactional
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked
@@ -34,7 +35,7 @@ def target_allows_recovery(client, tx, uid, cid):
     """A privacy generation may be cached across a tag-only write. Read just the live marker."""
     target = client.collection('users').document(uid).collection('conversations').document(cid)
     row = target.get(transaction=tx, field_paths=[RETAINED_AT]).to_dict()
-    return row is not None and RETAINED_AT not in row
+    return row is not None and RETAINED_AT not in row and not repair_hold.suppress_transition(uid, cid)
 
 
 def promote(client, namespace, segment, now):

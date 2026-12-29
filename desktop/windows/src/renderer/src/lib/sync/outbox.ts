@@ -200,6 +200,8 @@ export type SyncDeps = {
   post: (req: FromSegmentsRequest) => Promise<{ id: string }>
   /** Recent cloud conversations, newest first (for the unconfirmed dedupe). */
   listRecent: () => Promise<CloudConversationLite[]>
+  /** Count a cloud check that failed as one attempt. */
+  countFailedCheck: (id: string) => Promise<void>
   /** Persist an outbox transition (IPC → SQLite in production). */
   persist: (id: string, patch: ConversationSyncPatch) => Promise<void>
   /** Atomically flip pending/failed/unconfirmed → posting; resolve true iff THIS
@@ -220,7 +222,7 @@ export type SyncOutcome =
  * Drive one conversation through the outbox to a terminal-ish state. Accepts
  * rows in any non-'posting' state ('local_only' rows — backfill — pass through
  * 'pending' first; recover crashed 'posting' rows to 'unconfirmed' before
- * calling, see recoverOrphanedPosting in conversationSync.ts).
+ * calling, see recoverInterruptedPostOn in main/ipc/conversationOutbox.ts).
  */
 export async function syncConversation(
   conv: SyncableConversation,
@@ -248,7 +250,8 @@ export async function syncConversation(
     try {
       cloud = await deps.listRecent()
     } catch (e) {
-      // Can't verify → stay unconfirmed; a later retry re-runs the check.
+      // Can't verify → stay unconfirmed; a later retry re-runs the check, up to the limit.
+      await deps.countFailedCheck(conv.id)
       return { status: 'unconfirmed', error: `dedupe check failed: ${(e as Error).message}` }
     }
     const match = findCloudMatch(

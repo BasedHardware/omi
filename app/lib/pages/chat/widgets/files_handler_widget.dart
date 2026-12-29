@@ -11,6 +11,11 @@ class FilesHandlerWidget extends StatelessWidget {
   final ServerMessage message;
   const FilesHandlerWidget({super.key, required this.message});
 
+  // Fixed, not a share of the window: an unfolded phone is wide and short, and the thumbnails were
+  // taller than their strip.
+  static const double _stripHeight = 104;
+  static const Size _thumbnail = Size(112, 88);
+
   bool _isLocalPath(String? path) {
     if (path == null || path.isEmpty) return false;
     return path.startsWith('/') || path.startsWith('file://');
@@ -23,7 +28,7 @@ class FilesHandlerWidget extends StatelessWidget {
     } else {
       return SizedBox(
         width: MediaQuery.sizeOf(context).width * 0.9,
-        height: MediaQuery.sizeOf(context).height * 0.12,
+        height: _stripHeight,
         child: ListView.separated(
           itemCount: message.files.length,
           shrinkWrap: true,
@@ -43,7 +48,7 @@ class FilesHandlerWidget extends StatelessWidget {
                 decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 margin: const EdgeInsets.only(bottom: 6, top: 2),
-                width: MediaQuery.sizeOf(context).width * 0.32,
+                width: 128,
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -67,8 +72,6 @@ class FilesHandlerWidget extends StatelessWidget {
 
   /// A video shows its poster frame with a play badge and its length.
   Widget _buildVideoThumbnail(BuildContext context, MessageFile file) {
-    final width = MediaQuery.sizeOf(context).width * 0.28;
-    final height = MediaQuery.sizeOf(context).width * 0.22;
     final seconds = (file.videoDurationSeconds ?? 0).round();
     final length = '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
     return Semantics(
@@ -76,7 +79,7 @@ class FilesHandlerWidget extends StatelessWidget {
       image: true,
       child: Stack(
         children: [
-          _thumbnailImage(file.localPreviewPath ?? file.thumbnail, width, height, Icons.videocam),
+          _thumbnailImage(file.localPreviewPath ?? file.thumbnail, Icons.videocam),
           Positioned.fill(
             bottom: 6,
             top: 2,
@@ -104,17 +107,15 @@ class FilesHandlerWidget extends StatelessWidget {
   }
 
   Widget _buildImageThumbnail(BuildContext context, int index) {
-    final width = MediaQuery.sizeOf(context).width * 0.28;
-    final height = MediaQuery.sizeOf(context).width * 0.22;
-    return _thumbnailImage(message.files[index].thumbnail, width, height, Icons.image);
+    return _thumbnailImage(message.files[index].thumbnail, Icons.image);
   }
 
-  Widget _thumbnailImage(String? thumbnail, double width, double height, IconData fallbackIcon) {
+  Widget _thumbnailImage(String? thumbnail, IconData fallbackIcon) {
     Widget fallback() => Container(
           margin: const EdgeInsets.only(bottom: 6, top: 2),
           decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
-          width: width,
-          height: height,
+          width: _thumbnail.width,
+          height: _thumbnail.height,
           child: Center(child: Icon(fallbackIcon, color: OmiColors.textTertiary)),
         );
 
@@ -123,16 +124,16 @@ class FilesHandlerWidget extends StatelessWidget {
       // A local preview can be purged by the OS; fall back instead of a blank tile.
       return Container(
         margin: const EdgeInsets.only(bottom: 6, top: 2),
-        width: width,
-        height: height,
+        width: _thumbnail.width,
+        height: _thumbnail.height,
         decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
         child: ClipRRect(
           borderRadius: OmiRadius.mdAll,
           child: Image.file(
             File(filePath),
             fit: BoxFit.cover,
-            width: width,
-            height: height,
+            width: _thumbnail.width,
+            height: _thumbnail.height,
             errorBuilder: (context, error, stackTrace) => fallback(),
           ),
         ),
@@ -149,12 +150,12 @@ class FilesHandlerWidget extends StatelessWidget {
           borderRadius: OmiRadius.mdAll,
           image: DecorationImage(image: imageProvider, fit: BoxFit.cover),
         ),
-        width: width,
-        height: height,
+        width: _thumbnail.width,
+        height: _thumbnail.height,
       ),
       placeholder: (context, url) => SizedBox(
-        width: width,
-        height: height,
+        width: _thumbnail.width,
+        height: _thumbnail.height,
         child: const Center(child: OmiSpinner(size: OmiSpinnerSize.small)),
       ),
       errorWidget: (context, url, error) => fallback(),

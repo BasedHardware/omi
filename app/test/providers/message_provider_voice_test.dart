@@ -7,12 +7,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/agent_delivery.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/models/plan_storefront.dart';
 import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
-import 'package:omi/utils/app_channel.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -51,6 +53,20 @@ class _TestEnvFields implements EnvFields {
   bool? get useAuthCustomToken => false;
 }
 
+class _Firebase implements AuthTokenGateway {
+  _Firebase(this.uid);
+  String? uid;
+
+  @override
+  AuthUserSnapshot? get currentUser => uid == null ? null : AuthUserSnapshot(uid: uid!);
+
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async => null;
+
+  @override
+  Future<void> signOut() async {}
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -71,6 +87,43 @@ void main() {
     await SharedPreferencesUtil.init();
     await PlatformManager.initializeServices();
   });
+
+  for (final changed in ['the saved account', 'the Firebase account']) {
+    test('a question is not sent once $changed is another one', () async {
+      SharedPreferencesUtil().uid = 'owner';
+      final firebase = _Firebase('owner');
+      AuthService.installLocalHarnessTokenGateway(firebase);
+      addTearDown(() => firebase.uid = null);
+      final saved = Completer<File>();
+      var sends = 0;
+      final provider = MessageProvider(
+        voiceAudioFileSaver: (_, __, ___) => saved.future,
+        voiceReplyStreamer: (_, {language, source, abort}) {
+          sends++;
+          return _answeredVoiceQuestion();
+        },
+      );
+      addTearDown(provider.dispose);
+      Future<VoiceQuestionResult> ask() => provider.sendVoiceMessageStreamToServer([
+            <int>[1]
+          ], codec: BleAudioCodec.opus);
+
+      final asked = ask();
+      if (changed == 'the saved account') {
+        SharedPreferencesUtil().uid = 'someone-else';
+      } else {
+        firebase.uid = 'someone-else';
+      }
+      saved.complete(File('/tmp/unused-voice-question.opus'));
+      expect((await asked).failure, VoiceQuestionFailure.unavailable);
+      expect(sends, 0);
+      expect(provider.messages, isEmpty);
+
+      SharedPreferencesUtil().uid = firebase.uid = 'owner';
+      expect((await ask()).answer, 'Call him on Friday.');
+      expect(sends, 1);
+    });
+  }
 
   test('typed no-speech reply becomes visible and invokes the failure-haptic callback', () async {
     var failureHaptics = 0;
@@ -200,9 +253,35 @@ void main() {
     expect(provider.showTypingIndicator, isFalse);
   });
 
+  test('Omi’s line about a routed question takes the place held for the answer', () async {
+    final line = _voiceRow('line', MessageSender.ai, 'Sent to ChatGPT');
+    final provider = MessageProvider(
+      voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
+      voiceReplyStreamer: (_, {language, source, abort}) async* {
+        yield ServerMessageChunk('question', '', MessageChunkType.message,
+            message: _voiceRow('question', MessageSender.human, 'Book the flight')..routedToAgentName = 'ChatGPT');
+        yield ServerMessageChunk('question', 'ChatGPT', MessageChunkType.routedToAgent,
+            message: line,
+            delivery: const AgentDelivery(
+                agentId: 'agent:chatgpt', agentName: 'ChatGPT', state: AgentDeliveryState.delivered));
+      },
+    );
+    addTearDown(provider.dispose);
+
+    final result = await provider.sendVoiceMessageStreamToServer([
+      <int>[1]
+    ], codec: BleAudioCodec.opus, source: 'pendant');
+
+    expect(result.routedToAgent, isTrue);
+    expect(provider.messages.map((m) => m.id), ['question', 'line']);
+    expect(provider.deliveryOf('question')?.state, AgentDeliveryState.delivered);
+    provider.addMessage(line);
+    expect(provider.messages, hasLength(2), reason: 'a push with the same line adds nothing');
+  });
+
   test('a chat cap does not stop a pendant question for the Lead Agent', () async {
     SharedPreferencesUtil().uid = 'u1';
-    LeadAgentState.instance = LeadAgentState(channel: () => AppChannel.beta, load: () async => null);
+    LeadAgentState.instance = LeadAgentState(load: () async => null);
     addTearDown(() => LeadAgentState.instance = LeadAgentState());
     LeadAgentState.instance.record('key', uid: 'u1');
     var streamCalls = 0;

@@ -53,7 +53,7 @@ class _ChannelChatsPageState extends State<ChannelChatsPage> {
     final channel = link?.channel;
     final name = channel?.displayName ?? '';
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.chatAppsChannelChats(name))),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.chatAppsChannelChats(name))),
       body: switch (_result) {
         null => const OmiLoadingState(),
         ApiFailure(:final problem) =>
@@ -142,7 +142,7 @@ class _ChannelTranscriptPageState extends State<ChannelTranscriptPage> {
     final channel = widget.channel;
     final name = channel?.displayName ?? '';
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(widget.session.hasTitle ? widget.session.title : l10n.chatAppsChatIn(name)),
       ),

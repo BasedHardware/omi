@@ -22,3 +22,6 @@ env:
       configMapKeyRef: {name: dev-omi-backend-config, key: RECORD_TOKEN_LEASE_DEPLOYED_AT}
   - name: LIVE_CAPTURE_WINDOW_MERGE_UNION
     value: "false"
+
+# Enable only with matching pinned Cloud Run and repair writer bindings.
+recordRepairHold: {enabled: false, revision: "", secretName: ""}

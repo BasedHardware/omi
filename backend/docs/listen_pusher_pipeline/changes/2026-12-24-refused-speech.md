@@ -13,6 +13,30 @@ estimate. Report speech within ten seconds of a covered edge separately.
 Redis deduplicates content for 14 days and admits up to 3,000 samples per UTC day. Each sample has a
 20-document budget across lineage, privacy, intakes, jobs and plan reads. Skip incomplete samples.
 
+## Audio the server cannot match
+
+A late upload of the right session and phone is refused with branch `audio_coverage_unproven` when its audio does not match
+the units of the recording. The same 1% of files, at the final 409 only, is counted in
+`omi_record_wal_handoff_refused_speech_unproven_{seconds,files}_total` with the same kinds of seconds, for every recording
+Python holds, also of an account pinned to Go. A recording Go holds gets the same 409 and is not counted: `..._go_refusals_total`
+shows it only as `branch="other"`, for the sampled accounts. An open coverage recovery is not final and is not counted, nor is
+an upload whose audio was not compared because the server already took an original of this recording. An upload that names no
+recording is skipped as `unclear_no_recording`.
+
+As in the older count, "covered" means that the record has audio at that time, not that it is the same audio, and a sample is
+one group of files. If the phone sends a file again in another group, the file can be sampled again.
+
+The refusal is final one hour after the end of the uploaded audio. The recording may still be open then, and its audio that
+is not in a unit yet counts as missing.
+
+A recording is one unit up to its first pause over 30 seconds, and each pause starts another. With more than about ten units
+the reads run out, and the sample is `many_units`, not `measured`. These are the recordings with the most holes, so read
+`many_units` beside `measured`: the measured seconds leave them out.
+
+The coverage check removes the staged files, so a sampled upload keeps hard links from before the check until its answer.
+The links take the one measuring slot of the process for that time, so other samples there can be skipped as `busy`.
+They are removed on every way out.
+
 ## Accounts pinned to Go
 
 Pinned accounts are sampled by account, 5%, then 6% of their files, and counted apart in

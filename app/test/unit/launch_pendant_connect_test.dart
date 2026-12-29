@@ -4,10 +4,13 @@ import 'dart:io';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/core/launch_pendant_connect.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 
 void main() {
   const allowed = ApiSuccess(AccountDeletionStatus());
@@ -45,6 +48,21 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
+  // No clear "this account works", but no `pendingDeletion` either.
+  for (final standing in [AccountStanding.deleting, AccountStanding.onHold, AccountStanding.unknown]) {
+    test('${standing.name} while a deletion waits here: the saved pendant is not started', () async {
+      SharedPreferences.setMockInitialValues({'uid': 'owner'});
+      await SharedPreferencesUtil.init();
+      await putOffDeletion('owner', '', null);
+      final connects = <String>[];
+      final status = ApiSuccess(AccountDeletionStatus(standing: standing));
+      expect(await launch(deletion: status, connects: connects), isFalse);
+      await dropPutOffDeletion('owner');
+      expect(connects, isEmpty);
+      expect(await launch(deletion: status, connects: connects), isTrue, reason: 'as before without one');
+    });
+  }
+
   test('the cold-start cutover fence delays the pendant instead of dropping it', () async {
     final connects = <String>[];
     final cutover = ValueNotifier(false);
@@ -59,6 +77,18 @@ void main() {
     cutover.value = true;
     await pumpEventQueue();
     expect(connects, ['connect']);
+  });
+
+  test('everything that starts for an account asks opensAccount, not only whether the deletion can be undone', () {
+    const answer = {'lib/backend/http/api/account_deletion.dart', 'lib/services/auth/put_off_deletion.dart'};
+    final readers = [
+      for (final file in Directory('lib').listSync(recursive: true).whereType<File>())
+        if (file.path.endsWith('.dart') &&
+            !answer.contains(file.path) &&
+            file.readAsStringSync().contains(RegExp(r'\b(data|status|deletion)\.pendingDeletion\b')))
+          file.path,
+    ];
+    expect(readers, isEmpty);
   });
 
   test('a disposed shell stops waiting on a fence that never lifts', () async {
@@ -131,6 +161,37 @@ void main() {
           async.elapse(const Duration(seconds: 1));
           expect((result, asks.length, connects.length), (true, 9, 1));
         }
+      });
+    }
+  });
+
+  // The user has the app open on a network that carries nothing. Once it does, the pendant must not wait a minute.
+  test('a read nothing answered is asked again within seconds, however long it takes', () {
+    for (final kind in [ApiProblemKind.transport, ApiProblemKind.authTransient]) {
+      fakeAsync((async) {
+        var online = false;
+        var asks = 0;
+        final connects = <String>[];
+        connectSavedPendantAtLaunch(
+          signedIn: true,
+          owner: () => 'owner',
+          deletion: ({bool refresh = false}) async {
+            asks++;
+            return online ? allowed : ApiFailure(ApiProblem(kind));
+          },
+          cutover: ValueNotifier(true),
+          cutoverAllows: () => true,
+          opensHome: () => true,
+          active: () => true,
+          disposed: Completer<void>().future,
+          connect: () async => connects.add('connect'),
+        );
+        async.elapse(const Duration(minutes: 10));
+        expect(connects, isEmpty);
+        expect(asks, inInclusiveRange(100, 125), reason: 'at most one try every 5 s');
+        online = true;
+        async.elapse(const Duration(seconds: 5));
+        expect(connects, ['connect']);
       });
     }
   });

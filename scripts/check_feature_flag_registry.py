@@ -293,6 +293,14 @@ def check_settlements(registry, today, errors, *, base=None):
         errors.append(f"{key}: promote or delete by {due} UTC (owner {row['owner']})")
 
 
+def row_changed(row, previous):
+    """Whether a PR changed the flag itself. Shortening its notes, to take a private
+    figure out of this public file, does not reopen an overdue deadline."""
+    if previous is None or len(row.get("notes", "")) >= len(previous.get("notes", "")):
+        return row != previous
+    return {**row, "notes": ""} != {**previous, "notes": ""}
+
+
 def check_expiry(base, registry, today, errors, *, rulings=None, base_rulings=None):
     check_settlements(registry, today, errors, base=base)
 
@@ -325,7 +333,7 @@ def check_expiry(base, registry, today, errors, *, rulings=None, base_rulings=No
     overdue = expired(current.values(), rulings)
     # Diff-scoped ratchet: fail only when this PR adds or modifies an expired row (never fail
     # unrelated PRs on untouched grandfathered rows rolling past midnight UTC).
-    changed = sorted(key for key in overdue if key not in old_overdue or current[key] != old.get(key))
+    changed = sorted(key for key in overdue if key not in old_overdue or row_changed(current[key], old.get(key)))
     if changed:
         errors.append(
             f"{REGISTRY_PATH}: {len(overdue)} expired ({len(changed)} added or modified), retire {', '.join(changed)}. "
@@ -701,7 +709,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
         touched = {
             key
             for key, entry in flags.items()
-            if entry != base_flags.get(key) or rulings.get(key) != old_rulings.get(key)
+            if row_changed(entry, base_flags.get(key)) or rulings.get(key) != old_rulings.get(key)
         }
         touched.update(alias_to_key.get(key, key) for key in added_read_keys(root, base_sha, reads, known))
         # Retain the prior deadlines in the report when a still-read baseline row is removed.

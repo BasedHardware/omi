@@ -233,6 +233,8 @@ void main() {
       expect(await world.controller.clearUserData(accountDeleted: true), isTrue);
       expect(input.stopped, isTrue);
       expect(world.controller.canStartPhoneMic, isFalse);
+      world.controller.accountRestored('other');
+      expect(world.controller.canStartPhoneMic, isFalse);
       expect(published, isEmpty);
       if (restart) {
         world.killProcess();
@@ -246,6 +248,10 @@ void main() {
       expect(await otherAudio.exists(), isTrue);
       expect(await otherJournal.exists(), isTrue);
       expect(world.wal.syncs.phone.testWals.where((w) => w.ownerUid == 'deleted'), isEmpty);
+      if (!restart) {
+        world.controller.accountRestored('deleted');
+        expect(world.controller.canStartPhoneMic, isTrue);
+      }
     });
   }
 

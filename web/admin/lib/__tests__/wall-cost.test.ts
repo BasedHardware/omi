@@ -385,10 +385,10 @@ describe("all-in cost", () => {
   });
 
   it("floors a partial infra run rate at the dated fallback, still labelled partial (Luna r2 P1)", () => {
-    // The ledger starts 2026-07-04; the $12,000 Modal wire of 2026-01-08
-    // (≈$1,000/mo) predates it, so until the 400-day backfill a partial row
-    // sees only the ≈$114/mo Cloudflare + Hetzner slice (≈$3.75/day). That is
-    // a floor, never a replacement for the $1,114/mo constant carrying the
+    // The ledger starts 2026-07-04; an annual wire
+    // predates it, so until the 400-day backfill a partial row
+    // sees only the monthly bills ($3.75/day here). That is
+    // a floor, never a replacement for the constant carrying the
     // known wire: the day shows max(measured, constant) and stays partial.
     const { daily } = allInCost(
       days,
@@ -793,13 +793,13 @@ describe("FinOps book history: failed-run gaps", () => {
     );
 
   it("repeats the earlier book across a missing run of up to 3 days, marked", () => {
-    // 12-16 and 12-17 runs failed (2026-12-16/17); the book moved +1.9%.
+    // 12-16 and 12-17 runs failed (2026-12-16/17).
     const h = book([
-      ["2026-12-15", 102_845],
-      ["2026-12-18", 104_760],
+      ["2026-12-15", 50_000],
+      ["2026-12-18", 50_950],
     ]);
-    expect(h.mrr["2026-12-16"]).toEqual({ unlimited: 102_845 });
-    expect(h.mrr["2026-12-17"]).toEqual({ unlimited: 102_845 });
+    expect(h.mrr["2026-12-16"]).toEqual({ unlimited: 50_000 });
+    expect(h.mrr["2026-12-17"]).toEqual({ unlimited: 50_000 });
     expect(h.carriedFrom).toEqual({
       "2026-12-16": "2026-12-15",
       "2026-12-17": "2026-12-15",
