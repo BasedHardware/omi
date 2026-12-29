@@ -669,6 +669,8 @@ class TestConversationWriteWiring:
         db.collection.side_effect = lambda name: open_account if name == "account_deletions" else users
         monkeypatch.setattr(conversations_db, "db", db)
         monkeypatch.setattr(conversations_db.firestore, "transactional", lambda fn: fn)
+        monkeypatch.setattr(conversations_db, "get_firestore_client", lambda: db)
+        conversation_ref._snapshot.update_time = None
         return sync, delete, conversation_ref
 
     def test_discard_marks_and_syncs(self, wired):
