@@ -8,6 +8,11 @@
             compatible = "zephyr,retained-ram";
             reg = <0x2006ff00 0x40>;
         };
+        /* Above every MCUboot allocation, see src/safe_mode.ld. */
+        retained_batch_ram: memory@2006b000 {
+            compatible = "zephyr,retained-ram";
+            reg = <0x2006b000 0x4000>;
+        };
     };
 };
 
