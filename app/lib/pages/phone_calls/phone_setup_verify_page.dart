@@ -107,7 +107,7 @@ class _PhoneSetupVerifyPageState extends State<PhoneSetupVerifyPage> with Single
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: OmiPageBar(isStep: true, leading: const OmiBackButton()),
+      appBar: const OmiPageBar(isStep: true, leading: OmiBackButton()),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl),

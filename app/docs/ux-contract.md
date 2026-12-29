@@ -111,7 +111,7 @@ holding a closed Duo.
   is that `AppBar` on an ordinary phone and fills the rail beside the column: `leading` and actions
   that are symbols go there, the title and actions with words stay. Wrap a symbol that is not an
   `OmiIconButton` in `OmiSymbol`, and one that belongs beside its title in `OmiStaysInPage`.
-- One step of a flow (a setup, a form, leaving Omi) passes `isStep: true`: Back only.
+- One step of a flow (a setup, a form, leaving Omi) passes `isStep: true`: Back and the page's own actions, without Home, Tasks and Ask Omi.
 - Symbols only. A control that needs its word stays in the page: a recording's Finish, so reaching for
   Ask Omi never ends a recording.
 - A page with no such bar (Home, a conversation, chat, recording, search) opts in with

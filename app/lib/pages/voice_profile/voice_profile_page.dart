@@ -51,7 +51,7 @@ class _VoiceProfilePageState extends State<VoiceProfilePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: OmiPageBar(leading: const OmiBackButton()),
+      appBar: const OmiPageBar(leading: OmiBackButton()),
       body: TeachVoiceView(
         deviceConnected: _deviceConnected,
         onDone: _done,
