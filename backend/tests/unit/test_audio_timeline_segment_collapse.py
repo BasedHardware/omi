@@ -32,6 +32,7 @@ import httpx
 import numpy as np
 import pytest
 
+from tests.unit.fixtures.live_stt_registry import enabled_live_targets
 import utils.stt.parakeet_window as window
 import utils.stt.live_session as live_session_module
 import utils.stt.provider_resilience as provider_resilience
@@ -57,6 +58,8 @@ def runtime(monkeypatch):
     monkeypatch.setenv('PARAKEET_WINDOW_ALLOCATION_PERCENT', '100')
     monkeypatch.setenv('PARAKEET_WINDOW_MAX_SESSIONS', '1')
     monkeypatch.setenv('HOSTED_PARAKEET_API_URL', 'http://tdt.invalid')
+    # These tests exercise timestamp translation after admission, not pool telemetry.
+    monkeypatch.setattr(window.batch_pressure, 'allows', lambda *_: True)
     monkeypatch.setenv('PARAKEET_WINDOW_PACE_SECONDS', '6')
     monkeypatch.setenv('SONIOX_API_KEY', 'test')
     monkeypatch.setenv('MODULATE_API_KEY', 'test')
@@ -86,12 +89,26 @@ def runtime(monkeypatch):
         yield
 
     monkeypatch.setattr(window, 'get_stt_semaphore', semaphore)
+
     # Window scheduling uses loop-time pacing; the repro feeds audio as fast
-    # as the pump can post, so pacing sleeps collapse to a yield. The idle
+    # as the pump can post, so pacing waits collapse to a yield. The idle
     # flush is real-time based and would fire mid-feed depending on host
     # speed; pin it out so the post sequence is exactly: pace post, drain post.
-    monkeypatch.setattr(window.asyncio, 'sleep', lambda _delay: REAL_SLEEP(0))
+    async def pacing(_event, _delay):
+        await REAL_SLEEP(0)
+        return False
+
+    monkeypatch.setattr(window, 'wait_for_event', pacing)
     monkeypatch.setattr(window, 'IDLE_FLUSH_SECONDS', 3600.0)
+    # Timestamp repros choose explicit pause/drain windows. Normal automatic
+    # VAD pause scheduling is covered end-to-end in test_parakeet_window_live.
+    finalize = window.WindowedParakeetSocket.finalize
+
+    def explicit_finalize_only(self, *, vad_pause=False):
+        if not vad_pause:
+            finalize(self)
+
+    monkeypatch.setattr(window.WindowedParakeetSocket, 'finalize', explicit_finalize_only)
 
 
 class SeqClient:
@@ -149,8 +166,8 @@ async def _feed(receiver, socket, pattern, *, chunk=0.5):
     exactly the way ``flush_live_stt_buffer`` does.
     """
     timeline = receiver.capture_timeline
-    wall = T0
-    mono = 0.0
+    mono = timeline.last_monotonic or 0.0
+    wall = T0 + mono
     for seconds, speech in pattern:
         pcm = (b'\x01\x00' if speech else b'\x00\x00') * int(chunk * RATE)
         for _ in range(int(seconds / chunk)):
@@ -178,12 +195,10 @@ async def _wait_posts(client, count: int) -> None:
 async def _drive_window_session(monkeypatch, *, v2: bool):
     """Real receiver -> managed chain -> window leg -> fake TDT server.
 
-    Post sequence is deterministic: pace pinned far above the audio length, so
-    the only posts are the gate's hangover-finalize pause post (triggered on
-    the second silence chunk, running just after speech resumes) and the drain
-    post. Audio: 6 s speech, 1 s delivered silence, 3 s speech -> gated spans
-    [0, 6.5] and [6.5, 9.5] over capture [0, 6.5] and [7.0, 9.5], anchor 4.5
-    after the pause post emits the first sentence.
+    Pace is pinned above the audio length. Explicit raw-socket finalize
+    selects the pause job, followed by the drain job. Automatic VAD finalize
+    is pinned out by the timestamp fixture. Gated audio remains [0, 6.5] then
+    [6.5, 9.5], with capture gap [6.5, 7]. The sentence anchor advances to 4.5.
     """
     receiver = _receiver(monkeypatch, v2=v2)
     monkeypatch.setenv('PARAKEET_WINDOW_PACE_SECONDS', '600')
@@ -206,8 +221,10 @@ async def _drive_window_session(monkeypatch, *, v2: bool):
     assert await receiver.initialize_stt()
     socket = receiver.stt_socket
     assert isinstance(socket.raw, window.WindowedParakeetSocket)
-    await _feed(receiver, socket, [(6, True), (1, False), (3, True)])
+    await _feed(receiver, socket, [(6, True), (1, False)])
+    socket.raw.finalize()  # Explicit pause isolates timestamp handling from VAD flush policy.
     await _wait_posts(client, 1)
+    await _feed(receiver, socket, [(3, True)])
     await socket.drain_and_close()
     assert len(client.requests) == 2
     return receiver
@@ -271,16 +288,12 @@ def _window_drops(reason: str) -> float:
 async def _drive_beyond_window_session(monkeypatch, *, v2: bool):
     """A later window whose ONLY phrase is timestamped past the posted dur.
 
-    Audio: 6 s speech, 1 s silence, 3 s speech, 1 s silence, 3 s speech (0.5 s
-    chunks). The gate re-sends its pre-roll when speech resumes, so the
-    forwarded stream is contiguous with capture time 1:1. Post sequence:
-    pause post over [0, 7.5] emits 'One.' (anchor 4.5); pause post over
-    [4.5, 11.5] whose only response segment is drifted past the 7 s duration;
-    drain post over [4.5, 13]. With the anchor held after the drift drop the
-    drain re-posts the dropped audio and the phrase is located in-window;
-    without the hold the pause post's decision consumed the audio at 11.5 s
-    and the drain's own response then fell beyond ITS window — the text was
-    gone for good and the drop metric counted twice.
+    Explicit raw-socket finalize selects each pause job. The
+    first post covers [0, 6.5] and emits 'One.' (anchor 4.5). The second
+    covers [4.5, 10], with its sole phrase beyond the 5.5 s duration. The
+    drain re-posts [4.5, 13], locating the dropped phrase inside the window.
+    Holding the anchor preserves that audio; advancing after the drift drop
+    would permanently lose it. Capture gaps are [6.5, 7] and [10.5, 11].
     """
     receiver = _receiver(monkeypatch, v2=v2)
     monkeypatch.setenv('PARAKEET_WINDOW_PACE_SECONDS', '600')
@@ -291,7 +304,7 @@ async def _drive_beyond_window_session(monkeypatch, *, v2: bool):
     client = SeqClient(
         [
             {'segments': [{'text': 'One.', 'start': 0.3, 'end': 4.5}]},
-            # Window [4.5, 11.5], dur 7: the only phrase is drifted past dur.
+            # Window [4.5, 10], dur 5.5: the sole phrase drifts past duration.
             {'segments': [{'text': 'Three.', 'start': 7.5, 'end': 9.0}]},
             # Drain post over the re-posted window: the phrase is located
             # window-relative [2.5, 3.4] -> stream [7.0, 7.9].
@@ -303,8 +316,13 @@ async def _drive_beyond_window_session(monkeypatch, *, v2: bool):
     assert await receiver.initialize_stt()
     socket = receiver.stt_socket
     assert isinstance(socket.raw, window.WindowedParakeetSocket)
-    await _feed(receiver, socket, [(6, True), (1, False), (3, True), (1, False), (3, True)])
+    await _feed(receiver, socket, [(6, True), (1, False)])
+    socket.raw.finalize()  # Explicit pause isolates timestamp handling from VAD flush policy.
+    await _wait_posts(client, 1)
+    await _feed(receiver, socket, [(3, True), (1, False)])
+    socket.raw.finalize()
     await _wait_posts(client, 2)
+    await _feed(receiver, socket, [(3, True)])
     await socket.drain_and_close()
     assert len(client.requests) == 3
     return receiver
@@ -331,11 +349,11 @@ async def test_window_beyond_window_phrase_is_reposted_not_lost(monkeypatch):
     first = receiver.collected[0]
     assert first['start'] == pytest.approx(timeline.wall(int(0.3 * RATE)))
     assert first['end'] == pytest.approx(timeline.wall(int(4.5 * RATE)))
-    # The drain response locates the phrase at stream [7.0, 7.9]; the gate's
-    # pre-roll re-sends keep the forwarded stream contiguous with capture.
+    # The drain response locates provider [7.0, 7.9] in the second speech
+    # span, mapping through the first capture-silence gap to [7.5, 8.4].
     phrase = receiver.collected[1]
-    assert phrase['start'] == pytest.approx(timeline.wall(int(7.0 * RATE)))
-    assert phrase['end'] == pytest.approx(timeline.wall(int(7.9 * RATE)))
+    assert phrase['start'] == pytest.approx(timeline.wall(int(7.5 * RATE)))
+    assert phrase['end'] == pytest.approx(timeline.wall(int(8.4 * RATE)))
     # The drop stays counted: the hold recovers the text, it does not hide
     # the decoder drift.
     assert _window_drops('timestamp_beyond_window') == drops_before + 1
@@ -434,55 +452,6 @@ class TestTranslatorDegenerateIntervals:
         assert translated[0]['_capture_end_sample'] == RATE + 1
         assert translator.rejected_segments == 0
 
-    @pytest.mark.parametrize('record_later_send', [False, True])
-    def test_point_at_previous_span_end_before_elapsed_gap_is_unplaced(self, monkeypatch, record_later_send):
-        monkeypatch.setenv('SONIOX_ELAPSED_AXIS', 'on')
-        timeline = CaptureTimeline(sample_rate=RATE)
-        timeline.accept(b'\x01\x00' * RATE, arrival_wall=T0, arrival_monotonic=0.0)
-        translator = ProviderEpochTranslator(timeline, RATE, project_times=True)
-        translator.provider_label = 'soniox'
-        translator.note_accepted(0, RATE)
-        if record_later_send:
-            timeline.accept(b'\x01\x00' * RATE, arrival_wall=T0 + 10, arrival_monotonic=10.0)
-            translator.note_accepted(RATE, RATE)
-        result = translator.translate([{'start': 1.0, 'end': 1.0, 'text': 'resume'}])
-        assert result[0]['audio_alignment'] == 'unplaced'
-        assert '_capture_start_sample' not in result[0]
-
-    @pytest.mark.parametrize('project_times', [False, True])
-    def test_shadow_measures_elapsed_candidate_with_off_identical_windows(self, monkeypatch, project_times):
-        timeline = CaptureTimeline(sample_rate=RATE)
-        timeline.accept(b'\x01\x00' * RATE, arrival_wall=T0, arrival_monotonic=0.0)
-        gate = vad_gate.VADStreamingGate(sample_rate=RATE, mode='active')
-        gate.process_audio(b'\x01\x00' * RATE, T0, start_sample=0)
-        seen = []
-        monkeypatch.setenv('SONIOX_ELAPSED_AXIS', 'shadow')
-        translator = ProviderEpochTranslator(timeline, RATE, project_times=project_times)
-        monkeypatch.setenv('SONIOX_ELAPSED_AXIS', 'off')
-        baseline = ProviderEpochTranslator(timeline, RATE, project_times=project_times)
-        translator.provider_label = 'soniox'
-        baseline.provider_label = 'soniox'
-        translator.set_validation_callback(
-            lambda provider, interval: seen.append(
-                (provider, gate.classify_capture_speech(*interval) if interval else 'unknown')
-            )
-        )
-        translator.note_accepted(0, RATE)
-        baseline.note_accepted(0, RATE)
-        timeline.accept(b'\x01\x00' * RATE, arrival_wall=T0 + 10, arrival_monotonic=10.0)
-        gate.process_audio(b'\x01\x00' * RATE, T0 + 10, start_sample=RATE)
-        translator.note_accepted(RATE, RATE)
-        baseline.note_accepted(RATE, RATE)
-        original = [{'start': 1.2, 'end': 1.5, 'text': 'later'}]
-        result = translator.translate(original)
-        assert result == baseline.translate(original)
-        assert result[0]['_capture_start_sample'] == int(1.2 * RATE)
-        assert result[0]['_capture_end_sample'] == int(1.5 * RATE)
-        assert result[0]['text'] == 'later'
-        assert seen == [('soniox', 'unknown')]
-        translator.translate([{'start': 10.2, 'end': 10.5, 'text': 'elapsed candidate'}])
-        assert seen[-1] == ('soniox', 'on_speech')
-
     def test_vad_validation_outcomes_and_modulate_control(self):
         gate = vad_gate.VADStreamingGate(sample_rate=RATE, mode='shadow')
         gate.process_audio(b'\x00\x00' * RATE, T0, start_sample=0)
@@ -505,8 +474,7 @@ class TestTranslatorDegenerateIntervals:
         translator.translate([{'start': 1.1, 'end': 1.4, 'text': 'control'}])
         assert seen == [('modulate', 'on_speech')]
 
-    def test_send_owner_callback_receives_each_capture_span(self, monkeypatch):
-        monkeypatch.setenv('SONIOX_ELAPSED_AXIS', 'shadow')
+    def test_send_owner_callback_receives_each_capture_span(self):
         timeline = self._timeline()
         calls = []
         translator = ProviderEpochTranslator(
@@ -751,6 +719,7 @@ class _RecordingSocket(STTSocket):
 )
 async def test_managed_prod_order_mints_fresh_epoch_after_failover(monkeypatch, first, second):
     """Drive the configured live-chain callback/leg rather than a bare translator."""
+    enabled_live_targets(monkeypatch)
     from utils.audio import AudioRingBuffer
 
     monkeypatch.setattr(st, 'stt_service_models', ['modulate-velma-2', 'soniox', 'dg-nova-3', 'parakeet'])
@@ -846,8 +815,8 @@ async def test_managed_prod_order_mints_fresh_epoch_after_failover(monkeypatch, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('gap_seconds', [5, 9, 34])
-async def test_managed_soniox_elapsed_axis_covers_vad_gaps_without_extra_audio(monkeypatch, gap_seconds):
-    """Soniox elapsed offsets map through accepted sends while VAD stays gated.
+async def test_managed_soniox_compact_axis_covers_vad_gaps_without_extra_audio(monkeypatch, gap_seconds):
+    """Soniox compact offsets map through accepted sends while VAD stays gated.
 
     Exercise the receiver, managed-chain constructor, real VAD state machine,
     and Soniox's final-token parser. Only provider IO and Silero are doubles.
@@ -855,7 +824,7 @@ async def test_managed_soniox_elapsed_axis_covers_vad_gaps_without_extra_audio(m
     300 ms pre-roll budget evicts a 500 ms silent frame. Verify PCM independently of the
     clock ledger so a billing-changing passthrough cannot satisfy this test.
     """
-    monkeypatch.setenv('SONIOX_ELAPSED_AXIS', 'on')
+    monkeypatch.setenv('SONIOX_WIRE_LEDGER', 'false')
     monkeypatch.setattr(st, 'stt_service_models', ['soniox'])
     monkeypatch.setattr(live_session_module, 'is_gate_enabled', lambda: True)
     monkeypatch.setattr(live_session_module, 'vad_gate_mode', lambda **kwargs: 'active')
@@ -894,7 +863,7 @@ async def test_managed_soniox_elapsed_axis_covers_vad_gaps_without_extra_audio(m
     adapter._stream_transcript = raw_sockets[0].callback
     adapter._preseconds = 0
     adapter._pending_segment = None
-    start_ms = int((2 + gap_seconds + 0.2) * 1000)
+    start_ms = 6200
     adapter._handle_tokens([{'text': 'after pause ', 'start_ms': start_ms, 'end_ms': start_ms + 500, 'is_final': True}])
     await REAL_SLEEP(0)
     assert b''.join(raw_sockets[0].payloads) == (
@@ -902,14 +871,23 @@ async def test_managed_soniox_elapsed_axis_covers_vad_gaps_without_extra_audio(m
     )
     assert raw_sockets[0].sent_samples == 7 * RATE
     assert raw_sockets[0].finalizations >= 1
-    assert receiver.stt_socket._send_tracker.send_map.last_provider_sample == (3 + gap_seconds) * RATE
+    assert receiver.stt_socket._send_tracker.send_map.last_provider_sample == 7 * RATE
     assert len(receiver.collected) == 1
     assert receiver.collected[0].get('audio_alignment') != 'unplaced'
     assert receiver.collected[0]['start'] == pytest.approx(T0 + 2 + gap_seconds + 0.2)
     assert receiver.collected[0]['end'] == pytest.approx(T0 + 2 + gap_seconds + 0.7)
     assert receiver.stt_socket._send_tracker.rejected_segments == 0
-    # A token placed in the withheld interval has no accepted PCM behind it.
-    adapter._handle_tokens([{'text': 'no audio ', 'start_ms': 6200, 'end_ms': 6400, 'is_final': True}])
+    # An elapsed-looking offset beyond compact sends has no accepted PCM behind it.
+    adapter._handle_tokens(
+        [
+            {
+                'text': 'no audio ',
+                'start_ms': (2 + gap_seconds) * 1000 + 200,
+                'end_ms': (2 + gap_seconds) * 1000 + 400,
+                'is_final': True,
+            }
+        ]
+    )
     await REAL_SLEEP(0)
     assert receiver.collected[-1]['text'] == 'no audio'
     assert receiver.collected[-1]['audio_alignment'] == 'unplaced'

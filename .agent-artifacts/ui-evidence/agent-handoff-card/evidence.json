@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: the same requests with only a label under the message, light and dark.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-sent-and-connect.png",
+      "platform": "mobile-ios",
+      "description": "A request sent to ChatGPT, one sent to the person's own agent, and one with no agent connected, light and dark.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-not-delivered.png",
+      "platform": "mobile-ios",
+      "description": "Requests that did not arrive, a queued one, and a card under Omi's own answer, light and dark.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-large-text.png",
+      "platform": "mobile-ios",
+      "description": "The cards with 200% text.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-question.png",
+      "platform": "mobile-ios",
+      "description": "Omi asks before a request goes to an agent the person did not choose, light and dark.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-question-answered.png",
+      "platform": "mobile-ios",
+      "description": "The same questions after a yes and after a no, light and dark.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-question-takes-button.png",
+      "platform": "mobile-ios",
+      "description": "The second question is for a person who chose Omi for the pendant button: the card says that a yes gives the button to ChatGPT.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-button-moved.png",
+      "platform": "mobile-ios",
+      "description": "After that yes: one press of the pendant now talks to ChatGPT, and Undo gives the button back to Omi.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-unconfirmed.png",
+      "platform": "mobile-ios",
+      "description": "Claude may have the request although no answer came back, so there is no Try Again.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-included-in-a-later-request.png",
+      "platform": "mobile-ios",
+      "description": "A request without an answer whose words went along with a later one: its card has no buttons any more and says so.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

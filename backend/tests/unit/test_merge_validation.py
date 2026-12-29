@@ -27,6 +27,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from models import finalization_owner
 from testing.import_isolation import load_module_fresh, stub_modules
 
 _BACKEND = Path(__file__).resolve().parents[2]
@@ -36,16 +37,32 @@ _BACKEND = Path(__file__).resolve().parents[2]
 def merge():
     """Load a fresh merge_conversations against stubbed database/models/memory chains."""
     database_pkg = ModuleType("database")
-    database_pkg.__path__ = []  # type: ignore[attr-defined]
+    database_pkg.__path__ = [str(_BACKEND / 'database')]  # type: ignore[attr-defined]
 
     client_stub = ModuleType("database._client")
     client_stub.db = MagicMock(name="db")
+    client_stub.get_firestore_client = MagicMock(name="get_firestore_client")
 
     conversations_stub = ModuleType("database.conversations")
     conversations_stub.get_conversation = MagicMock(return_value=None)
 
+    # merge_conversations now also imports the deletion-intent module at module
+    # scope; the pure validation surface never calls it, so a MagicMock client
+    # keeps the import graph hermetic.
+    tombstones_stub = ModuleType("database.conversation_tombstones")
+    tombstones_stub.db = MagicMock(name="tombstone-db")
+    tombstones_stub.COLLECTION = "deleted_conversations"
+    tombstones_stub.is_deleted = MagicMock(return_value=False)
+    tombstones_stub.record_deletion = MagicMock()
+
+    # Audio custody is used during merge execution, outside this validation
+    # fixture. Keep its Firestore imports behind the scoped stub boundary.
+    record_audio_stub = ModuleType("database.record_audio")
+    record_audio_stub.fence_record_audio_removal = MagicMock(return_value=False)
+
     vector_db_stub = ModuleType("database.vector_db")
     vector_db_stub.delete_vector = MagicMock()
+    vector_db_stub.delete_action_item_vectors_batch = MagicMock()
 
     redis_db_stub = ModuleType("database.redis_db")
     users_stub = ModuleType("database.users")
@@ -66,6 +83,7 @@ def merge():
 
     cloud_tasks_stub = ModuleType("utils.cloud_tasks")
     cloud_tasks_stub.is_audio_merge_dispatch_enabled = MagicMock(return_value=False)
+    cloud_tasks_stub.is_conversation_batch_purge_dispatch_configured = MagicMock(return_value=False)
 
     # The lifecycle service owns writes used only by perform_merge_async. The
     # pure validation surface under test must not import its database graph.
@@ -113,17 +131,28 @@ def merge():
     for _name in ["canonical_intake_is_fenced", "historical_source_conversation_ids", "retraction_can_be_skipped"]:
         setattr(retraction_scope_stub, _name, MagicMock())
 
+    # merge_conversations imports the record-audio removal fence at module scope; its real
+    # module pulls the pipeline ledger and Firestore client, which the pure validation
+    # surface never touches.
+    record_audio_stub = ModuleType("database.record_audio")
+    record_audio_stub.fence_record_audio_removal = MagicMock()
+
     fakes: dict[str, ModuleType] = {
         "database": database_pkg,
         "database._client": client_stub,
         "database.conversations": conversations_stub,
+        "database.conversation_tombstones": tombstones_stub,
+        "database.conversations_v3_backfill_runs": ModuleType("database.conversations_v3_backfill_runs"),
+        "database.record_audio": record_audio_stub,
         "database.vector_db": vector_db_stub,
         "database.redis_db": redis_db_stub,
+        "database.record_audio": record_audio_stub,
         "database.users": users_stub,
         "utils.cloud_tasks": cloud_tasks_stub,
         "utils.conversations.lifecycle": lifecycle_stub,
         "utils.other.storage": storage_stub,
         "models": models_pkg,
+        "models.finalization_owner": finalization_owner,
         "utils.memory.memory_service": memory_service_stub,
         "utils.memory.memory_system": memory_system_stub,
         "utils.memory.canonical_activation": canonical_activation_stub,
@@ -239,6 +268,20 @@ class TestValidateGateChecks:
         ok, err, warn = merge.validate_merge_compatibility([])
         assert ok is False
         assert "At least 2" in err
+
+    def test_rejects_duplicate_conversations(self, merge):
+        convs = [_conv("c1"), _conv("c1")]
+        ok, err, warn = merge.validate_merge_compatibility(convs)
+        assert ok is False
+        assert "duplicate" in err.lower()
+        assert warn is None
+
+    def test_rejects_duplicate_conversations_mixed(self, merge):
+        convs = [_conv("c1"), _conv("c2"), _conv("c1")]
+        ok, err, warn = merge.validate_merge_compatibility(convs)
+        assert ok is False
+        assert "duplicate" in err.lower()
+        assert warn is None
 
     def test_rejects_locked_conversation(self, merge):
         convs = [_conv("c1", locked=True), _conv("c2")]
@@ -496,10 +539,10 @@ class TestMergeTranscriptSegments:
         assert len(merged) == 2
         assert merged[0]["start"] == 0.0
         assert merged[0]["end"] == 5.0
-        # Cumulative offset = 5.0 (max end of c1); gap = 60-30 = 30s.
-        # c2's seg starts at 0.0 → offset 35.0.
-        assert merged[1]["start"] == 35.0
-        assert merged[1]["end"] == 40.0
+        # Wall-clock offset = c2.started_at - c1.started_at = 60s.
+        # c2's seg starts at 0.0 → offset 60.0.
+        assert merged[1]["start"] == 60.0
+        assert merged[1]["end"] == 65.0
 
     def test_inputs_post_normalisation_string_origin_does_not_crash(self, merge):
         # Simulates the exact path perform_merge_async takes: it now calls
@@ -522,8 +565,8 @@ class TestMergeTranscriptSegments:
         normalized = merge._normalize_conversation_timestamps(raw)
         merged = merge._merge_transcript_segments(normalized)
         assert len(merged) == 2
-        assert merged[1]["start"] == 35.0
-        assert merged[1]["end"] == 40.0
+        assert merged[1]["start"] == 60.0
+        assert merged[1]["end"] == 65.0
 
     def test_first_conv_with_no_segments_uses_finished_minus_started(self, merge):
         # When the first conversation has no segments, cumulative_offset is

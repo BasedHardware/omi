@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/pages/chat/widgets/files_handler_widget.dart';
+import 'package:omi/providers/message_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/widgets/text_selection_controls.dart';
 
@@ -73,7 +76,40 @@ class HumanMessage extends StatelessWidget {
               ),
             ],
           ),
+          if (message.routedToAgentName case final String agent)
+            // Omi's card under this message says it better.
+            if (!context.select<MessageProvider?, bool>((chat) => chat?.hasHandoffCard(message.id) ?? false))
+              Padding(
+                padding: const EdgeInsets.only(top: OmiSpacing.xs),
+                child: _SentToAgentLabel(agent: agent, deliveryStatus: message.deliveryStatus),
+              ),
         ],
+      ),
+    );
+  }
+}
+
+/// Which agent a pendant voice question went to, and whether it has it yet.
+class _SentToAgentLabel extends StatelessWidget {
+  const _SentToAgentLabel({required this.agent, required this.deliveryStatus});
+
+  final String agent;
+  final String? deliveryStatus;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return Container(
+      key: const ValueKey('sent_to_agent'),
+      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: OmiSpacing.xxs),
+      decoration: BoxDecoration(color: OmiColors.messageSurface, borderRadius: OmiRadius.pillAll),
+      child: Text(
+        switch (deliveryStatus) {
+          'delivered' => l10n.leadAgentSentDelivered(agent),
+          'pending' => l10n.leadAgentSentQueued(agent),
+          _ => l10n.leadAgentSentTo(agent),
+        },
+        style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
       ),
     );
   }

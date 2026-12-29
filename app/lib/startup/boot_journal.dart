@@ -54,20 +54,25 @@ class BootJournal {
         'error_type': error?.runtimeType.toString(),
         'at_ms': DateTime.now().millisecondsSinceEpoch,
       });
-      if (history.length > capacity) {
-        final lastBootBegin = history.lastIndexWhere((row) => row['stage'] == 'boot' && row['state'] == 'begin');
-        final tail = history.sublist(history.length - capacity + 1);
-        // Keep the boot boundary even when a long startup fills the bounded journal.
-        history = lastBootBegin >= 0 && lastBootBegin < history.length - capacity + 1
-            ? [history[lastBootBegin], ...tail]
-            : history.sublist(history.length - capacity);
-      }
+      history = _trimmed(history);
       final temporary = File('${file.path}.tmp');
       await temporary.writeAsString(jsonEncode(history), flush: true);
       await temporary.rename(file.path);
     });
     _writes = write.catchError((Object _) {});
     return _writes;
+  }
+
+  /// Drops the oldest entries, but never the last start's begin and end: without its end, the next
+  /// start counts a finished one as broken.
+  static List<Map<String, dynamic>> _trimmed(List<Map<String, dynamic>> history) {
+    final begin = history.lastIndexWhere((row) => row['stage'] == 'boot' && row['state'] == 'begin');
+    final end = history.indexWhere((row) => row['stage'] == 'boot', begin + 1);
+    var excess = history.length - capacity;
+    return [
+      for (final (index, row) in history.indexed)
+        if (index == begin || index == end || excess-- <= 0) row,
+    ];
   }
 
   Future<T> stage<T>(String name, Future<T> Function() operation) async {

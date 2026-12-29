@@ -26,6 +26,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ROUTERS_DIR = ROOT / "backend" / "routers"
+APP_ROLES = ROOT / "backend" / "app_roles.py"
+# app_roles.ROUTER_MOUNTS rows: Mount(module) or Mount(module, attr='named_router', ...)
+ROLE_MOUNT = re.compile(r"^\s+Mount\(\s*(\w+)(?:\s*,\s*attr\s*=\s*['\"](\w+)['\"])?", re.M)
 ENTRYPOINTS = {
     "main": ROOT / "backend" / "main.py",
     "desktop_backend": ROOT / "backend" / "desktop_backend.py",
@@ -34,20 +37,12 @@ ENTRYPOINTS = {
 
 # Duplicates whose shadowing semantics are load-bearing today. An entry is an
 # explicit mount-order decision backed by evidence, not a silent pass; keep this
-# set minimal and remove an entry once its client migration lands.
-# ("main", "delete", "/v1/conversations/{}/action-items"): shipped Flutter
-#   clients send the description-body DELETE to the first-mounted conversations
-#   handler (app/lib/backend/http/api/conversations.dart sends
-#   {'completed', 'description'} and expects 204), so serving the path from the
-#   second-mounted action_items handler would turn a single-item swipe-delete
-#   into delete-all-items-for-conversation on already-shipped builds. Follow-up:
-#   migrate those callers to the per-item DELETE /v1/action-items/{id}, then
-#   dedupe this registration. Evidence:
-#   omi-knowledge-base/projects/monorepo-cleanup/evidence/
-#   2026-09-03-pr12697-highrisk-audit.md (FINDING B).
-KNOWN_DUPLICATES = {
-    ("main", "delete", "/v1/conversations/{}/action-items"),
-}
+# set minimal and remove an entry once its client migration lands. Each entry is
+# ("main" | "desktop_backend" | "pusher", method, normalized path).
+# The former ("main", "delete", "/v1/conversations/{}/action-items") entry was
+# removed with the dead action_items handler it exempted (ANX
+# ev-42888036e38b2549a229), so a re-introduced shadow fails again.
+KNOWN_DUPLICATES: set[tuple[str, str, str]] = set()
 
 ROUTER_DEF = re.compile(r"(\w+)\s*=\s*APIRouter\(([^)]*)\)", re.S)
 PREFIX_KW = re.compile(r"prefix\s*=\s*['\"]([^'\"]+)['\"]")
@@ -174,6 +169,17 @@ def mounted_routers(entry_text: str, aliases: dict):
     return mounted
 
 
+def role_mounted_routers(entry_text: str):
+    """Routers an entrypoint mounts through app_roles.mount_routers (B8 OMI_ROLE map).
+
+    Duplicates are judged on the `all` role, the union of every role, in ROUTER_MOUNTS order.
+    """
+    if "mount_routers(" not in entry_text or not APP_ROLES.exists():
+        return []
+    text = APP_ROLES.read_text(encoding="utf-8", errors="replace")
+    return [(module, attr or "router") for module, attr in ROLE_MOUNT.findall(text)]
+
+
 def import_aliases(entry_text: str):
     """Map local var name -> routers module name from an entrypoint's imports."""
     aliases = {}
@@ -211,7 +217,7 @@ def main() -> int:
             continue
         text = entry.read_text(encoding="utf-8", errors="replace")
         aliases = import_aliases(text)
-        for module, var in mounted_routers(text, aliases):
+        for module, var in mounted_routers(text, aliases) + role_mounted_routers(text):
             for method, path in module_routers.get(module, {}).get(var, []):
                 registered[(app, method, path)].append(module)
 

@@ -237,6 +237,58 @@ class TestAdmissionArms:
 
 
 class TestReadyHandshake:
+    def test_flush_delivers_utterance_and_keeps_session_open(self):
+        mod, session, _ = _make_app()
+        session.flush_checkpoint = AsyncMock(return_value=[{'text': 'ending'}])
+        session.feed = AsyncMock(return_value=[{'text': 'next'}])
+        with patch.object(mod, 'StreamSession', return_value=session):
+            with TestClient(mod.app).websocket_connect('/v3/stream') as ws:
+                assert ws.receive_json() == {'type': 'ready'}
+                ws.send_text('flush')
+                assert ws.receive_json() == {'text': 'ending'}
+                assert ws.receive_json() == {'type': 'flushed'}
+                ws.send_bytes(bytes(32))
+                assert ws.receive_json() == {'text': 'next'}
+        session.flush_checkpoint.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_checkpoint_decodes_a_short_active_word_and_clears_it(self):
+        module = sys.modules['stream_handler']
+        with patch.object(module, '_get_vad_model', return_value=None):
+            session = module.StreamSession(sample_rate=16000)
+        session._speech_start_s = 0.0
+        session._pending_audio = bytearray(3200)
+        session._pcm_buf = bytearray(160)
+        session._stream_offset_s = 0.1
+        with patch.object(session, '_streaming_enabled', return_value=False), patch.object(
+            session, '_transcribe_utterance', new=AsyncMock(return_value=[{'text': 'yes'}])
+        ) as transcribe:
+            assert await session.flush_checkpoint() == [{'text': 'yes'}]
+            assert await session.flush_checkpoint() == []
+            transcribe.assert_awaited_once()
+        assert session._stream_offset_s == pytest.approx(0.105)
+
+    @pytest.mark.asyncio
+    async def test_checkpoint_classifies_residual_start_without_advancing_clock_by_padding(self):
+        module = sys.modules['stream_handler']
+        with patch.object(module, '_get_vad_model', return_value=None):
+            session = module.StreamSession(sample_rate=16000)
+        session._stream_offset_s = 1.0
+        session._pcm_buf = bytearray(b'\x01\x00' * 80)
+
+        async def decode():
+            assert session._speech_start_s == 1.0
+            assert len(session._pending_audio) == 160
+            assert session._pending_audio != b'\x01\x00' * 80
+            return [{'text': 'short tail'}]
+
+        with patch.object(session, '_streaming_enabled', return_value=False), patch.object(
+            session, '_run_vad', return_value=True
+        ) as vad, patch.object(session, '_transcribe_utterance', side_effect=decode):
+            assert await session.flush_checkpoint() == [{'text': 'short tail'}]
+        assert len(vad.call_args.args[0]) == 1024
+        assert session._stream_offset_s == pytest.approx(1.005)
+
     def test_ready_frame_is_first_message_after_admission(self):
         mod, session, _ = _make_app()
 
@@ -651,6 +703,65 @@ class TestFinalizePath:
                 assert websocket.receive_json()["text"] == "tail two"
 
         session.flush.assert_awaited_once_with()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'tail',
+        [
+            [],
+            [
+                {'text': 'tail one', 'start': 0.0, 'end': 0.1},
+                {'text': 'tail two', 'start': 0.1, 'end': 0.2},
+            ],
+        ],
+    )
+    async def test_finalize_sends_close_1000_after_all_tail_text(self, tail):
+        mod, session, lease = _make_app()
+        session.flush = AsyncMock(return_value=tail)
+        events = []
+
+        async def emit(segment):
+            events.append(('text', segment))
+
+        async def close(code):
+            events.append(('close', code))
+
+        websocket = SimpleNamespace(
+            accept=AsyncMock(),
+            receive=AsyncMock(return_value={'text': 'finalize'}),
+            send_json=AsyncMock(side_effect=emit),
+            close=AsyncMock(side_effect=close),
+        )
+        with patch.object(mod, 'StreamSession', return_value=session):
+            await mod.stream_transcribe(websocket, 16000, None, None)
+        assert events == [('text', {'type': 'ready'})] + [('text', segment) for segment in tail] + [('close', 1000)]
+        websocket.close.assert_awaited_once_with(code=1000)
+        session.cleanup.assert_called_once_with()
+        lease.release.assert_called_once_with()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('failure', ['flush', 'tail_send'])
+    async def test_failed_tail_delivery_is_not_reported_as_clean_close(self, failure):
+        mod, session, lease = _make_app()
+        session.flush = AsyncMock(return_value=[{'text': 'tail', 'start': 0, 'end': 1}])
+        if failure == 'flush':
+            session.flush.side_effect = RuntimeError('flush failed')
+
+        async def emit(segment):
+            if segment.get('text'):
+                raise RuntimeError('tail send failed')
+
+        websocket = SimpleNamespace(
+            accept=AsyncMock(),
+            receive=AsyncMock(return_value={'text': 'finalize'}),
+            send_json=AsyncMock(side_effect=emit),
+            close=AsyncMock(),
+        )
+        with patch.object(mod, 'StreamSession', return_value=session):
+            await mod.stream_transcribe(websocket, 16000, None, None)
+        websocket.close.assert_not_awaited()
+        session.cleanup.assert_called_once_with()
+        lease.release.assert_called_once_with()
 
     def test_finalize_empty_flush_sends_nothing_and_stays_clean(self, caplog):
         mod, session, _ = _make_app()

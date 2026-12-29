@@ -1,4 +1,5 @@
 import { initializeApp, getApps } from 'firebase/app';
+import { firebaseAuthDomain } from './firebaseAuthDomain';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -12,6 +13,7 @@ import {
   AuthProvider as FirebaseAuthProvider,
 } from 'firebase/auth';
 import {
+  deleteToken,
   getMessaging,
   getToken,
   onMessage,
@@ -23,7 +25,10 @@ import {
 // Firebase configuration from environment variables
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  authDomain: firebaseAuthDomain(
+    process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+    typeof window === 'undefined' ? '' : window.location.hostname,
+  ),
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
   storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
@@ -149,9 +154,9 @@ export const signOutUser = async (): Promise<void> => {
  * Get the current user's ID token for API calls
  * Always call this fresh before API requests (don't cache)
  */
-export const getIdToken = async (): Promise<string | null> => {
+export const getIdToken = async (ownerId?: string | null): Promise<string | null> => {
   const user = auth.currentUser;
-  if (!user) return null;
+  if (!user || (ownerId && user.uid !== ownerId)) return null;
 
   try {
     // Force refresh if token is expired
@@ -362,6 +367,36 @@ export const getCurrentFCMToken = async (): Promise<string | null> => {
   } catch (error) {
     console.error('Failed to get current FCM token:', error);
     return null;
+  }
+};
+
+/**
+ * End this browser's push subscription, close the notifications it has shown and
+ * delete its token. Without the subscription nothing sent to the token is
+ * delivered, so a token that could not be deleted does not fail the call; the next
+ * getToken replaces it.
+ */
+export const deleteFCMToken = async (): Promise<void> => {
+  const registration = await navigator.serviceWorker?.getRegistration();
+  const closeShown = async () => {
+    const shown = await registration?.getNotifications?.().catch(() => []);
+    shown?.forEach((notification) => notification.close());
+  };
+  await closeShown();
+  try {
+    await (await registration?.pushManager?.getSubscription())?.unsubscribe();
+    // Asked again, because unsubscribe() also answers false when another tab was first
+    if (await registration?.pushManager?.getSubscription()) {
+      throw new Error('Push subscription is still active');
+    }
+  } finally {
+    await closeShown(); // what a push added meanwhile
+  }
+  try {
+    const messaging = await getMessagingInstance();
+    if (messaging) await deleteToken(messaging);
+  } catch (error) {
+    console.warn('Failed to delete FCM token:', error);
   }
 };
 

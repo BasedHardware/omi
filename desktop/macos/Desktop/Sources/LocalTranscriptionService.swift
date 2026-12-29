@@ -36,19 +36,37 @@ private final class MusicTally: NSObject, SNResultsObserving {
 /// existing UI / DB pipeline (`handleBackendSegments`) is unchanged.
 ///
 /// Enabled via `OMI_LOCAL_STT=1` (or `defaults write <bundle> useLocalSTT -bool true`). No network,
-/// no Deepgram. Model weights (~600 MB–1.2 GB) download from HuggingFace on first run and are cached.
+/// no Deepgram. Model weights (~600 MB–1.25 GB) download from HuggingFace on first run and are cached.
+/// The model follows the language (`STTLanguageCapability`): en → v2, ja → tdtJa, European → v3.
 final class LocalTranscriptionService: @unchecked Sendable {
 
   typealias SegmentsHandler = @MainActor ([TranscriptionService.BackendSegment]) -> Void
 
+  struct WindowTranscript: Sendable {
+    let text: String
+    let confidence: Double
+    let rtfx: Double
+  }
+  typealias WindowTranscriber = @Sendable ([Float]) async throws -> WindowTranscript
+
+  private enum DrainResult { case idle, consumed, gap }
+
   private struct DrainSnapshot {
-    let manager: AsrManager
+    let transcribe: WindowTranscriber
     let window: [Float]
     let startSec: Double
     let durSec: Double
+
+    func recognize() async throws -> WindowTranscript {
+      do {
+        return try await transcribe(window)
+      } catch  where !Task.isCancelled {
+        return try await transcribe(window)
+      }
+    }
   }
 
-  private let language: String
+  private let language: STTLanguageCapability.Selection
   /// Source-based diarization: mic = the user ("You"), system audio = another speaker.
   private let isUser: Bool
   private let speakerLabel: String
@@ -85,8 +103,9 @@ final class LocalTranscriptionService: @unchecked Sendable {
   /// 30 s of the ~100 ms frames capture delivers.
   private static let roomLevelHistoryFrames = 300
 
-  private var asrManager: AsrManager?
+  private var transcribeWindow: WindowTranscriber?
   private var onSegments: SegmentsHandler?
+  private let onWindowGap: (@MainActor (Range<Double>) -> Void)?
   /// Fired (on the main actor) if the Parakeet model fails to download/load. Lets AppState
   /// fall back to cloud STT instead of silently producing a blank transcript.
   private var onModelLoadFailed: (@MainActor () -> Void)?
@@ -94,25 +113,46 @@ final class LocalTranscriptionService: @unchecked Sendable {
   // 16 kHz mono Float32 sample buffer, guarded by `lock`.
   private let lock = NSLock()
   private var buffer: [Float] = []
-  private var isReady = false
   private var isFlushing = false
   /// Set false when retiring the service (stop/finish) so no new samples enter the buffer while
   /// the final drain is in flight — otherwise audio captured during the ~100ms drain (capture is
   /// still running across a finishConversation rotation) would be appended past the snapshot and
   /// silently dropped.
   private var acceptingAudio = true
-  private var emittedSeconds = 0.0  // absolute start offset of the next emitted segment
+  private var canPump: Bool { lock.withLock { acceptingAudio } }
+  private var emittedSamples = 0
+  private var captureTimeline = CaptureAudioTimeline()
   /// RMS of each recently appended capture frame, guarded by `lock`; the room's background level.
   private var recentFrameRMS: [Float] = []
 
+  private var modelLoadTask: Task<Void, Never>?
   private var pumpTask: Task<Void, Never>?
+  private var finalDrain: Task<Void, Never>?
+  @MainActor private var retiredSegments: [TranscriptionService.BackendSegment]?
 
-  init(language: String = "en", isUser: Bool = true) {
+  init(
+    language: STTLanguageCapability.Selection = .english, isUser: Bool = true,
+    transcribeWindow: WindowTranscriber? = nil, onSegments: SegmentsHandler? = nil,
+    onWindowGap: (@MainActor (Range<Double>) -> Void)? = nil
+  ) {
     self.language = language
     self.isUser = isUser
     self.speakerLabel = isUser ? "SPEAKER_00" : "SPEAKER_01"
     self.speakerId = isUser ? 0 : 1
+    self.transcribeWindow = transcribeWindow
+    self.onWindowGap = onWindowGap
+    self.onSegments = onSegments
   }
+
+  #if DEBUG
+    func installTranscriberForTesting(_ transcriber: @escaping WindowTranscriber) {
+      lock.withLock { transcribeWindow = transcriber }
+    }
+
+    func loadModelForTesting(_ load: @escaping @Sendable () async -> WindowTranscriber) {
+      modelLoadTask = Task { installTranscriberForTesting(await load()) }
+    }
+  #endif
 
   /// Begin loading the model (async) and start the periodic flush loop.
   /// `onModelLoadFailed` fires once if the model can't load, so the caller can fall back
@@ -121,8 +161,9 @@ final class LocalTranscriptionService: @unchecked Sendable {
     self.onSegments = onSegments
     self.onModelLoadFailed = onModelLoadFailed
 
-    Task { [weak self] in
+    modelLoadTask = Task { [weak self] in
       guard let self else { return }
+      if self.lock.withLock({ self.transcribeWindow != nil }) { return }
       do {
         // Test hook: force a model-load failure to exercise the cloud fallback path.
         // Toggle with env OMI_FORCE_PARAKEET_FAIL=1 or `defaults write <bundle> forceParakeetFail -bool true`.
@@ -133,15 +174,26 @@ final class LocalTranscriptionService: @unchecked Sendable {
             domain: "LocalTranscriptionService", code: -1,
             userInfo: [NSLocalizedDescriptionKey: "forced model-load failure (OMI_FORCE_PARAKEET_FAIL)"])
         }
-        // v2 = English-only (better recall); v3 = 25 European languages.
-        let version: AsrModelVersion = self.language.hasPrefix("en") ? .v2 : .v3
+        // `resolveMode` routes uncovered languages to cloud; a mid-session language change can
+        // still re-arm this service, so fail to cloud rather than decode with the wrong model.
+        guard let version = Self.modelVersion(for: self.language) else {
+          throw NSError(
+            domain: "LocalTranscriptionService", code: -2,
+            userInfo: [NSLocalizedDescriptionKey: "no on-device model for language \(self.language.effective)"])
+        }
         let started = Date()
         let models = try await AsrModels.downloadAndLoad(version: version)
         let manager = AsrManager()
         try await manager.loadModels(models)
+        let hint = self.decodeHint
         self.lock.withLock {
-          self.asrManager = manager
-          self.isReady = true
+          self.transcribeWindow = { samples in
+            // Fresh decoder state per window prevents state drift across unrelated utterances.
+            var state = try TdtDecoderState()
+            let result = try await manager.transcribe(samples, decoderState: &state, language: hint)
+            return WindowTranscript(
+              text: result.text, confidence: Double(result.confidence), rtfx: Double(result.rtfx))
+          }
         }
         log(
           "LocalTranscriptionService: Parakeet \(version) ready in \(String(format: "%.1f", Date().timeIntervalSince(started)))s"
@@ -149,20 +201,35 @@ final class LocalTranscriptionService: @unchecked Sendable {
       } catch {
         logError("LocalTranscriptionService: model load failed", error: error)
         if self.onModelLoadFailed != nil {
-          await MainActor.run { self.onModelLoadFailed?() }
+          await MainActor.run {
+            if self.retiredSegments == nil { self.onModelLoadFailed?() }
+          }
         }
       }
     }
 
     pumpTask = Task { [weak self] in
-      while !Task.isCancelled {
+      while !Task.isCancelled && self?.canPump == true {
         // 0.5 s, not 1 s: with pause-closed windows the tick is now the floor on how
         // soon a finished utterance can be transcribed, not just a poll for a full window.
         try? await Task.sleep(nanoseconds: 500_000_000)
+        guard !Task.isCancelled else { break }
         await self?.drain(force: false)
       }
     }
   }
+
+  static func modelVersion(for language: STTLanguageCapability.Selection) -> AsrModelVersion? {
+    switch language.onDeviceModel {
+    case .englishV2: return .v2
+    case .europeanV3: return .v3
+    case .japanese: return .tdtJa
+    case nil: return nil
+    }
+  }
+
+  /// v3's script filter keeps e.g. Polish out of Cyrillic tokens; v2 and tdtJa ignore the hint.
+  private var decodeHint: Language? { language.decodeHint.flatMap(Language.init(rawValue:)) }
 
   /// Feed 16 kHz mono Int16 little-endian PCM — the same `Data` the WebSocket path sends.
   func appendAudio(_ data: Data) {
@@ -180,51 +247,77 @@ final class LocalTranscriptionService: @unchecked Sendable {
     }
   }
 
-  /// Fire-and-forget stop. Prefer `await finish()` whenever the session lifecycle allows it —
-  /// `finish()` guarantees the final tail is persisted before the caller rotates/clears the
-  /// session. `stop()` only drains on a detached Task, so a caller that mutates session state
-  /// right after (e.g. the 4-hour restart path) can still race; it exists for teardown sites
-  /// that don't have an async context.
-  func stop() {
-    pumpTask?.cancel()
-    pumpTask = nil
-    lock.withLock { acceptingAudio = false }
-    // Strong `self` (not weak): the caller (AppState) nils its reference immediately after
-    // stop(), so a weak capture could deallocate the service before the final tail is
-    // transcribed. The strong reference keeps it alive until drainAll() finishes.
-    Task { await self.drainAll() }
-  }
-
-  /// Awaitable flush. Cancels the pump and transcribes ALL remaining audio, delivering the
-  /// final segments (synchronously on the main actor) before returning. Callers must `await`
-  /// this before clearing/rotating the session so the last words persist to the right
-  /// conversation instead of racing the async drain.
-  func finish() async {
-    pumpTask?.cancel()
-    pumpTask = nil
-    // Stop buffering new audio first so the single drain below captures the complete buffer —
-    // capture can still be running (finishConversation rotation) and would otherwise append
-    // past the drain snapshot.
-    lock.withLock { acceptingAudio = false }
-    await drainAll()
-  }
-
-  /// Flush every remaining buffered sample (called on stop). Waits out any in-flight window
-  /// flush first, then transcribes the sub-window tail so the last words aren't dropped.
-  private func drainAll() async {
-    for _ in 0..<50 {
-      let busy = lock.withLock { isFlushing }
-      if !busy { break }
-      try? await Task.sleep(nanoseconds: 100_000_000)
+  /// Record gate pauses without inserting silence or retiring the session's recognizer.
+  func setCapturePaused(_ paused: Bool, at now: Date) {
+    lock.withLock {
+      captureTimeline.setPaused(paused, at: now, capturedSamples: emittedSamples + buffer.count)
     }
-    await drain(force: true)
   }
 
-  /// Transcribe one window (or whatever remains, when `force`) and emit a segment.
-  private func drain(force: Bool) async {
+  /// Switch the destination synchronously, including for an already decoding window.
+  /// Let the pump exit without cancelling its decoder at a capture boundary.
+  @MainActor
+  func retireForStop(
+    waitForModel: Bool, recheckAfter mic: Task<[TranscriptionService.BackendSegment], Never>? = nil
+  ) -> Task<[TranscriptionService.BackendSegment], Never> {
+    retiredSegments = []
+    let draining = beginFinalDrain()
+    return Task {
+      await draining.value
+      // Sleep and sign-out wait for a model that was still loading at stop.
+      if waitForModel {
+        await modelLoadTask?.value
+        await drainAll()
+      } else if let mic {
+        // On ordinary Stop the system model may become ready while the mic drains.
+        // Only unconsumed samples remain. Never wait for a model download here.
+        _ = await mic.value
+        await drainAll()
+      }
+      return retiredSegments ?? []
+    }
+  }
+
+  /// Fire-and-forget teardown for callers without an async context.
+  func stop() {
+    _ = beginFinalDrain()
+  }
+
+  func finish() async {
+    await beginFinalDrain().value
+  }
+
+  /// Rotation and sleep may overlap. Join the same drain, including its live
+  /// pump callback, instead of guessing when recognition will have finished.
+  private func beginFinalDrain() -> Task<Void, Never> {
+    lock.withLock {
+      if let finalDrain { return finalDrain }
+      acceptingAudio = false
+      let pump = pumpTask
+      pumpTask = nil
+      if !isFlushing { pump?.cancel() }
+      let task = Task {
+        await pump?.value
+        await self.drainAll()
+      }
+      finalDrain = task
+      return task
+    }
+  }
+
+  private func drainAll() async {
+    // A capture gap can split the buffered tail into several windows. A filtered window
+    // still consumes audio; keep going until no further window can be taken.
+    while await drain(force: true) != .idle {}
+  }
+
+  /// Only retire a window after recognition, intentional filtering or a reported gap.
+  @discardableResult
+  private func drain(force: Bool) async -> DrainResult {
     guard
       let snapshot = lock.withLock({
-        guard isReady, let manager = asrManager, !isFlushing else { return nil as DrainSnapshot? }
+        guard force || acceptingAudio else { return nil as DrainSnapshot? }
+        guard let transcribe = transcribeWindow, !isFlushing else { return nil as DrainSnapshot? }
         // Drop silence sitting ahead of the first speech, advancing the cursor over it so
         // absolute timestamps stay exact. Otherwise quiet counts against the 10 s cap and
         // the window fills partway through the next sentence — observed live cutting
@@ -234,7 +327,7 @@ final class LocalTranscriptionService: @unchecked Sendable {
         let lead = Self.leadingSilenceSamples(buffer, chunk: sampleRate / 10, keep: 2, floor: quiet)
         if lead > 0 {
           buffer.removeFirst(lead)
-          emittedSeconds += Double(lead) / Double(sampleRate)
+          emittedSamples += lead
         }
         let available = buffer.count
         // Three ways a window closes: it filled, the speaker paused, or the session is
@@ -245,23 +338,33 @@ final class LocalTranscriptionService: @unchecked Sendable {
           minSamples: Int(Double(sampleRate) * minUtteranceSeconds),
           floor: quiet
         )
-        let ready = available >= windowSamples || endpointed || (force && available > 0)
+        let untilGap = captureTimeline.samplesUntilNextGap(after: emittedSamples)
+        let endsAtGap = untilGap.map { $0 <= available } ?? false
+        let ready = available >= windowSamples || endpointed || endsAtGap || (force && available > 0)
         guard ready else { return nil }
         // A pause-closed window takes the whole buffer: the boundary is the silence itself,
         // so leaving a remainder would just split the next utterance at an arbitrary point.
-        let take = (force || endpointed) ? available : windowSamples
+        let desiredTake = (force || endpointed) ? available : windowSamples
+        let take = min(available, desiredTake, untilGap ?? available)
         let window = Array(buffer.prefix(take))
-        buffer.removeFirst(take)
-        let startSec = emittedSeconds
+        let startSec = captureTimeline.timestamp(at: emittedSamples, sampleRate: sampleRate)
         let durSec = Double(take) / Double(sampleRate)
-        emittedSeconds += durSec
         isFlushing = true
-        return DrainSnapshot(manager: manager, window: window, startSec: startSec, durSec: durSec)
+        return DrainSnapshot(transcribe: transcribe, window: window, startSec: startSec, durSec: durSec)
       })
-    else { return }
+    else { return .idle }
 
+    // The pump can be cancelled mid-recognition by finish(). Leave that prefix for the
+    // final drain, which runs outside the cancelled task.
+    var retire = true
     defer {
-      lock.withLock { isFlushing = false }
+      lock.withLock {
+        if retire {
+          buffer.removeFirst(snapshot.window.count)
+          emittedSamples += snapshot.window.count
+        }
+        isFlushing = false
+      }
     }
 
     // Only skip DEAD silence (noise floor). The previous 0.012 threshold was tuned on loud
@@ -269,7 +372,7 @@ final class LocalTranscriptionService: @unchecked Sendable {
     // transcribed". A low floor lets normal mic speech through; hallucinations on near-silence
     // are filtered below by the model's own confidence score instead.
     let rms = Self.rms(snapshot.window)
-    guard rms > Self.speechFloor else { return }
+    guard rms > Self.speechFloor else { return .consumed }
 
     // Music/video gate: don't turn songs, TV, or videos playing through *system audio* into
     // "conversations" — only real conversations/calls should be transcribed. Applied to the
@@ -279,19 +382,15 @@ final class LocalTranscriptionService: @unchecked Sendable {
       log(
         String(
           format: "LocalTranscriptionService[sys]: skipped %.1fs music/video window (rms=%.4f)", snapshot.durSec, rms))
-      return
+      return .consumed
     }
 
     do {
-      // Fresh decoder state per window. Persisting TdtDecoderState across arbitrary 10 s
-      // windows makes the transducer decoder drift — it starts looping ("...AND AND AND"),
-      // Title-Casing every word, and emitting gibberish. Independent per-window decode is stable.
-      var ds = try TdtDecoderState()
-      let result = try await snapshot.manager.transcribe(snapshot.window, decoderState: &ds, language: nil)
+      let result = try await snapshot.recognize()
 
       var text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
       // Silence makes the TDT decoder emit just "." / "..." — drop windows with no real speech.
-      guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return }
+      guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return .consumed }
       // NOTE: confidence is logged (below) but NOT yet used to gate — we don't know its scale
       // for real speech vs noise-hallucinations. Once the logs show the distribution we add a
       // confidence floor here to catch near-silence gibberish without dropping quiet speech.
@@ -315,15 +414,36 @@ final class LocalTranscriptionService: @unchecked Sendable {
       // segment is persisted (to the current session) before the caller rotates state.
       if self.onSegments != nil {
         let segs = [segment]
-        await MainActor.run { self.onSegments?(segs) }
+        await MainActor.run {
+          if self.retiredSegments != nil {
+            self.retiredSegments?.append(contentsOf: segs)
+          } else {
+            self.onSegments?(segs)
+          }
+        }
       }
       log(
         String(
           format: "LocalTranscriptionService[%@]: %.1fs rms=%.4f conf=%.2f rtfx=%.0fx → %@",
           isUser ? "mic" : "sys", snapshot.durSec, rms, result.confidence, result.rtfx, text))
     } catch {
-      logError("LocalTranscriptionService: transcribe failed", error: error)
+      if Task.isCancelled && !force {
+        retire = false
+        return .idle
+      }
+      let gap = snapshot.startSec..<(snapshot.startSec + snapshot.durSec)
+      logError(
+        String(
+          format: "LocalTranscriptionService[%@]: window recognition failed, missing %.1fs-%.1fs",
+          isUser ? "mic" : "sys", gap.lowerBound, gap.upperBound), error: error)
+      await MainActor.run {
+        DesktopDiagnosticsManager.shared.recordFallback(
+          area: "transcription_retry", from: "local", to: "none", reason: "engine_failed", outcome: .exhausted)
+      }
+      await onWindowGap?(gap)
+      return .gap
     }
+    return .consumed
   }
 
   static func rms(_ samples: ArraySlice<Float>) -> Float {

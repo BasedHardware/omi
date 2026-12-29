@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:file_picker/file_picker.dart';
@@ -8,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/settings/developer_firmware_flash_page.dart';
 import 'package:omi/pages/settings/developer_mcp_section.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
@@ -26,8 +28,8 @@ import 'package:omi/utils/other/temp.dart';
 /// Developer Settings: developer tools only (D4) — creator payouts, debug logs, API keys, MCP,
 /// webhooks, experiments and custom firmware. Everyday settings live in top-level Settings.
 ///
-/// Every switch applies when flipped. The webhook URL fields are the one editor on the page: they
-/// wait for Save, and leaving with unsaved edits asks first (chat-apps-settings #2, nav #24).
+/// Every switch applies when flipped. Webhook URLs and the custom backend URL wait for Save, and
+/// leaving with unsaved edits asks first (chat-apps-settings #2, nav #24).
 class DeveloperSettingsPage extends StatelessWidget {
   const DeveloperSettingsPage({super.key});
 
@@ -66,7 +68,7 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
     return const Rect.fromLTWH(0, 0, 100, 100);
   }
 
-  /// Asks before throwing away unsaved webhook edits. Resolves whether the page may close.
+  /// Asks before throwing away unsaved webhook or backend URL edits. Resolves whether the page may close.
   Future<bool> _confirmDiscard(DeveloperModeProvider provider) async {
     final l10n = context.l10n;
     final discard = await showOmiConfirm(
@@ -103,8 +105,15 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
       ),
     );
     if (selected == null || !mounted) return;
+    // A caption arrives as its own tiny text file in support mail, so the log name is the subject.
+    final copy = await DebugLogManager.shareableCopy(selected);
+    if (!mounted) return;
     final result = await SharePlus.instance.share(
-      ShareParams(files: [XFile(selected.path)], text: l10n.omiDebugLog, sharePositionOrigin: _shareOrigin()),
+      ShareParams(
+        files: [XFile(copy.path, mimeType: 'text/plain')],
+        subject: l10n.omiDebugLog,
+        sharePositionOrigin: _shareOrigin(),
+      ),
     );
     if (result.status == ShareResultStatus.success) Logger.debug('Log shared');
   }
@@ -205,6 +214,22 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
     );
   }
 
+  Widget _buildCustomBackendUrl(DeveloperModeProvider provider) {
+    return OmiSettingsGroup(
+      header: context.l10n.customBackendUrlTitle,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(OmiSpacing.md),
+          child: _DeveloperTextField(
+            controller: provider.customBackendUrl,
+            label: context.l10n.backendUrlLabel,
+            hint: 'https://omi.example.com/',
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildWebhooks(DeveloperModeProvider provider) {
     final l10n = context.l10n;
     return Column(
@@ -288,6 +313,15 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
           value: provider.vadGateEnabled,
           onChanged: provider.onVadGateChanged,
         ),
+        OmiSettingsRow.toggle(
+          key: const Key('developer_experimental_design_toggle'),
+          leading: const FaIcon(FontAwesomeIcons.wandMagicSparkles),
+          title: l10n.experimentalDesign,
+          subtitle: l10n.experimentalDesignDescription,
+          // On for an account the flag admits, whatever is saved here.
+          value: ExperimentalDesign.manual || ExperimentalDesign.byFlag,
+          onChanged: ExperimentalDesign.byFlag ? null : (v) => setState(() => ExperimentalDesign.manual = v),
+        ),
       ],
     );
   }
@@ -322,58 +356,62 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
     return Consumer<DeveloperModeProvider>(
       builder: (context, provider, child) {
         final dirty = provider.hasUnsavedWebhookChanges;
-        return PopScope(
-          canPop: !dirty,
-          onPopInvokedWithResult: (didPop, _) async {
-            if (didPop) return;
-            if (await _confirmDiscard(provider) && context.mounted) Navigator.of(context).pop();
-          },
-          child: GestureDetector(
-            onTap: () => FocusScope.of(context).unfocus(),
-            child: Scaffold(
-              appBar: AppBar(
-                leading: const OmiBackButton(),
-                title: Text(l10n.developerSettings),
-                actions: [
-                  if (dirty || provider.savingSettingsLoading)
-                    Padding(
-                      padding: const EdgeInsets.only(right: OmiSpacing.xs),
-                      child: Center(
-                        child: OmiButton.tertiary(
-                          label: l10n.save,
-                          size: OmiButtonSize.compact,
-                          isLoading: provider.savingSettingsLoading,
-                          onPressed: provider.saveSettings,
+        return OmiPaneLeaveGuard(
+          confirm: dirty ? () => _confirmDiscard(provider) : null,
+          child: PopScope(
+            canPop: !dirty,
+            onPopInvokedWithResult: (didPop, _) async {
+              if (didPop) return;
+              if (await _confirmDiscard(provider) && context.mounted) omiPop(context);
+            },
+            child: GestureDetector(
+              onTap: () => FocusScope.of(context).unfocus(),
+              child: Scaffold(
+                appBar: OmiPageBar(
+                  leading: const OmiBackButton(),
+                  title: Text(l10n.developerSettings),
+                  actions: [
+                    if (dirty || provider.savingSettingsLoading)
+                      Padding(
+                        padding: const EdgeInsets.only(right: OmiSpacing.xs),
+                        child: Center(
+                          child: OmiButton.tertiary(
+                            label: l10n.save,
+                            size: OmiButtonSize.compact,
+                            isLoading: provider.savingSettingsLoading,
+                            onPressed: provider.saveSettings,
+                          ),
                         ),
                       ),
+                  ],
+                ),
+                body: ListView(
+                  padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.xs, OmiSpacing.lg, OmiSpacing.xxl),
+                  children: [
+                    OmiSettingsGroup(
+                      header: l10n.appCreators,
+                      children: [
+                        OmiSettingsRow(
+                          leading: const FaIcon(FontAwesomeIcons.solidCreditCard),
+                          title: l10n.creatorPayouts,
+                          onTap: () => openSettingsDestination(context, SettingsDestination.creatorPayouts),
+                        ),
+                      ],
                     ),
-                ],
-              ),
-              body: ListView(
-                padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.xs, OmiSpacing.lg, OmiSpacing.xxl),
-                children: [
-                  OmiSettingsGroup(
-                    header: l10n.appCreators,
-                    children: [
-                      OmiSettingsRow(
-                        leading: const FaIcon(FontAwesomeIcons.solidCreditCard),
-                        title: l10n.creatorPayouts,
-                        onTap: () => openSettingsDestination(context, SettingsDestination.creatorPayouts),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  _buildDebugLogs(),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  const DeveloperApiKeysSection(),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  const DeveloperMcpSection(),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  _buildWebhooks(provider),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  _buildExperimental(provider),
-                  _buildFirmware(),
-                ],
+                    const SizedBox(height: OmiSpacing.xxl),
+                    _buildDebugLogs(),
+                    const SizedBox(height: OmiSpacing.xxl),
+                    const DeveloperApiKeysSection(),
+                    const SizedBox(height: OmiSpacing.xxl),
+                    const DeveloperMcpSection(),
+                    const SizedBox(height: OmiSpacing.xxl),
+                    if (!kReleaseMode) ...[_buildCustomBackendUrl(provider), const SizedBox(height: OmiSpacing.xxl)],
+                    _buildWebhooks(provider),
+                    const SizedBox(height: OmiSpacing.xxl),
+                    _buildExperimental(provider),
+                    _buildFirmware(),
+                  ],
+                ),
               ),
             ),
           ),
@@ -384,10 +422,11 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
 }
 
 class _DeveloperTextField extends StatelessWidget {
-  const _DeveloperTextField({required this.controller, required this.label, this.keyboardType});
+  const _DeveloperTextField({required this.controller, required this.label, this.hint, this.keyboardType});
 
   final TextEditingController controller;
   final String label;
+  final String? hint;
   final TextInputType? keyboardType;
 
   @override
@@ -400,6 +439,7 @@ class _DeveloperTextField extends StatelessWidget {
       style: OmiType.subhead,
       decoration: InputDecoration(
         labelText: label,
+        hintText: hint,
         labelStyle: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
         filled: true,
         fillColor: OmiColors.surface2,

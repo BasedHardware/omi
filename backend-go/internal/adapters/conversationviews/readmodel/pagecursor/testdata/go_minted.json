@@ -1,0 +1,1332 @@
+{
+ "issued": 1797300000,
+ "secret": "pagecursor-synthetic-test-secret-not-a-real-key",
+ "tokens": [
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-plain-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "ddf845132da878ac9df1e159b8f27ef66466ce4dd688d8bf376a9561cea9a45f",
+   "token": "ldYY6Dghl179CIGbpnGyvTMz1ZgtRaYmGTxGG-S3AVx7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJkZGY4NDUxMzJkYTg3OGFjOWRmMWUxNTliOGYyN2VmNjY0NjZjZTRkZDY4OGQ4YmYzNzZhOTU2MWNlYTlhNDVmIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-plain-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "ddf845132da878ac9df1e159b8f27ef66466ce4dd688d8bf376a9561cea9a45f",
+   "token": "SnDrAoAYeiYEHiKmkc_3CMHaymQsegI4f4PbL-3Xgmp7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiZGRmODQ1MTMyZGE4NzhhYzlkZjFlMTU5YjhmMjdlZjY2NDY2Y2U0ZGQ2ODhkOGJmMzc2YTk1NjFjZWE5YTQ1ZiIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-plain-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "ddf845132da878ac9df1e159b8f27ef66466ce4dd688d8bf376a9561cea9a45f",
+   "token": "es5eMq2acw6Z0uy3vtHJyi3NlHCZyjSVAyiG6A3uIJZ7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJkZGY4NDUxMzJkYTg3OGFjOWRmMWUxNTliOGYyN2VmNjY0NjZjZTRkZDY4OGQ4YmYzNzZhOTU2MWNlYTlhNDVmIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-plain-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "ddf845132da878ac9df1e159b8f27ef66466ce4dd688d8bf376a9561cea9a45f",
+   "token": "EWAqFVn4qAumU0ZyBoWolc9uZenRoUAcBpFbEwVfflB7ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJkZGY4NDUxMzJkYTg3OGFjOWRmMWUxNTliOGYyN2VmNjY0NjZjZTRkZDY4OGQ4YmYzNzZhOTU2MWNlYTlhNDVmIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-plain-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "ddf845132da878ac9df1e159b8f27ef66466ce4dd688d8bf376a9561cea9a45f",
+   "token": "SgtsFRkWGxVizgIPU3KDHE1YaY98yQJsj0cNc_-rn7F7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImRkZjg0NTEzMmRhODc4YWM5ZGYxZTE1OWI4ZjI3ZWY2NjQ2NmNlNGRkNjg4ZDhiZjM3NmE5NTYxY2VhOWE0NWYiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-plain-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "ddf845132da878ac9df1e159b8f27ef66466ce4dd688d8bf376a9561cea9a45f",
+   "token": "0tOYFzEMpF-bwViUNFptDCGuHOvInj2LzJHCMTxYMSh7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImRkZjg0NTEzMmRhODc4YWM5ZGYxZTE1OWI4ZjI3ZWY2NjQ2NmNlNGRkNjg4ZDhiZjM3NmE5NTYxY2VhOWE0NWYiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-default-status-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "ddf845132da878ac9df1e159b8f27ef66466ce4dd688d8bf376a9561cea9a45f",
+   "token": "ldYY6Dghl179CIGbpnGyvTMz1ZgtRaYmGTxGG-S3AVx7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJkZGY4NDUxMzJkYTg3OGFjOWRmMWUxNTliOGYyN2VmNjY0NjZjZTRkZDY4OGQ4YmYzNzZhOTU2MWNlYTlhNDVmIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-default-status-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "ddf845132da878ac9df1e159b8f27ef66466ce4dd688d8bf376a9561cea9a45f",
+   "token": "SnDrAoAYeiYEHiKmkc_3CMHaymQsegI4f4PbL-3Xgmp7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiZGRmODQ1MTMyZGE4NzhhYzlkZjFlMTU5YjhmMjdlZjY2NDY2Y2U0ZGQ2ODhkOGJmMzc2YTk1NjFjZWE5YTQ1ZiIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-default-status-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "ddf845132da878ac9df1e159b8f27ef66466ce4dd688d8bf376a9561cea9a45f",
+   "token": "es5eMq2acw6Z0uy3vtHJyi3NlHCZyjSVAyiG6A3uIJZ7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJkZGY4NDUxMzJkYTg3OGFjOWRmMWUxNTliOGYyN2VmNjY0NjZjZTRkZDY4OGQ4YmYzNzZhOTU2MWNlYTlhNDVmIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-default-status-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "ddf845132da878ac9df1e159b8f27ef66466ce4dd688d8bf376a9561cea9a45f",
+   "token": "EWAqFVn4qAumU0ZyBoWolc9uZenRoUAcBpFbEwVfflB7ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJkZGY4NDUxMzJkYTg3OGFjOWRmMWUxNTliOGYyN2VmNjY0NjZjZTRkZDY4OGQ4YmYzNzZhOTU2MWNlYTlhNDVmIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-default-status-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "ddf845132da878ac9df1e159b8f27ef66466ce4dd688d8bf376a9561cea9a45f",
+   "token": "SgtsFRkWGxVizgIPU3KDHE1YaY98yQJsj0cNc_-rn7F7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImRkZjg0NTEzMmRhODc4YWM5ZGYxZTE1OWI4ZjI3ZWY2NjQ2NmNlNGRkNjg4ZDhiZjM3NmE5NTYxY2VhOWE0NWYiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-default-status-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "ddf845132da878ac9df1e159b8f27ef66466ce4dd688d8bf376a9561cea9a45f",
+   "token": "0tOYFzEMpF-bwViUNFptDCGuHOvInj2LzJHCMTxYMSh7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImRkZjg0NTEzMmRhODc4YWM5ZGYxZTE1OWI4ZjI3ZWY2NjQ2NmNlNGRkNjg4ZDhiZjM3NmE5NTYxY2VhOWE0NWYiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-one-status-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "fe450d47def1da62c90cb66b31e2cba0e6da8367308dada417977a4042be9aec",
+   "token": "WOzNmNZXodPMKaVe2CwjLfPzKTM7Rb9SXVYSwi80anh7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJmZTQ1MGQ0N2RlZjFkYTYyYzkwY2I2NmIzMWUyY2JhMGU2ZGE4MzY3MzA4ZGFkYTQxNzk3N2E0MDQyYmU5YWVjIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-one-status-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "fe450d47def1da62c90cb66b31e2cba0e6da8367308dada417977a4042be9aec",
+   "token": "Efiz3sdiFz-tfJ4Zrh2Jq59-Vkf3D15f59OpwTsLQcN7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiZmU0NTBkNDdkZWYxZGE2MmM5MGNiNjZiMzFlMmNiYTBlNmRhODM2NzMwOGRhZGE0MTc5NzdhNDA0MmJlOWFlYyIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-one-status-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "fe450d47def1da62c90cb66b31e2cba0e6da8367308dada417977a4042be9aec",
+   "token": "y8xTEvP_1p3Z2Idq249GRjdoAbSixwvIRFlL-AjRVk57ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJmZTQ1MGQ0N2RlZjFkYTYyYzkwY2I2NmIzMWUyY2JhMGU2ZGE4MzY3MzA4ZGFkYTQxNzk3N2E0MDQyYmU5YWVjIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-one-status-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "fe450d47def1da62c90cb66b31e2cba0e6da8367308dada417977a4042be9aec",
+   "token": "ePJBwzyjmnREHB7KNAA4UB6IhZfiWHYOYcbN_kViq-h7ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJmZTQ1MGQ0N2RlZjFkYTYyYzkwY2I2NmIzMWUyY2JhMGU2ZGE4MzY3MzA4ZGFkYTQxNzk3N2E0MDQyYmU5YWVjIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-one-status-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "fe450d47def1da62c90cb66b31e2cba0e6da8367308dada417977a4042be9aec",
+   "token": "-zEZY1pKZ2GIFUVrWNlFG9yqdNh4yh0tithDaaV8jht7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImZlNDUwZDQ3ZGVmMWRhNjJjOTBjYjY2YjMxZTJjYmEwZTZkYTgzNjczMDhkYWRhNDE3OTc3YTQwNDJiZTlhZWMiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-one-status-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "fe450d47def1da62c90cb66b31e2cba0e6da8367308dada417977a4042be9aec",
+   "token": "8spBLd2RIEm-tHScBbMuX5lam-9x_8XiV3ULmPRfn-57ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImZlNDUwZDQ3ZGVmMWRhNjJjOTBjYjY2YjMxZTJjYmEwZTZkYTgzNjczMDhkYWRhNDE3OTc3YTQwNDJiZTlhZWMiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-archive-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "68b6b44e85a6ea16e845c9382e32251469be27102a885ada978364932761ce9d",
+   "token": "pQnb9c0_U_sS1G6QmC6EuQHZqrQAbqDzrur6F4RBVWJ7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI2OGI2YjQ0ZTg1YTZlYTE2ZTg0NWM5MzgyZTMyMjUxNDY5YmUyNzEwMmE4ODVhZGE5NzgzNjQ5MzI3NjFjZTlkIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-archive-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "68b6b44e85a6ea16e845c9382e32251469be27102a885ada978364932761ce9d",
+   "token": "HF8kicyK0n6mjmTNOOwT3fuYDwxbseeFiBs2AspfGr57ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiNjhiNmI0NGU4NWE2ZWExNmU4NDVjOTM4MmUzMjI1MTQ2OWJlMjcxMDJhODg1YWRhOTc4MzY0OTMyNzYxY2U5ZCIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-archive-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "68b6b44e85a6ea16e845c9382e32251469be27102a885ada978364932761ce9d",
+   "token": "CRp3jwltgUX5crdqBv6eoOUJOyI46jyGJOZDFFzDzpZ7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI2OGI2YjQ0ZTg1YTZlYTE2ZTg0NWM5MzgyZTMyMjUxNDY5YmUyNzEwMmE4ODVhZGE5NzgzNjQ5MzI3NjFjZTlkIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-archive-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "68b6b44e85a6ea16e845c9382e32251469be27102a885ada978364932761ce9d",
+   "token": "QtF7RYN-J2epSpssu6Sm_qzn7pp_OhT_hQ_k0MJjVG97ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI2OGI2YjQ0ZTg1YTZlYTE2ZTg0NWM5MzgyZTMyMjUxNDY5YmUyNzEwMmE4ODVhZGE5NzgzNjQ5MzI3NjFjZTlkIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-archive-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "68b6b44e85a6ea16e845c9382e32251469be27102a885ada978364932761ce9d",
+   "token": "KI1jOPsuFCG_EQU9fnDklqQmwTYV7E-v6HpUIJOA0LB7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjY4YjZiNDRlODVhNmVhMTZlODQ1YzkzODJlMzIyNTE0NjliZTI3MTAyYTg4NWFkYTk3ODM2NDkzMjc2MWNlOWQiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-archive-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "68b6b44e85a6ea16e845c9382e32251469be27102a885ada978364932761ce9d",
+   "token": "MXwA5pciRgePpB_g0_p1a707yZGgMWlz4whRIgASggx7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjY4YjZiNDRlODVhNmVhMTZlODQ1YzkzODJlMzIyNTE0NjliZTI3MTAyYTg4NWFkYTk3ODM2NDkzMjc2MWNlOWQiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-capture-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "436509983fd3cdb5ac7b3b663ec5827c0089498ddfda0d4cf7144468313623d2",
+   "token": "IxNA8GxPgXcPe97kGd2vrbx4fonERpQ88AyF0ZqOZaB7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI0MzY1MDk5ODNmZDNjZGI1YWM3YjNiNjYzZWM1ODI3YzAwODk0OThkZGZkYTBkNGNmNzE0NDQ2ODMxMzYyM2QyIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-capture-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "436509983fd3cdb5ac7b3b663ec5827c0089498ddfda0d4cf7144468313623d2",
+   "token": "rs9FFboJRrm_g1GV7m_C3D-SVwoFuG4O6d2oUjNkkpF7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiNDM2NTA5OTgzZmQzY2RiNWFjN2IzYjY2M2VjNTgyN2MwMDg5NDk4ZGRmZGEwZDRjZjcxNDQ0NjgzMTM2MjNkMiIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-capture-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "436509983fd3cdb5ac7b3b663ec5827c0089498ddfda0d4cf7144468313623d2",
+   "token": "AJqk6Kpz6cAUaZZoUnqFc_F_WgaIbU30vtNGQAsOaHJ7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI0MzY1MDk5ODNmZDNjZGI1YWM3YjNiNjYzZWM1ODI3YzAwODk0OThkZGZkYTBkNGNmNzE0NDQ2ODMxMzYyM2QyIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-capture-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "436509983fd3cdb5ac7b3b663ec5827c0089498ddfda0d4cf7144468313623d2",
+   "token": "qxqAsrPaHae3G_LN4nbf3zISvtd-I_hWOjTMMIRIaL17ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI0MzY1MDk5ODNmZDNjZGI1YWM3YjNiNjYzZWM1ODI3YzAwODk0OThkZGZkYTBkNGNmNzE0NDQ2ODMxMzYyM2QyIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-capture-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "436509983fd3cdb5ac7b3b663ec5827c0089498ddfda0d4cf7144468313623d2",
+   "token": "WRgvPJm5wI9ycY4ATm4jVbOd6UVHUXd4cQmik0Rx8vx7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjQzNjUwOTk4M2ZkM2NkYjVhYzdiM2I2NjNlYzU4MjdjMDA4OTQ5OGRkZmRhMGQ0Y2Y3MTQ0NDY4MzEzNjIzZDIiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-capture-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "436509983fd3cdb5ac7b3b663ec5827c0089498ddfda0d4cf7144468313623d2",
+   "token": "FxmeRkgHw_0k8DRlr60Im6E2b54znuQdD6VXRg7yhol7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjQzNjUwOTk4M2ZkM2NkYjVhYzdiM2I2NjNlYzU4MjdjMDA4OTQ5OGRkZmRhMGQ0Y2Y3MTQ0NDY4MzEzNjIzZDIiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-sources-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "3290473ed38db9756d79cc9732dd075f5177aed76c5d2adf561b9ae748ec7527",
+   "token": "FKL9PzmA6e8xFaPvJaV4K8KSrMayXdrunWcrs5H_6R17ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiIzMjkwNDczZWQzOGRiOTc1NmQ3OWNjOTczMmRkMDc1ZjUxNzdhZWQ3NmM1ZDJhZGY1NjFiOWFlNzQ4ZWM3NTI3IiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-sources-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "3290473ed38db9756d79cc9732dd075f5177aed76c5d2adf561b9ae748ec7527",
+   "token": "mOIKchhc9eECuVAfT4xgQo6tmutLsWqCLenF1tffbYR7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiMzI5MDQ3M2VkMzhkYjk3NTZkNzljYzk3MzJkZDA3NWY1MTc3YWVkNzZjNWQyYWRmNTYxYjlhZTc0OGVjNzUyNyIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-sources-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "3290473ed38db9756d79cc9732dd075f5177aed76c5d2adf561b9ae748ec7527",
+   "token": "34S21Nk5E2mqObM17rsTg6EaYDdQ5KGIwmcPETQ4buN7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiIzMjkwNDczZWQzOGRiOTc1NmQ3OWNjOTczMmRkMDc1ZjUxNzdhZWQ3NmM1ZDJhZGY1NjFiOWFlNzQ4ZWM3NTI3IiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-sources-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "3290473ed38db9756d79cc9732dd075f5177aed76c5d2adf561b9ae748ec7527",
+   "token": "DWr5dUWQLtPL5RkFlcVx3bEFaS8QqTtCU2lASLFfW7V7ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiIzMjkwNDczZWQzOGRiOTc1NmQ3OWNjOTczMmRkMDc1ZjUxNzdhZWQ3NmM1ZDJhZGY1NjFiOWFlNzQ4ZWM3NTI3IiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-sources-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "3290473ed38db9756d79cc9732dd075f5177aed76c5d2adf561b9ae748ec7527",
+   "token": "mxCJ0_4ttiNNV4PhTsnXBcUvfZGDdtY7QCDSFcxRyAV7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjMyOTA0NzNlZDM4ZGI5NzU2ZDc5Y2M5NzMyZGQwNzVmNTE3N2FlZDc2YzVkMmFkZjU2MWI5YWU3NDhlYzc1MjciLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-sources-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "3290473ed38db9756d79cc9732dd075f5177aed76c5d2adf561b9ae748ec7527",
+   "token": "ZYlCwbz8vPewNz1Jt11lhYHVg_2QB7AAWSAzEaT-KPx7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjMyOTA0NzNlZDM4ZGI5NzU2ZDc5Y2M5NzMyZGQwNzVmNTE3N2FlZDc2YzVkMmFkZjU2MWI5YWU3NDhlYzc1MjciLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-sources-many-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "e0c1261a9fe01e358313a2a07765ecfbbacfbc2dd8b652e9caa231ac8c33e478",
+   "token": "WkGKNUPP9jsfvz4tlMVaXMzjDIunCFKOXAQOc35XjoZ7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJlMGMxMjYxYTlmZTAxZTM1ODMxM2EyYTA3NzY1ZWNmYmJhY2ZiYzJkZDhiNjUyZTljYWEyMzFhYzhjMzNlNDc4IiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-sources-many-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "e0c1261a9fe01e358313a2a07765ecfbbacfbc2dd8b652e9caa231ac8c33e478",
+   "token": "Y9BryhF7jz3tDNsc84QQOFnBmkWTffN9IdyC_ktDMat7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiZTBjMTI2MWE5ZmUwMWUzNTgzMTNhMmEwNzc2NWVjZmJiYWNmYmMyZGQ4YjY1MmU5Y2FhMjMxYWM4YzMzZTQ3OCIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-sources-many-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "e0c1261a9fe01e358313a2a07765ecfbbacfbc2dd8b652e9caa231ac8c33e478",
+   "token": "wRKH4P4kta4_ffLfcvfLrQGOEb0nFW7bJCIt2Kk86mJ7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJlMGMxMjYxYTlmZTAxZTM1ODMxM2EyYTA3NzY1ZWNmYmJhY2ZiYzJkZDhiNjUyZTljYWEyMzFhYzhjMzNlNDc4IiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-sources-many-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "e0c1261a9fe01e358313a2a07765ecfbbacfbc2dd8b652e9caa231ac8c33e478",
+   "token": "c5Xt90N8mlZlxDD7V9HelzHZGFC0c6xIxLJ2XMZjTxZ7ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJlMGMxMjYxYTlmZTAxZTM1ODMxM2EyYTA3NzY1ZWNmYmJhY2ZiYzJkZDhiNjUyZTljYWEyMzFhYzhjMzNlNDc4IiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-sources-many-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "e0c1261a9fe01e358313a2a07765ecfbbacfbc2dd8b652e9caa231ac8c33e478",
+   "token": "3AcHsOzFGfUO-dVFFGEkbG2MK4vCMOloke2Ld-dUNFd7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImUwYzEyNjFhOWZlMDFlMzU4MzEzYTJhMDc3NjVlY2ZiYmFjZmJjMmRkOGI2NTJlOWNhYTIzMWFjOGMzM2U0NzgiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-sources-many-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "e0c1261a9fe01e358313a2a07765ecfbbacfbc2dd8b652e9caa231ac8c33e478",
+   "token": "2rZveaFhqQXTA909bu7zS5apn0qFIYPja1VZjGsLORh7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImUwYzEyNjFhOWZlMDFlMzU4MzEzYTJhMDc3NjVlY2ZiYmFjZmJjMmRkOGI2NTJlOWNhYTIzMWFjOGMzM2U0NzgiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-aware-dated-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "d087970479ba25c66b2e75de527168797f8d0c4daac175aedaff6574a0464872",
+   "token": "jiHYWwvRkW_0kbSHmpdyLJukWMfEeZVuDVoYKjhj0KJ7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJkMDg3OTcwNDc5YmEyNWM2NmIyZTc1ZGU1MjcxNjg3OTdmOGQwYzRkYWFjMTc1YWVkYWZmNjU3NGEwNDY0ODcyIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-aware-dated-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "d087970479ba25c66b2e75de527168797f8d0c4daac175aedaff6574a0464872",
+   "token": "V6BVWN8TfNtnbD2TJFaCpdfEo1O8qTHst3TfFIwcA3J7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiZDA4Nzk3MDQ3OWJhMjVjNjZiMmU3NWRlNTI3MTY4Nzk3ZjhkMGM0ZGFhYzE3NWFlZGFmZjY1NzRhMDQ2NDg3MiIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-aware-dated-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "d087970479ba25c66b2e75de527168797f8d0c4daac175aedaff6574a0464872",
+   "token": "9kCo6PBFkJSAgxRqr1RBj_YHpVfiER7corRq9-vSfjB7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJkMDg3OTcwNDc5YmEyNWM2NmIyZTc1ZGU1MjcxNjg3OTdmOGQwYzRkYWFjMTc1YWVkYWZmNjU3NGEwNDY0ODcyIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-aware-dated-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "d087970479ba25c66b2e75de527168797f8d0c4daac175aedaff6574a0464872",
+   "token": "Ah1FUsxECeQbs9IY_LFGY14bSX0mywjXu6yXvhDFs0N7ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJkMDg3OTcwNDc5YmEyNWM2NmIyZTc1ZGU1MjcxNjg3OTdmOGQwYzRkYWFjMTc1YWVkYWZmNjU3NGEwNDY0ODcyIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-aware-dated-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "d087970479ba25c66b2e75de527168797f8d0c4daac175aedaff6574a0464872",
+   "token": "ZPDUi2CkoA1yBv0U5R1bmZXZCx9dszF7UxcW36N5vuJ7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImQwODc5NzA0NzliYTI1YzY2YjJlNzVkZTUyNzE2ODc5N2Y4ZDBjNGRhYWMxNzVhZWRhZmY2NTc0YTA0NjQ4NzIiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-aware-dated-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "d087970479ba25c66b2e75de527168797f8d0c4daac175aedaff6574a0464872",
+   "token": "LyU92vQnLcagSkCtPuLYVJ_2KDef3z4GWnC8T1MHs7B7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImQwODc5NzA0NzliYTI1YzY2YjJlNzVkZTUyNzE2ODc5N2Y4ZDBjNGRhYWMxNzVhZWRhZmY2NTc0YTA0NjQ4NzIiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-naive-dated-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "582ca4b33665247232d1489873e079baa0a96d1a1b265d1c54fbf7b617c16fce",
+   "token": "t81Y2gIptvWOpHofAvEsbyuefZnAzngfw1ijbeiZkJ97ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI1ODJjYTRiMzM2NjUyNDcyMzJkMTQ4OTg3M2UwNzliYWEwYTk2ZDFhMWIyNjVkMWM1NGZiZjdiNjE3YzE2ZmNlIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-naive-dated-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "582ca4b33665247232d1489873e079baa0a96d1a1b265d1c54fbf7b617c16fce",
+   "token": "sLLupyuSekv9j3804JGccqZ5qaDiEpEi-5xCX5nFBxd7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiNTgyY2E0YjMzNjY1MjQ3MjMyZDE0ODk4NzNlMDc5YmFhMGE5NmQxYTFiMjY1ZDFjNTRmYmY3YjYxN2MxNmZjZSIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-naive-dated-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "582ca4b33665247232d1489873e079baa0a96d1a1b265d1c54fbf7b617c16fce",
+   "token": "u0M-Rj6CtGhNjjhBU0kU7B_GKEDwKyoe0019EMogz5l7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI1ODJjYTRiMzM2NjUyNDcyMzJkMTQ4OTg3M2UwNzliYWEwYTk2ZDFhMWIyNjVkMWM1NGZiZjdiNjE3YzE2ZmNlIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-naive-dated-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "582ca4b33665247232d1489873e079baa0a96d1a1b265d1c54fbf7b617c16fce",
+   "token": "gsHnI2vwdU_BVYI71xOUBwjveuLOP4K-GbIHpTuVkxV7ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI1ODJjYTRiMzM2NjUyNDcyMzJkMTQ4OTg3M2UwNzliYWEwYTk2ZDFhMWIyNjVkMWM1NGZiZjdiNjE3YzE2ZmNlIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-naive-dated-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "582ca4b33665247232d1489873e079baa0a96d1a1b265d1c54fbf7b617c16fce",
+   "token": "QzMgfwHrqLWiVgDerrpHZks2WRwzz76kNbEW1FnZA0J7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjU4MmNhNGIzMzY2NTI0NzIzMmQxNDg5ODczZTA3OWJhYTBhOTZkMWExYjI2NWQxYzU0ZmJmN2I2MTdjMTZmY2UiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-naive-dated-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "582ca4b33665247232d1489873e079baa0a96d1a1b265d1c54fbf7b617c16fce",
+   "token": "wg7BBHq__H5W3-xDCOOa1_UvZkfZ9_zVoYf6sMpUILZ7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjU4MmNhNGIzMzY2NTI0NzIzMmQxNDg5ODczZTA3OWJhYTBhOTZkMWExYjI2NWQxYzU0ZmJmN2I2MTdjMTZmY2UiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-folder-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "3598f22d2433d9db3b923cc8598776795e2678aab1b1c65d9b426c851c210967",
+   "token": "B8W5lXLCnsHm8sWHVCAHROBP6plMPG5HDSNRnkE_0jh7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiIzNTk4ZjIyZDI0MzNkOWRiM2I5MjNjYzg1OTg3NzY3OTVlMjY3OGFhYjFiMWM2NWQ5YjQyNmM4NTFjMjEwOTY3IiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-folder-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "3598f22d2433d9db3b923cc8598776795e2678aab1b1c65d9b426c851c210967",
+   "token": "pYHYWpvINvbj34Bh-okA8vtPdx5hoOGRWFLfRRRZy257ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiMzU5OGYyMmQyNDMzZDlkYjNiOTIzY2M4NTk4Nzc2Nzk1ZTI2NzhhYWIxYjFjNjVkOWI0MjZjODUxYzIxMDk2NyIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-folder-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "3598f22d2433d9db3b923cc8598776795e2678aab1b1c65d9b426c851c210967",
+   "token": "FWnUaem0dDnrU33SYWEp5yYERoyOO0Erdvq3rptPAUR7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiIzNTk4ZjIyZDI0MzNkOWRiM2I5MjNjYzg1OTg3NzY3OTVlMjY3OGFhYjFiMWM2NWQ5YjQyNmM4NTFjMjEwOTY3IiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-folder-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "3598f22d2433d9db3b923cc8598776795e2678aab1b1c65d9b426c851c210967",
+   "token": "eVcQNN1NDqgDVJQ-mI96yDbI_nkVkRgE0aS9INiiluZ7ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiIzNTk4ZjIyZDI0MzNkOWRiM2I5MjNjYzg1OTg3NzY3OTVlMjY3OGFhYjFiMWM2NWQ5YjQyNmM4NTFjMjEwOTY3IiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-folder-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "3598f22d2433d9db3b923cc8598776795e2678aab1b1c65d9b426c851c210967",
+   "token": "q2vm1HiMTrMqEoDAdGDTIfI7cRiB9dtvlidc1UKzkeB7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjM1OThmMjJkMjQzM2Q5ZGIzYjkyM2NjODU5ODc3Njc5NWUyNjc4YWFiMWIxYzY1ZDliNDI2Yzg1MWMyMTA5NjciLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-folder-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "3598f22d2433d9db3b923cc8598776795e2678aab1b1c65d9b426c851c210967",
+   "token": "AekruVfvtCXZiEpYv71shVKjH1pOhY1vEuc-s3kr6h57ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjM1OThmMjJkMjQzM2Q5ZGIzYjkyM2NjODU5ODc3Njc5NWUyNjc4YWFiMWIxYzY1ZDliNDI2Yzg1MWMyMTA5NjciLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-folder-escapes-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "a644ddf78025e23eb022c88307f3f1e60b398cdfcf919843fc947fc9e3fb5fed",
+   "token": "dHxhzu-x1cq9N0B1e-hnW9c70ZnRsXUXJPDm1lfGtZV7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJhNjQ0ZGRmNzgwMjVlMjNlYjAyMmM4ODMwN2YzZjFlNjBiMzk4Y2RmY2Y5MTk4NDNmYzk0N2ZjOWUzZmI1ZmVkIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-folder-escapes-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "a644ddf78025e23eb022c88307f3f1e60b398cdfcf919843fc947fc9e3fb5fed",
+   "token": "DVINWGSKuZFxnNvDrwEIrOr1BEiM87wSaC0d1UlMIld7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiYTY0NGRkZjc4MDI1ZTIzZWIwMjJjODgzMDdmM2YxZTYwYjM5OGNkZmNmOTE5ODQzZmM5NDdmYzllM2ZiNWZlZCIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-folder-escapes-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "a644ddf78025e23eb022c88307f3f1e60b398cdfcf919843fc947fc9e3fb5fed",
+   "token": "cm5aNoBtGgpRcJrDWZugSBZ7oZ6NOzLk9orHlF1bo3x7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJhNjQ0ZGRmNzgwMjVlMjNlYjAyMmM4ODMwN2YzZjFlNjBiMzk4Y2RmY2Y5MTk4NDNmYzk0N2ZjOWUzZmI1ZmVkIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-folder-escapes-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "a644ddf78025e23eb022c88307f3f1e60b398cdfcf919843fc947fc9e3fb5fed",
+   "token": "6JZccF0c_Wnl_ymYVhjLq-Ee1kvtuo-ianayokVUf_57ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJhNjQ0ZGRmNzgwMjVlMjNlYjAyMmM4ODMwN2YzZjFlNjBiMzk4Y2RmY2Y5MTk4NDNmYzk0N2ZjOWUzZmI1ZmVkIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-folder-escapes-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "a644ddf78025e23eb022c88307f3f1e60b398cdfcf919843fc947fc9e3fb5fed",
+   "token": "aIzZBo4UF6IsjL3JqN_PGrpy2ktfnMaaqULl7RT2zxl7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImE2NDRkZGY3ODAyNWUyM2ViMDIyYzg4MzA3ZjNmMWU2MGIzOThjZGZjZjkxOTg0M2ZjOTQ3ZmM5ZTNmYjVmZWQiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-folder-escapes-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "a644ddf78025e23eb022c88307f3f1e60b398cdfcf919843fc947fc9e3fb5fed",
+   "token": "2jYwf0k8nqhkIoYfLlBUC0QM5hGmgXnp8eNiz_i_yMZ7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImE2NDRkZGY3ODAyNWUyM2ViMDIyYzg4MzA3ZjNmMWU2MGIzOThjZGZjZjkxOTg0M2ZjOTQ3ZmM5ZTNmYjVmZWQiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-starred-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "f67e2e2dca66583827cde012e63385d87b2f67ae293692beeba80594887c820d",
+   "token": "8Jb953lZA8p1xGt0d7bzd_7kiWIvCLITp50_udWoThd7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJmNjdlMmUyZGNhNjY1ODM4MjdjZGUwMTJlNjMzODVkODdiMmY2N2FlMjkzNjkyYmVlYmE4MDU5NDg4N2M4MjBkIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-starred-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "f67e2e2dca66583827cde012e63385d87b2f67ae293692beeba80594887c820d",
+   "token": "fp2Cd6Nz5zOVot8hmoxgTlZrR4YPQ97bzPTWKVX4Enh7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiZjY3ZTJlMmRjYTY2NTgzODI3Y2RlMDEyZTYzMzg1ZDg3YjJmNjdhZTI5MzY5MmJlZWJhODA1OTQ4ODdjODIwZCIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-starred-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "f67e2e2dca66583827cde012e63385d87b2f67ae293692beeba80594887c820d",
+   "token": "HE1_edKSBMFLYG2Lz9c7A6d3LSpPz6ODmxoXc8ljKYh7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJmNjdlMmUyZGNhNjY1ODM4MjdjZGUwMTJlNjMzODVkODdiMmY2N2FlMjkzNjkyYmVlYmE4MDU5NDg4N2M4MjBkIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-starred-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "f67e2e2dca66583827cde012e63385d87b2f67ae293692beeba80594887c820d",
+   "token": "Ixu-wUUonR11ciLhXxvs7h5pWnp0BXWSAWzuZUHo70J7ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiJmNjdlMmUyZGNhNjY1ODM4MjdjZGUwMTJlNjMzODVkODdiMmY2N2FlMjkzNjkyYmVlYmE4MDU5NDg4N2M4MjBkIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-starred-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "f67e2e2dca66583827cde012e63385d87b2f67ae293692beeba80594887c820d",
+   "token": "v63yUMNz9q8Z8FUcv4DSnCpHU0sW33zZfKVz0U-jbWF7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImY2N2UyZTJkY2E2NjU4MzgyN2NkZTAxMmU2MzM4NWQ4N2IyZjY3YWUyOTM2OTJiZWViYTgwNTk0ODg3YzgyMGQiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-starred-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "f67e2e2dca66583827cde012e63385d87b2f67ae293692beeba80594887c820d",
+   "token": "ArH58D0CGP6o8FsKDawa88p_GYMrU55pd0VbLaK00o57ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6ImY2N2UyZTJkY2E2NjU4MzgyN2NkZTAxMmU2MzM4NWQ4N2IyZjY3YWUyOTM2OTJiZWViYTgwNTk0ODg3YzgyMGQiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-unstarred-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "3b67022033534ccd77958eca7288b5f98983b597abb369f7d130947805e29933",
+   "token": "DDR_jGZYMTP8zlX8nHLOzGyPUQJ4I7T2MLpCDi_rSVd7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiIzYjY3MDIyMDMzNTM0Y2NkNzc5NThlY2E3Mjg4YjVmOTg5ODNiNTk3YWJiMzY5ZjdkMTMwOTQ3ODA1ZTI5OTMzIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-unstarred-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "3b67022033534ccd77958eca7288b5f98983b597abb369f7d130947805e29933",
+   "token": "u1M5UiW52M306YhLyetl6Avh8yyGBFPwrNfen_0w9z17ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiM2I2NzAyMjAzMzUzNGNjZDc3OTU4ZWNhNzI4OGI1Zjk4OTgzYjU5N2FiYjM2OWY3ZDEzMDk0NzgwNWUyOTkzMyIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-unstarred-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "3b67022033534ccd77958eca7288b5f98983b597abb369f7d130947805e29933",
+   "token": "ox4hIO9NBZaE_4-W-xPfjr0KQCCFSdpfnYmp93y12WN7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiIzYjY3MDIyMDMzNTM0Y2NkNzc5NThlY2E3Mjg4YjVmOTg5ODNiNTk3YWJiMzY5ZjdkMTMwOTQ3ODA1ZTI5OTMzIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-unstarred-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "3b67022033534ccd77958eca7288b5f98983b597abb369f7d130947805e29933",
+   "token": "s65FC4BjaAtQKFNPMN1Wrf9zqxt2wn73hkBHCtrR2097ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiIzYjY3MDIyMDMzNTM0Y2NkNzc5NThlY2E3Mjg4YjVmOTg5ODNiNTk3YWJiMzY5ZjdkMTMwOTQ3ODA1ZTI5OTMzIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-unstarred-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "3b67022033534ccd77958eca7288b5f98983b597abb369f7d130947805e29933",
+   "token": "xA27TCzwDTmMC8bi7QvKK-3wvDIiAuh2pESR4klscWd7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjNiNjcwMjIwMzM1MzRjY2Q3Nzk1OGVjYTcyODhiNWY5ODk4M2I1OTdhYmIzNjlmN2QxMzA5NDc4MDVlMjk5MzMiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-unstarred-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "3b67022033534ccd77958eca7288b5f98983b597abb369f7d130947805e29933",
+   "token": "QPsa6L-Kj7mF_aAynTV8iRvsbbfmv0aWjopqmi234Rh7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjNiNjcwMjIwMzM1MzRjY2Q3Nzk1OGVjYTcyODhiNWY5ODk4M2I1OTdhYmIzNjlmN2QxMzA5NDc4MDVlMjk5MzMiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-indexed-home-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "2b3671626a03e24bc30f25ee4a96947f1a9ffb5a55a83c307fe64e372c01817c",
+   "token": "_9HWnZ0aNZvRXo9pD6vJkCJ1l2jpU8RCT76voAnWzHh7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiIyYjM2NzE2MjZhMDNlMjRiYzMwZjI1ZWU0YTk2OTQ3ZjFhOWZmYjVhNTVhODNjMzA3ZmU2NGUzNzJjMDE4MTdjIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-indexed-home-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "2b3671626a03e24bc30f25ee4a96947f1a9ffb5a55a83c307fe64e372c01817c",
+   "token": "7uWheXJr2bwUN9gMc6xUXrLHjOFr2KRRa-jn7FbzrBJ7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiMmIzNjcxNjI2YTAzZTI0YmMzMGYyNWVlNGE5Njk0N2YxYTlmZmI1YTU1YTgzYzMwN2ZlNjRlMzcyYzAxODE3YyIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-indexed-home-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "2b3671626a03e24bc30f25ee4a96947f1a9ffb5a55a83c307fe64e372c01817c",
+   "token": "QYvJhXsKjiR-CveiuBtz1hfVNoHSlN7XNyYIK93QDGF7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiIyYjM2NzE2MjZhMDNlMjRiYzMwZjI1ZWU0YTk2OTQ3ZjFhOWZmYjVhNTVhODNjMzA3ZmU2NGUzNzJjMDE4MTdjIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-indexed-home-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "2b3671626a03e24bc30f25ee4a96947f1a9ffb5a55a83c307fe64e372c01817c",
+   "token": "V-rW7sMVM9fuj7uJErygv0ibftUPbCQ1UWSQsBsvS3x7ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiIyYjM2NzE2MjZhMDNlMjRiYzMwZjI1ZWU0YTk2OTQ3ZjFhOWZmYjVhNTVhODNjMzA3ZmU2NGUzNzJjMDE4MTdjIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-indexed-home-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "2b3671626a03e24bc30f25ee4a96947f1a9ffb5a55a83c307fe64e372c01817c",
+   "token": "0Pi02quBLjk7kVftTfyjJXbNFJuU0tD7Urm5iruqRh57ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjJiMzY3MTYyNmEwM2UyNGJjMzBmMjVlZTRhOTY5NDdmMWE5ZmZiNWE1NWE4M2MzMDdmZTY0ZTM3MmMwMTgxN2MiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-indexed-home-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "2b3671626a03e24bc30f25ee4a96947f1a9ffb5a55a83c307fe64e372c01817c",
+   "token": "6_cvPFQyF-XRN6_0hWwe0aZDb3Vb3jYgOJ4a9pAeiZt7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjJiMzY3MTYyNmEwM2UyNGJjMzBmMjVlZTRhOTY5NDdmMWE5ZmZiNWE1NWE4M2MzMDdmZTY0ZTM3MmMwMTgxN2MiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-recent-branch-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "6cd231cb4329f9b0585f0885d8f5f597563af99e14e3ef241bf21784ffb3d078",
+   "token": "VVnmzeteUcBfEYsbLf9lk6A6nLLlSmqKD0STklmCtEB7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI2Y2QyMzFjYjQzMjlmOWIwNTg1ZjA4ODVkOGY1ZjU5NzU2M2FmOTllMTRlM2VmMjQxYmYyMTc4NGZmYjNkMDc4IiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-recent-branch-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "6cd231cb4329f9b0585f0885d8f5f597563af99e14e3ef241bf21784ffb3d078",
+   "token": "N6s_fHZgnJ6dQEUFa426VQWNeLXaAcVc9YYHm0bhvJt7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiNmNkMjMxY2I0MzI5ZjliMDU4NWYwODg1ZDhmNWY1OTc1NjNhZjk5ZTE0ZTNlZjI0MWJmMjE3ODRmZmIzZDA3OCIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-recent-branch-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "6cd231cb4329f9b0585f0885d8f5f597563af99e14e3ef241bf21784ffb3d078",
+   "token": "1SS2MOybm6snvQF1BAe2T6P284FU3y8T-ALJsScl3X97ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI2Y2QyMzFjYjQzMjlmOWIwNTg1ZjA4ODVkOGY1ZjU5NzU2M2FmOTllMTRlM2VmMjQxYmYyMTc4NGZmYjNkMDc4IiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-recent-branch-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "6cd231cb4329f9b0585f0885d8f5f597563af99e14e3ef241bf21784ffb3d078",
+   "token": "aHWuQ5Os5DYIiPcmp2YFc3jZT-PizAF-rn0Mvas8iEN7ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI2Y2QyMzFjYjQzMjlmOWIwNTg1ZjA4ODVkOGY1ZjU5NzU2M2FmOTllMTRlM2VmMjQxYmYyMTc4NGZmYjNkMDc4IiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-recent-branch-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "6cd231cb4329f9b0585f0885d8f5f597563af99e14e3ef241bf21784ffb3d078",
+   "token": "DcHVIHA7lLsVI_uzB2JkwXfwj4dnyiae0tJH_-OTPcB7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjZjZDIzMWNiNDMyOWY5YjA1ODVmMDg4NWQ4ZjVmNTk3NTYzYWY5OWUxNGUzZWYyNDFiZjIxNzg0ZmZiM2QwNzgiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-recent-branch-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "6cd231cb4329f9b0585f0885d8f5f597563af99e14e3ef241bf21784ffb3d078",
+   "token": "YzltSGSeHIKBcSm8pZWvpdh_qu0tY5DE9GzwzxgSQ2p7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjZjZDIzMWNiNDMyOWY5YjA1ODVmMDg4NWQ4ZjVmNTk3NTYzYWY5OWUxNGUzZWYyNDFiZjIxNzg0ZmZiM2QwNzgiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-tail-branch-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "538ac683bde9c11338db5bda578a6962abe2f1892a4eb02a94090723fd92613e",
+   "token": "QAaxEqr1Jy9QS-y489c3Dd2arKHwC7-hspcP-x-rsTt7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI1MzhhYzY4M2JkZTljMTEzMzhkYjViZGE1NzhhNjk2MmFiZTJmMTg5MmE0ZWIwMmE5NDA5MDcyM2ZkOTI2MTNlIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-tail-branch-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "538ac683bde9c11338db5bda578a6962abe2f1892a4eb02a94090723fd92613e",
+   "token": "csqJKO60NGrM9Ge-jmw99kG0CjYWjwEjjujs1eGb_1R7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiNTM4YWM2ODNiZGU5YzExMzM4ZGI1YmRhNTc4YTY5NjJhYmUyZjE4OTJhNGViMDJhOTQwOTA3MjNmZDkyNjEzZSIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-tail-branch-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "538ac683bde9c11338db5bda578a6962abe2f1892a4eb02a94090723fd92613e",
+   "token": "94JhoWYnYbMLJiVU0794ivLxSnUjQXX-HiuKPwtOiwB7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI1MzhhYzY4M2JkZTljMTEzMzhkYjViZGE1NzhhNjk2MmFiZTJmMTg5MmE0ZWIwMmE5NDA5MDcyM2ZkOTI2MTNlIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-tail-branch-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "538ac683bde9c11338db5bda578a6962abe2f1892a4eb02a94090723fd92613e",
+   "token": "mC7nbGKz1Azw816A7tgbADaoMSG8w6kDL8xDeTLFK8J7ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI1MzhhYzY4M2JkZTljMTEzMzhkYjViZGE1NzhhNjk2MmFiZTJmMTg5MmE0ZWIwMmE5NDA5MDcyM2ZkOTI2MTNlIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-tail-branch-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "538ac683bde9c11338db5bda578a6962abe2f1892a4eb02a94090723fd92613e",
+   "token": "GN31fi_5EzIZiyOvJ_zl54DbbH3FsJfj7okmwmdlTgN7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjUzOGFjNjgzYmRlOWMxMTMzOGRiNWJkYTU3OGE2OTYyYWJlMmYxODkyYTRlYjAyYTk0MDkwNzIzZmQ5MjYxM2UiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-tail-branch-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "538ac683bde9c11338db5bda578a6962abe2f1892a4eb02a94090723fd92613e",
+   "token": "nXE2rVFNrMSoxP2JgXrciQVzN0-tWSWaXKQqzYZ5HfV7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjUzOGFjNjgzYmRlOWMxMTMzOGRiNWJkYTU3OGE2OTYyYWJlMmYxODkyYTRlYjAyYTk0MDkwNzIzZmQ5MjYxM2UiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-synthetic-1",
+   "name": "pagecursor-tail-branch-fence-go-a",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-synthetic-1",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.123456789Z"
+   },
+   "scope": "6ef2e06d514c4636a3d88c8df183729b6f2ac1180c62a3375808fff1f6d41cc3",
+   "token": "eAqtqBij9FLvl0lfx-Si7droXl4lEpRp1YCrgZgOpqF7ImlkIjoiY29udi1zeW50aGV0aWMtMSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI2ZWYyZTA2ZDUxNGM0NjM2YTNkODhjOGRmMTgzNzI5YjZmMmFjMTE4MGM2MmEzMzc1ODA4ZmZmMWY2ZDQxY2MzIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjEyMzQ1Njc4OVoiLCJ2IjoxfQ",
+   "ts": "2026-12-14T10:11:12.123456789Z"
+  },
+  {
+   "id": "conv-whole-second",
+   "name": "pagecursor-tail-branch-fence-go-b",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-whole-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "6ef2e06d514c4636a3d88c8df183729b6f2ac1180c62a3375808fff1f6d41cc3",
+   "token": "34xt_iilMQeX7mBRGEqrIOfosk-iDhymY4tleHdEQid7ImlkIjoiY29udi13aG9sZS1zZWNvbmQiLCJpc3N1ZWQiOjE3OTczMDAwMDAsInNjb3BlIjoiNmVmMmUwNmQ1MTRjNDYzNmEzZDg4YzhkZjE4MzcyOWI2ZjJhYzExODBjNjJhMzM3NTgwOGZmZjFmNmQ0MWNjMyIsInRzIjoiMjAyNi0xMi0xNFQxMDoxMToxMi4wMDAwMDBaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12Z"
+  },
+  {
+   "id": "conv-half-second",
+   "name": "pagecursor-tail-branch-fence-go-c",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-half-second",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.5Z"
+   },
+   "scope": "6ef2e06d514c4636a3d88c8df183729b6f2ac1180c62a3375808fff1f6d41cc3",
+   "token": "z6BlYldxi6sBQPa81_o5YymBSRerBEQcKNYQyZ9Yngx7ImlkIjoiY29udi1oYWxmLXNlY29uZCIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI2ZWYyZTA2ZDUxNGM0NjM2YTNkODhjOGRmMTgzNzI5YjZmMmFjMTE4MGM2MmEzMzc1ODA4ZmZmMWY2ZDQxY2MzIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjVaIiwidiI6MX0",
+   "ts": "2026-12-14T10:11:12.5Z"
+  },
+  {
+   "id": "conv-offset-zone",
+   "name": "pagecursor-tail-branch-fence-go-d",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-offset-zone",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.00025Z"
+   },
+   "scope": "6ef2e06d514c4636a3d88c8df183729b6f2ac1180c62a3375808fff1f6d41cc3",
+   "token": "C7K8-rWibrV_e9gJD2bPDhoT2uPhSEFD5sePadF0_M57ImlkIjoiY29udi1vZmZzZXQtem9uZSIsImlzc3VlZCI6MTc5NzMwMDAwMCwic2NvcGUiOiI2ZWYyZTA2ZDUxNGM0NjM2YTNkODhjOGRmMTgzNzI5YjZmMmFjMTE4MGM2MmEzMzc1ODA4ZmZmMWY2ZDQxY2MzIiwidHMiOiIyMDI2LTEyLTE0VDEwOjExOjEyLjAwMDI1WiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.00025Z"
+  },
+  {
+   "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+   "name": "pagecursor-tail-branch-fence-go-e",
+   "now": 1797300000,
+   "python": {
+    "id": "conv-\u00e9-\ud83d\ude00 \"q\" \\ \t\u007f",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000001Z"
+   },
+   "scope": "6ef2e06d514c4636a3d88c8df183729b6f2ac1180c62a3375808fff1f6d41cc3",
+   "token": "ZsfrJNNtT6eRc_P_z3UXbu_hCS2O5WPFxKHWfkIZf8N7ImlkIjoiY29udi1cdTAwZTktXHVkODNkXHVkZTAwIFwicVwiIFxcIFx0XHUwMDdmIiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjZlZjJlMDZkNTE0YzQ2MzZhM2Q4OGM4ZGYxODM3MjliNmYyYWMxMTgwYzYyYTMzNzU4MDhmZmYxZjZkNDFjYzMiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwMDAxWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12.000000001Z"
+  },
+  {
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "pagecursor-tail-branch-fence-go-f",
+   "now": 1797300000,
+   "python": {
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ok": true,
+    "ts": "2026-12-14T10:11:12.000000Z"
+   },
+   "scope": "6ef2e06d514c4636a3d88c8df183729b6f2ac1180c62a3375808fff1f6d41cc3",
+   "token": "9aCZQu49WSC0T2xMENcdIKHsqktjCUUhkoyCD5JFbhB7ImlkIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwiaXNzdWVkIjoxNzk3MzAwMDAwLCJzY29wZSI6IjZlZjJlMDZkNTE0YzQ2MzZhM2Q4OGM4ZGYxODM3MjliNmYyYWMxMTgwYzYyYTMzNzU4MDhmZmYxZjZkNDFjYzMiLCJ0cyI6IjIwMjYtMTItMTRUMTA6MTE6MTIuMDAwMDAwWiIsInYiOjF9",
+   "ts": "2026-12-14T10:11:12Z"
+  }
+ ]
+}

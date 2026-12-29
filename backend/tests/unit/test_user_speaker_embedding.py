@@ -4,6 +4,8 @@ Tests the Firestore helpers (set/get_user_speaker_embedding), the speech profile
 upload extraction path, and the transcribe.py Firestore loading path.
 """
 
+from database import owner_profile_updates as recovery_db
+
 import asyncio
 import logging
 import sys
@@ -52,6 +54,7 @@ class TestSetUserSpeakerEmbedding:
         call_args = mock_user_ref.update.call_args[0][0]
         assert call_args['speaker_embedding'] == [0.1, 0.2, 0.3, 0.4, 0.5]
         assert 'speaker_embedding_updated_at' in call_args
+        assert call_args['speaker_embedding_model_version'] == 'wespeaker-voxceleb-resnet34-LM:v2'
 
     def test_stores_large_embedding(self):
         """Should handle 512-dim embeddings (production size)."""
@@ -306,6 +309,7 @@ class TestSpeechProfileEmbeddingExtraction:
 def live_owner_profile(monkeypatch):
     import routers.listen.runtime as runtime_module
     import routers.listen.speakers as speakers_module
+    from config.policy.listen import resolve_listen_policy
     from routers.listen.contracts import ListenRequest
     from utils.listen_session_bootstrap import ListenConnectBase
 
@@ -320,14 +324,22 @@ def live_owner_profile(monkeypatch):
     # Owner display names come from the shared resolver, not a hardcoded label.
     world.name = MagicMock(return_value='David')
     monkeypatch.setattr(speakers_module, 'get_user_name', world.name)
+    monkeypatch.setattr(speakers_module, 'named_speaker_prompts_allowed', lambda uid: True)
     monkeypatch.setattr(runtime_module.user_db, 'get_user_speaker_embedding', world.embedding)
     monkeypatch.setattr(runtime_module, 'get_user_has_speech_profile', world.blob)
-    monkeypatch.setattr(speakers_module, 'get_profile_audio_if_exists', world.audio)
+    monkeypatch.setattr(speakers_module, 'get_profile_audio_bytes', world.audio)
     monkeypatch.setattr(speakers_module, 'extract_embedding_from_bytes', world.extract)
-    monkeypatch.setattr(speakers_module.user_db, 'set_user_speaker_embedding', world.store)
+    monkeypatch.setattr(recovery_db, 'get_user_speaker_embedding_recovery_state', lambda uid: (None, None))
+    monkeypatch.setattr(recovery_db, 'recover_user_speaker_embedding', world.store)
     monkeypatch.setattr(speakers_module.user_db, 'get_people', world.people)
     monkeypatch.setattr(runtime_module, 'FAIR_USE_ENABLED', False)
     monkeypatch.setattr(runtime_module, 'get_stt_service_for_language', lambda *a, **kw: ('test-stt', 'en', 'test'))
+    # Policy storage is outside this voiceprint storage-boundary regression.
+    monkeypatch.setattr(
+        runtime_module,
+        'initialize_session_policy',
+        AsyncMock(return_value=resolve_listen_policy('synthetic-owner', flags={})),
+    )
 
     async def start(*, private_sync=False, **request_options):
         request = ListenRequest(websocket=SimpleNamespace(headers={}), uid='synthetic-owner', **request_options)
@@ -402,7 +414,7 @@ class TestTranscribeFirestoreLoading:
             runtime = asyncio.run(world.start(private_sync=private_sync))
 
         assert not runtime.has_speech_profile
-        assert runtime.state.speaker_id_enabled is private_sync
+        assert runtime.state.speaker_id_enabled is True
         assert not runtime.speakers.person_embeddings
         assert not _owner_segment_can_queue(runtime)
         messages = [r.getMessage() for r in caplog.records if 'Speaker ID owner profile skipped' in r.getMessage()]
@@ -412,15 +424,13 @@ class TestTranscribeFirestoreLoading:
         world.audio.assert_not_called()
         world.extract.assert_not_called()
 
-    def test_legacy_blob_extracts_and_persists_embedding(self, live_owner_profile, tmp_path):
+    def test_legacy_blob_extracts_and_persists_embedding(self, live_owner_profile):
         from utils.transcribe_decisions import USER_SELF_PERSON_ID
 
         world = live_owner_profile
         world.embedding.return_value = None
         world.blob.return_value = True
-        audio_path = tmp_path / 'profile.wav'
-        audio_path.write_bytes(b'synthetic-profile-audio')
-        world.audio.return_value = str(audio_path)
+        world.audio.return_value = b'synthetic-profile-audio'
         runtime = asyncio.run(world.start())
 
         assert _owner_segment_can_queue(runtime)
@@ -428,7 +438,9 @@ class TestTranscribeFirestoreLoading:
             runtime.speakers.person_embeddings[USER_SELF_PERSON_ID]['embedding'], world.extract.return_value
         )
         world.extract.assert_called_once_with(b'synthetic-profile-audio', 'speech_profile.wav')
-        world.store.assert_called_once_with(runtime.request.uid, world.extract.return_value.flatten().tolist())
+        world.store.assert_called_once_with(
+            runtime.request.uid, world.extract.return_value.flatten().tolist(), expected_updated_at=None
+        )
 
     def test_blob_disappearing_after_bootstrap_logs_skip(self, live_owner_profile, caplog):
         world = live_owner_profile

@@ -23,6 +23,11 @@ from routers import action_items as action_items_router
 SHARE = {'uid': 'sender', 'display_name': 'Sender', 'task_ids': ['t1']}
 
 
+@pytest.fixture(autouse=True)
+def active_owner(monkeypatch):
+    monkeypatch.setattr(action_items_router, 'account_deletion_blocks_user_work', lambda uid: False)
+
+
 def _get_single(stored):
     with patch.object(
         action_items_router.action_items_db,
@@ -77,8 +82,6 @@ def test_accepting_a_share_does_not_copy_a_null_description():
     ), patch.object(
         action_items_router.action_items_db, 'create_action_items_batch', return_value=['new-t1']
     ) as create_batch, patch.object(
-        action_items_router, '_wake_task_changes'
-    ), patch.object(
         action_items_router, 'upsert_action_item_vector'
     ):
         action_items_router.accept_shared_action_items(request, uid='recipient')

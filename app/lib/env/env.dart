@@ -15,9 +15,24 @@ abstract class Env {
     'OMI_FIREBASE_AUTH_EMULATOR_PORT',
     defaultValue: '9099',
   );
-  static late final EnvFields _instance;
+  // Not final: Try Again runs start-up, and so [init], a second time in the same process.
+  static late EnvFields _instance;
   static String? _apiBaseUrlOverride;
   static bool isTestFlight = false;
+
+  /// Loopback hosts a debug hermetic journey may mark trusted. A user-configured
+  /// override is never added here; only [armDebugJourneyCredentialTrust] plus
+  /// [addDebugTrustedAuthority] from the journey boot can populate it.
+  static final Set<String> _debugTrustedAuthorities = <String>{};
+  static bool _debugJourneyCredentialTrustArmed = false;
+  static const Set<String> _debugJourneyLoopbackHosts = {'localhost', '127.0.0.1', '::1'};
+
+  /// Test seam for release and profile. ANDed with [kDebugMode], so setting it
+  /// true cannot admit fixture trust once asserts are stripped.
+  @visibleForTesting
+  static bool debugJourneyTrustPermitted = kDebugMode;
+
+  static bool get _debugJourneyTrustPermitted => kDebugMode && debugJourneyTrustPermitted;
 
   static AppEnvironmentProfile get profile =>
       AppEnvironmentProfile.forFlavor(productionFlavor: F.env == Environment.prod);
@@ -28,10 +43,97 @@ abstract class Env {
 
   static void overrideApiBaseUrl(String url) {
     _apiBaseUrlOverride = url;
+    // A replacement override is a new trust boundary. The hermetic journey
+    // boot re-arms only after it has installed the fixture URL.
+    _disarmDebugJourneyCredentialTrust();
+  }
+
+  /// The custody journal can send bearer credentials only to this build's
+  /// fixed authority. A local development phone must use its own Auth emulator.
+  static bool journalAuthority(String? base) {
+    if (base == null || hasApiBaseUrlOverride) return false;
+    final uri = Uri.tryParse(base);
+    if (uri == null || uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment || uri.path != '/') return false;
+    if (kLocalDevProfileBuild && F.env != Environment.prod) {
+      return base == _apiBaseUrlFromDefine && uri.host == firebaseAuthEmulatorHost && _isLocalDevelopmentApi(base);
+    }
+    return base == profile.defaultApiBaseUrl && uri.scheme == 'https';
+  }
+
+  static bool get hasApiBaseUrlOverride => _apiBaseUrlOverride != null;
+
+  static void clearApiBaseUrlOverride() {
+    _apiBaseUrlOverride = null;
+    _disarmDebugJourneyCredentialTrust();
   }
 
   static void clearApiBaseUrlOverrideForTesting() {
-    _apiBaseUrlOverride = null;
+    clearApiBaseUrlOverride();
+  }
+
+  /// Arms the debug-only fixture trust registry. The hermetic journey boot is
+  /// the only caller. Release and profile builds assert and leave the registry
+  /// disarmed, so a user-configured backend override never receives Omi
+  /// credentials through this path. [clearApiBaseUrlOverride] disarms it.
+  static void armDebugJourneyCredentialTrust() {
+    if (!_debugJourneyTrustPermitted) {
+      assert(false, 'debug journey credential trust is unreachable outside debug journeys');
+      return;
+    }
+    _debugJourneyCredentialTrustArmed = true;
+  }
+
+  /// Registers a loopback fixture host while [armDebugJourneyCredentialTrust]
+  /// is armed. Non-loopback hosts are refused, including custom backends.
+  static void addDebugTrustedAuthority(String host) {
+    if (!_debugJourneyTrustPermitted) {
+      assert(false, 'debug journey credential trust is unreachable outside debug journeys');
+      return;
+    }
+    if (!_debugJourneyCredentialTrustArmed) {
+      assert(false, 'debug trusted authorities require the journey boot flag');
+      return;
+    }
+    final normalized = host.trim().toLowerCase();
+    if (!_debugJourneyLoopbackHosts.contains(normalized)) {
+      assert(false, 'debug journey trust only accepts a loopback fixture host');
+      return;
+    }
+    _debugTrustedAuthorities.add(normalized);
+  }
+
+  static void _disarmDebugJourneyCredentialTrust() {
+    _debugJourneyCredentialTrustArmed = false;
+    _debugTrustedAuthorities.clear();
+  }
+
+  /// True when [uri] is the loopback fixture currently installed as the API
+  /// override. A different host, port, or scheme is not the fixture, and a
+  /// later [overrideApiBaseUrl] disarms the registry entirely.
+  static bool debugTrustedFixtureAuthority(Uri uri) {
+    if (!_debugJourneyTrustPermitted || !_debugJourneyCredentialTrustArmed) return false;
+    if (!_debugJourneyWebScheme(uri.scheme)) return false;
+    final override = _apiBaseUrlOverride;
+    if (override == null || override.isEmpty) return false;
+    final overrideUri = Uri.tryParse(override);
+    if (overrideUri == null || overrideUri.host.isEmpty) return false;
+    if (!_debugJourneyWebScheme(overrideUri.scheme)) return false;
+    if (uri.scheme.toLowerCase() != overrideUri.scheme.toLowerCase()) return false;
+    if (uri.host.toLowerCase() != overrideUri.host.toLowerCase()) return false;
+    if (uri.port != overrideUri.port) return false;
+    return _debugTrustedAuthorities.contains(overrideUri.host.toLowerCase());
+  }
+
+  static bool _debugJourneyWebScheme(String scheme) {
+    switch (scheme.toLowerCase()) {
+      case 'http':
+      case 'https':
+      case 'ws':
+      case 'wss':
+        return true;
+      default:
+        return false;
+    }
   }
 
   static String? get posthogApiKey => _instance.posthogApiKey;
@@ -133,6 +235,15 @@ abstract class Env {
     if (host == 'localhost' || host == 'host.docker.internal' || host == '::1') {
       return true;
     }
+    // A Tailscale MagicDNS name. It resolves into 100.64.0.0/10 — the same
+    // shared address space accepted below — so it is exactly as private as the
+    // literal address, and it is the better thing to configure: a tailnet
+    // address changes when a machine re-joins, the name does not. Matched on
+    // the full suffix so a host merely containing it ('ts.net.example.com')
+    // stays rejected.
+    if (host == 'ts.net' || host.endsWith('.ts.net')) {
+      return true;
+    }
     final octets = host.split('.').map(int.tryParse).toList();
     if (octets.length != 4 || octets.any((octet) => octet == null || octet < 0 || octet > 255)) {
       return false;
@@ -156,6 +267,20 @@ abstract class Env {
   static String? get intercomIOSApiKey => _instance.intercomIOSApiKey;
 
   static String? get intercomAndroidApiKey => _instance.intercomAndroidApiKey;
+
+  /// Klaviyo public API key (Site ID) for production mobile push.
+  /// Ships on by default for the prod flavor; override or pass an empty value
+  /// via `--dart-define=OMI_KLAVIYO_PUBLIC_API_KEY=` as a kill switch.
+  static const _klaviyoPublicApiKeyFromDefine = String.fromEnvironment(
+    'OMI_KLAVIYO_PUBLIC_API_KEY',
+    defaultValue: 'UF3yF8',
+  );
+
+  static String? get klaviyoPublicApiKey {
+    if (F.env != Environment.prod) return null;
+    final key = _klaviyoPublicApiKeyFromDefine.trim();
+    return key.isEmpty ? null : key;
+  }
 
   static String? get googleClientId => _instance.googleClientId;
 

@@ -7,12 +7,27 @@ utils/cloud_tasks.py, and the structural contract of the /v2/sync-jobs/run
 handler in routers/sync.py.
 """
 
-from utils import conversation_continuity  # noqa: F401 - retain pure policy across legacy package stubs
+from types import SimpleNamespace
+
+from routers import (
+    enrichment as real_enrichment_adapter,
+)  # noqa: F401 - retain the canonical adapter across package stubs
+from utils.batch_pipeline import upload_entitlement as real_upload_entitlement  # noqa: F401 - CPU boundary dependency
+
+from utils.sync import size_telemetry  # noqa: F401 - retain real scoped telemetry across legacy package stubs
+from utils.other import owned_paths  # noqa: F401 - retain real scratch guard across legacy package stubs
+from models import conversation_continuity  # noqa: F401 - retain pure policy across legacy package stubs
+from utils import dream_vocabulary  # noqa: F401 - retain shared keyterms across legacy package stubs
+from utils import firestore_document_size  # noqa: F401 - retain pure size estimate across legacy package stubs
 from utils import manual_speaker_assignments  # noqa: F401 - retain pure policy across legacy package stubs
+from utils.stt import pod_drain  # noqa: F401 - retain the process drain marker across legacy package stubs
 from utils.stt import speaker_identity  # noqa: F401 - retain allocator across legacy package stubs
 from utils.stt import sync_speaker_evidence  # noqa: F401 - retain pure evidence policy across legacy package stubs
 from utils.stt import voiceprints  # noqa: F401 - retain pure voiceprint policy across legacy package stubs
+from utils.stt import allowance_session  # noqa: F401 - retain operation scopes across legacy package stubs
+from utils.stt import allowance_watch  # noqa: F401 - retain observer metrics across legacy package stubs
 from utils.observability import speaker_identification  # noqa: F401 - retain telemetry across legacy package stubs
+from utils.observability import sync_phases  # noqa: F401 - retain aggregate telemetry across legacy package stubs
 
 import asyncio
 import hashlib
@@ -23,13 +38,28 @@ import sys
 import time
 import types
 import unittest
+import unittest.mock
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import fakeredis
 import pytest
 
+# Keep additive batch imports real before legacy fixtures replace package roots.
+from utils.batch_pipeline import intake as _batch_intake  # noqa: F401
+from utils.batch_pipeline import live_projection as _batch_live_projection  # noqa: F401
+from utils.batch_pipeline import early_session_conflict as _early_session_conflict  # noqa: F401
+from utils.batch_pipeline import live_upload as _batch_live_upload  # noqa: F401
+from routers import batch_pipeline as _batch_router  # noqa: F401
+from models import sync_job_status as _sync_job_status  # noqa: F401
+
 BACKEND_DIR = os.path.join(os.path.dirname(__file__), '..', '..')
+
+
+@pytest.fixture(autouse=True)
+def legacy_production_keys(monkeypatch):
+    # This suite asserts the existing production Redis key contract.
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
 
 
 async def _passthrough_async_resolve_geolocation(geolocation):
@@ -339,66 +369,6 @@ class TestFencedJobMutations:
         assert redis_client.eval_calls == sync_jobs._FENCED_JOB_MUTATION_MAX_RETRIES
         assert json.loads(redis_client.get('sync_job:job-1'))['status'] == 'queued'
 
-    def test_paused_old_worker_cannot_overwrite_new_owner_terminal_job(self):
-        redis_client = fakeredis.FakeRedis()
-        sync_jobs, _ = _load_sync_jobs(redis_client)
-        job_id = 'job-1'
-        job_key = f'{sync_jobs.JOB_KEY_PREFIX}{job_id}'
-        lock_key = f'{sync_jobs.RUN_LOCK_KEY_PREFIX}{job_id}'
-        _seed_fenced_job(
-            redis_client,
-            sync_jobs,
-            job_id,
-            {'job_id': job_id, 'status': 'queued', 'lane': 'fresh', 'result': None},
-            owner='owner-a',
-        )
-
-        processing = sync_jobs.fenced_mark_job_processing(job_id, 'owner-a', now=100.0)
-        assert processing.applied is True
-        assert processing.job['status'] == 'processing'
-        partial = sync_jobs.fenced_update_sync_job(
-            job_id, 'owner-a', {'partial_result': {'successful_segments': 1}}, now=101.0
-        )
-        assert partial.applied is True
-
-        # A's lease expires; B acquires a new token and terminalizes the job.
-        redis_client.set(lock_key, 'owner-b', ex=sync_jobs.RUN_LOCK_TTL_SECONDS)
-        finalized = sync_jobs.fenced_finalize_sync_job(
-            job_id,
-            'owner-b',
-            {'total_segments': 1, 'failed_segments': 0, 'provider': 'deepgram', 'model': 'nova-3'},
-            now=102.0,
-        )
-        assert finalized.applied is True
-        assert finalized.job['status'] == 'completed'
-        terminal_json = redis_client.get(job_key)
-        terminal_ttl = redis_client.ttl(job_key)
-
-        # A resumes after B's terminal write. Every worker-driven transition
-        # must reject A before it can mutate state or trigger downstream work.
-        stale_mutations = (
-            lambda: sync_jobs.fenced_mark_job_processing(job_id, 'owner-a', now=103.0),
-            lambda: sync_jobs.fenced_update_sync_job(job_id, 'owner-a', {'partial_result': {}}, now=104.0),
-            lambda: sync_jobs.fenced_finalize_sync_job(
-                job_id, 'owner-a', {'total_segments': 1, 'failed_segments': 1}, now=105.0
-            ),
-            lambda: sync_jobs.fenced_mark_job_failed(job_id, 'owner-a', 'old worker failed', now=106.0),
-            lambda: sync_jobs.fenced_mark_job_queued_for_retry(job_id, 'owner-a', 2, 'retry', now=107.0),
-            lambda: sync_jobs.add_processed_segment_if_run_owner(job_id, 'owner-a', 'syncing/u/job-1/seg_1.wav'),
-        )
-        for index, mutate in enumerate(stale_mutations):
-            mutation = mutate()
-            expected_outcome = (
-                sync_jobs.FencedSyncJobMutationOutcome.INVALID_STATE
-                if index < len(stale_mutations) - 1
-                else sync_jobs.FencedSyncJobMutationOutcome.STALE_OWNER
-            )
-            assert mutation.outcome is expected_outcome
-            assert mutation.applied is False
-            assert redis_client.get(job_key) == terminal_json
-            assert redis_client.ttl(job_key) == terminal_ttl
-        assert redis_client.smembers(f'{sync_jobs.PROCESSED_SEGMENTS_KEY_PREFIX}{job_id}') == set()
-
     def test_durable_ledger_finalizer_converges_a_current_queued_retry(self):
         """A durable-ledger recovery may finish the queued retry that owns its new lease."""
         redis_client = fakeredis.FakeRedis()
@@ -411,7 +381,7 @@ class TestFencedJobMutations:
             {'job_id': job_id, 'status': 'queued', 'lane': 'fresh', 'result': None},
             owner='2:recovery-owner',
         )
-        result = {'total_segments': 1, 'failed_segments': 0, 'provider': 'deepgram', 'model': 'nova-3'}
+        result = {'total_segments': 1, 'failed_segments': 0, 'speech_detected_no_text': True}
 
         ordinary = sync_jobs.fenced_finalize_sync_job(job_id, '2:recovery-owner', result, now=101.0)
         assert ordinary.outcome is sync_jobs.FencedSyncJobMutationOutcome.INVALID_STATE
@@ -424,57 +394,7 @@ class TestFencedJobMutations:
         )
         assert converged.applied is True
         assert converged.job['status'] == 'completed'
-
-    def test_fenced_failed_and_queued_retry_primitives_publish_while_owner_matches(self):
-        redis_client = fakeredis.FakeRedis()
-        sync_jobs, _ = _load_sync_jobs(redis_client)
-        _seed_fenced_job(
-            redis_client,
-            sync_jobs,
-            'failed-job',
-            {'job_id': 'failed-job', 'status': 'processing'},
-            owner='owner-a',
-            ttl_seconds=4_321,
-        )
-
-        failed = sync_jobs.fenced_mark_job_failed(
-            'failed-job',
-            'owner-a',
-            'upstream unavailable',
-            reason_code='upstream_error',
-            retry_after=30,
-            now=200.0,
-        )
-        assert failed.applied is True
-        assert failed.job == {
-            'job_id': 'failed-job',
-            'status': 'failed',
-            'completed_at': 200.0,
-            'error': 'upstream unavailable',
-            'reason_code': 'upstream_error',
-            'retry_after': 30,
-            'updated_at': 200.0,
-        }
-        assert redis_client.ttl('sync_job:failed-job') >= sync_jobs.JOB_TTL_SECONDS - 1
-
-        _seed_fenced_job(
-            redis_client,
-            sync_jobs,
-            'retry-job',
-            {'job_id': 'retry-job', 'status': 'processing'},
-            owner='owner-a',
-            ttl_seconds=6_543,
-        )
-        queued = sync_jobs.fenced_mark_job_queued_for_retry('retry-job', 'owner-a', 2, 'temporary outage', now=201.0)
-        assert queued.applied is True
-        assert queued.job == {
-            'job_id': 'retry-job',
-            'status': 'queued',
-            'attempt': 2,
-            'last_error': 'temporary outage',
-            'updated_at': 201.0,
-        }
-        assert redis_client.ttl('sync_job:retry-job') >= sync_jobs.JOB_TTL_SECONDS - 1
+        assert converged.job['result']['speech_detected_no_text'] is True
 
     def test_fenced_update_reports_missing_owner_and_missing_job_without_writing(self):
         redis_client = fakeredis.FakeRedis()
@@ -524,52 +444,6 @@ class TestFencedJobMutations:
 # ---------------------------------------------------------------------------
 
 
-class TestLegacyJobMutations:
-    def test_late_legacy_worker_cannot_resurrect_partial_failure_as_completed(self):
-        """The mixed-revision path is monotone even without an epoch token."""
-        redis_client = fakeredis.FakeRedis()
-        sync_jobs, _ = _load_sync_jobs(redis_client)
-        job_id = 'legacy-job'
-        _seed_fenced_job(
-            redis_client,
-            sync_jobs,
-            job_id,
-            {
-                'job_id': job_id,
-                'status': 'processing',
-                'ledger_fence_mode': 'legacy',
-                'result': None,
-                'failed_segments': 0,
-            },
-        )
-
-        partial = sync_jobs.finalize_sync_job(
-            job_id,
-            {
-                'failed_segments': 1,
-                'total_segments': 2,
-                'errors': ['upstream_timeout'],
-                'outcome': 'upstream_error',
-            },
-        )
-        assert partial is not None
-        assert partial['status'] == 'partial_failure'
-        terminal_json = redis_client.get(f'{sync_jobs.JOB_KEY_PREFIX}{job_id}')
-
-        late_completed = sync_jobs.finalize_sync_job(
-            job_id,
-            {'failed_segments': 0, 'total_segments': 2, 'errors': [], 'outcome': 'success'},
-        )
-        late_processing = sync_jobs.mark_job_processing(job_id)
-        late_retry = sync_jobs.mark_job_queued_for_retry(job_id, 2, 'old worker retry')
-
-        assert late_completed is None
-        assert late_processing is None
-        assert late_retry is None
-        assert redis_client.get(f'{sync_jobs.JOB_KEY_PREFIX}{job_id}') == terminal_json
-        assert sync_jobs.get_sync_job(job_id)['status'] == 'partial_failure'
-
-
 # ---------------------------------------------------------------------------
 # Finalization diagnostics
 # ---------------------------------------------------------------------------
@@ -601,6 +475,7 @@ class TestFinalizationDiagnostics:
                 attempt_ref='uid-leaked-abc123',
                 failure_phase='/tmp/private/audio.wav',
                 failure_class='user-uid-abc123 detail',
+                failure_subtype='uid-leaked-abc123',
             )
 
         assert finalized is not None
@@ -610,10 +485,11 @@ class TestFinalizationDiagnostics:
         assert 'attempt_ref=none' in message
         assert 'failure_phase=unknown' in message
         assert 'failure_class=OtherException' in message
+        assert 'failure_subtype=other' in message
         for leaked in ('uid-leaked-abc123', '/tmp/private/audio.wav', 'user-uid-abc123'):
             assert leaked not in message
         stored = sync_jobs.get_sync_job(job_id)
-        for diagnostic in ('attempt_ref', 'failure_phase', 'failure_class'):
+        for diagnostic in ('attempt_ref', 'failure_phase', 'failure_class', 'failure_subtype'):
             assert diagnostic not in stored['result']
 
     def test_diagnostic_kwargs_survive_closed_tokens_and_non_str(self, caplog):
@@ -646,6 +522,7 @@ class TestFinalizationDiagnostics:
                 attempt_ref=attempt_ref,
                 failure_phase='provider_call',
                 failure_class='TimeoutError',
+                failure_subtype='provenance_mismatch',
             )
             sync_jobs._log_sync_job_finalized(
                 finalized={'lane': 'fresh'},
@@ -657,15 +534,18 @@ class TestFinalizationDiagnostics:
                 attempt_ref=42,
                 failure_phase=object(),
                 failure_class=object(),
+                failure_subtype=object(),
             )
 
         records = [r.getMessage() for r in caplog.records if 'event=sync_transcription_job_finalized' in r.getMessage()]
-        assert f'job_ref={uuid.UUID(job_id).hex}' in records[0]
-        assert f'attempt_ref={attempt_ref}' in records[0]
+        assert f'job_ref={sync_jobs.bounded_correlation_ref(job_id)}' in records[0]
+        assert f'attempt_ref={sync_jobs.bounded_correlation_ref(attempt_ref)}' in records[0]
         assert 'failure_phase=provider_call' in records[0]
         assert 'failure_class=TimeoutError' in records[0]
+        assert 'failure_subtype=provenance_mismatch' in records[0]
         assert 'failure_phase=unknown' in records[1]
         assert 'failure_class=OtherException' in records[1]
+        assert 'failure_subtype=other' in records[1]
         assert 'attempt_ref=none' in records[1]
 
 
@@ -675,17 +555,6 @@ class TestFinalizationDiagnostics:
 
 
 class TestRetryPrimitives:
-    def test_mark_job_queued_for_retry_resets_status(self):
-        import json
-
-        sync_jobs, mock_redis = _load_sync_jobs()
-        mock_redis.get.return_value = json.dumps({'job_id': 'job-1', 'status': 'processing'})
-        sync_jobs.mark_job_queued_for_retry('job-1', attempt=2, error='boom')
-        written = json.loads(mock_redis.eval.call_args.args[4])
-        assert written['status'] == 'queued'
-        assert written['attempt'] == 2
-        assert written['last_error'] == 'boom'
-
     def test_terminal_statuses(self):
         sync_jobs, _ = _load_sync_jobs()
         assert set(sync_jobs.TERMINAL_STATUSES) == {'completed', 'partial_failure', 'failed'}
@@ -838,7 +707,7 @@ class TestVerifyCloudTasksOidc:
             'SYNC_BACKFILL_TASKS_OIDC_AUDIENCE': 'https://backend-sync-backfill.example.com/v2/sync-jobs/run',
         }
         payload = _valid_sync_task_payload(lane='backfill')
-        with patch.dict(os.environ, env), patch.object(cloud_tasks, '_enqueue_named_task') as enqueue:
+        with patch.dict(os.environ, env), patch.object(cloud_tasks, 'enqueue_named_task') as enqueue:
             cloud_tasks.enqueue_sync_job(payload)
 
         enqueue.assert_called_once_with(
@@ -859,7 +728,7 @@ class TestVerifyCloudTasksOidc:
             'SYNC_BACKFILL_TASKS_HANDLER_URL': 'https://backend-sync-backfill.example.com/v2/sync-jobs/run',
             'SYNC_BACKFILL_TASKS_OIDC_AUDIENCE': 'https://backend-sync-backfill.example.com/v2/sync-jobs/run',
         }
-        with patch.dict(os.environ, env), patch.object(cloud_tasks, '_enqueue_named_task') as enqueue:
+        with patch.dict(os.environ, env), patch.object(cloud_tasks, 'enqueue_named_task') as enqueue:
             cloud_tasks.enqueue_sync_job(payload)
 
         enqueue.assert_called_once_with(
@@ -879,13 +748,61 @@ class TestVerifyCloudTasksOidc:
             'SYNC_BACKFILL_TASKS_QUEUE': 'sync-backfill',
             'SYNC_BACKFILL_TASKS_HANDLER_URL': 'https://backend-sync-backfill.example.com/v2/sync-jobs/run',
         }
-        with patch.dict(os.environ, env), patch.object(cloud_tasks, '_enqueue_named_task') as enqueue:
+        with patch.dict(os.environ, env), patch.object(cloud_tasks, 'enqueue_named_task') as enqueue:
             cloud_tasks.enqueue_sync_job(payload)
         assert enqueue.call_args.args[:3] == (
             'sync-backfill',
             'https://backend-sync-backfill.example.com/v2/sync-jobs/run',
             'job-1-s7',
         )
+        with patch.dict(os.environ, env), patch.object(cloud_tasks, 'enqueue_named_task') as enqueue:
+            cloud_tasks.enqueue_sync_job(payload, dispatch_attempt=2)
+            cloud_tasks.enqueue_sync_job(payload, dispatch_attempt=2)
+        assert [call.args[2] for call in enqueue.call_args_list] == ['job-1-s7-d2', 'job-1-s7-d2']
+        assert all(call.args[3] == payload for call in enqueue.call_args_list)
+
+    @pytest.mark.parametrize('sequencer', ['on', 'off'])
+    def test_direct_backfill_newest_gets_earlier_eligibility(self, sequencer):
+        cloud_tasks = _load_cloud_tasks()
+        env = {
+            'SYNC_BACKFILL_ORDER': 'newest',
+            'SYNC_BACKFILL_UID_SEQUENCER': sequencer,
+            'SYNC_BACKFILL_ROUTING_ENABLED': 'true',
+            'SYNC_BACKFILL_TASKS_QUEUE': 'sync-backfill',
+            'SYNC_BACKFILL_TASKS_HANDLER_URL': 'https://backend-sync-backfill.example.com/run',
+        }
+        with patch.dict(os.environ, env), patch.object(cloud_tasks, 'enqueue_named_task') as enqueue:
+            for age in (3600, 21600):
+                cloud_tasks.enqueue_sync_job(
+                    _valid_sync_task_payload(lane='backfill', enqueued_at=1000000, recording_age_seconds=age)
+                )
+            assert all('schedule_at' not in call.kwargs for call in enqueue.call_args_list)
+            cloud_tasks.enqueue_sync_job(_valid_sync_task_payload(lane='backfill', sequencer_epoch=1))
+            assert 'schedule_at' not in enqueue.call_args.kwargs
+
+    def test_explicit_oldest_cloud_task_is_byte_identical_to_default(self):
+        cloud_tasks = _load_cloud_tasks()
+        fake = MagicMock()
+        fake.queue_path.return_value = 'projects/p/locations/l/queues/sync'
+        fake.task_path.return_value = 'projects/p/locations/l/queues/sync/tasks/job-1'
+        env = {
+            **OIDC_ENV,
+            'SYNC_TASKS_PROJECT': 'p',
+            'SYNC_TASKS_LOCATION': 'l',
+            'SYNC_TASKS_QUEUE': 'sync',
+            'SYNC_BACKFILL_ROUTING_ENABLED': 'false',
+        }
+        payload = _valid_sync_task_payload(lane='backfill')
+        with patch.dict(os.environ, env), patch.object(cloud_tasks, '_get_tasks_client', return_value=fake):
+            os.environ.pop('SYNC_BACKFILL_ORDER', None)
+            cloud_tasks.enqueue_sync_job(payload)
+            default = fake.create_task.call_args.kwargs['task']
+            os.environ['SYNC_BACKFILL_ORDER'] = 'oldest'
+            cloud_tasks.enqueue_sync_job(payload)
+            explicit = fake.create_task.call_args.kwargs['task']
+            assert type(default).pb(default).SerializeToString(deterministic=True) == type(explicit).pb(
+                explicit
+            ).SerializeToString(deterministic=True)
 
     def test_fresh_lane_uses_main_queue_when_backfill_routing_enabled(self):
         cloud_tasks = _load_cloud_tasks()
@@ -898,7 +815,7 @@ class TestVerifyCloudTasksOidc:
             'SYNC_BACKFILL_TASKS_HANDLER_URL': 'https://backend-sync-backfill.example.com/v2/sync-jobs/run',
             'SYNC_BACKFILL_TASKS_OIDC_AUDIENCE': 'https://backend-sync-backfill.example.com/v2/sync-jobs/run',
         }
-        with patch.dict(os.environ, env), patch.object(cloud_tasks, '_enqueue_named_task') as enqueue:
+        with patch.dict(os.environ, env), patch.object(cloud_tasks, 'enqueue_named_task') as enqueue:
             cloud_tasks.enqueue_sync_job(payload)
 
         enqueue.assert_called_once_with(
@@ -918,7 +835,7 @@ class TestVerifyCloudTasksOidc:
             'SYNC_BACKFILL_TASKS_QUEUE': '',
             'SYNC_BACKFILL_TASKS_HANDLER_URL': '',
         }
-        with patch.dict(os.environ, env), patch.object(cloud_tasks, '_enqueue_named_task') as enqueue:
+        with patch.dict(os.environ, env), patch.object(cloud_tasks, 'enqueue_named_task') as enqueue:
             cloud_tasks.enqueue_sync_job(payload)
 
         enqueue.assert_called_once_with(
@@ -931,10 +848,44 @@ class TestVerifyCloudTasksOidc:
     def test_enqueue_rejects_payload_schema_drift_before_cloud_tasks(self):
         cloud_tasks = _load_cloud_tasks()
         payload = _valid_sync_task_payload(unexpected_field='must-not-be-admitted')
-        with patch.object(cloud_tasks, '_enqueue_named_task') as enqueue:
+        with patch.object(cloud_tasks, 'enqueue_named_task') as enqueue:
             with pytest.raises(ValueError, match='durable worker schema'):
                 cloud_tasks.enqueue_sync_job(payload)
         enqueue.assert_not_called()
+
+    @pytest.mark.parametrize('sequenced', [False, True])
+    def test_enqueue_admits_capture_evidence_claims(self, sequenced):
+        # Regression: routers/sync.py adds capture_evidence_claims whenever S1
+        # claims parse; the exact-key check raised ValueError and wedged the
+        # uid's sequencer for every claims-bearing upload.
+        cloud_tasks = _load_cloud_tasks()
+        extra = {'sequencer_epoch': 3} if sequenced else {}
+        payload = _valid_sync_task_payload(capture_evidence_claims={'a.bin': {'version': 1}}, **extra)
+        env = {'SYNC_TASKS_QUEUE': 'sync-jobs', 'SYNC_TASKS_HANDLER_URL': 'https://backend-sync.example.com/run'}
+        with patch.dict(os.environ, env), patch.object(cloud_tasks, 'enqueue_named_task') as enqueue:
+            cloud_tasks.enqueue_sync_job(payload)
+        enqueue.assert_called_once()
+        assert enqueue.call_args.args[3]['capture_evidence_claims'] == {'a.bin': {'version': 1}}
+
+    def test_payload_key_validator_rejects_missing_core_key_even_with_optional(self):
+        cloud_tasks = _load_cloud_tasks()
+        payload = _valid_sync_task_payload(capture_evidence_claims={})
+        del payload['lane']
+        assert not cloud_tasks.sync_job_payload_keys_valid(payload)
+        assert not cloud_tasks.sync_job_payload_keys_valid(
+            {**_valid_sync_task_payload(), 'sequencer_epoch': 1}, allow_sequenced=False
+        )
+
+    @pytest.mark.parametrize('sequenced', [False, True])
+    def test_enqueue_admits_frozen_early_capture_receipt_without_requiring_it_for_old_jobs(self, sequenced):
+        cloud_tasks = _load_cloud_tasks()
+        extra = {'sequencer_epoch': 3} if sequenced else {}
+        payload = _valid_sync_task_payload(capture_received_at=1800000000.0, **extra)
+        env = {'SYNC_TASKS_QUEUE': 'sync-jobs', 'SYNC_TASKS_HANDLER_URL': 'https://backend-sync.example.com/run'}
+        with patch.dict(os.environ, env), patch.object(cloud_tasks, 'enqueue_named_task') as enqueue:
+            cloud_tasks.enqueue_sync_job(payload)
+        assert enqueue.call_args.args[3]['capture_received_at'] == 1800000000.0
+        assert cloud_tasks.sync_job_payload_keys_valid(_valid_sync_task_payload(**extra))
 
     def test_enqueue_account_deletion_task_is_named_by_job_id(self):
         cloud_tasks = _load_cloud_tasks()
@@ -947,7 +898,7 @@ class TestVerifyCloudTasksOidc:
         }
         job_hash = hashlib.sha256(b'job-1').hexdigest()[:32]
         task_id = f'account-delete-{job_hash}-abc123'
-        with patch.dict(os.environ, env), patch.object(cloud_tasks, '_enqueue_named_task') as enqueue, patch.object(
+        with patch.dict(os.environ, env), patch.object(cloud_tasks, 'enqueue_named_task') as enqueue, patch.object(
             cloud_tasks.uuid, 'uuid4', return_value=MagicMock(hex='abc123')
         ):
             cloud_tasks.enqueue_account_deletion_wipe('job-1')
@@ -1035,30 +986,50 @@ class TestSyncRouterStructure:
         source = self._read('main.py')
         assert 'validate_account_deletion_dispatch_configuration()' in source
 
-    def test_handler_respects_terminal_statuses(self):
-        source = self._read(os.path.join('routers', 'sync.py'))
-        handler = source[source.index('async def run_sync_job') :]
-        assert 'TERMINAL_STATUSES' in handler
-        assert 'mark_job_queued_for_retry' in handler
-        assert 'status_code=409' in handler
+    async def test_timeout_override_wired(self, monkeypatch):
+        from starlette.applications import Starlette
+        from starlette.requests import Request
+        from starlette.responses import PlainTextResponse
+        from config.request_timeouts import sync_jobs_path_timeouts
+        from utils.other.timeout import TimeoutMiddleware
 
-    def test_fast_path_gates_on_env_and_byok(self):
-        source = self._read(os.path.join('routers', 'sync.py'))
-        assert 'cloud_task_eligible = cloud_tasks_dispatch_enabled and not byok_enabled' in source
+        paths = ('/v2/sync-jobs/run', '/v2/batch-census/run')
 
-    def test_pipeline_reraises_in_task_mode(self):
-        source = self._read(os.path.join('utils', 'sync', 'pipeline.py'))
-        assert 'task_mode: bool = False' in source
-        # Catch-all must re-raise in task mode so the handler controls retry
-        assert 'if task_mode:' in source
+        async def route_statuses(path_timeouts, *, blocked):
+            statuses = []
 
-    def test_timeout_override_wired(self):
-        main_src = self._read('main.py')
-        assert 'paths_timeout' in main_src
-        assert 'HTTP_SYNC_JOBS_RUN_TIMEOUT' in main_src
-        assert 'HTTP_ACCOUNT_DELETION_WIPE_RUN_TIMEOUT' in main_src
-        timeout_src = self._read(os.path.join('utils', 'other', 'timeout.py'))
-        assert 'paths_timeout' in timeout_src
+            async def handler(_request):
+                if blocked:
+                    await asyncio.Event().wait()
+                return PlainTextResponse('ok')
+
+            for path in paths:
+                middleware = TimeoutMiddleware(Starlette(), paths_timeout=path_timeouts)
+                request = Request(
+                    {
+                        'type': 'http',
+                        'method': 'POST',
+                        'path': path,
+                        'headers': [],
+                        'scheme': 'http',
+                        'server': ('testserver', 80),
+                        'client': ('testclient', 50000),
+                        'query_string': b'',
+                    }
+                )
+                response = await middleware.dispatch(request, handler)
+                statuses.append(response.status_code)
+            return statuses
+
+        monkeypatch.delenv('HTTP_SYNC_JOBS_RUN_TIMEOUT', raising=False)
+        default_timeouts = sync_jobs_path_timeouts()
+        assert default_timeouts == {path: 1_500 for path in paths}
+        assert await route_statuses(default_timeouts, blocked=False) == [200, 200]
+
+        monkeypatch.setenv('HTTP_SYNC_JOBS_RUN_TIMEOUT', '0.5')
+        configured_timeouts = sync_jobs_path_timeouts()
+        assert configured_timeouts == {path: '0.5' for path in paths}
+        assert await route_statuses(configured_timeouts, blocked=True) == [504, 504]
 
     def test_account_deletion_handler_exists_with_oidc(self):
         source = self._read(os.path.join('routers', 'users.py'))
@@ -1073,19 +1044,6 @@ class TestSyncRouterStructure:
         source = self._read(os.path.join('routers', 'sync.py'))
         assert '"/v1/sync-local-files"' in source
 
-    def test_post_enqueue_cleanup_does_not_unstage_on_local_failure(self):
-        """Post-enqueue local cleanup errors must not delete staged GCS blobs."""
-        source = self._read(os.path.join('routers', 'sync.py'))
-        start = source.index('async def sync_local_files_v2')
-        next_section = source.find('\n@router.', start + 1)
-        if next_section == -1:
-            next_section = len(source)
-        func_body = source[start:next_section]
-
-        assert 'event=sync_post_enqueue_cleanup outcome=failed' in func_body
-        post_enqueue_block = func_body[func_body.index('if dispatched:') : func_body.index('if not dispatched:')]
-        assert '_delete_staged_blobs_async' not in post_enqueue_block
-
 
 # ---------------------------------------------------------------------------
 # Behavioral: post-enqueue cleanup must not unstage staged blobs
@@ -1094,6 +1052,8 @@ class TestSyncRouterStructure:
 
 def _load_sync_router_for_fast_path():
     """Load routers/sync.py with heavy deps stubbed for fast-path behavioral tests."""
+    from database import conversation_disclosure, listen_audio_writers  # noqa: F401 - load before flat database stubs
+    from services import summary_debt_repair  # noqa: F401
     import contextvars
     import importlib.util
     from io import BytesIO
@@ -1101,11 +1061,15 @@ def _load_sync_router_for_fast_path():
     from models.geolocation import geolocation_from_private_header as actual_geolocation_from_private_header
     from pydantic import BaseModel
     from database.sync_jobs import SyncLedgerFenceMode
+    from database.legal_holds import DestructiveOperationInProgress as actual_destructive_operation_in_progress
     from utils.stt import outcomes as actual_outcomes
+    from utils.stt import prerecorded_health as actual_prerecorded_health
     from utils.stt import speaker_match as actual_speaker_match
     from utils.stt import speaker_identity as actual_speaker_identity
+    from utils.stt import transcript_admission as actual_transcript_admission
+    from utils.stt import vendor_guard as actual_vendor_guard
     from utils import manual_speaker_assignments as actual_manual_assignments
-    from utils.sync import lanes as actual_sync_lanes
+    from utils.sync import lanes as actual_sync_lanes, rate_limit as actual_rl
     from utils import capture_evidence as actual_capture_evidence
 
     saved_modules = {}
@@ -1122,7 +1086,8 @@ def _load_sync_router_for_fast_path():
         'database.users',
         'database.user_usage',
         'database.sync_ledger',
-        'database.sync_backfill_sequencer',
+        'database.legal_holds',
+        'database.sync_empty_recovery',
         'database.firestore_read_metrics',
         'firebase_admin',
         'google',
@@ -1174,13 +1139,13 @@ def _load_sync_router_for_fast_path():
         'utils.sync.files',
         'utils.sync.playback',
         'utils.sync.backfill',
-        'utils.sync.uid_sequencer',
-        'utils.sync.backfill_cutover',
         'utils.sync.content_id',
-        'utils.sync.capture_manifest',
         'utils.speaker_assignment',
+        'utils.speaker_permissions',
         'utils.speaker_identification',
+        'utils.speaker_learning_jobs',
         'utils.stt.speaker_embedding',
+        'utils.stt.owner_profile',
         'python_multipart',
         'python_multipart.multipart',
     ]
@@ -1188,6 +1153,9 @@ def _load_sync_router_for_fast_path():
     for mod_name in heavy_deps:
         saved_modules[mod_name] = sys.modules.get(mod_name)
         sys.modules[mod_name] = MagicMock()
+
+    sys.modules['database.legal_holds'].DestructiveOperationInProgress = actual_destructive_operation_in_progress
+    sys.modules['utils.sync.capture_manifest'].RECOVERY_HEADER = 'X-Omi-Wal-Coverage-Recovery'
 
     # utils.conversations is a namespace package on disk (no __init__.py), so the
     # sync pipeline's submodule imports resolve only through a real __path__.
@@ -1202,9 +1170,16 @@ def _load_sync_router_for_fast_path():
     sys.modules['utils.conversations.deterministic_minimum'] = MagicMock()
 
     sys.modules['utils'].__path__ = []
-    # Hand-rolled sys.modules poking (not testing.import_isolation.stub_modules): new
-    # submodule imports by the sync pipeline must be added to heavy_deps explicitly,
-    # since a MagicMock parent does not resolve submodules by itself.
+    # The upload-time unlimited_v2 backfill day cap defaults off; a bare MagicMock
+    # attribute would read as enabled and defer every historical upload.
+    sys.modules['utils'].backfill_hours_cap = types.SimpleNamespace(
+        cap_enabled=lambda: False, defers_upload=lambda *_a, **_k: False
+    )
+    # These tests exercise Cloud Tasks dispatch, not voiceprint acquisition.
+    # Register the new shared dependency under the existing non-package stubs.
+    sys.modules['utils.stt.owner_profile'].load_owner_embedding = MagicMock(return_value=None)
+    sys.modules['utils.stt.owner_profile'].validated_embedding = MagicMock(return_value=None)
+    # Register pipeline submodules explicitly: MagicMock parents cannot resolve them.
     sys.modules['utils.conversations.location'].async_resolve_geolocation = _passthrough_async_resolve_geolocation
     sys.modules['utils.account_cutover.access'].should_skip_background_account_mutation = MagicMock(return_value=False)
     sys.modules['utils.multipart'].MultipartMaxPartSizeRoute = APIRoute
@@ -1217,12 +1192,18 @@ def _load_sync_router_for_fast_path():
         ctx = contextvars.copy_context()
         return executor.submit(ctx.run, fn, *args, **kwargs)
 
+    async def _passthrough_run_blocking(_executor, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
     mock_executors = MagicMock()
     mock_executors.critical_executor = MagicMock()
     mock_executors.sync_executor = MagicMock()
     mock_executors.postprocess_executor = MagicMock()
     mock_executors.storage_executor = MagicMock()
     mock_executors.submit_with_context = _submit_with_context
+    # Imported helpers also await this API. Installing the async contract before
+    # router import keeps their executor seam identical to the router's seam.
+    mock_executors.run_blocking = _passthrough_run_blocking
     saved_modules['utils.executors'] = sys.modules.get('utils.executors')
     sys.modules['utils.executors'] = mock_executors
 
@@ -1244,6 +1225,9 @@ def _load_sync_router_for_fast_path():
     )
     mock_sync_jobs.mark_job_queued_for_retry = MagicMock()
     mock_sync_jobs.try_acquire_job_run_lock = MagicMock(return_value='legacy-lock-token')
+    mock_sync_jobs.RUN_LOCK_TTL_SECONDS = 1800
+    mock_sync_jobs.STALE_THRESHOLD_SECONDS = 600
+    mock_sync_jobs.QUEUED_DISPATCH_STALE_SECONDS = 1800
     sys.modules['database.sync_jobs'] = mock_sync_jobs
 
     sys.modules['utils.fair_use'].is_hard_restricted = MagicMock(return_value=False)
@@ -1253,18 +1237,34 @@ def _load_sync_router_for_fast_path():
     sys.modules['utils.fair_use'].get_enforcement_stage = MagicMock(return_value='off')
     sys.modules['utils.fair_use'].FAIR_USE_ENABLED = False
     sys.modules['utils.fair_use'].FAIR_USE_RESTRICT_DAILY_DG_MS = 0
-    sys.modules['utils.subscription'].has_transcription_credits = MagicMock(return_value=True)
+    sys.modules['utils.subscription'].resolve_transcription_allowance = MagicMock(
+        return_value=types.SimpleNamespace(managed=True, reason='plan_within_allowance')
+    )
+    subscription_stub = sys.modules['utils.subscription']
+
+    def has_transcription_credits(uid, source=None):
+        return subscription_stub.resolve_transcription_allowance(uid, source).managed
+
+    subscription_stub.has_transcription_credits = MagicMock(side_effect=has_transcription_credits)
+    sys.modules['utils.subscription'].TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS = frozenset(
+        {'allowance_unavailable', 'usage_invalid'}
+    )
     sys.modules['utils.request_validation'].parse_sync_filename_timestamp = MagicMock(return_value=time.time())
+    sys.modules['utils.sync.files'].get_timestamp_from_path = MagicMock(return_value=time.time())
     saved_modules['utils.sync'] = prior_utils_sync
     sync_pkg = types.ModuleType('utils.sync')
     sync_pkg.__path__ = [os.path.join(BACKEND_DIR, 'utils', 'sync')]
     sys.modules['utils.sync'] = sync_pkg
     sys.modules['utils.sync'].files = sys.modules['utils.sync.files']
+    sys.modules['utils.sync.rate_limit'].retry_after_until_next_utc_day = actual_rl.retry_after_until_next_utc_day
     sys.modules['utils.sync'].playback = sys.modules['utils.sync.playback']
     sys.modules['utils.sync.playback'].build_playback_artifact = MagicMock(return_value=b'')
     sys.modules['utils.sync.playback'].PlaybackBuildError = type('PlaybackBuildError', (Exception,), {})
     sys.modules['utils.cloud_tasks'].is_cloud_tasks_dispatch_enabled = MagicMock(return_value=True)
     sys.modules['utils.cloud_tasks'].enqueue_sync_job = MagicMock()
+    # The handler-budget resolver bounds the budget by the real dispatch
+    # deadline; a MagicMock attr would silently lose comparisons inside min().
+    sys.modules['utils.cloud_tasks'].DISPATCH_DEADLINE_SECONDS = 1500
     sys.modules['utils.byok'].has_byok_keys = MagicMock(return_value=False)
     sys.modules['utils.client_device'].resolve_client_device = MagicMock(
         return_value=types.SimpleNamespace(
@@ -1282,11 +1282,7 @@ def _load_sync_router_for_fast_path():
     sys.modules['database.sync_ledger'].release_sync_content_claim_after_job_retired = MagicMock()
     sys.modules['database.sync_ledger'].mark_sync_content_completed = MagicMock()
     sys.modules['database.sync_ledger'].try_mark_sync_content_side_effect = MagicMock(return_value=True)
-    sys.modules['utils.sync.backfill'].try_acquire_backfill_slot = MagicMock(return_value=True)
     sys.modules['utils.sync.backfill'].release_backfill_slot = MagicMock()
-    sys.modules['database.sync_backfill_sequencer'].enabled = MagicMock(return_value=False)
-    sys.modules['database'].sync_backfill_sequencer = sys.modules['database.sync_backfill_sequencer']
-    sys.modules['utils.sync'].uid_sequencer = sys.modules['utils.sync.uid_sequencer']
     sys.modules['utils.sync.backfill'].reserve_backfill_speech = MagicMock(
         return_value=MagicMock(allowed=True, reason=None, retry_after=None)
     )
@@ -1322,17 +1318,42 @@ def _load_sync_router_for_fast_path():
     fallback_mod.record_fallback = _track_record_fallback
     transcription_mod = types.ModuleType('utils.observability.transcription')
     transcription_mod.record_sync_transcription_outcome = MagicMock()
-    saved_modules['utils.observability.transcription'] = sys.modules.get('utils.observability.transcription')
+    transcription_mod.record_sync_intake_outcome = MagicMock()
+    journeys_mod = types.ModuleType('utils.observability.journeys')
+    journeys_mod.record_client_journey_accepted = MagicMock()
+    journeys_mod.record_client_journey_terminal = MagicMock()
+    journeys_mod.record_journey_accepted = MagicMock()
+    shape_mod = types.ModuleType('utils.conversation_shape')
+    shape_mod.observe_completed_conversation_shape = MagicMock()
+    saved_modules['utils.conversation_shape'] = sys.modules.get('utils.conversation_shape')
     saved_modules['utils.stt.outcomes'] = sys.modules.get('utils.stt.outcomes')
     saved_modules['utils.stt.speaker_match'] = sys.modules.get('utils.stt.speaker_match')
     saved_modules['utils.stt.speaker_identity'] = sys.modules.get('utils.stt.speaker_identity')
+    saved_modules['utils.stt.transcript_admission'] = sys.modules.get('utils.stt.transcript_admission')
     saved_modules['utils.manual_speaker_assignments'] = sys.modules.get('utils.manual_speaker_assignments')
     sys.modules['utils.observability'] = obs_pkg
-    sys.modules['utils.observability.fallback'] = fallback_mod
-    sys.modules['utils.observability.transcription'] = transcription_mod
-    obs_pkg.fallback = fallback_mod
-    obs_pkg.transcription = transcription_mod
+    # Empty __path__ hides new observability modules. Derive the rest from disk
+    # so held_content (and the next sibling) resolve; spies above stay in place.
+    from testing.import_isolation import install_package_submodule_stubs
+
+    install_package_submodule_stubs(
+        'utils.observability',
+        saved_modules,
+        overrides={
+            'utils.observability.fallback': fallback_mod,
+            'utils.observability.transcription': transcription_mod,
+            'utils.observability.journeys': journeys_mod,
+        },
+    )
+    sys.modules['utils.conversation_shape'] = shape_mod
     sys.modules['utils.stt.outcomes'] = actual_outcomes
+    # Keep the empty-success guard's vendor-state reads real (stdlib+prometheus
+    # only): the guard resolves them lazily at call time, and a MagicMock
+    # parent for utils.stt is not a package.
+    saved_modules['utils.stt.prerecorded_health'] = sys.modules.get('utils.stt.prerecorded_health')
+    saved_modules['utils.stt.vendor_guard'] = sys.modules.get('utils.stt.vendor_guard')
+    sys.modules['utils.stt.prerecorded_health'] = actual_prerecorded_health
+    sys.modules['utils.stt.vendor_guard'] = actual_vendor_guard
     # Keep the decision policy real (pure, dependency-free): the sync pipeline now
     # calls select_speaker_match(), and a MagicMock stand-in would return a MagicMock
     # decision whose fields blow up the %.3f log formatting even on an empty match set.
@@ -1340,6 +1361,7 @@ def _load_sync_router_for_fast_path():
     # Keep allocator + receipt policy real: assignment.py imports both at module
     # scope, and MagicMock parents for utils / utils.stt are not packages.
     sys.modules['utils.stt.speaker_identity'] = actual_speaker_identity
+    sys.modules['utils.stt.transcript_admission'] = actual_transcript_admission
     sys.modules['utils.manual_speaker_assignments'] = actual_manual_assignments
     # Keep the S1 evidence envelope builder real (pure, stdlib-only): the sync
     # pipeline imports unknown_envelope at module scope, and a MagicMock parent
@@ -1363,83 +1385,28 @@ def _load_sync_router_for_fast_path():
     sys.modules['models.geolocation'].geolocation_from_private_header = actual_geolocation_from_private_header
 
     sys.modules.pop('routers.sync', None)
-    sys.modules.pop('utils.sync.pipeline', None)
+    sys.modules.pop('utils.sync.legacy_segment_core', None)
+    sys.modules.pop('utils.sync.ledger_completion', None)
     spec = importlib.util.spec_from_file_location(
         'sync_post_enqueue_cleanup',
         os.path.join(BACKEND_DIR, 'routers', 'sync.py'),
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.uid_sequencer.enabled = MagicMock(return_value=False)
-
-    async def _passthrough_run_blocking(_executor, fn, *args, **kwargs):
-        return fn(*args, **kwargs)
+    module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
+    module.early_session_conflict = SimpleNamespace(refusal=AsyncMock(return_value=None))  # Full route.
 
     module.run_blocking = _passthrough_run_blocking
     module._retrieve_file_paths_v2 = MagicMock(return_value=['syncing/test-uid/job-1/file.bin'])
+    # This route harness uses synthetic paths without source bytes or metadata.
+    # Real retained-anchor classification is covered by recovery admission tests.
+    module.retained_source_offsets = MagicMock(return_value={})
     module._capture_matches_server_conversation = MagicMock(return_value=True)
     module._stage_files_to_gcs = MagicMock()
     module._cleanup_files = MagicMock()
     module._finalize_sync_job_failure = AsyncMock()
 
     return module, saved_modules, mock_sync_jobs, BytesIO, sync_dispatch_fallback_calls, sync_dispatch_attempt_modes
-
-
-def _configure_task_handler(module, *, pipeline_error: BaseException, latest_job: dict):
-    """Configure the production task handler around a failing pipeline seam."""
-
-    module.TERMINAL_STATUSES = ('completed', 'partial_failure', 'failed')
-    module.get_sync_ledger_fence_mode = MagicMock(return_value=module.SyncLedgerFenceMode.ACTIVE)
-    module.sync_job_uses_ledger_fence = MagicMock(
-        side_effect=lambda job: bool(job and job.get('ledger_fence_mode') == module.SyncLedgerFenceMode.ACTIVE.value)
-    )
-    module.try_acquire_sync_job_run_lock = MagicMock(return_value='1:lock-token')
-    module.try_acquire_job_run_lock = MagicMock(return_value='legacy-lock-token')
-    module.release_job_run_lock = MagicMock()
-    admitted_job = {
-        'job_id': 'job-1',
-        'status': 'queued',
-        'lane': 'fresh',
-        'ledger_fence_mode': module.SyncLedgerFenceMode.ACTIVE.value,
-    }
-    running_job = {
-        'job_id': 'job-1',
-        'status': 'processing',
-        'lane': 'fresh',
-        'ledger_fence_mode': module.SyncLedgerFenceMode.ACTIVE.value,
-    }
-    module.get_sync_job = MagicMock(
-        side_effect=[
-            admitted_job,
-            running_job,
-            {**latest_job, 'ledger_fence_mode': module.SyncLedgerFenceMode.ACTIVE.value},
-        ]
-    )
-    module._download_staged_files = MagicMock(return_value=True)
-    module._run_full_pipeline_background_async = AsyncMock(side_effect=pipeline_error)
-    module._delete_staged_blobs_async = AsyncMock()
-    module.release_backfill_slot = MagicMock()
-    module.release_sync_content_claim = MagicMock()
-    module.release_sync_content_claim_after_job_retired = MagicMock()
-    module.delete_sync_job_run_lock_epoch = MagicMock()
-    module.bind_or_converge_sync_ledger_completion = MagicMock(return_value=None)
-    module.fenced_mark_job_queued_for_retry = MagicMock(return_value=types.SimpleNamespace(applied=True))
-    module._finalize_sync_job_failure = AsyncMock()
-    module.get_sync_tasks_max_attempts = MagicMock(return_value=3)
-
-    request = MagicMock()
-    request.json = AsyncMock(
-        return_value={
-            'job_id': 'job-1',
-            'uid': 'test-uid',
-            'raw_blob_paths': ['staged/audio.opus'],
-            'source': 'omi',
-            'lane': 'fresh',
-            'content_id': 'content-1',
-            'ledger_fence_mode': module.SyncLedgerFenceMode.ACTIVE.value,
-        }
-    )
-    return request
 
 
 def _enable_active_ledger_fence(module):
@@ -1504,7 +1471,8 @@ def test_polling_stale_job_releases_retry_claim_through_owned_finalizer():
         module.release_job_run_lock.assert_called_once_with('job-1', '1:poll-lock')
     finally:
         sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
         for mod_name, original in saved_modules.items():
             if original is None:
                 sys.modules.pop(mod_name, None)
@@ -1547,7 +1515,8 @@ def test_polling_never_dispatched_queued_job_finalizes_as_dispatch_lost():
         assert module.finalize_sync_job_failure_now.call_args.kwargs['error_code'] == 'sync_dispatch_lost'
     finally:
         sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
         for mod_name, original in saved_modules.items():
             if original is None:
                 sys.modules.pop(mod_name, None)
@@ -1600,7 +1569,8 @@ def test_polling_stale_job_lease_loss_preserves_newer_owner_retry_material():
         module.release_job_run_lock.assert_called_once_with('job-1', '2:poll-lock')
     finally:
         sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
         for mod_name, original in saved_modules.items():
             if original is None:
                 sys.modules.pop(mod_name, None)
@@ -1633,7 +1603,8 @@ def test_polling_never_finalizes_stale_job_while_an_active_run_owns_lease():
         module.finalize_sync_job_failure_now.assert_not_called()
     finally:
         sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
         for mod_name, original in saved_modules.items():
             if original is None:
                 sys.modules.pop(mod_name, None)
@@ -1664,7 +1635,8 @@ def test_polling_never_finalizes_a_stale_inline_job():
         module.finalize_sync_job_failure_now.assert_not_called()
     finally:
         sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
         for mod_name, original in saved_modules.items():
             if original is None:
                 sys.modules.pop(mod_name, None)
@@ -1729,7 +1701,8 @@ def test_polling_active_terminal_retries_claim_cleanup_before_exposing_result():
         module.delete_sync_job_run_lock_epoch.assert_called_once_with('job-1')
     finally:
         sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
         for mod_name, original in saved_modules.items():
             if original is None:
                 sys.modules.pop(mod_name, None)
@@ -1738,417 +1711,61 @@ def test_polling_active_terminal_retries_claim_cleanup_before_exposing_result():
 
 
 @pytest.mark.asyncio
-async def test_sync_task_retry_retains_staged_audio_and_safe_failure_code():
-    """A non-final provider failure must remain queued without a terminal outcome."""
-
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=TimeoutError('private upstream detail'),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'deepgram',
-            'stt_model': 'nova-3',
-        },
-    )
-
-    try:
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        assert response.status_code == 500
-        assert json.loads(response.body) == {'status': 'retry'}
-        module.fenced_mark_job_queued_for_retry.assert_called_once_with('job-1', '1:lock-token', 1, 'stt_timeout')
-        module._finalize_sync_job_failure.assert_not_awaited()
-        module._delete_staged_blobs_async.assert_not_awaited()
-        module.bind_or_converge_sync_ledger_completion.assert_called_once_with(
-            job_id='job-1',
-            uid='test-uid',
-            content_id='content-1',
-            run_lock_token='1:lock-token',
-        )
-        module._run_full_pipeline_background_async.assert_awaited_once()
-        assert module._run_full_pipeline_background_async.await_args.kwargs['run_lock_token'] == '1:lock-token'
-        assert module._run_full_pipeline_background_async.await_args.kwargs['content_run_bound'] is True
-        module.release_job_run_lock.assert_called_once_with('job-1', '1:lock-token')
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_task_converged_binding_skips_download_and_pipeline():
-    """A durable completion converges Redis without touching staged audio or providers."""
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('pipeline must not run'),
-        latest_job={'job_id': 'job-1', 'status': 'processing'},
-    )
-    try:
-        module.bind_or_converge_sync_ledger_completion = MagicMock(
-            return_value={'total_segments': 2, 'outcome': 'success'}
-        )
-
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        assert response.status_code == 200
-        assert json.loads(response.body) == {'status': 'done', 'reconciled': True}
-        module.bind_or_converge_sync_ledger_completion.assert_called_once_with(
-            job_id='job-1',
-            uid='test-uid',
-            content_id='content-1',
-            run_lock_token='1:lock-token',
-        )
-        module._download_staged_files.assert_not_called()
-        module._run_full_pipeline_background_async.assert_not_awaited()
-        module.release_job_run_lock.assert_called_once_with('job-1', '1:lock-token')
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_task_binding_loss_returns_locked_without_download_or_pipeline():
-    """A higher ledger epoch stops the handler before it reads staged worker input."""
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('pipeline must not run'),
-        latest_job={'job_id': 'job-1', 'status': 'processing'},
-    )
-    try:
-        module.bind_or_converge_sync_ledger_completion = MagicMock(
-            side_effect=module.SyncJobRunLeaseLost('newer ledger owner')
-        )
-
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        assert response.status_code == 409
-        assert json.loads(response.body) == {'status': 'locked'}
-        module._download_staged_files.assert_not_called()
-        module._run_full_pipeline_background_async.assert_not_awaited()
-        module._delete_staged_blobs_async.assert_not_awaited()
-        module.release_sync_content_claim_after_job_retired.assert_not_called()
-        module.delete_sync_job_run_lock_epoch.assert_not_called()
-        module.release_job_run_lock.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_legacy_sync_task_skips_epoch_binding_and_uses_generic_lock():
-    """Persisted legacy jobs remain on the pre-cutover protocol during mixed revisions."""
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    legacy_job = {
-        'job_id': 'job-1',
-        'status': 'processing',
-        'lane': 'fresh',
-        'ledger_fence_mode': module.SyncLedgerFenceMode.LEGACY.value,
-    }
-    request = MagicMock()
-    request.json = AsyncMock(
-        return_value={
-            'job_id': 'job-1',
-            'uid': 'test-uid',
-            'raw_blob_paths': ['staged/audio.opus'],
-            'source': 'omi',
-            'lane': 'fresh',
-            'content_id': 'content-1',
-            'ledger_fence_mode': module.SyncLedgerFenceMode.LEGACY.value,
-        }
-    )
-    try:
-        module.get_sync_job = MagicMock(return_value=legacy_job)
-        module.try_acquire_job_run_lock = MagicMock(return_value='legacy-lock-token')
-        module.try_acquire_sync_job_run_lock = MagicMock()
-        module.release_job_run_lock = MagicMock()
-        module.bind_or_converge_sync_ledger_completion = MagicMock()
-        module._download_staged_files = MagicMock(return_value=True)
-        module._run_full_pipeline_background_async = AsyncMock()
-        module._delete_staged_blobs_async = AsyncMock()
-
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        assert response.status_code == 200
-        assert json.loads(response.body) == {'status': 'done'}
-        module.try_acquire_job_run_lock.assert_called_once_with('job-1')
-        module.try_acquire_sync_job_run_lock.assert_not_called()
-        module.bind_or_converge_sync_ledger_completion.assert_not_called()
-        pipeline_kwargs = module._run_full_pipeline_background_async.await_args.kwargs
-        assert pipeline_kwargs['run_lock_token'] is None
-        assert pipeline_kwargs['content_run_bound'] is False
-        assert pipeline_kwargs['ledger_fence_active'] is False
-        module.release_job_run_lock.assert_called_once_with('job-1', 'legacy-lock-token')
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_standby_sync_task_does_not_parse_or_consume_work():
-    """The hard-cutover standby mode leaves queued audio untouched for later delivery."""
+@pytest.mark.parametrize('kind', ['batch_final_pass', 'sync_reprocess'])
+async def test_standby_batch_task_is_not_consumed(kind):
+    """The hard-cutover standby mode leaves queued batch work untouched for later delivery."""
     module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
     request = MagicMock()
-    request.json = AsyncMock()
+    request.json = AsyncMock(return_value={'kind': kind, 'uid': 'test-uid'})
     try:
         module.get_sync_ledger_fence_mode = MagicMock(return_value=module.SyncLedgerFenceMode.STANDBY)
-        module.try_acquire_job_run_lock = MagicMock()
-        module.try_acquire_sync_job_run_lock = MagicMock()
-        module._download_staged_files = MagicMock()
-        module._run_full_pipeline_background_async = AsyncMock()
+        module.warm_rollout_cohorts = AsyncMock()
+        module.enrichment_response = AsyncMock()
 
         response = await module.run_sync_job(request, task_retry_count=0)
 
         assert response.status_code == 503
         assert json.loads(response.body) == {'status': 'cutover_standby'}
-        request.json.assert_not_awaited()
-        module.try_acquire_job_run_lock.assert_not_called()
-        module.try_acquire_sync_job_run_lock.assert_not_called()
-        module._download_staged_files.assert_not_called()
-        module._run_full_pipeline_background_async.assert_not_awaited()
+        module.warm_rollout_cohorts.assert_not_awaited()
+        module.enrichment_response.assert_not_awaited()
     finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
+        _restore_sync_modules(saved_modules)
 
 
 @pytest.mark.asyncio
-async def test_post_terminal_retired_claim_cleanup_retries_through_terminal_branch():
-    """A cleanup failure after terminal CAS retries exact cleanup without rerunning the worker."""
+@pytest.mark.parametrize(
+    'payload',
+    [
+        {'uid': 'test-uid', 'job_id': 'job-1', 'lane': 'backfill'},
+        {'uid': 'test-uid', 'job_id': 'job-1', 'sequencer_epoch': 3},
+        {'kind': 'unknown'},
+        None,
+    ],
+)
+async def test_legacy_sync_task_is_dropped_without_a_fence_read_or_retry(payload, monkeypatch):
+    """Legacy sync transcription is deleted (plan C C11): a stale legacy delivery is
+    consumed with a 200, never retried, and counted as a legacy-dark ack."""
     module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('unused'),
-        latest_job={'job_id': 'job-1', 'status': 'processing'},
-    )
-    active_job = {
-        'job_id': 'job-1',
-        'status': 'processing',
-        'lane': 'fresh',
-        'ledger_fence_mode': 'active',
-    }
-    terminal_job = {
-        'job_id': 'job-1',
-        'status': 'partial_failure',
-        'lane': 'fresh',
-        'ledger_fence_mode': 'active',
-    }
-
-    async def _terminalize_then_fail_retired_cleanup(*_args, **_kwargs):
-        active_job.update(terminal_job)
-        module.release_sync_content_claim_after_job_retired('test-uid', 'content-1', 'job-1')
-
+    request = MagicMock()
+    request.json = AsyncMock(return_value=payload)
     try:
-        _enable_active_ledger_fence(module)
-        module.get_sync_job = MagicMock(side_effect=lambda _job_id: dict(active_job))
-        module.release_sync_content_claim_after_job_retired = MagicMock(
-            side_effect=RuntimeError('retired claim cleanup unavailable')
-        )
-        module._run_full_pipeline_background_async = _terminalize_then_fail_retired_cleanup
-
-        first = await module.run_sync_job(request, task_retry_count=2)
-
-        assert first.status_code == 500
-        assert json.loads(first.body) == {'status': 'terminal_cleanup_retry', 'job_status': 'partial_failure'}
-        module.fenced_mark_job_queued_for_retry.assert_not_called()
-        module._finalize_sync_job_failure.assert_not_awaited()
-        module.delete_sync_job_run_lock_epoch.assert_not_called()
-        module._delete_staged_blobs_async.assert_not_awaited()
-        module.bind_or_converge_sync_ledger_completion.assert_called_once_with(
-            job_id='job-1',
-            uid='test-uid',
-            content_id='content-1',
-            run_lock_token='1:lock-token',
-        )
-
-        module.release_sync_content_claim_after_job_retired.reset_mock()
-        module.release_sync_content_claim_after_job_retired.side_effect = None
-        module._download_staged_files.reset_mock()
-        module._run_full_pipeline_background_async = AsyncMock()
-
-        second = await module.run_sync_job(request, task_retry_count=0)
-
-        assert second.status_code == 200
-        assert json.loads(second.body) == {'status': 'acked', 'job_status': 'partial_failure'}
-        module.release_sync_content_claim_after_job_retired.assert_called_once_with('test-uid', 'content-1', 'job-1')
-        module.delete_sync_job_run_lock_epoch.assert_called_once_with('job-1')
-        module._download_staged_files.assert_not_called()
-        module._run_full_pipeline_background_async.assert_not_awaited()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_task_cancellation_preserves_run_lock_and_retry_material():
-    """A timeout cannot start a duplicate task while its executor leaf may run."""
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=asyncio.CancelledError(),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'deepgram',
-            'stt_model': 'nova-3',
-        },
-    )
-
-    try:
-        with pytest.raises(asyncio.CancelledError):
-            await module.run_sync_job(request, task_retry_count=0)
-
-        module.release_job_run_lock.assert_not_called()
-        module.fenced_mark_job_queued_for_retry.assert_not_called()
-        module._delete_staged_blobs_async.assert_not_awaited()
-        module.release_sync_content_claim_after_job_retired.assert_not_called()
-        module.delete_sync_job_run_lock_epoch.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_task_lease_rejection_preserves_claim_and_staged_audio():
-    """A rejected first worker fence is a retry, never a cleanup/terminal path."""
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('unused'),
-        latest_job={'job_id': 'job-1', 'status': 'processing'},
-    )
-
-    async def _reject_first_worker_fence(*_args, **kwargs):
-        assert kwargs['run_lock_token'] == '1:lock-token'
-        assert kwargs['content_run_bound'] is True
-        raise module.SyncJobRunLeaseLost('owner replaced before processing')
-
-    try:
-        module._run_full_pipeline_background_async = _reject_first_worker_fence
-
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        assert response.status_code == 409
-        assert json.loads(response.body) == {'status': 'locked'}
-        module._delete_staged_blobs_async.assert_not_awaited()
-        module.release_sync_content_claim.assert_not_called()
-        module.release_sync_content_claim_after_job_retired.assert_not_called()
-        module.delete_sync_job_run_lock_epoch.assert_not_called()
-        module.fenced_mark_job_queued_for_retry.assert_not_called()
-        module.release_job_run_lock.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_task_persistence_fence_terminalizes_backfill_and_releases_its_slot():
-    """A lifecycle-fenced processor result is terminal, not a Cloud Tasks retry."""
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=module.SyncConversationPersistenceFenced('conversation lifecycle replaced this worker'),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'deepgram',
-            'stt_model': 'nova-3',
-        },
-    )
-    request.json.return_value['lane'] = 'backfill'
-    setattr(module, 'finalize_sync_job_superseded', AsyncMock())
-
-    try:
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        assert response.status_code == 200
-        assert json.loads(response.body) == {'status': 'superseded'}
-        module.finalize_sync_job_superseded.assert_awaited_once_with(
-            job_id='job-1',
-            run_lock_token='1:lock-token',
-            lane='backfill',
-            provider='deepgram',
-            model='nova-3',
-        )
-        module._delete_staged_blobs_async.assert_awaited_once_with(['staged/audio.opus'])
-        module.release_backfill_slot.assert_called_once_with('test-uid', 'job-1')
-        module.release_sync_content_claim_after_job_retired.assert_called_once_with('test-uid', 'content-1', 'job-1')
-        module.release_sync_content_claim.assert_not_called()
-        module._finalize_sync_job_failure.assert_not_awaited()
-        module.fenced_mark_job_queued_for_retry.assert_not_called()
-        module.release_job_run_lock.assert_called_once_with('job-1', '1:lock-token')
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_expired_task_releases_only_its_matching_claim_for_404_reupload_recovery():
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('unused'),
-        latest_job={'job_id': 'job-1', 'status': 'processing'},
-    )
-    try:
-        module.get_sync_job = MagicMock(return_value=None)
+        module.get_sync_ledger_fence_mode = MagicMock(side_effect=AssertionError('no fence read for a dropped task'))
+        module.warm_rollout_cohorts = AsyncMock()
+        module.enrichment_response = AsyncMock()
+        ack = MagicMock()
+        monkeypatch.setattr(module.legacy_dark, 'record_dark_ack', ack)
 
         response = await module.run_sync_job(request, task_retry_count=0)
 
         assert response.status_code == 200
-        assert json.loads(response.body) == {'status': 'dropped', 'reason': 'job_expired'}
-        module.release_sync_content_claim_after_job_retired.assert_called_once_with('test-uid', 'content-1', 'job-1')
-        module.release_sync_content_claim.assert_not_called()
-        module._delete_staged_blobs_async.assert_awaited_once_with(['staged/audio.opus'])
+        assert json.loads(response.body) == {'status': 'dropped', 'reason': 'legacy_retired'}
+        ack.assert_called_once_with(module.legacy_dark.LegacyDarkReason.LEGACY_RETIRED)
+        module.warm_rollout_cohorts.assert_not_awaited()
+        module.enrichment_response.assert_not_awaited()
     finally:
         sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
         for mod_name, orig in saved_modules.items():
             if orig is None:
                 sys.modules.pop(mod_name, None)
@@ -2157,343 +1774,13 @@ async def test_expired_task_releases_only_its_matching_claim_for_404_reupload_re
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('status, expects_release', [('failed', True), ('partial_failure', True), ('completed', False)])
-async def test_duplicate_terminal_task_releases_only_retryable_matching_claim(status, expects_release):
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('unused'),
-        latest_job={'job_id': 'job-1', 'status': 'processing'},
-    )
-    try:
-        module.get_sync_job = MagicMock(
-            return_value={
-                'job_id': 'job-1',
-                'status': status,
-                'lane': 'fresh',
-                'ledger_fence_mode': module.SyncLedgerFenceMode.ACTIVE.value,
-            }
-        )
-
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        assert response.status_code == 200
-        if expects_release:
-            module.release_sync_content_claim_after_job_retired.assert_called_once_with(
-                'test-uid', 'content-1', 'job-1'
-            )
-        else:
-            module.release_sync_content_claim_after_job_retired.assert_not_called()
-        module.release_sync_content_claim.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_task_final_attempt_converges_a_ledger_completed_by_the_failing_pipeline():
-    """A final Cloud Tasks delivery cannot overwrite its own durable completion."""
-
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('failure after durable ledger completion'),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'deepgram',
-            'stt_model': 'nova-3',
-        },
-    )
-
-    try:
-        module.bind_or_converge_sync_ledger_completion = MagicMock(
-            side_effect=[None, {'total_segments': 1, 'outcome': 'success'}]
-        )
-
-        response = await module.run_sync_job(request, task_retry_count=2)
-
-        assert response.status_code == 200
-        assert json.loads(response.body) == {'status': 'done', 'reconciled': True}
-        expected_bind = unittest.mock.call(
-            job_id='job-1',
-            uid='test-uid',
-            content_id='content-1',
-            run_lock_token='1:lock-token',
-        )
-        assert module.bind_or_converge_sync_ledger_completion.call_args_list == [expected_bind, expected_bind]
-        module._run_full_pipeline_background_async.assert_awaited_once()
-        module._finalize_sync_job_failure.assert_not_awaited()
-        module.fenced_mark_job_queued_for_retry.assert_not_called()
-        module._delete_staged_blobs_async.assert_awaited_once_with(['staged/audio.opus'])
-        module.release_job_run_lock.assert_called_once_with('job-1', '1:lock-token')
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_task_final_attempt_ledger_bind_loss_preserves_retry_material():
-    """A final recovery bind that loses ownership must not consume or clean the task."""
-
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('failure after a competing ledger update'),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'deepgram',
-            'stt_model': 'nova-3',
-        },
-    )
-
-    try:
-        module.bind_or_converge_sync_ledger_completion = MagicMock(
-            side_effect=[None, module.SyncJobRunLeaseLost('newer ledger owner')]
-        )
-
-        response = await module.run_sync_job(request, task_retry_count=2)
-
-        assert response.status_code == 409
-        assert json.loads(response.body) == {'status': 'locked'}
-        module._run_full_pipeline_background_async.assert_awaited_once()
-        module._finalize_sync_job_failure.assert_not_awaited()
-        module.fenced_mark_job_queued_for_retry.assert_not_called()
-        module._delete_staged_blobs_async.assert_not_awaited()
-        module.release_job_run_lock.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_task_final_attempt_publishes_one_bounded_terminal_failure():
-    """Retry exhaustion must publish a recoverable failure before consuming the task."""
-
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=TimeoutError('private upstream detail'),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'deepgram',
-            'stt_model': 'nova-3',
-        },
-    )
-
-    try:
-        response = await module.run_sync_job(request, task_retry_count=2)
-
-        assert response.status_code == 200
-        assert json.loads(response.body) == {'status': 'failed_final'}
-        module._finalize_sync_job_failure.assert_awaited_once_with(
-            job_id='job-1',
-            uid='test-uid',
-            content_id='content-1',
-            error_code='stt_timeout',
-            outcome=module.TranscriptionOutcome.TIMEOUT,
-            provider='deepgram',
-            model='nova-3',
-            lane='fresh',
-            run_lock_token='1:lock-token',
-        )
-        module.fenced_mark_job_queued_for_retry.assert_not_called()
-        module._delete_staged_blobs_async.assert_awaited_once_with(['staged/audio.opus'])
-        module.release_job_run_lock.assert_called_once_with('job-1', '1:lock-token')
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_task_non_retryable_failure_terminates_on_its_first_delivery():
-    """A permanent failure must not spend the retry budget returning 5xx."""
-
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    from utils.stt.outcomes import TranscriptionFailure
-
-    request = _configure_task_handler(
-        module,
-        pipeline_error=TranscriptionFailure(
-            module.TranscriptionOutcome.CONFIG_ERROR,
-            retryable=False,
-        ),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'unknown',
-            'stt_model': 'unknown',
-        },
-    )
-
-    try:
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        assert response.status_code == 200
-        assert json.loads(response.body) == {'status': 'failed_final'}
-        module._finalize_sync_job_failure.assert_awaited_once()
-        assert (
-            module._finalize_sync_job_failure.await_args.kwargs['outcome'] == module.TranscriptionOutcome.CONFIG_ERROR
-        )
-        module.fenced_mark_job_queued_for_retry.assert_not_called()
-        module._delete_staged_blobs_async.assert_awaited_once_with(['staged/audio.opus'])
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_task_destructive_operation_fence_retries_with_typed_error_code():
-    '''A transient destructive-op fence must stay retryable and not look like STT failure.'''
-
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-
-    class DestructiveOperationInProgress(RuntimeError):
-        pass
-
-    request = _configure_task_handler(
-        module,
-        pipeline_error=DestructiveOperationInProgress('legal_hold_deletion_gates kind=retention_cleanup'),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'parakeet',
-            'stt_model': 'parakeet',
-        },
-    )
-
-    try:
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        assert response.status_code == 500
-        assert json.loads(response.body) == {'status': 'retry'}
-        module.fenced_mark_job_queued_for_retry.assert_called_once_with(
-            'job-1', '1:lock-token', 1, 'destructive_operation_in_progress'
-        )
-        module._finalize_sync_job_failure.assert_not_awaited()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_task_retryable_failure_still_retries_before_exhaustion():
-    """The non-retryable short circuit must not collapse genuine transient retries."""
-
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=TimeoutError('transient upstream detail'),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'parakeet',
-            'stt_model': 'parakeet',
-        },
-    )
-
-    try:
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        assert response.status_code == 500
-        assert json.loads(response.body) == {'status': 'retry'}
-        module._finalize_sync_job_failure.assert_not_awaited()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_post_enqueue_cleanup_does_not_unstage(monkeypatch):
-    """Successful enqueue + failed local cleanup must keep staged blobs for the handler."""
-    import shutil
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, mock_sync_jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    unstage_calls = []
-    inline_pipeline_started = []
-
-    async def _track_unstage(blob_paths):
-        unstage_calls.append(list(blob_paths))
-
-    async def _track_inline_pipeline(*args, **kwargs):
-        inline_pipeline_started.append(True)
-
-    module._delete_staged_blobs_async = _track_unstage
-    module._run_full_pipeline_background_async = _track_inline_pipeline
-    module.start_background_task = MagicMock()
-
-    def _rmtree_raises(*args, **kwargs):
-        raise OSError('cleanup failed')
-
-    monkeypatch.setattr(shutil, 'rmtree', _rmtree_raises)
-
-    try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'\x00' * 10))
-        resp = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-
-        assert resp.status_code == 202
-        body = json.loads(resp.body)
-        assert body['status'] == 'queued'
-        assert unstage_calls == [], f'staged blobs must not be deleted after enqueue: {unstage_calls}'
-        assert inline_pipeline_started == [], 'inline pipeline must not run when Cloud Task was enqueued'
-        module.start_background_task.assert_not_called()
-        module.create_sync_job.assert_called_once()
-        module.enqueue_sync_job.assert_called_once()
-        assert module.create_sync_job.call_args.kwargs['dispatch_mode'] == 'cloud_tasks'
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_fresh_admission_daily_ceiling_prevents_staging_or_dispatch():
+@pytest.mark.parametrize('single_resolve_percentage', [0, 100])
+async def test_fresh_admission_daily_ceiling_prevents_staging_or_dispatch(monkeypatch, single_resolve_percentage):
     """A fresh V2 upload over the hard ceiling must leave its WAL audio untouched."""
     from starlette.datastructures import UploadFile
 
     module, saved_modules, mock_sync_jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', f'{{"sync_allowance_single_resolve": {single_resolve_percentage}}}')
     module.is_daily_audio_ceiling_exceeded = MagicMock(return_value=True)
     module._fair_use_restriction_response = AsyncMock(
         return_value=module.JSONResponse(status_code=429, content={'code': 'fair_use_restricted'})
@@ -2525,10 +1812,12 @@ async def test_fresh_admission_daily_ceiling_prevents_staging_or_dispatch():
         module.claim_sync_content.assert_not_called()
         module.enqueue_sync_job.assert_not_called()
         module.start_background_task.assert_not_called()
+        module.resolve_transcription_allowance.assert_not_called()
         module.has_transcription_credits.assert_not_called()
     finally:
         sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
         for mod_name, orig in saved_modules.items():
             if orig is None:
                 sys.modules.pop(mod_name, None)
@@ -2536,722 +1825,385 @@ async def test_fresh_admission_daily_ceiling_prevents_staging_or_dispatch():
                 sys.modules[mod_name] = orig
 
 
-@pytest.mark.asyncio
-async def test_backfill_admission_does_not_consume_fresh_daily_ceiling():
-    """Historical recovery bypasses fresh ceiling and retired Redis slot with the kill switch off."""
-    from starlette.datastructures import UploadFile
+def test_sync_task_budget_expiry_during_route_preamble_records_preamble_timeout_reason():
+    """The preamble-deadline branches record reason='preamble_timeout'; the
+    fallback vocabulary must contain it or bucket_reason silently exports it
+    as 'other' and operators cannot distinguish route-setup expiry from
+    unrelated fallback failures (backend/AGENTS.md fallback telemetry rule)."""
 
-    module, saved_modules, mock_sync_jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.is_daily_audio_ceiling_exceeded = MagicMock(return_value=True)
-    module.try_acquire_backfill_slot = MagicMock(side_effect=ConnectionError('retired slot unavailable'))
-    module.start_background_task = MagicMock()
+    from utils.observability.fallback import ALLOWED_REASONS, bucket_reason
+
+    assert 'preamble_timeout' in ALLOWED_REASONS
+    assert bucket_reason('preamble_timeout') == 'preamble_timeout'
+
+
+@pytest.mark.asyncio
+async def test_oversized_backfill_upload_is_rejected_before_staging_or_custody_transfer():
+    from starlette.datastructures import UploadFile
+    from utils.sync.input_limits import MAX_BACKFILL_FILES
+
+    module, saved_modules, jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
     module.classify_sync_lane = MagicMock(
         return_value=types.SimpleNamespace(
             lane=module.SyncLane.BACKFILL,
-            trust=types.SimpleNamespace(value='legacy'),
-            reason='historical_recovery',
-            maximum_age_seconds=24 * 60 * 60,
-            automatic_recovery_allowed=True,
+            reason='synthetic',
+            trust=module.CaptureTimeTrust.LEGACY,
+            maximum_age_seconds=None,
         )
     )
-
     try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'\x00' * 10))
-        response = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-
-        assert response.status_code == 202
-        module.is_daily_audio_ceiling_exceeded.assert_not_called()
-        module.try_acquire_backfill_slot.assert_not_called()
-        mock_sync_jobs.create_sync_job.assert_called_once()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_dispatch_cloud_tasks_success_increments_attempts(monkeypatch):
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, fallback_calls, attempt_modes = _load_sync_router_for_fast_path()
-    module.start_background_task = MagicMock()
-
-    try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'\x00' * 10))
-        resp = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-
-        assert resp.status_code == 202
-        assert fallback_calls == []
-        assert attempt_modes == ['cloud_tasks']
-        module.enqueue_sync_job.assert_called_once()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_dispatch_carries_device_provenance_into_cloud_task(monkeypatch):
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.start_background_task = MagicMock()
-    module.resolve_client_device.return_value = types.SimpleNamespace(
-        client_device_id='ios_a1b2c3d4',
-        device_hash='a1b2c3d4',
-        platform='ios',
-        app_version=None,
-    )
-
-    try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'\x00' * 10))
-        response = await module.sync_local_files_v2(
-            files=[upload],
-            uid='test-uid',
-            x_app_platform='ios',
-            x_device_id_hash='a1b2c3d4',
-        )
-
-        assert response.status_code == 202
-        payload = module.enqueue_sync_job.call_args.args[0]
-        assert payload['client_device_id'] == 'ios_a1b2c3d4'
-        assert payload['client_platform'] == 'ios'
-    finally:
-        sys.modules.pop('routers.sync', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_dispatch_carries_private_recording_location_into_cloud_task():
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.start_background_task = MagicMock()
-    header = json.dumps(
-        {
-            'latitude': 40.7128,
-            'longitude': -74.006,
-            'captured_at': '2026-08-01T12:30:00Z',
-            'capture_source': 'current_position',
-            'accuracy': 8.5,
-        }
-    )
-
-    try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'\x00' * 10))
-        response = await module.sync_local_files_v2(
-            files=[upload],
-            uid='test-uid',
-            x_omi_conversation_geolocation=header,
-        )
-
-        assert response.status_code == 202
-        payload = module.enqueue_sync_job.call_args.args[0]
-        assert payload['geolocation'] == {
-            'latitude': 40.7128,
-            'longitude': -74.006,
-            'google_place_id': None,
-            'address': None,
-            'location_type': None,
-            'captured_at': '2026-08-01T12:30:00Z',
-            'capture_source': 'current_position',
-            'accuracy': 8.5,
-            'altitude': None,
-        }
-    finally:
-        sys.modules.pop('routers.sync', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_dispatch_enqueue_uncertain_keeps_durable_work_and_never_starts_inline(monkeypatch):
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, fallback_calls, attempt_modes = _load_sync_router_for_fast_path()
-    module.start_background_task = MagicMock()
-    module.enqueue_sync_job = MagicMock(side_effect=RuntimeError('enqueue boom'))
-    module._delete_staged_blobs_async = AsyncMock()
-    module._finalize_sync_job_failure = AsyncMock()
-    module.release_sync_content_claim = MagicMock()
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.FRESH,
-            trust=types.SimpleNamespace(value='device_bound'),
-            reason='recent_capture',
-            maximum_age_seconds=60,
-            automatic_recovery_allowed=True,
-        )
-    )
-
-    try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'\x00' * 10))
-        resp = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-
-        assert resp.status_code == 202
-        assert json.loads(resp.body)['status'] == 'queued'
-        assert module.enqueue_sync_job.call_count == 2
-        assert fallback_calls == []
-        assert attempt_modes == ['enqueue_uncertain']
-        module.start_background_task.assert_not_called()
-        module._delete_staged_blobs_async.assert_not_awaited()
-        module._finalize_sync_job_failure.assert_not_awaited()
-        module.release_sync_content_claim.assert_not_called()
-        assert module.create_sync_job.call_args.kwargs['dispatch_mode'] == 'cloud_tasks'
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_dispatch_named_enqueue_retry_recovers_an_ambiguous_first_ack(monkeypatch):
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, fallback_calls, attempt_modes = _load_sync_router_for_fast_path()
-    module.start_background_task = MagicMock()
-    module.enqueue_sync_job = MagicMock(side_effect=[RuntimeError('response lost'), None])
-
-    try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'\x00' * 10))
-        response = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-
-        assert response.status_code == 202
-        assert module.enqueue_sync_job.call_count == 2
-        assert fallback_calls == []
-        assert attempt_modes == ['cloud_tasks']
-        module.start_background_task.assert_not_called()
-        assert module.create_sync_job.call_args.kwargs['dispatch_mode'] == 'cloud_tasks'
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_dispatch_staging_failure_can_terminalize_and_release_for_wal_retry(monkeypatch):
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, fallback_calls, _ = _load_sync_router_for_fast_path()
-    module.start_background_task = MagicMock()
-    module._stage_files_to_gcs = MagicMock(side_effect=RuntimeError('gcs unavailable'))
-    module._delete_staged_blobs_async = AsyncMock()
-    module._finalize_sync_job_failure = AsyncMock()
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.FRESH,
-            trust=types.SimpleNamespace(value='device_bound'),
-            reason='recent_capture',
-            maximum_age_seconds=60,
-            automatic_recovery_allowed=True,
-        )
-    )
-
-    try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'\x00' * 10))
-        response = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-
-        assert response.status_code == 503
-        assert json.loads(response.body)['code'] == 'sync_dispatch_unavailable'
-        module.enqueue_sync_job.assert_not_called()
-        module.start_background_task.assert_not_called()
-        module._delete_staged_blobs_async.assert_awaited_once()
-        module._finalize_sync_job_failure.assert_awaited_once_with(
-            job_id=module.create_sync_job.call_args.kwargs['job_id'],
-            uid='test-uid',
-            content_id='content-1',
-            error_code='sync_dispatch_staging_failed',
-            outcome=module.TranscriptionOutcome.UPSTREAM_ERROR,
-            provider='unknown',
-            model='unknown',
-            lane='fresh',
-        )
-        assert fallback_calls == []
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_inline_releases_run_lock_when_ledger_bind_loses_lease():
-    """Fence-active inline admission must not keep a Redis lock after bind loss."""
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.has_byok_keys = MagicMock(return_value=True)
-    module.start_background_task = MagicMock()
-    module.get_sync_ledger_fence_mode = MagicMock(return_value=module.SyncLedgerFenceMode.ACTIVE)
-    module.try_acquire_sync_job_run_lock = MagicMock(return_value='1:lock-token')
-    module.release_job_run_lock = MagicMock()
-    module.bind_or_converge_sync_ledger_completion = MagicMock(
-        side_effect=module.SyncJobRunLeaseLost('newer ledger epoch owns retry material')
-    )
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.FRESH,
-            trust=types.SimpleNamespace(value='legacy'),
-            reason='recent_capture',
-            maximum_age_seconds=60,
-            automatic_recovery_allowed=True,
-        )
-    )
-    module.create_sync_job = MagicMock(
-        return_value={
-            'job_id': 'job-lease-lost',
-            'status': 'queued',
-            'ledger_fence_mode': module.SyncLedgerFenceMode.ACTIVE.value,
-        }
-    )
-
-    try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'\x00' * 10))
-        response = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-
-        assert response.status_code == 202
-        body = json.loads(response.body)
-        assert body['status'] == 'queued'
-        module.start_background_task.assert_not_called()
-        module.release_job_run_lock.assert_called_once_with(body['job_id'], '1:lock-token')
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_dispatch_byok_records_recovered_inline(monkeypatch):
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, fallback_calls, attempt_modes = _load_sync_router_for_fast_path()
-    module.has_byok_keys = MagicMock(return_value=True)
-    module.start_background_task = MagicMock()
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.FRESH,
-            trust=types.SimpleNamespace(value='legacy'),
-            reason='recent_capture',
-            maximum_age_seconds=60,
-            automatic_recovery_allowed=True,
-        )
-    )
-
-    try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'\x00' * 10))
-        resp = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-
-        assert resp.status_code == 202
-        assert fallback_calls == [
-            {
-                'component': 'sync_dispatch',
-                'from_mode': 'cloud_tasks',
-                'to_mode': 'inline',
-                'reason': 'byok',
-                'outcome': 'recovered',
-            }
+        # Admission limits apply to audio payloads; empty clips now complete as no-ops.
+        uploads = [
+            UploadFile(filename='test.opus', file=BytesIO(b'\x01\x00\x00\x00\x42'))
+            for _ in range(MAX_BACKFILL_FILES + 1)
         ]
-        assert attempt_modes == ['inline']
-        module.start_background_task.assert_called_once()
-        module.enqueue_sync_job.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sync_dispatch_disabled_records_recovered_inline(monkeypatch):
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, fallback_calls, attempt_modes = _load_sync_router_for_fast_path()
-    module.is_cloud_tasks_dispatch_enabled = MagicMock(return_value=False)
-    module.start_background_task = MagicMock()
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.FRESH,
-            trust=types.SimpleNamespace(value='legacy'),
-            reason='recent_capture',
-            maximum_age_seconds=60,
-            automatic_recovery_allowed=True,
-        )
-    )
-
-    try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'\x00' * 10))
-        resp = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-
-        assert resp.status_code == 202
-        assert fallback_calls == [
-            {
-                'component': 'sync_dispatch',
-                'from_mode': 'cloud_tasks',
-                'to_mode': 'inline',
-                'reason': 'dispatch_disabled',
-                'outcome': 'recovered',
-            }
-        ]
-        assert attempt_modes == ['inline']
-        module.start_background_task.assert_called_once()
-        module.enqueue_sync_job.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_backfill_enqueue_failure_never_falls_back_inline(monkeypatch):
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, fallback_calls, _ = _load_sync_router_for_fast_path()
-    module.start_background_task = MagicMock()
-    module.enqueue_sync_job = MagicMock(side_effect=RuntimeError('backfill queue unavailable'))
-    module._delete_staged_blobs_async = AsyncMock(return_value=None)
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.BACKFILL,
-            trust=types.SimpleNamespace(value='device_bound'),
-            reason='historical_capture',
-            maximum_age_seconds=8 * 86400,
-            automatic_recovery_allowed=True,
-        )
-    )
-
-    try:
-        upload = UploadFile(filename='historical.opus', file=BytesIO(b'\x00' * 10))
-        response = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-
-        assert response.status_code == 202
-        assert json.loads(response.body)['status'] == 'queued'
-        assert module.enqueue_sync_job.call_count == 2
-        module.backfill_cutover.note_direct_admission.assert_called_once()
-        assert module.backfill_cutover.note_direct_admission.call_args.args == (
-            'test-uid',
-            module.enqueue_sync_job.call_args.args[0]['job_id'],
-        )
-        module.start_background_task.assert_not_called()
-        module._delete_staged_blobs_async.assert_not_awaited()
-        assert not fallback_calls
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_backfill_uid_sequencer_accepts_202_without_redis_slot():
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.uid_sequencer.enabled.return_value = True
-    module.sync_backfill_sequencer.get_owner = MagicMock(return_value={})
-    module.sync_backfill_sequencer.register_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
-    module.try_acquire_backfill_slot = MagicMock(side_effect=AssertionError('old admission slot used'))
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.BACKFILL,
-            trust=types.SimpleNamespace(value='legacy'),
-            reason='unbound_capture_time',
-            maximum_age_seconds=60,
-            oldest_capture_at=time.time() - 60,
-            automatic_recovery_allowed=True,
-        )
-    )
-    try:
-        response = await module.sync_local_files_v2(
-            files=[UploadFile(filename='recent-offline.opus', file=BytesIO(b'\x00' * 10))], uid='test-uid'
-        )
-        assert response.status_code == 202
-        assert json.loads(response.body)['status'] == 'queued'
-        module.sync_backfill_sequencer.register_job.assert_called_once()
-        module.uid_sequencer.kick.assert_called_once_with('test-uid')
-        module.enqueue_sync_job.assert_not_called()
-        module.try_acquire_backfill_slot.assert_not_called()
-        assert module.create_sync_job.call_args.kwargs['dispatch_mode'] == 'sequenced'
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_backfill_registration_error_never_acks_202_or_releases_ambiguous_claim():
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.uid_sequencer.enabled.return_value = True
-    module.sync_backfill_sequencer.register_job = MagicMock(side_effect=ConnectionError('write acknowledgement lost'))
-    module.sync_backfill_sequencer.is_registered = MagicMock(side_effect=ConnectionError('read unavailable'))
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.BACKFILL,
-            trust=types.SimpleNamespace(value='legacy'),
-            reason='unbound_capture_time',
-            maximum_age_seconds=60,
-            oldest_capture_at=time.time() - 60,
-            automatic_recovery_allowed=True,
-        )
-    )
-    try:
         with pytest.raises(module.HTTPException) as error:
-            await module.sync_local_files_v2(
-                files=[UploadFile(filename='recent-offline.opus', file=BytesIO(b'\x00' * 10))], uid='test-uid'
-            )
-        assert error.value.status_code == 500
-        module.release_sync_content_claim.assert_not_called()
+            await module.sync_local_files_v2(files=uploads, uid='test-uid')
+        assert error.value.status_code == 413
+        module._retrieve_file_paths_v2.assert_not_called()
+        jobs.create_sync_job.assert_not_called()
+        module.claim_sync_content.assert_not_called()
         module.enqueue_sync_job.assert_not_called()
+        assert all(upload.file.tell() == 0 for upload in uploads)
     finally:
         sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        for name, original in saved_modules.items():
+            if original is None:
+                sys.modules.pop(name, None)
             else:
-                sys.modules[mod_name] = orig
+                sys.modules[name] = original
+
+
+def _decision(module, lane, reason='synthetic'):
+    return types.SimpleNamespace(
+        lane=lane,
+        reason=reason,
+        trust=module.CaptureTimeTrust.LEGACY,
+        maximum_age_seconds=None,
+        automatic_recovery_allowed=True,
+    )
+
+
+def _restore_modules(saved_modules):
+    sys.modules.pop('routers.sync', None)
+    sys.modules.pop('utils.sync.legacy_segment_core', None)
+    for name, original in saved_modules.items():
+        if original is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = original
 
 
 @pytest.mark.asyncio
-async def test_known_unregistered_backfill_cleans_up_and_returns_retryable_503():
+async def test_over_cap_upload_in_the_final_fresh_lane_is_not_rejected_by_the_backfill_cap():
     from starlette.datastructures import UploadFile
+    from utils.sync.input_limits import MAX_BACKFILL_FILES
 
     module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.uid_sequencer.enabled.return_value = True
-    module.sync_backfill_sequencer.register_job = MagicMock(side_effect=ConnectionError('write rejected'))
-    module.sync_backfill_sequencer.is_registered = MagicMock(return_value=False)
-    module._delete_staged_blobs_async = AsyncMock()
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.BACKFILL,
-            trust=types.SimpleNamespace(value='legacy'),
-            reason='unbound_capture_time',
-            maximum_age_seconds=60,
-            oldest_capture_at=time.time() - 60,
-            automatic_recovery_allowed=True,
-        )
-    )
+    module.classify_sync_lane = MagicMock(return_value=_decision(module, module.SyncLane.FRESH))
+    module.validate_backfill_uploads = MagicMock()
     try:
-        response = await module.sync_local_files_v2(
-            files=[UploadFile(filename='recent-offline.opus', file=BytesIO(b'\x00' * 10))], uid='test-uid'
-        )
-        assert response.status_code == 503
-        assert json.loads(response.body)['code'] == 'sync_dispatch_unavailable'
-        module._delete_staged_blobs_async.assert_awaited_once()
-        module._finalize_sync_job_failure.assert_awaited_once()
-        module.enqueue_sync_job.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_old_backfill_task_migrates_on_flag_on_and_runs_direct_when_off():
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    payload = {
-        'uid': 'test-uid',
-        'job_id': 'job-1',
-        'lane': 'backfill',
-        'enqueued_at': 1000.0,
-        'recording_age_seconds': 60,
-    }
-    request = MagicMock()
-    request.json = AsyncMock(return_value=payload)
-    module.get_raw_sync_job = MagicMock(return_value={'status': 'queued'})
-    module.uid_sequencer.enabled.return_value = True
-    module.sync_backfill_sequencer.get_owner = MagicMock(return_value={})
-    module.sync_backfill_sequencer.has_pending = MagicMock(return_value=False)
-    module.sync_backfill_sequencer.register_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
-    module._run_sync_job_body = AsyncMock(return_value=module.JSONResponse(status_code=200, content={'status': 'done'}))
-    try:
-        migrated = await module.run_sync_job(request, task_retry_count=0)
-        assert migrated.status_code == 200
-        module.sync_backfill_sequencer.register_job.assert_called_once()
-        assert module.sync_backfill_sequencer.register_job.call_args.args[-1] == 940.0
-        module._run_sync_job_body.assert_not_awaited()
-        module.uid_sequencer.enabled.return_value = False
-        direct = await module.run_sync_job(request, task_retry_count=0)
-        assert direct.status_code == 200
-        module._run_sync_job_body.assert_awaited_once()
-        module.backfill_cutover.refresh_direct_run.assert_called_once_with('test-uid', 'job-1')
-        module.sync_backfill_sequencer.get_owner.return_value = {'active_job_id': 'older-sequenced-job'}
-        migrated_during_rollback = await module.run_sync_job(request, task_retry_count=0)
-        assert migrated_during_rollback.status_code == 200
-        assert module.sync_backfill_sequencer.register_job.call_count == 2
-        module._run_sync_job_body.assert_awaited_once()
-        module.sync_backfill_sequencer.get_owner.return_value = {}
-        module.sync_backfill_sequencer.has_pending.return_value = True
-        migrated_from_pending = await module.run_sync_job(request, task_retry_count=0)
-        assert migrated_from_pending.status_code == 200
-        assert module.sync_backfill_sequencer.register_job.call_count == 3
-        module._run_sync_job_body.assert_awaited_once()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_old_processing_backfill_emits_cutover_overlap_log(caplog):
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'lane': 'backfill'})
-    module.get_raw_sync_job = MagicMock(return_value={'status': 'processing'})
-    module.sync_backfill_sequencer.get_owner = MagicMock(return_value={'active_job_id': 'sequenced-job'})
-    module.uid_sequencer.enabled.return_value = True
-    module.backfill_cutover.uid_hash = MagicMock(return_value='private-hash')
-    module._run_sync_job_body = AsyncMock(return_value=module.JSONResponse(status_code=200, content={'status': 'done'}))
-    try:
-        with caplog.at_level(logging.ERROR):
-            response = await module.run_sync_job(request, task_retry_count=0)
-        assert response.status_code == 200
-        assert (
-            'action=cutover_overlap outcome=direct_and_sequenced job_id=job-1 sequenced_job_id=sequenced-job uid_hash=private-hash'
-            in caplog.text
-        )
-        assert 'test-uid' not in caplog.text
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sequenced_worker_retries_then_releases_terminal_failure_and_acks_duplicate():
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'sequencer_epoch': 3})
-    module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-    module.sync_backfill_sequencer.begin_job = MagicMock(side_effect=[True, True, False])
-    module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
-    module.get_raw_sync_job = MagicMock(return_value={'status': 'failed', 'attempt': 2})
-    module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
-    module._run_sync_job_body = AsyncMock(
-        side_effect=[
-            module.JSONResponse(status_code=500, content={'status': 'retry'}),
-            module.JSONResponse(status_code=200, content={'status': 'failed_final'}),
+        # Admission limits apply to audio payloads; empty clips now complete as no-ops.
+        uploads = [
+            UploadFile(filename='test.opus', file=BytesIO(b'\x01\x00\x00\x00\x42'))
+            for _ in range(MAX_BACKFILL_FILES + 1)
         ]
-    )
-    try:
-        retry = await module.run_sync_job(request, task_retry_count=0)
-        assert retry.status_code == 500
-        module.sync_backfill_sequencer.finish_job.assert_not_called()
-        terminal = await module.run_sync_job(request, task_retry_count=0)
-        assert terminal.status_code == 200
-        assert module._run_sync_job_body.call_args.args[1] == 2
-        module.sync_backfill_sequencer.finish_job.assert_called_once_with('test-uid', 'job-1', 3, 'failed')
-        module.uid_sequencer.kick.assert_called_once_with('test-uid')
-        duplicate = await module.run_sync_job(request, task_retry_count=0)
-        assert duplicate.status_code == 200
-        assert module._run_sync_job_body.await_count == 2
+        try:
+            await module.sync_local_files_v2(files=uploads, uid='test-uid')
+        except module.HTTPException as error:
+            assert error.status_code != 413
+        except Exception:
+            pass  # Later fresh-lane stubs may stop the call; only the cap matters here.
+        module.validate_backfill_uploads.assert_not_called()
     finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('dispatch_enabled,byok', [(False, False), (True, True)])
-async def test_backfill_requires_isolated_dispatch(dispatch_enabled, byok):
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.start_background_task = MagicMock()
-    module.is_cloud_tasks_dispatch_enabled = MagicMock(return_value=dispatch_enabled)
-    module.has_byok_keys = MagicMock(return_value=byok)
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.BACKFILL,
-            trust=types.SimpleNamespace(value='device_bound'),
-            reason='historical_capture',
-            maximum_age_seconds=8 * 86400,
-            automatic_recovery_allowed=True,
-        )
-    )
-
-    try:
-        upload = UploadFile(filename='historical.opus', file=BytesIO(b'\x00' * 10))
-        response = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-
-        assert response.status_code == 503
-        assert response.headers['x-omi-rate-limit-reason'] == 'backfill_capacity'
-        module.enqueue_sync_job.assert_not_called()
-        module.start_background_task.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
+        _restore_modules(saved_modules)
 
 
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-v']))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('batch_status', [202, 503])
+async def test_batch_cohort_upload_never_dispatches_or_claims_legacy(monkeypatch, batch_status):
+    """Even ambiguous batch admission owns the route; it must never fall through."""
+    from starlette.datastructures import UploadFile
+    from fastapi.responses import JSONResponse
+
+    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
+    module, saved_modules, mock_sync_jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
+    accepted = AsyncMock(return_value=JSONResponse(status_code=batch_status, content={'job_id': 'bp_synthetic'}))
+    module.accept_batch_upload = accepted
+    module.run_full_pipeline_background_async = AsyncMock()
+    try:
+        upload = UploadFile(filename='test.opus', file=BytesIO(b'synthetic-audio'))
+        response = await module.sync_local_files_v2(files=[upload], uid='test-uid')
+        assert response.status_code == batch_status
+        accepted.assert_awaited_once()
+        module.create_sync_job.assert_not_called()
+        module.claim_sync_content.assert_not_called()
+        module.enqueue_sync_job.assert_not_called()
+        module.release_sync_content_claim.assert_not_called()
+        module.run_full_pipeline_background_async.assert_not_called()
+    finally:
+        sys.modules.pop('routers.sync', None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
+        for name, original in saved_modules.items():
+            if original is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = original
+
+
+@pytest.mark.asyncio
+async def test_coalesced_enrichment_task_uses_adapter_before_legacy_job_parsing(monkeypatch):
+    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
+    handler = AsyncMock(return_value=module.JSONResponse(status_code=200, content={'status': 'processed'}))
+    module.enrichment_response = handler
+    request = MagicMock()
+    payload = {'kind': 'sync_reprocess', 'key': 'a' * 64, 'task_token': 'b' * 32}
+    request.json = AsyncMock(return_value=payload)
+    try:
+        response = await module.run_sync_job(request, task_retry_count=0)
+        assert response.status_code == 200
+        handler.assert_awaited_once_with(payload)
+        module.get_sync_job.assert_not_called()
+    finally:
+        sys.modules.pop('routers.sync', None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
+        for name, original in saved_modules.items():
+            if original is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = original
+
+
+def test_deferred_processing_job_is_not_stale_until_its_replacement_is_due():
+    """A budget-deferred job sits processing without a run lock between the
+    preserved lock's expiry and its scheduled replacement; polling must not
+    treat that planned silence as a lost owner, but must resume once the
+    replacement is overdue so a lost replacement still self-heals."""
+
+    sync_jobs, _ = _load_sync_jobs()
+    job = {
+        'status': 'processing',
+        'dispatch_mode': 'cloud_tasks',
+        'updated_at': 1_000.0,
+        'deferred_until': 5_000.0,
+    }
+    silent_past_threshold = 1_000.0 + sync_jobs.STALE_THRESHOLD_SECONDS + 1
+
+    assert sync_jobs.is_sync_job_stale(job, now=silent_past_threshold) is False
+    assert sync_jobs.is_sync_job_stale(job, now=4_999.0) is False
+    assert sync_jobs.is_sync_job_stale(job, now=5_000.0) is True
+    assert sync_jobs.is_sync_job_stale({**job, 'deferred_until': 'later'}, now=silent_past_threshold) is True
+    assert sync_jobs.is_sync_job_stale({**job, 'dispatch_mode': 'sequenced'}, now=6_000.0) is False
+    # Overdue marker on a queued job is the recovery signal even when an
+    # earlier retryable failure left attempt/started_at populated: the
+    # budget-deferral chain already spent the queue's attempts, so no pending
+    # queue retry exists to protect.
+    assert (
+        sync_jobs.is_sync_job_stale({**job, 'status': 'queued', 'attempt': 1, 'started_at': 900.0}, now=6_000.0) is True
+    )
+
+
+def test_deferred_queued_job_is_not_dispatch_lost_before_its_replacement_is_due():
+    """A budget expiry during post-lock setup (staged download, account checks)
+    leaves the job queued with the deferral marker set and no run lock held;
+    the replacement is scheduled past the preserved lock's TTL (~31 minutes),
+    beyond the 30-minute queued-dispatch-stale threshold. The marker must guard
+    that window in the queued state too, then resume dispatch-lost detection
+    once the replacement is overdue so a lost replacement still self-heals."""
+
+    sync_jobs, _ = _load_sync_jobs()
+    job = {
+        'status': 'queued',
+        'dispatch_mode': 'cloud_tasks',
+        'started_at': None,
+        'attempt': None,
+        'updated_at': 1_000.0,
+        'deferred_until': 5_000.0,
+    }
+    past_queued_threshold = 1_000.0 + sync_jobs.QUEUED_DISPATCH_STALE_SECONDS + 1
+
+    assert sync_jobs.is_sync_job_stale(job, now=past_queued_threshold) is False
+    assert sync_jobs.is_sync_job_stale(job, now=4_999.0) is False
+    assert sync_jobs.is_sync_job_stale(job, now=5_000.0) is True
+    # No marker: normal queued dispatch-lost detection is untouched.
+    assert (
+        sync_jobs.is_sync_job_stale({k: v for k, v in job.items() if k != 'deferred_until'}, now=past_queued_threshold)
+        is True
+    )
+    # A marker that is not a number protects nothing.
+    assert sync_jobs.is_sync_job_stale({**job, 'deferred_until': 'later'}, now=past_queued_threshold) is True
+
+
+def test_processing_transition_retires_the_deferral_marker():
+    """The delivery that transitions a job to processing IS the deferred
+    replacement arriving: the marker must be retired by that transition rather
+    than lingering to suppress stale detection for a job that is actively
+    running under a fresh run lock. Both the fenced and legacy transitions
+    clear it."""
+
+    redis_client = fakeredis.FakeRedis()
+    sync_jobs, _ = _load_sync_jobs(redis_client)
+    job_id = 'job-1'
+    deferred_until = time.time() + sync_jobs.QUEUED_DISPATCH_STALE_SECONDS
+    _seed_fenced_job(
+        redis_client,
+        sync_jobs,
+        job_id,
+        {
+            'job_id': job_id,
+            'status': 'queued',
+            'lane': 'backfill',
+            'result': None,
+            'deferred_until': deferred_until,
+        },
+        owner='owner-a',
+    )
+
+    processing = sync_jobs.fenced_mark_job_processing(job_id, 'owner-a', now=100.0)
+
+    assert processing.applied is True
+    assert processing.job['status'] == 'processing'
+    assert processing.job['deferred_until'] is None
+
+    # Legacy (tokenless) path: same retirement on its queued->processing CAS.
+    legacy_job_id = 'job-legacy'
+    redis_client.set(
+        f'{sync_jobs.JOB_KEY_PREFIX}{legacy_job_id}',
+        json.dumps(
+            {
+                'job_id': legacy_job_id,
+                'status': 'queued',
+                'lane': 'backfill',
+                'result': None,
+                'deferred_until': deferred_until,
+            },
+            separators=(',', ':'),
+        ),
+        ex=12_345,
+    )
+    legacy = sync_jobs.mark_job_processing(legacy_job_id)
+    assert legacy is not None
+    assert legacy['status'] == 'processing'
+    assert legacy['deferred_until'] is None
+
+
+@pytest.mark.asyncio
+async def test_route_preamble_stall_in_fence_read_ends_request_at_the_route_deadline():
+    """The production-fence read a batch task makes must be inside the route
+    deadline too: a stalled read would hang the request before any work runs;
+    the queue-owned 409 ends it inside the budget instead."""
+
+    module, saved_modules, _, _, fallback_calls, _ = _load_sync_router_for_fast_path()
+    request = MagicMock()
+    request.json = AsyncMock(return_value={'kind': 'sync_reprocess', 'uid': 'test-uid'})
+    module.warm_rollout_cohorts = AsyncMock()
+    module.enrichment_response = AsyncMock()
+    module.get_sync_ledger_fence_mode = MagicMock()  # stalled via run_blocking, never returns
+    passthrough_run_blocking = module.run_blocking
+
+    async def _fence_read_stalls(_executor, fn, *args, **kwargs):
+        if fn is module.get_sync_ledger_fence_mode:
+            await asyncio.sleep(30)
+        return await passthrough_run_blocking(_executor, fn, *args, **kwargs)
+
+    try:
+        module.SYNC_JOB_HANDLER_BUDGET_SECONDS = 0.05
+        module.run_blocking = _fence_read_stalls
+        started = time.monotonic()
+
+        response = await module.run_sync_job(request, task_retry_count=0)
+        elapsed = time.monotonic() - started
+
+        assert response.status_code == 409
+        assert json.loads(response.body) == {'status': 'locked'}
+        assert elapsed < 5
+        module.warm_rollout_cohorts.assert_not_awaited()
+        module.enrichment_response.assert_not_awaited()
+        assert [call['reason'] for call in fallback_calls] == ['preamble_timeout']
+    finally:
+        sys.modules.pop('routers.sync', None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
+        for name, original in saved_modules.items():
+            if original is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = original
+
+
+def _legacy_preamble_module(job_status, stalled_fn_name=None, raises=None):
+    """Direct (epoch-less) backfill delivery with the sequencer on, stubbed so a
+    single preamble await can stall or fail."""
+    module, saved_modules, _, _, fallback_calls, _ = _load_sync_router_for_fast_path()
+    request = MagicMock()
+    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'lane': 'backfill'})
+    module.get_sync_job = MagicMock(return_value={'job_id': 'job-1', 'status': job_status})
+    module.update_sync_job = MagicMock(return_value={'job_id': 'job-1'})
+    module.warm_rollout_cohorts = AsyncMock()
+    module._run_sync_job_body = AsyncMock(return_value=module.JSONResponse(status_code=200, content={'status': 'body'}))
+    module.SYNC_JOB_HANDLER_BUDGET_SECONDS = 0.05
+    passthrough = module.run_blocking
+
+    async def _stalling(executor, fn, *args, **kwargs):
+        if stalled_fn_name and fn is getattr(module, stalled_fn_name, None):
+            await asyncio.sleep(30)
+        return await passthrough(executor, fn, *args, **kwargs)
+
+    module.run_blocking = _stalling
+    return module, saved_modules, request, fallback_calls
+
+
+def _restore_sync_modules(saved_modules):
+    sys.modules.pop('routers.sync', None)
+    sys.modules.pop('utils.sync.legacy_segment_core', None)
+    sys.modules.pop('utils.sync.ledger_completion', None)
+    for name, original in saved_modules.items():
+        if original is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = original
+
+
+@pytest.mark.asyncio
+async def test_route_preamble_stall_in_cohort_warm_ends_request_at_the_route_deadline():
+    module, saved_modules, request, fallback_calls = _legacy_preamble_module('queued')
+    request.json.return_value['kind'] = 'sync_reprocess'
+
+    async def _warm_stalls(uid):
+        await asyncio.sleep(30)
+
+    module.warm_rollout_cohorts = _warm_stalls
+    try:
+        started = time.monotonic()
+        response = await module.run_sync_job(request, task_retry_count=0)
+        assert time.monotonic() - started < 5
+        assert response.status_code == 409
+        assert json.loads(response.body) == {'status': 'locked'}
+        module._run_sync_job_body.assert_not_awaited()
+        module.update_sync_job.assert_not_called()
+        assert [call['reason'] for call in fallback_calls] == ['preamble_timeout']
+    finally:
+        _restore_sync_modules(saved_modules)
+
+
+@pytest.mark.asyncio
+async def test_cohort_warm_error_is_not_turned_into_a_success_response():
+    module, saved_modules, request, fallback_calls = _legacy_preamble_module('queued')
+    request.json.return_value['kind'] = 'sync_reprocess'
+    module.warm_rollout_cohorts = AsyncMock(side_effect=RuntimeError('cohort read failed'))
+    try:
+        with pytest.raises(RuntimeError):
+            await module.run_sync_job(request, task_retry_count=0)
+        module._run_sync_job_body.assert_not_awaited()
+        module.update_sync_job.assert_not_called()
+        assert fallback_calls == []
+    finally:
+        _restore_sync_modules(saved_modules)

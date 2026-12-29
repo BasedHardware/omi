@@ -6,7 +6,10 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/startup/boot_journal.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+
+import '../support/temp_dir_cleanup.dart';
 
 class _Documents extends PathProviderPlatform {
   _Documents(this.path);
@@ -25,8 +28,11 @@ void main() {
     PathProviderPlatform.instance = _Documents(directory.path);
   });
   tearDown(() async {
+    // Getter-triggered quarantine writes are asynchronous. Join the journal
+    // before removing its directory rather than racing a temporary-file rename.
+    await BootJournal.instance.read();
     PathProviderPlatform.instance = previousProvider;
-    await directory.delete(recursive: true);
+    await deleteTempDirQuietly(directory);
   });
 
   test('old and corrupt boot preferences quarantine originals and load defaults', () async {
@@ -47,15 +53,34 @@ void main() {
     expect(prefs.btDevice.id, isEmpty);
     expect(prefs.btDevices, isEmpty);
     expect(prefs.deviceIdHash, isEmpty);
-    expect(prefs.appearanceMode, 'system');
+    expect(prefs.appearanceMode, 'light'); // light is the default since 2026-09-29
     final stored = await SharedPreferences.getInstance();
-    await Future<void>.delayed(const Duration(milliseconds: 10));
+    final journal = File('${directory.path}/boot_stages.json');
+    final deadline = DateTime.now().add(const Duration(seconds: 2));
+    var quarantineRecorded = false;
+    while (!quarantineRecorded && DateTime.now().isBefore(deadline)) {
+      final recordedKeys = stored.getKeys().where((candidate) => [
+            'onboardingCompleted',
+            'batchModeEnabled',
+            'btDevice',
+            'btDevices',
+            'capturePolicy'
+          ].any((key) => candidate.startsWith('$key.corrupt-')));
+      final allOriginalsArchived = recordedKeys.length == 5;
+      if (allOriginalsArchived && await journal.exists()) {
+        final entries = await BootJournal.instance.read();
+        quarantineRecorded =
+            ['btDevice', 'btDevices'].every((key) => entries.any((entry) => entry['stage'] == 'quarantine:$key'));
+      }
+      if (!quarantineRecorded) await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
     for (final key in ['onboardingCompleted', 'batchModeEnabled', 'btDevice', 'btDevices', 'capturePolicy']) {
       expect(stored.getKeys().any((candidate) => candidate.startsWith('$key.corrupt-')), isTrue);
     }
     final archivedPairing = stored.getKeys().singleWhere((key) => key.startsWith('btDevice.corrupt-'));
     expect(stored.getString(archivedPairing), '{"id":42}');
-    expect(await File('${directory.path}/boot_stages.json').readAsString(), contains('quarantine:btDevice'));
+    expect(quarantineRecorded, isTrue, reason: 'both getter-triggered quarantines must finish before cleanup');
+    expect(await journal.readAsString(), contains('quarantine:btDevice'));
   });
 
   test('mixed-type list is archived as JSON before the original is removed', () async {

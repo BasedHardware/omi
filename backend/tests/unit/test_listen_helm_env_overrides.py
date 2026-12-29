@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import json
 import subprocess
 import sys
 
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / ".github" / "scripts" / "listen_helm_env_overrides.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "gcp_backend_listen_helm.yml"
 PROD_VALUES = ROOT / "backend" / "charts" / "backend-listen" / "prod_omi_backend_listen_values.yaml"
+_WORKFLOW_STEPS: list[dict] | None = None
 
 
 def load_helper():
@@ -194,12 +196,14 @@ def test_workflow_exposes_optional_override_inputs_and_applies_them_on_both_helm
         ".github/scripts/listen_helm_env_overrides.py",
         'LISTEN_ENV_OVERRIDES=()',
         'done < "${LISTEN_HELM_ENV_OVERRIDES_ARGV}"',
-        '${LISTEN_ENV_OVERRIDES[@]+"${LISTEN_ENV_OVERRIDES[@]}"}',
+        '.github/scripts/listen_helm_argv.py argv',
+        '--overrides-file "$LISTEN_HELM_ENV_OVERRIDES_ARGV"',
     ):
         assert fragment in text, fragment
     # Dry-run and real upgrade both expand the same override argv.
     assert text.count('done < "${LISTEN_HELM_ENV_OVERRIDES_ARGV}"') == 2
-    assert text.count('${LISTEN_ENV_OVERRIDES[@]+"${LISTEN_ENV_OVERRIDES[@]}"}') == 2
+    assert 'DRY_RUN=("${DEPLOY_ARGV[@]}" --dry-run=client)' in text
+    assert '"${DEPLOY_ARGV[@]}"' in _step('Upgrade backend-listen Helm chart')['run']
     # Auto-push / blank overrides must still leave chart defaults authoritative:
     # the helper is only invoked with input env vars, never hard-coded modes.
     # FEATURE_MODE uses FEATURE_MODE_VALUE after mapping workflow token disabled -> off
@@ -211,3 +215,506 @@ def test_workflow_exposes_optional_override_inputs_and_applies_them_on_both_helm
     assert "disabled" in text
     assert "OMI_LLM_GATEWAY_FEATURE_MODE=${FEATURE_MODE_VALUE}" in text
     assert "OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION=${ALLOW_DIRECT_MODEL_EXCEPTION:-}" in text
+
+
+# --- privateEnv: values rendered from the prod LISTEN_PRIVATE_VALUES_YAML secret ---
+
+CHART = ROOT / "backend" / "charts" / "backend-listen"
+DEV_VALUES = CHART / "dev_omi_backend_listen_values.yaml"
+# Stand-in for a cohort UID: no output, log line, or error may contain it.
+SENTINEL = "SentinelUid0123456789abcdef"
+
+
+def _write_private(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "private.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _helm_or_skip() -> str:
+    helm = __import__("shutil").which("helm")
+    if helm is None:
+        pytest.skip("helm is not installed")
+    return helm
+
+
+def _render_env(values_file: Path, *extra: str) -> list[dict]:
+    rendered = subprocess.run(
+        [
+            _helm_or_skip(),
+            "template",
+            "backend-listen",
+            str(CHART),
+            "-f",
+            str(values_file),
+            "--set-string",
+            "image.tag=abc1234",
+            *extra,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    for document in yaml.safe_load_all(rendered):
+        if isinstance(document, dict) and document.get("kind") == "Deployment":
+            return document["spec"]["template"]["spec"]["containers"][0]["env"]
+    raise AssertionError("no Deployment rendered")
+
+
+def _expected_env(values: dict) -> list[dict]:
+    expected = [
+        {
+            "name": "ROLLOUT_POD_TEMPLATE_HASH",
+            "valueFrom": {"fieldRef": {"fieldPath": "metadata.labels['pod-template-hash']"}},
+        },
+        {
+            "name": "LISTEN_ROLLOUT_SLOT",
+            "value": values.get("podLabels", {}).get("listen_rollout_slot", "a"),
+        },
+        {
+            "name": "LISTEN_ROLLOUT_TRACK",
+            "valueFrom": {"fieldRef": {"fieldPath": "metadata.labels['track']"}},
+        },
+        {
+            "name": "LISTEN_ROLLOUT_NAMESPACE",
+            "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}},
+        },
+    ]
+    for entry in values["env"]:
+        if entry["name"] == "GOOGLE_CLOUD_PROJECT":
+            expected.append({"name": entry["name"], "value": values["runtimeGcpProjectId"]})
+        elif "value" in entry:
+            expected.append({"name": entry["name"], "value": str(entry["value"])})
+        else:
+            expected.append({"name": entry["name"], "valueFrom": entry["valueFrom"]})
+    secret_env = values.get("privateSecretEnv") or {}
+    keys = list(secret_env.get("keys") or [])
+    expected = [entry for entry in expected if entry["name"] not in keys]
+    for key in keys:
+        expected.append(
+            {
+                "name": key,
+                "valueFrom": {"secretKeyRef": {"name": secret_env["secretName"], "key": key, "optional": False}},
+            }
+        )
+    return expected
+
+
+@pytest.mark.parametrize("values_file", [PROD_VALUES, DEV_VALUES], ids=["prod", "dev"])
+def test_chart_without_private_env_renders_values_env_list_unchanged(values_file: Path, tmp_path: Path):
+    values = _load_values(values_file)
+    env = _render_env(values_file)
+    assert env == _expected_env(values)
+    # An explicit empty overlay (what an empty secret would mean) is a no-op.
+    empty = _write_private(tmp_path, "privateEnv: {}\n")
+    assert _render_env(values_file, "-f", str(empty)) == env
+
+
+def test_chart_private_env_replaces_by_name_and_renders_each_name_once(tmp_path: Path):
+    values = _load_values(DEV_VALUES)
+    private = _write_private(
+        tmp_path,
+        "privateEnv:\n"
+        '  STT_CAP_DISPATCH_ENFORCEMENT: "true"\n'
+        f'  STT_CAP_DISPATCH_COHORT: "{SENTINEL}"\n'
+        '  STT_CAP_DISPATCH_LANES: "live"\n'
+        '  LISTEN_PRIVATE_ONLY_FLAG: "007"\n',
+    )
+    env = _render_env(DEV_VALUES, "-f", str(private))
+    names = [entry["name"] for entry in env]
+    assert len(names) == len(set(names)), "duplicate env names break strategic-merge upgrades"
+
+    by_name = {entry["name"]: entry for entry in env}
+    assert by_name["STT_CAP_DISPATCH_ENFORCEMENT"] == {"name": "STT_CAP_DISPATCH_ENFORCEMENT", "value": "true"}
+    assert by_name["STT_CAP_DISPATCH_COHORT"] == {"name": "STT_CAP_DISPATCH_COHORT", "value": SENTINEL}
+    # Quoted rendering keeps numeric-looking strings as strings.
+    assert by_name["LISTEN_PRIVATE_ONLY_FLAG"] == {"name": "LISTEN_PRIVATE_ONLY_FLAG", "value": "007"}
+
+    private_names = {
+        "STT_CAP_DISPATCH_ENFORCEMENT",
+        "STT_CAP_DISPATCH_COHORT",
+        "STT_CAP_DISPATCH_LANES",
+        "LISTEN_PRIVATE_ONLY_FLAG",
+    }
+    others = [entry for entry in env if entry["name"] not in private_names]
+    assert others == [entry for entry in _expected_env(values) if entry["name"] not in private_names]
+    assert set(names) == {entry["name"] for entry in _expected_env(values)} | {"LISTEN_PRIVATE_ONLY_FLAG"}
+
+
+def test_chart_private_env_non_string_fails_without_echoing_value(tmp_path: Path):
+    helm = _helm_or_skip()
+    private = _write_private(tmp_path, "privateEnv:\n  STT_CAP_DISPATCH_ENFORCEMENT: 12345678901\n")
+    result = subprocess.run(
+        [
+            helm,
+            "template",
+            "backend-listen",
+            str(CHART),
+            "-f",
+            str(DEV_VALUES),
+            "-f",
+            str(private),
+            "--set-string",
+            "image.tag=abc1234",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "privateEnv.STT_CAP_DISPATCH_ENFORCEMENT must be a string" in result.stderr
+    assert "12345678901" not in result.stderr + result.stdout
+
+
+def test_chart_with_dispatch_override_and_private_env_on_other_names(tmp_path: Path):
+    values = _load_values(DEV_VALUES)
+    argv = HELPER.resolve_env_override_argv(values, {"STT_SERVICE_MODELS": "dg-nova-3,parakeet"})
+    private = _write_private(tmp_path, f'privateEnv:\n  STT_CAP_DISPATCH_COHORT: "{SENTINEL}"\n')
+    env = _render_env(DEV_VALUES, *argv, "-f", str(private))
+    by_name = {entry["name"]: entry for entry in env}
+    assert by_name["STT_SERVICE_MODELS"]["value"] == "dg-nova-3,parakeet"
+    assert by_name["STT_CAP_DISPATCH_COHORT"]["value"] == SENTINEL
+    assert len(env) == len(by_name)
+
+
+def test_private_env_loads_valid_file(tmp_path: Path):
+    path = _write_private(
+        tmp_path, f'privateEnv:\n  STT_CAP_DISPATCH_COHORT: "{SENTINEL}"\n  STT_CAP_DISPATCH_LANES: ""\n'
+    )
+    assert HELPER.load_private_env(path) == {"STT_CAP_DISPATCH_COHORT": SENTINEL, "STT_CAP_DISPATCH_LANES": ""}
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (f'privateEnv:\n  STT_CAP_DISPATCH_COHORT: "{SENTINEL}\n', "do not parse as YAML"),
+        (f"privateEnv: [{SENTINEL}\n", "do not parse as YAML"),
+        (f'- "{SENTINEL}"\n', "only top-level key is privateEnv"),
+        (f'privateEnv: {{}}\nenv:\n  - name: X\n    value: "{SENTINEL}"\n', "only top-level key is privateEnv"),
+        (f'privateEnv: "{SENTINEL}"\n', "must be a mapping"),
+        (f'privateEnv:\n  {SENTINEL}: "x"\n', "does not match"),
+        ("privateEnv:\n  STT_CAP_DISPATCH_ENFORCEMENT: true\n", "must be a quoted string"),
+        ("privateEnv:\n  STT_CAP_DISPATCH_LANES: 12345678901\n", "must be a quoted string"),
+        (f'privateEnv:\n  STT_CAP_DISPATCH_COHORT: "{SENTINEL}\\n--set x=y"\n', "control character"),
+        (
+            f'privateEnv:\n  STT_CAP_DISPATCH_COHORT: "{SENTINEL}"\n  STT_CAP_DISPATCH_COHORT: "{SENTINEL}"\n',
+            "repeat a key",
+        ),
+        (f'privateEnv: {{}}\n---\nenv:\n  - name: X\n    value: "{SENTINEL}"\n', "exactly one YAML document"),
+        ("\n", "exactly one YAML document"),
+    ],
+)
+def test_private_env_rejects_bad_files_without_echoing_content(tmp_path: Path, text: str, message: str):
+    path = _write_private(tmp_path, text)
+    with pytest.raises(ValueError, match=message) as excinfo:
+        HELPER.load_private_env(path)
+    assert SENTINEL not in str(excinfo.value)
+    assert "12345678901" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("name", "overrides", "message"),
+    [
+        ("GOOGLE_CLOUD_PROJECT", {}, "derived by the chart"),
+        ("PROACTIVITY_REDIS_PASSWORD", {}, "non-literal"),
+        ("STT_SERVICE_MODELS", {"STT_SERVICE_MODELS": "parakeet"}, "conflicts with a workflow_dispatch override"),
+    ],
+)
+def test_private_env_rejects_names_that_would_shadow_chart_or_dispatch(name: str, overrides: dict, message: str):
+    values = _load_values(PROD_VALUES)
+    with pytest.raises(ValueError, match=message):
+        HELPER.check_private_env_against_chart({name: SENTINEL}, values, overrides)
+
+
+@pytest.mark.parametrize("stage", ("dev", "prod"))
+@pytest.mark.parametrize("name", ("SERVICE_ACCOUNT_JSON", "GOOGLE_APPLICATION_CREDENTIALS"))
+def test_keyless_prod_rejects_private_key_credentials_before_helm(stage: str, name: str):
+    values = _load_values(DEV_VALUES.with_name(f"{stage}_omi_backend_listen_values.yaml"))
+    if stage == "prod":
+        with pytest.raises(ValueError, match="workloadIdentityOnly") as error:
+            HELPER.check_private_env_against_chart({name: SENTINEL}, values, {})
+        assert SENTINEL not in str(error.value)
+    else:
+        HELPER.check_private_env_against_chart({name: SENTINEL}, values, {})
+
+
+def test_private_env_allows_blank_dispatch_override_of_same_name():
+    values = _load_values(DEV_VALUES)
+    HELPER.check_private_env_against_chart(
+        {"STT_SERVICE_MODELS": SENTINEL, "STT_CAP_DISPATCH_COHORT": SENTINEL},
+        values,
+        {"STT_SERVICE_MODELS": "", "OMI_LLM_GATEWAY_FEATURE_MODE": "chart-default"},
+    )
+
+
+def _run_cli(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(SCRIPT), *args], input=stdin, capture_output=True, text=True)
+
+
+def test_cli_private_values_masks_values_and_appends_values_file(tmp_path: Path):
+    path = _write_private(
+        tmp_path, f'privateEnv:\n  STT_CAP_DISPATCH_COHORT: "{SENTINEL}"\n  STT_CAP_DISPATCH_LANES: ""\n'
+    )
+    out = tmp_path / "overrides.argv"
+    result = _run_cli(
+        "--values-file",
+        str(PROD_VALUES),
+        "--output-argv-file",
+        str(out),
+        "--set",
+        "STT_SERVICE_MODELS=parakeet",
+        "--private-values-file",
+        str(path),
+    )
+    assert result.returncode == 0, result.stderr
+    # Only the mask command may carry the value; the runner hides it.
+    assert result.stdout.splitlines() == [f"::add-mask::{SENTINEL}"]
+    assert SENTINEL not in result.stderr
+    tokens = [line for line in out.read_text(encoding="utf-8").splitlines() if line]
+    assert tokens[:2][0] == "--set-string"
+    assert tokens[-2:] == ["-f", str(path)]
+    assert "listen helm env overrides: 1 (STT_SERVICE_MODELS)" in result.stderr
+    assert "listen private env: 2 key(s)\n" in result.stderr
+    assert "STT_CAP_DISPATCH" not in result.stderr
+
+
+def test_cli_private_values_failure_writes_nothing_and_leaks_nothing(tmp_path: Path):
+    path = _write_private(
+        tmp_path, f'privateEnv:\n  STT_CAP_DISPATCH_COHORT: {SENTINEL}\n  STT_CAP_DISPATCH_ENFORCEMENT: true\n'
+    )
+    out = tmp_path / "overrides.argv"
+    result = _run_cli(
+        "--values-file", str(PROD_VALUES), "--output-argv-file", str(out), "--private-values-file", str(path)
+    )
+    assert result.returncode == 1
+    assert not out.exists()
+    assert SENTINEL not in result.stdout + result.stderr
+    assert "::add-mask::" not in result.stdout
+
+
+def test_cli_without_private_values_is_unchanged(tmp_path: Path):
+    out = tmp_path / "overrides.argv"
+    result = _run_cli("--values-file", str(PROD_VALUES), "--output-argv-file", str(out), "--set", "STT_SERVICE_MODELS=")
+    assert result.returncode == 0
+    assert result.stdout == ""
+    assert out.read_text(encoding="utf-8") == ""
+    assert result.stderr == "listen helm env overrides: none (chart defaults win)\n"
+
+
+def test_mask_command_escapes_workflow_command_data():
+    assert HELPER.github_mask_command("a%b") == "::add-mask::a%25b"
+
+
+def test_redact_release_values_passes_through_without_private_env():
+    text = "USER-SUPPLIED VALUES:\nenv:\n- name: A\n  value: \"1\"\nimage:\n  tag: abc1234\n"
+    assert HELPER.redact_release_values(text) == text
+    assert HELPER.redact_release_values("") == ""
+    assert HELPER.redact_release_values("USER-SUPPLIED VALUES:\nnull\n") == "USER-SUPPLIED VALUES:\nnull\n"
+    # After the first prod upgrade the stored values carry the file's own privateEnv: {}.
+    stored = "USER-SUPPLIED VALUES:\nenv:\n- name: A\n  value: \"1\"\nprivateEnv: {}\n"
+    assert HELPER.redact_release_values(stored) == stored
+
+
+def test_redact_release_values_hides_private_env_values():
+    text = f"USER-SUPPLIED VALUES:\nimage:\n  tag: abc1234\nprivateEnv:\n  STT_CAP_DISPATCH_COHORT: {SENTINEL}\n"
+    redacted = HELPER.redact_release_values(text)
+    assert SENTINEL not in redacted
+    assert redacted.startswith("USER-SUPPLIED VALUES:\n")
+    assert yaml.safe_load(redacted.split("\n", 1)[1]) == {
+        "image": {"tag": "abc1234"},
+        "privateEnv": {"STT_CAP_DISPATCH_COHORT": "<redacted>"},
+    }
+    assert SENTINEL not in HELPER.redact_release_values(f"privateEnv: {SENTINEL}\n")
+    assert SENTINEL not in HELPER.redact_release_values(f"privateEnv:\n  A: [{SENTINEL}\n")
+
+
+def test_cli_redact_release_values_reads_stdin():
+    result = _run_cli("--redact-release-values", stdin=f"privateEnv:\n  STT_CAP_DISPATCH_COHORT: {SENTINEL}\n")
+    assert result.returncode == 0
+    assert SENTINEL not in result.stdout
+    assert "<redacted>" in result.stdout
+
+
+# --- workflow wiring ---
+
+
+def _workflow_steps() -> list[dict]:
+    # The workflow is ~40 KB and ``_step`` is called several times per test; parse it
+    # once per process with the C loader instead of re-tokenizing it in Python.
+    global _WORKFLOW_STEPS
+    if _WORKFLOW_STEPS is None:
+        document = yaml.load(
+            WORKFLOW.read_text(encoding="utf-8"),
+            Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+        )
+        _WORKFLOW_STEPS = document["jobs"]["helm-upgrade"]["steps"]
+    return _WORKFLOW_STEPS
+
+
+def _step(name: str) -> dict:
+    for step in _workflow_steps():
+        if step.get("name") == name:
+            return step
+    raise AssertionError(f"no step {name}")
+
+
+MIGRATE = "Write private listen values to Secret Manager (no roll)"
+GUARD = "Prove private listen env is unchanged"
+
+
+def test_prod_refuses_the_retired_private_env_overlay(tmp_path: Path):
+    helm = _helm_or_skip()
+    private = _write_private(tmp_path, f'privateEnv:\n  STT_CAP_DISPATCH_COHORT: "{SENTINEL}"\n')
+    result = subprocess.run(
+        [
+            helm,
+            "template",
+            "backend-listen",
+            str(CHART),
+            "-f",
+            str(PROD_VALUES),
+            "--set-string",
+            "image.tag=abc1234",
+            "-f",
+            str(private),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "privateEnv is retired" in result.stderr
+    assert SENTINEL not in result.stdout + result.stderr
+
+
+def test_secret_reaches_only_the_migrate_step_via_env():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert text.count("secrets.LISTEN_PRIVATE_VALUES_YAML") == 1
+    step = _step(MIGRATE)
+    # Never on the deploy path: a code deploy renders references only.
+    assert step["if"] == "${{ inputs.mode == 'private-env-migrate' }}"
+    assert step["env"] == {"LISTEN_PRIVATE_VALUES_YAML": "${{ secrets.LISTEN_PRIVATE_VALUES_YAML }}"}
+    assert "listen_private_env.py migrate" in step["run"]
+    assert "umask 077" in step["run"]
+    for leak in ("set -x", "cat ", "--debug", "echo \"$LISTEN_PRIVATE_VALUES_YAML", "tee "):
+        assert leak not in step["run"], leak
+    for other in _workflow_steps():
+        script = other.get("run") or ""
+        for leak in ("--debug", "set -x", "set -o xtrace"):
+            assert leak not in script, (other.get("name"), leak)
+        if other.get("name") != MIGRATE:
+            assert "LISTEN_PRIVATE_VALUES_YAML" not in json.dumps(other.get("env") or {}), other.get("name")
+
+
+def test_migrate_mode_installs_before_the_secret_and_never_rolls():
+    names = [step.get("name") for step in _workflow_steps()]
+    install = names.index("Install private-env parser before secret injection")
+    assert install < names.index(MIGRATE) < names.index("Apply the listen private-env ExternalSecret (no roll)")
+    assert "pip install" in _step("Install private-env parser before secret injection")["run"]
+    assert "prod only" in _step("Install private-env parser before secret injection")["run"]
+    migrate_steps = [s for s in _workflow_steps() if "inputs.mode == 'private-env-migrate'" in s.get("if", "")]
+    assert {s["name"] for s in migrate_steps} == {
+        "Install private-env parser before secret injection",
+        MIGRATE,
+        "Apply the listen private-env ExternalSecret (no roll)",
+        "Force-sync and verify private listen env against live (no roll)",
+    }
+    for step in migrate_steps:
+        assert step["if"] == "${{ inputs.mode == 'private-env-migrate' }}"
+        assert "helm -n" not in (step.get("run") or "") and "rollout" not in (step.get("run") or ""), step["name"]
+    apply = _step("Apply the listen private-env ExternalSecret (no roll)")["run"]
+    assert '--show-only templates/listen-private-env.yaml | kubectl -n "$namespace" apply -f -' in apply
+    assert "deploy-backend-secrets.sh" not in apply
+    for name in ("Verify rollout", "Show Helm release history"):
+        assert "inputs.mode != 'private-env-migrate'" in _step(name)["if"], name
+
+
+def test_guard_runs_after_the_secret_sync_and_before_the_listen_upgrade():
+    names = [step.get("name") for step in _workflow_steps()]
+    weighted = "Run the protected weighted Listen rollout"
+    upgrade = "Upgrade backend-listen Helm chart"
+    assert (
+        names.index("Upgrade backend-secrets Helm chart")
+        < names.index(GUARD)
+        < min(names.index(weighted), names.index(upgrade))
+    )
+    guard = _step(GUARD)
+    assert _step(upgrade)["if"] == "${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}"
+    assert _step(weighted)["if"] == "${{ inputs.mode == 'weighted' }}"
+    assert guard["if"] == (
+        "${{ " "((github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted') }}"
+    )
+    assert "listen_private_env.py guard" in guard["run"]
+
+
+def test_deploy_path_renders_references_only():
+    resolve = _step("Resolve optional listen env overrides")["run"]
+    assert "--private-values-file" not in resolve
+    dry_run = _step("Helm diff (dry run)")["run"]
+    assert "--redact-release-values" in dry_run  # older releases still store privateEnv values
+    assert '"${DRY_RUN[@]}" > /dev/null' not in dry_run
+    rollback = _step("Roll back backend-listen Helm release")["run"]
+    assert "PRIVATE" not in rollback
+    assert "LISTEN_PRIVATE_VALUES_FILE" not in WORKFLOW.read_text(encoding="utf-8")
+
+
+def test_short_flag_values_are_not_masked_so_job_outputs_survive(tmp_path: Path):
+    # GitHub drops job outputs containing a mask; "true"/"live" would hit tags.
+    path = _write_private(
+        tmp_path,
+        f'privateEnv:\n  STT_CAP_DISPATCH_ENFORCEMENT: "true"\n  STT_CAP_DISPATCH_LANES: "live"\n'
+        f'  STT_CAP_DISPATCH_COHORT: "{SENTINEL}"\n',
+    )
+    result = _run_cli(
+        "--values-file", str(PROD_VALUES), "--output-argv-file", str(tmp_path / "a"), "--private-values-file", str(path)
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [f"::add-mask::{SENTINEL}"]
+
+
+DEV_VALUES = ROOT / "backend" / "charts" / "backend-listen" / "dev_omi_backend_listen_values.yaml"
+
+
+@pytest.mark.parametrize("models", ["nllb", "luna,nllb", " NLLB ,luna"])
+def test_prod_rejects_translation_override_that_names_retired_nllb(models: str):
+    values = _load_values(PROD_VALUES)
+    with pytest.raises(ValueError, match="override names nllb, but this environment has no NLLB endpoint"):
+        HELPER.check_translation_endpoint(values, {"TRANSLATION_SERVICE_MODELS": models}, {})
+
+
+@pytest.mark.parametrize(
+    ("private_env", "message"),
+    [
+        ({"HOSTED_TRANSLATION_API_URL": "http://nllb"}, "HOSTED_TRANSLATION_API_URL is not allowed"),
+        ({"TRANSLATION_SERVICE_MODELS": "nllb,luna"}, "TRANSLATION_SERVICE_MODELS names nllb"),
+    ],
+)
+def test_prod_private_env_cannot_reselect_retired_nllb(private_env: dict, message: str):
+    values = _load_values(PROD_VALUES)
+    with pytest.raises(ValueError, match=message) as raised:
+        HELPER.check_translation_endpoint(values, {}, private_env)
+    assert "http://nllb" not in str(raised.value)
+
+
+def test_translation_override_allows_luna_in_prod_and_no_environment_binds_nllb():
+    HELPER.check_translation_endpoint(_load_values(PROD_VALUES), {"TRANSLATION_SERVICE_MODELS": "luna"}, {})
+    HELPER.check_translation_endpoint(_load_values(PROD_VALUES), {"TRANSLATION_SERVICE_MODELS": ""}, {})
+    with pytest.raises(ValueError, match="no NLLB endpoint"):
+        HELPER.check_translation_endpoint(_load_values(DEV_VALUES), {"TRANSLATION_SERVICE_MODELS": "nllb,luna"}, {})
+
+
+def test_cli_prod_translation_override_naming_nllb_fails_closed(tmp_path: Path):
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "--values-file",
+            str(PROD_VALUES),
+            "--output-argv-file",
+            str(tmp_path / "overrides.argv"),
+            "--set",
+            "TRANSLATION_SERVICE_MODELS=nllb,luna",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "no NLLB endpoint" in result.stderr

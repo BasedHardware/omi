@@ -1,6 +1,7 @@
 #include "lib/core/sd_card.h"
 
 #include <errno.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <zephyr/device.h>
@@ -8,12 +9,36 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device.h>
+#include <zephyr/random/random.h>
 #include <zephyr/storage/disk_access.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
 #include <zephyr/sys/util.h>
 
+#include "boot_telemetry.h"
+#include "diagnostics.h"
+#include "lib/core/custody.h"
+#include "lib/core/sd_power_fsm.h"
+#include "lib/core/settings.h"
+#include "lib/core/storage.h"
 #include "rtc.h"
+#ifndef Z_STUB_KERNEL_H
+#include "wdog_facade.h"
+#include "wdog_supervisor_zephyr.h"
+#else
+static inline void omi_wdog_supervisor_register(int id, uint32_t timeout_ms)
+{
+    ARG_UNUSED(id);
+    ARG_UNUSED(timeout_ms);
+}
+static inline void omi_wdog_supervisor_beat(int id)
+{
+    ARG_UNUSED(id);
+}
+static inline void watchdog_feed(void) {}
+#define OMI_WDOG_SUBSYS_SD_WORKER 3
+#endif
 
 LOG_MODULE_REGISTER(sd_card, CONFIG_LOG_DEFAULT_LEVEL);
 
@@ -29,11 +54,20 @@ LOG_MODULE_REGISTER(sd_card, CONFIG_LOG_DEFAULT_LEVEL);
 #define RAW_BATCH_BYTES (RAW_BATCH_SECTORS * DISK_SECTOR_SIZE)
 #define RAW_BATCH_HEADER_BYTES 32U
 #define RAW_PACKETS_PER_BATCH ((RAW_BATCH_BYTES - RAW_BATCH_HEADER_BYTES) / RAW_AUDIO_PACKET_BYTES)
+/* Longest a record that exists only on the pendant waits in RAM before it is
+ * written to the card. */
 #define RAW_FLUSH_INTERVAL_MS 1000
+/* A partly filled batch whose records were all delivered to the phone live is a
+ * second copy, so it may wait this long for more audio. A full batch is still
+ * written at once: at speech rate that is one write about every four seconds
+ * instead of the whole 16 KiB batch being rewritten every second. */
+#define RAW_LIVE_FLUSH_INTERVAL_MS 4000
 
 #define RAW_META_MAGIC 0x4F4D4952U
 #define RAW_BATCH_MAGIC 0x4F4D4942U
+#define RAW_META_VERSION 2U
 #define RAW_LAYOUT_VERSION 1U
+#define RAW_BATCH_VERSION 2U
 
 #define ERROR_THRESHOLD 5
 
@@ -48,6 +82,9 @@ struct raw_meta_record {
     uint64_t read_seq;
     uint64_t write_seq;
     uint64_t dropped_packets;
+    uint64_t ring_id;
+    uint64_t data_id;
+    uint32_t crc32;
     uint32_t reserved1;
 };
 
@@ -57,13 +94,15 @@ struct raw_batch_header {
     uint16_t packet_count;
     uint64_t generation;
     uint64_t start_seq;
-    uint32_t reserved0;
-    uint32_t reserved1;
+    uint32_t data_id_lo;
+    uint32_t data_id_hi;
 };
 
 struct read_resp {
     struct k_sem sem;
     atomic_t *busy_flag;
+    atomic_t refcnt;
+    atomic_t timed_out;
     int res;
     uint32_t bytes_read;
     uint32_t packets_read;
@@ -72,12 +111,16 @@ struct read_resp {
 struct status_resp {
     struct k_sem sem;
     atomic_t *busy_flag;
+    atomic_t refcnt;
+    atomic_t timed_out;
     int res;
 };
 
 struct info_resp {
     struct k_sem sem;
     atomic_t *busy_flag;
+    atomic_t refcnt;
+    atomic_t timed_out;
     int res;
     sd_ring_info_t info;
 };
@@ -86,6 +129,20 @@ static void release_resp_busy(atomic_t *busy_flag)
 {
     if (busy_flag) {
         atomic_clear(busy_flag);
+    }
+}
+
+/* Both the caller and worker hold a reference (initialized to 2). Whoever drops
+ * the last reference clears busy_flag, eliminating the race between k_sem_give()
+ * and busy_flag reuse while also guarding timed-out caller buffers. */
+static void resp_release_ref(atomic_t *refcnt, atomic_t *busy_flag)
+{
+    if (!refcnt) {
+        release_resp_busy(busy_flag);
+        return;
+    }
+    if (atomic_dec(refcnt) == 1) {
+        release_resp_busy(busy_flag);
     }
 }
 
@@ -124,6 +181,8 @@ typedef struct {
         struct {
             uint8_t buf[MAX_WRITE_SIZE];
             size_t len;
+            uint32_t live_session;
+            uint16_t live_index;
         } write;
         struct {
             uint64_t start_seq;
@@ -133,10 +192,13 @@ typedef struct {
         } read;
         struct {
             uint64_t new_read_seq;
+            uint64_t ring_id;
+            bool check_id;
             struct status_resp *resp;
         } advance;
         struct {
             struct info_resp *resp;
+            bool flush; /* false: report without writing the card (status polls) */
         } info;
         struct {
             struct status_resp *resp;
@@ -159,7 +221,12 @@ static k_tid_t sd_worker_tid;
 static atomic_t sd_boot_ready;
 static atomic_t sd_io_low_power = ATOMIC_INIT(0);
 static atomic_t sd_dev_pm_supported = ATOMIC_INIT(1);
-static atomic_t pending_flush_on_ble_connect;
+static atomic_t pending_flush_on_ble_change;
+
+static struct omi_sd_power_fsm sd_power_fsm = {.state = OMI_SD_BOOTING};
+static struct k_spinlock sd_power_lock;
+/* Guards copies into caller-provided out_buf against sd_ring_read() timeouts. */
+static K_MUTEX_DEFINE(sd_read_out_lock);
 
 static bool is_mounted;
 static bool sd_enabled;
@@ -172,7 +239,9 @@ static uint32_t disk_sector_count;
 static uint32_t data_batch_count;
 static uint32_t meta_next_slot;
 static uint64_t meta_generation;
+static uint64_t recovery_generation;
 static sd_ring_info_t ring_state;
+static uint64_t ring_data_id;
 
 static uint8_t current_batch[RAW_BATCH_BYTES];
 static uint8_t batch_read_buffer[RAW_BATCH_BYTES];
@@ -182,10 +251,22 @@ static uint64_t current_batch_base_seq;
 static uint64_t cached_read_batch_base_seq = UINT64_MAX;
 static struct raw_batch_header cached_read_batch_header;
 static bool current_batch_loaded;
+/* First record this boot stored as unconfirmed. RAM only: its uptime means
+ * nothing to a later boot. */
+static uint64_t first_undated_seq = UINT64_MAX;
 static bool current_batch_dirty;
 static bool cached_read_batch_valid;
-static int64_t last_batch_activity_ms;
+static int64_t batch_dirty_since_ms;
+/* The dirty batch holds a record the phone was never sent, and since when. */
+static bool batch_sole_copy_pending;
+static int64_t batch_sole_copy_since_ms;
 static uint8_t writing_error_counter;
+static uint32_t sd_write_drop_count;
+
+static uint32_t batch_live_session[RAW_PACKETS_PER_BATCH];
+static uint16_t batch_live_index[RAW_PACKETS_PER_BATCH];
+static uint16_t live_eval_count;
+static omi_live_mark_t live_mark_state;
 
 static uint32_t write_drop_packets;
 static uint32_t write_drop_bytes;
@@ -198,6 +279,7 @@ static uint32_t compat_saved_offset;
 static void sd_worker_thread(void);
 static void sd_set_io_low_power(bool enable);
 static int flush_current_batch(bool sync_media);
+static void live_mark_eval_committed(void);
 
 static void invalidate_read_batch_cache(void)
 {
@@ -254,15 +336,95 @@ static uint32_t batch_sector_for_base_seq(uint64_t base_seq)
 static void start_empty_batch(uint64_t base_seq)
 {
     memset(current_batch, 0, sizeof(current_batch));
+    memset(batch_live_session, 0, sizeof(batch_live_session));
+    memset(batch_live_index, 0, sizeof(batch_live_index));
+    live_eval_count = 0;
     current_batch_base_seq = base_seq;
     current_batch_packets = 0;
     current_batch_loaded = true;
     current_batch_dirty = false;
+    batch_sole_copy_pending = false;
+}
+
+/* Whether the dirty batch has waited long enough to be written without filling
+ * up. Audio that exists only on the pendant keeps the one-second bound; a batch
+ * of records the phone is receiving live may wait for more audio.
+ *
+ * The longer wait needs a link. A record is marked live when the stack accepts
+ * it, not when the phone has it, and one queued just before a disconnect can
+ * reach the batch after the disconnect flush has already run. With no link,
+ * every record is back on the one-second bound. */
+static bool timed_flush_due(int64_t now_ms)
+{
+    if (!current_batch_dirty) {
+        return false;
+    }
+    if (batch_sole_copy_pending && (now_ms - batch_sole_copy_since_ms) >= RAW_FLUSH_INTERVAL_MS) {
+        return true;
+    }
+    int64_t limit_ms = ble_connected ? RAW_LIVE_FLUSH_INTERVAL_MS : RAW_FLUSH_INTERVAL_MS;
+    return (now_ms - batch_dirty_since_ms) >= limit_ms;
+}
+
+/* Worker-owned. All routes to a mounted card share the deadline, including
+ * priority reads/flushes. A repeated data write before a failing journal or
+ * sync is not progress: only a durable commit can release a dirty batch. */
+#define SD_WRITE_RETRY_MIN_MS 250U
+#define SD_WRITE_RETRY_MAX_MS 60000U
+static uint32_t sd_write_backoff_ms;
+static int64_t sd_write_retry_at_ms;
+
+static bool write_deferred(void)
+{
+    return is_mounted && k_uptime_get() < sd_write_retry_at_ms;
+}
+
+static void reset_write_retry(void)
+{
+    sd_write_backoff_ms = 0;
+    sd_write_retry_at_ms = 0;
+}
+
+static void defer_write_retry(void)
+{
+    sd_write_backoff_ms =
+        sd_write_backoff_ms ? MIN(sd_write_backoff_ms * 2U, SD_WRITE_RETRY_MAX_MS) : SD_WRITE_RETRY_MIN_MS;
+    sd_write_retry_at_ms = k_uptime_get() + sd_write_backoff_ms;
 }
 
 static int sync_media(void)
 {
-    return disk_access_ioctl(DISK_DRIVE_NAME, DISK_IOCTL_CTRL_SYNC, NULL);
+    int ret = disk_access_ioctl(DISK_DRIVE_NAME, DISK_IOCTL_CTRL_SYNC, NULL);
+    if (is_mounted && ret != 0) {
+        defer_write_retry();
+    } else if (ret == 0 && !current_batch_dirty) {
+        reset_write_retry();
+    }
+    return ret;
+}
+
+static int ring_generate_id(uint64_t *out)
+{
+    if (!out) {
+        return -EINVAL;
+    }
+
+    for (int attempt = 0; attempt < 4; attempt++) {
+        uint64_t id = 0;
+        int ret = sys_csrand_get(&id, sizeof(id));
+        if (ret == 0 && id != 0U) {
+            *out = id;
+            return 0;
+        }
+    }
+
+    LOG_ERR("hardware RNG failed: cannot mint ring_id");
+    return -EIO;
+}
+
+static uint32_t meta_record_crc(const struct raw_meta_record *record)
+{
+    return crc32_ieee((const uint8_t *) record, offsetof(struct raw_meta_record, crc32));
 }
 
 static bool meta_record_valid(const struct raw_meta_record *record)
@@ -271,7 +433,15 @@ static bool meta_record_valid(const struct raw_meta_record *record)
         return false;
     }
 
-    if (record->magic != RAW_META_MAGIC || record->version != RAW_LAYOUT_VERSION) {
+    if (record->magic != RAW_META_MAGIC) {
+        return false;
+    }
+
+    if (record->version == RAW_META_VERSION) {
+        if (record->ring_id == 0U || record->data_id == 0U || record->crc32 != meta_record_crc(record)) {
+            return false;
+        }
+    } else if (record->version != RAW_LAYOUT_VERSION) {
         return false;
     }
 
@@ -286,13 +456,26 @@ static bool meta_record_valid(const struct raw_meta_record *record)
     return true;
 }
 
+static uint64_t batch_header_data_id(const struct raw_batch_header *header)
+{
+    return ((uint64_t) header->data_id_hi << 32) | header->data_id_lo;
+}
+
 static bool batch_header_valid(const struct raw_batch_header *header)
 {
     if (!header) {
         return false;
     }
 
-    if (header->magic != RAW_BATCH_MAGIC || header->version != RAW_LAYOUT_VERSION) {
+    if (header->magic != RAW_BATCH_MAGIC) {
+        return false;
+    }
+
+    if (header->version != RAW_LAYOUT_VERSION && header->version != RAW_BATCH_VERSION) {
+        return false;
+    }
+
+    if (header->version == RAW_BATCH_VERSION && ring_data_id != 0U && batch_header_data_id(header) != ring_data_id) {
         return false;
     }
 
@@ -307,24 +490,31 @@ static bool batch_header_valid(const struct raw_batch_header *header)
     return true;
 }
 
-static int persist_ring_metadata(void)
+static int write_journal_record(const sd_ring_info_t *state, uint64_t data_id)
 {
     struct raw_meta_record record = {
         .magic = RAW_META_MAGIC,
-        .version = RAW_LAYOUT_VERSION,
+        .version = RAW_META_VERSION,
         .generation = ++meta_generation,
-        .read_seq = ring_state.read_seq,
-        .write_seq = ring_state.write_seq,
-        .dropped_packets = ring_state.dropped_packets,
+        .read_seq = state->read_seq,
+        .write_seq = state->write_seq,
+        .dropped_packets = state->dropped_packets,
+        .ring_id = state->ring_id,
+        .data_id = data_id,
     };
+    record.crc32 = meta_record_crc(&record);
 
     memset(sector_buffer, 0, sizeof(sector_buffer));
     memcpy(sector_buffer, &record, sizeof(record));
 
     int ret = disk_access_write(DISK_DRIVE_NAME, sector_buffer, meta_next_slot, 1);
     if (ret != 0) {
+        omi_diagnostics_inc_storage_error();
         LOG_ERR("metadata write failed at slot %u: %d", meta_next_slot, ret);
         meta_generation--;
+        if (is_mounted) {
+            defer_write_retry();
+        }
         return -EIO;
     }
 
@@ -332,46 +522,209 @@ static int persist_ring_metadata(void)
     return 0;
 }
 
+static bool pending_commit_valid;
+static sd_ring_info_t pending_commit_state;
+static uint64_t pending_commit_data_id;
+static bool pending_commit_clear;
+
+static void publish_committed_state(const sd_ring_info_t *state, uint64_t data_id, bool is_clear)
+{
+    if (is_clear || state->write_seq > ring_state.write_seq) {
+        reset_write_retry();
+    }
+    ring_state = *state;
+    ring_data_id = data_id;
+
+    if (is_clear) {
+        compat_current_name[0] = '\0';
+        compat_saved_name[0] = '\0';
+        compat_saved_offset = 0;
+        invalidate_read_batch_cache();
+        omi_live_mark_reset(&live_mark_state);
+        start_empty_batch(0);
+    }
+}
+
+static int resolve_pending_commit(void)
+{
+    if (write_deferred()) {
+        return -EAGAIN;
+    }
+    int ret = sync_media();
+    if (ret != 0) {
+        LOG_ERR("pending metadata media sync retry failed: %d", ret);
+        return -EIO;
+    }
+
+    bool finalize_batch = !pending_commit_clear && current_batch_dirty &&
+                          pending_commit_state.write_seq == current_batch_base_seq + current_batch_packets;
+
+    pending_commit_valid = false;
+    publish_committed_state(&pending_commit_state, pending_commit_data_id, pending_commit_clear);
+
+    if (finalize_batch) {
+        current_batch_dirty = false;
+        batch_sole_copy_pending = false;
+        invalidate_read_batch_cache();
+        writing_error_counter = 0;
+        sd_write_blocked = false;
+        live_mark_eval_committed();
+        if (current_batch_packets >= RAW_PACKETS_PER_BATCH) {
+            start_empty_batch(ring_state.write_seq);
+        }
+    }
+    return 0;
+}
+
+static int ensure_pending_resolved(void)
+{
+    if (!pending_commit_valid) {
+        return 0;
+    }
+    return resolve_pending_commit();
+}
+
+static int commit_ring_state(const sd_ring_info_t *state, uint64_t data_id, bool is_clear)
+{
+    if (pending_commit_valid) {
+        return -EBUSY;
+    }
+
+    if (write_deferred()) {
+        return -EAGAIN;
+    }
+    int ret = write_journal_record(state, data_id);
+    if (ret < 0) {
+        return ret;
+    }
+
+    ret = sync_media();
+    if (ret != 0) {
+        LOG_ERR("metadata media sync failed: %d", ret);
+        /* A failed mount powers the card down. Let the next gated mount
+         * recover from its journal instead of syncing an unpowered card. */
+        if (!is_mounted) {
+            return -EIO;
+        }
+        pending_commit_state = *state;
+        pending_commit_data_id = data_id;
+        pending_commit_clear = is_clear;
+        pending_commit_valid = true;
+        return -EIO;
+    }
+
+    publish_committed_state(state, data_id, is_clear);
+    return 0;
+}
+
+static bool meta_slot_all_zero(const struct raw_meta_record *record)
+{
+    const uint8_t *bytes = (const uint8_t *) record;
+    for (size_t i = 0; i < sizeof(*record); i++) {
+        if (bytes[i] != 0U) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static int load_ring_metadata(void)
 {
     struct raw_meta_record best_record = {0};
     bool found = false;
     uint32_t best_slot = 0;
+    uint64_t torn_gen_max = 0;
+    uint64_t damaged_slots = 0;
 
     for (uint32_t slot = 0; slot < RAW_META_SECTORS; slot++) {
         int ret = disk_access_read(DISK_DRIVE_NAME, sector_buffer, slot, 1);
         if (ret != 0) {
+            omi_diagnostics_inc_storage_error();
             LOG_WRN("metadata read failed at slot %u: %d", slot, ret);
+            damaged_slots |= BIT64(slot);
             continue;
         }
 
         struct raw_meta_record record;
         memcpy(&record, sector_buffer, sizeof(record));
-        if (!meta_record_valid(&record)) {
+
+        if (meta_record_valid(&record)) {
+            if (!found || record.generation > best_record.generation) {
+                best_record = record;
+                best_slot = slot;
+                found = true;
+            }
             continue;
         }
 
-        if (!found || record.generation > best_record.generation) {
-            best_record = record;
-            best_slot = slot;
-            found = true;
+        if (record.magic == RAW_META_MAGIC) {
+            if (record.generation >= torn_gen_max) {
+                torn_gen_max = record.generation;
+            }
+            continue;
+        }
+
+        if (!meta_slot_all_zero(&record)) {
+            damaged_slots |= BIT64(slot);
         }
     }
+
+    bool suspect = false;
+    if (found) {
+        uint32_t next_slot = (best_slot + 1U) % RAW_META_SECTORS;
+        suspect = (torn_gen_max >= best_record.generation) || ((damaged_slots & BIT64(next_slot)) != 0U);
+    }
+
+    recovery_generation = found ? best_record.generation : 0;
 
     if (!found) {
         ring_state.read_seq = 0;
         ring_state.write_seq = 0;
         ring_state.dropped_packets = 0;
+        ring_state.ring_id = 0;
+        ring_data_id = 0;
         meta_generation = 0;
         meta_next_slot = 0;
-        return persist_ring_metadata();
+    } else {
+        ring_state.read_seq = best_record.read_seq;
+        ring_state.write_seq = best_record.write_seq;
+        ring_state.dropped_packets = best_record.dropped_packets;
+        meta_generation = best_record.generation;
+        meta_next_slot = (best_slot + 1U) % RAW_META_SECTORS;
+
+        if (best_record.version == RAW_META_VERSION && !suspect) {
+            ring_state.ring_id = best_record.ring_id;
+            ring_data_id = best_record.data_id;
+            return 0;
+        }
+
+        ring_data_id = (best_record.version == RAW_META_VERSION) ? best_record.data_id : 0U;
+        ring_state.ring_id = 0;
     }
 
-    ring_state.read_seq = best_record.read_seq;
-    ring_state.write_seq = best_record.write_seq;
-    ring_state.dropped_packets = best_record.dropped_packets;
-    meta_generation = best_record.generation;
-    meta_next_slot = (best_slot + 1U) % RAW_META_SECTORS;
+    int ret = ring_generate_id(&ring_state.ring_id);
+    if (ret < 0) {
+        return ret;
+    }
+
+    if (ring_data_id == 0U) {
+        ret = ring_generate_id(&ring_data_id);
+        if (ret < 0) {
+            return ret;
+        }
+    }
+
+    ret = write_journal_record(&ring_state, ring_data_id);
+    if (ret < 0) {
+        return ret;
+    }
+
+    ret = sync_media();
+    if (ret != 0) {
+        LOG_ERR("metadata media sync failed: %d", ret);
+        return -EIO;
+    }
+
     return 0;
 }
 
@@ -393,14 +746,22 @@ static int load_batch_for_seq(uint64_t seq, uint8_t *buffer, struct raw_batch_he
     uint32_t sector = batch_sector_for_base_seq(base_seq);
     int ret = disk_access_read(DISK_DRIVE_NAME, buffer, sector, RAW_BATCH_SECTORS);
     if (ret != 0) {
+        omi_diagnostics_inc_storage_error();
         LOG_ERR("batch read failed at sector %u: %d", sector, ret);
+        if (buffer == batch_read_buffer) {
+            cached_read_batch_valid = false;
+        }
         return -EIO;
     }
 
     memcpy(header, buffer, sizeof(*header));
+    if (buffer == batch_read_buffer) {
+        cached_read_batch_valid = false;
+    }
+
     if (!batch_header_valid(header)) {
         LOG_ERR("invalid batch header for seq %llu", (unsigned long long) seq);
-        return -EIO;
+        return -EBADMSG;
     }
 
     if (header->start_seq != base_seq) {
@@ -408,9 +769,10 @@ static int load_batch_for_seq(uint64_t seq, uint8_t *buffer, struct raw_batch_he
             ((header->start_seq - base_seq) % ring_state.capacity_packets) == 0U) {
             uint64_t overwritten_end_seq = base_seq + RAW_PACKETS_PER_BATCH;
             if (ring_state.read_seq < overwritten_end_seq) {
-                ring_state.dropped_packets += overwritten_end_seq - ring_state.read_seq;
-                ring_state.read_seq = overwritten_end_seq;
-                (void) persist_ring_metadata();
+                sd_ring_info_t next = ring_state;
+                next.dropped_packets += overwritten_end_seq - ring_state.read_seq;
+                next.read_seq = overwritten_end_seq;
+                (void) commit_ring_state(&next, ring_data_id, false);
             }
 
             LOG_WRN("stale read window for seq %llu: slot now holds batch %llu, advancing read_seq to %llu",
@@ -424,7 +786,7 @@ static int load_batch_for_seq(uint64_t seq, uint8_t *buffer, struct raw_batch_he
                 (unsigned long long) seq,
                 (unsigned long long) header->start_seq,
                 (unsigned long long) base_seq);
-        return -EIO;
+        return -EBADMSG;
     }
 
     if (buffer != batch_read_buffer) {
@@ -435,6 +797,26 @@ static int load_batch_for_seq(uint64_t seq, uint8_t *buffer, struct raw_batch_he
     cached_read_batch_valid = true;
 
     return 0;
+}
+
+/* Payload CRC in the last 4 bytes of the batch slack. Written on every flush and
+ * consulted only when mount recovery would move write_seq past the committed
+ * metadata, so batches written before this word existed stay readable. */
+#define RAW_BATCH_CRC_OFFSET (RAW_BATCH_BYTES - 4U)
+BUILD_ASSERT(RAW_BATCH_CRC_OFFSET >= RAW_BATCH_HEADER_BYTES + RAW_PACKETS_PER_BATCH * RAW_AUDIO_PACKET_BYTES,
+             "batch payload CRC overlaps packet data");
+
+static uint32_t batch_payload_crc(const uint8_t *buf, uint16_t packet_count)
+{
+    return crc32_ieee(buf + RAW_BATCH_HEADER_BYTES, (size_t) packet_count * RAW_AUDIO_PACKET_BYTES);
+}
+
+static bool batch_payload_crc_ok(const uint8_t *buf, uint16_t packet_count)
+{
+    if (!buf || packet_count == 0U || packet_count > RAW_PACKETS_PER_BATCH) {
+        return false;
+    }
+    return sys_get_le32(buf + RAW_BATCH_CRC_OFFSET) == batch_payload_crc(buf, packet_count);
 }
 
 static int restore_tail_batch(void)
@@ -449,34 +831,190 @@ static int restore_tail_batch(void)
     struct raw_batch_header header;
     int ret = load_batch_for_seq(base_seq, current_batch, &header);
     if (ret < 0) {
-        LOG_WRN("dropping incomplete tail batch after recovery error: %d", ret);
-        ring_state.write_seq = base_seq;
-        if (ring_state.read_seq > ring_state.write_seq) {
-            ring_state.read_seq = ring_state.write_seq;
+        if (ret == -EIO) {
+            return ret;
         }
-        (void) persist_ring_metadata();
+        LOG_WRN("dropping incomplete tail batch after recovery error: %d", ret);
+        sd_ring_info_t next = ring_state;
+        next.write_seq = base_seq;
+        if (next.read_seq > next.write_seq) {
+            next.read_seq = next.write_seq;
+        }
+        int id_ret = ring_generate_id(&next.ring_id);
+        if (id_ret < 0) {
+            return id_ret;
+        }
+        int commit_ret = commit_ring_state(&next, ring_data_id, false);
+        if (commit_ret < 0) {
+            return commit_ret;
+        }
         start_empty_batch(ring_state.write_seq);
-        return ret;
+        return 0;
+    }
+
+    if (header.packet_count != partial_packets && header.version == RAW_BATCH_VERSION &&
+        !batch_payload_crc_ok(current_batch, header.packet_count)) {
+        /* Torn rewrite: the newer header landed but its payload did not. Keep the
+         * committed metadata position and the records it already covers. */
+        LOG_WRN("tail batch payload CRC mismatch, keeping committed %u records", partial_packets);
+        current_batch_base_seq = base_seq;
+        current_batch_packets = (uint16_t) partial_packets;
+        current_batch_loaded = true;
+        current_batch_dirty = false;
+        batch_sole_copy_pending = false;
+        invalidate_read_batch_cache();
+        return 0;
     }
 
     if (header.packet_count != partial_packets) {
         LOG_WRN("tail packet count mismatch, truncating tail from %u to %u", partial_packets, header.packet_count);
-        ring_state.write_seq = header.start_seq + header.packet_count;
-        if (ring_state.read_seq > ring_state.write_seq) {
-            ring_state.read_seq = ring_state.write_seq;
+        sd_ring_info_t next = ring_state;
+        next.write_seq = header.start_seq + header.packet_count;
+        if (next.read_seq > next.write_seq) {
+            next.read_seq = next.write_seq;
         }
-        (void) persist_ring_metadata();
+        int id_ret = ring_generate_id(&next.ring_id);
+        if (id_ret < 0) {
+            return id_ret;
+        }
+        int commit_ret = commit_ring_state(&next, ring_data_id, false);
+        if (commit_ret < 0) {
+            return commit_ret;
+        }
     }
 
     current_batch_base_seq = header.start_seq;
     current_batch_packets = header.packet_count;
     current_batch_loaded = true;
     current_batch_dirty = false;
+    batch_sole_copy_pending = false;
     return 0;
+}
+
+static int mount_continuity_check(void)
+{
+    if (ring_data_id == 0U || data_batch_count == 0U) {
+        return 0;
+    }
+
+    invalidate_read_batch_cache();
+
+    uint64_t salvage_end = ring_state.write_seq;
+    bool found_newer = false;
+    uint64_t base_seq = ring_state.write_seq - (ring_state.write_seq % RAW_PACKETS_PER_BATCH);
+    uint64_t probe_limit = ring_state.write_seq + ring_state.capacity_packets;
+
+    for (; base_seq < probe_limit; base_seq += RAW_PACKETS_PER_BATCH) {
+        uint32_t sector = batch_sector_for_base_seq(base_seq);
+        if (disk_access_read(DISK_DRIVE_NAME, batch_read_buffer, sector, RAW_BATCH_SECTORS) != 0) {
+            LOG_ERR("continuity probe read failed at sector %u", sector);
+            return -EIO;
+        }
+
+        struct raw_batch_header header;
+        memcpy(&header, batch_read_buffer, sizeof(header));
+        if (header.magic != RAW_BATCH_MAGIC || header.version != RAW_BATCH_VERSION ||
+            batch_header_data_id(&header) != ring_data_id || header.start_seq != base_seq ||
+            header.packet_count == 0U || header.packet_count > RAW_PACKETS_PER_BATCH) {
+            break;
+        }
+        if (header.generation <= recovery_generation) {
+            break;
+        }
+        if (!batch_payload_crc_ok(batch_read_buffer, header.packet_count)) {
+            LOG_WRN("batch at seq %llu has a newer header but torn payload, not salvaging",
+                    (unsigned long long) base_seq);
+            break;
+        }
+
+        LOG_WRN("batch at seq %llu is newer than metadata, salvaging %u records",
+                (unsigned long long) base_seq,
+                header.packet_count);
+        found_newer = true;
+        salvage_end = base_seq + header.packet_count;
+        if (header.packet_count < RAW_PACKETS_PER_BATCH) {
+            break;
+        }
+    }
+
+    if (!found_newer) {
+        return 0;
+    }
+
+    sd_ring_info_t next = ring_state;
+    next.write_seq = salvage_end;
+    if (next.write_seq - next.read_seq > next.capacity_packets) {
+        uint64_t new_read = next.write_seq - next.capacity_packets;
+        next.dropped_packets += new_read - next.read_seq;
+        next.read_seq = new_read;
+    }
+    if (next.read_seq > next.write_seq) {
+        next.read_seq = next.write_seq;
+    }
+
+    int ret = ring_generate_id(&next.ring_id);
+    if (ret < 0) {
+        return ret;
+    }
+
+    ret = commit_ring_state(&next, ring_data_id, false);
+    if (ret < 0) {
+        return ret;
+    }
+
+    invalidate_read_batch_cache();
+    return restore_tail_batch();
+}
+
+static void live_mark_eval_committed(void)
+{
+    while (live_eval_count < current_batch_packets) {
+        uint16_t idx = live_eval_count;
+        omi_live_mark_note_record(
+            &live_mark_state, current_batch_base_seq + idx, batch_live_session[idx], batch_live_index[idx]);
+        live_eval_count++;
+    }
+
+    uint64_t mark_seq;
+    uint16_t mark_index;
+    uint32_t mark_session;
+    if (omi_live_mark_eval(
+            &live_mark_state, ring_state.write_seq, ring_state.read_seq, &mark_seq, &mark_index, &mark_session)) {
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+        (void) storage_queue_live_mark(ring_state.ring_id, mark_seq, mark_index, mark_session);
+#endif
+    }
+}
+
+/* Ring position as a status reader should see it without touching the card:
+ * the committed state plus records still buffered in RAM. Never used to decide
+ * what may be read or reclaimed; those paths take the committed state. */
+static sd_ring_info_t ring_info_with_buffered(void)
+{
+    sd_ring_info_t info = ring_state;
+
+    if (current_batch_loaded && current_batch_dirty) {
+        uint64_t buffered_end = current_batch_base_seq + current_batch_packets;
+        if (buffered_end > info.write_seq) {
+            info.write_seq = buffered_end;
+        }
+        if (info.capacity_packets > 0U && (info.write_seq - info.read_seq) > info.capacity_packets) {
+            info.read_seq = info.write_seq - info.capacity_packets;
+        }
+    }
+    return info;
 }
 
 static int flush_current_batch(bool sync_requested)
 {
+    if (write_deferred()) {
+        return -EAGAIN;
+    }
+    int pending_ret = ensure_pending_resolved();
+    if (pending_ret < 0) {
+        return pending_ret;
+    }
+
     /* SD is powered off (idle): keep the batch buffered in RAM, do not touch the
      * disk. It will be flushed after the next remount. */
     if (!is_mounted) {
@@ -485,24 +1023,38 @@ static int flush_current_batch(bool sync_requested)
 
     if (!current_batch_loaded || !current_batch_dirty || current_batch_packets == 0U) {
         if (sync_requested) {
-            (void) sync_media();
+            int ret = sync_media();
+            return (ret != 0) ? -EIO : 0;
         }
         return 0;
     }
 
+    if (current_batch_base_seq > UINT64_MAX - current_batch_packets) {
+        LOG_ERR("ring seq space exhausted, blocking writes");
+        sd_write_blocked = true;
+        return -EOVERFLOW;
+    }
+
     struct raw_batch_header header = {
         .magic = RAW_BATCH_MAGIC,
-        .version = RAW_LAYOUT_VERSION,
+        .version = RAW_BATCH_VERSION,
         .packet_count = current_batch_packets,
         .generation = meta_generation + 1U,
         .start_seq = current_batch_base_seq,
+        .data_id_lo = (uint32_t) (ring_data_id & UINT32_MAX),
+        .data_id_hi = (uint32_t) (ring_data_id >> 32),
     };
     memcpy(current_batch, &header, sizeof(header));
+    sys_put_le32(batch_payload_crc(current_batch, current_batch_packets), current_batch + RAW_BATCH_CRC_OFFSET);
 
     uint32_t sector = batch_sector_for_base_seq(current_batch_base_seq);
     int ret = disk_access_write(DISK_DRIVE_NAME, current_batch, sector, RAW_BATCH_SECTORS);
     if (ret != 0) {
-        writing_error_counter++;
+        omi_diagnostics_inc_storage_error();
+        defer_write_retry();
+        if (writing_error_counter < UINT8_MAX) {
+            writing_error_counter++;
+        }
         LOG_ERR("batch write failed at sector %u: %d", sector, ret);
         if (writing_error_counter > ERROR_THRESHOLD) {
             sd_write_blocked = true;
@@ -510,35 +1062,43 @@ static int flush_current_batch(bool sync_requested)
         return -EIO;
     }
 
-    uint64_t new_write_seq = current_batch_base_seq + current_batch_packets;
+    ret = sync_media();
+    if (ret != 0) {
+        omi_diagnostics_inc_storage_error();
+        LOG_ERR("batch media sync failed at sector %u: %d", sector, ret);
+        return -EIO;
+    }
 
-    if (ring_state.write_seq <= current_batch_base_seq && current_batch_base_seq >= ring_state.capacity_packets) {
-        uint64_t overwritten_end_seq = current_batch_base_seq - ring_state.capacity_packets + RAW_PACKETS_PER_BATCH;
-        if (ring_state.read_seq < overwritten_end_seq) {
-            ring_state.dropped_packets += overwritten_end_seq - ring_state.read_seq;
-            ring_state.read_seq = overwritten_end_seq;
+    uint64_t new_write_seq = current_batch_base_seq + current_batch_packets;
+    sd_ring_info_t next = ring_state;
+
+    if (next.write_seq <= current_batch_base_seq && current_batch_base_seq >= next.capacity_packets) {
+        uint64_t overwritten_end_seq = current_batch_base_seq - next.capacity_packets + RAW_PACKETS_PER_BATCH;
+        if (next.read_seq < overwritten_end_seq) {
+            next.dropped_packets += overwritten_end_seq - next.read_seq;
+            next.read_seq = overwritten_end_seq;
         }
     }
 
-    if ((new_write_seq - ring_state.read_seq) > ring_state.capacity_packets) {
-        uint64_t overflow = (new_write_seq - ring_state.read_seq) - ring_state.capacity_packets;
-        ring_state.read_seq += overflow;
-        ring_state.dropped_packets += overflow;
+    if ((new_write_seq - next.read_seq) > next.capacity_packets) {
+        uint64_t overflow = (new_write_seq - next.read_seq) - next.capacity_packets;
+        next.read_seq += overflow;
+        next.dropped_packets += overflow;
     }
-    ring_state.write_seq = new_write_seq;
+    next.write_seq = new_write_seq;
 
-    ret = persist_ring_metadata();
+    ret = commit_ring_state(&next, ring_data_id, false);
     if (ret < 0) {
         return ret;
     }
 
-    if (sync_requested) {
-        (void) sync_media();
-    }
-
     current_batch_dirty = false;
+    batch_sole_copy_pending = false;
     invalidate_read_batch_cache();
     writing_error_counter = 0;
+    /* A committed batch proves the card programs again; resume accepting records. */
+    sd_write_blocked = false;
+    live_mark_eval_committed();
 
     if (current_batch_packets >= RAW_PACKETS_PER_BATCH) {
         start_empty_batch(ring_state.write_seq);
@@ -547,34 +1107,112 @@ static int flush_current_batch(bool sync_requested)
     return 0;
 }
 
+/* Answer a ring info request. Only a flushing request touches the card: it
+ * commits the buffered batch first so the caller sees every queued record as
+ * readable. A peek reports the same position from RAM. */
+static void handle_ring_info_req(const sd_req_t *req)
+{
+    struct info_resp *resp = req->u.info.resp;
+    int res = 0;
+
+    if (req->u.info.flush) {
+        if (pending_commit_valid && resolve_pending_commit() < 0) {
+            res = -EIO;
+        } else if (current_batch_dirty) {
+            int flush_ret = flush_current_batch(false);
+            if (flush_ret < 0) {
+                res = flush_ret;
+            }
+        }
+    }
+
+    if (!resp) {
+        return;
+    }
+    if (res == 0) {
+        resp->info = req->u.info.flush ? ring_state : ring_info_with_buffered();
+    }
+    resp->res = res;
+    k_sem_give(&resp->sem);
+    resp_release_ref(&resp->refcnt, resp->busy_flag);
+}
+
+/* Requests answered from RAM leave the SD host suspended. */
+static bool req_needs_card(const sd_req_t *req)
+{
+    if (req->type == REQ_WRITE_DATA) {
+        return false; /* the write path resumes the host itself when it flushes */
+    }
+    return !(req->type == REQ_GET_RING_INFO && !req->u.info.flush);
+}
+
 static int clear_ring_internal(bool sync_requested)
 {
-    ring_state.read_seq = 0;
-    ring_state.write_seq = 0;
-    ring_state.dropped_packets = 0;
-    compat_current_name[0] = '\0';
-    compat_saved_name[0] = '\0';
-    compat_saved_offset = 0;
-    invalidate_read_batch_cache();
-    start_empty_batch(0);
+    ARG_UNUSED(sync_requested);
 
-    int ret = persist_ring_metadata();
+    if (!is_mounted) {
+        return -ENODEV;
+    }
+
+    int pending_ret = ensure_pending_resolved();
+    if (pending_ret < 0) {
+        return pending_ret;
+    }
+
+    sd_ring_info_t next = ring_state;
+    next.read_seq = 0;
+    next.write_seq = 0;
+    next.dropped_packets = 0;
+
+    int ret = ring_generate_id(&next.ring_id);
     if (ret < 0) {
         return ret;
     }
 
-    if (sync_requested) {
-        (void) sync_media();
+    uint64_t new_data_id;
+    ret = ring_generate_id(&new_data_id);
+    if (ret < 0) {
+        return ret;
     }
 
-    return 0;
+    ret = commit_ring_state(&next, new_data_id, true);
+    if (ret == 0) {
+        /* The clear committed metadata and reset seq space: retry writes. */
+        sd_write_blocked = false;
+        writing_error_counter = 0;
+    }
+    return ret;
 }
 
-static int read_packets_internal(uint64_t start_seq,
-                                 uint8_t *out_buf,
-                                 uint32_t max_bytes,
-                                 uint32_t *bytes_read,
-                                 uint32_t *packets_read)
+/* An unconfirmed record goes out dated from the phone's time sync, or as 0 (time
+ * unknown): before the sync, and for good once its boot has ended. It never goes
+ * out with the uptime flag, which the app may take for pre-pairing audio and
+ * reclaim unread. Records without the unconfirmed bit go out as stored. The
+ * stored record is not rewritten. */
+static void date_records_for_read(uint8_t *records, uint64_t seq, uint32_t count)
+{
+    const uint32_t unconfirmed = OMI_TS_FLAG_UPTIME | OMI_TS_FLAG_UNCONFIRMED;
+
+    for (uint32_t i = 0; i < count; i++, records += RAW_AUDIO_PACKET_BYTES) {
+        const uint32_t stored = sys_get_be32(records);
+        if ((stored & unconfirmed) != unconfirmed) {
+            continue;
+        }
+        const uint32_t uptime_s = stored & OMI_TS_UNCONFIRMED_UPTIME_MASK;
+        uint32_t utc_s = 0U;
+        if (seq + i >= first_undated_seq && uptime_s < OMI_TS_UNCONFIRMED_UPTIME_MASK) {
+            utc_s = rtc_confirmed_utc_at((int64_t) uptime_s * 1000);
+        }
+        sys_put_be32(utc_s, records);
+    }
+}
+
+static int read_packets_internal_guarded(uint64_t start_seq,
+                                         uint8_t *out_buf,
+                                         uint32_t max_bytes,
+                                         uint32_t *bytes_read,
+                                         uint32_t *packets_read,
+                                         atomic_t *timed_out_flag)
 {
     if (!out_buf || !bytes_read || !packets_read) {
         return -EINVAL;
@@ -585,6 +1223,11 @@ static int read_packets_internal(uint64_t start_seq,
 
     if (!is_mounted) {
         return -ENODEV;
+    }
+
+    int pending_ret = ensure_pending_resolved();
+    if (pending_ret < 0) {
+        return pending_ret;
     }
 
     if (current_batch_dirty) {
@@ -614,6 +1257,10 @@ static int read_packets_internal(uint64_t start_seq,
     struct raw_batch_header loaded_header = {0};
 
     while (copied_packets < max_packets) {
+        if (timed_out_flag && atomic_get(timed_out_flag)) {
+            return -ETIMEDOUT;
+        }
+
         uint64_t batch_base = (seq / RAW_PACKETS_PER_BATCH) * RAW_PACKETS_PER_BATCH;
         if (batch_base != loaded_batch_base) {
             int ret = load_batch_for_seq(seq, batch_read_buffer, &loaded_header);
@@ -632,7 +1279,18 @@ static int read_packets_internal(uint64_t start_seq,
         uint32_t copy_packets = MIN(max_packets - copied_packets, remaining_in_batch);
         size_t src_offset = RAW_BATCH_HEADER_BYTES + ((size_t) packet_offset * RAW_AUDIO_PACKET_BYTES);
         size_t copy_bytes = (size_t) copy_packets * RAW_AUDIO_PACKET_BYTES;
+
+        /* Hold sd_read_out_lock around the timed_out check + memcpy so a
+         * timed-out caller that acquires sd_read_out_lock before returning is
+         * guaranteed that out_buf will never be written after return. */
+        k_mutex_lock(&sd_read_out_lock, K_FOREVER);
+        if (timed_out_flag && atomic_get(timed_out_flag)) {
+            k_mutex_unlock(&sd_read_out_lock);
+            return -ETIMEDOUT;
+        }
         memcpy(out_buf + (*bytes_read), batch_read_buffer + src_offset, copy_bytes);
+        date_records_for_read(out_buf + (*bytes_read), seq, copy_packets);
+        k_mutex_unlock(&sd_read_out_lock);
 
         *bytes_read += (uint32_t) copy_bytes;
         copied_packets += copy_packets;
@@ -643,27 +1301,41 @@ static int read_packets_internal(uint64_t start_seq,
     return 0;
 }
 
-static int advance_read_seq_internal(uint64_t new_read_seq, bool sync_requested)
+static int read_packets_internal(uint64_t start_seq,
+                                 uint8_t *out_buf,
+                                 uint32_t max_bytes,
+                                 uint32_t *bytes_read,
+                                 uint32_t *packets_read)
 {
-    if (new_read_seq < ring_state.read_seq || new_read_seq > ring_state.write_seq) {
-        return -ERANGE;
+    return read_packets_internal_guarded(start_seq, out_buf, max_bytes, bytes_read, packets_read, NULL);
+}
+
+static int advance_read_seq_internal(uint64_t new_read_seq, uint64_t ring_id, bool check_id)
+{
+    if (!is_mounted) {
+        return -ENODEV;
     }
 
-    if (new_read_seq == ring_state.read_seq) {
-        return 0;
+    if (pending_commit_valid) {
+        int ret = resolve_pending_commit();
+        if (ret < 0) {
+            return ret;
+        }
     }
 
-    ring_state.read_seq = new_read_seq;
-    int ret = persist_ring_metadata();
+    int ret = omi_advance_eval(
+        ring_state.read_seq, ring_state.write_seq, ring_state.ring_id, ring_id, check_id, new_read_seq);
     if (ret < 0) {
         return ret;
     }
 
-    if (sync_requested) {
-        (void) sync_media();
+    if (new_read_seq <= ring_state.read_seq) {
+        return 0;
     }
 
-    return 0;
+    sd_ring_info_t next = ring_state;
+    next.read_seq = new_read_seq;
+    return commit_ring_state(&next, ring_data_id, false);
 }
 
 static void process_write_data_req(const sd_req_t *req)
@@ -677,45 +1349,91 @@ static void process_write_data_req(const sd_req_t *req)
         return;
     }
 
-    if (!rtc_is_valid()) {
+    const bool rtc_valid = rtc_is_valid();
+    const uint32_t utc_s = get_utc_time();
+    if (!omi_should_write_ring_record(rtc_valid, utc_s, app_settings_get_ever_synced_time())) {
         return;
     }
 
-    uint32_t timestamp = get_utc_time();
-    if (timestamp == 0U || timestamp < 1700000000U) {
-        return;
-    }
+    const int64_t uptime_ms = k_uptime_get();
+    const uint32_t confirmed_utc_s = rtc_confirmed_utc_at(uptime_ms);
+    uint32_t timestamp = omi_record_timestamp(confirmed_utc_s != 0U, confirmed_utc_s, uptime_ms);
 
     if (!current_batch_loaded) {
         start_empty_batch(ring_state.write_seq);
     }
 
     if (current_batch_packets >= RAW_PACKETS_PER_BATCH) {
-        start_empty_batch(ring_state.write_seq);
+        if (current_batch_dirty) {
+            sd_set_io_low_power(false);
+            (void) flush_current_batch(false);
+            sd_set_io_low_power(true);
+        }
+        if (current_batch_packets >= RAW_PACKETS_PER_BATCH) {
+            if (current_batch_dirty) {
+                sd_write_drop_count++;
+                LOG_ERR("dropping write: full batch still uncommitted");
+                return;
+            }
+            start_empty_batch(ring_state.write_seq);
+        }
+    }
+
+    if ((timestamp & OMI_TS_FLAG_UPTIME) != 0U) {
+        first_undated_seq = MIN(first_undated_seq, current_batch_base_seq + current_batch_packets);
     }
 
     size_t dst_offset = RAW_BATCH_HEADER_BYTES + ((size_t) current_batch_packets * RAW_AUDIO_PACKET_BYTES);
     sys_put_be32(timestamp, current_batch + dst_offset);
     memcpy(current_batch + dst_offset + RAW_AUDIO_TIMESTAMP_BYTES, req->u.write.buf, MAX_WRITE_SIZE);
+    batch_live_session[current_batch_packets] = req->u.write.live_session;
+    batch_live_index[current_batch_packets] = req->u.write.live_index;
     current_batch_packets++;
+    int64_t now_ms = k_uptime_get();
+    if (!current_batch_dirty) {
+        batch_dirty_since_ms = now_ms;
+    }
+    if (req->u.write.live_session == 0U && !batch_sole_copy_pending) {
+        batch_sole_copy_pending = true;
+        batch_sole_copy_since_ms = now_ms;
+    }
     current_batch_dirty = true;
-    last_batch_activity_ms = k_uptime_get();
     format_timestamp_name(timestamp, compat_current_name, sizeof(compat_current_name));
 
-    bool queue_pressure_high = k_msgq_num_used_get(&sd_msgq) >= (SD_REQ_QUEUE_MSGS / 3);
-    if (current_batch_packets >= RAW_PACKETS_PER_BATCH || queue_pressure_high) {
+    /* Only flush when the batch is full; flushing partial batches under high
+     * queue depth inverted backpressure (36x write amplification). */
+    if (current_batch_packets >= RAW_PACKETS_PER_BATCH) {
         sd_set_io_low_power(false);
         (void) flush_current_batch(false);
         sd_set_io_low_power(true);
     }
 }
 
-static void drain_pending_write_queue_for_shutdown(void)
+static bool batch_blocks_writes(void)
+{
+    return current_batch_dirty && (sd_write_blocked || current_batch_packets >= RAW_PACKETS_PER_BATCH);
+}
+
+static int drain_pending_write_queue_for_shutdown(void)
 {
     while (1) {
+        if (pending_commit_valid) {
+            int ret = resolve_pending_commit();
+            if (ret < 0) {
+                return ret;
+            }
+        }
+
+        if (batch_blocks_writes()) {
+            int ret = flush_current_batch(false);
+            if (ret < 0) {
+                return ret;
+            }
+        }
+
         sd_req_t pending_req;
         if (k_msgq_get(&sd_msgq, &pending_req, K_NO_WAIT) != 0) {
-            break;
+            return 0;
         }
 
         if (pending_req.type == REQ_WRITE_DATA) {
@@ -814,8 +1532,15 @@ static int sd_mount(void)
     uint32_t sector_size = 0;
 
     for (int attempt = 1; attempt <= 5; attempt++) {
+        /* An attempt already in flight when shutdown begins must not power the
+         * card again for its remaining tries. */
+        if (sd_shutdown_in_progress) {
+            ret = -ESHUTDOWN;
+            break;
+        }
         ret = sd_enable_power(true);
         if (ret < 0) {
+            omi_boot_telemetry_sd_failure();
             LOG_ERR("SD power on failed: %d", ret);
             return ret;
         }
@@ -826,6 +1551,7 @@ static int sd_mount(void)
             break;
         }
 
+        omi_boot_telemetry_sd_failure();
         LOG_WRN("SD CTRL_INIT attempt %d/5 failed: %d", attempt, ret);
         (void) disk_access_ioctl(DISK_DRIVE_NAME, DISK_IOCTL_CTRL_DEINIT, NULL);
         sd_enable_power(false);
@@ -842,6 +1568,7 @@ static int sd_mount(void)
 
     if (sector_size != DISK_SECTOR_SIZE || disk_sector_count <= RAW_META_SECTORS) {
         LOG_ERR("unexpected SD layout: sectors=%u size=%u", disk_sector_count, sector_size);
+        (void) disk_access_ioctl(DISK_DRIVE_NAME, DISK_IOCTL_CTRL_DEINIT, NULL);
         sd_enable_power(false);
         return -EINVAL;
     }
@@ -849,6 +1576,7 @@ static int sd_mount(void)
     data_batch_count = (disk_sector_count - RAW_META_SECTORS) / RAW_BATCH_SECTORS;
     if (data_batch_count == 0U) {
         LOG_ERR("not enough sectors for raw ring layout");
+        (void) disk_access_ioctl(DISK_DRIVE_NAME, DISK_IOCTL_CTRL_DEINIT, NULL);
         sd_enable_power(false);
         return -ENOSPC;
     }
@@ -858,12 +1586,39 @@ static int sd_mount(void)
     ret = load_ring_metadata();
     if (ret < 0) {
         LOG_ERR("failed to load raw ring metadata: %d", ret);
+        (void) disk_access_ioctl(DISK_DRIVE_NAME, DISK_IOCTL_CTRL_DEINIT, NULL);
         sd_enable_power(false);
         return ret;
     }
 
-    (void) restore_tail_batch();
+    ret = restore_tail_batch();
+    if (ret < 0) {
+        LOG_ERR("tail recovery could not establish ring continuity: %d", ret);
+        (void) disk_access_ioctl(DISK_DRIVE_NAME, DISK_IOCTL_CTRL_DEINIT, NULL);
+        sd_enable_power(false);
+        return ret;
+    }
+
+    ret = mount_continuity_check();
+    if (ret < 0) {
+        LOG_ERR("mount continuity check failed: %d", ret);
+        (void) disk_access_ioctl(DISK_DRIVE_NAME, DISK_IOCTL_CTRL_DEINIT, NULL);
+        sd_enable_power(false);
+        return ret;
+    }
+
+    reset_write_retry();
     is_mounted = true;
+    enum omi_sd_power_action post_mount_action;
+    {
+        k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+        post_mount_action = omi_sd_power_on_mount_ok(&sd_power_fsm);
+        k_spin_unlock(&sd_power_lock, key);
+    }
+    if (post_mount_action == OMI_SD_ACT_POWER_OFF) {
+        sd_req_t off_req = {.type = REQ_POWER_OFF};
+        (void) k_msgq_put(&sd_prio_msgq, &off_req, K_NO_WAIT);
+    }
 
     LOG_INF("Raw SD ring mounted: sectors=%u, batches=%u, capacity=%u packets",
             disk_sector_count,
@@ -874,10 +1629,10 @@ static int sd_mount(void)
 
 static int sd_unmount(void)
 {
-    if (current_batch_dirty) {
-        (void) flush_current_batch(true);
-    } else {
-        (void) sync_media();
+    int ret = flush_current_batch(true);
+    if (ret < 0) {
+        LOG_ERR("unmount aborted: flush or media sync failed (%d)", ret);
+        return ret;
     }
 
     if (is_mounted) {
@@ -888,6 +1643,95 @@ static int sd_unmount(void)
     sd_enable_power(false);
     LOG_INF("Raw SD ring unmounted");
     return 0;
+}
+
+/* Every mount attempt goes through here (3.0.24). A card that keeps failing is
+ * retried with exponential backoff, never back-to-back: before, each dequeued
+ * audio write on an unmounted dead card ran a full five-try mount (power
+ * cycling the card) and the boot mount gave up for good. Attempts run under
+ * sd_mount_lock and stop once sd_begin_shutdown() has run, so no attempt can
+ * power the card (or raise its chip-select) during System OFF entry.
+ */
+#define SD_MOUNT_RETRY_MIN_MS 1000
+#define SD_MOUNT_RETRY_MAX_MS 60000
+#define SD_BOOT_MOUNT_LOCK_WAIT_MS 10000
+static uint32_t sd_mount_backoff_ms;
+static int64_t sd_mount_retry_at_ms;
+static uint32_t sd_mount_failures;
+K_MUTEX_DEFINE(sd_mount_lock);
+
+/* restore_cs: drive the chip-select inactive (physical high) first, as the
+ * post-power-off paths need; done only when an attempt will actually run. */
+static int sd_mount_gated(bool restore_cs)
+{
+    k_mutex_lock(&sd_mount_lock, K_FOREVER);
+    int ret;
+    if (sd_shutdown_in_progress) {
+        ret = -ESHUTDOWN;
+    } else if (is_mounted) {
+        ret = 0;
+    } else if (sd_mount_backoff_ms && k_uptime_get() < sd_mount_retry_at_ms) {
+        ret = -EAGAIN;
+    } else {
+        if (restore_cs) {
+            gpio_pin_set_raw(DEVICE_DT_GET(DT_NODELABEL(gpio1)), 11, 1);
+        }
+        ret = sd_mount();
+        if (ret == 0) {
+            sd_mount_backoff_ms = 0;
+        } else if (ret == -ESHUTDOWN) {
+            /* Shutdown began mid-attempt; not a card failure. */
+        } else {
+            sd_mount_failures++;
+            sd_mount_backoff_ms =
+                sd_mount_backoff_ms ? MIN(sd_mount_backoff_ms * 2U, SD_MOUNT_RETRY_MAX_MS) : SD_MOUNT_RETRY_MIN_MS;
+            sd_mount_retry_at_ms = k_uptime_get() + sd_mount_backoff_ms;
+        }
+        if (ret != 0 && restore_cs) {
+            /* The failed mount left the card unpowered: park CS low again, as
+             * the idle power-off does, so it does not drive an unpowered card. */
+            gpio_pin_set_raw(DEVICE_DT_GET(DT_NODELABEL(gpio1)), 11, 0);
+        }
+    }
+    k_mutex_unlock(&sd_mount_lock);
+    return ret;
+}
+
+void sd_begin_shutdown(void)
+{
+    sd_shutdown_in_progress = true;
+    {
+        k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+        omi_sd_power_on_shutdown(&sd_power_fsm);
+        k_spin_unlock(&sd_power_lock, key);
+    }
+    /* Let an in-flight mount attempt finish; every later attempt sees the flag. */
+    if (k_mutex_lock(&sd_mount_lock, K_MSEC(SD_BOOT_MOUNT_LOCK_WAIT_MS)) == 0) {
+        k_mutex_unlock(&sd_mount_lock);
+    } else {
+        LOG_WRN("SD mount still busy at shutdown");
+    }
+}
+
+/* Boot mount: keep retrying (with backoff) until the card answers or shutdown
+ * starts. Writes are dropped as "SD not ready" meanwhile.
+ */
+static int sd_boot_mount(void)
+{
+    for (;;) {
+        int res = sd_mount_gated(false);
+        if (res == -ESHUTDOWN) {
+            return res;
+        }
+        if (res == 0) {
+            return 0;
+        }
+        if (res != -EAGAIN) {
+            LOG_ERR("[SD_WORK] mount failed: %d; retry in %u ms", res, sd_mount_backoff_ms);
+        }
+        int64_t wait = sd_mount_retry_at_ms - k_uptime_get();
+        k_msleep(wait > 0 ? (int32_t) wait : 1);
+    }
 }
 
 static int get_packet_name_for_seq(uint64_t seq, char *buf, size_t buf_size)
@@ -908,23 +1752,39 @@ static int get_packet_name_for_seq(uint64_t seq, char *buf, size_t buf_size)
     return 0;
 }
 
+static bool idle_power_off_due(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+    bool allow_off = omi_sd_power_should_sleep(&sd_power_fsm, k_msgq_num_used_get(&sd_msgq) > 0U);
+    k_spin_unlock(&sd_power_lock, key);
+    return allow_off;
+}
+
 void sd_worker_thread(void)
 {
     sd_req_t req;
 
-    int res = sd_mount();
+    int res = sd_boot_mount();
     if (res != 0) {
-        LOG_ERR("[SD_WORK] mount failed: %d", res);
+        LOG_ERR("[SD_WORK] boot mount abandoned: %d", res);
         sd_write_blocked = true;
+        {
+            k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+            omi_sd_power_on_write_blocked(&sd_power_fsm);
+            k_spin_unlock(&sd_power_lock, key);
+        }
         return;
     }
 
     atomic_set(&sd_boot_ready, 1);
+    omi_wdog_supervisor_register(OMI_WDOG_SUBSYS_SD_WORKER, 25000U);
     LOG_INF("[SD_BOOT] raw ring ready (used=%llu bytes)", (unsigned long long) ring_used_bytes());
     sd_set_io_low_power(true);
 
     while (1) {
-        if (atomic_cas(&pending_flush_on_ble_connect, 1, 0)) {
+        omi_wdog_supervisor_beat(OMI_WDOG_SUBSYS_SD_WORKER);
+
+        if (atomic_cas(&pending_flush_on_ble_change, 1, 0)) {
             req.type = REQ_FLUSH;
             req.u.status.resp = NULL;
             goto handle_req;
@@ -934,18 +1794,60 @@ void sd_worker_thread(void)
             goto handle_req;
         }
 
-        k_timeout_t write_wait = ble_connected ? K_MSEC(50) : K_MSEC(250);
-        if (k_msgq_get(&sd_msgq, &req, write_wait) != 0) {
-            if (current_batch_dirty && (k_uptime_get() - last_batch_activity_ms) >= RAW_FLUSH_INTERVAL_MS) {
-                sd_set_io_low_power(false);
-                (void) flush_current_batch(false);
-                sd_set_io_low_power(true);
+        /* If policy wants the card ON (BLE connected or mic active) after a
+         * transient remount failure, keep retrying with sd_mount_gated() backoff
+         * so offline recording and sync self-recover once the card responds. */
+        if (!is_mounted) {
+            bool want_remount;
+            {
+                k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+                want_remount = omi_sd_power_can_mount(&sd_power_fsm) && omi_sd_power_wants_on(&sd_power_fsm);
+                k_spin_unlock(&sd_power_lock, key);
             }
+            if (want_remount) {
+                int mret = sd_mount_gated(true);
+                if (mret != 0 && mret != -EAGAIN && mret != -ESHUTDOWN) {
+                    k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+                    omi_sd_power_on_mount_failed(&sd_power_fsm);
+                    k_spin_unlock(&sd_power_lock, key);
+                }
+            }
+        }
+
+        /* Keep servicing priority requests and the watchdog during backoff,
+         * without waking SPI or dequeuing audio into a full/blocked batch. */
+        bool flush_due =
+            current_batch_dirty &&
+            (sd_write_backoff_ms || current_batch_packets >= RAW_PACKETS_PER_BATCH || timed_flush_due(k_uptime_get()));
+        if ((pending_commit_valid || flush_due) && !write_deferred()) {
+            sd_set_io_low_power(false);
+            if (pending_commit_valid) {
+                (void) resolve_pending_commit();
+            } else {
+                (void) flush_current_batch(false);
+            }
+            sd_set_io_low_power(true);
+        }
+
+        k_timeout_t write_wait = ble_connected ? K_MSEC(50) : K_MSEC(250);
+        if (pending_commit_valid || batch_blocks_writes()) {
+            k_sleep(write_wait);
+            continue;
+        }
+
+        /* AAD sleep may outlast a failed drain or unmount. Reconcile the
+         * current policy after backoff without waiting for another edge. */
+        if (is_mounted && !write_deferred() && idle_power_off_due()) {
+            req.type = REQ_POWER_OFF;
+            goto handle_req;
+        }
+
+        if (k_msgq_get(&sd_msgq, &req, write_wait) != 0) {
             continue;
         }
 
     handle_req:
-        if (req.type != REQ_WRITE_DATA) {
+        if (req_needs_card(&req)) {
             sd_set_io_low_power(false);
         }
 
@@ -959,12 +1861,30 @@ void sd_worker_thread(void)
                  * Mount directly rather than draining the prio queue looking for the
                  * POWER_ON (that would discard unrelated sync/read prio requests).
                  * The pending POWER_ON stays queued and is a no-op once mounted. */
-                gpio_pin_set_raw(DEVICE_DT_GET(DT_NODELABEL(gpio1)), 11, 1);
-                (void) sd_mount();
+                int mret = sd_mount_gated(true);
+                if (mret != 0) {
+                    {
+                        k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+                        omi_sd_power_on_mount_failed(&sd_power_fsm);
+                        k_spin_unlock(&sd_power_lock, key);
+                    }
+                    sd_write_drop_count++;
+                    if (mret != -EAGAIN && mret != -ESHUTDOWN) {
+                        LOG_ERR("dropping write: SD mount failed (%d)", mret);
+                    }
+                    break;
+                }
             }
             process_write_data_req(&req);
             for (int i = 0; i < WRITE_DRAIN_BURST; i++) {
                 if (k_msgq_num_used_get(&sd_prio_msgq) > 0) {
+                    break;
+                }
+
+                if (pending_commit_valid) {
+                    break;
+                }
+                if (batch_blocks_writes()) {
                     break;
                 }
 
@@ -980,37 +1900,35 @@ void sd_worker_thread(void)
             break;
 
         case REQ_GET_RING_INFO:
-            if (current_batch_dirty) {
-                (void) flush_current_batch(false);
-            }
-            if (req.u.info.resp) {
-                req.u.info.resp->info = ring_state;
-                req.u.info.resp->res = 0;
-                k_sem_give(&req.u.info.resp->sem);
-                release_resp_busy(req.u.info.resp->busy_flag);
-            }
+            handle_ring_info_req(&req);
             break;
 
         case REQ_READ_PACKETS:
             if (req.u.read.resp) {
-                req.u.read.resp->res = read_packets_internal(req.u.read.start_seq,
-                                                             req.u.read.out_buf,
-                                                             req.u.read.max_bytes,
-                                                             &req.u.read.resp->bytes_read,
-                                                             &req.u.read.resp->packets_read);
+                if (atomic_get(&req.u.read.resp->timed_out)) {
+                    req.u.read.resp->res = -ETIMEDOUT;
+                } else {
+                    req.u.read.resp->res = read_packets_internal_guarded(req.u.read.start_seq,
+                                                                         req.u.read.out_buf,
+                                                                         req.u.read.max_bytes,
+                                                                         &req.u.read.resp->bytes_read,
+                                                                         &req.u.read.resp->packets_read,
+                                                                         &req.u.read.resp->timed_out);
+                }
                 k_sem_give(&req.u.read.resp->sem);
-                release_resp_busy(req.u.read.resp->busy_flag);
+                resp_release_ref(&req.u.read.resp->refcnt, req.u.read.resp->busy_flag);
             }
             break;
 
         case REQ_ADVANCE_READ: {
             /* Perform the advance regardless; a NULL resp is a fire-and-forget
-             * (async) request from the sync checkpoint that must not block. */
-            int adv_res = advance_read_seq_internal(req.u.advance.new_read_seq, false);
+             * request that must not block the worker. */
+            int adv_res =
+                advance_read_seq_internal(req.u.advance.new_read_seq, req.u.advance.ring_id, req.u.advance.check_id);
             if (req.u.advance.resp) {
                 req.u.advance.resp->res = adv_res;
                 k_sem_give(&req.u.advance.resp->sem);
-                release_resp_busy(req.u.advance.resp->busy_flag);
+                resp_release_ref(&req.u.advance.resp->refcnt, req.u.advance.resp->busy_flag);
             }
             break;
         }
@@ -1019,7 +1937,7 @@ void sd_worker_thread(void)
             if (req.u.status.resp) {
                 req.u.status.resp->res = clear_ring_internal(false);
                 k_sem_give(&req.u.status.resp->sem);
-                release_resp_busy(req.u.status.resp->busy_flag);
+                resp_release_ref(&req.u.status.resp->refcnt, req.u.status.resp->busy_flag);
             }
             break;
 
@@ -1027,29 +1945,51 @@ void sd_worker_thread(void)
             if (req.u.status.resp) {
                 req.u.status.resp->res = flush_current_batch(true);
                 k_sem_give(&req.u.status.resp->sem);
-                release_resp_busy(req.u.status.resp->busy_flag);
+                resp_release_ref(&req.u.status.resp->refcnt, req.u.status.resp->busy_flag);
             } else {
                 (void) flush_current_batch(true);
             }
             break;
 
-        case REQ_UNMOUNT:
-            drain_pending_write_queue_for_shutdown();
-            res = sd_unmount();
+        case REQ_UNMOUNT: {
+            /* One final drain before System OFF cuts power. Idle power-off and
+             * normal requests must continue to respect the retry deadline. */
+            sd_write_retry_at_ms = 0;
+            int drain_res = drain_pending_write_queue_for_shutdown();
+            int unmount_res = (drain_res < 0) ? drain_res : sd_unmount();
+            res = (drain_res < 0) ? drain_res : unmount_res;
             if (req.u.status.resp) {
                 req.u.status.resp->res = res;
                 k_sem_give(&req.u.status.resp->sem);
-                release_resp_busy(req.u.status.resp->busy_flag);
+                resp_release_ref(&req.u.status.resp->refcnt, req.u.status.resp->busy_flag);
             }
             break;
+        }
 
         case REQ_POWER_OFF:
             /* Idle (mic asleep): flush, unmount and cut SD power to save current.
              * Drain buffered writes first (like the shutdown path) so audio queued
              * just before idle is not lost when we unmount. */
             if (is_mounted) {
-                drain_pending_write_queue_for_shutdown();
-                (void) sd_unmount();
+                if (drain_pending_write_queue_for_shutdown() != 0) {
+                    LOG_ERR("SD power-off aborted: write drain failed");
+                    break;
+                }
+                /* Re-check the SD power FSM after draining: if BLE connected or
+                 * the mic woke while we were flushing, stay mounted. */
+                if (!idle_power_off_due()) {
+                    break;
+                }
+                if (sd_unmount() != 0) {
+                    LOG_ERR("SD power-off aborted: unmount failed");
+                    break;
+                }
+                enum omi_sd_power_action post_off_action;
+                {
+                    k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+                    post_off_action = omi_sd_power_on_idle_off_done(&sd_power_fsm);
+                    k_spin_unlock(&sd_power_lock, key);
+                }
                 /* Park the SD chip-select at physical 0 V. The SPI driver otherwise
                  * idles it HIGH, which forward-biases the unpowered card's input
                  * clamp and leaks current. Use *_raw so the driver's active-low
@@ -1058,6 +1998,18 @@ void sd_worker_thread(void)
                  * SCK/MOSI/MISO are shared with the OTA flash on spi3, not parked. */
                 gpio_pin_set_raw(DEVICE_DT_GET(DT_NODELABEL(gpio1)), 11, 0);
                 LOG_INF("SD powered off (idle, CS parked low)");
+
+                /* If BLE connected or mic woke during blocking sd_unmount(),
+                 * immediately remount instead of stranding in IDLE_OFF. */
+                if (post_off_action == OMI_SD_ACT_POWER_ON) {
+                    int mret = sd_mount_gated(true);
+                    if (mret != 0) {
+                        k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+                        omi_sd_power_on_mount_failed(&sd_power_fsm);
+                        k_spin_unlock(&sd_power_lock, key);
+                        LOG_ERR("SD post-unmount remount failed: %d", mret);
+                    }
+                }
             }
             break;
 
@@ -1067,18 +2019,20 @@ void sd_worker_thread(void)
             if (!is_mounted) {
                 /* CS back to inactive (physical high) before powering the card, per
                  * SD SPI power-up sequencing. */
-                gpio_pin_set_raw(DEVICE_DT_GET(DT_NODELABEL(gpio1)), 11, 1);
-                int mret = sd_mount();
+                int mret = sd_mount_gated(true);
                 if (mret == 0) {
                     LOG_INF("SD powered on + remounted");
                 } else {
+                    k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+                    omi_sd_power_on_mount_failed(&sd_power_fsm);
+                    k_spin_unlock(&sd_power_lock, key);
                     LOG_ERR("SD remount failed: %d", mret);
                 }
             }
             break;
         }
 
-        if (req.type != REQ_WRITE_DATA) {
+        if (req_needs_card(&req)) {
             sd_set_io_low_power(true);
         }
     }
@@ -1089,6 +2043,11 @@ int app_sd_init(void)
     sd_shutdown_in_progress = false;
     sd_write_blocked = false;
     sd_write_paused = false;
+    {
+        k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+        omi_sd_power_fsm_init(&sd_power_fsm);
+        k_spin_unlock(&sd_power_lock, key);
+    }
     if (!sd_worker_tid) {
         sd_worker_tid = k_thread_create(&sd_worker_thread_data,
                                         sd_worker_stack,
@@ -1105,58 +2064,96 @@ int app_sd_init(void)
     return 0;
 }
 
+void app_sd_power_off_electrical(void)
+{
+    sd_enable_power(false);
+    sd_enabled = false;
+
+    /* Full shutdown: no remount follows, so disconnect the SD chip-select
+     * (P1.11) to remove the last leakage path into the unpowered card. */
+    gpio_pin_configure(DEVICE_DT_GET(DT_NODELABEL(gpio1)), 11, GPIO_DISCONNECTED);
+
+    const struct device *spi_dev = DEVICE_DT_GET(DT_NODELABEL(spi3));
+    if (device_is_ready(spi_dev)) {
+        int ret = pm_device_action_run(spi_dev, PM_DEVICE_ACTION_SUSPEND);
+        if (ret < 0 && ret != -EALREADY && ret != -ENOSYS && ret != -ENOTSUP) {
+            LOG_WRN("SPI3 shutdown suspend failed: %d", ret);
+        }
+    }
+}
+
 int app_sd_off(void)
 {
-    sd_shutdown_in_progress = true;
-    bool unmount_completed = false;
+    /* Static response object so a timed-out unmount request never leaves
+     * sd_worker holding a dangling stack pointer. */
+    static struct status_resp shutdown_resp;
+    static atomic_t shutdown_in_flight = ATOMIC_INIT(0);
 
-    if (is_mounted && sd_worker_tid) {
-        struct status_resp resp;
-        k_sem_init(&resp.sem, 0, 1);
-        resp.busy_flag = NULL;
-        resp.res = 0;
+    sd_begin_shutdown();
+
+    if (is_mounted && sd_worker_tid && atomic_cas(&shutdown_in_flight, 0, 1)) {
+        k_sem_init(&shutdown_resp.sem, 0, 1);
+        shutdown_resp.busy_flag = &shutdown_in_flight;
+        atomic_set(&shutdown_resp.refcnt, 2);
+        atomic_set(&shutdown_resp.timed_out, 0);
+        shutdown_resp.res = 0;
 
         sd_req_t req = {0};
         req.type = REQ_UNMOUNT;
-        req.u.status.resp = &resp;
+        req.u.status.resp = &shutdown_resp;
 
         int qret = k_msgq_put(&sd_prio_msgq, &req, K_MSEC(2000));
         if (qret == 0) {
-            if (k_sem_take(&resp.sem, K_MSEC(45000)) == 0 && resp.res >= 0) {
-                unmount_completed = true;
-            } else {
-                LOG_ERR("Timeout waiting for raw ring unmount");
+            bool done = false;
+            /* Preserve the full 45 s drain budget in 1 s WDT-fed slices so a
+             * large backlog finishes cleanly without tripping WDT0. */
+            for (int waited = 0; waited < 45000; waited += 1000) {
+                watchdog_feed();
+                if (k_sem_take(&shutdown_resp.sem, K_MSEC(1000)) == 0) {
+                    done = true;
+                    break;
+                }
             }
+            if (!done || shutdown_resp.res < 0) {
+                atomic_set(&shutdown_resp.timed_out, 1);
+                LOG_ERR("Timeout or failure waiting for raw ring unmount (%d)", shutdown_resp.res);
+                if (sd_worker_tid) {
+                    /* Stop the worker before cutting power so it cannot resume
+                     * flush/metadata retries against an unpowered card. */
+                    k_thread_abort(sd_worker_tid);
+                    sd_worker_tid = NULL;
+                }
+            }
+            resp_release_ref(&shutdown_resp.refcnt, shutdown_resp.busy_flag);
         } else {
+            atomic_clear(&shutdown_in_flight);
             LOG_ERR("Failed to queue raw ring unmount request: %d", qret);
-        }
-    }
-
-    if (unmount_completed || !is_mounted) {
-        if (sd_enabled) {
-            sd_enable_power(false);
-        }
-        sd_enabled = false;
-
-        /* Full shutdown: no remount follows, so disconnect the SD chip-select
-         * (P1.11) to remove the last leakage path into the unpowered card. */
-        gpio_pin_configure(DEVICE_DT_GET(DT_NODELABEL(gpio1)), 11, GPIO_DISCONNECTED);
-
-        const struct device *spi_dev = DEVICE_DT_GET(DT_NODELABEL(spi3));
-        if (device_is_ready(spi_dev)) {
-            int ret = pm_device_action_run(spi_dev, PM_DEVICE_ACTION_SUSPEND);
-            if (ret < 0 && ret != -EALREADY && ret != -ENOSYS && ret != -ENOTSUP) {
-                LOG_WRN("SPI3 shutdown suspend failed: %d", ret);
+            if (sd_worker_tid) {
+                k_thread_abort(sd_worker_tid);
+                sd_worker_tid = NULL;
             }
         }
     }
+
+    /* Always drop SD power, disconnect P1.11, and suspend SPI3 before System
+     * OFF so a stalled unmount cannot leave the SD rail draining the battery. */
+    app_sd_power_off_electrical();
 
     return 0;
 }
 
 bool is_sd_on(void)
 {
-    return sd_enabled;
+    if (sd_enabled) {
+        return true;
+    }
+    if (!atomic_get(&sd_boot_ready) || sd_shutdown_in_progress || sd_write_blocked) {
+        return false;
+    }
+    k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+    bool wants = omi_sd_power_accepts_writes(&sd_power_fsm);
+    k_spin_unlock(&sd_power_lock, key);
+    return wants;
 }
 
 bool sd_is_ready(void)
@@ -1193,6 +2190,22 @@ void sd_request_power(bool on)
     }
 }
 
+void sd_notify_mic_sleep(bool sleeping)
+{
+    enum omi_sd_power_action action;
+    {
+        k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+        action = omi_sd_power_on_mic_sleep_changed(&sd_power_fsm, sleeping);
+        k_spin_unlock(&sd_power_lock, key);
+    }
+
+    if (action == OMI_SD_ACT_POWER_ON) {
+        sd_request_power(true);
+    } else if (action == OMI_SD_ACT_POWER_OFF) {
+        sd_request_power(false);
+    }
+}
+
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
 
 void sd_notify_time_synced(uint32_t utc_time)
@@ -1202,17 +2215,34 @@ void sd_notify_time_synced(uint32_t utc_time)
 
 void sd_notify_ble_state(bool connected)
 {
-    if (connected && !ble_connected) {
+    /* Connect: publish buffered audio before the app first asks for the ring.
+     * Disconnect: records marked as sent live may never have reached the phone,
+     * so write what is buffered now. Records still queued behind this request
+     * are caught by timed_flush_due(), which allows one second without a link. */
+    if (connected != ble_connected) {
         sd_req_t req = {0};
         req.type = REQ_FLUSH;
         req.u.status.resp = NULL;
         int ret = k_msgq_put(&sd_prio_msgq, &req, K_NO_WAIT);
         if (ret != 0) {
-            atomic_set(&pending_flush_on_ble_connect, 1);
+            atomic_set(&pending_flush_on_ble_change, 1);
         }
     }
 
     ble_connected = connected;
+
+    enum omi_sd_power_action action;
+    {
+        k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+        action = omi_sd_power_on_ble_changed(&sd_power_fsm, connected);
+        k_spin_unlock(&sd_power_lock, key);
+    }
+
+    if (action == OMI_SD_ACT_POWER_ON) {
+        sd_request_power(true);
+    } else if (action == OMI_SD_ACT_POWER_OFF) {
+        sd_request_power(false);
+    }
 }
 
 uint32_t write_to_file(uint8_t *data, uint32_t length)
@@ -1256,6 +2286,8 @@ uint32_t write_to_file(uint8_t *data, uint32_t length)
     req.type = REQ_WRITE_DATA;
     memcpy(req.u.write.buf, data, length);
     req.u.write.len = length;
+    req.u.write.live_session = 0;
+    req.u.write.live_index = 0;
 
     int ret = k_msgq_put(&sd_msgq, &req, K_NO_WAIT);
     if (ret != 0) {
@@ -1279,7 +2311,7 @@ uint32_t write_to_file(uint8_t *data, uint32_t length)
     return length;
 }
 
-int sd_ring_get_info(sd_ring_info_t *info)
+static int ring_info_request(sd_ring_info_t *info, bool flush, const char *op_name)
 {
     if (!info) {
         return -EINVAL;
@@ -1294,10 +2326,13 @@ int sd_ring_get_info(sd_ring_info_t *info)
 
     k_sem_init(&resp.sem, 0, 1);
     resp.busy_flag = &info_in_flight;
+    atomic_set(&resp.refcnt, 2);
+    atomic_set(&resp.timed_out, 0);
 
     sd_req_t req = {0};
     req.type = REQ_GET_RING_INFO;
     req.u.info.resp = &resp;
+    req.u.info.flush = flush;
 
     int ret = k_msgq_put(&sd_prio_msgq, &req, K_MSEC(500));
     if (ret != 0) {
@@ -1306,13 +2341,27 @@ int sd_ring_get_info(sd_ring_info_t *info)
         return ret;
     }
 
-    ret = wait_for_sd_worker_response(&resp.sem, 5000, "sd_ring_get_info");
+    ret = wait_for_sd_worker_response(&resp.sem, 5000, op_name);
     if (ret < 0) {
+        atomic_set(&resp.timed_out, 1);
+        resp_release_ref(&resp.refcnt, resp.busy_flag);
         return ret;
     }
 
     *info = resp.info;
-    return resp.res;
+    int res = resp.res;
+    resp_release_ref(&resp.refcnt, resp.busy_flag);
+    return res;
+}
+
+int sd_ring_get_info(sd_ring_info_t *info)
+{
+    return ring_info_request(info, true, "sd_ring_get_info");
+}
+
+int sd_ring_peek_info(sd_ring_info_t *info)
+{
+    return ring_info_request(info, false, "sd_ring_peek_info");
 }
 
 int sd_ring_read(uint64_t start_seq, uint8_t *buf, uint32_t max_bytes, uint32_t *bytes_read, uint32_t *packets_read)
@@ -1330,6 +2379,8 @@ int sd_ring_read(uint64_t start_seq, uint8_t *buf, uint32_t max_bytes, uint32_t 
 
     k_sem_init(&resp.sem, 0, 1);
     resp.busy_flag = &read_in_flight;
+    atomic_set(&resp.refcnt, 2);
+    atomic_set(&resp.timed_out, 0);
     resp.bytes_read = 0;
     resp.packets_read = 0;
 
@@ -1349,15 +2400,23 @@ int sd_ring_read(uint64_t start_seq, uint8_t *buf, uint32_t max_bytes, uint32_t 
 
     ret = wait_for_sd_worker_response(&resp.sem, 15000, "sd_ring_read");
     if (ret < 0) {
+        /* Synchronize with any in-flight memcpy into buf before returning so
+         * the worker can never write to buf after sd_ring_read() returns. */
+        k_mutex_lock(&sd_read_out_lock, K_FOREVER);
+        atomic_set(&resp.timed_out, 1);
+        k_mutex_unlock(&sd_read_out_lock);
+        resp_release_ref(&resp.refcnt, resp.busy_flag);
         return ret;
     }
 
     *bytes_read = resp.bytes_read;
     *packets_read = resp.packets_read;
-    return resp.res;
+    int res = resp.res;
+    resp_release_ref(&resp.refcnt, resp.busy_flag);
+    return res;
 }
 
-int sd_ring_advance(uint64_t new_read_seq)
+static int sd_ring_advance_common(uint64_t ring_id, bool check_id, uint64_t new_read_seq, const char *op_name)
 {
     static struct status_resp resp;
     static atomic_t advance_in_flight = ATOMIC_INIT(0);
@@ -1368,10 +2427,14 @@ int sd_ring_advance(uint64_t new_read_seq)
 
     k_sem_init(&resp.sem, 0, 1);
     resp.busy_flag = &advance_in_flight;
+    atomic_set(&resp.refcnt, 2);
+    atomic_set(&resp.timed_out, 0);
 
     sd_req_t req = {0};
     req.type = REQ_ADVANCE_READ;
     req.u.advance.new_read_seq = new_read_seq;
+    req.u.advance.ring_id = ring_id;
+    req.u.advance.check_id = check_id;
     req.u.advance.resp = &resp;
 
     int ret = k_msgq_put(&sd_prio_msgq, &req, K_MSEC(500));
@@ -1381,25 +2444,47 @@ int sd_ring_advance(uint64_t new_read_seq)
         return ret;
     }
 
-    ret = wait_for_sd_worker_response(&resp.sem, 5000, "sd_ring_advance");
+    ret = wait_for_sd_worker_response(&resp.sem, 5000, op_name);
     if (ret < 0) {
+        atomic_set(&resp.timed_out, 1);
+        resp_release_ref(&resp.refcnt, resp.busy_flag);
         return ret;
     }
 
-    return resp.res;
+    int res = resp.res;
+    resp_release_ref(&resp.refcnt, resp.busy_flag);
+    return res;
 }
 
-int sd_ring_advance_async(uint64_t new_read_seq)
+int sd_ring_advance(uint64_t new_read_seq)
 {
-    /* Fire-and-forget: queue the advance on the priority queue and return
-     * immediately (no worker round-trip). Used by the sync checkpoint so the
-     * BLE send stream is never stalled. Persist happens in the worker; if it
-     * fails the next checkpoint / the final blocking advance re-persists. */
+    return sd_ring_advance_common(0, false, new_read_seq, "sd_ring_advance");
+}
+
+int sd_ring_advance_id(uint64_t ring_id, uint64_t new_read_seq)
+{
+    return sd_ring_advance_common(ring_id, true, new_read_seq, "sd_ring_advance_id");
+}
+
+uint32_t sd_ring_write_record(const uint8_t *data, uint32_t length, uint32_t live_session, uint16_t live_index)
+{
+    if (!data || length != MAX_WRITE_SIZE || !atomic_get(&sd_boot_ready) || sd_shutdown_in_progress ||
+        sd_write_paused || sd_write_blocked) {
+        return 0;
+    }
+
     sd_req_t req = {0};
-    req.type = REQ_ADVANCE_READ;
-    req.u.advance.new_read_seq = new_read_seq;
-    req.u.advance.resp = NULL;
-    return k_msgq_put(&sd_prio_msgq, &req, K_NO_WAIT);
+    req.type = REQ_WRITE_DATA;
+    memcpy(req.u.write.buf, data, length);
+    req.u.write.len = length;
+    req.u.write.live_session = live_session;
+    req.u.write.live_index = live_index;
+
+    if (k_msgq_put(&sd_msgq, &req, K_NO_WAIT) != 0) {
+        return 0;
+    }
+
+    return length;
 }
 
 int sd_ring_clear(void)
@@ -1413,6 +2498,8 @@ int sd_ring_clear(void)
 
     k_sem_init(&resp.sem, 0, 1);
     resp.busy_flag = &clear_in_flight;
+    atomic_set(&resp.refcnt, 2);
+    atomic_set(&resp.timed_out, 0);
 
     sd_req_t req = {0};
     req.type = REQ_CLEAR_RING;
@@ -1427,10 +2514,14 @@ int sd_ring_clear(void)
 
     ret = wait_for_sd_worker_response(&resp.sem, 15000, "sd_ring_clear");
     if (ret < 0) {
+        atomic_set(&resp.timed_out, 1);
+        resp_release_ref(&resp.refcnt, resp.busy_flag);
         return ret;
     }
 
-    return resp.res;
+    int res = resp.res;
+    resp_release_ref(&resp.refcnt, resp.busy_flag);
+    return res;
 }
 
 int sd_flush_current_file(void)
@@ -1444,6 +2535,8 @@ int sd_flush_current_file(void)
 
     k_sem_init(&resp.sem, 0, 1);
     resp.busy_flag = &flush_in_flight;
+    atomic_set(&resp.refcnt, 2);
+    atomic_set(&resp.timed_out, 0);
 
     sd_req_t req = {0};
     req.type = REQ_FLUSH;
@@ -1458,10 +2551,14 @@ int sd_flush_current_file(void)
 
     ret = wait_for_sd_worker_response(&resp.sem, 30000, "sd_flush_current_file");
     if (ret < 0) {
+        atomic_set(&resp.timed_out, 1);
+        resp_release_ref(&resp.refcnt, resp.busy_flag);
         return ret;
     }
 
-    return resp.res;
+    int res = resp.res;
+    resp_release_ref(&resp.refcnt, resp.busy_flag);
+    return res;
 }
 
 uint32_t get_file_size(void)

@@ -1,0 +1,62 @@
+-- Substitute the production mobile namespace, receipt build, and UTC cohort
+-- bounds. Use an end at least 30 minutes in the past. The cohort is the
+-- observed 2% stable distinct_id sample of iOS Standard batch capture. Read
+-- observed counts as-is. See the consumer zero policy for window eviction.
+WITH scoped AS (
+    SELECT
+        distinct_id,
+        toString(properties.correlation_id) AS attempt,
+        event,
+        timestamp,
+        toString(properties.clock) AS clock,
+        toString(properties.hold_arm) AS arm,
+        toString(properties.start_app_state) AS app_state,
+        toIntOrNull(toString(properties.elapsed_ms)) AS elapsed_ms
+    FROM events
+    WHERE properties['$app_namespace'] = '{app_namespace}'
+        AND toString(properties.build_number) = '{build_number}'
+        AND toString(properties.app_platform) = 'ios'
+        AND toString(properties.journey) = 'capture'
+        AND timestamp >= toDateTime('{start_utc}', 'UTC')
+        AND timestamp < toDateTime('{end_utc}', 'UTC') + INTERVAL 30 MINUTE
+        AND event IN ('home_row_clock_started', 'home_row_first_visible', 'home_row_completed_visible')
+        AND notEmpty(toString(properties.correlation_id))
+), starts AS (
+    SELECT distinct_id, attempt, clock, arm, app_state
+    FROM scoped
+    WHERE event = 'home_row_clock_started'
+        AND timestamp < least(toDateTime('{end_utc}', 'UTC'), now() - INTERVAL 30 MINUTE)
+    GROUP BY distinct_id, attempt, clock, arm, app_state
+), renders AS (
+    SELECT
+        distinct_id, attempt, arm, app_state,
+        if(event = 'home_row_first_visible', 'first_visible', 'completed_visible') AS clock,
+        min(elapsed_ms) AS rendered_ms
+    FROM scoped
+    WHERE event IN ('home_row_first_visible', 'home_row_completed_visible')
+        AND elapsed_ms BETWEEN 0 AND 1800000
+    GROUP BY distinct_id, attempt, arm, app_state, clock
+), matched AS (
+    SELECT starts.clock AS clock, starts.app_state AS app_state, starts.arm AS arm,
+        starts.distinct_id AS distinct_id, renders.rendered_ms AS rendered_ms
+    FROM starts
+    LEFT JOIN renders ON starts.distinct_id = renders.distinct_id AND starts.attempt = renders.attempt
+        AND starts.clock = renders.clock AND starts.arm = renders.arm AND starts.app_state = renders.app_state
+)
+SELECT
+    clock, app_state,
+    countIf(arm = 'held') AS held_captures,
+    countIf(arm = 'unheld') AS unheld_captures,
+    uniqExactIf(distinct_id, arm = 'held') AS held_users,
+    uniqExactIf(distinct_id, arm = 'unheld') AS unheld_users,
+    countIf(arm = 'held' AND rendered_ms IS NULL) AS held_missing,
+    countIf(arm = 'unheld' AND rendered_ms IS NULL) AS unheld_missing,
+    if(held_captures > held_missing, quantileIf(0.50)(rendered_ms, arm = 'held'), NULL) AS held_p50_ms,
+    if(unheld_captures > unheld_missing, quantileIf(0.50)(rendered_ms, arm = 'unheld'), NULL) AS unheld_p50_ms,
+    if(held_captures > held_missing, quantileIf(0.90)(rendered_ms, arm = 'held'), NULL) AS held_p90_ms,
+    if(unheld_captures > unheld_missing, quantileIf(0.90)(rendered_ms, arm = 'unheld'), NULL) AS unheld_p90_ms,
+    held_p50_ms - unheld_p50_ms AS p50_delta_ms,
+    held_p90_ms - unheld_p90_ms AS p90_delta_ms
+FROM matched
+GROUP BY clock, app_state
+ORDER BY clock, app_state

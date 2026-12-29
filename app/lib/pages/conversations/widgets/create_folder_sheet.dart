@@ -186,7 +186,8 @@ class _CreateFolderBottomSheetState extends State<CreateFolderBottomSheet> {
             TextField(
               controller: _descriptionController,
               style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.4),
-              decoration: _fieldDecoration(context.l10n.descriptionOptional),
+              decoration: _fieldDecoration(context.l10n.descriptionOptional).copyWith(hintMaxLines: 1),
+              minLines: 1,
               maxLines: 2,
               maxLength: 100,
               buildCounter: (context, {required currentLength, required isFocused, maxLength}) => null,
@@ -293,13 +294,11 @@ class _CreateFolderBottomSheetState extends State<CreateFolderBottomSheet> {
 
 /// Show the create folder bottom sheet.
 ///
-/// An editor: drag-to-dismiss is off so a swipe cannot throw away edits; the X, the scrim and
-/// system back ask first when something changed.
+/// An editor: a swipe, the handle, the X, the scrim and system back ask first when something changed.
 Future<bool> showCreateFolderBottomSheet(BuildContext context, {Folder? folderToEdit}) async {
   final result = await showOmiSheet<bool>(
     context: context,
     title: folderToEdit != null ? context.l10n.editFolder : context.l10n.newFolder,
-    enableDrag: false,
     builder: (context) => CreateFolderBottomSheet(folderToEdit: folderToEdit),
   );
   return result ?? false;

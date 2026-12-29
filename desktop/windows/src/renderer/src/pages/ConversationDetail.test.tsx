@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, cleanup, waitFor, fireEvent } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { StrictMode } from 'react'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 
 // C3 regression: embedded action items on a conversation never carry an `id`
 // (backend's embedded ActionItem model has none — see backend/models/structured.py),
@@ -20,7 +21,7 @@ vi.mock('../lib/apiClient', () => ({
   }
 }))
 
-vi.mock('../lib/pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
+vi.mock('../lib/pageCache', () => ({ notifyConversationRowChange: vi.fn() }))
 vi.mock('../lib/toast', () => ({ toast: vi.fn() }))
 
 import { ConversationDetail } from './ConversationDetail'
@@ -174,4 +175,118 @@ describe('ConversationDetail — error copy (PR-D)', () => {
     await findAllByTitle('Mark as done')
     expect(queryByText('Couldn’t load this conversation.')).toBeNull()
   })
+})
+
+describe('ConversationDetail — note citation contract', () => {
+  it('repairs citation debris in the title, overview and action items without changing the rename value', async () => {
+    getMock.mockResolvedValue({
+      data: {
+        ...CONVERSATION,
+        structured: {
+          title: 'Planning sync [s01234]',
+          overview: 'Speaker_00: Discussed the roadmap. [s01234]',
+          action_items: [{ description: 'Send recap (s01234)', completed: false }]
+        },
+        transcript_segments: [{ id: 's01234', text: 'Roadmap.', start: 0, end: 1 }]
+      }
+    })
+    const { findByRole, findByText, queryByText, getByTitle, getByDisplayValue } = render(
+      <MemoryRouter>
+        <ConversationDetail conversationId="conv1" />
+      </MemoryRouter>
+    )
+    expect(await findByText('Send recap')).toBeTruthy()
+    expect(await findByText('Discussed the roadmap.')).toBeTruthy()
+    expect((await findByRole('heading', { level: 1 })).textContent).toBe('Planning sync')
+    expect(queryByText(/s01234|Speaker_00/)).toBeNull()
+    fireEvent.click(getByTitle('Edit title'))
+    expect(getByDisplayValue('Planning sync [s01234]')).toBeTruthy()
+  })
+})
+
+it('does not claim an unmarked detail navigation', async () => {
+  render(
+    <MemoryRouter>
+      <ConversationDetail conversationId="conv1" />
+    </MemoryRouter>
+  )
+  await waitFor(() => expect(getMock).toHaveBeenCalledWith('/v1/conversations/conv1', {}))
+})
+
+it('does not replay an open from restored history state', async () => {
+  render(
+    <MemoryRouter
+      initialEntries={[{ pathname: '/conversations/conv1', state: { userOpen: 'conv1' } }]}
+    >
+      <ConversationDetail conversationId="conv1" />
+    </MemoryRouter>
+  )
+  await waitFor(() => expect(getMock).toHaveBeenCalledWith('/v1/conversations/conv1', {}))
+})
+
+function renderSourceLink() {
+  return render(
+    <StrictMode>
+      <MemoryRouter>
+        <Link to="/conversations/conv1" state={{ userOpen: 'conv1' }}>
+          Open source
+        </Link>
+        <Routes>
+          <Route path="/" element={null} />
+          <Route
+            path="/conversations/:id"
+            element={<ConversationDetail conversationId="conv1" />}
+          />
+        </Routes>
+      </MemoryRouter>
+    </StrictMode>
+  )
+}
+
+it('keeps an explicit open marked on retry and follows writing to saved notes', async () => {
+  getMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+    data: { ...CONVERSATION, structured: { overview: '' }, tile_state: 'writing' }
+  })
+  const { getByText, findByText } = renderSourceLink()
+  fireEvent.click(getByText('Open source'))
+  fireEvent.click(await findByText('Try again'))
+  await findByText('Discussed the roadmap.', {}, { timeout: 5000 })
+  const marker = { headers: { 'X-Omi-Recording-Detail': '1' } }
+  expect(getMock.mock.calls.filter(([path]) => path === '/v1/conversations/conv1')).toEqual([
+    ['/v1/conversations/conv1', marker],
+    ['/v1/conversations/conv1', marker],
+    ['/v1/conversations/conv1', { params: { status_poll: 1 } }]
+  ])
+})
+
+it('keeps an unmarked retry read-only', async () => {
+  getMock.mockRejectedValueOnce(new Error('offline'))
+  const { findByText } = render(
+    <MemoryRouter>
+      <ConversationDetail conversationId="conv1" />
+    </MemoryRouter>
+  )
+  fireEvent.click(await findByText('Try again'))
+  await findByText('Discussed the roadmap.')
+  expect(getMock.mock.calls.filter(([path]) => path === '/v1/conversations/conv1')).toEqual([
+    ['/v1/conversations/conv1', {}],
+    ['/v1/conversations/conv1', {}]
+  ])
+})
+
+it('opens once per click under StrictMode and receives notes on a read-only poll', async () => {
+  getMock.mockResolvedValueOnce({
+    data: { ...CONVERSATION, structured: { overview: '' }, tile_state: 'writing' }
+  })
+  const { getByText, findByText } = renderSourceLink()
+  fireEvent.click(getByText('Open source'))
+  await findByText('Discussed the roadmap.', {}, { timeout: 5000 })
+  expect(getMock.mock.calls.filter(([path]) => path === '/v1/conversations/conv1')).toEqual([
+    ['/v1/conversations/conv1', { headers: { 'X-Omi-Recording-Detail': '1' } }],
+    ['/v1/conversations/conv1', { params: { status_poll: 1 } }]
+  ])
+  fireEvent.click(getByText('Open source'))
+  await waitFor(() =>
+    expect(getMock.mock.calls.filter(([, options]) => options?.headers)).toHaveLength(2)
+  )
 })

@@ -3,7 +3,17 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import pytest
+
 import utils.retrieval.tool_services.memories as memory_services
+from database import notifications
+from utils.memory import memory_service, read_resilience
+from utils.retrieval.tools import memory_tools
+
+
+@pytest.fixture(autouse=True)
+def _fixed_timezone(monkeypatch):
+    monkeypatch.setattr(notifications, "get_user_time_zone", lambda _uid: "UTC")
 
 
 def test_tools_rest_get_memories_text_uses_universal_service_for_arbitrary_uid(monkeypatch):
@@ -101,7 +111,6 @@ def test_tools_rest_search_memories_text_uses_universal_service_and_preserves_fo
             return [SimpleNamespace(memory=memory, score=0.91)]
 
     monkeypatch.setattr(memory_services, "MemoryService", _UniversalService)
-    monkeypatch.setattr(memory_services.notification_db, "get_user_time_zone", lambda _uid: "UTC")
 
     result = memory_services.search_memories_text(uid="uid-arbitrary-account", query="coffee", limit=100)
 
@@ -119,127 +128,66 @@ def test_tools_rest_search_memories_text_preserves_empty_result(monkeypatch):
             return []
 
     monkeypatch.setattr(memory_services, "MemoryService", _UniversalService)
-    monkeypatch.setattr(memory_services.notification_db, "get_user_time_zone", lambda _uid: "UTC")
     assert (
         memory_services.search_memories_text(uid="uid-arbitrary-account", query="coffee")
         == "No memories found matching 'coffee'."
     )
 
 
-def test_tools_rest_temporal_list_filters_suppressed_rows_and_sources(monkeypatch):
-    now = datetime(2026, 9, 14, tzinfo=timezone.utc)
-    suppressed = SimpleNamespace(
-        id="suppressed",
-        memory_id="suppressed",
-        content="do not use this",
-        created_at=now,
-        is_locked=False,
-        arguments={"memory_use": {"suppressed": True}},
+@pytest.mark.parametrize("hits", [0, 1])
+def test_memory_date_filter_reports_partial_scan_at_window_limit(monkeypatch, hits):
+    recent = SimpleNamespace(created_at=datetime(2026, 2, 1, tzinfo=timezone.utc), is_locked=False)
+    old = SimpleNamespace(created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), is_locked=False, content="older")
+    rows = [recent] * (5000 - hits) + [old] * (hits + 1)
+
+    def read(uid, *, offset, limit, now):
+        return rows[offset : offset + limit]
+
+    monkeypatch.setattr(memory_services, "MemoryService", lambda **kw: SimpleNamespace(read=read))
+    result = memory_services.get_memories_text("uid", limit=2, end_date="2026-01-15T00:00:00Z")
+
+    if hits:
+        assert '"older"' in result
+        assert "bounded scan; more may exist" in result
+        assert "Next list offset" not in result
+    else:
+        assert "bounded scan reached its safety limit" in result
+
+
+@pytest.mark.parametrize("surface", ["rest", "chat"])
+@pytest.mark.parametrize("size, omit_last, partial", [(5001, True, True), (5001, False, True), (4999, False, False)])
+def test_memory_date_miss_distinguishes_short_page_at_cap_from_exhaustion(
+    monkeypatch, surface, size, omit_last, partial
+):
+    recent = SimpleNamespace(created_at=datetime(2026, 2, 1, tzinfo=timezone.utc), is_locked=False)
+    # The synthetic pages run back to back without real I/O to replenish the burst.
+    monkeypatch.setenv("OMI_MEMORY_READ_RETRY_BURST", "11")
+    monkeypatch.setattr(read_resilience, "_retry_allowance", read_resilience.RetryAllowance())
+    rows = [recent] * size
+    omitted = object()
+    if omit_last:
+        rows[4999] = omitted
+    if size > 5000:
+        rows[5000] = SimpleNamespace(created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), is_locked=False)
+    windows = []
+
+    def merged(self, uid, *, offset, limit, **kwargs):
+        windows.append(offset + limit)
+        return rows[offset : offset + limit]
+
+    monkeypatch.setattr(memory_service.MemoryService, "_read_merged_window", merged)
+    monkeypatch.setattr(
+        memory_service, "visible_records", lambda uid, page, **kw: [r for r in page if r is not omitted]
     )
-    visible = SimpleNamespace(
-        id="visible",
-        memory_id="visible",
-        content="use this",
-        created_at=now,
-        is_locked=False,
-        arguments={},
-    )
+    args = {"limit": 50, "end_date": "2026-01-15T00:00:00Z"}
+    if surface == "rest":
+        result = memory_services.get_memories_text("uid", **args)
+        assert windows == [*range(50, 5000, 500), 5000]
+    else:
+        result = memory_tools.get_memories_tool.invoke(
+            args, config={"configurable": {"user_id": "uid", "user_timezone": "UTC"}}
+        )
+        assert windows == [50, 550, 2200, 5000]
 
-    class _UniversalService:
-        def __init__(self, **_kwargs):
-            pass
-
-        def read_page(self, *_args, **_kwargs):
-            return SimpleNamespace(memories=[suppressed, visible], next_cursor=None, truncated=False)
-
-    monkeypatch.setattr(memory_services, "MemoryService", _UniversalService)
-    monkeypatch.setattr(memory_services, "belief_model_enabled", lambda: True)
-    sources = []
-
-    result = memory_services.get_memories_text(uid="uid", source_sink=sources)
-
-    assert "suppressed" not in result
-    assert '"use this"' in result
-    assert [source["source_id"] for source in sources] == ["visible"]
-
-
-def test_tools_rest_temporal_list_bounds_empty_continuation_pages(monkeypatch):
-    calls = []
-
-    class _UniversalService:
-        def __init__(self, **_kwargs):
-            pass
-
-        def read_page(self, *_args, **_kwargs):
-            calls.append(_kwargs)
-            return SimpleNamespace(memories=[], next_cursor=f"cursor-{len(calls)}", truncated=False)
-
-    monkeypatch.setattr(memory_services, "MemoryService", _UniversalService)
-    monkeypatch.setattr(memory_services, "belief_model_enabled", lambda: True)
-
-    result = memory_services.get_memories_text(uid="uid", limit=1)
-
-    assert len(calls) == 10
-    assert "bounded scan reached its safety limit" in result
-
-
-def test_tools_rest_temporal_list_accepts_older_page_shape_without_truncated(monkeypatch):
-    memory = SimpleNamespace(
-        id="legacy-page",
-        memory_id="legacy-page",
-        content="legacy page shape",
-        created_at=datetime(2026, 9, 14, tzinfo=timezone.utc),
-        is_locked=False,
-        arguments={},
-    )
-
-    class _UniversalService:
-        def __init__(self, **_kwargs):
-            pass
-
-        def read_page(self, *_args, **_kwargs):
-            return SimpleNamespace(memories=[memory], next_cursor=None)
-
-    monkeypatch.setattr(memory_services, "MemoryService", _UniversalService)
-    monkeypatch.setattr(memory_services, "belief_model_enabled", lambda: True)
-
-    result = memory_services.get_memories_text(uid="uid", view="history", limit=1)
-
-    assert '"legacy page shape"' in result
-    assert "Error retrieving memories" not in result
-
-
-def test_tools_rest_temporal_ranges_use_evidence_date_for_delayed_sources(monkeypatch):
-    captured_at = datetime(2026, 7, 10, tzinfo=timezone.utc)
-    processed_at = datetime(2026, 9, 14, tzinfo=timezone.utc)
-    delayed = SimpleNamespace(
-        id='delayed',
-        memory_id='delayed',
-        content='captured in July, processed in September',
-        created_at=processed_at,
-        as_of=captured_at,
-        is_locked=False,
-        arguments={},
-    )
-
-    class _UniversalService:
-        def __init__(self, **_kwargs):
-            pass
-
-        def read_page(self, *_args, **_kwargs):
-            return SimpleNamespace(memories=[delayed], next_cursor=None, truncated=False)
-
-    monkeypatch.setattr(memory_services, 'MemoryService', _UniversalService)
-    monkeypatch.setattr(memory_services, 'belief_model_enabled', lambda: True)
-    sources = []
-
-    result = memory_services.get_memories_text(
-        uid='uid',
-        view='history',
-        start_date='2026-07-01T00:00:00+00:00',
-        end_date='2026-07-31T23:59:59+00:00',
-        source_sink=sources,
-    )
-
-    assert 'captured in July' in result
-    assert sources[0]['created_at'].startswith('2026-07-10')
+    assert result.startswith("No memories found")
+    assert ("bounded scan reached its safety limit" in result) == partial

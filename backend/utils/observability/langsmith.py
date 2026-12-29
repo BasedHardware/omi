@@ -90,10 +90,9 @@ def log_langsmith_status() -> None:
         # Global tracing off but API key present - per-request tracing for chat
         logger.info(f"🔍 LangSmith: Per-request tracing (chat only)")
         logger.info(f"   Project: {project}")
-        logger.info(f"   Prompt Hub: enabled")
     else:
         logger.info(f"📊 LangSmith: DISABLED (no API key)")
-        logger.info(f"   Set LANGSMITH_API_KEY to enable tracing and prompt fetching")
+        logger.info(f"   Set LANGSMITH_API_KEY to enable tracing")
 
 
 def get_chat_tracer_callbacks(

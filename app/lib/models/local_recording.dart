@@ -1,13 +1,26 @@
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
-import 'package:omi/utils/batch_recording.dart';
+import 'package:omi/services/wals/recording_inventory.dart' show serverSyncLookbackSeconds;
+import 'package:omi/services/wals/wal.dart';
+
+/// The server transcribes audio up to this many days old, by recording time: the same lookback
+/// orphan recovery derives from ([serverSyncLookbackSeconds]), so the two cannot drift.
+const int phoneOnlyMaxAgeDays = serverSyncLookbackSeconds ~/ Duration.secondsPerDay;
+
+/// Whole days since [r] was recorded.
+int phoneOnlyAgeDays(LocalRecording r, DateTime now) => now.difference(r.startedAt).inDays;
+
+/// Whether [r] is past the server's age limit, so it can only be saved or deleted. A recording kept
+/// for on-device transcription only is never sent, so the limit does not apply to it.
+bool phoneOnlyTooOld(LocalRecording r, DateTime now) =>
+    !r.onDeviceOnly && phoneOnlyAgeDays(r, now) >= phoneOnlyMaxAgeDays;
 
 /// Lifecycle of a local recording captured in batch/offline mode.
 enum LocalRecordingState {
   /// On disk, not yet uploaded. The user can transcribe it.
   pending,
 
-  /// Upload in flight (multipart POST to /v2/sync-local-files).
+  /// Upload in flight (multipart POST to custody upload).
   uploading,
 
   /// Uploaded; the server is transcribing in the background (job reconciling).
@@ -17,13 +30,7 @@ enum LocalRecordingState {
   failed,
 }
 
-/// A recording captured in batch/offline mode and written natively to the phone
-/// as a length-prefixed `.bin` file (see [BatchRecordingInfo]).
-///
-/// Unlike a WAL it is **not** backed by the offline-sync store — the file on
-/// disk is the single source of truth and this object is derived on demand by
-/// scanning the recordings directory (fieldy-style). Uploading one turns it
-/// into a conversation. See [LocalRecordingsProvider].
+/// A Home view of a user-held custody WAL.
 class LocalRecording {
   /// The `.bin` file name. Doubles as the stable id and the relative path that
   /// `AudioPlayerUtils`/`Wal.getFilePath` resolve against the app documents dir.
@@ -50,6 +57,18 @@ class LocalRecording {
 
   final LocalRecordingState state;
 
+  /// When the server accepted the upload; null until then.
+  final DateTime? uploadedAt;
+
+  /// Whether sending it again can change a [LocalRecordingState.failed] outcome. False for a terminal
+  /// refusal (too large, outside the recovery window, unsupported audio, on-device only):
+  /// [walRetryCanHelp].
+  final bool retryCanHelp;
+
+  /// Kept for on-device transcription only (no cloud upload): it cannot be sent, so the server's
+  /// age limit does not apply to it.
+  final bool onDeviceOnly;
+
   const LocalRecording({
     required this.fileName,
     required this.filePath,
@@ -61,7 +80,34 @@ class LocalRecording {
     required this.state,
     this.geolocation,
     this.jobId,
+    this.uploadedAt,
+    this.retryCanHelp = true,
+    this.onDeviceOnly = false,
   });
+
+  factory LocalRecording.fromWal(Wal wal, {required String filePath, required int sizeBytes}) => LocalRecording(
+        fileName: wal.filePath!,
+        filePath: filePath,
+        timerStart: wal.timerStart,
+        codec: wal.codec,
+        frameSize: wal.frameSize,
+        sizeBytes: sizeBytes,
+        seconds: wal.seconds,
+        geolocation: wal.geolocation,
+        jobId: wal.jobId,
+        retryCanHelp: walRetryCanHelp(wal),
+        onDeviceOnly: wal.onDeviceOnly,
+        uploadedAt: wal.status == WalStatus.uploaded && wal.uploadedAt > 0
+            ? DateTime.fromMillisecondsSinceEpoch(wal.uploadedAt * 1000)
+            : null,
+        state: wal.isSyncing
+            ? LocalRecordingState.uploading
+            : wal.status == WalStatus.uploaded
+                ? LocalRecordingState.processing
+                : wal.retryCount > 0 || wal.status != WalStatus.miss
+                    ? LocalRecordingState.failed
+                    : LocalRecordingState.pending,
+      );
 
   String get id => fileName;
 
@@ -70,31 +116,4 @@ class LocalRecording {
   /// True while uploading or processing — playback/delete stay allowed, but a
   /// second upload must not start.
   bool get isBusy => state == LocalRecordingState.uploading || state == LocalRecordingState.processing;
-
-  /// Build from a finalized batch `.bin` file on disk. Returns null if [fileName]
-  /// isn't a parseable recording filename or the file is empty.
-  static LocalRecording? fromFile({
-    required String fileName,
-    required String filePath,
-    required int sizeBytes,
-    int? seconds,
-    Geolocation? geolocation,
-    String? jobId,
-    required LocalRecordingState state,
-  }) {
-    final info = BatchRecordingInfo.fromFileName(fileName);
-    if (info == null || sizeBytes <= 0) return null;
-    return LocalRecording(
-      fileName: fileName,
-      filePath: filePath,
-      timerStart: info.timerStart,
-      codec: info.codec,
-      frameSize: info.frameSize,
-      sizeBytes: sizeBytes,
-      seconds: seconds ?? info.estimateSeconds(sizeBytes),
-      geolocation: geolocation,
-      jobId: jobId,
-      state: state,
-    );
-  }
 }

@@ -1,0 +1,12 @@
+SELECT checkpoint, round(100.0 * on_time / eligible, 1) AS reached
+FROM (
+    SELECT 1 AS step, 'Last speech' AS checkpoint, scope_size AS on_time, scope_size AS eligible
+    FROM conversation_readiness_checkpoints WHERE window_name = 'today' AND stage_order = 3
+    UNION ALL
+    SELECT stage_order AS step, checkpoint, confirmed_count AS on_time, scope_size AS eligible
+    FROM conversation_readiness_checkpoints WHERE window_name = 'today' AND stage_order IN (3, 5, 6, 7)
+    UNION ALL
+    SELECT 12 AS step, 'Record and transcript' AS checkpoint, sum(combined_count) AS on_time, sum(eligible) AS eligible
+    FROM conversation_readiness_periods WHERE period_kind = 'today' AND cohort_name = 'all' AND audio_kind IN ('fresh', 'old')
+)
+ORDER BY step LIMIT 6

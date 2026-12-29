@@ -78,7 +78,7 @@ struct FileIndexingView: View {
           .foregroundColor(Ink.secondary)
           .multilineTextAlignment(.center)
       } else {
-        Text("All data is secure and belongs to you. Open-source verified.")
+        Text("Your files are read on this Mac and aren't uploaded. Omi is open source.")
           .scaledFont(size: OmiType.body)
           .foregroundColor(Ink.secondary)
           .multilineTextAlignment(.center)
@@ -193,7 +193,7 @@ struct FileIndexingView: View {
           Image(systemName: "brain")
             .scaledFont(size: OmiType.hero)
             .foregroundColor(Ink.hairline)
-          Text("Your knowledge graph will grow as Omi learns more about you")
+          Text("More connections appear as Omi learns about you")
             .scaledFont(size: OmiType.body)
             .foregroundColor(Ink.secondary)
             .multilineTextAlignment(.center)
@@ -553,20 +553,9 @@ struct FileIndexingView: View {
       return
     }
 
-    let service = AIUserProfileService.shared
-    let existingProfile = await service.getLatestProfile()
-
-    if let existing = existingProfile, let profileId = existing.id {
-      // Append to existing profile
-      let updated = existing.profileText + "\n\n--- File Exploration Insights ---\n" + lastAIMessage.text
-      let success = await service.updateProfileText(id: profileId, newText: updated)
-      log("FileIndexingView: Appended exploration to AI profile (success=\(success))")
-    } else {
-      // No profile exists yet — create one via generation, or save directly
-      // For now, trigger a full generation which will pick up the new data
-      log("FileIndexingView: No existing AI profile, triggering generation")
-      _ = try? await service.generateProfile()
-    }
+    // The backend owns the profile: append to it, or start it with this exploration.
+    let success = await AIUserProfileService.shared.appendExploration(lastAIMessage.text)
+    log("FileIndexingView: Saved exploration to AI profile (success=\(success))")
   }
 
   /// Inject a collapsible discovery card into the chat with the full AI exploration text

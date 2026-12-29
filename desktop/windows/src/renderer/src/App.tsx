@@ -11,7 +11,6 @@ import { DbRecoveryNotice } from './components/ui/DbRecoveryNotice'
 import { DegradedModeNotice } from './components/ui/DegradedModeNotice'
 import { RewindCaptureNotice } from './components/ui/RewindCaptureNotice'
 import { ToastHost } from './components/ui/ToastHost'
-import { purgeAppMemoriesOnce } from './lib/appMemories'
 import { AppStateProvider } from './state/AppStateProvider'
 import { useAppState } from './state/appState'
 import { SourcePicker } from './components/SourcePicker'
@@ -51,6 +50,8 @@ import { refreshIfStale } from './lib/voice/autoModelSelector'
 import { refreshAboutUserCard, resetAboutUserCard } from './lib/voice/aboutUser'
 import { refreshUserVocabulary, resetUserVocabulary } from './lib/ptt/userVocabulary'
 import { trackEvent } from './lib/analytics'
+import { requestWhatsNew } from './lib/whatsNew'
+import { SignLanguageOverlayGate } from './components/signLanguage/SignOverlay'
 
 // The overlay, insight-toast, and hidden capture windows load this same bundle at
 // their own hash routes. Window-singleton hosts (tray state, auth-change fan-out)
@@ -70,16 +71,6 @@ function AppShellInner(): React.JSX.Element {
   useEffect(() => {
     window.omi?.setTitleBarSurface?.(isHome)
   }, [isHome])
-
-  // JIT evidence navigation is routed by the main process so the insight toast
-  // cannot manufacture or dereference an href in its secondary window.
-  useEffect(() => {
-    if (IS_SECONDARY_WINDOW) return
-    return window.omi.onRewindFocusFrame((frameId) => {
-      if (!Number.isInteger(frameId) || frameId < 0) return
-      navigate(`/rewind?frame_id=${encodeURIComponent(String(frameId))}`)
-    })
-  }, [navigate])
 
   // Honor the one-shot destination requested when onboarding completes. The
   // shell mounts at /home after the
@@ -138,6 +129,8 @@ function AppShellInner(): React.JSX.Element {
       <AppChrome>
         <MainViews />
       </AppChrome>
+      {/* Only renders while Settings → General → Sign-language translation is on. */}
+      <SignLanguageOverlayGate />
       <SourcePicker
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
@@ -197,13 +190,6 @@ function useMicaChrome(): void {
 }
 
 function AppShell(): React.JSX.Element {
-  // One-time cleanup of legacy "Uses <App>" memories (macOS parity — app data
-  // lives in the local KG, not in memories). Guarded internally so it runs at
-  // most once per install; best-effort, never blocks the UI.
-  useEffect(() => {
-    void purgeAppMemoriesOnce()
-  }, [])
-
   return (
     <AppStateProvider>
       <AppShellInner />
@@ -309,6 +295,13 @@ function App(): React.JSX.Element {
     }
   }, [])
 
+  // The pop-up after an update, a few seconds in so it does not compete with startup.
+  useEffect(() => {
+    if (IS_SECONDARY_WINDOW || loading) return
+    const timer = setTimeout(() => void requestWhatsNew(), 6000)
+    return () => clearTimeout(timer)
+  }, [loading])
+
   if (loading) {
     return (
       <div className="app-canvas flex h-full items-center justify-center">
@@ -350,6 +343,8 @@ function App(): React.JSX.Element {
               <>
                 <TitleBar variant="overlay" />
                 <Login />
+                {/* The shell's host is not mounted here; a failed sign-in still has to say so. */}
+                <ToastHost />
               </>
             )
           }

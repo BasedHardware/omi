@@ -1,0 +1,69 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "review",
+  "id": "review-changes-expired-cursor",
+  "rules": [
+    "review.changes.invalid_cursor"
+  ],
+  "given": {
+    "clock": "2026-12-11T08:00:00Z",
+    "id_seed": 32,
+    "firestore": {
+      "users/uid-test-review-a2/review_changes/cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-10-01T00:00:00Z"
+          },
+          "change": {
+            "mapValue": {
+              "fields": {
+                "change_id": {
+                  "stringValue": "old"
+                },
+                "created_at": {
+                  "timestampValue": "2026-10-01T00:00:00Z"
+                },
+                "kind": {
+                  "stringValue": "title_conversation"
+                },
+                "title": {
+                  "stringValue": "Synthetic title edit"
+                },
+                "edit_kind": {
+                  "stringValue": "title"
+                },
+                "before": {
+                  "stringValue": "R\u00e9sum\u00e9"
+                },
+                "after": {
+                  "stringValue": "Recap"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "redis": {},
+    "providers": []
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/review/changes",
+    "query": [
+      [
+        "cursor",
+        "old"
+      ]
+    ],
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review-a2"
+      ]
+    ],
+    "json": null
+  },
+  "normalize": [],
+  "then": null
+}

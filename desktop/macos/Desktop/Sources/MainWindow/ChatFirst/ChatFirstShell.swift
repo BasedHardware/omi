@@ -193,6 +193,8 @@ struct ChatFirstShell: View {
       DailyRecapPage(ref: ref, navigation: navigation)
         .accessibilityIdentifier("chat-first-route-daily-recap")
         .onAppear { navigation.markRouteVisible(navigation.route) }
+        // Every day shares one route name, so the page needs the day in its identity.
+        .id(ref)
     }
   }
 
@@ -506,6 +508,9 @@ private struct ChatFirstMemoryHubHost: View {
       onOpenConversationRecord: { conversation in
         destinationRawValue = MemoryHubDestination.conversations.rawValue
         navigation.open(conversation: conversation, destination: .memories)
+      },
+      onOpenActivityConversation: { conversation in
+        Task { await navigation.openSpineConversation(conversation) }
       },
       initialConversation: navigation.pendingConversation ?? captureRepository.selectedCapture,
       initialCaptureMomentTimestamp: captureMoment,

@@ -159,7 +159,7 @@ class _LanguageSettingsPageState extends State<LanguageSettingsPage> {
     PlatformManager.instance.analytics.pageOpened('Language Settings');
 
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.languageTitle)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(context.l10n.languageTitle)),
       body: Consumer4<HomeProvider, UserProvider, CaptureProvider, LocaleProvider>(
         builder: (context, homeProvider, userProvider, captureProvider, localeProvider, _) {
           return SingleChildScrollView(

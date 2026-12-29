@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/services/app_review_service.dart';
 import 'package:omi/widgets/app_review_prompt.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -9,10 +12,26 @@ import 'package:share_plus/share_plus.dart';
 import 'package:omi/backend/http/api/conversations.dart' as conversations_api;
 import 'package:omi/backend/http/api/users.dart'
     show deleteDailySummary, getDailySummary, regenerateDailySummary, setDailySummaryVisibility;
+import 'package:omi/backend/http/api/conversations.dart' show ConversationApi;
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/http/api/review.dart' as review_api;
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
+import 'package:omi/backend/schema/review.dart';
+import 'package:omi/env/env.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
+import 'package:omi/pages/activity/change_batches.dart';
+import 'package:omi/pages/conversations/background_conversations.dart';
+import 'package:omi/pages/action_items/day_tasks_page.dart';
 import 'package:omi/pages/conversation_detail/maps_util.dart';
+import 'package:omi/pages/conversations/day_conversations_page.dart';
+import 'package:omi/pages/conversations/widgets/daily_summaries_list.dart' show parseRecapDate;
 import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/settings/day_page_sections.dart';
+import 'package:omi/pages/settings/recap_metric_pages.dart';
+import 'package:omi/services/recap_events.dart';
 import 'package:omi/utils/daily_summary_journey.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/share_links.dart';
 import 'package:omi/utils/share_sheet.dart';
@@ -25,7 +44,20 @@ class DailySummaryDetailPage extends StatefulWidget {
   final String summaryId;
   final DailySummary? summary; // Can pass directly if already loaded
 
-  const DailySummaryDetailPage({super.key, required this.summaryId, this.summary});
+  final DayConversationsFetcher? dayConversationsFetcher;
+  final DayTasksFetcher? dayTasksFetcher;
+
+  /// The changes Dream made, for the day's one-line note; defaults to `GET /v1/review/changes`.
+  final Future<ApiResult<ReviewChangesPage>> Function({String? cursor})? loadChanges;
+
+  const DailySummaryDetailPage({
+    super.key,
+    required this.summaryId,
+    this.summary,
+    this.dayConversationsFetcher,
+    this.dayTasksFetcher,
+    this.loadChanges,
+  });
 
   @override
   State<DailySummaryDetailPage> createState() => _DailySummaryDetailPageState();
@@ -34,9 +66,19 @@ class DailySummaryDetailPage extends StatefulWidget {
 class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with SingleTickerProviderStateMixin {
   DailySummary? _summary;
   bool _isLoading = true;
+  bool _loadFailed = false;
   bool _isSharing = false;
   bool _isDeleting = false;
   bool _isRegenerating = false;
+
+  /// The day's background conversations: Home leaves them out, so the recap lists them.
+  List<ServerConversation> _background = const [];
+
+  /// The day's other conversations, newest first: the Day page's Conversations section.
+  List<ServerConversation> _dayConversations = const [];
+
+  /// What Dream changed that day (changes not undone), for the one-line note.
+  ({int people, int other}) _dreamCounts = (people: 0, other: 0);
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
 
@@ -67,10 +109,23 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
         date: widget.summary!.date,
         source: 'direct',
       );
+      _loadBackground(widget.summary!);
+      _loadDreamChanges(widget.summary!);
       return;
     }
 
-    final summary = await getDailySummary(widget.summaryId);
+    final DailySummary? summary;
+    try {
+      summary = await getDailySummary(widget.summaryId);
+    } catch (e) {
+      Logger.debug('Daily summary did not load: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _loadFailed = true;
+      });
+      return;
+    }
     if (mounted) {
       setState(() {
         _summary = summary;
@@ -84,20 +139,39 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
           date: summary.date,
           source: 'api_fetch',
         );
+        _loadBackground(summary);
+        _loadDreamChanges(summary);
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: OmiColors.surface0,
-      body: _isLoading
-          ? const OmiLoadingState()
-          : _summary == null
-              ? _buildNotFound()
-              : _buildContent(),
+    return PopScope<Object?>(
+      onPopInvokedWithResult: _offerProAfterRecap,
+      child: Scaffold(
+        backgroundColor: OmiColors.surface0,
+        // Elsewhere the recap's own header, which scrolls away, holds them.
+        appBar: OmiSideRail.shownIn(context)
+            ? OmiPageBar(
+                leading: const OmiBackButton(),
+                actions: _summary == null ? null : _actions(context),
+              )
+            : null,
+        body: _isLoading
+            ? const OmiLoadingState()
+            : _summary == null
+                ? (_loadFailed ? _buildLoadFailed() : _buildNotFound())
+                : _buildContent(),
+      ),
     );
+  }
+
+  /// The reader left a recap they read (deleting it, or finding it empty, is not reading it). The page
+  /// is going away, so the offer opens from its navigator.
+  void _offerProAfterRecap(bool didPop, Object? result) {
+    if (!didPop || result != null || _isDeleting || (_summary?.overview.trim() ?? '').isEmpty) return;
+    unawaited(ValueMomentPaywall.proMoment(Navigator.of(context).context, ProMoment.dailyRecap));
   }
 
   Future<void> _shareSummary() async {
@@ -153,11 +227,13 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
 
       if (conversation != null) {
         routeToPage(context, ConversationDetailPage(conversation: conversation));
+      } else {
+        OmiFeedback.error(context, context.l10n.couldNotLoadPage);
       }
     } catch (e) {
       if (!mounted) return;
       Navigator.pop(context); // Dismiss loading
-      OmiFeedback.error(context, context.l10n.somethingWentWrong);
+      OmiFeedback.error(context, context.l10n.couldNotLoadPage);
     }
   }
 
@@ -168,6 +244,8 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
     setState(() => _isDeleting = true);
 
     final success = await deleteDailySummary(widget.summaryId);
+    // Announce before the mounted check: every recap surface must drop it, even if this page is gone.
+    if (success) announceRecapDeleted(widget.summaryId);
     if (!mounted) return;
 
     final summary = _summary;
@@ -179,7 +257,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
         source: analyticsSource,
       );
       OmiFeedback.confirm(context, context.l10n.recapDeletedSnackbar);
-      Navigator.pop(context, {'deleted': true, 'summaryId': widget.summaryId});
+      omiPop(context, {'deleted': true, 'summaryId': widget.summaryId});
     } else {
       PlatformManager.instance.analytics.dailySummaryDeleteFailed(
         summaryId: widget.summaryId,
@@ -277,6 +355,29 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
     }
   }
 
+  Widget _buildLoadFailed() {
+    return SafeArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const OmiBackButton(),
+          Expanded(
+            child: OmiErrorState(
+              message: context.l10n.checkConnectionTryAgain,
+              onRetry: () {
+                setState(() {
+                  _isLoading = true;
+                  _loadFailed = false;
+                });
+                _loadSummary();
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildNotFound() {
     return SafeArea(
       child: Column(
@@ -290,7 +391,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
               action: OmiButton.secondary(
                 label: context.l10n.goBack,
                 size: OmiButtonSize.compact,
-                onPressed: () => Navigator.pop(context),
+                onPressed: () => omiPop(context),
               ),
             ),
           ),
@@ -311,7 +412,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
           slivers: [
             _buildHeader(summary),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
+              padding: EdgeInsets.fromLTRB(20, 0, 20, OmiPanes.scrollEnd(context, 100)),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
                   _buildOverviewCard(summary),
@@ -339,6 +440,23 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
                     _buildKnowledgeNuggetsSection(summary),
                   ],
                   if (summary.locations.isNotEmpty) ...[const SizedBox(height: 32), _buildLocationsMap(summary)],
+                  if (_dreamCounts.people > 0 || _dreamCounts.other > 0) ...[
+                    const SizedBox(height: 32),
+                    DreamDayRow(
+                      people: _dreamCounts.people,
+                      other: _dreamCounts.other,
+                      onReview: () => openActivityLog(context, source: 'day_page'),
+                    ),
+                  ],
+                  if (_dayConversations.isNotEmpty) ...[
+                    const SizedBox(height: 32),
+                    DayConversationsSection(
+                      title: _buildSectionTitle(context.l10n.conversations),
+                      conversations: _dayConversations,
+                      onRetried: () => _loadBackground(summary),
+                    ),
+                  ],
+                  if (_background.isNotEmpty) ...[const SizedBox(height: 32), _buildBackgroundSection()],
                 ]),
               ),
             ),
@@ -348,27 +466,32 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
     );
   }
 
-  Widget _buildHeader(DailySummary summary) {
-    return SliverAppBar(
-      expandedHeight: 150,
-      pinned: true,
-      backgroundColor: OmiColors.surface0,
-      leading: Center(child: OmiBackButton.circled(fillColor: OmiColors.surface3)),
-      actions: [
+  /// Share and More: in the header, or in iPhone Duo's side rail.
+  List<Widget> _actions(BuildContext context, {Color? fill}) => [
         OmiIconButton.filled(
           icon: _isSharing ? const OmiSpinner(size: OmiSpinnerSize.small) : const Icon(Icons.share_outlined),
           label: context.l10n.share,
-          fillColor: OmiColors.surface3,
+          fillColor: fill,
           onPressed: _isSharing ? null : _shareSummary,
         ),
         OmiIconButton.filled(
           icon: _isDeleting ? const OmiSpinner(size: OmiSpinnerSize.small) : const Icon(Icons.more_horiz),
           label: context.l10n.moreOptions,
-          fillColor: OmiColors.surface3,
+          fillColor: fill,
           onPressed: _isDeleting ? null : _showActionsSheet,
         ),
-        const SizedBox(width: 8),
-      ],
+      ];
+
+  Widget _buildHeader(DailySummary summary) {
+    final rail = OmiSideRail.shownIn(context);
+    return SliverAppBar(
+      expandedHeight: rail ? 104 : 150,
+      toolbarHeight: rail ? 0 : kToolbarHeight,
+      automaticallyImplyLeading: false,
+      pinned: !rail,
+      backgroundColor: OmiColors.surface0,
+      leading: rail ? null : Center(child: OmiBackButton.circled(fillColor: OmiColors.surface3)),
+      actions: rail ? null : [..._actions(context, fill: OmiColors.surface3), const SizedBox(width: 8)],
       flexibleSpace: FlexibleSpaceBar(
         background: Container(
           decoration: BoxDecoration(
@@ -376,7 +499,8 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               // Neutral header wash (INV-UI-1: no purple).
-              colors: [OmiColors.surface2, OmiColors.surface0],
+              // Beside the side rail the header starts below the screen's edge, where a wash would show as a box.
+              colors: [rail ? OmiColors.surface0 : OmiColors.surface2, OmiColors.surface0],
             ),
           ),
           child: SafeArea(
@@ -388,9 +512,11 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   const Spacer(),
-                  // Date above emoji and title
+                  // What the recap covers above emoji and title: its window, or the day on older recaps.
                   Text(
-                    summary.formattedDate,
+                    summary.hasWindow
+                        ? OmiDateFormat.of(context).windowRange(summary.windowStart!, summary.windowEnd!)
+                        : summary.formattedDate,
                     style: TextStyle(
                       color: OmiColors.textPrimary.withValues(alpha: 0.6),
                       fontSize: 13,
@@ -433,17 +559,61 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
   }
 
   Widget _buildStatsRow(DailySummary summary) {
+    final l10n = context.l10n;
+    final recapDay = parseRecapDate(summary.date);
+    final stats = summary.stats;
+    // Older calendar-day recaps carry no conversation list; they keep the day pages.
+    final listed = summary.conversationRefs.isNotEmpty;
+    final memories = stats.memoriesCreated ?? summary.memoriesLearned.length;
     final items = <Widget>[
-      _buildStatItem(FontAwesomeIcons.message, '${summary.stats.totalConversations}'),
-      _buildStatItem(FontAwesomeIcons.clock, summary.stats.formattedDuration),
-      _buildStatItem(FontAwesomeIcons.circleCheck, '${summary.stats.actionItemsCount}'),
+      _buildStatItem(
+        FontAwesomeIcons.message,
+        '${summary.conversationCount}',
+        key: const ValueKey('recap_conversations_stat'),
+        semanticsLabel: l10n.conversationCount(summary.conversationCount),
+        onTap: listed
+            ? () => routeToPage(context, RecapConversationsPage(summary: summary))
+            : recapDay == null
+                ? null
+                : () => routeToPage(
+                    context, DayConversationsPage(date: recapDay, fetchConversations: widget.dayConversationsFetcher)),
+      ),
+      _buildStatItem(
+        FontAwesomeIcons.clock,
+        stats.formattedDuration,
+        key: const ValueKey('recap_recorded_stat'),
+        semanticsLabel: '${l10n.recapRecordedTitle}, ${stats.formattedDuration}',
+        onTap: listed ? () => routeToPage(context, RecapRecordedPage(summary: summary)) : null,
+      ),
+      _buildStatItem(
+        FontAwesomeIcons.circleCheck,
+        '${stats.actionItemsCount}',
+        key: const ValueKey('recap_tasks_stat'),
+        semanticsLabel: l10n.tasksCountLabel(stats.actionItemsCount),
+        onTap: summary.hasWindow
+            ? () => routeToPage(context, RecapTasksPage(summary: summary))
+            : recapDay == null
+                ? null
+                : () => routeToPage(context, DayTasksPage(date: recapDay, fetchTasks: widget.dayTasksFetcher)),
+      ),
+      if (memories > 0)
+        _buildStatItem(
+          FontAwesomeIcons.brain,
+          '$memories',
+          key: const ValueKey('recap_memories_stat'),
+          semanticsLabel: '${l10n.memories}, $memories',
+          onTap: () => routeToPage(context, RecapMemoriesPage(summary: summary)),
+        ),
+      // Screen time exists only for people who run Omi for Mac.
+      if ((stats.watchingMinutes ?? 0) > 0)
+        _buildStatItem(
+          FontAwesomeIcons.eye,
+          stats.formattedWatchingDuration!,
+          key: const ValueKey('recap_screen_time_stat'),
+          semanticsLabel: '${l10n.recapScreenTimeTitle}, ${stats.formattedWatchingDuration}',
+          onTap: () => routeToPage(context, RecapScreenTimePage(summary: summary)),
+        ),
     ];
-    if ((summary.stats.watchingMinutes ?? 0) > 0) {
-      items.add(_buildStatItem(FontAwesomeIcons.eye, summary.stats.formattedWatchingDuration!));
-    }
-    if ((summary.stats.proactiveMoments ?? 0) > 0) {
-      items.add(_buildStatItem(FontAwesomeIcons.bell, '${summary.stats.proactiveMoments}'));
-    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = items.length > 3 ? 3 : items.length;
@@ -457,10 +627,11 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
     );
   }
 
-  Widget _buildStatItem(FaIconData icon, String value) {
-    return Container(
+  Widget _buildStatItem(FaIconData icon, String value, {Key? key, VoidCallback? onTap, String? semanticsLabel}) {
+    final tile = Container(
+      constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
       padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
-      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(16)),
+      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -470,7 +641,24 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
             value,
             style: TextStyle(color: OmiColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600),
           ),
+          if (onTap != null) ...[
+            const SizedBox(width: OmiSpacing.xxs),
+            Icon(Icons.chevron_right, color: OmiColors.textTertiary, size: 14),
+          ],
         ],
+      ),
+    );
+    if (onTap == null) {
+      return KeyedSubtree(key: key, child: tile);
+    }
+    return Semantics(
+      key: key,
+      button: true,
+      label: semanticsLabel,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: OmiRadius.lgAll,
+        child: InkWell(borderRadius: OmiRadius.lgAll, onTap: onTap, child: tile),
       ),
     );
   }
@@ -743,6 +931,86 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
           );
         }),
       ],
+    );
+  }
+
+  Future<void> _loadBackground(DailySummary summary) async {
+    final day = parseRecapDate(summary.date);
+    if (day == null) return;
+    final (start, end) = dayDateBounds(day);
+    final fetch = widget.dayConversationsFetcher ??
+        fetchRecapBackgroundConversations(ConversationApi(baseUrl: Env.apiBaseUrl ?? ''));
+    try {
+      final result = await fetch(startDate: start, endDate: end);
+      if (!mounted || !result.ok) return;
+      setState(() {
+        _background = result.items.where(leftToDailyRecap).toList();
+        _dayConversations = result.items.where((c) => !leftToDailyRecap(c) && !c.deleted && !c.discarded).toList()
+          ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+      });
+    } catch (_) {
+      // The section is a convenience; the recap reads fine without it.
+    }
+  }
+
+  /// The newest page of Dream's changes covers the last days; an older recap simply shows no note.
+  /// Accounts outside the Review cohort get 404 and no note.
+  Future<void> _loadDreamChanges(DailySummary summary) async {
+    final day = parseRecapDate(summary.date);
+    if (day == null) return;
+    final result = await (widget.loadChanges ?? review_api.getReviewChanges)();
+    if (!mounted || result is! ApiSuccess<ReviewChangesPage>) return;
+    setState(() => _dreamCounts = dayChangeCounts(result.data.changes, day));
+  }
+
+  Widget _buildBackgroundSection() {
+    final l10n = context.l10n;
+    return Column(
+      key: const ValueKey('recap_background_section'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionTitle(l10n.recapInTheBackground),
+        const SizedBox(height: 12),
+        Container(
+          decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
+          child: Column(
+            children: [
+              for (var i = 0; i < _background.length; i++)
+                _buildBackgroundRow(_background[i], last: i == _background.length - 1),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBackgroundRow(ServerConversation conversation, {required bool last}) {
+    final seconds = conversation.getDurationInSeconds();
+    final length = OmiDuration.compact(seconds < 60 ? seconds : (seconds ~/ 60) * 60, context.l10n);
+    final title = conversation.structured.title.trim();
+    return InkWell(
+      onTap: () => routeToPage(context, ConversationDetailPage(conversation: conversation)),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          border: last ? null : Border(bottom: BorderSide(color: OmiColors.border, width: 0.5)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(length, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+          ],
+        ),
+      ),
     );
   }
 

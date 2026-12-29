@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
+import 'package:omi/services/app_review_service.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/waveform_painter.dart';
@@ -31,7 +34,7 @@ class _RecordingDetailSheet extends StatefulWidget {
   State<_RecordingDetailSheet> createState() => _RecordingDetailSheetState();
 }
 
-class _RecordingDetailSheetState extends State<_RecordingDetailSheet> {
+class _RecordingDetailSheetState extends State<_RecordingDetailSheet> with WidgetsBindingObserver {
   List<double>? _waveform;
   bool _loadingWaveform = false;
   Timer? _ticker;
@@ -40,21 +43,63 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadWaveform();
-    _ticker = Timer.periodic(const Duration(milliseconds: 200), (_) {
-      if (mounted && (_provider?.isPlaying(widget.recording) ?? false)) setState(() {});
-    });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _provider = context.read<LocalRecordingsProvider>();
+    final provider = context.read<LocalRecordingsProvider>();
+    if (!identical(provider, _provider)) {
+      _provider?.removeListener(_syncTicker);
+      _provider = provider..addListener(_syncTicker);
+    }
+    _syncTicker();
+  }
+
+  /// Where the finger holds the playhead (0 to 1); null when nobody drags. Until the player has
+  /// moved there, its own position would pull the playhead back.
+  double? _scrub;
+
+  Future<void> _endScrub(LocalRecordingsProvider provider, Duration total) async {
+    final released = _scrub;
+    if (released == null) return;
+    try {
+      await provider.seekTo(total * released);
+    } finally {
+      if (mounted && _scrub == released) setState(() => _scrub = null);
+    }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _syncTicker();
+
+  /// The 5 Hz position tick runs only while this recording plays and the app is in front.
+  void _syncTicker() {
+    final active = mounted &&
+        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) == AppLifecycleState.resumed &&
+        (_provider?.isPlaying(widget.recording) ?? false);
+    if (!active) {
+      _scrub = null;
+      _ticker?.cancel();
+      _ticker = null;
+      return;
+    }
+    _ticker ??= Timer.periodic(const Duration(milliseconds: 200), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @visibleForTesting
+  bool get tickerActive => _ticker != null;
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _provider?.removeListener(_syncTicker);
     _ticker?.cancel();
+    _ticker = null;
     if (_provider != null && _provider!.isPlaying(widget.recording)) {
       _provider!.togglePlayback(widget.recording);
     }
@@ -96,8 +141,13 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> {
         final total = provider.totalDuration.inMilliseconds > 0 && isPlaying
             ? provider.totalDuration
             : Duration(seconds: rec.seconds);
-        final position = isPlaying ? provider.currentPosition : Duration.zero;
-        final progress = isPlaying ? provider.playbackProgress.clamp(0.0, 1.0) : 0.0;
+        final scrub = isPlaying ? _scrub : null;
+        final position = scrub != null
+            ? total * scrub
+            : isPlaying
+                ? provider.currentPosition
+                : Duration.zero;
+        final progress = scrub ?? (isPlaying ? provider.playbackProgress.clamp(0.0, 1.0) : 0.0);
 
         return Stack(
           children: [
@@ -176,13 +226,25 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> {
                     ],
                   ),
                   const SizedBox(height: 32),
-                  OmiButton.secondary(
-                    label: rec.isBusy ? l10n.syncStatusUploaded : l10n.processNow,
-                    icon: Icons.cloud_upload_outlined,
-                    isLoading: rec.isBusy,
-                    expand: true,
-                    onPressed: rec.isBusy ? null : () => _handleTranscribe(provider, rec),
-                  ),
+                  // Past the server's age limit it can only be played, shared or deleted.
+                  if (rec.onDeviceOnly)
+                    Text(l10n.onDeviceAudioWaiting,
+                        textAlign: TextAlign.center, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary))
+                  else if (phoneOnlyTooOld(rec, clock.now()))
+                    Text(
+                      l10n.phoneOnlyTooOld,
+                      key: const ValueKey('recording_detail_too_old'),
+                      textAlign: TextAlign.center,
+                      style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                    )
+                  else
+                    OmiButton.secondary(
+                      label: rec.isBusy ? l10n.syncStatusUploaded : l10n.processNow,
+                      icon: Icons.cloud_upload_outlined,
+                      isLoading: rec.isBusy,
+                      expand: true,
+                      onPressed: rec.isBusy ? null : () => _handleTranscribe(provider, rec),
+                    ),
                   const SizedBox(height: OmiSpacing.lg),
                 ],
               ),
@@ -213,16 +275,16 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> {
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        void seek(double dx) {
-          if (total.inMilliseconds <= 0) return;
-          final p = (dx / constraints.maxWidth).clamp(0.0, 1.0);
-          provider.seekTo(Duration(milliseconds: (p * total.inMilliseconds).round()));
-        }
+        double fraction(double dx) => (dx / constraints.maxWidth).clamp(0.0, 1.0);
+        final canSeek = isPlaying && total.inMilliseconds > 0;
 
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: isPlaying ? (d) => seek(d.localPosition.dx) : null,
-          onHorizontalDragUpdate: isPlaying ? (d) => seek(d.localPosition.dx) : null,
+          onTapUp: canSeek ? (d) => provider.seekTo(total * fraction(d.localPosition.dx)) : null,
+          // The playhead and the time follow the finger; the audio seeks once, on release.
+          onHorizontalDragUpdate: canSeek ? (d) => setState(() => _scrub = fraction(d.localPosition.dx)) : null,
+          onHorizontalDragEnd: canSeek ? (_) => _endScrub(provider, total) : null,
+          onHorizontalDragCancel: canSeek ? () => setState(() => _scrub = null) : null,
           child: SizedBox(
             width: double.infinity,
             height: double.infinity,
@@ -294,9 +356,13 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> {
     switch (outcome) {
       case LocalUploadOutcome.fairUseLimited:
         OmiFeedback.error(context, context.l10n.fairUseBudgetExhausted);
+      case LocalUploadOutcome.planRefused:
+        OmiFeedback.error(context, context.l10n.phoneKeptAudioUnsupported);
       case LocalUploadOutcome.backendBusy:
+        unawaited(AppReviewService().recordBadExperience(AppReviewBadExperience.captureFailure));
         OmiFeedback.error(context, context.l10n.msgUploadFileFailed);
       case LocalUploadOutcome.failed:
+        unawaited(AppReviewService().recordBadExperience(AppReviewBadExperience.captureFailure));
         OmiFeedback.error(context, context.l10n.anErrorOccurredTryAgain);
       case LocalUploadOutcome.busy:
         break;

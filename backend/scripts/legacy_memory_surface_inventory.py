@@ -7,7 +7,7 @@
 This is deliberately a source/resource inventory, not a runtime probe.  It
 reads only checked-in files, emits paths/lines/classifications (never source
 text), and has no database, network, model, or user-data dependency.  The
-baseline records the current debt while the JIT-processing migration is in
+baseline records the current debt while the legacy memory-surface retirement is in
 flight: a class may shrink, but a new reference in a tracked class fails the
 ratchet.
 """
@@ -87,7 +87,7 @@ RULES: tuple[InventoryRule, ...] = (
             "backend/utils/conversations/process_conversation.py",
             "backend/routers/conversations.py",
             "backend/routers/listen/conversations.py",
-            "backend/utils/sync/pipeline.py",
+            "backend/utils/sync/legacy_segment_core.py",
             "backend/routers/developer.py",
             "backend/utils/conversations/merge_conversations.py",
         ),
@@ -100,7 +100,6 @@ RULES: tuple[InventoryRule, ...] = (
         (
             "backend/utils/memory/*.py",
             "backend/jobs/short_term_lifecycle_worker.py",
-            "backend/modal/memory_maintenance_job.py",
             "backend/routers/memory_admin.py",
             "backend/database/product_memory_items.py",
         ),
@@ -112,19 +111,20 @@ RULES: tuple[InventoryRule, ...] = (
         "consolidation_promotion",
         (
             "backend/utils/memory/*.py",
-            "backend/modal/memory_maintenance_job.py",
             "backend/scripts/memory-continuity-gauntlet.py",
         ),
         CONSOLIDATION_PROMOTION_MARKER,
         "consolidation_symbol",
         ("reader", "writer", "job"),
     ),
+    # The backend owner of users/{uid}.ai_user_profile (routers/users.py,
+    # database/users.py, utils/llm/ai_user_profile.py, utils/ai_profile_refresh.py)
+    # is not tracked: David ruled on 2026-11-16 that the backend owns the one
+    # profile for every client. Client-side generation and storage stay tracked
+    # and keep shrinking.
     InventoryRule(
         "profile_synthesis",
         (
-            "backend/routers/users.py",
-            "backend/database/users.py",
-            "backend/utils/llm/ai_user_profile.py",
             "backend/routers/mcp.py",
             "backend/routers/mcp_sse.py",
             "desktop/macos/Desktop/Sources/ProactiveAssistants/Services/AIUserProfileService.swift",
@@ -155,9 +155,7 @@ RULES: tuple[InventoryRule, ...] = (
     InventoryRule(
         "maintenance_resources",
         (
-            ".github/workflows/gcp_memory_maintenance_job*.yml",
             "backend/deploy/runtime_env/*.yaml",
-            "backend/scripts/validate_memory_maintenance_scheduler.py",
             "backend/runtime_images.json",
         ),
         r"memory-maintenance-job|memory-maintenance-hourly|MEMORY_CANONICAL_(?:MAINTENANCE|CONSOLIDATION)|short_term_lifecycle",
@@ -194,6 +192,11 @@ def _is_canonical_promotion_metadata(line: str, match: re.Match[str]) -> bool:
     if match.group(0) != "promotion":
         return False
     start, end = match.span()
+    # A literal canonical-apply payload key is metadata, not a lifecycle
+    # implementation. Identifiers/imports/calls with this prefix stay inventoried.
+    for field in re.finditer(r"[\"']promotion_audit[\"']\s*:", line):
+        if start == field.start() + 1:
+            return True
 
     def is_identifier(character: str) -> bool:
         return character.isalnum() or character == "_"
@@ -372,6 +375,22 @@ def load_baseline_from_ref(
     return parse_baseline(payload)
 
 
+def stale_baseline_keys(baseline: Mapping[str, int], root: Path = ROOT) -> list[str]:
+    """Baseline keys whose path no longer exists; they must be deleted, not left to rot.
+
+    A key whose top-level directory is absent (a cone-mode sparse checkout) is
+    not judged: its path is out of cone, not deleted.
+    """
+
+    stale = []
+    for key in baseline:
+        relative = key.rsplit("|", 1)[-1]
+        top_level = relative.split("/", 1)[0] if "/" in relative else ""
+        if (root / top_level).is_dir() and not (root / relative).exists():
+            stale.append(key)
+    return sorted(stale)
+
+
 def evaluate_ratchet(
     current: Mapping[str, int],
     baseline: Mapping[str, int],
@@ -400,6 +419,7 @@ def report(
     baseline = load_baseline(baseline_path)
     base_baseline = load_baseline_from_ref(base_ref, root=root) if base_ref else None
     growth, shrinkage = evaluate_ratchet(current, baseline, base_baseline=base_baseline)
+    growth.extend(f"stale baseline path (delete this key): {key}" for key in stale_baseline_keys(baseline, root))
     return {
         "baseline": str(baseline_path.relative_to(root).as_posix()),
         "base_ref": base_ref,

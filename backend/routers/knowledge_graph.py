@@ -1,4 +1,6 @@
+from utils.generated_compute import generated_compute_allowed, require_generated_compute, generated_compute_configured
 import importlib
+import logging
 import sys
 from enum import Enum
 
@@ -11,12 +13,13 @@ from database._client import get_firestore_client
 from database.auth import get_user_name
 from utils.memory import canonical_graph as canonical_graph_service
 from utils.memory.memory_service import MemoryService
+from utils.memory.v3.account_generation_source import V3AccountGenerationFailureReason
 from utils.executors import db_executor, llm_executor, run_blocking
 from utils.observability.fallback import record_fallback
 from utils.other import endpoints as auth
-from utils.subscription import is_trial_paywalled
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 Payload = Dict[str, Any]
 MemoryPayloads = List[Payload]
 RebuildKnowledgeGraph = Callable[[str, MemoryPayloads, str], Payload]
@@ -28,6 +31,14 @@ CANONICAL_GRAPH_MUTATION_CONFLICT = (
 CANONICAL_GRAPH_STATE_UNVERIFIED = (
     "Knowledge graph state could not be verified right now, so it was left untouched. Please try again."
 )
+_CANONICAL_READ_FAILURE_REASONS = frozenset(reason.value for reason in V3AccountGenerationFailureReason) | {
+    'malformed_memory_state_head',
+    'missing_cursor_secret',
+    'cursor_encoding_failed',
+    'malformed_cursor_boundary',
+    'missing_cursor_boundary',
+    'canonical_revision_changed_during_read',
+}
 
 
 def _knowledge_graph_llm_module() -> Any:
@@ -237,7 +248,21 @@ def get_canonical_knowledge_graph(
     except canonical_graph_service.CanonicalGraphCursorError as exc:
         raise HTTPException(status_code=400, detail='invalid_or_stale_cursor') from exc
     except canonical_graph_service.CanonicalGraphReadUnavailable as exc:
-        raise HTTPException(status_code=503, detail='canonical_graph_unavailable') from exc
+        reason = str(exc)
+        # Emit one bounded reason for the final HTTP outcome, after service retries.
+        logger.info(
+            'canonical_graph_unavailable reason=%s',
+            reason if reason in _CANONICAL_READ_FAILURE_REASONS else 'unknown',
+        )
+        # Positive absence is different from an unreadable/corrupt revision.
+        # Keep the released status/body contract; new clients may use this
+        # additive signal to distinguish a genuinely new account from outage.
+        headers = (
+            {'X-Omi-Knowledge-Graph-State': 'unestablished'}
+            if reason == V3AccountGenerationFailureReason.MISSING_STATE_HEAD.value
+            else None
+        )
+        raise HTTPException(status_code=503, detail='canonical_graph_unavailable', headers=headers) from exc
     return CanonicalKnowledgeGraphResponse(
         nodes=page.nodes,
         edges=page.edges,
@@ -251,6 +276,8 @@ def _rebuild_graph_task(uid: str, user_name: str) -> None:
     # The gate is re-checked here because it was last answered before the response
     # was returned. Bailing out must leave the graph exactly as it was, so nothing
     # upstream of `rebuild_knowledge_graph` may delete it.
+    if not generated_compute_allowed(uid, 'knowledge_graph'):
+        return
     if _legacy_graph_mutation_decision(uid) is not LegacyGraphMutation.ALLOWED:
         return
     memories: MemoryPayloads = [
@@ -266,6 +293,7 @@ def rebuild_graph(
     background_tasks: BackgroundTasks,
     uid: str = Depends(with_rate_limit(auth.get_current_user_uid, "knowledge_graph:rebuild")),
 ):
+    require_generated_compute(uid, 'knowledge_graph')
     _require_legacy_graph_mutation(uid)
     user_name = get_user_name(uid) or ""
     # No eager delete here: `rebuild_knowledge_graph` clears the graph itself as its
@@ -290,12 +318,15 @@ async def extract_knowledge_graph(
     Does not write Firestore. Desktop onboarding/file-index should call this instead of
     inventing nodes/edges via chat_agent, then persist locally via save_knowledge_graph.
 
+    The endpoint still accepts ``include_existing`` for compatibility. Even when true,
+    it no longer adds stored node labels or aliases to the model prompt.
+
     ``strict_parse`` is on at this HTTP boundary so a malformed model response fails
     closed (502) instead of returning 200 with an empty graph, which a client cannot
     tell apart from a genuine "no entities" answer.
     """
-    if await run_blocking(db_executor, is_trial_paywalled, uid, 'desktop'):
-        raise HTTPException(status_code=402, detail='trial_expired')
+    if generated_compute_configured():
+        await run_blocking(db_executor, require_generated_compute, uid, 'knowledge_graph')
     kg_mod = _knowledge_graph_llm_module()
     resolved_name = body.user_name or await run_blocking(db_executor, get_user_name, uid)
     user_name = (resolved_name or "User").strip() or "User"
@@ -305,7 +336,7 @@ async def extract_knowledge_graph(
             uid,
             body.text,
             user_name=user_name,
-            load_existing_from_db=body.include_existing,
+            load_existing_from_db=False,
             strict_parse=True,
             usage_memory_id="http-extract",
         ),

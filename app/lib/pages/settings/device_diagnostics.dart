@@ -1,6 +1,9 @@
+import 'dart:async';
+import 'dart:math';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/material.dart';
@@ -9,18 +12,28 @@ import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:posthog_flutter/posthog_flutter.dart';
+import 'package:omi/services/telemetry/chunk_diagnostics.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/firmware_device_session.dart';
+import 'package:omi/services/wals/ring_custody_export.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/share_sheet.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 
 class DeviceDiagnostics extends StatefulWidget {
   final String deviceId;
@@ -39,8 +52,35 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
   bool _batteryDayView = true;
 
   BleDeviceDiagnostics? _diagnostics;
+  late final DeviceProvider _device;
+  late bool _connected;
+  int _generation = 0;
+  Timer? _rssiExpiry;
   bool _isLoading = true;
   bool _isSending = false;
+  static const _nativeReadTimeout = Duration(seconds: 10);
+
+  bool get _isConnected =>
+      _device.isConnected && (_device.connectedDevice == null || _device.connectedDevice!.id == widget.deviceId);
+
+  bool get _hasHistory => AnalyticsManager.deviceHealthRecordingEnabled && _diagnostics != null;
+
+  void _connectionChanged() {
+    if (_connected == _isConnected) return;
+    _rssiExpiry?.cancel();
+    setState(() {
+      _connected = _isConnected;
+      _rssiPoints.clear();
+      _diagnostics = null;
+      _countersSinceMs = null;
+    });
+    if (_connected) _startRssiStreaming();
+    _loadAll();
+  }
+
+  /// When native started counting reconnections / failed connects. Null while
+  /// extended diagnostics are unavailable; the page then shows lifetime counts.
+  int? _countersSinceMs;
   final _bleHostApi = BleHostApi();
   final GlobalKey _shareButtonKey = GlobalKey();
 
@@ -48,36 +88,78 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
   void initState() {
     super.initState();
     PlatformManager.instance.analytics.track('Diagnostics Opened');
+    // omi-perf-allow: unselected-provider-listener -- _connectionChanged returns immediately when _connected == _isConnected
+    _device = context.read<DeviceProvider>()..addListener(_connectionChanged);
+    _connected = _isConnected;
     _loadAll();
-    _startRssiStreaming();
+    if (_connected) _startRssiStreaming();
+    ChunkDiagnostics.instance.screenOpened();
   }
 
   @override
   void dispose() {
+    _device.removeListener(_connectionChanged);
+    _rssiExpiry?.cancel();
     _stopRssiStreaming();
     super.dispose();
   }
 
   Future<void> _loadAll() async {
-    await Future.wait([_loadDiagnostics(), _loadBatteryHistory()]);
-    if (mounted) {
+    final generation = ++_generation;
+    await Future.wait([_loadDiagnostics(generation), _loadBatteryHistory(), _loadCountersSince(generation)]);
+    if (mounted && generation == _generation) {
       setState(() => _isLoading = false);
     }
   }
 
-  Future<void> _loadDiagnostics() async {
+  Future<void> _loadDiagnostics(int generation) async {
     try {
       final diagnostics = await _bleHostApi.getDeviceDiagnostics(widget.deviceId);
-      if (mounted) {
+      if (mounted && generation == _generation) {
         setState(() => _diagnostics = diagnostics);
       }
     } catch (_) {}
   }
 
+  Future<void> _loadCountersSince(int generation) async {
+    num? since;
+    try {
+      final extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(widget.deviceId));
+      since = (extended as Map?)?['counters_since'] as num?;
+    } catch (_) {
+      // Extended diagnostics are best-effort; the page still uses the retained seven-day history.
+    }
+    if (mounted && generation == _generation) {
+      setState(() => _countersSinceMs = since?.toInt());
+    }
+  }
+
+  int _recentWindowStart(int countersSinceMs) {
+    final cutoff = clock.now().millisecondsSinceEpoch - const Duration(days: 7).inMilliseconds;
+    return countersSinceMs > cutoff ? countersSinceMs : cutoff;
+  }
+
+  /// The connection summary the page shows, over the window since [_countersSinceMs] (bounded by
+  /// the native history's 7-day retention). Its window counts mirror `reconnection_count_window`
+  /// and `fail_to_connect_count_window` in [_buildBundle].
+  DiagnosticsSummary get _summary => summarizeDiagnostics(
+        _diagnostics?.disconnectHistory ?? const [],
+        nowMs: clock.now().millisecondsSinceEpoch,
+        sinceMs: _countersSinceMs == null ? null : _recentWindowStart(_countersSinceMs!),
+      );
+
+  void _selectBatteryWindow(bool day) {
+    if (_batteryDayView == day) return;
+    setState(() => _batteryDayView = day);
+    _loadBatteryHistory();
+  }
+
   Future<void> _loadBatteryHistory() async {
+    final generation = _generation;
+    final day = _batteryDayView;
     try {
       final history = await _bleHostApi.getBatteryHistory(widget.deviceId);
-      if (mounted) {
+      if (mounted && generation == _generation && day == _batteryDayView) {
         setState(() => _batteryHistory = history);
       }
     } catch (e) {
@@ -97,22 +179,40 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
   Future<Map<String, dynamic>> _buildBundle() async {
     final deviceProvider = context.read<DeviceProvider>();
-    final device = deviceProvider.pairedDevice ?? deviceProvider.connectedDevice;
+    final deviceId = widget.deviceId;
+    final paired = deviceProvider.pairedDevice;
+    final connected = deviceProvider.connectedDevice;
+    final pairedMatch = paired?.id == deviceId ? paired : null;
+    final connectedMatch = connected?.id == deviceId ? connected : null;
+    final device = pairedMatch ?? connectedMatch;
     final package = await PackageInfo.fromPlatform();
     final phoneModel = Platform.isIOS
         ? (await DeviceInfoPlugin().iosInfo).utsname.machine
         : (await DeviceInfoPlugin().androidInfo).model;
-    final diagnostics = await _bleHostApi.getDeviceDiagnostics(widget.deviceId);
+    // Native reads have no deadline of their own; a silent BLE stack must end in the failure path.
+    final diagnostics = await _bleHostApi.getDeviceDiagnostics(deviceId).timeout(_nativeReadTimeout);
     Map<String, dynamic> extended = {};
     try {
-      extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(widget.deviceId)) as Map<String, dynamic>;
+      extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(deviceId).timeout(_nativeReadTimeout))
+          as Map<String, dynamic>;
     } catch (_) {}
     final disconnects = (extended['disconnect_history_v2'] as List? ?? []).whereType<Map>().toList();
     final since = extended['counters_since'] as num?;
-    final sinceMs = since?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
+    final sinceMs = since?.toInt();
+    final nowMs = clock.now().millisecondsSinceEpoch;
+    final windowStart =
+        max(sinceMs ?? nowMs - const Duration(days: 7).inMilliseconds, nowMs - const Duration(days: 7).inMilliseconds);
+    final freshFirmware =
+        await deviceProvider.readFirmwareForDiagnostics(deviceId).timeout(_nativeReadTimeout, onTimeout: () => null);
+    final cachedFirmware = device != null && DeviceConnectionFactory.resolveDeviceType(device) == DeviceType.omi
+        ? normalizeOmiFirmwareRevision(connectedMatch?.firmwareRevision) ??
+            normalizeOmiFirmwareRevision(pairedMatch?.firmwareRevision)
+        : device?.firmwareRevision;
+    final firmware = freshFirmware ?? cachedFirmware;
+    final ringCustody = await exportCurrentRingCustody(deviceId, firmware);
+    final hasFirmware = firmware != null && firmware.trim().isNotEmpty && firmware.trim().toLowerCase() != 'unknown';
     return {
-      'schema_version': 2,
-      'device_id': widget.deviceId,
+      'device_id': deviceId,
       'exported_at': DateTime.now().toUtc().toIso8601String(),
       'app_version': package.version,
       'app_build': package.buildNumber,
@@ -121,41 +221,28 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       'phone_model': phoneModel,
       'device_model': device?.modelNumber,
       'hardware_revision': device?.hardwareRevision,
-      'firmware': device?.firmwareRevision,
+      'firmware': firmware,
+      'firmware_source': freshFirmware != null ? 'fresh' : (hasFirmware ? 'cached' : 'unavailable'),
+      'ring_custody': ringCustody,
+      ...autoUploadDiagnosticsFields(),
       'timezone_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
-      'battery': deviceProvider.batteryLevel,
-      'charging': deviceProvider.isCharging,
+      // Live readings, only valid while the link is up: onDeviceDisconnected() forces
+      // isCharging false on link loss, so report null (unknown) instead of a stale snapshot.
+      'battery': deviceProvider.isConnected ? deviceProvider.batteryLevel : null,
+      'charging': deviceProvider.isConnected ? deviceProvider.isCharging : null,
       'connected_at': diagnostics.connectedAt,
       'reconnection_count': diagnostics.reconnectionCount,
       'fail_to_connect_count': diagnostics.failToConnectCount,
       'counters_since': {'reconnection_count': sinceMs, 'fail_to_connect_count': sinceMs},
-      'reconnection_count_window': disconnects
-          .where((e) => (e['timestamp'] as num? ?? 0) >= sinceMs && (e['timeToReconnectMs'] as num? ?? 0) > 0)
-          .length,
+      'reconnection_count_window': diagnosticsWindowDropCount(disconnects, nowMs: nowMs, sinceMs: sinceMs),
       'fail_to_connect_count_window': disconnects
-          .where((e) => (e['timestamp'] as num? ?? 0) >= sinceMs && e['eventType'] == 'fail_to_connect')
+          .where((e) =>
+              (e['timestamp'] as num? ?? 0) >= windowStart &&
+              (e['timestamp'] as num? ?? 0) <= nowMs &&
+              e['eventType'] == 'fail_to_connect')
           .length,
-      'rssi_samples': extended['rssi_samples'] ?? [],
-      'battery_history': extended['battery_history_v2'] ??
-          _batteryHistory.map((p) => {'ts': p.timestamp, 'level': p.level, 'charging': null}).toList(),
-      'disconnect_history': disconnects
-          .map((e) => {
-                'ts': e['timestamp'],
-                'reason': e['reason'],
-                'code': e['reasonCode'],
-                'manual': e['isManual'],
-                'event_type': e['eventType'],
-                'last_rssi': e['lastRssi'],
-                'last_rssi_age_ms': e['lastRssiAgeMs'],
-                'connection_duration_ms': e['connectionDurationMs'],
-                'app_state': e['appState'],
-                'time_to_reconnect_ms': e['timeToReconnectMs'],
-                'rssi_trend': e['rssiTrend'],
-                'lost_audio_seconds': e['lostAudioSeconds'],
-                'audio_packets_received': e['audioPacketsReceived'],
-                'audio_packets_expected': e['audioPacketsExpected'],
-              })
-          .toList(),
+      ...feedbackDiagnosticsExportFields(extended,
+          captureHealth: BleBridge.instance.diagnosticsCaptureHealth(widget.deviceId), batteryHistory: _batteryHistory),
       'audio_packets_received_current': extended['audio_packets_received'],
       'audio_packets_expected_current': extended['audio_packets_expected'],
       'offline_storage_used_bytes': deviceProvider.ringStatus?.usedBytes,
@@ -165,6 +252,15 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       'firmware_diagnostics_latest': (extended['firmware_diagnostics'] as List?)?.lastOrNull,
       'lifecycle_events': extended['lifecycle_events'] ?? [],
       'ble_log': extended['ble_log'] ?? [],
+      // The encrypted-audio timeline (key handshake, live key install, first
+      // decoded frame) beside ble_log's discovery and control steps, so one
+      // export is the full hardware log. Redacted by construction.
+      'bee_setup_log': BeeDeviceConnection.recentSetupTrace,
+      'connect_pending_since_ms': extended['connect_pending_since_ms'],
+      'saved_reconnect_enabled': extended['saved_reconnect_enabled'],
+      'reconnect_suppressed': extended['reconnect_suppressed'],
+      'reconnect_scan_active': extended['reconnect_scan_active'],
+      'reconnect_scan_results_seen': extended['reconnect_scan_results_seen'],
     };
   }
 
@@ -206,62 +302,138 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     }
   }
 
+  /// Failure telemetry for the support send. Sizes and counts only — never
+  /// bundle content or device identifiers.
+  void _trackSendFailed(
+    DiagnosticsSendFailedFailureStage stage,
+    String json,
+    Map<String, dynamic> bundle, {
+    int statusCode = 0,
+  }) {
+    PlatformManager.instance.analytics.diagnosticsSendFailed(
+      failureStage: stage,
+      bundleBytes: utf8.encode(json).length,
+      disconnectCount: (bundle['disconnect_history'] as List?)?.length ?? 0,
+      schemaVersion: (bundle['schema_version'] as num?)?.toInt() ?? 0,
+      statusCode: statusCode,
+    );
+  }
+
+  void _trackSent(String json, Map<String, dynamic> bundle) {
+    PlatformManager.instance.analytics.diagnosticsSent(
+      bundleBytes: utf8.encode(json).length,
+      disconnectCount: (bundle['disconnect_history'] as List?)?.length ?? 0,
+      schemaVersion: (bundle['schema_version'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// Busy from the tap: building the bundle reads the device and can take seconds, so the button is
+  /// disabled (no second build) until the whole send, review dialog included, has finished.
   Future<void> _sendToSupport() async {
     if (_isSending) return;
+    setState(() => _isSending = true);
     try {
-      final bundle = await _buildBundle();
-      if (!mounted) return;
-      final json = const JsonEncoder.withIndent('  ').convert(bundle);
-      final send = await showDialog<bool>(
-        context: context,
-        builder: (context) => OmiAlertDialog(
-          title: context.l10n.sendToSupport,
-          content: SizedBox(
-            width: 520,
-            height: 400,
-            child: Column(children: [
-              Text(context.l10n.deviceDiagnosticsUploadDescription),
-              const SizedBox(height: 12),
-              Expanded(child: SingleChildScrollView(child: SelectableText(json))),
-            ]),
-          ),
-          actions: [
-            OmiDialogAction(label: context.l10n.cancel, onPressed: () => Navigator.pop(context, false)),
-            OmiDialogAction(label: context.l10n.send, isDefault: true, onPressed: () => Navigator.pop(context, true)),
-          ],
-        ),
-      );
-      if (send != true || !mounted) return;
-      setState(() => _isSending = true);
-      final response = await makeApiCall(
-        url: '${Env.apiBaseUrl}v1/mobile/device-diagnostics',
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'bundle_base64': base64Encode(utf8.encode(json))}),
-        method: 'POST',
-      );
-      if (response?.statusCode != 201) throw StateError('Support upload failed: ${response?.statusCode}');
-      final ticket = (jsonDecode(response!.body) as Map<String, dynamic>)['ticket'] as String;
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => OmiAlertDialog(
-          title: context.l10n.deviceDiagnosticsTicket,
-          content: SelectableText(ticket),
-          actions: [OmiDialogAction(label: context.l10n.ok, isDefault: true, onPressed: () => Navigator.pop(context))],
-        ),
-      );
+      await _buildReviewAndSend();
     } catch (e) {
-      Logger.debug('Failed to send diagnostics to support: $e');
+      Logger.debug('Failed to send diagnostics to support: ${e.runtimeType}');
       if (mounted) OmiFeedback.error(context, context.l10n.deviceDiagnosticsUploadFailed);
     } finally {
       if (mounted) setState(() => _isSending = false);
     }
   }
 
-  void _onRssiUpdate(int rssi) {
+  Future<void> _buildReviewAndSend() async {
+    Map<String, dynamic> bundle;
+    String json;
+    try {
+      bundle = await _buildBundle();
+      json = const JsonEncoder.withIndent('  ').convert(bundle);
+    } catch (e) {
+      Logger.debug('Failed to build diagnostics bundle: $e');
+      PlatformManager.instance.analytics.diagnosticsSendFailed(
+        failureStage: DiagnosticsSendFailedFailureStage.buildBundle,
+      );
+      if (mounted) OmiFeedback.error(context, context.l10n.deviceDiagnosticsUploadFailed);
+      return;
+    }
     if (!mounted) return;
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (context) => OmiAlertDialog(
+        title: context.l10n.sendToSupport,
+        // No fixed size: the iOS alert is 270 pt wide and scrolls its own content. Only the bundle
+        // preview is height-bounded, so the wrapped description never squeezes it into an overflow.
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(context.l10n.deviceDiagnosticsUploadDescription),
+            const SizedBox(height: 12),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: SingleChildScrollView(child: PostHogMaskWidget(child: SelectableText(json))),
+            ),
+          ],
+        ),
+        actions: [
+          OmiDialogAction(label: context.l10n.cancel, onPressed: () => Navigator.pop(context, false)),
+          OmiDialogAction(label: context.l10n.send, isDefault: true, onPressed: () => Navigator.pop(context, true)),
+        ],
+      ),
+    );
+    if (send != true) {
+      _trackSendFailed(DiagnosticsSendFailedFailureStage.dialogCancelled, json, bundle);
+      return;
+    }
+    if (!mounted) return;
+    String ticket;
+    try {
+      final response = await makeApiCall(
+        url: '${Env.apiBaseUrl}v1/mobile/device-diagnostics',
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'bundle_base64': base64Encode(utf8.encode(json))}),
+        method: 'POST',
+      );
+      if (response?.statusCode != 201) {
+        throw _SendFailure(DiagnosticsSendFailedFailureStage.upload, response?.statusCode ?? 0);
+      }
+      try {
+        ticket = (jsonDecode(response!.body) as Map<String, dynamic>)['ticket'] as String;
+      } catch (_) {
+        // A 201 whose body is not a ticket is not an HTTP failure.
+        throw const _SendFailure(DiagnosticsSendFailedFailureStage.ticketParse, 0);
+      }
+    } on _SendFailure catch (failure) {
+      // Single choke point: every failed send emits exactly one failure event,
+      // whichever branch discovered the failure.
+      Logger.debug('Failed to send diagnostics to support: ${failure.stage}');
+      _trackSendFailed(failure.stage, json, bundle, statusCode: failure.statusCode);
+      if (mounted) OmiFeedback.error(context, context.l10n.deviceDiagnosticsUploadFailed);
+      return;
+    } catch (e) {
+      // A throw out of makeApiCall never produced an HTTP response.
+      Logger.debug('Failed to send diagnostics to support: $e');
+      _trackSendFailed(DiagnosticsSendFailedFailureStage.upload, json, bundle);
+      if (mounted) OmiFeedback.error(context, context.l10n.deviceDiagnosticsUploadFailed);
+      return;
+    }
+    _trackSent(json, bundle);
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => OmiAlertDialog(
+        title: context.l10n.deviceDiagnosticsTicket,
+        content: PostHogMaskWidget(child: SelectableText(ticket)),
+        actions: [OmiDialogAction(label: context.l10n.ok, isDefault: true, onPressed: () => Navigator.pop(context))],
+      ),
+    );
+  }
+
+  void _onRssiUpdate(int rssi) {
+    if (!mounted || !_connected) return;
+    _rssiExpiry?.cancel();
+    _rssiExpiry = Timer(const Duration(seconds: _rssiWindowSecs), () => setState(_rssiPoints.clear));
     setState(() {
-      _rssiPoints.add(_RssiPoint(DateTime.now(), rssi));
+      _rssiPoints.add(_RssiPoint(clock.now(), rssi));
       if (_rssiPoints.length > _maxRssiPoints) {
         _rssiPoints.removeAt(0);
       }
@@ -271,26 +443,26 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
   String _formatUptime(int connectedAtMs) {
     if (connectedAtMs == 0) return '--';
     final connected = DateTime.fromMillisecondsSinceEpoch(connectedAtMs);
-    return OmiDuration.compact(DateTime.now().difference(connected).inSeconds, context.l10n);
+    return OmiDuration.compact(clock.now().difference(connected).inSeconds, context.l10n);
   }
 
-  Color _rssiColor(int rssi) {
-    if (rssi >= -60) return OmiColors.success;
-    if (rssi >= -75) return OmiColors.warning;
-    return OmiColors.danger;
-  }
+  Color _rssiColor(int rssi) => diagnosticsSignalColor(rssi);
 
   String _rssiQuality(int rssi) {
-    if (rssi >= -60) return context.l10n.excellent;
-    if (rssi >= -75) return context.l10n.good;
-    if (rssi >= -85) return context.l10n.fair;
-    return context.l10n.weak;
+    final l10n = context.l10n;
+    return switch (diagnosticsSignalFor(rssi)) {
+      DiagnosticsSignal.excellent => l10n.excellent,
+      DiagnosticsSignal.good => l10n.good,
+      DiagnosticsSignal.fair => l10n.fair,
+      DiagnosticsSignal.weak => l10n.weak,
+    };
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
+    return PostHogMaskWidget(
+        child: Scaffold(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.deviceDiagnostics),
         actions: [
@@ -314,188 +486,212 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildStatusCards(),
+                  _buildRightNow(),
+                  const SizedBox(height: OmiSpacing.xl),
+                  if (_hasHistory)
+                    _buildWeek()
+                  else
+                    OmiErrorState(
+                      message: context.l10n.diagnosticsHistoryUnavailable,
+                      onRetry: AnalyticsManager.deviceHealthRecordingEnabled ? _loadAll : null,
+                    ),
                   const SizedBox(height: OmiSpacing.xl),
                   _buildRssiChart(),
                   const SizedBox(height: OmiSpacing.xl),
                   _buildBatteryChart(),
                   const SizedBox(height: OmiSpacing.xl),
-                  _buildDisconnectHistory(),
+                  if (_hasHistory) _buildDisconnectHistory(),
                   const SizedBox(height: OmiSpacing.xxl),
                 ],
               ),
             ),
-    );
+    ));
   }
 
-  Widget _buildStatusCards() {
-    final deviceProvider = context.watch<DeviceProvider>();
-    final battery = deviceProvider.batteryLevel;
-    final connectedAt = _diagnostics?.connectedAt ?? 0;
-    final reconnections = _diagnostics?.reconnectionCount ?? 0;
+  Widget _buildRightNow() {
+    final l10n = context.l10n;
+    // batteryLevel keeps the last value seen after the link drops (only isCharging is reset), so a
+    // disconnected pendant has no "right now" reading; the support bundle nulls it the same way.
+    final device = context.watch<DeviceProvider>();
+    final battery = _connected ? device.batteryLevel : -1;
     final latestRssi = _rssiPoints.isNotEmpty ? _rssiPoints.last.rssi : null;
-
-    return Column(
+    return OmiSettingsGroup(
+      header: l10n.diagnosticsRightNow,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: _statusCard(
-                icon: FontAwesomeIcons.clock,
-                label: context.l10n.connectionUptime,
-                value: _formatUptime(connectedAt),
-              ),
-            ),
-            const SizedBox(width: OmiSpacing.sm),
-            Expanded(
-              child: _statusCard(
-                icon: FontAwesomeIcons.arrowsRotate,
-                label: context.l10n.reconnections,
-                value: '$reconnections',
-                valueColor: reconnections > 5 ? OmiColors.danger : null,
-              ),
-            ),
-          ],
+        OmiSettingsRow(
+          leading: const FaIcon(FontAwesomeIcons.clock),
+          title: l10n.diagnosticsConnectedFor,
+          value: _connected ? _formatUptime(_diagnostics?.connectedAt ?? 0) : '--',
         ),
-        const SizedBox(height: OmiSpacing.sm),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: _statusCard(
-                  icon: FontAwesomeIcons.batteryThreeQuarters,
-                  label: context.l10n.battery,
-                  value: battery >= 0 ? '$battery%' : '--',
-                ),
-              ),
-              const SizedBox(width: OmiSpacing.sm),
-              Expanded(
-                child: _statusCard(
-                  icon: FontAwesomeIcons.signal,
-                  label: context.l10n.signal,
-                  value: latestRssi != null ? '$latestRssi dBm' : '--',
-                  valueColor: latestRssi != null ? _rssiColor(latestRssi) : null,
-                  subtitle: latestRssi != null ? _rssiQuality(latestRssi) : null,
-                ),
-              ),
-            ],
-          ),
+        OmiSettingsRow(
+          leading: const FaIcon(FontAwesomeIcons.batteryThreeQuarters),
+          title: l10n.battery,
+          value: battery >= 0 ? '$battery%' : '--',
+        ),
+        OmiSettingsRow(
+          leading: const FaIcon(FontAwesomeIcons.signal),
+          title: l10n.signal,
+          value: latestRssi == null ? '--' : null,
+          trailing: latestRssi == null
+              ? null
+              : _valueStack(_rssiQuality(latestRssi), detail: '$latestRssi dBm', dot: _rssiColor(latestRssi)),
         ),
       ],
     );
   }
 
-  Widget _statusCard({
-    required FaIconData icon,
-    required String label,
-    required String value,
-    Color? valueColor,
-    String? subtitle,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(OmiSpacing.md),
-      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              FaIcon(icon, color: OmiColors.textTertiary, size: 14),
-              const SizedBox(width: OmiSpacing.xs),
-              Flexible(
-                child: Text(label, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-              ),
-            ],
+  /// The week verdict, then neutral counts. Lifetime counters read catastrophic after months of
+  /// pairing (10k+ reconnections), so the 7-day window leads and the lifetime numbers sit in the
+  /// footnote. A missing anchor still uses retained seven-day rows.
+  Widget _buildWeek() {
+    final l10n = context.l10n;
+    final summary = _summary;
+    final windowed = _countersSinceMs != null;
+    final lifetimeDrops = _diagnostics?.reconnectionCount ?? 0;
+    final lifetimeFails = _diagnostics?.failToConnectCount ?? 0;
+    final median = summary.medianReconnectMs;
+    final longest = summary.longestGapMs;
+    final rate = windowed ? summary.dropsPerHour : null;
+
+    return OmiSettingsGroup(
+      header: l10n.diagnosticsLast7Days,
+      footer: l10n.diagnosticsSincePairingSummary(lifetimeDrops, lifetimeFails),
+      children: [
+        if (summary.hasTrouble)
+          OmiSettingsRow(
+            key: const Key('diagnostics_verdict_trouble'),
+            leading: FaIcon(FontAwesomeIcons.plugCircleXmark, color: OmiColors.danger),
+            title: l10n.diagnosticsVerdictTrouble,
+            subtitle: l10n.diagnosticsVerdictTroubleDetail(summary.failedLast24h),
+          )
+        else if (summary.drops == 0 || median != null)
+          OmiSettingsRow(
+            key: const Key('diagnostics_verdict_ok'),
+            leading: FaIcon(FontAwesomeIcons.circleCheck, color: OmiColors.success),
+            title: l10n.diagnosticsVerdictReconnects,
+            subtitle: median == null
+                ? l10n.diagnosticsVerdictNoDrops
+                : l10n.diagnosticsVerdictReconnectsDetail(_formatDurationMs(median)),
           ),
-          const SizedBox(height: OmiSpacing.xs),
-          Text(value, style: OmiType.title3.copyWith(color: valueColor ?? OmiColors.textPrimary)),
-          if (subtitle != null) ...[
-            const SizedBox(height: 2),
-            Text(subtitle, style: OmiType.footnote.copyWith(color: valueColor ?? OmiColors.textSecondary)),
-          ],
-        ],
-      ),
+        OmiSettingsRow(
+          title: l10n.diagnosticsDrops,
+          value: rate == null ? '${summary.drops}' : null,
+          trailing: rate == null ? null : _valueStack('${summary.drops}', detail: l10n.diagnosticsDropsPerHour(rate)),
+        ),
+        OmiSettingsRow(title: l10n.diagnosticsLongestGap, value: longest == null ? '--' : _formatDurationMs(longest)),
+        OmiSettingsRow(
+          title: l10n.failedConnections,
+          value: '${summary.failed}',
+        ),
+      ],
     );
   }
 
+  /// A row's trailing value with an optional second line and leading status dot. The value is
+  /// always neutral text; colour only ever appears on the dot.
+  Widget _valueStack(String value, {String? detail, Color? dot}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (dot != null) ...[
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: dot),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(value, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+          ],
+        ),
+        if (detail != null) Text(detail, style: OmiType.caption.copyWith(color: OmiColors.textTertiary)),
+      ],
+    );
+  }
+
+  static const int _rssiWindowSecs = 60;
+  static const double _rssiMin = -100;
+  static const double _rssiMax = -40;
+
   Widget _buildRssiChart() {
+    final l10n = context.l10n;
+    final now = clock.now();
+    final cutoff = now.subtract(const Duration(seconds: _rssiWindowSecs));
+    final points = _rssiPoints.where((p) => !p.time.isBefore(cutoff)).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        OmiSectionHeader(context.l10n.signalStrength),
+        OmiSectionHeader(
+          l10n.signalStrength,
+          trailing: Text(
+            l10n.diagnosticsLastDuration(l10n.timeCompactSecs(_rssiWindowSecs)),
+            style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+          ),
+        ),
         Container(
-          height: 200,
-          padding: const EdgeInsets.only(top: OmiSpacing.md, right: OmiSpacing.md, bottom: OmiSpacing.xs),
+          height: 140,
+          padding: const EdgeInsets.all(OmiSpacing.md),
           decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-          child: _rssiPoints.length < 2
+          child: points.length < 2
               ? Center(
                   child: Text(
-                    _rssiPoints.isEmpty ? context.l10n.noRssiDataYet : context.l10n.collectingData,
+                    points.isEmpty ? l10n.noRssiDataYet : l10n.collectingData,
                     style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
                   ),
                 )
-              : LineChart(_buildLineChartData()),
+              : LineChart(_buildLineChartData(points, now), duration: Duration.zero),
         ),
       ],
     );
   }
 
-  LineChartData _buildLineChartData() {
-    final baseTime = _rssiPoints.first.time;
-    final spots = _rssiPoints.asMap().entries.map((e) {
-      final seconds = e.value.time.difference(baseTime).inMilliseconds / 1000.0;
-      return FlSpot(seconds, e.value.rssi.toDouble());
-    }).toList();
-
-    final maxX = spots.last.x;
-    final minX = spots.first.x;
+  /// The plot is clipped to −100…−40 dBm. The tooltip keeps the original measurement.
+  LineChartData _buildLineChartData(List<_RssiPoint> points, DateTime now) {
+    final spots = [
+      for (final p in points)
+        FlSpot(-now.difference(p.time).inMilliseconds / 1000.0, p.rssi.toDouble().clamp(_rssiMin, _rssiMax)),
+    ];
+    final color = _rssiColor(points.last.rssi);
 
     return LineChartData(
       gridData: FlGridData(
         show: true,
         drawVerticalLine: false,
-        horizontalInterval: 25,
+        horizontalInterval: 20,
         getDrawingHorizontalLine: (value) =>
             FlLine(color: OmiColors.textPrimary.withValues(alpha: 0.06), strokeWidth: 1),
       ),
       titlesData: FlTitlesData(
         topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
         rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-        bottomTitles: AxisTitles(
-          sideTitles: SideTitles(
-            showTitles: true,
-            reservedSize: 28,
-            interval: _xInterval(maxX - minX),
-            getTitlesWidget: (value, meta) {
-              return Text(context.l10n.timeCompactSecs(value.toInt()), style: _axisStyle);
-            },
-          ),
-        ),
+        bottomTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
         leftTitles: AxisTitles(
           sideTitles: SideTitles(
             showTitles: true,
-            reservedSize: 44,
-            interval: 25,
-            getTitlesWidget: (value, meta) {
-              return Text('${value.toInt()}', style: _axisStyle);
-            },
+            reservedSize: 36,
+            interval: 20,
+            getTitlesWidget: (value, meta) => Text('${value.toInt()}', style: _axisStyle),
           ),
         ),
       ),
       borderData: FlBorderData(show: false),
-      minY: -100,
-      maxY: -25,
-      minX: minX,
-      maxX: maxX,
+      clipData: const FlClipData.all(),
+      minY: _rssiMin,
+      maxY: _rssiMax,
+      minX: -_rssiWindowSecs.toDouble(),
+      maxX: 0,
       lineTouchData: LineTouchData(
         touchTooltipData: LineTouchTooltipData(
           getTooltipColor: (_) => OmiColors.surface2,
           getTooltipItems: (touchedSpots) {
             return touchedSpots.map((spot) {
               return LineTooltipItem(
-                '${spot.y.toInt()} dBm',
-                OmiType.footnote.copyWith(color: _rssiColor(spot.y.toInt()), fontWeight: FontWeight.w600),
+                '${points[spot.spotIndex].rssi} dBm',
+                OmiType.footnote.copyWith(color: _rssiColor(points[spot.spotIndex].rssi), fontWeight: FontWeight.w600),
               );
             }).toList();
           },
@@ -506,7 +702,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
           spots: spots,
           isCurved: true,
           curveSmoothness: 0.2,
-          color: _rssiPoints.isNotEmpty ? _rssiColor(_rssiPoints.last.rssi) : OmiColors.accent,
+          color: color,
           barWidth: 2.5,
           isStrokeCapRound: true,
           dotData: const FlDotData(show: false),
@@ -515,10 +711,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [
-                (_rssiPoints.isNotEmpty ? _rssiColor(_rssiPoints.last.rssi) : OmiColors.accent).withValues(alpha: 0.3),
-                (_rssiPoints.isNotEmpty ? _rssiColor(_rssiPoints.last.rssi) : OmiColors.accent).withValues(alpha: 0.0),
-              ],
+              colors: [color.withValues(alpha: 0.25), color.withValues(alpha: 0.0)],
             ),
           ),
         ),
@@ -526,26 +719,15 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     );
   }
 
-  double _xInterval(double range) {
-    if (range <= 15) return 5;
-    if (range <= 30) return 10;
-    if (range <= 60) return 15;
-    return 30;
-  }
-
   static final TextStyle _axisStyle = OmiType.caption.copyWith(color: OmiColors.textTertiary);
 
-  Color _batteryColor(int level) {
-    if (level > 50) return OmiColors.success;
-    if (level > 20) return OmiColors.warning;
-    return OmiColors.danger;
-  }
+  Color _batteryColor(int level) => diagnosticsBatteryColor(level);
 
   Widget _buildBatteryChart() {
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = clock.now().millisecondsSinceEpoch;
     final windowMs = _batteryDayView ? 24 * 3600 * 1000 : 7 * 24 * 3600 * 1000;
     final cutoff = now - windowMs;
-    final points = _batteryHistory.where((p) => p.timestamp >= cutoff).toList();
+    final points = _batteryHistory.where((p) => p.timestamp >= cutoff && p.timestamp <= now).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -556,25 +738,26 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             padding: const EdgeInsets.all(2),
             decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                _segmentButton(context.l10n.day, _batteryDayView, () => setState(() => _batteryDayView = true)),
-                _segmentButton(context.l10n.week, !_batteryDayView, () => setState(() => _batteryDayView = false)),
+                _segmentButton(context.l10n.day, _batteryDayView, () => _selectBatteryWindow(true)),
+                _segmentButton(context.l10n.week, !_batteryDayView, () => _selectBatteryWindow(false)),
               ],
             ),
           ),
         ),
         Container(
-          height: 200,
-          padding: const EdgeInsets.only(top: OmiSpacing.md, right: OmiSpacing.md, bottom: OmiSpacing.xs),
+          height: 104,
+          padding: const EdgeInsets.only(top: OmiSpacing.sm, right: OmiSpacing.md, bottom: OmiSpacing.xxs),
           decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-          child: points.length < 2
+          child: points.isEmpty
               ? Center(
                   child: Text(
                     context.l10n.noBatteryDataYet,
                     style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
                   ),
                 )
-              : LineChart(_buildBatteryLineChartData(points)),
+              : LineChart(_buildBatteryLineChartData(points, now)),
         ),
       ],
     );
@@ -609,22 +792,19 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     );
   }
 
-  LineChartData _buildBatteryLineChartData(List<BleBatteryPoint> points) {
-    final now = DateTime.now().millisecondsSinceEpoch;
+  LineChartData _buildBatteryLineChartData(List<BleBatteryPoint> points, int now) {
     final spots = points.map((p) {
       final hoursAgo = (now - p.timestamp) / 3600000.0;
       return FlSpot(-hoursAgo, p.level.toDouble());
     }).toList();
 
-    final minX = spots.first.x;
-    final maxX = spots.last.x;
     final lastLevel = points.last.level.toInt();
 
     return LineChartData(
       gridData: FlGridData(
         show: true,
         drawVerticalLine: false,
-        horizontalInterval: 25,
+        horizontalInterval: 50,
         getDrawingHorizontalLine: (value) =>
             FlLine(color: OmiColors.textPrimary.withValues(alpha: 0.06), strokeWidth: 1),
       ),
@@ -634,7 +814,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
         bottomTitles: AxisTitles(
           sideTitles: SideTitles(
             showTitles: true,
-            reservedSize: 28,
+            reservedSize: 22,
             interval: _batteryDayView ? 4 : 24,
             getTitlesWidget: (value, meta) {
               final h = value.abs();
@@ -650,7 +830,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
           sideTitles: SideTitles(
             showTitles: true,
             reservedSize: 36,
-            interval: 25,
+            interval: 100,
             getTitlesWidget: (value, meta) {
               return Text('${value.toInt()}', style: _axisStyle);
             },
@@ -660,8 +840,8 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       borderData: FlBorderData(show: false),
       minY: 0,
       maxY: 100,
-      minX: minX,
-      maxX: maxX,
+      minX: _batteryDayView ? -24 : -168,
+      maxX: 0,
       lineTouchData: LineTouchData(
         touchTooltipData: LineTouchTooltipData(
           getTooltipColor: (_) => OmiColors.surface2,
@@ -686,7 +866,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
           color: _batteryColor(lastLevel),
           barWidth: 2.5,
           isStrokeCapRound: true,
-          dotData: const FlDotData(show: false),
+          dotData: FlDotData(show: spots.length == 1),
           belowBarData: BarAreaData(
             show: true,
             gradient: LinearGradient(
@@ -750,7 +930,11 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     final isFail = event.eventType == 'fail_to_connect';
     final reason = _formatReason(event.reason);
 
-    final Color dot = isManual ? OmiColors.textTertiary : (isFail ? OmiColors.warning : OmiColors.danger);
+    // A drop is routine (the pendant buffers audio through the gap, and a missing reconnect time
+    // can just mean the app restarted), so only a failed connect keeps a status colour: red within
+    // the verdict's 24-hour window, grey before it.
+    final recentFail = isFail && event.timestamp >= clock.now().millisecondsSinceEpoch - 24 * 3600 * 1000;
+    final Color dot = recentFail ? OmiColors.danger : OmiColors.textTertiary;
 
     final metaParts = <String>[];
     if (event.rssiTrend.isNotEmpty) metaParts.add(event.rssiTrend);
@@ -790,7 +974,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             ),
           ),
           if (isFail)
-            _badge(l10n.diagnosticsFailBadge, OmiColors.warning, OmiColors.warning.withValues(alpha: 0.15))
+            _badge(l10n.diagnosticsFailBadge, OmiColors.textSecondary, OmiColors.surface2)
           else if (isManual)
             _badge(l10n.manual, OmiColors.textTertiary, OmiColors.surface2),
         ],
@@ -843,4 +1027,189 @@ class _RssiPoint {
   final int rssi;
 
   _RssiPoint(this.time, this.rssi);
+}
+
+/// A failed support send whose failure event has not been emitted yet; the
+/// single catch in `_sendToSupport` emits exactly one per failure. [statusCode]
+/// is the real HTTP status, or 0 when no HTTP response was involved.
+class _SendFailure implements Exception {
+  const _SendFailure(this.stage, this.statusCode);
+
+  final DiagnosticsSendFailedFailureStage stage;
+  final int statusCode;
+
+  @override
+  String toString() => '_SendFailure($stage, statusCode: $statusCode)';
+}
+
+/// Signal quality bands. The quality word, the Right Now dot and the chart colour all come from
+/// these, so the word and the colour can never disagree.
+enum DiagnosticsSignal { excellent, good, fair, weak }
+
+@visibleForTesting
+DiagnosticsSignal diagnosticsSignalFor(int rssi) {
+  if (rssi >= -60) return DiagnosticsSignal.excellent;
+  if (rssi >= -75) return DiagnosticsSignal.good;
+  if (rssi >= -85) return DiagnosticsSignal.fair;
+  return DiagnosticsSignal.weak;
+}
+
+/// Neutral until critical: Weak is danger, every other level the primary text colour.
+@visibleForTesting
+Color diagnosticsSignalColor(int rssi) => switch (diagnosticsSignalFor(rssi)) {
+      DiagnosticsSignal.excellent || DiagnosticsSignal.good || DiagnosticsSignal.fair => OmiColors.textPrimary,
+      DiagnosticsSignal.weak => OmiColors.danger,
+    };
+
+/// Neutral above 10%, danger at 10% and below.
+@visibleForTesting
+Color diagnosticsBatteryColor(int level) {
+  if (level > 10) return OmiColors.textPrimary;
+  return OmiColors.danger;
+}
+
+/// The Last 7 Days numbers and verdict, computed from the native disconnect history.
+@visibleForTesting
+class DiagnosticsSummary {
+  const DiagnosticsSummary({
+    required this.drops,
+    required this.failed,
+    required this.failedLast24h,
+    this.medianReconnectMs,
+    this.longestGapMs,
+    this.dropsPerHour,
+  });
+
+  /// Disconnects that reconnected on their own, in the window.
+  final int drops;
+
+  /// Connect attempts that never established, in the window.
+  final int failed;
+
+  /// Connect attempts that never established in the last 24 hours, whatever the window.
+  final int failedLast24h;
+
+  /// Median and longest `timeToReconnectMs` over [drops]; null without drops.
+  final int? medianReconnectMs;
+  final int? longestGapMs;
+
+  /// Average drops an hour, rounded; null when the window is unknown or under an hour, or the
+  /// rate rounds to zero.
+  final int? dropsPerHour;
+
+  /// The verdict. Long gaps are informational (the pendant buffers audio and syncs it later), so
+  /// only a recent failed connection turns it.
+  bool get hasTrouble => failedLast24h > 0;
+}
+
+/// The UI and support bundle count the same observed disconnect rows.
+@visibleForTesting
+bool diagnosticsDropInWindow(
+        {required int timestamp,
+        required String eventType,
+        required bool isManual,
+        required int nowMs,
+        int? sinceMs}) =>
+    eventType == 'disconnect' &&
+    !isManual &&
+    timestamp <= nowMs &&
+    timestamp >=
+        max(sinceMs ?? nowMs - const Duration(days: 7).inMilliseconds, nowMs - const Duration(days: 7).inMilliseconds);
+
+@visibleForTesting
+int diagnosticsWindowDropCount(Iterable<Map> rows, {required int nowMs, int? sinceMs}) => rows
+    .where((e) => diagnosticsDropInWindow(
+        timestamp: (e['timestamp'] as num? ?? 0).toInt(),
+        eventType: e['eventType'] as String? ??
+            (e['lostAudioResolvedAt'] != null && e['reasonCode'] == null ? 'audio_recovered' : 'disconnect'),
+        isManual: e['isManual'] == true,
+        nowMs: nowMs,
+        sinceMs: sinceMs))
+    .length;
+
+/// Summarises [history] since [sinceMs], never earlier than the retained seven-day window; a null
+/// anchor uses that window. Rows timestamped after [nowMs] are excluded.
+@visibleForTesting
+DiagnosticsSummary summarizeDiagnostics(List<BleDisconnectEvent> history, {required int nowMs, int? sinceMs}) {
+  const hourMs = 3600 * 1000;
+  const weekMs = 7 * 24 * hourMs;
+  final start = max(sinceMs ?? nowMs - weekMs, nowMs - weekMs);
+  final window = history.where((e) => e.timestamp >= start && e.timestamp <= nowMs).toList();
+  final drops = window
+      .where((e) => diagnosticsDropInWindow(
+          timestamp: e.timestamp, eventType: e.eventType, isManual: e.isManual, nowMs: nowMs, sinceMs: sinceMs))
+      .toList();
+  final gaps = [
+    for (final e in drops)
+      if (e.timeToReconnectMs > 0) e.timeToReconnectMs,
+  ]..sort();
+  int? median;
+  if (gaps.isNotEmpty) {
+    final mid = gaps.length ~/ 2;
+    median = gaps.length.isOdd ? gaps[mid] : ((gaps[mid - 1] + gaps[mid]) / 2).round();
+  }
+  int? perHour;
+  if (sinceMs != null && drops.isNotEmpty) {
+    final start = sinceMs > nowMs - weekMs ? sinceMs : nowMs - weekMs;
+    final hours = (nowMs - start) / hourMs;
+    if (hours >= 1) {
+      final rate = (drops.length / hours).round();
+      if (rate >= 1) perHour = rate;
+    }
+  }
+  return DiagnosticsSummary(
+    drops: drops.length,
+    failed: window.where((e) => e.eventType == 'fail_to_connect').length,
+    failedLast24h: history.where((e) => e.eventType == 'fail_to_connect' && e.timestamp >= nowMs - 24 * hourMs).length,
+    medianReconnectMs: median,
+    longestGapMs: gaps.isEmpty ? null : gaps.last,
+    dropsPerHour: perHour,
+  );
+}
+
+/// Schema 3's diagnostic projection also accepts native schema 2 fixtures.
+/// Missing old fields remain unknown. Historical charging comes only from the
+/// native sample; a live provider value must never rewrite a past observation.
+@visibleForTesting
+Map<String, dynamic> feedbackDiagnosticsExportFields(
+  Map<String, dynamic> extended, {
+  required Map<String, dynamic>? captureHealth,
+  List<BleBatteryPoint> batteryHistory = const [],
+}) {
+  final disconnects = (extended['disconnect_history_v2'] as List? ?? []).whereType<Map>().toList();
+  return {
+    'schema_version': 3,
+    'rssi_samples': extended['rssi_samples'] ?? [],
+    'battery_history': extended['battery_history_v2'] ??
+        batteryHistory.map((p) => {'ts': p.timestamp, 'level': p.level, 'charging': null}).toList(),
+    'disconnect_history': disconnects
+        .map(
+          (e) => {
+            'ts': e['timestamp'],
+            'reason': e['reason'],
+            'code': e['reasonCode'],
+            'manual': e['isManual'],
+            'event_type': e['eventType'],
+            'last_rssi': e['lastRssi'],
+            'last_rssi_age_ms': e['lastRssiAgeMs'],
+            'ring_read_active': e['ring_read_active'],
+            'ring_read_age_ms': e['ring_read_age_ms'],
+            'last_audio_notification_age_ms': e['lastAudioNotificationAgeMs'],
+            'connection_duration_ms': e['connectionDurationMs'],
+            'app_state': e['appState'],
+            'time_to_reconnect_ms': e['timeToReconnectMs'],
+            'rssi_trend': e['rssiTrend'],
+            'lost_audio_seconds': e['lostAudioSeconds'],
+            'audio_packets_received': e['audioPacketsReceived'],
+            'audio_packets_expected': e['audioPacketsExpected'],
+          },
+        )
+        .toList(),
+    'capture_health': captureHealth,
+    'capture_health_history': null,
+    'capture_health_history_status': 'unavailable',
+    'firmware_diagnostics_read': extended['firmware_diagnostics_read'],
+    'process_exit_collection': extended['process_exit_collection'],
+    'previous_run_exit': extended['previous_run_exit'],
+  };
 }

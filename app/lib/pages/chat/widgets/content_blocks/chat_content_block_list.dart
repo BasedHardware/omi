@@ -6,9 +6,11 @@ import 'package:omi/backend/schema/message.dart';
 import 'package:omi/pages/chat/widgets/markdown_message_widget.dart';
 import 'package:omi/widgets/text_selection_controls.dart';
 
+import 'agent_handoff_blocks.dart';
 import 'agent_run_blocks.dart';
 import 'conversation_link_blocks.dart';
 import 'discovery_card_block.dart';
+import 'edit_receipt_block.dart';
 import 'goal_link_block.dart';
 import 'memory_link_block.dart';
 import 'question_card_block.dart';
@@ -51,10 +53,14 @@ class ChatContentBlockList extends StatelessWidget {
         block is CaptureLinkContentBlock ||
         block is ConversationLinkContentBlock ||
         block is MemoryLinkContentBlock ||
+        block is EditReceiptContentBlock ||
         block is QuestionCardContentBlock ||
         block is DiscoveryCardContentBlock ||
         block is AgentSpawnContentBlock ||
-        block is AgentCompletionContentBlock;
+        block is AgentCompletionContentBlock ||
+        block is AgentHandoffContentBlock ||
+        block is AskAgentContentBlock ||
+        block is ConnectAgentContentBlock;
   }
 
   Widget? _build(ChatContentBlock block) {
@@ -69,6 +75,12 @@ class ChatContentBlockList extends StatelessWidget {
         return ConversationLinkBlock(block: block, fetchConversation: fetchConversation);
       case MemoryLinkContentBlock():
         return MemoryLinkBlock(block: block);
+      case EditReceiptContentBlock():
+        return EditReceiptBlock(
+          key: ValueKey('edit-receipt-${block.receiptId}'),
+          block: block,
+          fetchConversation: fetchConversation,
+        );
       case QuestionCardContentBlock():
         return QuestionCardBlock(block: block, sendMessage: sendMessage);
       case DiscoveryCardContentBlock():
@@ -77,6 +89,12 @@ class ChatContentBlockList extends StatelessWidget {
         return AgentSpawnBlock(block: block);
       case AgentCompletionContentBlock():
         return AgentCompletionBlock(block: block);
+      case AgentHandoffContentBlock():
+        return AgentHandoffBlock(block: block, writtenAt: message.createdAt);
+      case AskAgentContentBlock():
+        return AskAgentBlock(block: block, writtenAt: message.createdAt);
+      case ConnectAgentContentBlock():
+        return ConnectAgentBlock(block: block);
       case TextContentBlock():
         if (renderStructuredFallbackText && block.text.trim().isNotEmpty) {
           return _StructuredFallbackText(

@@ -119,8 +119,12 @@ class ParakeetTranscriber:
                 for task in done:
                     task.result()
             except asyncio.CancelledError:
+                send_task.cancel()
+                await asyncio.gather(send_task, return_exceptions=True)
                 try:
-                    await ws.send("finalize")
+                    await asyncio.wait_for(
+                        ws.send("finalize"), timeout=self.drain_timeout or 5.0
+                    )
                 except Exception:
                     pass
                 try:
@@ -137,20 +141,27 @@ class ParakeetTranscriber:
                 await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def _extract_text(data: object) -> str:
-    if not isinstance(data, dict):
-        return ""
+def _text_field(data: dict) -> str:
     for key in ("text", "transcript"):
         val = data.get(key)
         if isinstance(val, str) and val.strip():
             return val
+    return ""
+
+
+def _extract_text(data: object) -> str:
+    if not isinstance(data, dict):
+        return ""
+    text = _text_field(data)
+    if text:
+        return text
     segs = data.get("segments")
     if isinstance(segs, list):
         parts = []
         for seg in segs:
             if isinstance(seg, dict):
-                t = seg.get("text") or seg.get("transcript")
-                if isinstance(t, str) and t.strip():
+                t = _text_field(seg)
+                if t:
                     parts.append(t)
         return " ".join(parts)
     return ""

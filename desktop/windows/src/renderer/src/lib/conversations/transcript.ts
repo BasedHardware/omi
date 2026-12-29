@@ -6,13 +6,17 @@
 import { omiApi } from '../apiClient'
 import type { Conversation, TranscriptSegment } from '../omiApi.generated'
 import type { ConversationRow } from '../pageCache'
+import { isUnplacedSpeech } from './speakers'
 
 /** One line per segment, `Speaker: text` — the exact format the detail view's
  *  "Copy transcript" produces. Shared so the row context menu can't drift from
  *  it. */
 export function buildTranscriptText(segments: TranscriptSegment[]): string {
   return segments
-    .map((s) => `${s.is_user ? 'You' : (s.speaker ?? 'Speaker')}: ${s.text}`)
+    .map((s) => {
+      const speaker = isUnplacedSpeech(s) ? 'Speaker' : (s.speaker ?? 'Speaker')
+      return `${s.is_user ? 'You' : speaker}: ${s.text}`
+    })
     .join('\n')
 }
 

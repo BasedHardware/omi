@@ -1,0 +1,363 @@
+name: Android internal build
+# The dispatch ref can move before GitHub starts the run. The title carries the
+# requested source SHA for the dispatcher; run.head_sha is the workflow ref.
+run-name: Android internal ${{ inputs.source_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full source commit on main to build and distribute
+        required: true
+        type: string
+      build_only:
+        description: Build and check the signature, upload nothing to Google Play
+        default: false
+        type: boolean
+
+concurrency:
+  group: android-internal-build-gha
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
+
+jobs:
+  build:
+    name: Build and publish Android internal
+    if: github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main' && vars.ANDROID_INTERNAL_BUILD_DIRECT_GHA == 'true'
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    env:
+      OMI_RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
+      OMI_RELEASE_PLATFORM: android
+
+    steps:
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the recovery step below: the lazy blob hydration inside
+        # this action has no retry of its own.
+        continue-on-error: true
+        timeout-minutes: 10
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: app
+          persist-credentials: false
+
+      - name: Recover checkout after a truncated blob fetch
+        # A blobless checkout hydrates its sparse tree with one on-demand blob
+        # pack inside actions/checkout, and the action retries only its ref
+        # fetch, never that hydration (run 49289423924 attempt 1 is that class
+        # in Backend Unit Tests). Keep the build alive and retry the hydration,
+        # verified against HEAD, instead of failing a clean main commit on a
+        # transient pack (FC-blobless-checkout-truncated-hydration). This
+        # repository is public, so the anonymous fetch needs no persisted
+        # credential.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        # This job's `defaults.run.working-directory` is `app/`; run the git
+        # recovery from the repository root so its index-lock path, sparse cone
+        # and clean-tree comparison all bind to the checkout they repair.
+        working-directory: ${{ github.workspace }}
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: refs/heads/main
+          # This checkout materializes the cone mode `app` directory.
+          SPARSE_PATTERNS: app
+        run: |
+          hydrate() {
+            if [ -n "${SPARSE_PATTERNS:-}" ]; then
+              read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+              git sparse-checkout init --cone \
+                && git sparse-checkout set "${sparse_paths[@]}" \
+                || return 1
+            fi
+            git checkout --progress --force "$TARGET_SHA" || return 1
+            # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+            # (errors) both retry rather than reading as complete.
+            git diff --quiet HEAD --
+          }
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout hydration attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f .git/index.lock
+            # The ref is its own refspec; the all-refs refspec keeps the full
+            # history the source-pin ancestry check below reads, and re-creates
+            # the local main branch this checkout names.
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+               && git update-ref refs/heads/main refs/remotes/origin/main \
+               && hydrate; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
+
+      - name: Verify and check out the source pin
+        env:
+          DIRECT_BUILD_ENABLED: ${{ vars.ANDROID_INTERNAL_BUILD_DIRECT_GHA }}
+          BUILD_PAUSED: ${{ vars.ANDROID_INTERNAL_BUILD_PAUSED }}
+          BUILD_ONLY: ${{ inputs.build_only }}
+        run: |
+          [[ "$DIRECT_BUILD_ENABLED" == true ]]
+          # The dispatcher skips a paused Android. A run started by hand must not upload either.
+          if [[ "$BUILD_PAUSED" == true && "$BUILD_ONLY" != true ]]; then
+            echo "::error::ANDROID_INTERNAL_BUILD_PAUSED allows only a build_only run."
+            exit 1
+          fi
+          [[ "$OMI_RELEASE_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # Checkout loaded the remote main tip and its history. The shared
+          # pin script checks ancestry against that tip before detaching HEAD.
+          bash scripts/checkout_release_source_pin.sh
+          [[ "$(git rev-parse HEAD)" == "$OMI_RELEASE_SOURCE_SHA" ]]
+
+      - name: Free runner disk space
+        run: |
+          # Match the Android compile smoke job's cleanup before Gradle.
+          sudo rm -rf /usr/share/dotnet /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/local/share/chromium /usr/local/lib/node_modules
+          sudo docker image prune --all --force
+          df -h /
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: 3.44.5
+          cache: true
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: true
+
+      - name: Install Android and store tools
+        timeout-minutes: 12
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "build-tools;36.0.0" "platforms;android-36" "ndk;28.2.13676358"
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y libopus-dev opus-tools
+          python3 -m venv "$RUNNER_TEMP/store-cli"
+          "$RUNNER_TEMP/store-cli/bin/pip" install 'codemagic-cli-tools==0.57.0'
+          echo "$RUNNER_TEMP/store-cli/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare Firebase and production app configuration
+        env:
+          INTERCOM_APP_ID: ${{ secrets.INTERCOM_APP_ID }}
+          INTERCOM_ANDROID_API_KEY: ${{ secrets.INTERCOM_ANDROID_API_KEY }}
+          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
+        run: |
+          bash scripts/install_release_firebase_config.sh
+          umask 077
+          : > .dev.env
+          # Keep Codemagic's production profile and auth defaults. The
+          # mobile_beta validation script is for the local device wrapper.
+          printf 'API_BASE_URL=https://api.omi.me/\n' > .env
+          for key in INTERCOM_APP_ID INTERCOM_ANDROID_API_KEY POSTHOG_API_KEY; do
+            value="${!key}"
+            if [[ -z "$value" || "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+              echo "::error::Release setting $key must be a nonempty single line."
+              exit 1
+            fi
+            printf '%s=%s\n' "$key" "$value" >> .env
+          done
+
+      - name: Generate Flutter code
+        run: |
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
+
+      - name: Resolve the version from TestFlight, App Store and Play
+        env:
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GCLOUD_SERVICE_ACCOUNT_CREDENTIALS }}
+          APP_ID: '6502156163'
+          PACKAGE_NAME: com.friend.ios
+        run: |
+          for key in APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_IDENTIFIER \
+            APP_STORE_CONNECT_PRIVATE_KEY GCLOUD_SERVICE_ACCOUNT_CREDENTIALS; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::Missing release secret $key."
+              exit 1
+            fi
+          done
+          # Keep the store lookups independent. A successful empty store has
+          # meaning, but an API or parse failure must stop version allocation.
+          # Files, because Linux refuses an environment variable above 128 KiB
+          # and the bundle list grows with every upload.
+          STORE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$STORE_DIR"' EXIT
+          app-store-connect get-latest-testflight-build-number "$APP_ID" --include-version --json > "$STORE_DIR/testflight"
+          app-store-connect get-latest-app-store-build-number "$APP_ID" --include-version --json > "$STORE_DIR/app_store"
+          google-play get-latest-build-number --package-name "$PACKAGE_NAME" \
+            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS > "$STORE_DIR/play"
+          google-play bundles list --package-name "$PACKAGE_NAME" \
+            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS --json > "$STORE_DIR/play_bundles"
+          read_production_track() {
+            google-play tracks get --track production --package-name "$PACKAGE_NAME" \
+              --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS --json > "$STORE_DIR/play_production"
+          }
+          # Retry only this lookup. A failed read may have written partial JSON.
+          if ! read_production_track 2> "$STORE_DIR/track_error"; then
+            cat "$STORE_DIR/track_error" >&2
+            grep -Fxq 'The service is currently unavailable.' "$STORE_DIR/track_error" || exit 1
+            sleep 2
+            read_production_track
+          fi
+          stores=()
+          for store in testflight app_store play play_bundles play_production; do
+            stores+=(--rawfile "$store" "$STORE_DIR/$store")
+          done
+          jq -n "${stores[@]}" '$ARGS.named | map_values({stdout: .})' > "$STORE_DIR/input"
+          PUBSPEC_VERSION="$(awk '/^version:/ { print $2 }' pubspec.yaml)"
+          RELEASE_PLAN="$(python3 scripts/mobile_store_version.py --platform android \
+            --pubspec-version "$PUBSPEC_VERSION" --input "$STORE_DIR/input")"
+          BUILD_NAME="$(jq -er '.version' <<<"$RELEASE_PLAN")"
+          BUILD_NUMBER="$(jq -er '.build_number' <<<"$RELEASE_PLAN")"
+          printf 'BUILD_NAME=%s\nBUILD_NUMBER=%s\n' "$BUILD_NAME" "$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "Resolved next version: $BUILD_NAME+$BUILD_NUMBER"
+
+      - name: Build and sign the production AAB
+        env:
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          CM_KEYSTORE_PASSWORD: ${{ secrets.CM_KEYSTORE_PASSWORD }}
+          CM_KEY_ALIAS: ${{ secrets.CM_KEY_ALIAS }}
+          CM_KEY_PASSWORD: ${{ secrets.CM_KEY_PASSWORD }}
+        run: |
+          for key in ANDROID_UPLOAD_KEYSTORE_BASE64 CM_KEYSTORE_PASSWORD CM_KEY_ALIAS CM_KEY_PASSWORD; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::Missing release secret $key."
+              exit 1
+            fi
+          done
+          # GitHub sets CI=true. Gradle uses these signing env vars on CI.
+          CM_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/upload-keystore.XXXXXX")"
+          export CM_KEYSTORE_PATH
+          trap 'rm -f "$CM_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$CM_KEYSTORE_PATH"
+          unset ANDROID_UPLOAD_KEYSTORE_BASE64
+          PROVENANCE_ARGS="$(scripts/build_provenance_dart_defines.sh)"
+          mapfile -t provenance <<< "$PROVENANCE_ARGS"
+          gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$gradle_home/init.d"
+          printf '\ncom.google.firebase.crashlytics.breakpadBinary=%s\n' \
+            "${{ github.workspace }}/app/scripts/crashlytics_dump_syms_wrapper.sh" >> "$gradle_home/gradle.properties"
+          export CRASHLYTICS_DUMP_SYMS_LOG="$RUNNER_TEMP/dump_syms.log"
+          cat > "$gradle_home/init.d/task-timing.gradle" <<'GRADLE'
+          def starts = new java.util.concurrent.ConcurrentHashMap()
+          gradle.taskGraph.beforeTask { task ->
+              starts[task] = System.nanoTime()
+          }
+          gradle.taskGraph.afterTask { task, state ->
+              def seconds = (System.nanoTime() - starts.remove(task)).intdiv(1_000_000_000L)
+              if (seconds >= 10 || task.name =~ /bundleProdRelease|Crashlytics/) {
+                  def outcome = state.failure ? 'FAILED' : (state.skipMessage ?: 'SUCCESS')
+                  println "[gradle] ${task.path} ${outcome} (${seconds}s)"
+              }
+          }
+          GRADLE
+          flutter build appbundle --release --flavor prod \
+            --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" "${provenance[@]}"
+
+      - name: Verify the upload certificate
+        env:
+          # Play Console > App integrity > Upload key certificate. Public, not a secret.
+          PLAY_UPLOAD_CERT_SHA1: 'B7:A8:0E:1E:3F:15:7A:05:28:92:26:A2:44:5B:2D:AE:6D:E6:E9:5A'
+        run: |
+          bundles=(build/app/outputs/bundle/prodRelease/*.aab)
+          [[ "${#bundles[@]}" == 1 && -f "${bundles[0]}" ]]
+          # An unsigned bundle has no SHA1 line and a second signer adds one. Neither matches.
+          certificate="$(LC_ALL=C keytool -printcert -jarfile "${bundles[0]}")" || { echo "::error::$certificate"; exit 1; }
+          signer="$(sed -n 's/^[[:space:]]*SHA1: //p' <<< "$certificate")"
+          printf 'android_upload_certificate sha1=%s source_sha=%s version=%s build_number=%s\n' \
+            "${signer:-none}" "$OMI_RELEASE_SOURCE_SHA" "$BUILD_NAME" "$BUILD_NUMBER" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$signer" != "$PLAY_UPLOAD_CERT_SHA1" ]]; then
+            echo "::error::The bundle is not signed with the Play upload key. Nothing was uploaded."
+            exit 1
+          fi
+
+      - name: Report Android build diagnostics
+        if: always()
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [[ -f "$RUNNER_TEMP/dump_syms.log" ]]; then
+            cat "$RUNNER_TEMP/dump_syms.log"
+          fi
+          free -h
+          df -h /
+
+      - name: Publish to Google Play internal
+        id: publish
+        if: ${{ !inputs.build_only }}
+        env:
+          GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GCLOUD_SERVICE_ACCOUNT_CREDENTIALS }}
+        run: |
+          python3 scripts/play_internal_publish.py \
+            --bundle-dir build/app/outputs/bundle/prodRelease \
+            --out-dir build/play-internal-publish
+          receipts=(build/play-internal-publish/play-internal-publish-*.json)
+          [[ "${#receipts[@]}" == 1 ]]
+          mode="$(jq -er 'select(.schema == "omi-play-internal-publish/v1" and .track == "internal")
+                          | .mode | select(. == "normal" or . == "held")' "${receipts[0]}")"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      # The dispatcher checks these step conclusions on a successful attempt.
+      - name: Record Android internal distribution
+        if: ${{ !inputs.build_only }}
+        env:
+          REVIEW_MODE: ${{ steps.publish.outputs.mode }}
+        run: |
+          printf 'android_distribution=published track=internal source_sha=%s version=%s build_number=%s review_mode=%s\n' \
+            "$OMI_RELEASE_SOURCE_SHA" "$BUILD_NAME" "$BUILD_NUMBER" "$REVIEW_MODE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Announce held Play review
+        if: steps.publish.outputs.mode == 'held'
+        run: |
+          echo 'Play accepted the edit in held mode. In Publishing overview, select Send for review to make it available to testers.' >> "$GITHUB_STEP_SUMMARY"

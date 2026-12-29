@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-generate-waiting-dark.png",
+      "platform": "mobile-ios",
+      "description": "Manual Generate initial waiting state with monochrome text shimmer and shimmering title placeholder (dark mode)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-generate-streaming-dark.png",
+      "platform": "mobile-ios",
+      "description": "Manual Generate mid-stream state with early title resolved and streamed markdown sections (dark mode)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-fallback-stage-rail-dark.png",
+      "platform": "mobile-ios",
+      "description": "Non-streaming fallback compact 3-step monochrome stage rail (dark mode)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-opened-v3-waiting-light.png",
+      "platform": "mobile-ios",
+      "description": "Opened in-progress V3 conversation waiting state with safe-to-leave note (light mode)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

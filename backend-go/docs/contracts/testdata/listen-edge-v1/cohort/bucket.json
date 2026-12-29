@@ -1,0 +1,36 @@
+{
+  "description": "bucket(uid, \"listend_edge_v1\") = first 4 bytes of sha256(\"listend_edge_v1:\" + uid), big-endian, / 2^32 * 100. Equal to backend config.policy.batch.cohort_bucket(uid, \"listend_edge_v1\"). A session is in the cohort when bucket < percent. bucket_bits is the IEEE-754 binary64 bit pattern of the bucket, so an implementation can compare exactly.",
+  "salt": "listend_edge_v1",
+  "cases": [
+    {
+      "uid": "",
+      "bucket": 18.42611616011709,
+      "bucket_bits": "40326d15f2dc0000"
+    },
+    {
+      "uid": "a",
+      "bucket": 88.48261148668826,
+      "bucket_bits": "40561ee31b4a0000"
+    },
+    {
+      "uid": "uid-0001",
+      "bucket": 93.37837870698422,
+      "bucket_bits": "405758375b530000"
+    },
+    {
+      "uid": "YtRKmTpK2Qd8eJ3ZcXo7Vb1NnLs2",
+      "bucket": 13.308100192807615,
+      "bucket_bits": "402a9dbf4ef80000"
+    },
+    {
+      "uid": "\u00fc-uid",
+      "bucket": 49.268362880684435,
+      "bucket_bits": "4048a259b7020000"
+    },
+    {
+      "uid": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "bucket": 79.1242015780881,
+      "bucket_bits": "4053c7f2eb2d0000"
+    }
+  ]
+}

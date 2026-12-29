@@ -1,0 +1,106 @@
+{{- $root := . }}
+{{- range $slot, $settings := .Values.slots }}
+{{- $suffix := ternary "" "-slot-b" (eq $slot "a") }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
+  name: neg-coverage-exporter{{ $suffix }}
+  labels:
+    app.kubernetes.io/name: neg-coverage-exporter
+    app.kubernetes.io/instance: prod-omi-neg-coverage-exporter{{ $suffix }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: neg-coverage-exporter
+      app.kubernetes.io/instance: prod-omi-neg-coverage-exporter{{ $suffix }}
+  template:
+    metadata:
+      {{- with $.Values.chartSourceCommit }}
+      annotations:
+        omi.ai/chart-source-commit: {{ . | quote }}
+      {{- end }}
+      labels:
+        app.kubernetes.io/name: neg-coverage-exporter
+        app.kubernetes.io/instance: prod-omi-neg-coverage-exporter{{ $suffix }}
+    spec:
+      serviceAccountName: {{ $root.Values.serviceAccount.name }}
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: exporter
+          image: "{{ required "image.repository is required" $root.Values.image.repository }}{{ if $root.Values.image.digest }}@{{ $root.Values.image.digest }}{{ else }}:{{ required "image.tag is required" $root.Values.image.tag }}{{ end }}"
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          command: [python, -B, -u, -m, scripts.neg_coverage_exporter]
+          env:
+            - name: PORT
+              value: {{ $root.Values.port | quote }}
+            - name: NEG_COVERAGE_PROJECT
+              value: {{ $root.Values.project | quote }}
+            - name: NEG_COVERAGE_BACKEND_SERVICE
+              value: {{ $settings.backendService | quote }}
+            - name: NEG_COVERAGE_NEG_NAME
+              value: {{ $settings.negName | quote }}
+            - name: NEG_COVERAGE_K8S_NAMESPACE
+              value: {{ $root.Values.backendNamespace | quote }}
+            - name: NEG_COVERAGE_POD_SELECTOR
+              value: {{ $settings.podSelector | quote }}
+            - name: NEG_COVERAGE_ROUTE_AWARE
+              value: "true"
+            - name: NEG_COVERAGE_ZONES
+              value: {{ $root.Values.zones | quote }}
+            - name: NEG_COVERAGE_INTERVAL_SECONDS
+              value: {{ $root.Values.intervalSeconds | quote }}
+          ports:
+            - name: metrics
+              containerPort: {{ $root.Values.port }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            periodSeconds: 15
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            periodSeconds: 30
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml $root.Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: neg-coverage-exporter{{ $suffix }}
+  labels:
+    app.kubernetes.io/name: neg-coverage-exporter
+    app.kubernetes.io/instance: prod-omi-neg-coverage-exporter
+    listen_slot: {{ $slot | quote }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: neg-coverage-exporter
+    app.kubernetes.io/instance: prod-omi-neg-coverage-exporter{{ $suffix }}
+  ports:
+    - name: metrics
+      port: {{ $root.Values.port }}
+      targetPort: metrics
+      protocol: TCP
+---
+{{- end }}

@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Retrying a task after a lost reply no longer creates a second copy. If marking a task done and undoing it both fail to sync, the task stays open."
+  ]
+}
