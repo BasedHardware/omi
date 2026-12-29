@@ -266,6 +266,7 @@ from utils.sync.backfill import (
     reserve_backfill_speech,
     retry_after_next_utc_day,
 )
+from config.batch_pipeline_record_wal_handoff import park_after_seal_enabled
 from config.batch_pipeline_coverage_wait import (
     coverage_precheck_enabled,
     coverage_recovery_enabled,
@@ -1658,6 +1659,8 @@ async def sync_local_files_v2(
             recording_session_id
             and not supplied_conversation_id
             and record_end is not None
+            and batch_policy.live_admission_enabled
+            and park_after_seal_enabled()
             and not (end_id or recovery_hint or recovery_source_id or x_omi_wal_coverage_recovery)
             and filenames == upload_filenames
             and len(paths) == len(filenames)
@@ -1756,7 +1759,7 @@ async def sync_local_files_v2(
         )
         if (
             repair_identity is not None
-            or (session_pin and not owner and not moved_original)
+            or (session_pin and not owner and not moved_original and park_start is None)
             or (wal_route and owner == 'batch_sync_v1')
         ):
             record_response = RecordUploadRoute.BATCH
@@ -1835,7 +1838,15 @@ async def sync_local_files_v2(
                         bound=has_server_capture_proof,
                         parsed=bool(capture_claims),
                     )
-                if routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
+                if (
+                    session_pin
+                    and park_start is not None
+                    and not owner
+                    and (intake_evidence.detached_record or record_response is RecordUploadRoute.BATCH)
+                ):
+                    # The sealed target is a privacy source only. Keep the Go pin and journal.
+                    record_response = RecordUploadRoute.BATCH
+                elif routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
                     return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)

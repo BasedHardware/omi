@@ -35,6 +35,7 @@ from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
+from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, has_retained_custody
 from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner
 from config.batch_pipeline_coverage_wait import (
@@ -716,6 +717,11 @@ def _custody_conflict(branch: RecordUploadWait | _ConflictBranch):
 
 def _after_sealed_record(uid, cid, row, jobs, start):
     """All files must start strictly beyond the seal and every known end, including trailing audio."""
+    # Compare the earliest plausible capture against every server and unit boundary.
+    start -= CLOCK_SKEW_SECONDS
+    server_end = row.get('server_batch_audio_end')
+    if server_end is not None and (type(server_end) not in (int, float) or not 0 < server_end < start):
+        return False
     sealed = row.get('record_sealed_at')
     finished = row.get('finished_at')
     if (
@@ -805,7 +811,11 @@ async def _registered_record_response(
     late_admit=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
-    if replay_pin is not None:
+    session_only = not conversation_id and bool(recording_session_id)
+    # A session-only Go upload has no preloaded owner. Permit read-only
+    # discovery for park cuts, never a Python claim, settlement or handback.
+    go_park = session_only and park_start is not None and replay_pin is not None and replay_pin.admits_go
+    if replay_pin is not None and not go_park:
         owner = (loaded_conversation or {}).get('record_lane_owner')
         go_recording = True
         go_held = False
@@ -859,7 +869,6 @@ async def _registered_record_response(
                 go_session_intake.count_record_refusal(owner)
             return response
 
-    session_only = not conversation_id and bool(recording_session_id)
     if not conversation_id and not recording_session_id:
         return None
     # No owner-discovery read while dark. Callers can supply ownership from a
@@ -878,9 +887,14 @@ async def _registered_record_response(
         row = loaded_conversation
     else:
         conversation_id, snapshot = await run_blocking(db_executor, target_snapshot)
+        if go_park and conversation_id is None:
+            # This session never bound to a record. Preserve ordinary Go intake.
+            return RecordUploadRoute.BATCH
         if snapshot is None or conversation_id is None:
             return _pending(RecordUploadWait.TARGET_UNRESOLVED) if policy.live_record_enabled else None
         row = snapshot.to_dict() or {}
+    if go_park and row.get('record_lane_owner') != OWNER:
+        return go_session_intake.record_refusal(row.get('record_lane_owner'), 'go_record_target')
     if (
         expired
         and recording_session_id
@@ -1134,11 +1148,26 @@ async def _registered_record_response(
         and park_start is not None
         and evidence is not None
         and client_device_id
-        and replay_pin is None
-        and not (coalesced or claims or coverage_recovery_handle)
-        and (not prior or (prior.get('dispatch_protocol') == 'batch_v1' and not prior.get('record_content_id')))
+        and (replay_pin is None or go_park)
+        and not (coalesced or coverage_recovery_handle)
+        # Native intake can restore ring metadata before Dart retries. It is
+        # additive evidence, never a reason to acknowledge or drop a cut.
+        and (
+            not claims
+            or (
+                len(claims) == len(paths)
+                and all(c.get('position', {}).get('kind') in ('live', 'drain') for c in claims.values())
+            )
+        )
+        and (
+            not prior
+            or (prior.get('dispatch_protocol') == 'batch_v1' and not prior.get('record_content_id'))
+            or (go_park and prior.get('status') == 'go_session_receipt' and not prior.get('record_content_id'))
+        )
         and _after_sealed_record(uid, conversation_id, row, jobs, park_start)
     )
+    if go_park and not detached:
+        return go_session_intake.record_refusal(OWNER, 'go_record_target')
     if (expired or detached) and recording_session_id:
         # A resume replaces the conversation's latest marker, but each
         # earlier session keeps its own immutable, user-scoped binding.
@@ -1155,6 +1184,8 @@ async def _registered_record_response(
         except Exception:
             return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content)
         if not binding or binding['conversation_id'] != conversation_id:
+            if go_park:
+                return _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
             # A rollover never authorizes an append. Either replay the already completed
             # native job for byte-proven input or keep the original mismatch response.
             proof = None
@@ -1253,8 +1284,9 @@ async def _registered_record_response(
                 )
             return response
     if detached and evidence is not None:
-        # A pending handoff stores originals only. Never reinterpret a settled
-        # bundle as fresh work or release a pending one on a time comparison.
+        # A marker can belong to a sibling. A processing receipt stays on
+        # the existing settlement path below, where upload retries can make progress.
+        held = None
         if row.get('record_wal_handoff_present'):
             try:
                 held = await record_wal_handoff.handoff(
@@ -1274,8 +1306,12 @@ async def _registered_record_response(
             if held and held.get('status') == 'completed':
                 handoff_committed()
                 return covered_response()
-        evidence.detached_record = conversation_id
-        return None
+        if go_park and held is not None:
+            return go_session_intake.record_refusal(OWNER, 'go_record_target')
+        if held is None:
+            record_wal_metrics.park_after_seal.inc()
+            evidence.detached_record = conversation_id
+            return None
     if expired and coverage_recovery_handle is not None and not coverage_recovery:
         return _custody_conflict(_ConflictBranch.RECOVERY_INVALID)
     position_proof = positioned and record_wal_duplicate.positions_enabled()

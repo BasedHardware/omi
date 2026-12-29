@@ -904,6 +904,7 @@ and an explicit empty literal renders as `''`.
 | `RECORD_WAL_DEVICE_SHADOW_ENABLED` | Default on; for an upload over 1 hour old refused only because its device id differs, count the exact packets the record already holds; false/0/off/no stops it | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `RECORD_WAL_HANDOFF_ENABLED` | Default on (SCA-5807); quota-bounded original WAL custody under the existing native record owner; false/0/off/no keeps new uploads on phone custody | backend | env | open | — | — | {value: 'false', category: rollout} | — | keep | keep | — | quality |
 | `RECORD_WAL_HANDOFF_SETTLE_ENABLED` | Default on; phase 2 settles held WAL originals whose every speech window the native record heard, answering the covered 200 so the phone releases its copy; false/0/off/no holds every original as phase 1 | backend | env | open | — | — | {value: 'false', category: rollout} (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync-backfill); {value: 'true', category: rollout} (cloud_run/backend-sync) | — | keep | keep | — | quality |
+| `RECORD_WAL_PARK_AFTER_SEAL_ENABLED` | Default on. Route locked-park cuts beyond sealed live coverage and clock skew to ordinary batch admission. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `RECORD_WAL_SOURCE_POSITIONS_ENABLED` | Compare negotiated source positions against immutable admitted frames before WAL handoff | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `SCREEN_ACTIVITY_KEYWORD_FALLBACK_ENABLED` | Fallback to keyword search for screen activity | backend | env | open | — | — | — | — | keep | keep | — | unowned |
 | `SCREEN_TASK_STOP` | Stop screen-task gate and flagged extraction admission; default false; clients poll every 30 seconds with a 55-second lease | backend | env | inverted | — | — | — | — | keep | keep | — | auditfix |
@@ -2107,6 +2108,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `RECORD_WAL_DEVICE_SHADOW_ENABLED` — Default on; for an upload over 1 hour old refused only because its device id differs, count the exact packets the record already holds; false/0/off/no stops it (fail: open)
 - `RECORD_WAL_DUPLICATE_PERCENT` — Default-off native WAL duplicate settlement cohort (fail: closed)
 - `RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED` — Release qualification of native WAL backing sources and writers (fail: closed)
+- `RECORD_WAL_PARK_AFTER_SEAL_ENABLED` — Default on. Route locked-park cuts beyond sealed live coverage and clock skew to ordinary batch admission. (fail: open)
 - `RECORD_WAL_PENDING_GLOBAL_BYTES` — Default 4294967296; hard cap on global pending/reserved encrypted bytes across stage namespaces (fail: closed)
 - `RECORD_WAL_PENDING_GLOBAL_FILES` — Default 10000; hard cap on global pending/reserved original files across stage namespaces (fail: closed)
 - `RECORD_WAL_PENDING_OWNER_BYTES` — Default 268435456; hard cap on per-owner pending/reserved encrypted bytes (fail: closed)
