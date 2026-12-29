@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple, cast
 import av
 import numpy as np
 
+from models.playback_spans import unpack_audio_file
 from database import conversations as conversations_db
 from database.speaker_profile_authority import publication_fields
 from database import speaker_learning as speaker_learning_db
@@ -1078,7 +1079,7 @@ async def extract_speaker_samples(
                 span_starts = [
                     bounds[0]
                     for audio_file in audio_files
-                    for span in audio_file.get('chunk_spans') or []
+                    for span in unpack_audio_file(audio_file).get('chunk_spans') or []
                     if (bounds := chunk_span_bounds(span)) is not None and bounds[0] < abs_end and bounds[1] > abs_start
                 ]
                 if not relevant_timestamps or not span_starts:
