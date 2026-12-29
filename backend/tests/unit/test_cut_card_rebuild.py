@@ -490,3 +490,46 @@ def test_deletion_past_card_end_hides_legacy_line(store, card, http, suffix):
     store._rows['source'].update(claims=[], deleted_spans=[_claim('gone', 8, 9)])
     res = http.get('/v1/conversations/visible' + suffix)
     assert res.status_code == 404 and 'synthetic' not in res.text
+
+
+@pytest.mark.parametrize('cut', [False, True])
+def test_owner_detail_keeps_speaker_ids_only_on_intact_claimed_lines(store, card, http, cut):
+    # Two cards from the same recording can have silence between their claims.
+    # The gap must still hide the overview and any unscoped content.
+    lines = [
+        dict(line, is_user=False, speaker='SPEAKER_00', speaker_id=index, person_id=f'person-{index}')
+        for index, line in enumerate((LINES[0], LINES[2]))
+    ]
+    _set_lines(card, lines)
+    if not cut:
+        store._rows['source']['deleted_spans'] = []
+    # Intact lines do not authorize a note preview across this gap.
+    assert not media_disclosure.preview_allowed(UID, 'visible', dict(card, transcript_segments=lines))
+    response = http.get('/v1/conversations/visible')
+    assert response.status_code == 200
+    body = response.json()
+    assert not body['structured']['overview']
+    shown = body['transcript_segments']
+    assert [line['id'] for line in shown] == ['a', 'c']
+    if cut:
+        assert all(not line.get('person_id') for line in shown)
+    else:
+        assert [(line['person_id'], line['speaker_id']) for line in shown] == [('person-0', 0), ('person-1', 1)]
+
+
+@pytest.mark.parametrize('owner', [False, True])
+def test_a_partial_view_cannot_restore_speaker_ids_from_hidden_lines(store, card, owner):
+    store._rows['source']['deleted_spans'] = []
+    lines = [dict(line, is_user=False, person_id='private', speaker_id=7) for line in LINES]
+    row = dict(card, transcript_segments=lines)
+    view = media_disclosure.project_card(UID, 'visible', row, owner=owner)
+    assert [line['id'] for line in view['transcript_segments']] == ['a', 'c']
+    assert all('person_id' not in line and 'speaker_id' not in line for line in view['transcript_segments'])
+
+
+def test_an_external_interval_view_does_not_gain_person_ids(store, card):
+    store._rows['source']['deleted_spans'] = []
+    lines = [dict(line, is_user=False, person_id='private', speaker_id=7) for line in (LINES[0], LINES[2])]
+    view = media_disclosure.project_card(UID, 'visible', dict(card, transcript_segments=lines), owner=False)
+    assert [line['id'] for line in view['transcript_segments']] == ['a', 'c']
+    assert all('person_id' not in line and 'speaker_id' not in line for line in view['transcript_segments'])
