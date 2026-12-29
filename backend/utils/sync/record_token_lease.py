@@ -142,7 +142,9 @@ async def detach_upload(uid: str, cid: str) -> None:
         raise _custody_503('Retain local audio and retry custody admission', 'custody_finish_unavailable')
     if session := state.get('session'):
         await run_blocking(db_executor, record_custody_append.finish, uid, cid, session, accepted=False)
-    state.clear()
+        state.pop('session')
+    state.pop('cid')
+    state.pop('uid')
 
 
 def stored(paths: Sequence[str], archives: Sequence[str]) -> None:
