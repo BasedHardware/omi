@@ -22,7 +22,15 @@ from llm_gateway.gateway.request_context import REQUEST_ID_HEADER, request_id_fo
 from llm_gateway.gateway.vertex_diagnostics import request_id_context
 from llm_gateway.gateway.metrics import observe_gateway_config_identity
 from llm_gateway.gateway.accounting_sink import drain_accounting_persistence_tasks
-from llm_gateway.routers import anthropic_messages, embeddings, health, metrics, openai_compatible, systemone
+from llm_gateway.routers import (
+    anthropic_messages,
+    embeddings,
+    health,
+    metrics,
+    openai_compatible,
+    openai_responses,
+    systemone,
+)
 from llm_gateway.routers.dependencies import close_provider_registry, get_gateway_config
 from utils.llm.vertex_policy_metrics import initialize_forbidden_flash_children
 
@@ -114,6 +122,7 @@ async def request_correlation(
 
 app.include_router(health.router)
 app.include_router(openai_compatible.router)
+app.include_router(openai_responses.router)
 app.include_router(embeddings.router)
 app.include_router(systemone.router)
 app.include_router(anthropic_messages.router)

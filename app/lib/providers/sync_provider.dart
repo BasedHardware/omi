@@ -1664,11 +1664,10 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     await _audioPlayerUtils.togglePlayback(wal);
   }
 
-  Future<void> shareWalAsWav(Wal wal) async {
-    await _audioPlayerUtils.shareAsAudio(wal);
-  }
+  Future<void> shareWalAsWav(Wal wal) => _audioPlayerUtils.shareAsAudio(wal);
 
-  Future<void> shareRecordingAsWav(List<Wal> wals) => _audioPlayerUtils.shareRecordingAsAudio(wals);
+  Future<void> shareRecordingAsWav(List<Wal> wals, {bool requireAllParts = false}) =>
+      _audioPlayerUtils.shareRecordingAsAudio(wals, requireAllParts: requireAllParts);
 
   Future<void> seekToPosition(Duration position) async {
     await _audioPlayerUtils.seekToPosition(position);

@@ -747,6 +747,11 @@
       "review_by": "2026-12-06",
       "reason": "Preserve vendor policy tuning for prices, caps, GPU floor and language coverage pending a permanent budget slot on SCA-3850"
     },
+    "BATCH_VENDOR_PAID_SONIOX_FIRST_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-14",
+      "reason": "Restore the base batch vendor routes for new paid and trial admissions (David 2026-12-28)"
+    },
     "BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-01-14",

@@ -12,7 +12,12 @@ from utils.batch_pipeline import gpu_overflow
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.batch_pipeline.future_capture_decode import decode_future_units
 from utils.batch_pipeline.provider_stt_admission import SttRoute, resolve_route
-from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
+from utils.batch_pipeline.route_selection import (
+    VendorTier,
+    log_vendor_start,
+    overflow_language as route_overflow_language,
+    select_route,
+)
 from utils.sync import capture_receipt_telemetry
 from utils.sync.clock_run import ESTIMATED_POLICY
 from utils.sync.legacy_dark import LegacySyncMode
@@ -82,6 +87,7 @@ def select_intake_route(
     store: FirestoreStore,
     priority: int,
     sync_predecessor: bool,
+    tier: VendorTier = VendorTier.UNKNOWN,
     batch_owned: bool = False,
 ) -> tuple[SttRoute, bool, str | None]:
     """Restore immediate overflow at the backend-sync upload boundary only."""
@@ -97,10 +103,12 @@ def select_intake_route(
         batch_percent=policy.batch_percent,
         vendor_eligible=vendor_table and mode is not LegacySyncMode.ON,
         immediate_gpu_overflow=saturated,
+        tier=tier,
     )
     if known_unsupported_batch_language(language):
         route = decision.route if decision.route.stt_route == 'provider' else resolve_route(language, byok=byok)
         if route.stt_route == 'provider' and (mode is not LegacySyncMode.ON or batch_owned):
+            log_vendor_start('upload', tier, route)
             return route, True, None
     provider = mode is not LegacySyncMode.ON and decision.route.stt_route == 'provider'
     deferred = (
@@ -108,4 +116,6 @@ def select_intake_route(
         if sync_predecessor or provider or mode is LegacySyncMode.ON
         else route_overflow_language(decision, language)
     )
+    if provider:
+        log_vendor_start('upload', tier, decision.route)
     return decision.route, provider, deferred

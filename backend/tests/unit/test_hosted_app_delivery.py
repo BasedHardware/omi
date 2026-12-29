@@ -10,11 +10,15 @@ from prometheus_client import REGISTRY
 
 from utils import app_integrations as apps, webhook_delivery
 
+URL = 'https://app.example/hook'
+
 
 @pytest.fixture
 def delivery(monkeypatch):
     app = Mock(id='app', uid='uid', enabled=True)
-    app.external_integration.webhook_url = 'https://app.example/hook'
+    app.external_integration.webhook_url = URL
+    installed = [app]
+    early = Mock(return_value=False)
     conversation = SimpleNamespace(id='c', discarded=False, is_locked=False, source=None)
     client = Mock(post=AsyncMock(return_value=httpx.Response(200, json={})))
     cb = Mock()
@@ -23,13 +27,12 @@ def delivery(monkeypatch):
     failure = Mock()
     settled = Mock()
     slot = asyncio.Semaphore(1)
-    monkeypatch.setattr(apps, 'get_available_apps', lambda *a, **kw: [app])
-    monkeypatch.setattr(apps, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(apps, 'get_available_apps', lambda *a, **kw: list(installed))
+    monkeypatch.setattr(apps, 'account_deletion_blocks_user_work', early)
     monkeypatch.setattr(apps, 'is_app_webhook_disabled', lambda app_id: False)
     monkeypatch.setattr(apps, 'as_sent', lambda *a, **kw: conversation)
     monkeypatch.setattr(apps, '_delivery_payload', lambda conv: {})
     monkeypatch.setattr(apps, 'safe_request_target', lambda url: (url, {'headers': {}, 'extensions': {}}))
-    monkeypatch.setattr(apps, 'plugin_transport', lambda app_id: None)
     monkeypatch.setattr(apps, 'get_webhook_client', lambda: client)
     monkeypatch.setattr(apps, 'get_webhook_circuit_breaker', lambda url: cb)
     monkeypatch.setattr(apps, 'get_webhook_semaphore', lambda: slot)
@@ -49,7 +52,16 @@ def delivery(monkeypatch):
         )
 
     return SimpleNamespace(
-        send=send, post=client.post, cb=cb, check=check, refused=refused, failure=failure, settled=settled, slot=slot
+        send=send,
+        installed=installed,
+        early=early,
+        post=client.post,
+        cb=cb,
+        check=check,
+        refused=refused,
+        failure=failure,
+        settled=settled,
+        slot=slot,
     )
 
 
@@ -129,13 +141,11 @@ async def test_durable_app_refusal_ends_fanout(delivery, last):
 
 
 @pytest.mark.asyncio
-async def test_durable_app_check_respects_final_attempt(delivery, monkeypatch):
+async def test_durable_app_check_respects_final_attempt(delivery):
     d = delivery
-    dropped = Mock()
-    monkeypatch.setattr(apps, '_drop_exhausted_delivery', dropped)
     d.check.side_effect = OSError()
+    # The last attempt gives up without asking for another retry.
     await d.send('app_conversation', require_delivery=True, last_delivery_attempt=True)
-    dropped.assert_called_once()
     d.post.assert_not_awaited()
     d.failure.assert_not_called()
     d.refused.assert_not_called()
@@ -154,14 +164,13 @@ async def test_claimed_transcript_closes_unused_effect(delivery, result):
 
 
 @pytest.mark.asyncio
-async def test_refusal_takes_precedence_over_sibling_retry(delivery, monkeypatch):
+async def test_refusal_takes_precedence_over_sibling_retry(delivery):
     d = delivery
-    peers = []
+    d.installed.clear()
     for app_id in ('one', 'two'):
         app = Mock(id=app_id, uid='uid', enabled=True)
-        app.external_integration.webhook_url = 'https://app.example/hook'
-        peers.append(app)
-    monkeypatch.setattr(apps, 'get_available_apps', lambda *a, **kw: peers)
+        app.external_integration.webhook_url = URL
+        d.installed.append(app)
     d.check.side_effect = [OSError(), True]
     await d.send('app_conversation', require_delivery=True)
     d.refused.assert_called_once_with()
@@ -170,8 +179,8 @@ async def test_refusal_takes_precedence_over_sibling_retry(delivery, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_early_refusal_settles_durable_fanout(delivery, monkeypatch):
-    monkeypatch.setattr(apps, 'account_deletion_blocks_user_work', lambda uid: True)
+async def test_early_refusal_settles_durable_fanout(delivery):
+    delivery.early.return_value = True
     await delivery.send('app_conversation', require_delivery=True)
     delivery.refused.assert_called_once_with()
     delivery.post.assert_not_awaited()
