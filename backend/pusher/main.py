@@ -25,6 +25,7 @@ from utils.stt_cap_cohort import refresh_stt_cap_cohort_forever
 from routers import pusher, metrics
 from config.memory_rollout import MemoryRolloutMode, rollout_mode_env_value
 from services.monthly_usage_shadow import install_month_shadow
+from utils.conversations import task_dates
 from utils.http_client import close_all_clients
 from utils.sync.cap_hold_lifecycle import flush_active
 from utils.executors import drain_background_tasks, log_executor_health, start_background_task
@@ -34,14 +35,16 @@ from utils.env_loader import firebase_admin_options
 from utils.observability.pusher_http import PusherHTTPMetricsMiddleware
 from utils.stt.streaming import validate_streaming_stt_env
 
-if os.environ.get('SERVICE_ACCOUNT_JSON'):
-    service_account_info = json.loads(os.environ["SERVICE_ACCOUNT_JSON"])
-    firebase_credentials = credentials.Certificate(service_account_info)
-    firebase_admin_sdk: Any = firebase_admin
-    firebase_admin_sdk.initialize_app(firebase_credentials, options=firebase_admin_options())
-else:
-    firebase_admin_sdk = firebase_admin
-    firebase_admin_sdk.initialize_app(options=firebase_admin_options())
+firebase_admin_sdk: Any = firebase_admin
+try:
+    firebase_admin_sdk.get_app()
+except ValueError:
+    if os.environ.get('SERVICE_ACCOUNT_JSON'):
+        service_account_info = json.loads(os.environ["SERVICE_ACCOUNT_JSON"])
+        firebase_credentials = credentials.Certificate(service_account_info)
+        firebase_admin_sdk.initialize_app(firebase_credentials, options=firebase_admin_options())
+    else:
+        firebase_admin_sdk.initialize_app(options=firebase_admin_options())
 
 
 def _validate_static_capabilities(env: Mapping[str, str] | None = None) -> None:
@@ -87,6 +90,7 @@ async def shutdown_event() -> None:
     if restore_signal := getattr(app.state, 'pinecone_restore_signal', None):
         restore_signal()
     await flush_active(timeout=30.0)
+    await asyncio.to_thread(task_dates.drain)
     await drain_background_tasks(timeout=10.0)
     await close_all_clients()
 

@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   activeCategories: [] as string[],
   loadMore: vi.fn<() => Promise<void>>(),
   refresh: vi.fn<() => Promise<void>>(),
+  memories: [] as unknown[],
+  setContext: vi.fn(),
 }));
 
 vi.mock('framer-motion', async () => {
@@ -49,7 +51,7 @@ vi.mock('framer-motion', async () => {
 
 vi.mock('@/hooks/useMemories', () => ({
   useMemories: () => ({
-    memories: [],
+    memories: mocks.memories,
     loading: mocks.loading,
     error: null,
     hasMore: mocks.hasMore,
@@ -77,7 +79,7 @@ vi.mock('@/hooks/useInsightsDashboard', () => ({
 }));
 
 vi.mock('@/components/chat/ChatContext', () => ({
-  useChat: () => ({ setContext: vi.fn() }),
+  useChat: () => ({ setContext: mocks.setContext }),
 }));
 
 vi.mock('@/components/layout/PageToolbar', () => ({
@@ -91,8 +93,22 @@ vi.mock('@/components/memories/MemoryQuickAdd', () => ({
 }));
 
 vi.mock('@/components/memories/MemoryList', () => ({
-  MemoryList: ({ hasMore }: { hasMore: boolean }) => (
-    <div data-testid="memory-list" data-has-more={hasMore} />
+  MemoryList: ({
+    hasMore,
+    memories,
+    onEnterSelectionMode,
+  }: {
+    hasMore: boolean;
+    memories: { id: string; content: string }[];
+    onEnterSelectionMode?: (id: string) => void;
+  }) => (
+    <div data-testid="memory-list" data-has-more={hasMore}>
+      {memories.map((memory) => (
+        <button key={memory.id} onClick={() => onEnterSelectionMode?.(memory.id)}>
+          {memory.content}
+        </button>
+      ))}
+    </div>
   ),
   MemoryListSkeleton: () => <div data-testid="memory-list-skeleton" />,
 }));
@@ -104,6 +120,8 @@ describe('MemoriesPage list layout', () => {
     mocks.hasMore = false;
     mocks.truncated = false;
     mocks.activeCategories = [];
+    mocks.memories = [];
+    mocks.setContext.mockReset();
     mocks.loadMore.mockReset();
     mocks.refresh.mockReset();
   });
@@ -179,5 +197,57 @@ describe('MemoriesPage list layout', () => {
     expect(screen.getByRole('status')).toHaveTextContent('memory view is partial');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(mocks.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('never hands an owner-only memory to chat', () => {
+    const base = { created_at: '2026-10-01T00:00:00Z', category: 'system' };
+    mocks.memories = [
+      { ...base, id: 'own', content: 'Allergic to penicillin', owner_only: true },
+      { ...base, id: 'plain', content: 'Prefers morning meetings' },
+    ];
+    render(<MemoriesPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Allergic to penicillin' }));
+    expect(mocks.setContext).not.toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'own' }),
+    );
+  });
+
+  it('disables copy and export while only owner-only memories are selected', () => {
+    const base = { created_at: '2026-10-01T00:00:00Z', category: 'system' };
+    mocks.memories = [
+      { ...base, id: 'own', content: 'Allergic to penicillin', owner_only: true },
+      { ...base, id: 'plain', content: 'Prefers morning meetings' },
+    ];
+    render(<MemoriesPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Allergic to penicillin' }));
+
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    for (const name of ['Copy', 'CSV', 'JSON', 'Markdown']) {
+      expect(screen.getByRole('menuitem', { name })).toBeDisabled();
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select All' }));
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Export' })).toBeEnabled();
+  });
+
+  it('still hands an ordinary memory to chat', () => {
+    mocks.memories = [
+      {
+        id: 'plain',
+        content: 'Prefers morning meetings',
+        created_at: '2026-10-01T00:00:00Z',
+        category: 'system',
+      },
+    ];
+    render(<MemoriesPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Prefers morning meetings' }));
+    expect(mocks.setContext).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'plain' }),
+    );
   });
 });

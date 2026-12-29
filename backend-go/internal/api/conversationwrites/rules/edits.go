@@ -72,10 +72,17 @@ func Visibility(value string) bool {
 	return value == "private" || value == "shared" || value == "public"
 }
 
-// Overview returns the summary fields and any native visibility clearing.
+// Overview returns the summary fields and any native visibility clearing. The user's own
+// words are marked so later processing keeps them; clearing the text hands it back to Omi.
 func Overview(row map[string]any, content string, now time.Time) map[string]any {
 	patch := map[string]any{"structured.overview": content, "updated_at": now}
-	if strings.TrimFunc(content, func(r rune) bool { return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f) }) == "" && truthy(row["v3_native_manual_notes_visibility"]) {
+	if strings.TrimFunc(content, func(r rune) bool { return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f) }) != "" {
+		patch["user_overview"] = content
+		patch["summary_due_at"] = nil
+		return patch
+	}
+	patch["user_overview"] = nil
+	if truthy(row["v3_native_manual_notes_visibility"]) {
 		patch["v3_native_manual_notes_visibility"] = nil
 		patch["v3_notes_written"] = false
 		patch["summary_covers_through"] = nil

@@ -144,6 +144,7 @@ AUDITED_PUBLIC_PREFIXES = (
     '/v1/conversations',
 )
 UNDOCUMENTED_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
+    ('GET', '/v1/conversations/live/preview'): 'Read-only first-party live card for an admitted account.',
     (
         'GET',
         '/v1/conversations/live',
@@ -388,6 +389,10 @@ UNDOCUMENTED_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
         'POST',
         '/v1/conversations/{conversation_id}/reprocess',
     ): 'Firebase-authenticated first-party app route; not part of the Developer API key contract.',
+    (
+        'POST',
+        '/v1/conversations/{conversation_id}/reprocess/stream',
+    ): 'Firebase-authenticated first-party streaming reprocess route; not part of the Developer API key contract.',
     (
         'POST',
         '/v1/conversations/from-segments',

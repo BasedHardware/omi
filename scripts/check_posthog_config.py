@@ -4,7 +4,10 @@
 contracts/analytics/posthog.json is the single source of truth for PostHog
 sampling and warehouse syncs. This check fails when:
   - an active typed event is missing a config row and was not already missing at the merge base;
-  - an event the config keeps at 100% has no measured est_events_per_day or no reader;
+  - an event the config keeps at 100% has no est_events_per_day or no reader;
+  - an event that counts users, sign-ins, onboarding or subscriptions, or any event kept
+    at 100%, publishes its own count: this file is public, so those entries carry one of
+    the two group averages in measured.private_counts, which keep the cost estimate right;
   - a PR lowers effective sampling coverage or removes protection for an event
     marked preserve_coverage at the merge base;
   - a debug/ops event (by purpose or by name) is kept above 2% without an
@@ -49,6 +52,11 @@ SYNC_FREQUENCY_RUNS = {'1hour': 720, '6hour': 120, '12hour': 60, '24hour': 30, '
 # An expired debug/ops waiver fails only PRs that change one of these paths.
 OWNED_PATHS = ('contracts/analytics/posthog', 'scripts/check_posthog_config.py', 'scripts/posthog/')
 PURPOSES = ('product', 'debug', 'ops')
+# These events count people or money. The repository is public, so their entries carry a
+# group average, never the event's own number.
+PRIVATE_COUNT = re.compile(
+    r'billing|subscri|checkout|paywall|trial|upgrade|upsell|onboarding|sign ?(?:in|up|out)\b|signup|login'
+    r'|account|purchase|payment|\bplan\b|referral|retention offer|\buser\b|mcp active', re.IGNORECASE)
 KINDS = ('keep_list', 'sample', 'drop', 'unmanaged')
 # Matched against whole name tokens (split on spaces, _ and -), ignoring case.
 # Sample and Daily only as the last token: periodic telemetry is named
@@ -250,6 +258,7 @@ def validate(doc, today):
     if errors:
         return errors
     events = doc['events']
+    averages = set(doc.get('measured', {}).get('private_counts', {}).get('averages', ()))
     named = set(events)
     for f in stages(doc):
         named.update(f['events'])
@@ -264,6 +273,8 @@ def validate(doc, today):
         if pct > SAMPLE_CEILING and not isinstance(est, int):
             errors.append(f'{name}: kept at {pct:g}% without a measured est_events_per_day (7-day HogQL count reweighted by omi_sample_pct)')
             continue
+        if averages and est is not None and est not in averages and (pct >= 100 or PRIVATE_COUNT.search(name.replace('_', ' '))):
+            errors.append(f'{name}: est_events_per_day would publish a company metric; use the group average {min(averages)}, or {max(averages)} above 2,500 a day (measured.private_counts), and keep the real count out of the note and the PR')
         if entry is None:
             continue
         if pct > 0 and tag is not None and tag != pct:

@@ -32,13 +32,19 @@ String _bullets(List<String> lines) => lines.map((line) => '- $line').join('\n')
 
 /// Steps that move a one-time zkr link into the agent's own secret store without the value ever
 /// appearing in chat, logs, or shell history. Saving comes before deleting, because the link
-/// cannot be opened twice.
-List<String> _zkrReceiveSteps(String agentLink, String envVar, String file) => [
+/// cannot be opened twice. [save] says where the key goes, and [check] how to see that it works.
+List<String> _zkrReceiveSteps(
+  String agentLink,
+  String file, {
+  required String save,
+  String check = 'see "Done when" below',
+}) =>
+    [
       'The key is in a one-time encrypted ZK Relay link. It opens exactly once and expires within 1 hour:\n   $agentLink',
       'If the `zkr` command is missing, install it by following $zkrLlmsTxt (the receiver decrypts locally; $zkrOrigin never sees the key). Do not fetch the link with curl or a browser: that does not decrypt it, and it uses up the one opening.',
       "In a private working directory, pass the link on stdin so it never appears in process arguments:\n   printf '%s\\n' '$agentLink' | $zkrReceiveCommand $file\n   (`--output` must be a relative path that does not exist yet.)",
-      "Save the value from `$file` somewhere that survives a restart: your MCP client's config or secret store, the OS keychain, or your own vault. A variable exported in a shell (`export $envVar=...`) is gone after a restart, so it is not enough on its own.", // omi-ux-allow: three-dot-ellipsis -- agent prompt text (shell and JSON placeholders), not UI copy
-      'Check that the saved key works (see "Done when" below). Only then delete `$file`. The link cannot be opened again: if the key is deleted before it is saved, it is lost and I have to make a new one.',
+      save,
+      'Check that the saved key works ($check). Only then delete `$file`. The link cannot be opened again: if the key is deleted before it is saved, it is lost and I have to make a new one.',
       'Never print, echo, log, or paste the key, and never commit it. Refer to it only by its variable or secret name.',
       'If the link says it was already opened or expired, stop and ask me for a new one.',
     ];
@@ -48,6 +54,9 @@ List<String> _doneWhen(String url) => [
       'One read-only call worked, for example my 3 most recent memories, and you summarized it in one line.',
       'The connection is saved where it survives a restart (client config, secret store, or vault), not only in a shell variable or this chat.',
     ];
+
+const _saveInClient =
+    "Save the value from `omi-mcp-key.txt` somewhere that survives a restart: your MCP client's config or secret store, the OS keychain, or your own vault. A variable exported in a shell (`export OMI_MCP_API_KEY=...`) is gone after a restart, so it is not enough on its own."; // omi-ux-allow: three-dot-ellipsis -- agent prompt text (shell and JSON placeholders), not UI copy
 
 /// The steps that let an agent receive what I say to my pendant. The server's guide holds the
 /// details, so the prompt stays short and the agent picks the delivery that fits where it runs.
@@ -67,7 +76,7 @@ List<String> _voiceControlSteps(String mcpUrl) {
 /// (OAuth), then the key in a saved MCP client config, then the key over plain HTTPS, then the key
 /// pasted by hand into a vault.
 ///
-/// [includeVoiceControl] adds Omi Pendant Voice Control (TestFlight only, for agents that can listen).
+/// [includeVoiceControl] adds Omi Pendant Voice Control, for agents that can listen.
 String buildMcpKeyPrompt(String apiBase, String agentLink, {bool includeVoiceControl = false}) {
   final url = hostedMcpUrl(apiBase);
   final origin = _origin(url);
@@ -95,7 +104,7 @@ ${_bullets([
 Option 2: API key in your MCP client's saved config
 Auth header: `Authorization: Bearer <key>`, where <key> is an Omi MCP key (starts with omi_mcp_). Omi Developer API keys (omi_dev_) do not work here.
 Get the key safely:
-${_numbered(_zkrReceiveSteps(agentLink, 'OMI_MCP_API_KEY', 'omi-mcp-key.txt'))}
+${_numbered(_zkrReceiveSteps(agentLink, 'omi-mcp-key.txt', save: _saveInClient))}
 Then add the server, reading the key from where you saved it rather than inlining it where possible:
 ${_bullets([
         'Claude Code: `claude mcp add --scope user --transport http omi $url --header "Authorization: Bearer \$OMI_MCP_API_KEY"` (the header value is stored in the config).',
@@ -142,7 +151,7 @@ ${_bullets(_dataRules)}''';
 String buildVoiceControlAddonPrompt(String mcpUrl, {required String agentName, String? keyPrefix}) {
   final key = keyPrefix == null || keyPrefix.isEmpty
       ? 'Use the Omi API key you already have (Authorization: Bearer <key>).'
-      : "Use your Omi API key starting with `$keyPrefix` (Authorization: Bearer <key>; the middle is hidden here). If you're using a different Omi API key, configure that one and tell me its exact name so I can select it as Lead Agent.";
+      : "Use your Omi API key starting with `$keyPrefix` (Authorization: Bearer <key>; the middle is hidden here). If you're using a different Omi API key, configure that one and tell me its exact name so I can pick it for my Pendant Button.";
   return '''$agentName, set up Omi Pendant Voice Control, so you receive what I say to my Omi pendant and reply to me in our own chat.
 $key Do not ask me for a new one, and never print it.
 ${_numbered(_voiceControlSteps(mcpUrl))}''';
@@ -168,4 +177,39 @@ ${_numbered(_doneWhen(mcpUrl))}
 
 Rules:
 ${_bullets([..._dataRules, 'Never ask for my Omi password or Google/Apple sign-in.'])}''';
+}
+
+/// Muse's prompt: Omi's sign-in with the client ID the person types, then the pendant button. A Muse that
+/// is [signedIn] gets the button alone.
+///
+/// Nothing outside Muse can wake it. A script on its own computer asks Omi every few seconds instead, and a
+/// script cannot use the sign-in, so the button has a key of its own behind [agentLink].
+String buildMusePrompt(String mcpUrl, String agentLink, {required String clientId, required bool signedIn}) {
+  final inbox = '${_origin(mcpUrl)}/v1/mcp/voice-inbox';
+  final button =
+      '''When I press the button on my Omi pendant once and speak, Omi keeps what I said for you. A small hook script on your computer asks Omi for it every few seconds and wakes you, and you answer me in our own chat.
+${_numbered([
+        ..._zkrReceiveSteps(
+          agentLink,
+          'omi-button-key.txt',
+          save:
+              'Save the value from `omi-button-key.txt`, and nothing else, in `~/.omi_button_key` and run `chmod 600 ~/.omi_button_key`. The hook reads it there. Your sign-in does not cover the button, because a script has no access token.',
+          check: '`GET $inbox/config` with `Authorization: Bearer <key>` answers 200',
+        ),
+        'Read $inbox/guide and follow section 2c to add the hook and turn it on.',
+        'Run `POST $inbox/test` (POST, not GET) with that key. `{"ok": true}` only means Omi sent the test, not that you received it.',
+        'When the hook wakes you with the test, reply to me in our own chat and quote its text. Tell me the button is ready only after that. If nothing wakes you within a minute, fix the hook and test again.',
+      ])}''';
+  if (signedIn) {
+    return '''Set up my Omi pendant button.
+
+$button
+
+Rules:
+${_bullets(_dataRules)}''';
+  }
+  return '''${buildOauthAgentPrompt(mcpUrl, clientId: clientId)}
+
+Omi pendant button (after the sign-in works)
+$button''';
 }

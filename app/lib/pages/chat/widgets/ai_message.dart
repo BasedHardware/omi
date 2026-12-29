@@ -16,6 +16,7 @@ import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/chat_content_block.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/message.dart';
@@ -23,7 +24,6 @@ import 'package:omi/models/chat_evidence_reference.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/chat_content_block_list.dart';
 import 'package:omi/pages/chat/widgets/files_handler_widget.dart';
 import 'package:omi/pages/chat/widgets/typing_indicator.dart';
-import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
@@ -333,6 +333,11 @@ Widget buildMessageWidget(
         )
       : null;
 
+  // "Connect an agent and I'll pass this on" is about the card right under it.
+  final blocksBelongToText = message.typedContentBlocks.any((block) =>
+      block is AgentHandoffContentBlock || block is AskAgentContentBlock || block is ConnectAgentContentBlock);
+  var blocksShown = blocksReplaceBody;
+
   final Widget messageWidget;
   if (blocksReplaceBody) {
     messageWidget = contentBlocks!;
@@ -362,7 +367,9 @@ Widget buildMessageWidget(
       onAskOmi: onAskOmi,
     );
   } else {
+    blocksShown = blocksBelongToText;
     messageWidget = NormalMessageWidget(
+      belowText: blocksBelongToText ? contentBlocks : null,
       showTypingIndicator: showTypingIndicator,
       showThinkingAfterText: showThinkingAfterText,
       thinkings: message.thinkings,
@@ -374,7 +381,7 @@ Widget buildMessageWidget(
     );
   }
 
-  final appendBlocks = contentBlocks != null && !blocksReplaceBody;
+  final appendBlocks = contentBlocks != null && !blocksShown;
   // Native content blocks. Both are additive chrome: an absent or malformed
   // block leaves the answer exactly as it renders today.
   final reviewCard = showTypingIndicator ? null : message.memoryReviewCard;
@@ -528,6 +535,9 @@ class NormalMessageWidget extends StatefulWidget {
   final DateTime createdAt;
   final Function(String)? onAskOmi;
 
+  /// Part of the answer, so it stands above the action bar.
+  final Widget? belowText;
+
   const NormalMessageWidget({
     super.key,
     required this.showTypingIndicator,
@@ -538,6 +548,7 @@ class NormalMessageWidget extends StatefulWidget {
     this.showThinkingAfterText = false,
     this.thinkings = const [],
     this.onAskOmi,
+    this.belowText,
   });
 
   @override
@@ -650,6 +661,7 @@ class _NormalMessageWidgetState extends State<NormalMessageWidget> {
           )
         else if (widget.showTypingIndicator && widget.message.thinkings.any((t) => t.toLowerCase().contains('chart')))
           const _ChartShimmer(),
+        if (widget.belowText case final belowText?) belowText,
         if (widget.messageText.isNotEmpty && !widget.showTypingIndicator)
           MessageActionBar(
             messageText: widget.messageText,
@@ -885,7 +897,6 @@ class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
 
     PlatformManager.instance.analytics.chatMessageConversationClicked(conversation);
     if (!context.mounted) return;
-    context.read<ConversationDetailProvider>().updateConversation(conversation.id, date);
     await routeToPage(context, ConversationDetailPage(conversation: conversation));
 
     if (SharedPreferencesUtil().modifiedConversationDetails?.id == conversation.id) {
@@ -1076,7 +1087,7 @@ class ChatActivityTimeline extends StatelessWidget {
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.lg),
-      child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+      child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: rows)),
     );
   }
 }
@@ -1197,19 +1208,15 @@ class ChatReplyError extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(OmiSpacing.sm),
         decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
-        child: Row(
-          children: [
-            ExcludeSemantics(child: Icon(Icons.error_outline_rounded, size: 20, color: OmiColors.danger)),
-            const SizedBox(width: OmiSpacing.sm),
-            Expanded(
-              child: Text(reason, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-            ),
-            if (onRetry != null)
-              Padding(
-                padding: const EdgeInsets.only(left: OmiSpacing.xs),
-                child: OmiButton.secondary(label: l10n.tryAgain, size: OmiButtonSize.compact, onPressed: onRetry),
-              ),
-          ],
+        child: OmiActionRow(
+          leading: Padding(
+            padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
+            child: ExcludeSemantics(child: Icon(Icons.error_outline_rounded, size: 20, color: OmiColors.danger)),
+          ),
+          action: onRetry == null
+              ? null
+              : OmiButton.secondary(label: l10n.tryAgain, size: OmiButtonSize.compact, onPressed: onRetry),
+          child: Text(reason, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
         ),
       ),
     );

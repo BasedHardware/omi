@@ -51,12 +51,9 @@ func (s *Store) LookupDeveloperGrant(ctx context.Context, digest string) ([]Scan
 // CredentialMetadata reads one owner's projected inventory in the deletion
 // snapshot. An optional document ID narrows the query to the calling key.
 func (t TenantReadTx) CredentialMetadata(mcp bool, id, afterID string) ([]ScanRow, error) {
-	root := "dev_api_keys"
-	if mcp {
-		root = "mcp_api_keys"
-	}
+	root, fields := credentialProjection(mcp)
 	c := t.tx.store.client.Collection(root)
-	q := c.Select("name", "key_prefix", "created_at", "last_used_at", "scopes", "app_id", "explicit_scopes").
+	q := c.Select(fields...).
 		Where("user_id", "==", t.tx.owner).OrderBy(firestore.DocumentID, firestore.Asc).Limit(500)
 	if id != "" {
 		if _, err := Doc(root, id); err != nil {
@@ -77,6 +74,49 @@ func (t TenantReadTx) CredentialMetadata(mcp bool, id, afterID string) ([]ScanRo
 	rows := make([]ScanRow, 0, len(docs))
 	for _, doc := range docs {
 		rows = append(rows, ScanRow{Path: root + "/" + doc.Ref.ID, Fields: doc.Data()})
+	}
+	return rows, nil
+}
+
+func credentialProjection(mcp bool) (string, []string) {
+	root := "dev_api_keys"
+	fields := []string{"name", "key_prefix", "created_at", "last_used_at", "scopes", "app_id", "explicit_scopes"}
+	if mcp {
+		root = "mcp_api_keys"
+		fields = append(fields, "voice_inbox")
+	}
+
+	return root, fields
+}
+
+// CredentialRow includes the snapshot creation time for legacy metadata.
+type CredentialRow struct {
+	ID      string
+	Fields  map[string]any
+	Created time.Time
+}
+
+// ListCredentialsUnfenced mirrors the single owner query after GateEnforced.
+// Like ScanTenantChildrenUnfenced, it is only for display, never authorization.
+func (s *Store) ListCredentialsUnfenced(ctx context.Context, live Live, mcp bool) ([]CredentialRow, error) {
+	owner := live.Tenant()
+	if !validSegment(owner) {
+		return nil, ErrPath
+	}
+	if err := live.Err(); err != nil {
+		return nil, err
+	}
+	root, fields := credentialProjection(mcp)
+	docs, err := s.client.Collection(root).Select(fields...).Where("user_id", "==", owner).Documents(ctx).GetAll()
+	if err != nil {
+		return nil, classify(err)
+	}
+	if err = live.Err(); err != nil {
+		return nil, err
+	}
+	rows := make([]CredentialRow, 0, len(docs))
+	for _, doc := range docs {
+		rows = append(rows, CredentialRow{ID: doc.Ref.ID, Fields: doc.Data(), Created: doc.CreateTime.UTC()})
 	}
 	return rows, nil
 }

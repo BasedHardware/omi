@@ -143,6 +143,22 @@ void main() {
     expect(find.byKey(const Key('tasks_show_more')), findsNothing);
   });
 
+  testWidgets('The search row covers the page background only while search pins it', (t) async {
+    await render(t);
+    Color row() => t
+        .widget<ColoredBox>(find
+            .ancestor(of: find.byKey(const ValueKey('tasks_search_field')), matching: find.byType(ColoredBox))
+            .first)
+        .color;
+    expect(row().a, 0);
+    await t.enterText(find.byType(EditableText).first, 'launch');
+    await settleRenderFrames(t);
+    expect(row().a, 1);
+    await t.tap(find.byKey(const ValueKey('tasks_search_cancel')));
+    await settleRenderFrames(t);
+    expect(row().a, 0);
+  });
+
   testWidgets('Task search with open and completed matches', (t) async {
     await render(t);
     await shot(t, '01-tasks');

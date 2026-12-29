@@ -15,6 +15,7 @@ import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_cold_history.dart' show walRowKey;
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,6 +39,7 @@ class _Listener implements IWalSyncListener {
 class _MemoryStore implements WalServerCancelStore {
   List<WalServerCancelTombstone> rows = [];
   bool failSaves = false;
+  void Function()? onSave;
   final events = <String>[];
 
   @override
@@ -48,6 +50,7 @@ class _MemoryStore implements WalServerCancelStore {
     if (failSaves) return false;
     events.add('save:${tombstones.map((t) => t.jobId).join(',')}');
     rows = List.of(tombstones);
+    onSave?.call();
     return true;
   }
 }
@@ -187,6 +190,185 @@ void main() {
     expect(store.rows.single.jobId, 'bp_job');
     expect(store.rows.single.fenced, isTrue);
     await sync.stop();
+  });
+
+  for (final outcome in [SyncJobCancelOutcome.cancelled, SyncJobCancelOutcome.erasurePending]) {
+    test('a same-second sibling of the cancelled file keeps its bytes ($outcome)', () async {
+      final store = _MemoryStore();
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (_) async {},
+          serverCancelStore: store,
+          serverCancel: (_) async => SyncJobCancelResult(outcome));
+      addTearDown(sync.stop);
+      final selected = await uploaded('selected');
+      final other = await uploaded('other');
+      final bytes = await File('${dir.path}/other.bin').writeAsBytes([22, 23]);
+      expect(other.id, selected.id);
+      sync.testWals = [other, selected];
+
+      expect((await sync.deleteWal(selected))?.outcome, outcome);
+      expect(File('${dir.path}/selected.bin').existsSync(), isFalse);
+      expect(sync.testWals, [other]);
+      expect(other.status, WalStatus.miss);
+      expect(other.jobId, isNull);
+      expect(await bytes.readAsBytes(), [22, 23]);
+    });
+  }
+
+  test('after a restart the pending delete still names only the selected file', () async {
+    await SharedPreferencesUtil().saveString('uid', 'alice');
+    final store = PreferencesWalServerCancelStore();
+    final original = LocalWalSyncImpl(_Listener(),
+        now: () => now,
+        persistWals: (_) async {},
+        serverCancelStore: store,
+        serverCancel: (_) async => const SyncJobCancelResult(SyncJobCancelOutcome.retryLater));
+    final selected = await uploaded('selected')
+      ..ownerUid = 'alice';
+    final other = await uploaded('other')
+      ..ownerUid = 'alice';
+    original.testWals = [other, selected];
+    await original.deleteWal(selected);
+    expect((await store.load()).single.targetWalKeys, {walRowKey(selected)});
+    await original.stop();
+
+    // The selected row can still be present if the process died before saving the index.
+    final recovered = await uploaded('selected')
+      ..ownerUid = 'alice';
+    final sibling = await uploaded('other')
+      ..ownerUid = 'alice';
+    final restarted = LocalWalSyncImpl(_Listener(),
+        now: () => now,
+        persistWals: (_) async {},
+        serverCancelStore: PreferencesWalServerCancelStore(),
+        serverCancel: (_) async => const SyncJobCancelResult(SyncJobCancelOutcome.cancelled));
+    addTearDown(restarted.stop);
+    restarted.testWals = [sibling, recovered];
+    now = now.add(const Duration(hours: 1));
+    await restarted.reconcileUploadedWals();
+
+    expect(restarted.testWals, [sibling]);
+    expect(sibling.status, WalStatus.miss);
+    expect(sibling.jobId, isNull);
+    expect(await File('${dir.path}/other.bin').readAsBytes(), [1, 2, 3, 4]);
+    expect(File('${dir.path}/selected.bin').existsSync(), isFalse);
+    expect(await store.load(), isEmpty);
+  });
+
+  test('a legacy id alone cannot authorize deletion or re-upload of the last remaining sibling', () async {
+    final remaining = await uploaded('remaining');
+    final store = _MemoryStore()
+      ..rows = [
+        WalServerCancelTombstone.fromJson({
+          'job_id': 'bp_job',
+          'target_wal_ids': [remaining.id],
+        })!
+      ];
+    var attempts = 0;
+    final sync = LocalWalSyncImpl(_Listener(),
+        now: () => now,
+        persistWals: (_) async {},
+        serverCancelStore: store,
+        jobStatusFetcher: (_) async => fail('the file needs a new explicit selection'),
+        serverCancel: (_) async {
+          attempts++;
+          return const SyncJobCancelResult(SyncJobCancelOutcome.cancelled);
+        });
+    addTearDown(sync.stop);
+    sync.testWals = [remaining];
+    await sync.reconcileUploadedWals();
+    store.rows = [WalServerCancelTombstone.fromJson(store.rows.single.toJson())!];
+    now = now.add(const Duration(days: 1));
+    await sync.reconcileUploadedWals();
+    expect(attempts, 1);
+    expect(sync.testWals, [remaining]);
+    expect(remaining.status, WalStatus.uploaded);
+    expect(await File('${dir.path}/remaining.bin').readAsBytes(), [1, 2, 3, 4]);
+    expect(store.rows.single.waitingForSelection, isTrue);
+
+    // The owner can still select the real file later.
+    await sync.deleteWal(remaining);
+    expect(sync.testWals, isEmpty);
+    expect(File('${dir.path}/remaining.bin').existsSync(), isFalse);
+    expect(store.rows, isEmpty);
+  });
+
+  test('a matching stored path cannot authorize removing a file belonging to another owner', () async {
+    await SharedPreferencesUtil().saveString('uid', 'alice');
+    final expected = await uploaded('shared')
+      ..ownerUid = 'legacy';
+    final actual = await uploaded('shared')
+      ..ownerUid = 'alice';
+    final store = _MemoryStore()
+      ..rows = [
+        WalServerCancelTombstone(jobId: 'bp_job', ownerUid: 'alice', createdAt: 1, targetWalKeys: {walRowKey(expected)})
+      ];
+    final sync = LocalWalSyncImpl(_Listener(),
+        now: () => now,
+        persistWals: (_) async {},
+        serverCancelStore: store,
+        serverCancel: (_) async => const SyncJobCancelResult(SyncJobCancelOutcome.cancelled));
+    addTearDown(sync.stop);
+    sync.testWals = [actual];
+    await sync.reconcileUploadedWals();
+    expect(sync.testWals, [actual]);
+    expect(await File('${dir.path}/shared.bin').readAsBytes(), [1, 2, 3, 4]);
+  });
+
+  for (final grouped in [false, true]) {
+    test('a detached selection must match the whole stored path (grouped $grouped)', () async {
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (_) async {},
+          serverCancelStore: _MemoryStore(),
+          serverCancel: (_) async => fail('the stored path is different'));
+      addTearDown(sync.stop);
+      final current = await uploaded('audio');
+      final stale = await uploaded('audio')
+        ..filePath = 'previous/audio.bin';
+      sync.testWals = [current];
+      if (grouped) {
+        await sync.deleteUploadedJobWals([stale], 'bp_job');
+      } else {
+        await sync.deleteWal(stale);
+      }
+      expect(sync.testWals, [current]);
+      expect(await File('${dir.path}/audio.bin').readAsBytes(), [1, 2, 3, 4]);
+    });
+  }
+
+  test('changing paths during the tombstone write cannot redirect a delete', () async {
+    final selected = await uploaded('selected');
+    await File('${dir.path}/replacement.bin').writeAsBytes([22]);
+    final store = _MemoryStore()..onSave = () => selected.filePath = 'replacement.bin';
+    final sync = LocalWalSyncImpl(_Listener(),
+        now: () => now,
+        persistWals: (_) async {},
+        serverCancelStore: store,
+        serverCancel: (_) async => fail('the selected file changed'));
+    addTearDown(sync.stop);
+    sync.testWals = [selected];
+    await sync.deleteWal(selected);
+    expect(store.rows, isEmpty);
+    expect(sync.testWals, [selected]);
+    expect(await File('${dir.path}/replacement.bin').readAsBytes(), [22]);
+    expect(await File('${dir.path}/selected.bin').readAsBytes(), [1, 2, 3, 4]);
+  });
+
+  test('an ambiguous stored key does not delete either row or cancel the job', () async {
+    final sync = LocalWalSyncImpl(_Listener(),
+        now: () => now,
+        persistWals: (_) async {},
+        serverCancelStore: _MemoryStore(),
+        serverCancel: (_) async => fail('two rows name the same file'));
+    addTearDown(sync.stop);
+    final selected = await uploaded('audio');
+    final other = await uploaded('audio');
+    sync.testWals = [selected, other];
+    await sync.deleteWal(selected);
+    expect(sync.testWals, [selected, other]);
+    expect(await File('${dir.path}/audio.bin').readAsBytes(), [1, 2, 3, 4]);
   });
 
   test('a late job answer cannot acknowledge a sibling re-uploaded after cancellation', () async {
@@ -507,7 +689,8 @@ void main() {
     expect(unselectedSibling.jobId, isNull);
     expect(store.rows.single.jobId, 'bp_job');
     expect(store.rows.single.fenced, isTrue);
-    expect(store.rows.single.targetWalIds, {first.id, second.id});
+    expect(store.rows.single.targetWalKeys, {walRowKey(first), walRowKey(second)});
+    expect(store.rows.single.targetWalIds, isEmpty);
     await sync.stop();
   });
 }

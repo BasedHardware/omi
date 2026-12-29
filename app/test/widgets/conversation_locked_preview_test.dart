@@ -11,6 +11,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_locked_row.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
+import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -58,6 +59,7 @@ void main() {
   Future<void> pumpRow(
     WidgetTester tester, {
     bool locked = true,
+    String? lockReason,
     Brightness brightness = Brightness.light,
     double textScale = 1,
     Locale locale = const Locale('en'),
@@ -76,6 +78,7 @@ void main() {
       finishedAt: DateTime.utc(2020, 1, 1, 12, 3),
       structured: Structured(_title, 'Overview', emoji: '📝'),
       isLocked: locked,
+      lockReason: lockReason,
     );
     conversations.conversations = [conversation];
     await tester.pumpWidget(
@@ -176,6 +179,67 @@ void main() {
     expect(routes.pushed, hasLength(1));
     expect(conversations.selectedConversationIds, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  // A note hidden only for its age (lock_reason: history) is not a recording over the limit.
+  testWidgets('a day of older notes says so, offers nothing by itself, and explains itself on tap', (tester) async {
+    usage.dispose();
+    usage = _Usage(true);
+    final routes = _Routes();
+    final row = HomeOlderNotesRow(day: DateTime(2020, 1, 1), count: 3);
+    await pumpRow(tester, observer: routes, body: HomeOlderNotesRowView(row: row));
+    await tester.pumpAndSettle();
+    expect(routes.pushed, hasLength(1), reason: 'only the page itself: no offer opened');
+    expect(find.text('3 older notes'), findsOneWidget);
+    expect(find.text('Over 30 days old · not deleted'), findsOneWidget);
+    expect(find.textContaining('waiting'), findsNothing);
+    expect(find.text('Unlock'), findsNothing);
+
+    await tester.tap(find.text('3 older notes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Older than 30 days'), findsOneWidget);
+    expect(find.textContaining('Pro shows the older ones again.'), findsOneWidget);
+    expect(find.textContaining('Nothing is deleted. You can export everything in Settings, under Data & Privacy.'),
+        findsOneWidget);
+    expect(find.text('See plans'), findsOneWidget);
+  });
+
+  testWidgets('without plans to sell the explanation names no plan', (tester) async {
+    usage.dispose();
+    usage = _Usage(false);
+    await pumpRow(tester, body: HomeOlderNotesRowView(row: HomeOlderNotesRow(day: DateTime(2020, 1, 1), count: 1)));
+    await tester.tap(find.text('1 older note'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Nothing is deleted.'), findsOneWidget);
+    expect(find.textContaining('Pro'), findsNothing);
+    expect(find.text('See plans'), findsNothing);
+  });
+
+  testWidgets('a single older note in a list explains itself instead of opening the plans', (tester) async {
+    usage.dispose();
+    usage = _Usage(true);
+    final routes = _Routes();
+    await pumpRow(tester, observer: routes, lockReason: 'history');
+    await tester.pumpAndSettle();
+    expect(routes.pushed, hasLength(1), reason: 'no offer opened by itself');
+    expect(find.text('Upgrade'), findsNothing);
+    await tester.tap(find.byKey(const Key('locked_preview_action')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Nothing is deleted.'), findsOneWidget);
+  });
+
+  test('the reason survives the wire and the cache; other locks have none', () {
+    final wire = ServerConversation(
+      id: 'c',
+      createdAt: DateTime.utc(2020),
+      structured: Structured('', ''),
+      isLocked: true,
+      lockReason: 'history',
+    ).toJson();
+    expect(wire['lock_reason'], 'history');
+    expect(ServerConversation.fromJson(wire).isOlderThanPlan, isTrue);
+    expect(ServerConversation.fromJson({...wire}..remove('lock_reason')).isOlderThanPlan, isFalse);
+    expect(ServerConversation.fromJson({...wire, 'is_locked': false}).isOlderThanPlan, isFalse);
   });
 
   HomeLockedRow lockedDay(int conversations, {int held = 0}) => HomeLockedRow(

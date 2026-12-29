@@ -1,0 +1,12 @@
+{
+  "id": "wal-refusal-recovery",
+  "kind": "question",
+  "owner": "Goal: Pipeline",
+  "events": [
+    "walRefusalRecoveryDaily"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "After the server refused a recording file with a 503, does a later upload of it succeed, and how long after the first refusal? Sum each count within one UTC day and build. recording_wait_count is the part whose every refusal since the update to this build was record_capture_pending. An accepted file (202, 200 or a receipt) counts once per series of refusals. Accepted means that the server took the file at that moment, not that a conversation exists: its job can still fail, and an empty 200 can be for a deleted one.",
+  "zero_policy": "Only 2% of people send this event: a number of accounts is an estimate (times 50), and rare cases can be missing entirely. Of them only phones with a refusal emit, on the first start or resume of a UTC day, with the sums since the previous event. Missing events are unknown because delivery, consent, sampling and app activity affect coverage. still_waiting_count is a snapshot of files whose next try was due in the last two days or is still to come, so the same file can appear on successive days, and a file that left the phone in another way appears until two days after its next try was due. A file that a 503 parked for good (remote switch mobile-wal-temporary-503-retry-off) is in no count while it is parked. A sign-out drops the sums.",
+  "query": "contracts/analytics/consumers/wal-refusal-recovery.sql"
+}

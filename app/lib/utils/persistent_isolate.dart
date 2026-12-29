@@ -46,13 +46,20 @@ class PersistentIsolate {
   @visibleForTesting
   void Function(Object? message)? onRequestForTesting;
 
-  Future<R> request<R>(Object? message) async {
-    if (kIsWeb) return handler(message) as R;
+  /// The caller can revoke work while a worker is starting or being replaced.
+  /// Evaluate the guard locally, after the final await. Only data crosses isolates.
+  Future<R> request<R>(Object? message, {({bool Function() allowed, R otherwise})? guard}) async {
+    if (kIsWeb) {
+      if (guard != null && !guard.allowed()) return guard.otherwise;
+      return handler(message) as R;
+    }
     final worker = await (_worker ??= _spawn());
     if (worker.dead) {
       if (identical(_worker, worker.future)) _worker = null;
-      return request(message);
+      return request(message, guard: guard);
     }
+    onRequestForTesting?.call(message);
+    if (guard != null && !guard.allowed()) return guard.otherwise;
     final reply = RawReceivePort(null, '$debugName.reply');
     final completer = Completer<R>();
     worker.pending.add(reply);
@@ -69,7 +76,6 @@ class PersistentIsolate {
           completer.completeError(RemoteError('$debugName: worker exited', ''), StackTrace.current);
       }
     };
-    onRequestForTesting?.call(message);
     try {
       worker.port.send((message, reply.sendPort));
     } catch (_) {

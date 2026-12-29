@@ -11,7 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -22,10 +22,12 @@ from fastapi.testclient import TestClient
 
 from database import _client as database_client
 from database import chat as chat_db
+from database import conversation_disclosure
 from database import conversations as conversations_db
 from database import memories as memories_db
 from routers import users as users_router
 from services.users import data_export
+from services.users import data_export_registry as registry
 from utils import encryption
 from utils.memory import memory_service as memory_service_module
 from utils.memory.memory_service import MemoryService
@@ -85,7 +87,10 @@ class _Query:
     def start_after(self, _cursor):
         return self
 
-    def stream(self):
+    def select(self, _fields):
+        return self
+
+    def stream(self, **_kwargs):
         yield from self._docs
 
 
@@ -492,12 +497,10 @@ def test_export_route_leaves_out_text_that_can_come_from_deleted_conversations(f
     written = {
         'knowledge_nodes',
         'knowledge_edges',
-        'memory_graph_assertions',
         'entity_pages',
         'wrapped',
         'daily_summaries',
         'open_loops',
-        'dream_vocabulary',
         'review_proposals',
         'review_answers',
         'review_changes',
@@ -531,3 +534,448 @@ def test_export_route_leaves_out_text_that_can_come_from_deleted_conversations(f
     assert 'Not included for now' in about and 'not been deleted from your account' in about
     assert written <= payload['export_manifest']['left_out'].keys()
     assert [name for name in written if labels[name] not in about] == []
+
+
+GONE = ['removed', 'purged', 'erased', 'merged-away', 'merged-twice']
+# Still in the app after losing a part to a deletion: quotes from these are not safe.
+CUT = ['cut', 'beside', 'beside-erased', 'merged-cut', 'merged-cut-twice']
+# Every conversation the app still has, and whether the file marks rows made from it.
+STAYS = {
+    'live': None,
+    'merged': None,
+    'merged-long-ago': None,
+    'unmerged': None,
+    **dict.fromkeys(['partial', 'concealed', 'circular', *CUT], True),
+}
+# Nothing is missing from the text of these.
+WHOLE = [source for source, marked in STAYS.items() if not marked]
+SOURCES = [*GONE, *STAYS]
+
+
+def _seed_sources(db: _FakeDb, monkeypatch) -> None:
+    """One conversation in each state a derived row can point at."""
+
+    def card(cid: str, **fields: Any) -> Dict[str, Any]:
+        return {'id': cid, 'created_at': NOW, 'started_at': NOW, 'transcript_segments': SEGMENTS, **fields}
+
+    cut = {'start': NOW + timedelta(seconds=5), 'end': NOW + timedelta(seconds=9)}
+    lines = [*SEGMENTS, {**SEGMENTS[0], 'text': 'erased line', 'start': 6.0, 'end': 7.0}]
+    db.collections['deleted_conversations'] = [{'id': 'removed'}, {'id': 'purged'}]
+    db.collections['conversations'] = [
+        card('live'),
+        card('merged-cut-twice', deleted=True, sync_merged_into='merged-cut'),
+        card('merged-long-ago', deleted=True, sync_merged_into='merged'),
+        card('removed'),  # deleted, while its document still waits for cleanup; 'purged' has none left
+        card('erased', deleted=True, v3_audio_erased=True),  # erased along with another one, so it has no marker
+        card('merged', deleted=True, sync_merged_into='live'),
+        card('unmerged', sync_merged_into='removed'),  # the merge was undone, and only its target is left behind
+        card('circular', deleted=True, sync_merged_into='circular'),  # damaged
+        card('merged-away', deleted=True, sync_merged_into='merged-twice'),
+        card('merged-twice', deleted=True, sync_merged_into='removed'),
+        card('merged-cut', deleted=True, sync_merged_into='cut'),
+        card('beside-erased', v3_recording_ids=['erased']),
+        card('cut', transcript_segments=lines, deleted_spans=[cut]),
+        card('beside', v3_recording_ids=['old-shared']),  # shared a recording with a conversation that was deleted
+        card('partial', v3_recording_ids=['locked']),  # nothing was deleted here
+        card('concealed', hidden=True),
+        card('locked', recording=True, claims=[{'conversation_id': 'partial'}]),
+        card(
+            'shared',
+            recording=True,
+            transcript_segments=lines,
+            claims=[{'conversation_id': 'beside'}],
+            deleted_spans=[cut],
+        ),
+        card('old-shared', recording=True, deleted=True, sync_merged_into='shared'),
+    ]
+    marked = {row['id'] for row in db.collections['deleted_conversations']}
+    monkeypatch.setattr(conversation_disclosure.conversation_tombstones, 'is_deleted', lambda _uid, cid: cid in marked)
+    monkeypatch.setattr(data_export, 'project_card', lambda _uid, cid, *_args, **_kwargs: {'id': cid})
+    monkeypatch.setattr(data_export, '_list_user_collections', lambda uid: list(db.collections))
+
+
+def _get_export(stream: str, *, complete: bool = True) -> tuple[Dict[str, Any], str]:
+    app = FastAPI()
+    app.include_router(users_router.router)
+    app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: UID
+    response = TestClient(app).get(f'/v1/users/export?stream={stream}')
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload.get('export_complete', True) is complete
+    return payload, response.text
+
+
+def _exported(payload: Dict[str, Any], path: str) -> List[Dict[str, Any]]:
+    entry = registry.USER_COLLECTIONS[path]
+    key = entry.key or path
+    return payload.get(key, []) if entry.section == 'top' else payload[entry.section][key]
+
+
+# Spelled out here, so that changing a rule in the registry has to be meant.
+LEFT_OUT = [
+    'frame_vision_receipts',
+    'conversation_keyframe_jobs',
+    'memory_review_queue',
+    'memory_corrections',
+    'memory_operations',
+    'memory_commits',
+    'memory_source_replacements',
+    'memory_evidence',
+    'task_recurrence_inbox',
+    'chat_first_proactive_intents',
+    'chat_first_dead_letters',
+    'chat_first_deferrals',
+    'daily_memory_sweep_sources',
+    'daily_memory_sweep_daily_summary_staged',
+    'daily_memory_sweep_onboarding_staged',
+    'daily_memory_sweep_model_invocations',
+]
+STILL_SHOWN = [
+    'candidates',
+    'goals',
+    'workstreams',
+    'staged_tasks',
+    'task_interventions',
+    'goals/events',
+    'workstreams/events',
+    'workstreams/artifact_refs',
+    'workstreams/continuation_checkpoints',
+]
+
+
+def test_every_deletion_rule_is_the_one_meant():
+    rules = {
+        path: entry.deleted
+        for path, entry in registry.USER_COLLECTIONS.items()
+        if isinstance(entry, registry.Export) and entry.deleted
+    }
+    assert rules == {
+        **dict.fromkeys(LEFT_OUT, 'out'),
+        **dict.fromkeys(STILL_SHOWN, 'unlink'),
+        **dict.fromkeys(['memory_items', 'memory_historical_overrides'], 'memory'),
+        **dict.fromkeys(['memory_graph_assertions', 'dream_vocabulary'], 'prove'),
+    }
+
+
+@pytest.mark.parametrize('stream', ['true', 'false'])
+@pytest.mark.parametrize('path', [*LEFT_OUT, *STILL_SHOWN])
+def test_export_route_follows_the_app_for_rows_made_from_a_conversation(fake_db, monkeypatch, stream, path):
+    _seed_sources(fake_db, monkeypatch)
+    rows = [
+        {
+            'id': f'row-{source}',
+            'title': f'text of {source}',
+            'made_from': f'conversation:{source}:item:1',
+            'evidence_refs': [{'kind': 'conversation', 'id': source, 'quote': f'quote from {source}'}],
+        }
+        for source in SOURCES
+    ] + [{'id': 'row-own', 'title': 'typed by hand'}]
+    parent, _, child = path.partition('/')
+    if child:
+        fake_db.collections[parent] = [{'id': 'parent'}]
+        fake_db.nested[('parent', child)] = [_Doc(row, row['id'], '', fake_db) for row in rows]
+    else:
+        fake_db.collections[path] = rows
+
+    payload, text = _get_export(stream)
+
+    exported = {row['id']: row for row in _exported(payload, path)}
+    kept = {'own', *STAYS} if path in LEFT_OUT else {'own', *SOURCES}
+    assert set(exported) == {f'row-{source}' for source in kept}
+    assert {row['title'] for row in exported.values()} == {
+        'typed by hand' if source == 'own' else f'text of {source}' for source in kept
+    }
+    for source in GONE:
+        assert f'conversation:{source}:' not in text
+    for source in [*GONE, *CUT]:
+        assert f'quote from {source}' not in text
+    assert {source: exported[f'row-{source}'].get('$source_hidden') for source in STAYS} == STAYS
+    assert '$source_hidden' not in exported['row-own']
+    for source in STAYS.keys() - set(CUT):
+        assert exported[f'row-{source}']['evidence_refs'] == rows[SOURCES.index(source)]['evidence_refs']
+    assert 'erased line' not in text
+
+
+@pytest.mark.parametrize('stream', ['true', 'false'])
+def test_export_route_leaves_out_everything_that_repeats_a_memory_of_a_deleted_conversation(
+    fake_db, monkeypatch, stream
+):
+    _seed_sources(fake_db, monkeypatch)
+
+    def memory(source: str) -> Dict[str, Any]:
+        quote = {'quote': f'quote from {source}'}
+        evidence = {**MEMORY_EVIDENCE[0], 'evidence_id': f'ev-{source}', 'source_id': source, 'quote_refs': [quote]}
+        return {
+            'id': f'mem-{source}',
+            'content': f'memory from {source}',
+            'evidence': [evidence],
+            'category': 'interesting',
+            'visibility': 'private',
+            'created_at': NOW,
+            'updated_at': NOW,
+        }
+
+    edited = {**memory('live'), 'id': 'mem-edited', 'content': 'corrected by hand'}
+    edited['evidence'] = [{**MEMORY_EVIDENCE[0], 'source_type': 'memory', 'source_id': 'mem-removed'}]
+    _install_memory_history(monkeypatch, [*map(memory, SOURCES), edited])
+    named = [*SOURCES, 'edited', 'forgotten', 'replaced', 'old']
+    fake_db.collections['memory_items'] = [
+        *(
+            {'id': f'mem-{s}', 'content': f'memory from {s}', 'evidence': memory(s)['evidence']}
+            for s in SOURCES
+            if s != 'purged'
+        ),
+        # 'mem-purged' is known only from the exported memories.
+        {'id': 'mem-edited', 'content': 'corrected by hand', 'supersedes': ['mem-removed']},
+        {'id': 'mem-forgotten', 'status': 'tombstoned'},  # its history still waits for cleanup
+        # Neither is among the exported memories.
+        {'id': 'mem-replaced', 'status': 'superseded', 'evidence': memory('removed')['evidence']},
+    ]
+    fake_db.collections['memory_historical_overrides'] = [{'id': 'mem-old', 'status': 'tombstoned'}]
+    fake_db.collections['memory_evidence'] = [
+        {'id': f'ev-{s}', 'conversation_id': s, 'quote_refs': [{'quote': f'quote from {s}'}]} for s in SOURCES
+    ]
+    repeats = ('memory_operations', 'memory_review_queue', 'memory_corrections', 'memory_graph_assertions')
+    for path in repeats:
+        fake_db.collections[path] = [
+            {'id': f'{path}-{s}', 'memory_id': f'mem-{s}', 'text': f'memory from {s}'} for s in named
+        ]
+
+    payload, text = _get_export(stream)
+
+    memories = {row['id']: row for row in payload['memories']}
+    assert set(memories) == {'mem-edited', *(f'mem-{source}' for source in STAYS)}
+    assert {source: memories[f'mem-{source}'].get('$source_hidden') for source in STAYS} == STAYS
+    assert set(memories) == {row['id'] for row in _exported(payload, 'memory_items')}
+    for path in repeats:
+        # A derived relationship also needs every word behind its memory to be in the file.
+        kept = {'edited', *(WHOLE if path == 'memory_graph_assertions' else STAYS)}
+        assert {row['id'] for row in _exported(payload, path)} == {f'{path}-{source}' for source in kept}
+    evidence = {row['conversation_id']: 'quote_refs' in row for row in _exported(payload, 'memory_evidence')}
+    assert evidence == {source: source not in CUT for source in STAYS}
+    for source in [*GONE, 'forgotten', 'replaced', 'old']:
+        assert f'memory from {source}' not in text
+    for source in [*GONE, *CUT]:
+        assert f'quote from {source}' not in text
+    assert 'quote from live' in text
+
+
+@pytest.mark.parametrize('stream', ['true', 'false'])
+def test_export_route_keeps_what_the_app_still_shows_without_the_deleted_source(fake_db, monkeypatch, stream):
+    _seed_sources(fake_db, monkeypatch)
+    blocks = [
+        {'type': 'conversationLink', 'conversation_id': source, 'summary': f'summary of {source}'} for source in SOURCES
+    ]
+    # What the assistant read is saved as text, cut before the id of its source. An agent's answer is shown in the app.
+    steps = [
+        {'type': 'toolCall', 'name': 'search', 'output': 'Heard: "words said"... (truncated)'},
+        {'type': 'thinking', 'text': 'They heard "words said"'},
+        {'type': 'agentCompletion', 'title': 'Look it up', 'output': 'Found conversations/removed'},
+    ]
+    cited = {'type': 'citation', 'kind': 'conversation', 'sourceId': 'removed'}
+    title, preview = {'title': ' summary of removed '}, {'preview': 'summary of removed, cited'}
+    # An answer can name its source in its own words. That is not a line the app made.
+    live = {**cited, 'sourceId': 'live', 'title': 'Weekly planning', 'preview': 'What to build'}
+    named = 'Found it\nSource - Weekly planning'
+    receipt = {'type': 'editReceipt', 'targetId': 'removed', 'summary': 'Renamed it'}
+    fake_db.collections['messages'] = [
+        {
+            'id': 'message',
+            'text': 'the answer',
+            'created_at': NOW,
+            'memories_id': list(SOURCES),
+            # Text a person typed is not a link, even when it looks like one.
+            'typed': ['see conversations/removed', 'https://h.omi.me/conversations/removed', '{"a":1}'],
+            'content_blocks': steps,
+            'metadata': ' ' + json.dumps({'content_blocks': [*blocks, receipt], 'origin': 'app'}),
+            'chart_data': '{"ref":"conversations/removed#line-1","note":"keep"}',
+        },
+        {
+            'id': 'searched',
+            'text': named,
+            'created_at': NOW,
+            'metadata': json.dumps({'content_blocks': [*steps, live]}),
+        },
+        # The Mac app writes the text of an answer that has none, a line for each block.
+        *(
+            {'id': 'without-text', 'text': line, 'created_at': NOW, 'content_blocks': [block]}
+            for block, line in [
+                (steps[0], f"Goal - Run\nTool - search - {steps[0]['output']}\nTask"),
+                # The app cuts a long text.
+                ({**steps[1], 'text': 'They heard it. ' * 20}, 'Thinking - ' + 'They heard it. ' * 10),
+                (blocks[0], f"Meeting notes ready - {blocks[0]['summary']}"),
+                ({**blocks[0], 'type': 'captureLink'}, f"Capture - {blocks[0]['summary']}"),
+                ({**cited, **title, **preview}, 'Source - summary of removed - summary of removed, cited'),
+                ({**cited, **title, 'preview': 'summary of removed'}, 'Source - summary of removed'),
+                ({**cited, **preview}, 'Source - summary of removed, cited'),
+            ]
+        ),
+    ]
+    fake_db.collections['chat_sessions'] = [{'id': 'session', 'title': 'Today', 'preview': 'Tool - search - Heard'}]
+    tasks = [
+        {'id': f'task-{source}', 'description': f'task from {source}', 'conversation_id': source} for source in SOURCES
+    ]
+    linked = {'id': 'task-linked', 'description': 'accepted by hand'}
+    links = [{'kind': 'conversation', 'id': source} for source in ('removed', 'partial')]
+    rows = [*tasks, {**linked, 'provenance': links}, {'id': 'task-odd', 'conversation_id': ['removed']}]
+    monkeypatch.setattr(data_export, 'iter_all_action_items', lambda _uid: iter(rows))
+
+    def person(source: str, *earlier: str, pool: str = '') -> Dict[str, Any]:
+        heard = [*earlier, source]
+        voices = [{'transcript': f'voice from {s}', 'source': {'conversation_id': s}} for s in heard]
+        return {
+            'id': f'person-{source}',
+            'name': f'friend {source}',
+            'speech_samples': [f'{s}.wav' for s in heard],
+            'speech_sample_transcripts': [f'voice from {s}' for s in heard],
+            'speech_sample_source': {'conversation_id': source},
+            **({pool: voices if pool == 'person_voice_confirmations' else voices[0]} if earlier else {}),
+        }
+
+    people = [
+        *map(person, ['live', 'partial', 'removed', 'cut']),
+        person('merged', 'purged', pool='person_voice_confirmations'),
+        person('unmerged', 'purged', pool='person_voice_base'),
+    ]
+    monkeypatch.setattr(data_export, 'get_people', MagicMock(return_value=people))
+
+    payload, text = _get_export(stream)
+
+    assert payload['other_data']['chat_sessions'] == [{'id': 'session', 'title': 'Today'}]
+    message, searched, *without_text = payload['chat_messages']
+    metadata = json.loads(message['metadata'])
+    assert message['text'] == 'the answer' and metadata['origin'] == 'app'
+    assert message['memories_id'] == list(STAYS)
+    assert message['typed'] == fake_db.collections['messages'][0]['typed']
+    kept = [block['conversation_id'] for block in metadata['content_blocks'] if block['type'] == 'conversationLink']
+    assert kept == [source for source in STAYS if source not in CUT]
+    # What the assistant did stays in the chat, as in the app.
+    assert metadata['content_blocks'][-1] == {'type': 'editReceipt', 'summary': 'Renamed it'}
+    shown = [{'type': 'toolCall', 'name': 'search'}, {'type': 'thinking'}, steps[2]]
+    assert message['content_blocks'] == shown
+    assert json.loads(message['chart_data']) == {'note': 'keep'}
+    assert searched['text'] == named and json.loads(searched['metadata']) == {'content_blocks': [*shown, live]}
+    assert [('text' in row, row['content_blocks']) for row in without_text] == [
+        (False, shown[:1]),
+        (False, shown[1:2]),
+        *[(False, [])] * 5,
+    ]
+    assert 'words said' not in text.replace(steps[2]['output'], '')
+    exported = {row['id']: row for row in payload['action_items']}
+    assert set(exported) == {'task-linked', *(f'task-{source}' for source in STAYS)} | {'task-odd'}
+    assert exported['task-linked'] == {**linked, 'provenance': links[1:], '$source_hidden': True}
+    assert payload['people'][:2] == [people[0], {**people[1], '$source_hidden': True}]
+    names = [
+        {'id': f'person-{source}', 'name': f'friend {source}'} for source in ('removed', 'cut', 'merged', 'unmerged')
+    ]
+    names[1]['$source_hidden'] = True
+    assert payload['people'][2:] == names
+    for source in GONE:
+        assert f'summary of {source}' not in text
+
+
+@pytest.mark.parametrize('stream', ['true', 'false'])
+@pytest.mark.parametrize('deleted', [True, False])
+def test_saved_tool_results_stay_until_a_conversation_is_deleted(fake_db, monkeypatch, stream, deleted):
+    monkeypatch.setattr(data_export, '_list_user_collections', lambda uid: list(fake_db.collections))
+    blocks = [{'type': 'toolCall', 'name': 'search', 'output': 'a memory'}, {'type': 'thinking', 'text': 'a memory'}]
+    hidden = {'id': 'concealed', 'hidden': True, 'created_at': NOW, 'started_at': NOW, 'transcript_segments': SEGMENTS}
+    fake_db.collections['conversations'] = [hidden]
+    written = {'text': 'Tool - search - a memory', 'metadata': '{"about":"conversations/concealed"}'}
+    fake_db.collections['messages'] = [{'id': 'message', 'created_at': NOW, 'content_blocks': blocks, **written}]
+    # A deleted memory leaves no lasting record, so it does not count.
+    fake_db.collections['memory_items'] = [{'id': 'mem', 'status': 'tombstoned'}]
+    fake_db.collections['deleted_conversations'] = [{'id': 'purged'}] if deleted else []
+
+    payload, _ = _get_export(stream)
+
+    (message,) = payload['chat_messages']
+    shown = [{'type': 'toolCall', 'name': 'search'}, {'type': 'thinking'}]
+    assert message['content_blocks'] == (shown if deleted else blocks)
+    assert ('text' in message) is not deleted
+    # Only its metadata, which is JSON text, names the hidden conversation.
+    assert message['$source_hidden'] is True
+
+
+@pytest.mark.parametrize('stream', ['true', 'false'])
+def test_export_route_judges_corrections_and_learned_words_by_every_source(fake_db, monkeypatch, stream):
+    _seed_sources(fake_db, monkeypatch)
+    fake_db.collections['transcript_corrections'] = [
+        {'id': source, 'edits': [{'before': f'words of {source}'}]} for source in SOURCES
+    ]
+    fake_db.collections['review_do_not_redo'] = [
+        {'id': 'opaque-key', 'created_at': 'today'},
+        *(
+            {'id': f'key-{source}', 'path': f'conversations/{source}', 'before': f'words of {source}'}
+            for source in GONE
+        ),
+    ]
+    monkeypatch.setattr(data_export, 'get_people', MagicMock(return_value=[{'id': 'friend', 'name': 'Sam'}]))
+    linked = [{'kind': 'conversation', 'id': 'removed'}]
+    tasks = [{'id': 'todo'}, {'id': 'linked', 'provenance': linked}]
+    monkeypatch.setattr(data_export, 'iter_all_action_items', lambda _uid: iter(tasks))
+    terms = {
+        **{f'term of {source}': [f'conversations/{source}#line-1'] for source in SOURCES},
+        'term of records': ['people/friend', 'action_items/todo', 'conversations/live#line-1'],
+        'term of a linked task': ['action_items/linked'],
+        'term of both': ['conversations/live#line-1', 'conversations/removed#line-1'],
+        'term of nothing': [],
+        'odd term': 5,
+    }
+    fake_db.collections['dream_vocabulary'] = [
+        {'id': 'words', 'source': [5, *({'term': term, 'evidence': evidence} for term, evidence in terms.items())]},
+        {'id': 'odd', 'source': 5},
+    ]
+
+    payload, text = _get_export(stream)
+
+    other = payload['other_data']
+    assert [row['id'] for row in other['transcript_corrections']] == ['live', 'unmerged']
+    assert [row['id'] for row in other['review_do_not_redo']] == ['opaque-key']
+    words, odd = other['dream_vocabulary']
+    assert {item['term'] for item in words['source']} == {'term of records', *(f'term of {source}' for source in WHOLE)}
+    assert odd == {'id': 'odd', 'source': []}
+    assert 'words of removed' not in text
+
+
+@pytest.mark.parametrize('stream', ['true', 'false'])
+def test_one_damaged_field_does_not_deny_the_export(fake_db, monkeypatch, stream):
+    _seed_sources(fake_db, monkeypatch)
+    deep, unreadable = ('{"a":' * depth + '"conversations/removed"' + '}' * depth for depth in (900, 100_000))
+    fake_db.collections['messages'] = [
+        {'id': 'deep', 'text': 'hello', 'created_at': NOW, 'metadata': deep},
+        {'id': 'next', 'text': 'still here', 'created_at': NOW, 'metadata': unreadable},
+        {
+            'id': 'odd',
+            'created_at': NOW,
+            'metadata': '{not json',
+            'content_blocks': [{'type': ['odd'], 'text': 'kept'}],
+        },
+    ]
+
+    payload, _ = _get_export(stream)
+
+    first = payload['chat_messages'][0]
+    assert first['text'] == 'hello' and first['$undecodable'] is True and 'metadata' not in first
+    assert payload['chat_messages'][1]['text'] == 'still here'
+    odd = payload['chat_messages'][2]
+    assert odd['metadata'] == '{not json' and odd['content_blocks'][0]['text'] == 'kept'
+
+
+@pytest.mark.parametrize('stream', ['true', 'false'])
+def test_a_deletion_still_running_already_takes_its_quotes_out(fake_db, monkeypatch, stream):
+    _seed_sources(fake_db, monkeypatch)
+    shared = next(row for row in fake_db.collections['conversations'] if row['id'] == 'shared')
+    # The marker comes first. The recording gives up the claim and names the deleted part later.
+    del shared['deleted_spans']
+    shared['claims'].append({'conversation_id': 'purged'})
+    damaged = [{'claims': 5}, {'claims': [5, {'conversation_id': 5}]}, {'recording': None, 'v3_recording_ids': 5}]
+    fake_db.collections['conversations'] += [{**shared, 'id': f'damaged-{n}', **row} for n, row in enumerate(damaged)]
+    rows = [{'id': source, 'note': {'conversation_id': source, 'quote': f'quote from {source}'}} for source in SOURCES]
+    fake_db.collections['goals'] = rows
+
+    payload, text = _get_export(stream, complete=False)
+
+    assert 'quote from beside' not in text
+    assert 'quote from partial' in text
+    assert len(_exported(payload, 'goals')) == len(rows)

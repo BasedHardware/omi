@@ -24,7 +24,7 @@ func TestReviewAdmissionAndProjectType(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			call := apixtest.NewCall(t.Context(), t, apixtest.Spec{})
-			unit := review.Unit(nil, test.enabled, true)
+			unit := review.Unit(nil, test.enabled, func() bool { return true })
 			for _, route := range unit.Routes {
 				if route.Pattern != "/v1/entities" {
 					continue

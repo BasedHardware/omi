@@ -10,6 +10,7 @@ import (
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
@@ -59,15 +60,12 @@ func (s store) acquire(ctx context.Context, j job) (string, error) {
 	var raw [16]byte
 	rand.Read(raw[:])
 	token := hex.EncodeToString(raw[:])
-	reply, err := s.Redis.Do(ctx, "SET", s.key(j), token, "NX", "EX", "1800")
+	claimed, err := s.Redis.Claim(ctx, s.key(j), token, 30*time.Minute)
 	if err != nil {
 		return "", err
 	}
-	if reply.Nil {
+	if !claimed {
 		return "", errLocked
-	}
-	if reply.Str != "OK" {
-		return "", errRetry
 	}
 	return token, nil
 }
@@ -106,6 +104,9 @@ func readRow(tx *docstore.Tx, uid, id string) (doc, time.Time, error) {
 	}
 	if found || pb.Quarantined(d) {
 		return nil, v, pb.ErrDeleted
+	}
+	if err := audiospans.Expand(d); err != nil {
+		return nil, v, pb.ErrInvalid
 	}
 	return d, v, nil
 }

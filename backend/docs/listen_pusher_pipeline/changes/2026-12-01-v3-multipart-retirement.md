@@ -16,8 +16,8 @@ tail. Existing readers in this release also recognize the prior plaintext-byte a
 
 The lifecycle processor plans Notes identity and applies privacy rules before deciding whether the transcript
 changed. A summary-only write preserves the exact current manifest. If speech or speaker annotations change,
-the worker plans the account and retirement checks before staging People, part, or conversation writes. Disabled,
-locked, stale, or over-budget transcript mutations leave the existing manifest and processing obligation intact.
+the worker plans the account and retirement checks before staging People, part, or conversation writes. Locked,
+stale, or over-budget transcript mutations leave the existing manifest and processing obligation intact.
 Notes identity commits with staged People mutations add one owner generation write in the same transaction.
 This write invalidates cached People data; it adds no read and does not run if the commit stages no People changes.
 
@@ -29,7 +29,9 @@ disabling publication and reclaiming and restoring the verified image set with c
 Reclamation requires a ready collection-group due index and separate Release approval. Disabling the writer stops
 new seals; only `CONVERSATIONS_V3_MULTIPART_RECLAIM` stops reclaiming, because a conversation already in parts keeps
 retiring parts with the writer off and its queue holds at most 128. Compact parts remain readable at the verified
-rollback floor.
+rollback floor. Since 2026-12-24 an owner's edit, a speaker change, a translation and processing are also saved in
+parts with the writer off (SCA-10726): Go stores transcripts in parts from its own setting, so refusing them here left
+that conversation read-only and its processing unfinished. The builder still leaves changed speech pending.
 
 One successful supersession adds one marker read and write. The sweep scans one page of at most eight due markers
 in timestamp and document order, then attempts at most three transactional reads and 32 deletes per marker, including

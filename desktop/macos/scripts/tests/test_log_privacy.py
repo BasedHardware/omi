@@ -30,6 +30,11 @@ class LogPrivacyTests(unittest.TestCase):
                     if literal[1] is not None:
                         self.assertIn(literal[1], arguments, call)
 
+    def test_sign_in_skips_unused_conversation_read(self):
+        source = (SOURCES / "AuthService.swift").read_text()
+        reads = re.findall(r"\.getConversations\s*\(", source)
+        self.assertEqual(len(reads), 0)
+
     def test_auth(self):
         failure = "Self.authFailureForLog(status: httpResponse.statusCode, data: data)"
         self.check_methods(
@@ -69,7 +74,7 @@ class LogPrivacyTests(unittest.TestCase):
         )
         self.check_methods(
             "ProactiveAssistants/Assistants/Goals/GoalsAIService.swift",
-            "generateGoal extractProgressFromAllGoals extractProgress",
+            "createSuggestedGoal extractProgressOfEachGoal extractProgress",
             ["goal.id", "taskId", "confirmedIds.count", "goals.count", "type(of: error)", "error.localizedDescription",
              "suggestion.linkedTaskIds?.count ?? 0", "ctx.memories.count", "ctx.conversations.count",
              "ctx.actionItems.count", "ctx.persona.count", "ctx.existingGoals.count", "ctx.completedGoals.count",

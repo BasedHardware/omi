@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Keeps the merge watcher's last conclusive probe when its deadline lands during a probe; no user-facing behavior changes."
+}

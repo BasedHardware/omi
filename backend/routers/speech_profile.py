@@ -18,7 +18,7 @@ from utils.other.storage import (
     get_additional_profile_recordings,
     delete_speech_profile_blob,
     delete_user_person_speech_sample,
-    get_user_person_speech_samples,
+    get_speech_sample_signed_urls,
     get_user_has_speech_profile,
 )
 from utils.multipart import MultipartMaxPartSizeRoute, SPEECH_PROFILE_MAX_PART_SIZE, max_part_size
@@ -212,5 +212,6 @@ def delete_extra_speech_profile_sample(
 def get_extra_speech_profile_samples(person_id: Optional[str] = None, uid: str = Depends(auth.get_current_user_uid)):
     if person_id:
         _validate_sample_path_id(person_id, 'person_id')
-        return get_user_person_speech_samples(uid, person_id)
+        person = get_person(uid, person_id) or {}
+        return get_speech_sample_signed_urls(person.get('speech_samples') or [])
     return get_additional_profile_recordings(uid)

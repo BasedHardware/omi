@@ -19,11 +19,17 @@ probe and parking. Listen uses the same monthly credits for transcripts.
 The [admission contract](../../utils/ADMISSION_CONTRACT.md) describes
 `omi_cloud_admission_shadow_total{reason}` and its coverage.
 
-Only explicit `true` enforces the new policy. Basic then has no recurring
+With the master on and a fresh active `cloud_admission_gate` rule, named users and
+the [full rollout](changes/2026-12-25-full-admission.md) get the policy across Listen and uploads.
+The optional payload `{"full_rollout_percentage": 10}` accepts one number from 0 to 100.
+Missing or invalid payloads disable that percentage. The independent `rollout_percentage`
+only gates phone-first uploads. Both use the same UID bucket and deny takes priority.
+
+Under the full policy Basic has no recurring
 cloud seconds. A verified declined first trial charge grants 48 hours once,
 independent of notification delivery. The first pendant pairing grants seven days
-once, from the stored `first_device_paired_at`
-([change note](changes/2026-12-23-first-pairing-window.md)). Sync returns 202 `kept_on_device`
+once. Earlier pendant use can establish expiry even with a late or missing stamp
+([percentage admission](changes/2026-12-28-pendant-use.md), [original window](changes/2026-12-23-first-pairing-window.md)). Sync returns 202 `kept_on_device`
 with reason `keep_on_device` only with `X-Omi-Phone-First: 1`. Otherwise the
 definitive refusal is 429 `cloud_admission_refused` with Retry-After 86400
 and no rate-limit reason header. Unresolved lookups return 503 with
@@ -163,8 +169,10 @@ still waits for server admission; capability is never a funding signal.
 The Gemini proxy refuses `embedContent`/`batchEmbedContents` with structured
 402 `plan_gated`, `trigger=screen_context`, `upgrade_plan=operator` only when
 `X-Omi-Local-Embeddings: 1` is present, the account lacks that capability, and
-`CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED` is not exact `false`. Absent or
-unknown headers preserve old-client behavior. Validated Gemini BYOK is exempt.
+`CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED` is not exact `false`. Without the
+header every embedding but a typed search query (`RETRIEVAL_QUERY`) is refused for
+such an account, on every platform; search queries preserve old-client behavior.
+Validated Gemini BYOK is exempt.
 
 When ladder budget admission or halt-at-cap denies processing, a valid schema-v1,
 transcript-hash-bound `client_processing` summary is a display projection only.
@@ -237,6 +245,9 @@ collection would split that barrier/retention authority without adding value.
 Held-audio erasure deletes every stored generation of each exact path, because a delete
 without a generation only hides audio in a versioned bucket.
 Legacy non-v4 erasure is unchanged. Failed reconciliation still retains audio.
+With private cloud sync on, a recovered piece is acknowledged only after its playback chunk is stored. A passing
+upload failure leaves the hold `held`; `piece_ingests.<piece>.playback` records which audio the replay still owes.
+A lasting refusal finishes the words and retains the held audio. Ordinary sync uploads stay best-effort.
 A final summary checkpoint writes `seconds=0.0` whenever count becomes zero,
 in the same fenced transaction; positive-count summaries keep fractional seconds.
 
@@ -296,7 +307,12 @@ minutes are not cover: that audio waits for the owner's own Process choice.
 prepaid Shopify claim, support credit, both grace grants) writes a `go_paid_releases` intent in its
 own transaction. `reconcile_go_paid_releases` (60 s, own lease, only where the Go transport is
 configured) resolves the allowance again, answers due intents and retries with backoff for six
-days.
+days. Redis reserves once per intent step. Settling a step atomically refunds
+unused seconds and saves the Firestore action for six days, including comparison backoff.
+A settled retry only writes Firestore, even after midnight. An unresolved reservation can
+ask workerd again under the same key. Across UTC midnight the reservation moves under the
+new day's cap before the call. A zero-chunk processing repeat returns the full reservation to
+the prior day without recreating expired counters. Fresh work settles against today.
 
 **Reviewed before expiry.** Six hours after the last review, the same loop walks every owner
 through workerd (`POST /internal/batch/session-cover-due`, up to 200 a minute) for held audio that

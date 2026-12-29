@@ -68,16 +68,33 @@ def test_donor_tombstone_retires_debt_in_redirect_payload(owners):
 
 
 @pytest.mark.parametrize('title', ['', 'Manual title'])
-def test_title_endpoint_retires_debt_without_an_extra_read(owners, monkeypatch, title):
+def test_title_endpoint_retires_debt_with_one_marker_read(owners, monkeypatch, title):
     row = debt()
     ref = Mock()
-    ref.get.return_value = SimpleNamespace(exists=True)
+    ref.get.return_value = SimpleNamespace(exists=True, to_dict=lambda: row)
     client = Mock()
-    client.collection.return_value.document.return_value.collection.return_value.document.return_value = ref
+    owner = client.collection.return_value.document.return_value
+    marker = Mock()
+    marker.get.return_value.exists = False
+
+    def collection(name):
+        if name == 'deleted_conversations':
+            return SimpleNamespace(document=lambda key: marker)
+
+        def read(*, transaction):
+            assert transaction is tx
+            return ref.get()
+
+        return SimpleNamespace(document=lambda key: SimpleNamespace(get=read))
+
+    owner.collection.side_effect = collection
+    tx = SimpleNamespace(update=lambda doc, patch: ref.update(patch))
+    monkeypatch.setattr(owners.conversations, 'run_transactional', lambda client, body: body.to_wrap(tx))
     monkeypatch.setattr(owners.conversations, 'db', client)
     monkeypatch.setattr(owners.conversations, '_sync_conversation_search_index', lambda *args: None)
     owners.conversations.update_conversation_title.__wrapped__('synthetic', 'target', title)
     ref.get.assert_called_once_with()
+    marker.get.assert_called_once_with(transaction=tx)
     assert_retired(row, ref.update.call_args.args[0])
 
 
@@ -310,6 +327,7 @@ def test_table_and_behavior_cases_cover_same_owners():
     assert set(SUMMARY_REFUSAL_WRITERS) == {
         Writer('utils/sync/assignment.py', '_donor_redirect_patch'),
         Writer('database/conversations.py', 'update_conversation_title'),
+        Writer('database/conversations.py', 'update_conversation_summary._update'),
         Writer('database/conversation_mutations.py', '_apply_operation'),
         Writer('database/chat_edits.py', 'apply_update.apply'),
         Writer('database/chat_edits.py', 'restore.apply'),

@@ -317,6 +317,13 @@ RULES: tuple[Rule, ...] = (
         "await the request first; pop (or close the sheet) only after it succeeded",
         accept=_pop_then_await,
     ),
+    Rule(
+        "plain-app-bar",
+        re.compile(r"(?<![\w.])AppBar\s*\("),
+        "OmiPageBar, so the page's controls also stand in iPhone Duo's side rail",
+        accept=_in_code,
+        scope=("app/lib/pages/",),
+    ),
 )
 
 RULE_IDS: tuple[str, ...] = tuple(dict.fromkeys(rule.id for rule in RULES))

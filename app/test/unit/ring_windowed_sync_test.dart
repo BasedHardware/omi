@@ -315,6 +315,80 @@ void main() {
 
   int framesStored(_FakeLocalSync local) => local.added.fold(0, (sum, w) => sum + w.totalFrames);
 
+  /// Records [from, to) hold live packets [firstPacket, firstPacket + to - from), one per record.
+  Future<PendantRingCustody> liveRun(_RingModel ring, int from, int to, {bool durable = false}) async {
+    final custody = newCustody(trustAll: true);
+    await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+    custody.setLivePersistEnabled('pendant-1', ring.epoch, true);
+    for (var i = 0; i < to - from; i++) {
+      custody.observeLiveFrame('pendant-1', ring.epoch, i, 0);
+    }
+    for (final seq in [from, to]) {
+      custody.observeLiveMark(
+          'pendant-1', ring.epoch, LiveMarkNotification(ringId: 42, ringSeq: seq, liveIndex: seq - from));
+    }
+    if (durable) {
+      await custody.recordDurableLiveFrames('pendant-1', ring.epoch, 0, to - from,
+          const CustodyWalRef(fileName: 'live.bin', bytes: 1, frames: 1, liveRingId: 42));
+    }
+    return custody;
+  }
+
+  test('discovery reads even a tiny stretch that holds back the live proof', () async {
+    // Two records, far below the 10 s floor, before the first live mark: skipping them left the pendant's
+    // read pointer behind the live run for the whole connection, and native park refused every time.
+    final ring = _RingModel(readSeq: 8, writeSeq: 14);
+    final custody = await liveRun(ring, 10, 14, durable: true);
+    final local = _FakeLocalSync();
+    final sync = syncFor(ring, local, ringWal(ring), custody: custody)
+      ..testWals = []
+      ..independentDiscovery = true;
+    await sync.refreshWalsFromDevice();
+    expect(await sync.getMissingWals(), hasLength(1));
+    await sync.syncAll();
+    expect(ring.reads, [(8, 2)]);
+    expect(ring.readSeq, 14);
+    expect(custody.canHandLiveToNativePark('pendant-1'), isTrue);
+  });
+
+  test('a tiny unread stretch that blocks nothing is still skipped', () async {
+    final ring = _RingModel(readSeq: 8, writeSeq: 10);
+    final custody = newCustody(trustAll: true);
+    await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring), custody: custody)
+      ..testWals = []
+      ..independentDiscovery = true;
+    await sync.refreshWalsFromDevice();
+    expect(await sync.getMissingWals(), isEmpty);
+  });
+
+  test('a read of the hole before proven audio stops where the proof begins', () async {
+    final ring = _RingModel(readSeq: 0, writeSeq: 70);
+    final custody = await liveRun(ring, 5, 65, durable: true);
+    final local = _FakeLocalSync();
+    // The write head is past the last mark, so the live run alone does not bound the read.
+    final sync = syncFor(ring, local, ringWal(ring), custody: custody);
+    await sync.syncAll();
+    expect(ring.reads, [(0, 5), (65, 5)]);
+    expect(ring.readSeq, 70);
+  });
+
+  test('nothing reads the ring while the native park writes the live audio', () async {
+    final ring = _RingModel(readSeq: 0, writeSeq: 500);
+    final custody = await liveRun(ring, 490, 500);
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring), custody: custody)..independentDiscovery = true;
+    custody.beginNativeLive('pendant-1');
+    expect(sync.liveTailOnly, isTrue, reason: 'no probe is armed for marks that arrive meanwhile');
+    expect(await sync.hasFilesToSync(), isFalse);
+    await sync.refreshWalsFromDevice();
+    expect(await sync.syncAll(), isNull);
+    expect(ring.infoRequests, 0);
+    expect(ring.reads, isEmpty);
+    custody.endNativeLive();
+    await sync.syncAll();
+    expect(ring.reads, isNotEmpty);
+  });
+
   test('battery-RC4 covered ring waits for a persistent gap', () async {
     final ring = _RingModel(readSeq: 10, writeSeq: 10);
     final custody = newCustody();

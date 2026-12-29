@@ -34,7 +34,11 @@ class OnDeviceSchedulePage extends StatelessWidget {
     final l10n = context.l10n;
     final controller = this.controller ?? OnDeviceTranscriptionController.instance;
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.onDeviceScheduleTitle)),
+      appBar: OmiPageBar(
+        isStep: step != null,
+        leading: const OmiBackButton(),
+        title: Text(l10n.onDeviceScheduleTitle),
+      ),
       body: SafeArea(
         top: false,
         child: ListenableBuilder(

@@ -307,7 +307,8 @@ class _ConversationScreenshotsSectionState extends State<ConversationScreenshots
               height: ConversationScreenshotsSection.tileHeight + OmiSpacing.xxs + captionHeight,
               // A builder, so only the tiles on screen are built and only their thumbnails fetched
               // and decoded.
-              child: ListView.separated(
+              child: OmiStripEdgeFade(
+                  child: ListView.separated(
                 key: const ValueKey('conversation_screenshots_strip'),
                 scrollDirection: Axis.horizontal,
                 // Edge to edge: the strip scrolls under the page's side margins, and the list's own
@@ -327,7 +328,7 @@ class _ConversationScreenshotsSectionState extends State<ConversationScreenshots
                     onThumbnailFailed: _onThumbnailFailed,
                   );
                 },
-              ),
+              )),
             ),
           ],
         ),

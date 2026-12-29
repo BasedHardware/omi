@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func messageFilter(scope chatsessions.MessageScope) docstore.Filter {
@@ -32,7 +35,7 @@ func historyScan(scope chatsessions.MessageScope) docstore.GroupScan {
 			"memories_id", "memories", "reported", "report_reason", "files_id", "files", "chat_session_id",
 			"session_id", "data_protection_level", "langsmith_run_id", "prompt_name", "prompt_commit",
 			"rating", "metadata", "content_blocks", "evidence", "client_message_id", "message_source",
-			"journal_revision", "chart_data",
+			"journal_revision", "chart_data", "routed_to_agent_key_id", "routed_to_agent_name", "delivery_status", "delivered_at",
 		},
 	}
 }
@@ -40,6 +43,10 @@ func historyScan(scope chatsessions.MessageScope) docstore.GroupScan {
 // Messages returns a page with offsets over visible rows.
 func (s *Store) Messages(ctx context.Context, call apix.Call, req chatsessions.MessageQuery) ([]chatsessions.Message, error) {
 	page, err := s.history(ctx, call, req, false)
+	if err == nil && page.HasMore {
+		// Desktop has no continuation field. Exhausted slack cannot establish EOF.
+		return nil, gatedHistory()
+	}
 	return page.Messages, err
 }
 
@@ -111,7 +118,6 @@ type historyWindow struct {
 	rows       []docstore.ScanRow
 	limit      int
 	offset     int
-	slack      int
 	budget     int
 	reconcile  bool
 	hidden     bool
@@ -119,14 +125,10 @@ type historyWindow struct {
 }
 
 func (w *historyWindow) batchLimit() int {
-	if w.reconcile {
+	if w.reconcile || w.hidden {
 		return min(100, w.budget)
 	}
-	needed := min(100, w.offset) + w.limit - len(w.rows)
-	if w.hidden {
-		needed += w.slack
-	}
-	return min(100, needed)
+	return min(100, min(100, w.offset)+w.limit-len(w.rows))
 }
 
 // take visits rows before model projection. The continuation stays usable even
@@ -135,17 +137,13 @@ func (w *historyWindow) take(row docstore.ScanRow) bool {
 	if w.reconcile {
 		id := rowID(row)
 		w.nextCursor = &id
-		w.budget--
 	}
 	automatic := automaticMessage(row.Fields)
+	if w.reconcile || !automatic {
+		w.budget--
+	}
 	if automatic || row.Fields["reported"] == true {
 		w.hidden = true
-		if !automatic && !w.reconcile {
-			if w.slack == 0 {
-				return true
-			}
-			w.slack--
-		}
 		return false
 	}
 	if w.offset > 0 {
@@ -158,10 +156,15 @@ func (w *historyWindow) take(row docstore.ScanRow) bool {
 
 func scanHistory(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatsessions.MessageQuery,
 	reconcile bool) ([]docstore.ScanRow, *string, bool, error) {
+	// Only reported rows spend the extra 1,000 reads. Saturate the sum for
+	// unbounded offsets without limiting the visible page or automatic prefix.
 	window := historyWindow{rows: make([]docstore.ScanRow, 0, req.Limit), limit: req.Limit, offset: req.Offset,
-		slack: 1000, budget: max(100, req.Limit*4), reconcile: reconcile}
-	for remaining := maxScanRows; remaining > 0; remaining -= scan.Limit {
-		scan.Limit = min(remaining, window.batchLimit())
+		budget: min(req.Offset, math.MaxInt-req.Limit-1000) + req.Limit + 1000, reconcile: reconcile}
+	if reconcile {
+		window.budget = max(100, req.Limit*4)
+	}
+	for {
+		scan.Limit = window.batchLimit()
 		rows, err := tx.ScanChildren(nil, scan)
 		if err != nil {
 			return nil, nil, false, err
@@ -169,7 +172,7 @@ func scanHistory(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatsess
 		if slices.ContainsFunc(rows, window.take) {
 			return window.rows, window.nextCursor, reconcile, nil
 		}
-		if reconcile && window.budget == 0 {
+		if window.budget == 0 {
 			return window.rows, window.nextCursor, true, nil
 		}
 		if len(rows) < scan.Limit {
@@ -180,7 +183,6 @@ func scanHistory(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatsess
 			return nil, nil, false, err
 		}
 	}
-	return nil, nil, false, gatedHistory()
 }
 
 func metadataObject(value any) map[string]any {
@@ -200,7 +202,7 @@ func metadataObject(value any) map[string]any {
 
 func automaticMessage(fields map[string]any) bool {
 	meta := metadataObject(fields["metadata"])
-	if truthy(meta["chatFirstIntentId"]) || truthy(meta["chatFirstIntentSource"]) ||
+	if pyvalue.WithNumber(meta["chatFirstIntentId"]) || pyvalue.WithNumber(meta["chatFirstIntentSource"]) ||
 		meta["origin"] == "proactive_notification" || fields["message_source"] == "proactive_notification" {
 		return true
 	}
@@ -222,35 +224,11 @@ func automaticMessage(fields map[string]any) bool {
 	}
 	for _, item := range list {
 		block, ok := item.(map[string]any)
-		if ok && (truthy(block["coldStartSequence"]) || truthy(block["cold_start_sequence"])) {
+		if ok && (pyvalue.WithNumber(block["coldStartSequence"]) || pyvalue.WithNumber(block["cold_start_sequence"])) {
 			return true
 		}
 	}
 	return false
-}
-
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case json.Number:
-		n, err := v.Float64()
-		return err != nil || n != 0
-	case []any:
-		return len(v) != 0
-	case map[string]any:
-		return len(v) != 0
-	default:
-		return true
-	}
 }
 
 func gatedHistory() error {
@@ -260,18 +238,22 @@ func gatedHistory() error {
 var errMalformedMessage = errors.New("chat message has an invalid wire shape")
 
 func (s *Store) projectMessage(owner string, fields map[string]any) (chatsessions.Message, error) {
-	id, hasID := fields["id"].(string)
-	text, hasText := fields["text"].(string)
-	created := datetime(fields["created_at"])
-	sender, kind := fields["sender"], fields["type"]
-	if !hasID || !hasText || created.IsZero() || (sender != "human" && sender != "ai") || kind != "text" {
-		return nil, errMalformedMessage
-	}
-	text, err := s.messageText(owner, text, fields["data_protection_level"])
+	msg, err := storedMessage(fields)
 	if err != nil {
 		return nil, err
 	}
+	msg["text"], err = s.messageText(owner, textOr(fields["text"], ""), fields["data_protection_level"])
+	return msg, err
+}
 
+func storedMessage(fields map[string]any) (chatsessions.Message, error) {
+	id, hasID := fields["id"].(string)
+	text, hasText := fields["text"].(string)
+	created, hasCreated := pyDatetime(fields["created_at"])
+	sender, kind := fields["sender"], fields["type"]
+	if !hasID || !hasText || !hasCreated || (sender != "human" && sender != "ai") || (kind != "text" && kind != "day_summary") {
+		return nil, errMalformedMessage
+	}
 	// Python mirrors the first non-null alias before validating its type.
 	app := fields["app_id"]
 	if app == nil {
@@ -289,10 +271,10 @@ func (s *Store) projectMessage(owner string, fields map[string]any) (chatsession
 		return nil, errMalformedMessage
 	}
 	msg := chatsessions.Message{
-		"id": id, "text": text, "created_at": chatsessions.Timestamp{Time: created}, "sender": sender, "type": kind,
+		"id": id, "text": text, "created_at": created, "sender": sender, "type": kind,
 		"app_id": app, "plugin_id": app, "memories": memories, "files": files, "evidence": evidence, "chart_data": chart,
 	}
-	if !scalarFields(msg, fields) || !arrayFields(msg, fields, meta) {
+	if !routingFields(msg, fields) || !scalarFields(msg, fields) || !arrayFields(msg, fields, meta) {
 		return nil, errMalformedMessage
 	}
 	return msg, nil
@@ -303,6 +285,10 @@ func (s *Store) messageText(owner, text string, protection any) (string, error) 
 	case nil, "", "standard":
 		return text, nil
 	case "enhanced":
+		// A server version that stores this text plain keeps the row's level when it edits the text.
+		if !crypt.IsEnvelope(text) {
+			return text, nil
+		}
 		if s.codec == nil {
 			return "", gatedHistory()
 		}
@@ -327,13 +313,32 @@ func scalarFields(msg chatsessions.Message, fields map[string]any) bool {
 	}
 	for _, key := range []string{"rating", "journal_revision"} {
 		msg[key] = fields[key]
-		if _, ok := fields[key].(int64); !ok && fields[key] != nil {
-			return false
+		if fields[key] != nil {
+			n, ok := laxInt(fields[key])
+			if b, isBool := fields[key].(bool); isBool {
+				n, ok = 0, true
+				if b {
+					n = 1
+				}
+			}
+			if !ok {
+				return false
+			}
+			msg[key] = n
 		}
 	}
+	return boolFields(msg, fields)
+}
+
+func boolFields(msg chatsessions.Message, fields map[string]any) bool {
 	for _, key := range []string{"reported", "from_external_integration"} {
-		value, ok := fields[key].(bool)
-		if _, present := fields[key]; present && !ok {
+		raw, present := fields[key]
+		if !present {
+			msg[key] = false
+			continue
+		}
+		value, ok := messageBool(raw)
+		if !ok {
 			return false
 		}
 		msg[key] = value
@@ -376,4 +381,47 @@ func validItems[T any](items []any) bool {
 		}
 	}
 	return true
+}
+
+func routingFields(msg chatsessions.Message, fields map[string]any) bool {
+	routed := fields["routed_to_agent_key_id"] != nil
+	for _, key := range []string{"routed_to_agent_key_id", "routed_to_agent_name", "delivery_status"} {
+		if _, ok := fields[key].(string); !ok && fields[key] != nil {
+			return false
+		}
+		if routed {
+			msg[key] = fields[key]
+		}
+	}
+	if routed {
+		msg["delivered_at"] = nil
+	}
+	if value := fields["delivered_at"]; value != nil {
+		at, ok := pyDatetime(value)
+		if !ok {
+			return false
+		}
+		if routed {
+			msg["delivered_at"] = at
+		}
+	}
+	return true
+}
+
+func messageBool(raw any) (bool, bool) {
+	switch v := raw.(type) {
+	case bool:
+		return v, true
+	case string:
+		switch strings.ToLower(v) {
+		case "true", "t", "y", "yes", "on", "1":
+			return true, true
+		case "false", "f", "n", "no", "off", "0":
+			return false, true
+		}
+	case int64, float64:
+		n, ok := laxInt(v)
+		return n == 1, ok && (n == 0 || n == 1)
+	}
+	return false, false
 }

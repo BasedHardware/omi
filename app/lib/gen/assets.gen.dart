@@ -333,6 +333,167 @@ class $AssetsModelsGen {
   List<String> get values => [sileroVad];
 }
 
+class $AssetsOnboardingGen {
+  const $AssetsOnboardingGen();
+
+  /// File path: assets/onboarding/aura.webp
+  AssetGenImage get aura => const AssetGenImage('assets/onboarding/aura.webp');
+
+  /// File path: assets/onboarding/battery-charging.svg
+  String get batteryCharging => 'assets/onboarding/battery-charging.svg';
+
+  /// File path: assets/onboarding/bell.svg
+  String get bell => 'assets/onboarding/bell.svg';
+
+  /// File path: assets/onboarding/bluetooth.svg
+  String get bluetooth => 'assets/onboarding/bluetooth.svg';
+
+  /// File path: assets/onboarding/book-open.svg
+  String get bookOpen => 'assets/onboarding/book-open.svg';
+
+  /// File path: assets/onboarding/brain.svg
+  String get brain => 'assets/onboarding/brain.svg';
+
+  /// File path: assets/onboarding/briefcase.svg
+  String get briefcase => 'assets/onboarding/briefcase.svg';
+
+  /// File path: assets/onboarding/calendar.svg
+  String get calendar => 'assets/onboarding/calendar.svg';
+
+  /// File path: assets/onboarding/check.svg
+  String get check => 'assets/onboarding/check.svg';
+
+  /// File path: assets/onboarding/chevron-right.svg
+  String get chevronRight => 'assets/onboarding/chevron-right.svg';
+
+  /// File path: assets/onboarding/circle-stop.svg
+  String get circleStop => 'assets/onboarding/circle-stop.svg';
+
+  /// File path: assets/onboarding/code.svg
+  String get code => 'assets/onboarding/code.svg';
+
+  /// File path: assets/onboarding/credit-card.svg
+  String get creditCard => 'assets/onboarding/credit-card.svg';
+
+  /// File path: assets/onboarding/globe.svg
+  String get globe => 'assets/onboarding/globe.svg';
+
+  /// File path: assets/onboarding/graduation-cap.svg
+  String get graduationCap => 'assets/onboarding/graduation-cap.svg';
+
+  /// File path: assets/onboarding/headphones.svg
+  String get headphones => 'assets/onboarding/headphones.svg';
+
+  /// File path: assets/onboarding/laptop.svg
+  String get laptop => 'assets/onboarding/laptop.svg';
+
+  /// File path: assets/onboarding/list-checks.svg
+  String get listChecks => 'assets/onboarding/list-checks.svg';
+
+  /// File path: assets/onboarding/lock.svg
+  String get lock => 'assets/onboarding/lock.svg';
+
+  /// File path: assets/onboarding/log-out.svg
+  String get logOut => 'assets/onboarding/log-out.svg';
+
+  /// File path: assets/onboarding/map-pin.svg
+  String get mapPin => 'assets/onboarding/map-pin.svg';
+
+  /// File path: assets/onboarding/message-circle.svg
+  String get messageCircle => 'assets/onboarding/message-circle.svg';
+
+  /// File path: assets/onboarding/mic-off.svg
+  String get micOff => 'assets/onboarding/mic-off.svg';
+
+  /// File path: assets/onboarding/play.svg
+  String get play => 'assets/onboarding/play.svg';
+
+  /// File path: assets/onboarding/plus.svg
+  String get plus => 'assets/onboarding/plus.svg';
+
+  /// File path: assets/onboarding/pointer.svg
+  String get pointer => 'assets/onboarding/pointer.svg';
+
+  /// File path: assets/onboarding/rocket.svg
+  String get rocket => 'assets/onboarding/rocket.svg';
+
+  /// File path: assets/onboarding/shield-check.svg
+  String get shieldCheck => 'assets/onboarding/shield-check.svg';
+
+  /// File path: assets/onboarding/signin.webp
+  AssetGenImage get signin =>
+      const AssetGenImage('assets/onboarding/signin.webp');
+
+  /// File path: assets/onboarding/smartphone.svg
+  String get smartphone => 'assets/onboarding/smartphone.svg';
+
+  /// File path: assets/onboarding/star.svg
+  String get star => 'assets/onboarding/star.svg';
+
+  /// File path: assets/onboarding/trash-2.svg
+  String get trash2 => 'assets/onboarding/trash-2.svg';
+
+  /// File path: assets/onboarding/trending-up.svg
+  String get trendingUp => 'assets/onboarding/trending-up.svg';
+
+  /// File path: assets/onboarding/truck.svg
+  String get truck => 'assets/onboarding/truck.svg';
+
+  /// File path: assets/onboarding/users.svg
+  String get users => 'assets/onboarding/users.svg';
+
+  /// File path: assets/onboarding/volume-2.svg
+  String get volume2 => 'assets/onboarding/volume-2.svg';
+
+  /// File path: assets/onboarding/volume-x.svg
+  String get volumeX => 'assets/onboarding/volume-x.svg';
+
+  /// File path: assets/onboarding/x.svg
+  String get x => 'assets/onboarding/x.svg';
+
+  /// List of all assets
+  List<dynamic> get values => [
+        aura,
+        batteryCharging,
+        bell,
+        bluetooth,
+        bookOpen,
+        brain,
+        briefcase,
+        calendar,
+        check,
+        chevronRight,
+        circleStop,
+        code,
+        creditCard,
+        globe,
+        graduationCap,
+        headphones,
+        laptop,
+        listChecks,
+        lock,
+        logOut,
+        mapPin,
+        messageCircle,
+        micOff,
+        play,
+        plus,
+        pointer,
+        rocket,
+        shieldCheck,
+        signin,
+        smartphone,
+        star,
+        trash2,
+        trendingUp,
+        truck,
+        users,
+        volume2,
+        volumeX,
+        x
+      ];
+}
+
 class $AssetsTestGen {
   const $AssetsTestGen();
 
@@ -351,6 +512,7 @@ abstract final class Assets {
   static const $AssetsIntegrationAppLogosGen integrationAppLogos =
       $AssetsIntegrationAppLogosGen();
   static const $AssetsModelsGen models = $AssetsModelsGen();
+  static const $AssetsOnboardingGen onboarding = $AssetsOnboardingGen();
   static const $AssetsTestGen test = $AssetsTestGen();
   static const String shorebird = 'shorebird.yaml';
 

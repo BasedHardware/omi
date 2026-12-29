@@ -12,20 +12,18 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, Iterator
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
+import fakeredis
 import pytest
+import redis
 
 from database import redis_db
 from testing.import_isolation import load_module_fresh, stub_modules
+from tests.support.lost_reply import lose_reply
 
-
-@pytest.fixture(autouse=True)
-def _calendar_day_recap_window(monkeypatch):
-    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
-    # test_recap_window and test_recap_window_cron cover the since-last default.
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
-
+# Loaded once here: a fresh recap_window would otherwise load the Firestore SDK a second time.
+import utils.action_item_visibility  # noqa: F401
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -37,23 +35,17 @@ def _module(name: str, **attributes: Any) -> ModuleType:
     return module
 
 
-def _only_current_day_is_missing(daily_db):
-    """Give every day *except* the first one asked about a stored record.
+def _stub_recap_inputs(module) -> None:
+    """Input selection is covered by test_recap_window; these cases stub the conversation read."""
+    real = module.recap_window
 
-    `_send_summary_notification` walks back up to `_DAILY_SUMMARY_BACKFILL_GENERATE_CAP`
-    further days after the current one, and the current day is always the first by-date
-    lookup. Short-circuiting the backfill days on the durable guard is what lets the
-    assertions below stay `assert_called_once()`: relaxing them to `assert_called()` to
-    absorb the backfill is what let a double-generate regression pass unnoticed.
-    """
-    seen = []
+    def inputs(uid, date_str, start, now):
+        read = module.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
 
-    def _by_date(_uid, date_str):
-        seen.append(date_str)
-        return None if len(seen) == 1 else {'id': f'existing-{date_str}'}
-
-    daily_db.get_daily_summary_by_date = MagicMock(side_effect=_by_date)
-    return daily_db.get_daily_summary_by_date
+    module.recap_window = SimpleNamespace(
+        uncovered_inputs=inputs, window_fields=real.window_fields, COVERAGE_BASIS=real.COVERAGE_BASIS
+    )
 
 
 class _PytzFixedTimezone(tzinfo):
@@ -210,12 +202,16 @@ def notification_harness() -> Iterator[SimpleNamespace]:
             memories_learned_payload=MagicMock(return_value=[]),
             memory_review_card_block=MagicMock(return_value=None),
         ),
+        'utils.conversations.recap_cards': _module(
+            'utils.conversations.recap_cards', app_cards=lambda _uid, rows: rows, whole_ids=None
+        ),
         'utils.conversations.factory': conversation_factory,
         'utils.llm.external_integrations': external_integrations,
         'utils.notifications': notifications,
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=MagicMock()),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
+        'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
         'utils.executors': executors,
         'database.durable_queue': _module(
             'database.durable_queue',
@@ -238,6 +234,7 @@ def notification_harness() -> Iterator[SimpleNamespace]:
             'utils.other.notifications',
             str(BACKEND_DIR / 'utils' / 'other' / 'notifications.py'),
         )
+        _stub_recap_inputs(module)
         yield SimpleNamespace(
             module=module,
             send_summary=module._send_summary_notification,
@@ -254,7 +251,7 @@ class TestTryAcquireDailySummaryLock:
     def test_lock_acquired_returns_true(self):
         mock_r.set.return_value = True
         assert try_acquire_daily_summary_lock('uid1', '2026-02-07') is True
-        mock_r.set.assert_called_with('users:uid1:daily_summary_lock:2026-02-07', '1', ex=7200, nx=True)
+        mock_r.set.assert_called_with('users:uid1:daily_summary_lock:2026-02-07', ANY, ex=7200, nx=True)
 
     def test_lock_already_held_returns_false(self):
         mock_r.set.return_value = None  # SETNX returns None when key exists
@@ -263,7 +260,7 @@ class TestTryAcquireDailySummaryLock:
     def test_custom_ttl(self):
         mock_r.set.return_value = True
         try_acquire_daily_summary_lock('uid1', '2026-02-07', ttl=3600)
-        mock_r.set.assert_called_with('users:uid1:daily_summary_lock:2026-02-07', '1', ex=3600, nx=True)
+        mock_r.set.assert_called_with('users:uid1:daily_summary_lock:2026-02-07', ANY, ex=3600, nx=True)
 
     def test_different_users_get_separate_locks(self):
         mock_r.set.return_value = True
@@ -361,7 +358,7 @@ class TestSendSummaryNotificationLockIntegration:
         gen_mock.return_value = {'day_emoji': '!', 'headline': 'Test', 'overview': 'Summary'}
 
         daily_db = notification_harness.daily_summaries_db
-        _only_current_day_is_missing(daily_db)
+        daily_db.get_daily_summary_by_date = MagicMock(return_value=None)
         daily_db.create_daily_summary = MagicMock(return_value='summary-123')
 
         send_mock = notification_harness.send_notification
@@ -374,12 +371,23 @@ class TestSendSummaryNotificationLockIntegration:
             notification_harness.send_summary(user_data)
 
         mock_lock.assert_called()
-        # Exactly one generation for the current day: the backfill days all short-circuit on the
-        # durable by-date guard, so any extra call here is a regression, not the walk-back.
         convos_db.get_conversations.assert_called_once()
         gen_mock.assert_called_once()
         daily_db.create_daily_summary.assert_called_once()
         send_mock.assert_called_once()
+
+    def test_a_lost_lock_reply_still_writes_and_sends_the_recap(self, notification_harness, monkeypatch):
+        client = fakeredis.FakeRedis()
+        monkeypatch.setattr(redis_db, 'r', client)
+        notification_harness.conversations_db.get_conversations = MagicMock(return_value=[{'id': 'c1'}])
+        notification_harness.generate_summary.return_value = {'day_emoji': '!', 'headline': 'T', 'overview': 'S'}
+        daily_db = notification_harness.daily_summaries_db
+
+        with lose_reply(client, 'execute_command', error=redis.TimeoutError('no reply')):
+            notification_harness.send_summary(('uid1', ['token1'], 'America/New_York'))
+
+        daily_db.create_daily_summary.assert_called_once()
+        notification_harness.send_notification.assert_called_once()
 
     def test_skips_when_summary_already_exists(self, notification_harness):
         """#4608: if a summary already exists for the date (lock lost on a later tick), skip before
@@ -515,7 +523,7 @@ class TestDailyRecapNotDesktopPaywalled:
         gen_mock.return_value = {'day_emoji': '!', 'headline': 'Test', 'overview': 'Summary'}
 
         daily_db = notification_harness.daily_summaries_db
-        _only_current_day_is_missing(daily_db)
+        daily_db.get_daily_summary_by_date = MagicMock(return_value=None)
         daily_db.create_daily_summary = MagicMock(return_value='summary-123')
 
         send_mock = notification_harness.send_notification

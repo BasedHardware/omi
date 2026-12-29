@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
+import 'package:omi/services/wals/wal_refusal_recovery.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart' show WalRefusalRecoveryDaily;
 
 /// Paces repeat custody probes for one recording. The WAL ledger owns audio and
 /// acknowledgment. This state only controls when the gate can send another POST.
@@ -49,6 +51,8 @@ class RecordingWaitDeferrals {
   // Files the server held for the monthly allowance and then failed. An accepted resend clears the
   // wait but not this, so a second failure waits a day too.
   final Set<String> _failedHolds = {};
+  // Counts for the daily event. No wait depends on it.
+  final _refusals = WalRefusalRecovery();
   // Keep the original -1 deadline for older clients. A missing, malformed
   // or unrecognised tag never turns a permanent park into a retry.
   final Map<String, ({String fingerprint, int nextMs})> _accountHolds = {};
@@ -280,6 +284,7 @@ class RecordingWaitDeferrals {
         continue;
       }
       changed = true;
+      target._refusals.forget(id);
       target._daily.remove(id);
       target._waits[id] = (deadlineMs: _parked, baseSeconds: defaultWaitSeconds, firstMs: now);
       if (fingerprints?[key] case final fingerprint?) {
@@ -319,8 +324,9 @@ class RecordingWaitDeferrals {
   /// alone must never strand a WAL. While [WalTemporary503Retry] is on, a late
   /// 503 moves the file to the daily retry instead: the phone can hold the only
   /// copy. [park] always parks. A group hold never parks unsent siblings.
+  /// [recordingOnly] tells the daily count that the server held this recording and not the account.
   Future<void> defer(Set<String> keys, int? retryAfterSeconds,
-      {int? recordingWaitSeconds, bool park = false, bool allowDailyRetry = false}) async {
+      {int? recordingWaitSeconds, bool park = false, bool allowDailyRetry = false, bool recordingOnly = false}) async {
     if (keys.isEmpty) return;
     _loadOwner();
     // Once every submitted file is on a daily probe, renewing the shared
@@ -354,6 +360,12 @@ class RecordingWaitDeferrals {
           _accountHolds[id] = (fingerprint: hold.fingerprint, nextMs: max(hold.nextMs, now + delay * 1000));
         }
         continue;
+      }
+      // Only [park] is a 409. A file on the daily retry without a mark got there by one, or in an older build.
+      if (park) {
+        _refusals.forget(id);
+      } else if (key.startsWith('wal:') && (!_daily.contains(id) || _refusals.has(id))) {
+        _refusals.refused(id, recordingOnly: recordingOnly);
       }
       final first = min(now, previous?.firstMs ?? now);
       final terminal = key.startsWith('wal:') && (park || now - first >= _parkAfter.inMilliseconds);
@@ -399,10 +411,12 @@ class RecordingWaitDeferrals {
     await _save();
   }
 
-  Future<void> clear(Set<String> keys) async {
+  /// [accepted] is false when the server left the audio on the phone: the wait is over, the file did not arrive.
+  Future<void> clear(Set<String> keys, {bool accepted = true}) async {
     if (keys.isEmpty) return;
     _loadOwner();
     if (_waits.isEmpty) return;
+    final consent = _prefs?.getBool('product_analytics_enabled', defaultValue: true) ?? true;
     var changed = false, transientOnly = true;
     for (final key in keys) {
       final id = _storageKey(key);
@@ -411,12 +425,26 @@ class RecordingWaitDeferrals {
       if (daily || hold != null) transientOnly = false;
       final wait = _waits.remove(id);
       if (wait != null) changed = true;
+      if (wait != null && accepted && consent) {
+        _refusals.accepted(id, _now().millisecondsSinceEpoch - wait.firstMs);
+      } else {
+        _refusals.forget(id);
+      }
       if (wait?.deadlineMs == _parked) transientOnly = false;
     }
     if (changed) {
       _recomputeMaxDeadline();
       await (transientOnly ? _saveTransient() : _save());
     }
+  }
+
+  /// The daily sums, which start again at zero. Null when no 503 refused a file.
+  WalRefusalRecoveryDaily? takeRefusalRecovery() {
+    _loadOwner();
+    final hadSums = _refusals.hasSums;
+    final event = _refusals.take(_now(), _waits);
+    if (hadSums) unawaited(_save());
+    return event;
   }
 
   void _recomputeMaxDeadline() {
@@ -452,6 +480,7 @@ class RecordingWaitDeferrals {
     _waits.clear();
     _daily.clear();
     _failedHolds.clear();
+    _refusals.clear();
     _maxDeadlineMs = 0;
     _hasParked = false;
     if (owner.isEmpty) return;
@@ -483,6 +512,7 @@ class RecordingWaitDeferrals {
           }
         }
       }
+      _refusals.load(decoded, _waits.containsKey);
       final holds = decoded['accountDisabled'];
       if (holds is Map<String, dynamic>) {
         for (final entry in holds.entries) {
@@ -558,6 +588,7 @@ class RecordingWaitDeferrals {
               entry.key: [entry.value.deadlineMs, entry.value.baseSeconds, entry.value.firstMs]
           },
           if (_failedHolds.isNotEmpty) 'failedHolds': _failedHolds.toList(),
+          ..._refusals.toJson(),
         }),
       );
       if (!saved && owner == _owner) _dirty = true;

@@ -1,9 +1,10 @@
 # Pre-registration: a push on every silent day of an owner's first week (`first-week-daily-silence-push`)
 
+**Closed 2026-12-25 by Nik: unsuccessful, rule off.** The outcome is in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 **Status: mode on, nobody enrolled.** `FIRST_WEEK_SILENCE_PUSH_MODE` is `on` in prod since
 2026-12-14. Nobody is enrolled until the Omi flag store rule `first-week-daily-silence-push` is set,
-which waits for Nik's go on the 50/50 split; until then nothing is sent. Dry run read 2026-12-13: 289
-distinct due accounts that day, 147 control and 142 test. Asked for by Nik on 2026-12-12: today a silent owner gets one push, after 24 to 72 hours of
+which waits for Nik's go on the 50/50 split; until then nothing is sent. The dry run was read on 2026-12-13. Asked for by Nik on 2026-12-12: today a silent owner gets one push, after 24 to 72 hours of
 silence, at most once per 7 days, and nothing after; in the first week he wants a push on every day we
 received no conversation, to build the habit, run as an experiment in PostHog.
 
@@ -100,25 +101,11 @@ Recording Days` as secondaries.
 accounts left with no push token two weeks after their first due moment; paid conversions and
 cancellations.
 
-**Size (prod read, 2026-12-12, read-only).** Of 7,615 accounts that signed in within 28 days, 3,912
-have a proven pendant conversation and a time zone. Replaying the rule over the last seven days gave
-337 to 597 due moments per UTC day across both arms (365 on 2026-12-12), from 1,080 accounts with
-at least one. That replay has no 6-per-account cap, token or deletion check, so it is an upper
-estimate. At 100% that is about 540 accounts per arm per week, each with one first due moment; two
-weeks give about 1,000 per arm, enough to see a difference of about 6 points in the primary metric.
-
-**Power (prod replay of UTC days 2026-12-06..12, read-only, 2026-12-13, with the exclusion and
-outcome reads of `skip-day-silence-push`'s branch).** The connected exclusion removes 13.5% of the
-2,539 due moments (by the first record found: upload arrived 3.2%, upload unfinished 9.5%, capture
-socket 0.8%; statuses are read as they are now, so live it will be somewhat larger). About 225
-accounts a arm have their first due moment on the first day (the stock of owners already in their
-first week), then about 33 a arm a day (409 a arm after 7 days); the 540 a arm a week above counted
-that stock as weekly flow. Base rates on the first due moment, no push in either arm: primary
-`visible_conversation_within_24h` 12.0% (control 11.4%, test 12.6%), secondary `recorded_within_24h`
-13.1% (control 12.8%, test 13.4%). A 5-point difference at two-sided alpha 0.05 and power 0.8 needs
-778 a arm on the primary, about 19 days of enrolment, then 2 days for the last outcomes to be read
-(826 a arm and about 20 days on the secondary). At a 28 to 33% base it needs 1,330 to 1,437 a arm,
-35 to 39 days. Half and half stays.
+**Size and power.** From read-only prod replays on 2026-12-12 and 13; the counts and base rates are
+private. A 5-point difference at two-sided alpha 0.05 and power 0.8 needs 778 an arm on the primary
+(826 on the secondary), then 2 days for the last outcomes to be read; at the higher next-day wear the
+pendant health event shows it needs 1,330 to 1,437 an arm. The replay reads upload statuses as they are
+now, so live the connected exclusion will be somewhat larger. Half and half stays.
 
 **Decision rule.** Ship the daily push to every new owner if the primary metric is at least 5 points
 higher in `test` and `days_with_conversation` is not lower. Nik decides any ship.

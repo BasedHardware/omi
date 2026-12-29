@@ -44,7 +44,11 @@ func (w Writer) reserve(ctx context.Context, uid, cid, path string) (route, erro
 			return chooseErr
 		}
 		r.bucket = bucket
-		return tx.Create(ref, map[string]any{"conversation_id": cid, "bucket": bucket, "path": path})
+		created := map[string]any{"conversation_id": cid, "bucket": bucket, "path": path}
+		if bucket != w.Bucket {
+			created["pending_for"] = cid // A manual merge must wait for regional publication.
+		}
+		return tx.Create(ref, created)
 	})
 	return r, err
 }
@@ -116,7 +120,7 @@ func (w Writer) publish(ctx context.Context, uid string, r route, receipt pushd.
 		if r.mediaGeneration != "" {
 			return ErrCollision
 		}
-		return tx.Update(r.ref, map[string]any{"published_for": cid, "receipt": fields})
+		return tx.Update(r.ref, map[string]any{"published_for": cid, "receipt": fields, "pending_for": docstore.DeleteField})
 	})
 }
 

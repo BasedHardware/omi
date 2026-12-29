@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -11,6 +12,8 @@ import (
 )
 
 type uploadPlanNode struct {
+	Loops    int              `json:"Actual Loops"`
+	Rows     int              `json:"Actual Rows"`
 	Type     string           `json:"Node Type"`
 	Relation string           `json:"Relation Name"`
 	Index    string           `json:"Index Name"`
@@ -46,15 +49,20 @@ func uploadPlans(t *testing.T, s *Store, query string, args ...any) map[string]u
 		} else if err := conn.QueryRow(t.Context(), explain+query, args...).Scan(&raw); err != nil {
 			t.Fatalf("%s: %v", mode, err)
 		}
-		var result []struct {
-			Plan uploadPlanNode `json:"Plan"`
-		}
-		if err := json.Unmarshal(raw, &result); err != nil || len(result) != 1 {
-			t.Fatalf("%s: %v %s", mode, err, raw)
-		}
-		plans[mode] = result[0].Plan
+		plans[mode] = decodeUploadPlan(t, raw)
 	}
 	return plans
+}
+
+func decodeUploadPlan(t *testing.T, raw []byte) uploadPlanNode {
+	t.Helper()
+	var result []struct {
+		Plan uploadPlanNode `json:"Plan"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil || len(result) != 1 {
+		t.Fatalf("upload plan: %v %s", err, raw)
+	}
+	return result[0].Plan
 }
 
 // queue_tenants.uid has the database collation and session_chunks.uid has "C".
@@ -136,6 +144,8 @@ func TestUploadStatusPlans(t *testing.T) {
 		t.Fatalf("finished = %v, %v; want %v", finished, err, want)
 	}
 
+	checkFinishedWork(t, s)
+
 	status := uploadPlans(t, s, statusSQL, "u1", "hp7")
 	checkUploadLookup(t, "status", status)
 	checkTenantKey(t, "status", status)
@@ -143,6 +153,23 @@ func TestUploadStatusPlans(t *testing.T) {
 	batch := uploadPlans(t, s, finishedSQL, []string{"u1", "u5", "u9"}, []string{"hp7", "hs4", "hs4"})
 	checkUploadLookup(t, "finished", batch)
 	checkTenantKey(t, "finished", batch)
+	// The shared poller can have thousands of handles in a single read.
+	// A GIN lookup alone doesn't prevent full scans on the other two joins.
+	var owners, handles []string
+	for i := 1; i <= 5000; i++ {
+		owners = append(owners, "u"+strconv.Itoa(1+i%2500))
+		handles = append(handles, "hs"+strconv.Itoa(i))
+	}
+	large := uploadPlans(t, s, finishedSQL, owners, handles)
+	checkUploadLookup(t, "large finished", large)
+	checkTenantKey(t, "large finished", large)
+	for mode, plan := range large {
+		plan.walk(func(n uploadPlanNode) {
+			if n.Relation == "sessions" && n.Type == "Seq Scan" {
+				t.Errorf("large finished %s: Seq Scan on sessions", mode)
+			}
+		})
+	}
 	for name, query := range map[string]string{"heldAudio": heldAudioSQL, "release": releaseHeldSQL, "authorize": authorizeSQL, "recheck": recheckGPUSQL} {
 		checkTenantKey(t, name, uploadPlans(t, s, query, tenantArgs(name)...))
 	}
@@ -152,11 +179,53 @@ func TestUploadStatusPlans(t *testing.T) {
 
 func tenantArgs(name string) []any {
 	switch name {
+	case "authorize":
+		return []any{"u1", "hp7-0", "token", true}
 	case "heldAudio":
 		return []any{"u1"}
 	case "release":
-		return []any{"u1", false, 10.0, int64(0), PaidReleaseRate, "", false}
+		return []any{"u1", false, 10.0, int64(0), PaidReleaseRate, "", nil}
 	default:
 		return []any{"u1", "hp7-0", "token"}
+	}
+}
+
+func TestUploadLookupFastUpdateOff(t *testing.T) {
+	s, _ := testStore(t)
+	var options []string
+	if err := s.pool.QueryRow(t.Context(), "SELECT reloptions FROM pg_class WHERE oid='session_upload_lookup'::regclass").Scan(&options); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(options, "fastupdate=off") {
+		t.Fatalf("session_upload_lookup options = %v, want fastupdate=off", options)
+	}
+}
+
+// Counting loops catches a separate bitmap scan per handle even when EXPLAIN
+// names the right index. Each of these sessions has two equal chunk states.
+func checkFinishedWork(t *testing.T, s *Store) {
+	t.Helper()
+	var owners, handles []string
+	for i := 1; i <= 128; i++ {
+		owners = append(owners, "u1")
+		handles = append(handles, "hp"+strconv.Itoa(i))
+	}
+	var raw []byte
+	if err := s.pool.QueryRow(t.Context(), "EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) "+finishedSQL,
+		owners, handles).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	plan := decodeUploadPlan(t, raw)
+	lookups := 0
+	plan.walk(func(n uploadPlanNode) {
+		if n.Index == "session_upload_lookup" {
+			lookups += n.Loops
+		}
+		if n.Relation == "sessions" && n.Loops > 128 || n.Relation == "queue_tenants" && n.Loops > 1 {
+			t.Errorf("128 distinct states: %d probes on %s", n.Loops, n.Relation)
+		}
+	})
+	if lookups != 32 || plan.Rows != 128 {
+		t.Errorf("128 handles: got %d GIN scans and %d state rows, want 32 and 128", lookups, plan.Rows)
 	}
 }

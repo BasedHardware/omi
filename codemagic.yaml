@@ -43,7 +43,7 @@ workflows:
       vars:
         APP_ID: 6502156163
       flutter: 3.44.5
-      xcode: 27.0
+      xcode: 27.2
       cocoapods: 1.16.2
     cache:
       cache_paths:
@@ -485,7 +485,7 @@ workflows:
       vars:
         APP_ID: 6502156163
       flutter: 3.44.5
-      xcode: 27.0
+      xcode: 27.2
       cocoapods: 1.16.2
     cache:
       cache_paths:
@@ -1119,7 +1119,7 @@ workflows:
       vars:
         APP_ID: 6502156163
       flutter: 3.44.5
-      xcode: 27.0
+      xcode: 27.2
       cocoapods: 1.16.2
     cache:
       cache_paths:
@@ -2875,6 +2875,7 @@ workflows:
               --header 'Content-Type: application/json' \
               --data "{\"tag\":\"${CM_TAG}\"}"
             gh release create "$CM_TAG" \
+              --latest=false \
               --repo "$GITHUB_REPO" \
               --title "Omi Desktop v${VERSION} (candidate)" \
               --notes "$RELEASE_NOTES" \
@@ -3076,6 +3077,10 @@ workflows:
         BRAKE_VERSION_CODE: "0"
         BRAKE_USER_FRACTION: "unset"
         BRAKE_SUPERSEDES_VERSION_CODE: "0"
+        BRAKE_NOTES_LINE: "unset"
+        ANDROID_WEEKLY_EXCEPTION: "unset"
+        ANDROID_RELEASE_STARTED: "unset"
+        ANDROID_SUBMIT_ALLOWED_BUILD: "unset"
         CONFIRM: "not-confirmed"
     working_directory: app
     scripts:
@@ -3103,6 +3108,8 @@ workflows:
         PROMOTE_VERSION: "unset"
         PROMOTE_IOS_BUILD: "0"
         PROMOTE_ANDROID_BUILD: "0"
+        IOS_SUBMIT_ALLOWED_BUILD: "unset"
+        ANDROID_SUBMIT_ALLOWED_BUILD: "unset"
     working_directory: app
     scripts:
       - name: Submit explicitly selected existing builds
@@ -3157,6 +3164,8 @@ workflows:
         TRAIN_DRY_RUN: "false"
         # "true" promotes the exact newest processed iOS build to TestFlight external group Everyone.
         TRAIN_PROMOTE_BETA: "false"
+        IOS_SUBMIT_ALLOWED_BUILD: "unset"
+        ANDROID_SUBMIT_ALLOWED_BUILD: "unset"
     working_directory: app
     scripts:
       - name: Release the newest internal builds through the stores

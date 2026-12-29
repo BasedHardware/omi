@@ -4,19 +4,26 @@ import asyncio
 import json
 import zlib
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import fakeredis
 import pytest
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.testclient import TestClient
+from firebase_admin.auth import UserNotFoundError
+from firebase_admin.exceptions import UnavailableError as FirebaseUnavailable
+from google.api_core.exceptions import ServiceUnavailable
 
-from database import _client, conversation_tombstones, conversations_v3, redis_db, vector_db
+from database import _client, conversation_tombstones, conversations_v3, redis_db, sync_capture_clock, vector_db
+from database import transcript_multipart, transcript_pointer
 from models.conversation import SearchRequest
 from routers import conversations as routes, integration, screen_frames, sync
 from tests.unit.test_mcp_conversation_cards_dream_duplicates import UID, _Client, _Snapshot
-from utils.conversations import pre_pairing_quarantine as policy, shared_chat
+from utils.conversations import media_disclosure, pre_pairing_quarantine as policy, retry_unreadable, shared_chat
+from utils.llm.gateway_error_contract import RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
+from utils.metrics import OMI_FALLBACK_TOTAL
 from utils.mcp_server.handlers import conversations as mcp
 from utils.retrieval.tool_services import conversations as ask
 
@@ -52,6 +59,7 @@ class _ReaderStore(_Client):
         super().__init__(rows)
         self._conversations.document = self._document
         self.tombstones = set()
+        self.moved = {}  # the markers a merge wrote, with the conversation it moved the words to
 
     def get(self, **kwargs):
         return _Snapshot({'id': UID, 'time_zone': 'UTC'}, kwargs.get('field_paths'))
@@ -79,7 +87,8 @@ class _ReaderStore(_Client):
                     snapshot = SimpleNamespace(exists=False, to_dict=lambda: None)
             else:
                 exists = collection == 'deleted_conversations' and cid in self.tombstones
-                snapshot = SimpleNamespace(id=cid, exists=exists, to_dict=lambda: None)
+                marker = {'sync_merged_into': self.moved[cid]} if cid in self.moved else None
+                snapshot = SimpleNamespace(id=cid, exists=exists, to_dict=lambda: marker)
             snapshot.reference = ref
             return snapshot
 
@@ -142,6 +151,7 @@ def test_ask_omi_excludes_hidden_words_and_citations(store, monkeypatch):
 
 
 def test_mcp_projects_visibility_on_search_and_detail(store, monkeypatch):
+    monkeypatch.setattr(mcp.media_disclosure, 'has_markers', lambda *a, **kw: False)
     page = mcp.get_conversations(UID, {'limit': 10})
     assert [item['id'] for item in page['conversations']] == ['visible']
     monkeypatch.setattr(mcp, 'resolve_mcp_conversation_search_ids', lambda *a, **kw: IDS)
@@ -155,7 +165,8 @@ def test_mcp_projects_visibility_on_search_and_detail(store, monkeypatch):
 def test_authorized_integration_only_receives_surviving_card(store, monkeypatch):
     app = {'id': 'app', 'external_integration': {'actions': [{'action': 'read_conversations'}]}}
     monkeypatch.setattr(integration.apps_utils, 'get_api_key_by_hash_db', lambda app_id, key: {'id': app_id})
-    monkeypatch.setattr(integration.apps_db, 'get_app_by_id_db', lambda app_id: app)
+    monkeypatch.setattr(integration.apps_utils, 'get_app_by_id_db', lambda app_id: app)
+    monkeypatch.setattr(integration.apps_utils, 'get_available_app_by_id', lambda app_id, uid, *, fresh: app)
     monkeypatch.setattr(integration, 'search_conversations', _index)
     result = integration.search_conversations_via_integration(
         None, 'app', UID, SearchRequest(query='speech'), max_transcript_segments=-1, authorization='Bearer synthetic'
@@ -244,6 +255,33 @@ def test_finalize_retry_respects_claim_deletion_before_span_is_written(store):
     with pytest.raises(HTTPException) as error:
         routes.finalize_conversation('partial', uid=UID)
     assert error.value.status_code == 404
+
+
+@pytest.fixture
+def counted(monkeypatch):
+    seen = Mock()
+    monkeypatch.setattr(retry_unreadable, 'record_fallback', seen)
+    return seen
+
+
+@pytest.mark.parametrize('read', ['finalize', 'finalization'])
+def test_a_failed_claim_check_asks_for_a_retry(store, counted, monkeypatch, read):
+    store._rows['partial'].pop('deleted_spans')
+    known = conversation_tombstones.is_deleted
+
+    def deleted(uid, cid):
+        if cid == 'visible':
+            raise TimeoutError
+        return known(uid, cid)
+
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', deleted)
+    with pytest.raises(HTTPException) as error:
+        if read == 'finalize':
+            routes.finalize_conversation('partial', uid=UID)
+        else:
+            routes.get_conversation_finalization_status('partial', uid=UID)
+    assert error.value.status_code == 503 and error.value.headers['Retry-After'] == '2'
+    assert counted.call_args.kwargs['from_mode'] == 'recording_claims'
 
 
 @pytest.mark.parametrize('status', ['in_progress', 'completed'])
@@ -402,8 +440,109 @@ def test_detail_checks_resolved_deletion_intent_before_enrichment(store, monkeyp
         )
         with pytest.raises(HTTPException) as error:
             routes.get_conversation_by_id(cid, source=None, uid=UID)
-        assert error.value.status_code == 404
+        assert error.value.status_code == (503 if marker == 'unknown' else 404)
     assert checked == [(UID, 'visible')]
+
+
+@pytest.fixture
+def account_date(store, monkeypatch):
+    """An old capture whose owner has no pairing date, so Firebase Auth decides."""
+    store._rows['visible'].update(capture_time_trust='untrusted', v3_derived=False)
+    ask = Mock(return_value=(AT - timedelta(days=1)).timestamp())
+    monkeypatch.setattr(sync_capture_clock, 'account_created_at', ask)
+    return ask
+
+
+@pytest.mark.parametrize(
+    'failure, part',
+    [
+        ('firebase_auth', 'account_date'),
+        ('owner_document', 'conversation_visibility'),
+        ('deletion_marker', 'conversation_visibility'),
+        ('card_sources', 'card_sources'),
+    ],
+)
+def test_a_failed_read_asks_the_app_to_retry_and_never_says_not_found(
+    store, account_date, counted, monkeypatch, failure, part
+):
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID
+    failed = Mock(side_effect=ServiceUnavailable('synthetic'))
+    with TestClient(app) as http:
+        assert http.get('/v1/conversations/visible').status_code == 200
+        if failure == 'firebase_auth':
+            account_date.side_effect = FirebaseUnavailable('synthetic')
+        elif failure == 'owner_document':
+            monkeypatch.setattr(store, 'get', failed)
+        elif failure == 'deletion_marker':
+            monkeypatch.setattr(conversation_tombstones, 'is_deleted', failed)
+        else:
+            store._rows['visible']['v3_recording_ids'] = ['partial']
+            monkeypatch.setattr(store, 'get_all', failed)
+        answer = http.get('/v1/conversations/visible')
+    assert answer.status_code == 503 and answer.headers['Retry-After'] == '2'
+    assert answer.json() == {'detail': RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL}
+    counted.assert_called_once()
+    assert counted.call_args.kwargs['from_mode'] == part
+    assert UID not in str(counted.call_args) and 'visible' not in counted.call_args.kwargs.values()
+
+
+@pytest.mark.parametrize(
+    'failure, part',
+    [
+        ('firebase_auth', 'account_date'),
+        ('first_marker_read', 'conversation_visibility'),
+        ('second_marker_read', 'conversation_visibility'),
+        ('conversation', 'conversation'),
+        ('card_sources', 'card_sources'),
+    ],
+)
+def test_a_shared_link_asks_for_a_retry_when_a_read_fails(store, account_date, counted, monkeypatch, failure, part):
+    assert routes.get_shared_conversation_by_id('visible', Response()).id == 'visible'
+    failed = Mock(side_effect=ServiceUnavailable('synthetic'))
+    if failure == 'firebase_auth':
+        account_date.side_effect = FirebaseUnavailable('synthetic')
+    elif failure == 'first_marker_read':
+        monkeypatch.setattr(conversation_tombstones, 'is_deleted', failed)
+    elif failure == 'second_marker_read':
+        monkeypatch.setattr(routes, 'deleted_ids', Mock(side_effect=routes.ConversationMarkersUnavailable))
+    elif failure == 'conversation':
+        monkeypatch.setattr(routes.conversations_db, 'get_conversation', failed)
+    else:
+        store._rows['visible']['v3_recording_ids'] = ['partial']
+        monkeypatch.setattr(media_disclosure, '_load', failed)
+    with pytest.raises(HTTPException) as error:
+        routes.get_shared_conversation_by_id('visible', Response())
+    assert error.value.status_code == 503 and error.value.headers['Retry-After'] == '2'
+    counted.assert_called_once()
+    assert counted.call_args.kwargs['from_mode'] == part
+
+
+@pytest.mark.parametrize('case', ['no_user', 'no_date', 'account_is_newer', 'raw_recording'])
+def test_an_answer_that_hides_the_conversation_is_still_not_found(store, account_date, counted, case):
+    if case == 'no_user':
+        account_date.side_effect = UserNotFoundError('synthetic')
+    elif case == 'no_date':
+        account_date.side_effect = ValueError
+    elif case == 'account_is_newer':
+        account_date.return_value = (AT + timedelta(days=1)).timestamp()
+    else:
+        store._rows['visible']['recording'] = True
+        account_date.side_effect = FirebaseUnavailable('synthetic')
+    with pytest.raises(HTTPException) as error:
+        routes._get_valid_conversation_by_id(UID, 'visible', follow_sync_bridge=True)
+    assert error.value.status_code == 404
+    counted.assert_not_called()
+
+
+def test_only_a_strict_reader_sees_that_the_account_date_is_unreadable(store, account_date):
+    account_date.side_effect = FirebaseUnavailable('synthetic')
+    row = store._rows['visible']
+    assert policy.resolve_pairing_anchor(UID, recordings=[row]) is None
+    assert media_disclosure.is_visible(UID, 'visible', row) is False
+    with pytest.raises(policy.AccountDateUnavailable):
+        media_disclosure.is_visible(UID, 'visible', row, strict=True)
 
 
 @pytest.mark.parametrize(
@@ -465,6 +604,7 @@ def test_shared_and_owner_views_require_live_reciprocal_sources(store, monkeypat
         return read(refs, field_paths, **kwargs)
 
     monkeypatch.setattr(store, 'get_all', masked)
+    refused = 503 if reason in ('missing', 'unknown') else 404  # the read failed or came back incomplete
     if reason in ('ordinary', 'separate', 'claim_marker'):
         assert routes._get_valid_conversation_by_id(UID, 'visible', follow_sync_bridge=True)['id'] == 'visible'
         assert routes.get_shared_conversation_by_id('visible', Response()).id == 'visible'
@@ -477,10 +617,10 @@ def test_shared_and_owner_views_require_live_reciprocal_sources(store, monkeypat
         else:
             with pytest.raises(HTTPException) as err:
                 routes._get_valid_conversation_by_id(UID, 'visible', follow_sync_bridge=True)
-            assert err.value.status_code == 404
+            assert err.value.status_code == refused
         with pytest.raises(HTTPException) as err:
             routes.get_shared_conversation_by_id('visible', Response())
-        assert err.value.status_code == 404
+        assert err.value.status_code == refused
         with pytest.raises(shared_chat.SharedConversationUnavailable):
             shared_chat.resolve_shared_public_conversation('visible')
     assert calls == [2, 2, 2]
@@ -502,3 +642,153 @@ def test_detail_readers_require_visible_source_before_enrichment(store, monkeypa
     with pytest.raises(HTTPException) as error:
         read('visible', uid=UID)
     assert error.value.status_code == 404
+
+
+@pytest.mark.parametrize(
+    'case, status',
+    [
+        ('unreadable', 503),
+        ('no-summary', 503),
+        ('temporary', 500),
+        ('deleted', 404),
+        ('marked', 404),
+        ('not-owned', 404),
+        ('locked', 402),
+        ('quarantined', 404),
+        ('discarded', 404),
+        ('hidden', 404),
+        ('source', 404),
+    ],
+)
+def test_detail_transcript_read_failure(store, monkeypatch, case, status):
+    row = store._rows['visible']
+    row['structured'] = {
+        'title': 'Original',
+        'overview': 'Window garden',
+        'action_items': [{'description': 'Buy basil'}],
+    }
+    query = ''
+    reader = UID
+    if case in ('unreadable', 'no-summary'):
+        row['user_title'] = 'Herb beds'
+        if case == 'no-summary':
+            row['structured'] = {'title': '', 'overview': ''}
+    elif case == 'not-owned':
+        reader = 'other-owner'
+        other = _ReaderStore([])
+        monkeypatch.setattr(store, 'document', lambda uid: other if uid == reader else store)
+    elif case == 'quarantined':
+        row['pre_pairing_quarantined'] = True
+    elif case == 'discarded':
+        row['discarded'] = True
+        query = '?include_discarded=false'
+    elif case == 'hidden':
+        row['sync_bridge_pending'] = {'expires_at': 4102444800}
+    elif case == 'source':
+        row['source'] = 'phone'
+        query = '?source=omi'
+    row['transcript_segments'] = {'format': transcript_multipart.FORMAT, 'parts': []}
+    if case == 'temporary':
+        monkeypatch.setattr(
+            transcript_pointer, 'resolve_pointer', Mock(side_effect=transcript_pointer.MultipartPointerReadExpired())
+        )
+    elif case == 'deleted':
+        row['deleted'] = True
+    elif case == 'marked':
+        store.tombstones.add('visible')
+    elif case == 'locked':
+        row['is_locked'] = True
+        monkeypatch.setattr(routes.paid_lock_recovery, 'heal_conversations', lambda *args: None)
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: reader
+    with TestClient(app, raise_server_exceptions=False) as http:
+        url = '/v1/conversations/visible' + query
+        answer = http.get(url, headers={'X-Omi-Transcript-Preview': '1'})
+        if status == 503:
+            legacy = http.get(url)
+            assert legacy.status_code == 503
+            assert legacy.json() == {'detail': 'transcript_unavailable'}
+            row['transcript_segments'] = _row('visible')['transcript_segments']
+            normal = http.get(url)
+    assert answer.status_code == status
+    if status == 503:
+        assert normal.status_code == 200
+        assert answer.headers.get('cache-control') == 'no-store'
+        fields = (
+            'id',
+            'created_at',
+            'started_at',
+            'finished_at',
+            'source',
+            'status',
+            'discarded',
+            'structured',
+            'apps_results',
+        )
+        expected = {key: normal.json()[key] for key in fields}
+        assert answer.json() == {
+            'detail': 'transcript_unavailable',
+            'conversation': {**expected, 'transcript_unavailable': True},
+        }
+        assert expected['structured']['title'] == 'Herb beds'
+        if case == 'unreadable':
+            assert expected['structured']['action_items'][0]['description'] == 'Buy basil'
+        else:
+            assert not expected['structured']['overview']
+    elif status == 404:
+        assert answer.json() == {'detail': 'Conversation not found'}
+    elif status == 402:
+        assert answer.json() == {'detail': 'A paid plan is required to access this conversation.'}
+    else:
+        assert 'transcript_unavailable' not in answer.text
+
+
+_PREVIEW_CASES = (
+    Path(__file__).resolve().parents[3]
+    / 'backend-go/internal/adapters/conversationviews/testdata/transcript_preview.json'
+)
+
+
+@pytest.mark.parametrize('case', json.loads(_PREVIEW_CASES.read_text()), ids=lambda case: case['name'])
+def test_detail_preview_disclosure(store, case):
+    row = store._rows['visible']
+    row.update(case['card'])
+    row['structured'] = {
+        'title': 'Herb beds',
+        'overview': 'Window garden',
+        'action_items': [{'description': 'Buy basil'}],
+    }
+    row['transcript_segments'] = {'format': transcript_multipart.FORMAT, 'parts': []}
+    store._rows.update({cid: dict(id=cid, **doc) for cid, doc in case['docs'].items()})
+    store.tombstones.update(case['markers'])
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID
+    shown = OMI_FALLBACK_TOTAL.labels(
+        component='conversations_v3',
+        from_mode='detail_transcript',
+        to_mode='detail_summary_only',
+        reason='transcript_unreadable',
+        outcome='degraded',
+    )
+    before = shown._value.get()
+    with TestClient(app) as http:
+        url = '/v1/conversations/visible'
+        answer = http.get(url, headers={'X-Omi-Transcript-Preview': '1'})
+        legacy = http.get(url)
+    # Only an answer that shows the summary without its transcript counts.
+    assert shown._value.get() - before == (1 if case['preview'] else 0)
+    assert answer.status_code == 503
+    assert answer.json()['detail'] == 'transcript_unavailable'
+    if case['preview']:
+        assert answer.headers['cache-control'] == 'no-store'
+        note = answer.json()['conversation']['structured']
+        assert note['title'] == 'Herb beds'
+        assert note['overview'] == 'Window garden'
+        assert note['action_items'][0]['description'] == 'Buy basil'
+    else:
+        assert answer.json() == {'detail': 'transcript_unavailable'}
+    assert legacy.status_code == 503
+    assert legacy.json() == {'detail': 'transcript_unavailable'}

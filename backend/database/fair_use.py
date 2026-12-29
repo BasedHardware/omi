@@ -161,8 +161,11 @@ def get_fair_use_events(uid: str, limit: int = 50) -> List[Dict[str, Any]]:
     return events
 
 
-def get_violation_counts(uid: str) -> Dict[str, int]:
-    """Count violations in the last 7 and 30 days."""
+def get_violation_counts(uid: str, min_score: float) -> Dict[str, int]:
+    """Count checks that scored at least ``min_score`` in the last 7 and 30 days.
+
+    Every soft-cap check writes an event, including the ones that found ordinary use.
+    """
     ref = db.collection('users').document(uid).collection('fair_use_events')
     now = datetime.now(timezone.utc)
 
@@ -176,7 +179,8 @@ def get_violation_counts(uid: str) -> Dict[str, int]:
         raw: object = doc.to_dict()
         data: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
         created = data.get('created_at')
-        if created:
+        score = (data.get('classifier') or {}).get('misuse_score') or 0.0
+        if created and score >= min_score:
             # Normalize to aware UTC for comparison (Firestore may return aware datetimes)
             if isinstance(created, datetime) and created.tzinfo is None:
                 created = created.replace(tzinfo=timezone.utc)

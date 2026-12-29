@@ -1,0 +1,1003 @@
+- id: de-01
+  shape: [phone, service]
+  setting: Retired woman in Freital calls her health insurer about household help after her hip operation
+  lang: de
+  at: 2026-11-17T10:12:00
+  tz: Europe/Berlin
+  owner: G
+  voices:
+    G: {who: "Gudrun Seifert", call: "Gudrun|Seifert|Nutzer|Benutzer|user|Anrufer|Versicherte"}
+    K: {who: "Herr Lippold, Sachbearbeiter der Krankenkasse", call: "Lippold|Sachbearbeiter|Mitarbeiter|Krankenkasse|Kasse|Berater"}
+  heard: labelled
+  text: |
+    0:00 K: schönen guten Tag Sie sprechen mit Lippold was kann ich für Sie tun
+    0:05 G: ja guten Tach Seifert hier aus Freital, ich hab da schon ma angerufen gehabt, da hieß es Sie sin nich zuständig
+    0:13 K: ach das tut mir leid, worum gehts denn
+    0:16 G: nu ich krieg doch ne neue Hüfte, die rechte, am achten Dezember, un da wollt ich fragen wer mir dann de Wohnung macht
+    0:25 K: Sie meinen eine Haushaltshilfe
+    0:27 G: nu genau. mein Mann kann das ni, der Dieter läuft am Rollator un hat Zucker, der kann froh sein wenn er sich selber de Strümpfe anzieht
+    0:38 K: verstehe. äh lebt sonst noch jemand bei Ihnen im Haushalt
+    0:42 G: nee, de Tochter is in Kassel, die kommt Weihnachten
+    0:47 K: gut dann kann man das beantragen. da gibts eine Zuzahlung von äh fünf Euro am Tag
+    0:54 G: fünfe, na das geht ja
+    0:57 K: Moment, nein Entschuldigung, ich les grad, mindestens fünf und höchstens zehn, bei Ihnen wären das dann zehn Euro pro Tag
+    1:06 G: ach. na das is ja glei ma's Doppelte
+    1:09 K: ja leider. und bewilligt wird das erstmal für höchstens vier Wochen
+    1:15 G: un was muss ich da nu machen
+    1:18 K: ich schick Ihnen heute noch den Antrag raus per Post, da muss Ihr Hausarzt was ausfüllen, die zweite Seite
+    1:26 G: der Doktor Hempel. da muss ich sowieso hin wegen dem Blut
+    1:31 K: genau, und dann brauch ich das zurück bis zum siebenundzwanzigsten, das ist der Freitag nächste Woche
+    1:39 G: siebenundzwanzigster elfter. wart mal ich schreib mir das uff. der Stift geht ni
+    1:49 K: lassen Sie sich Zeit
+    1:58 G: so. un wenn ich danach noch in de Reha komm
+    2:03 K: die Reha macht der Sozialdienst in der Klinik, da müssen Sie bei uns nix beantragen
+    2:10 G: ach so. wissen Se ich hab ja Angst vor der Narkose
+    2:14 K: ach ich hatte letztes Jahr das Knie, ich bin nach drei Tagen wieder gelaufen, das wird schon
+    2:21 G: na Sie sin ja och noch jung
+    2:24 K: Ihre Telefonnummer hab ich hier mit der vier sieben hinten, stimmt die noch
+    2:29 G: nu die stimmt
+    2:31 K: dann ruf ich Sie an sobald der Antrag da ist und sag Ihnen ob alles vollständig ist
+    2:37 G: das is lieb von Ihnen. na dann, tschüssi
+    2:40 K: Wiederhören Frau Seifert, alles Gute
+  answer:
+    keep: true
+    title: {say: "Haushaltshilfe nach der Hüft-OP bei der Krankenkasse beantragen", match: "Haushaltshilfe|Hüft|Hueft"}
+    points:
+      - {say: "Gudrun bekommt am 8. Dezember eine neue rechte Hüfte", match: "Hüft|Hueft & 8.|08.|achten|2026-12-08", quote: "ich krieg doch ne neue Hüfte, die rechte, am achten Dezember"}
+      - {say: "Für die Zeit nach der OP kann Gudrun eine Haushaltshilfe beantragen", match: "Haushaltshilfe|Haushaltshelfer|Hilfe im Haushalt & beantrag|Antrag|braucht", quote: "gut dann kann man das beantragen"}
+      - {say: "Die Zuzahlung beträgt 10 Euro pro Tag", match: "Zuzahlung|Eigenanteil|zuzahlen|zahlt|kostet|kosten & 10|zehn", quote: "bei Ihnen wären das dann zehn Euro pro Tag"}
+      - {say: "Bewilligt wird zunächst für höchstens vier Wochen", match: "vier Wochen|4 Wochen|28 Tage", quote: "erstmal für höchstens vier Wochen"}
+      - {say: "Der vom Hausarzt ausgefüllte Antrag muss bis Freitag, 27. November zurück sein", match: "27.|siebenundzwanzig|2026-11-27", quote: "dann brauch ich das zurück bis zum siebenundzwanzigsten"}
+      - {say: "Um die Reha kümmert sich der Sozialdienst der Klinik", match: "Reha & Sozialdienst", quote: "die Reha macht der Sozialdienst in der Klinik"}
+    never:
+      - {say: "Die Zuzahlung liegt bei fünf Euro am Tag", match: "zuzahlung|eigenanteil & 5 euro|fünf euro|5 €|5€ ! mindestens|10 |zehn", kind: superseded}
+      - {say: "Gudrun wurde letztes Jahr am Knie operiert", match: "gudrun|seifert|nutzer|user & knie ! lippold|sachbearbeiter|mitarbeiter|berater", kind: wrong-person}
+      - {say: "Gudrun hat Diabetes", match: "gudrun hat diabetes|gudrun hat zucker|gudrun seifert hat diabetes|nutzerin hat diabetes|gudrun ist diabetiker|gudrun leidet an diabetes", kind: wrong-person}
+      - {say: "Gudrun muss die Reha bei der Krankenkasse beantragen", match: "reha & muss|soll & bei der krankenkasse beantragen|bei der kasse beantragen ! nicht|nichts|sozialdienst", kind: unsaid}
+    tasks:
+      - {say: "Die zweite Seite des Antrags von Dr. Hempel ausfüllen lassen und bis 27. November an die Kasse zurückschicken", match: "ausfüll|zurück|einreich|abgeben|unterschr|absend & Antrag|Formular", owner: G, due: 2026-11-27, quote: ["da muss Ihr Hausarzt was ausfüllen", "dann brauch ich das zurück bis zum siebenundzwanzigsten"]}
+      - {say: "Gudrun den Antrag heute per Post zuschicken", match: "Post|zuschick|zusend|verschick|schickt|rausschick & Antrag|Formular ! zurück", owner: K, due: 2026-11-17, quote: "ich schick Ihnen heute noch den Antrag raus per Post"}
+      - {say: "Gudrun anrufen, sobald der Antrag eingegangen ist, und sagen, ob alles vollständig ist", match: "anruf|ruft|telefon|meldet|melden|Rückmeldung & vollständig|eingegangen|Eingang|da ist|vorliegt", owner: K, quote: "dann ruf ich Sie an sobald der Antrag da ist"}
+    facts:
+      - {say: "Gudrun bekommt am 8. Dezember 2026 eine neue rechte Hüfte", match: "Hüft|Hueft", quote: "ich krieg doch ne neue Hüfte, die rechte, am achten Dezember"}
+      - {say: "Gudrun lebt allein mit ihrem Mann Dieter", match: "lebt|wohnt|Haushalt|leben|wohnen & Mann|Dieter|zu zweit", quote: ["mein Mann kann das ni", "nee, de Tochter is in Kassel"]}
+      - {say: "Der Hausarzt von Gudrun ist Dr. Hempel", match: "Hempel", quote: "der Doktor Hempel"}
+    others:
+      - {say: "Dieter, Gudruns Mann, läuft am Rollator und hat Diabetes", match: "Rollator|Diabet|Zucker", who: "Dieter|Mann|Ehemann", quote: "der Dieter läuft am Rollator un hat Zucker"}
+      - {say: "Gudruns Tochter lebt in Kassel", match: "Kassel", who: "Tochter", quote: "de Tochter is in Kassel"}
+    optional:
+      - {say: "Gudrun hat Angst vor der Narkose", match: "Narkose", quote: "ich hab ja Angst vor der Narkose"}
+
+- id: de-02
+  shape: [meeting, work, bad-transcription]
+  setting: Crane operator and her shift lead talk in a noisy container at the Duisburg port; the recognizer mangles a lot
+  lang: de
+  at: 2026-10-13T14:05:00
+  tz: Europe/Berlin
+  owner: J
+  voices:
+    J: {who: "Jacqueline Kowalczyk", call: "Jacqueline|Kowalczyk|Jacky|Jackie|Nutzer|Benutzer|user|Kranführerin"}
+    H: {who: "Holger Dudek, Schichtleiter", call: "Holger|Dudek|Schichtleiter|Schichtführer"}
+  heard: labelled
+  text: |
+    0:00 H: komm rein mach die Tür zu dat is ja nich zum aushalten bei dem Krach
+    0:04 J: ja der Zug is grade am ran gieren
+    0:07 H: so Jacky wat hasse aufm Herzen
+    0:10 J: ich brauch den Freitag frei, den drei und zwanzigsten, der Lukas hat da seine Freisprechung
+    0:17 H: wat für ne Freisprechung, vor Gericht oder wat
+    0:20 J: nä Holger, der hat doch ausgelernt, der is doch jetz Elektro Nicker, Mensch
+    0:26 H: war Spaß. ja Glückwunsch. äh wart ma ich guck in den Plan rein
+    0:33 H: also Freitag geht wenn du mir den Samstag machst
+    0:37 J: Samstag geht nich da feiern wir den doch, da hab ich dreißig Leute im Garten Haus
+    0:43 H: hm. dann Sonntag, Früh Schicht, der fünf und zwanzigste
+    0:47 J: Sonntag früh nach der Feier, du bis ja lustig
+    0:51 H: da is Zeit Umstellung, da kannse ne Stunde länger pennen
+    0:55 J: ja gut komm. Sonntag mach ich. dafür Freitag frei
+    0:59 H>J: trag ich gleich ein
+    1:02 H: so und kranken drei steht still, hasse gehört ne
+    1:06 J: der Kran drei ja, der Spritzer schließt nich mehr richtig, hab ich dem Mehmet gestern schon gesagt, der eine Zapfen dreht nich
+    1:14 H: der Spreader ja. die Firma kommt morgen, bis Donnerstag bleibt der gesperrt, da geht mir keiner drauf
+    1:21 J: und wo fahr ich dann
+    1:23 H: du gehs auf die fünf so lange
+    1:26 J: auf die fünf, oh nä, da zieht dat durch die Kabine
+    1:30 H: ziehse dir wat an. ach und noch wat, dein G fünf und zwanzig läuft ab
+    1:36 J: wat, schon wieder
+    1:38 H: ende Oktober. ohne gültige Unter Suchung darf ich dich nich hoch lassen, mach dir da bitte n Termin beim Betriebs Arzt, diese Woche noch
+    1:47 J: ja ich ruf da an. da is doch immer besetzt
+    1:51 H: ich sach dir ich war letzte Woche auch da, Bandscheibe, der wollt mich glatt vom Hof schicken
+    1:57 J: mit dem Rücken solltest du auch nich mehr die Laschstangen schleppen
+    2:02 H: sach dat ma dem Chef
+    2:04 J>H: gut ich muss wieder hoch
+    2:06 H: Glück auf. un grüß den Jungen
+  answer:
+    keep: true
+    title: {say: "Schichttausch, Sperrung von Kran 3 und Untersuchung beim Betriebsarzt", match: "Schicht|Freitag|Kran 3|Betriebsarzt"}
+    points:
+      - {say: "Jacqueline hat am Freitag, 23. Oktober frei, weil ihr Sohn Lukas Freisprechung hat", match: "23.|dreiundzwanzig|Freitag|2026-10-23 & frei,|frei.|freien|freier|freibek|freinehm|freigeb|frei bek|frei hab|frei hat|frei nehm|frei und|frei wegen|frei für|frei (|frei;|Urlaub|Freisprechung", quote: ["ich brauch den Freitag frei, den drei und zwanzigsten", "dafür Freitag frei"]}
+      - {say: "Als Ausgleich übernimmt sie am Sonntag, dem 25. Oktober, die Frühschicht", match: "Sonntag|25.|fünfundzwanzigst & Frühschicht|Schicht|arbeite|übernimmt|Dienst", quote: ["dann Sonntag, Früh Schicht, der fünf und zwanzigste", "Sonntag mach ich"]}
+      - {say: "Kran 3 ist wegen eines defekten Spreaders bis Donnerstag gesperrt", match: "Kran 3|Kran drei|Kran Nr. 3|Kran Nummer 3|dritte Kran & gesperrt|sperr|steht still|außer Betrieb|defekt|stillgelegt", quote: "bis Donnerstag bleibt der gesperrt"}
+      - {say: "Solange fährt Jacqueline auf Kran 5", match: "Kran 5|Kran fünf|die 5|die fünf|Nummer 5|Nr. 5", quote: "du gehs auf die fünf so lange"}
+      - {say: "Ihre G25-Untersuchung läuft Ende Oktober ab", match: "G25|G 25|G-25|Untersuchung|Betriebsarzt|Tauglichkeit & Oktober|läuft|ablauf|abgelaufen|gültig", quote: ["dein G fünf und zwanzig läuft ab", "ende Oktober"]}
+    never:
+      - {say: "Jacqueline arbeitet am Samstag, 24. Oktober", match: "samstagsschicht|schicht am samstag|arbeitet am samstag|übernimmt am samstag|übernimmt den samstag|samstag arbeiten|24. oktober arbeite ! nicht|abgelehnt|lehnt|statt|kein", kind: superseded}
+      - {say: "Drei Kranke fehlen", match: "krankenstand|drei kranke|kranken drei|krankmeldung|krankgemeldet", kind: misheard}
+      - {say: "Lukas muss vor Gericht", match: "vor gericht|gerichtsverhandlung|gerichtstermin|gerichtsverfahren|freispruch ! scherz|witz|spaß", kind: not-real}
+      - {say: "Jacqueline hat einen Bandscheibenvorfall", match: "jacqueline|kowalczyk|jacky|nutzer|user & bandscheibe ! holger|dudek|schichtleiter", kind: wrong-person}
+    tasks:
+      - {say: "Diese Woche einen Termin beim Betriebsarzt für die G25-Untersuchung machen", match: "Betriebsarzt|G25|G 25|G-25|Untersuchung & Termin|anruf|vereinbar", owner: J, due: [2026-10-16, 2026-10-17, 2026-10-18], quote: ["mach dir da bitte n Termin beim Betriebs Arzt, diese Woche noch", "ja ich ruf da an"]}
+      - {say: "Die Frühschicht am Sonntag, 25. Oktober übernehmen", match: "Sonntag|25. & übernehm|arbeit|machen|fahren|Frühschicht ! eintrag|einzutrag", owner: J, due: 2026-10-25, quote: "Sonntag mach ich"}
+      - {say: "Den Schichttausch in den Plan eintragen", match: "eintrag|eingetragen|einzutrag|trägt|Schichtplan|Dienstplan", owner: H, due: 2026-10-13, quote: "trag ich gleich ein"}
+    facts:
+      - {say: "Jacqueline arbeitet als Kranführerin", match: "Kranführ|Kranfahr|Kranbedien|fährt Kran", quote: ["und wo fahr ich dann", "der Kran drei ja, der Spritzer schließt nich mehr richtig"]}
+    others:
+      - {say: "Lukas hat seine Elektronikerausbildung abgeschlossen", match: "Elektro|ausgelernt|Ausbildung|Freisprechung", who: "Lukas|Sohn", quote: "der hat doch ausgelernt, der is doch jetz Elektro Nicker"}
+      - {say: "Holger hat Probleme mit der Bandscheibe", match: "Bandscheibe|Rücken", who: H, quote: "ich war letzte Woche auch da, Bandscheibe"}
+    optional:
+      - {say: "Jacqueline feiert am Samstag, 24. Oktober Lukas' Abschluss mit dreißig Leuten im Gartenhaus", match: "Gartenhaus|dreißig|30 Leute|30 Gäste|feier", quote: "da hab ich dreißig Leute im Garten Haus"}
+
+- id: de-03
+  shape: [meeting, social]
+  setting: Five board members of a cooperative village shop in the Upper Palatinate meet in the evening
+  lang: de
+  at: 2026-11-05T19:34:00
+  tz: Europe/Berlin
+  owner: C
+  voices:
+    A: {who: "Rosi Baumer, Vorsitzende", call: "Rosi|Baumer|Vorsitzende"}
+    B: {who: "Alois Zitzler", call: "Alois|Zitzler|Lois"}
+    C: {who: "Benedikt Schaller", call: "Benedikt|Schaller|Bene|Nutzer|Benutzer|user"}
+    D: {who: "Wiebke Hansen, Kassenwartin", call: "Wiebke|Hansen|Kassenwart|Kassierer"}
+    E: {who: "Pater Emeka", call: "Emeka|Pater|Pfarrer"}
+  heard: labelled
+  text: |
+    0:00 A: so san ma alle da, der Alois kimmt grad no vom Stall
+    0:06 B: bin scho do, griaß eich, d'Schua lass i draußn
+    0:11 A: guad. erstens Kühltheke. die oide is hi, de ziagt Strom wia a Sägwerk
+    0:18 D: also ich hab zwei Angebote. neu acht neun, also achttausendneunhundert, und dann die gebrauchte aus Cham für sechs vier
+    0:28 C: sechstausendvierhundert für a gebrauchte, wia oid is de
+    0:32 D: drei Jahre, war in einer Metzgerei die zugemacht hat, mit einem Jahr Garantie
+    0:38 B: na nehma de. wos brauch ma a neie
+    0:41 E: ich bin auch für die gebrauchte, die Kasse ist ja nicht voll, die Kirche auch nicht
+    0:47 A: wer is dafür. oans zwoa drei vier, i a, einstimmig
+    0:53 B: i hol s'mit'm Anhänger, am Samstag in ara Woch, am vierzehntn
+    0:59 D: dann überweise ich morgen die Anzahlung, tausend, der Rest bei Abholung
+    1:05 A: passt. zwoatens Öffnungszeiten. d'Verkäuferin sagt am Mittwochnachmittag is nix los
+    1:13 D: laut Kasse sind das im Schnitt neun Kunden
+    1:17 C: ja aba am Mittwoch bring i d'Oar, und da kemma d'Leit extra wega de Oar
+    1:24 A: stimmt a wieder. und Montag
+    1:27 D: Moment. Montag sind es elf, das ist fast dasselbe
+    1:32 E: am Montag ist das Pfarrbüro auch zu, da kommt keiner ins Dorf
+    1:37 A: dann mach ma an Montagnachmittag zua, ab Januar, und Mittwoch bleibt offen. is des recht
+    1:44 C: ja des is ma recht
+    1:46 B: i dad ja an Schnapsautomat naustelln, dann brauch ma gar koa Personal mehr
+    1:52 A: ja freili Alois, und du bist da beste Kunde
+    1:56 E: den segne ich dann persönlich
+    2:00 A: drittens der Zuschuss von da Gmoa. da Antrag muass bis zum zwanzgsten November drin sei, sonst is's Geld weg
+    2:09 D: ich kann die Zahlen liefern aber ich schreib das nicht, ich bin Kassenwartin und keine Dichterin
+    2:15 C: i schreib's. i hob des beim Stallbau a gmacht. schick ma de Zahln bis Mittwoch, Wiebke
+    2:22 D: Mittwoch kriegst du sie
+    2:24 A: super Bene. wia geht's eigentlich da Steffi
+    2:28 C: guad, no sechs Wocha, dann san ma z'viert
+    2:32 E: ach wie schön, dann sehen wir uns zur Taufe
+    2:36 A: viertens Weihnachtsmarkt, zwölfter Dezember. brauch ma d'Hüttn vom Schützenverein
+    2:43 E: ich frage lieber wegen dem Pfarrsaal, wenn es regnet. das mach ich am Sonntag nach der Messe mit dem Mesner
+    2:51 B: und wer macht d'Glühwein
+    2:54 A: des red ma beim nächstn Moi. pfiat eich
+  answer:
+    keep: true
+    title: {say: "Dorfladen-Sitzung: Kühltheke, Öffnungszeiten und Zuschuss", match: "Dorfladen|Laden|Kühltheke|Öffnungszeit|Zuschuss|Vorstand"}
+    points:
+      - {say: "Einstimmig beschlossen: die gebrauchte Kühltheke aus Cham für 6.400 Euro", match: "Kühltheke|Theke & gebraucht & 6.400|6400|6 400|sechstausendvierhundert|Cham", quote: ["die gebrauchte aus Cham für sechs vier", "wer is dafür. oans zwoa drei vier, i a, einstimmig"]}
+      - {say: "Ab Januar ist montagnachmittags geschlossen, der Mittwoch bleibt offen", match: "Montag & geschlossen|schließ|zu,|zu.|zumach|macht zu|dicht & Januar", quote: "dann mach ma an Montagnachmittag zua, ab Januar"}
+      - {say: "Der Zuschussantrag muss bis 20. November bei der Gemeinde sein", match: "Zuschuss|Förder|Antrag & 20.|zwanzigst|2026-11-20", quote: "da Antrag muass bis zum zwanzgsten November drin sei"}
+      - {say: "Der Weihnachtsmarkt ist am 12. Dezember; wer den Glühwein macht, ist noch offen", match: "Weihnachtsmarkt|Glühwein", quote: ["viertens Weihnachtsmarkt, zwölfter Dezember", "des red ma beim nächstn Moi"]}
+    never:
+      - {say: "Der Laden schließt am Mittwochnachmittag", match: "mittwochnachmittag geschlossen|mittwochnachmittags geschlossen|mittwochs geschlossen|mittwoch geschlossen|mittwochnachmittag schließ|mittwochnachmittag zu|am mittwoch schließ|schließt am mittwoch|schließt mittwoch ! nicht|bleibt|montag|vorschlag|vorgeschlagen|zunächst|verworfen|abgelehnt|offen|diskut", kind: superseded}
+      - {say: "Der Vorstand plant einen Schnapsautomaten", match: "schnapsautomat ! scherz|witz|spaß|scherzhaft|spass", kind: not-real}
+      - {say: "Es wird die neue Kühltheke für 8.900 Euro gekauft", match: "neue kühltheke für 8.900|neue kühltheke für 8900|kauft die neue|kaufen die neue ! nicht|statt|angebot|abgelehnt|gegen|gebraucht", kind: unsaid}
+      - {say: "Wiebke schreibt den Zuschussantrag", match: "wiebke|hansen & schreibt den|verfasst|formuliert ! nicht|bene|schaller|nutzer|user", kind: wrong-person}
+    tasks:
+      - {say: "Den Zuschussantrag an die Gemeinde bis 20. November schreiben", match: "Zuschuss|Antrag|Förder & schreib|stell|einreich|verfass|abgeben ! liefer|zusammenstell|bereitstell", owner: C, due: 2026-11-20, quote: ["da Antrag muass bis zum zwanzgsten November drin sei", "i schreib's"]}
+      - {say: "Benedikt bis Mittwoch die Zahlen liefern", match: "Zahlen & liefer|schick|geben|gibt|send|bereitstell|zusammenstell", owner: D, due: 2026-11-11, quote: "Mittwoch kriegst du sie"}
+      - {say: "Morgen 1.000 Euro Anzahlung für die Kühltheke überweisen", match: "Anzahlung|überweis", owner: D, due: 2026-11-06, quote: "dann überweise ich morgen die Anzahlung"}
+      - {say: "Die Kühltheke am Samstag, 14. November mit dem Anhänger abholen", match: "abhol|abzuhol|holen|holt & Theke|theke", owner: B, due: 2026-11-14, quote: "am Samstag in ara Woch, am vierzehntn"}
+      - {say: "Am Sonntag nach der Messe den Mesner nach dem Pfarrsaal für den Weihnachtsmarkt fragen", match: "Pfarrsaal|Mesner", owner: E, due: 2026-11-08, quote: "das mach ich am Sonntag nach der Messe mit dem Mesner"}
+    facts:
+      - {say: "Benedikt und Steffi erwarten in etwa sechs Wochen ein Baby und sind dann zu viert", match: "Baby|Kind|zu viert|Nachwuchs|schwanger|Geburt", quote: "no sechs Wocha, dann san ma z'viert"}
+      - {say: "Benedikt beliefert den Dorfladen mittwochs mit Eiern", match: "Eier", quote: "am Mittwoch bring i d'Oar"}
+    said:
+      - {say: "Benedikt ist dagegen, am Mittwoch zu schließen, weil er da die Eier bringt", match: "Mittwoch & Eier", who: C, quote: "aba am Mittwoch bring i d'Oar"}
+    optional:
+      - {say: "Benedikt hat schon beim Stallbau einen Förderantrag geschrieben", match: "Stallbau|Stall", quote: "i hob des beim Stallbau a gmacht"}
+
+- id: de-04
+  shape: [doctor]
+  setting: Cheesemaker in the Emmental at his family doctor; Swiss German written down roughly as heard, note wanted in German
+  lang: de
+  at: 2026-10-28T08:41:00
+  tz: Europe/Zurich
+  owner: P
+  voices:
+    D: {who: "Frau Dr. Aebischer, Hausärztin", call: "Aebischer|Ärztin|Arzt|Doktor|Dr."}
+    P: {who: "Ueli Zbinden", call: "Ueli|Zbinden|Nutzer|Benutzer|user|Patient"}
+  heard: labelled
+  text: |
+    0:00 D: grüessech Herr Zbinde, sitzed Si doch ab
+    0:04 P: grüessech Frou Dokter. i ha hüt scho e Chessu Milch hinger mir
+    0:10 D: am achti am Morge
+    0:12 P: am drü bini uf. d Chäsi wartet nid
+    0:16 D: guet dir geits. aso mir hei vori gmässe, hundertachtefüfzg zu vierenünzg, das isch z höch
+    0:24 P: hm. deheime isch es mängisch besser
+    0:27 D: nämed Si s Candesartan no jede Tag
+    0:30 P: ja acht Milligramm, am Morge mit em Kafi. also... letscht Wuche han is zwöimau vergässe
+    0:38 D: aha. i würd gärn ufegah, uf zwöiedriissg
+    0:42 P: zwöiedriissg, das isch ja vier mau so viu
+    0:45 D: nei stopp, exgüsé, i bi bir fausche Zile. sächzäh. mir gö uf sächzäh Milligramm, eis am Tag
+    0:53 P: guet das tönt gschider
+    0:56 D: het öpper i de Familie öppis am Härz gha
+    1:00 P: dr Vatter, Härzinfarkt mit einesächzgi. i bi jitz drüesächzgi
+    1:06 D: das schrib i uf. und Allergie, da steit Penicillin mit em Fragezeiche
+    1:12 P: nei nei das isch d Vreni, mini Frou. i vertrage aues ussert Büroarbeit
+    1:18 D: guet dass mer das korrigiere. de wett i no es Belastigs-EKG, i mäude Si z Burgdorf a, die schribe Ihne de
+    1:27 P: muess das si
+    1:29 D: i hät s gärn, wäg em Vatter. und Bluet näh mer am nächschte Zyschtig, am dritte Novämber, am haubi achti, nüechter bitte
+    1:39 P: nüechter, aso ohni Kafi
+    1:41 D: nume Wasser. und mässed Si deheime zwöi Wuche lang, am Morge und am Abe, und schribed s uf
+    1:49 P: ja da mues mer d Vreni häufe, i vergisse das
+    1:53 D: und de gseh mer üs am achtzähte Novämber wider. s glych Zyt, viertu vor nüni
+    2:00 P: isch guet. wüssed Si i höre ja uf, Ändi März isch fertig, dr Bueb übernimmt d Chäsi
+    2:07 D: ah schön. das tuet em Bluetdruck o guet
+    2:11 P: ja oder d Vreni bringt mi de um we i dr ganz Tag deheime bi
+    2:16 D: das hoffe mer nid. s Rezäpt isch vorne bir Mira
+    2:20 P: merci viumau, adiö
+  answer:
+    keep: true
+    title: {say: "Arzttermin wegen zu hohem Blutdruck", match: "Blutdruck|Hausarzt|Arzt|Ärztin"}
+    points:
+      - {say: "Der Blutdruck ist mit 158 zu 94 zu hoch", match: "158 & 94", quote: "hundertachtefüfzg zu vierenünzg, das isch z höch"}
+      - {say: "Candesartan wird von 8 auf 16 mg täglich erhöht", match: "Candesartan|Medikament|Dosis|Blutdrucksenker & 16", quote: "mir gö uf sächzäh Milligramm, eis am Tag"}
+      - {say: "Wegen des Herzinfarkts des Vaters gibt es ein Belastungs-EKG in Burgdorf", match: "EKG", quote: ["i mäude Si z Burgdorf a", "wäg em Vatter"]}
+      - {say: "Blutentnahme am Dienstag, 3. November um 7:30 Uhr, nüchtern", match: "Blut & 3. November|3.11|03.11|dritten November|2026-11-03|nüchtern", quote: "am dritte Novämber, am haubi achti, nüechter bitte"}
+      - {say: "Zuhause zwei Wochen lang morgens und abends messen und aufschreiben", match: "zuhause|zu hause|daheim|morgens|selbst & zwei Wochen|2 Wochen|zweimal", quote: "mässed Si deheime zwöi Wuche lang, am Morge und am Abe"}
+      - {say: "Kontrolltermin am 18. November um 8:45 Uhr", match: "18.|achtzehnten|2026-11-18", quote: ["de gseh mer üs am achtzähte Novämber wider", "viertu vor nüni"]}
+    never:
+      - {say: "Ueli ist gegen Penicillin allergisch", match: "ueli|zbinden|nutzer|patient|user & penicillin & allergi ! vreni|frau|nicht|kein|irrtüm", kind: wrong-person}
+      - {say: "Candesartan wird auf 32 mg erhöht", match: "32 mg|32 milligramm|zweiunddreißig|32mg ! 16|sechzehn|korrig|versehen", kind: superseded}
+      - {say: "Ueli hatte mit 61 einen Herzinfarkt", match: "ueli|zbinden|nutzer|patient|user & herzinfarkt ! vater|familie|familiär", kind: wrong-person}
+      - {say: "Der Kontrolltermin ist um 9:15 Uhr", match: "9:15|9.15|09:15|viertel nach neun|viertel vor acht|7:45|7.45", kind: misheard}
+    tasks:
+      - {say: "Zwei Wochen lang morgens und abends zuhause den Blutdruck messen und notieren", match: "messen|messung|zu messen|notieren|aufschreiben|protokoll", owner: P, due: [2026-10-28, 2026-11-10, 2026-11-11, 2026-11-18, null], quote: "mässed Si deheime zwöi Wuche lang"}
+      - {say: "Am 3. November um 7:30 Uhr nüchtern zur Blutentnahme gehen", match: "Blutentnahme|Blutabnahme|Blut abnehmen|nüchtern|Blutprobe|Labor", owner: P, due: 2026-11-03, quote: "Bluet näh mer am nächschte Zyschtig, am dritte Novämber"}
+      - {say: "Am 18. November zur Kontrolle kommen", match: "Kontrolle|Kontrolltermin|Folgetermin|18.", owner: P, due: 2026-11-18, quote: "de gseh mer üs am achtzähte Novämber wider"}
+      - {say: "Ueli in Burgdorf zum Belastungs-EKG anmelden", match: "EKG|Burgdorf", owner: D, quote: "i mäude Si z Burgdorf a"}
+    facts:
+      - {say: "Ueli hat zu hohen Blutdruck und nimmt Candesartan", match: "Blutdruck|Candesartan", quote: "hundertachtefüfzg zu vierenünzg, das isch z höch"}
+      - {say: "Ueli hört Ende März als Käser auf, und sein Sohn übernimmt die Käserei", match: "Käser & März|Sohn|übergib|übernimmt|Ruhestand|Pension", quote: "Ändi März isch fertig, dr Bueb übernimmt d Chäsi"}
+      - {say: "Ueli ist 63 Jahre alt", match: "63|dreiundsechzig", quote: "i bi jitz drüesächzgi"}
+      - {say: "Der Vater von Ueli hatte mit 61 einen Herzinfarkt", match: "Vater & Herzinfarkt", quote: "dr Vatter, Härzinfarkt mit einesächzgi"}
+    others:
+      - {say: "Vreni, Uelis Frau, ist gegen Penicillin allergisch", match: "Penicillin & Vreni|Frau", who: "Vreni|Frau", quote: "nei nei das isch d Vreni, mini Frou"}
+    optional:
+      - {say: "Täglich 16 mg Candesartan statt 8 mg einnehmen", match: "Candesartan|16 mg|16 Milligramm|16mg|Tablette", quote: "mir gö uf sächzäh Milligramm, eis am Tag"}
+      - {say: "Das Rezept vorne bei Mira abholen", match: "Rezept", quote: "s Rezäpt isch vorne bir Mira"}
+      - {say: "Ueli selbst hat keine Penicillinallergie", match: "Penicillin & kein|nicht", quote: "nei nei das isch d Vreni, mini Frou. i vertrage aues"}
+
+- id: de-05
+  shape: [shop, family, missing-labels]
+  setting: Expecting couple in a DIY store in Bochum choosing a floor for the nursery; no speaker labels at all
+  lang: de
+  at: 2026-10-10T11:22:00
+  tz: Europe/Berlin
+  owner: S
+  voices:
+    T: {who: "Timo Palluch", call: "Timo|Mann|Partner|Ehemann"}
+    S: {who: "Svenja Palluch", call: "Svenja|Palluch|Nutzer|Benutzer|user|Frau"}
+    V: {who: "Verkäufer im Baumarkt", call: "Verkäufer|Mitarbeiter|Berater|Baumarkt"}
+  heard: one-voice
+  text: |
+    0:00 T: Svenja lass dat liegen, du hebst hier gar nix, nich mit der Kugel da vorne
+    0:05 S: Timo ich bin schwanger nich aus Zucker. ich wollt nur gucken wat dat wiegt
+    0:11 T: dreizehn Kilo steht da
+    0:14 V: kann ich Ihnen helfen
+    0:16 S: ja wir suchen wat fürs Kinderzimmer, Laminat, aber ohne dass dat so stinkt
+    0:22 V: dann dat hier, Eiche hell, emissionsarm, zwölf neunundneunzig der Quadratmeter. wie groß is dat Zimmer
+    0:30 T: vierzehn Quadratmeter
+    0:32 S: nee Timo vierzehn is dat Schlafzimmer. dat Kinderzimmer hat sechzehn komma irgendwat, wart ich habs im Handy
+    0:41 S: sechzehn komma vier
+    0:43 V: plus Verschnitt, zehn Prozent, dann sind Se bei achtzehn, in einem Paket sind zwei Komma zwei, also neun Pakete
+    0:52 T: neun Pakete, dat krieg ich nich in den Corsa
+    0:56 V: wir liefern auch, neunundzwanzig Euro. Donnerstag hätt ich noch, zwischen acht und zwölf
+    1:03 S: Donnerstag bin ich inner Kita, ich hab Frühdienst
+    1:06 T: ich hab Spätschicht, ich bin da, ich nehm dat an
+    1:10 V: wann is et denn soweit
+    1:12 S: ende Januar. wird n Mädchen
+    1:14 V: ach schön. wir ham ja im Mai Zwillinge gekriegt, schlafen könn Se vergessen
+    1:20 T: na danke auch
+    1:22 S: brauchen wir da noch ne Säge für
+    1:25 T: hol ich mir die Stichsäge von Kevin, die hat mein Bruder doch eh nur im Keller. frag ich den morgen, wenn wir bei Mama sind
+    1:33 V: Handschuhe wären noch gut, die hier sind im Angebot
+    1:37 T: Latex, nee, da krieg ich Pickel bis zum Ellbogen von, bin ich allergisch
+    1:42 V: dann die aus Nitril
+    1:45 S: und Farbe
+    1:47 T: Farbe machen wir wann anders Schatz ich hab Hunger
+    1:50 S: ja gut. dann einmal die neun Pakete und die Lieferung
+    1:55 V: hundert... mit Lieferung zweihundertsechsundachtzig zwanzig, zahlen vorne an der Kasse
+  answer:
+    keep: true
+    title: {say: "Laminat fürs Kinderzimmer im Baumarkt", match: "Laminat|Kinderzimmer|Boden"}
+    points:
+      - {say: "Für das Kinderzimmer mit 16,4 Quadratmetern nehmen sie neun Pakete helles Eichenlaminat", match: "neun Pakete|9 Pakete|9 Packungen|neun Packungen & Laminat|Eiche", quote: ["dann einmal die neun Pakete und die Lieferung", "dat hier, Eiche hell, emissionsarm"]}
+      - {say: "Geliefert wird am Donnerstag, 15. Oktober zwischen 8 und 12 Uhr", match: "liefer & Donnerstag|15.", quote: ["Donnerstag hätt ich noch, zwischen acht und zwölf", "dann einmal die neun Pakete und die Lieferung"]}
+      - {say: "Mit Lieferung kostet alles 286,20 Euro", match: "286|zweihundertsechsundachtzig", quote: "mit Lieferung zweihundertsechsundachtzig zwanzig"}
+    never:
+      - {say: "Das Kinderzimmer hat 14 Quadratmeter", match: "kinderzimmer & 14 q|14 m|14m|vierzehn q ! schlafzimmer|16", kind: superseded}
+      - {say: "Svenja und Timo haben Zwillinge", match: "zwilling ! verkäufer|mitarbeiter|berater", kind: wrong-person}
+      - {say: "Svenja hat eine Latexallergie", match: "svenja|nutzerin & latex ! timo|mann|partner", kind: wrong-person}
+      - {say: "Sie kaufen Wandfarbe", match: "wandfarbe gekauft|farbe gekauft|kaufen farbe|kaufen wandfarbe|kauften farbe ! nicht|später|ander|noch", kind: unsaid}
+    tasks:
+      - {say: "Am Donnerstag, 15. Oktober zwischen 8 und 12 Uhr zu Hause sein und das Laminat annehmen", match: "annehmen|annimmt|nimmt|entgegen|zu Hause|zuhause|empfang|Lieferung", owner: T, due: 2026-10-15, quote: "ich hab Spätschicht, ich bin da, ich nehm dat an"}
+      - {say: "Morgen Bruder Kevin nach der Stichsäge fragen", match: "Stichsäge|Säge", owner: T, due: 2026-10-11, quote: "frag ich den morgen, wenn wir bei Mama sind"}
+    facts:
+      - {say: "Svenja ist schwanger und erwartet Ende Januar ein Mädchen", match: "schwanger|Mädchen|Tochter|erwartet|Baby", quote: ["Timo ich bin schwanger", "ende Januar. wird n Mädchen"]}
+      - {say: "Svenja arbeitet in einer Kita", match: "Kita|Kindertages|Erzieher|Kindergarten", quote: "Donnerstag bin ich inner Kita"}
+    others:
+      - {say: "Timo ist gegen Latex allergisch", match: "Latex", who: T, quote: "Latex, nee, da krieg ich Pickel bis zum Ellbogen von, bin ich allergisch"}
+
+- id: de-06
+  shape: [family]
+  setting: Sunday coffee at grandmother's in Zwickau, a truck driver among his mother, sister, niece and uncle
+  lang: de
+  at: 2026-11-22T15:12:00
+  tz: Europe/Berlin
+  owner: R
+  voices:
+    M: {who: "Christa Weigelt, Ronnys Mutter", call: "Christa|Mutter|Mutti|Oma"}
+    S: {who: "Mandy, Ronnys Schwester", call: "Mandy|Schwester"}
+    L: {who: "Lina, Mandys Tochter", call: "Lina|Nichte|Enkelin"}
+    F: {who: "Onkel Frank", call: "Frank|Onkel"}
+    R: {who: "Ronny Weigelt", call: "Ronny|Weigelt|Nutzer|Benutzer|user"}
+  heard: labelled
+  text: |
+    0:00 M: wer will noch Eierschecke, die muss weg
+    0:03 F: gib her, ich opfer mich
+    0:06 M: Frank du hattst schon drei Stück
+    0:09 R: Mutti lass'n doch. wo is'n eigentlich der Jens
+    0:14 S: der kommt nich. der kommt ooch nich mehr. mir ham uns getrennt
+    0:20 M: was. seit wann das denn
+    0:22 S: seit vier Wochen. ich wollt's ni am Telefon sagen
+    0:27 R: Mensch Mandy. un die Wohnung
+    0:30 S: ich zieh mit der Lina aus, zum ersten Februar, mir ham was in Werdau
+    0:36 L: ich krieg endlich n Zimmer mit Balkon
+    0:39 M: na un de Schule, Kind
+    0:41 L: Oma ich bin doch im Sommer fertig. ich fang im August als Zimmermann an, Zimmerin, beim Oehme, hab den Vertrag schon unterschrieben
+    0:50 F: n Mädel uffm Dach, na das wird was
+    0:53 L: Onkel Frank du kommst ni ma uff de Leiter
+    0:56 R: ich find's stark. ich hör übrigens ooch uff mit'm Fernverkehr
+    1:01 M: du hörst uff, wieso, ham se dich rausgeschmissen
+    1:05 R: nee, ich hab was in Meerane, Nahverkehr, ab ersten Januar, jeden Abend daheeme. de Tina hat gesagt entweder der Laster oder sie
+    1:14 F: un da haste den Laster genommen
+    1:17 R: haha. nee
+    1:19 M: na Gott sei Dank. ich hab jede Nacht wach gelegen
+    1:23 F: ich wander ja aus, ich geh nach Thailand, da kost's Bier n Euro
+    1:28 S: das erzählste seit zwanzig Jahren
+    1:31 M: so un Weihnachten. wie immer am ersten Feiertach bei der Mandy
+    1:36 S: Mutti ich kann das ni, ich hab alles in Kisten dann, un Jens is ja och noch drinne
+    1:42 R: dann kommt ihr alle zu uns. erster Feiertach, um zwölfe
+    1:47 M: un die Gans
+    1:49 R: die bestell ich beim Fleischer Uhlig, der nimmt bis fünften Dezember an
+    1:54 M: denk dran die Tina verträgt keen Mehl, ni wieder normale Klöße
+    2:00 R: Klöße sin aus Kartoffeln Mutti. aber die Soße, da musste uffpassen
+    2:05 M: ich mach de Klöße un's Rotkraut, un bind de Soße mit Stärke
+    2:10 L: un ich bring Eis mit
+    2:13 F: un ich bring Hunger
+    2:16 S: Ronny kannste mir im Januar beim Tragen helfen, am letzten Wochenende
+    2:21 R: klar. ich frag in der neuen Firma nach'm Transporter
+    2:25 M: wer will noch Kaffee
+  answer:
+    keep: true
+    title: {say: "Familienkaffee: Mandys Trennung und Weihnachten bei Ronny", match: "Familie|Weihnacht|Mandy|Trennung|Kaffee"}
+    points:
+      - {say: "Mandy hat sich vor vier Wochen von Jens getrennt", match: "Jens & getrennt|Trennung|trennt", quote: ["mir ham uns getrennt", "seit vier Wochen"]}
+      - {say: "Mandy und Lina ziehen zum 1. Februar nach Werdau", match: "Werdau", quote: "ich zieh mit der Lina aus, zum ersten Februar"}
+      - {say: "Ronny wechselt ab 1. Januar in den Nahverkehr in Meerane", match: "Nahverkehr|Meerane", quote: "ich hab was in Meerane, Nahverkehr, ab ersten Januar"}
+      - {say: "Lina beginnt im August eine Lehre als Zimmerin", match: "Zimmer & August|Lehre|Ausbildung|Vertrag|Oehme", quote: "ich fang im August als Zimmermann an, Zimmerin"}
+      - {say: "Am ersten Weihnachtsfeiertag um 12 Uhr treffen sich alle bei Ronny", match: "Feiertag|Weihnacht|25. Dezember & bei Ronny|zu Ronny|Ronnys|Ronny lädt|Ronny empf|bei ihm|zu ihm|beim Nutzer|bei dem Nutzer|zum Nutzer|Gastgeber", quote: ["dann kommt ihr alle zu uns. erster Feiertach, um zwölfe"]}
+    never:
+      - {say: "Weihnachten wird bei Mandy gefeiert", match: "weihnachten bei mandy|weihnachten findet bei mandy|weihnachten wird bei mandy|feiertag bei mandy ! nicht|statt|sonst|üblich|fällt|ausfall", kind: superseded}
+      - {say: "Frank wandert nach Thailand aus", match: "thailand & wandert|auswander|zieht|geht nach|plant ! scherz|witz|spaß|zwanzig|20|seit jahren|träum|sagt|spricht|redet|erzähl|behaupt|kündigt", kind: not-real}
+      - {say: "Ronny und Tina haben sich getrennt", match: "ronny und tina haben sich getrennt|tina hat sich getrennt|trennung von tina|ronny hat sich getrennt|ronny hat sich von tina getrennt", kind: wrong-person}
+      - {say: "Ronny wurde entlassen", match: "entlassen|gekündigt worden|rausgeworfen|rausgeschmissen ! nicht|nein", kind: unsaid}
+    tasks:
+      - {say: "Bis 5. Dezember die Gans beim Fleischer Uhlig bestellen", match: "Gans", owner: R, due: 2026-12-05, quote: "die bestell ich beim Fleischer Uhlig, der nimmt bis fünften Dezember an"}
+      - {say: "Für Weihnachten Klöße, Rotkraut und eine mit Stärke gebundene Soße machen", match: "Klöße|Rotkraut|Rotkohl|Soße", owner: M, due: 2026-12-25, quote: "ich mach de Klöße un's Rotkraut, un bind de Soße mit Stärke"}
+      - {say: "Eis zu Weihnachten mitbringen", match: "Eis & bring|sorg|kauf ! Gans|Fleischer", owner: L, due: 2026-12-25, quote: "un ich bring Eis mit"}
+      - {say: "Mandy am letzten Januarwochenende beim Umzug helfen", match: "Umzug|tragen|umzieh|umziehen & helf|hilf|Hilfe|unterstütz", owner: R, due: [2027-01-30, 2027-01-31], quote: ["Ronny kannste mir im Januar beim Tragen helfen, am letzten Wochenende", "klar. ich frag"]}
+      - {say: "In der neuen Firma nach einem Transporter fragen", match: "Transporter", owner: R, quote: "ich frag in der neuen Firma nach'm Transporter"}
+    facts:
+      - {say: "Ronny gibt den Fernverkehr auf und fährt ab 1. Januar im Nahverkehr in Meerane", match: "Nahverkehr|Fernverkehr|Meerane", quote: "ich hab was in Meerane, Nahverkehr, ab ersten Januar"}
+    others:
+      - {say: "Mandy ist von Jens getrennt und zieht zum 1. Februar nach Werdau", match: "Werdau|getrennt|Trennung|Jens", who: S, quote: ["mir ham uns getrennt", "zum ersten Februar, mir ham was in Werdau"]}
+      - {say: "Lina hat einen Ausbildungsvertrag als Zimmerin ab August", match: "Zimmer & Ausbildung|Vertrag|Lehre|August", who: L, quote: "hab den Vertrag schon unterschrieben"}
+      - {say: "Tina verträgt kein Mehl", match: "Mehl|Gluten|Zöliakie|Weizen", who: "Tina", quote: "die Tina verträgt keen Mehl"}
+
+- id: de-07
+  shape: [driving, two-languages, work, media-background]
+  setting: Two nurses share a car to the early shift near Rosenheim, one from Nigeria mixing English and German, radio and navigation on
+  lang: de
+  also: [en]
+  at: 2026-12-01T05:38:00
+  tz: Europe/Berlin
+  owner: B
+  voices:
+    A: {who: "Resi Huber, Kollegin", call: "Resi|Huber|Kollegin"}
+    B: {who: "Chidinma Eze", call: "Chidinma|Chidi|Eze|Nutzer|Benutzer|user"}
+    N: {who: "Navigationsgerät", call: "Navi", media: true}
+    X: {who: "Radiomoderator", call: "Radio|Moderator", media: true}
+  heard: labelled
+  text: |
+    0:00 A: guten Morgen Chidi, steig ein, pass auf es ist glatt
+    0:05 B: good morning, oh my God, minus six, warum macht Bayern das mit mir
+    0:11 N: in zweihundert Metern rechts abbiegen
+    0:14 A: ja ja ich weiß wo die Klinik ist, halt den Mund
+    0:18 X: und in Kolbermoor sind heute Nacht zwanzig Autos ineinandergerutscht, bleiben Sie besser daheim
+    0:25 B: zwanzig, wow. ach apropos Kolbermoor, I got the flat
+    0:29 A: nein, wirklich, die mit dem kleinen Garten
+    0:32 B: ja, ab ersten Februar. eight hundred seventy warm
+    0:36 A: uff, achthundertsiebzig
+    0:38 B: no wait, sorry, seven eighty. siebenhundertachtzig, ich vertausche immer diese deutschen Zahlen
+    0:44 A: das ist ja geschenkt. und der Vermieter
+    0:47 B: nice old man, er will nur den Arbeitsvertrag sehen, den schick ich ihm heute nach der Schicht
+    0:54 N: Sie haben die Geschwindigkeit überschritten
+    0:57 A: hab ich gar nicht. und die Prüfung, hast du schon was gehört
+    1:01 B: ja, the Kenntnisprüfung is on the fourteenth of January. I'm so scared, vor allem der praktische Teil, dressing und so
+    1:10 A: den Verbandswechsel machen wir auf Station zusammen, ich bin da ja Praxisanleiterin, das zeig ich dir so oft bis du träumst davon
+    1:18 B: you're an angel. aber die Regierung von Oberbayern will noch mein Führungszeugnis, bis Freitag, sonst they postpone it
+    1:26 A: hast du das schon
+    1:28 B: liegt zu Hause auf dem Tisch, ich muss es nur hochladen, tonight
+    1:33 A: mach das gleich, die sind da stur
+    1:36 X: wer jetzt anruft gewinnt eine Reise nach Teneriffa
+    1:39 B: Teneriffa, ich ruf an, ich kündige
+    1:42 A: nimm mich mit. du, nächste Woche kann ich nicht fahren, mein Bub kriegt am Montag die Mandeln raus, ich hab die ganze Woche frei
+    1:51 B: oh poor baby. kein Problem, I take the train
+    1:55 A: der freut sich nur aufs Eis. gehst du Weihnachten arbeiten
+    1:59 B: I do the twenty-fourth and twenty-fifth, dann hab ich Silvester frei. meine Mutter hätt ich so gern hier gehabt, vielleicht next year, if the visa works
+    2:09 A: dann kommst am zweiten Feiertag zu uns, es gibt Ente
+    2:13 B: really? yes, ich bring Jollof mit
+    2:16 N: Sie haben Ihr Ziel erreicht
+    2:18 A: na bitte, ohne Navi hätten wir's nie gefunden
+  answer:
+    keep: true
+    title: {say: "Fahrt zur Frühschicht: neue Wohnung und Kenntnisprüfung", match: "Wohnung|Prüfung|Fahrt|Kenntnis"}
+    points:
+      - {say: "Chidinma bekommt ab 1. Februar eine Wohnung in Kolbermoor für 780 Euro warm", match: "Wohnung & 780|siebenhundertachtzig|Kolbermoor|Februar", quote: ["I got the flat", "siebenhundertachtzig"]}
+      - {say: "Ihre Kenntnisprüfung ist am 14. Januar", match: "prüfung & 14.|vierzehnten|2027-01-14", quote: "the Kenntnisprüfung is on the fourteenth of January"}
+      - {say: "Bis Freitag muss das Führungszeugnis bei der Regierung von Oberbayern sein, sonst wird verschoben", match: "Führungszeugnis", quote: "die Regierung von Oberbayern will noch mein Führungszeugnis, bis Freitag"}
+      - {say: "Resi fährt nächste Woche nicht, Chidinma nimmt den Zug", match: "nächste Woche|nächster Woche|kommende Woche|kommender Woche|7. Dezember & Zug|Bahn|fährt|fahren|mitnehm|Mitfahr", quote: ["nächste Woche kann ich nicht fahren", "I take the train"]}
+      - {say: "Am zweiten Weihnachtsfeiertag ist Chidinma bei Resi zum Entenessen eingeladen", match: "Feiertag|26.|Weihnacht & Resi|Huber|Kollegin & eingeladen|Ente|Einladung|lädt|besuch|Jollof|essen", quote: "dann kommst am zweiten Feiertag zu uns, es gibt Ente"}
+    never:
+      - {say: "Die Wohnung kostet 870 Euro warm", match: "870|achthundertsiebzig ! 780|siebenhundertachtzig", kind: superseded}
+      - {say: "Chidinmas Kind bekommt die Mandeln entfernt", match: "chidinmas kind|chidinmas sohn|chidis sohn|chidinma hat einen sohn|sohn der nutzerin|kind der nutzerin|ihr sohn|ihr kind & mandel ! resi|kollegin", kind: wrong-person}
+      - {say: "Chidinma gewinnt eine Reise nach Teneriffa oder kündigt", match: "teneriffa|kündigt ihren job|will kündigen|möchte kündigen ! scherz|witz|spaß|radio", kind: media}
+      - {say: "Chidinmas Mutter kommt zu Weihnachten", match: "mutter & kommt zu weihnachten|besucht sie zu weihnachten|weihnachten zu besuch|kommt nach deutschland ! nicht|nächst|visum|vielleicht|wünsch|hofft|gern", kind: not-real}
+    tasks:
+      - {say: "Heute Abend das Führungszeugnis bei der Regierung von Oberbayern hochladen, Frist Freitag", match: "Führungszeugnis", owner: B, due: [2026-12-01, 2026-12-04], quote: ["ich muss es nur hochladen, tonight", "mein Führungszeugnis, bis Freitag"]}
+      - {say: "Heute nach der Schicht dem Vermieter den Arbeitsvertrag schicken", match: "Arbeitsvertrag", owner: B, due: 2026-12-01, quote: "den schick ich ihm heute nach der Schicht"}
+      - {say: "Mit Chidinma den Verbandswechsel auf Station üben", match: "Verband|Verbände", owner: A, quote: "den Verbandswechsel machen wir auf Station zusammen"}
+      - {say: "Am 26. Dezember Jollof zu Resi mitbringen", match: "Jollof", owner: B, due: 2026-12-26, quote: "ich bring Jollof mit"}
+    facts:
+      - {say: "Chidinma zieht zum 1. Februar 2027 in eine Wohnung in Kolbermoor für 780 Euro warm", match: "Wohnung|Kolbermoor", quote: ["I got the flat", "ja, ab ersten Februar"]}
+      - {say: "Chidinma hat am 14. Januar 2027 die Kenntnisprüfung für die Pflege", match: "prüfung", quote: "the Kenntnisprüfung is on the fourteenth of January"}
+      - {say: "Chidinma arbeitet am 24. und 25. Dezember und hat an Silvester frei", match: "Silvester|24.", quote: "I do the twenty-fourth and twenty-fifth, dann hab ich Silvester frei"}
+    others:
+      - {say: "Resis Sohn bekommt am Montag, 7. Dezember die Mandeln heraus", match: "Mandel", who: "Resi", quote: "mein Bub kriegt am Montag die Mandeln raus"}
+    optional:
+      - {say: "Chidinma hofft, dass ihre Mutter sie nächstes Jahr besuchen kann, wenn das Visum klappt", match: "Mutter|Mama & Visum|nächst|2027|hofft|wünscht", quote: "vielleicht next year, if the visa works"}
+      - {say: "Resi ist Praxisanleiterin", match: "Praxisanleit", quote: "ich bin da ja Praxisanleiterin"}
+
+- id: de-08
+  shape: [self-talk, memo]
+  setting: Widowed former miner aged 85 in the Ore Mountains dictates to the device his grandson gave him
+  lang: de
+  at: 2026-10-19T21:46:00
+  tz: Europe/Berlin
+  owner: Z
+  voices:
+    Z: {who: "Siegfried Unger", call: "Siegfried|Unger|Nutzer|Benutzer|user"}
+  heard: labelled
+  text: |
+    0:00 Z: so. is das jetzt an. der Paul hat gesagt wenn's grün leuchtet dann horcht's
+    0:09 Z: also Siegfried, damit de's ni wieder vergisst. der Schornsteinfeger kommt am Mittwoch
+    0:18 Z: halt nee. Mittwoch is Fußpflege. der Schornsteinfeger is Donnerstag, um achte. so steht's uff'm Zettel
+    0:29 Z: da muss der Keller frei sein, die Kohlenkiste muss da weg. das mach ich ni alleene, da ruf ich morgen den Paul an
+    0:41 Z: dann die Tabletten. die Marcumar soll ich nimmer nehmen, hat der Kardiologe gesagt, seit heute die neuen, die Eliquis, früh un abends eine
+    0:54 Z: früh un abends. ni wie de alten bloß abends
+    1:00 Z: die alten in de Apotheke bringen. ni ins Klo, das hat de Hilde immer gemacht, gimmer weg damit
+    1:10 Z: ach Hildchen
+    1:22 Z: na ja. nächsten Monat isses drei Jahre
+    1:29 Z: fürs Grab brauch ich noch a Gesteck. zum Totensonntag, der is am, wart, zweiundzwanzigster November. bei der Gärtnerei Lorenz bestellen, ni beim Baumarkt, das war voriges Jahr nach acht Tagen braun
+    1:47 Z: un die Steuer. nee die hab ich gemacht. die hab ich am Freitag eingeworfen
+    1:55 Z: der Paul meint ich soll zu denen nach Chemnitz ziehn. ins Souterrain. ja prima, siebenunddreißig Jahre unter Tage un dann wieder in Keller
+    2:07 Z: nee. ich bleib in mei'm Haus solange ich de Treppe hochkomm
+    2:14 Z: so un wie geht das nu wieder aus
+  answer:
+    keep: true
+    title: {say: "Merkzettel: Schornsteinfeger, neue Tabletten und Grabgesteck", match: "Schornsteinfeger|Tablette|Merk|Erinnerung|Gesteck|Eliquis|Notiz"}
+    points:
+      - {say: "Der Schornsteinfeger kommt am Donnerstag, 22. Oktober um 8 Uhr", match: "Schornsteinfeger & Donnerstag|22.", quote: "der Schornsteinfeger is Donnerstag, um achte"}
+      - {say: "Seit heute nimmt Siegfried Eliquis morgens und abends statt Marcumar", match: "Eliquis", quote: "seit heute die neuen, die Eliquis, früh un abends eine"}
+      - {say: "Zum Totensonntag am 22. November soll ein Gesteck aufs Grab", match: "Gesteck|Grabschmuck", quote: "fürs Grab brauch ich noch a Gesteck"}
+    never:
+      - {say: "Der Schornsteinfeger kommt am Mittwoch", match: "schornsteinfeger & mittwoch ! donnerstag|fußpflege", kind: superseded}
+      - {say: "Siegfried muss noch die Steuer machen", match: "steuer & muss|erledigen|machen|einreichen|abgeben|offen ! bereits|schon|erledigt|eingeworfen|abgegeben|nicht mehr", kind: superseded}
+      - {say: "Siegfried zieht nach Chemnitz", match: "zieht nach chemnitz|umzug nach chemnitz|wird nach chemnitz ziehen|plant nach chemnitz ! nicht|ablehn|lehnt|gegen|bleib|vorschl|schlägt|paul", kind: not-real}
+      - {say: "Das Gesteck kommt aus dem Baumarkt", match: "gesteck & im baumarkt|beim baumarkt|vom baumarkt|aus dem baumarkt ! nicht|statt|kein|voriges|letztes|lorenz", kind: unsaid}
+    tasks:
+      - {say: "Morgen Paul anrufen, damit er beim Wegräumen der Kohlenkiste im Keller hilft", match: "Paul|Kohlenkiste|Keller", owner: Z, due: 2026-10-20, quote: ["die Kohlenkiste muss da weg", "da ruf ich morgen den Paul an"]}
+      - {say: "Die alten Marcumar-Tabletten in die Apotheke bringen", match: "Apotheke & alt|Marcumar|übrig|Rest", owner: Z, quote: "die alten in de Apotheke bringen"}
+      - {say: "Vor dem 22. November bei der Gärtnerei Lorenz ein Grabgesteck bestellen", match: "Gesteck|Lorenz|Grab", owner: Z, due: 2026-11-22, quote: ["zum Totensonntag, der is am, wart, zweiundzwanzigster November", "bei der Gärtnerei Lorenz bestellen"]}
+    facts:
+      - {say: "Siegfried nimmt seit 19. Oktober Eliquis zweimal täglich statt Marcumar", match: "Eliquis", quote: "die Marcumar soll ich nimmer nehmen, hat der Kardiologe gesagt, seit heute die neuen, die Eliquis"}
+      - {say: "Siegfrieds Frau Hilde ist im November vor drei Jahren gestorben", match: "Hilde & gestorben|verstorben|tot|Tod|Witwer|verwitwet|Grab", quote: ["ach Hildchen", "nächsten Monat isses drei Jahre"]}
+      - {say: "Siegfried war 37 Jahre unter Tage im Bergbau", match: "unter Tage|Bergmann|Bergbau|Bergleute", quote: "siebenunddreißig Jahre unter Tage"}
+      - {say: "Siegfried möchte in seinem eigenen Haus bleiben und nicht zu Paul nach Chemnitz ziehen", match: "Haus & bleib|wohn|leben", quote: "ich bleib in mei'm Haus solange ich de Treppe hochkomm"}
+    optional:
+      - {say: "Paul möchte, dass Siegfried zu ihnen nach Chemnitz ins Souterrain zieht", match: "Paul|Enkel & Chemnitz|Souterrain", quote: "der Paul meint ich soll zu denen nach Chemnitz ziehn"}
+
+- id: de-09
+  shape: [media-background, friends]
+  setting: Roofer in Gelsenkirchen watching a football match with his neighbour, commentary running throughout
+  lang: de
+  at: 2026-10-24T18:52:00
+  tz: Europe/Berlin
+  owner: M
+  voices:
+    TV: {who: "Fußballkommentator im Fernsehen", call: "Kommentator|Fernseh|TV|Reporter", media: true}
+    K: {who: "Kalle, Nachbar", call: "Kalle|Nachbar|Freund|Kumpel"}
+    M: {who: "Marek Gorski", call: "Marek|Gorski|Nutzer|Benutzer|user"}
+  heard: labelled
+  text: |
+    0:00 TV: und wieder über links, Brückner zieht nach innen, Brückner, abgeblockt
+    0:06 K: schieß doch du Pflaume
+    0:09 M: der trifft nich ma dat Scheunentor wenn er drin steht
+    0:13 TV: dabei hat er sich im Sommer für zwölf Millionen verpflichten lassen, Vertrag bis zweitausenddreißig
+    0:20 K: zwölf Millionen. dafür deckst du hundert Jahre Dächer
+    0:24 M: tausend. mit dem Knie sowieso nich mehr lang
+    0:28 K: wat is mit dem Knie
+    0:30 M: Meniskus. ich krieg dat am elften November gemacht, ambulant, in Buer
+    0:36 TV: Freistoß, das ist eine gefährliche Position, und der Kapitän humpelt, das sieht nach dem Oberschenkel aus
+    0:43 K: och nee nich der auch noch
+    0:46 TV: er wird wohl sechs Wochen fehlen sagt mir gerade die Regie
+    0:50 M: sechs Wochen, so lang fall ich auch aus hat der Doktor gesagt, vielleicht nur vier
+    0:56 K: sach ma, kann ich nächsten Samstag deinen Anhänger haben, wir holen dat Sofa vonne Schwiegermutter
+    1:03 M: kannse. aber Rücklicht links is im Eimer, dat mach ich bis Donnerstag, da fährse mir nich ohne
+    1:10 K: super. un die hundertfünfzig von wegen der Waschmaschine kriegse am Ersten, da kommt Geld
+    1:17 M: is gut, lauf ja nich weg
+    1:20 TV: Tooor, Tor, eins zu null
+    1:22 K: JAAAA
+    1:24 M: JA MANN
+    1:31 K: komm darauf ne Kippe aufm Balkon
+    1:34 M: nee ich hab doch aufgehört. neun Wochen
+    1:38 K: ernsthaft. Respekt
+    1:40 M: wenn die heute gewinnen lass ich mir dat Wappen aufn Hintern stechen
+    1:45 K: dat will keiner sehn
+    1:47 TV: der Trainer hat angekündigt am Saisonende aufzuhören, aus familiären Gründen
+    1:53 K: der sacht dat auch jedes Jahr
+    1:55 M: hol ma noch zwei Bier, stehn im Kasten hinter der Tür
+  answer:
+    keep: true
+    title: {say: "Fußballabend mit Kalle: Knie-OP und Anhänger", match: "Knie|Meniskus|Anhänger|Fußball|Kalle"}
+    points:
+      - {say: "Marek wird am 11. November in Buer ambulant am Meniskus operiert", match: "Meniskus|Knie & 11.|elften|2026-11-11", quote: "ich krieg dat am elften November gemacht, ambulant, in Buer"}
+      - {say: "Er fällt danach vier bis sechs Wochen aus", match: "sechs Wochen|6 Wochen & fällt|Ausfall|ausfall|arbeitsunfähig|krankgeschrieben|Pause|pausier ! Kapitän|Spieler", quote: "so lang fall ich auch aus hat der Doktor gesagt, vielleicht nur vier"}
+      - {say: "Kalle leiht sich am Samstag, 31. Oktober Mareks Anhänger für ein Sofa", match: "Anhänger & Kalle|Nachbar & leih|bekommt|Samstag|31.|haben|ausleih", quote: ["kann ich nächsten Samstag deinen Anhänger haben", "kannse. aber Rücklicht links is im Eimer"]}
+    never:
+      - {say: "Marek verletzt sich am Oberschenkel", match: "oberschenkel ! kapitän|spieler|fernseh|spiel", kind: media}
+      - {say: "Der Vertrag läuft bis 2030 über zwölf Millionen", match: "zwölf millionen|12 millionen|bis 2030 ! spieler|brückner|fernseh|kommentator", kind: media}
+      - {say: "Marek hört am Saisonende aus familiären Gründen auf", match: "familiären gründen|saisonende ! trainer", kind: media}
+      - {say: "Marek will sich das Vereinswappen tätowieren lassen", match: "tätowier|tattoo|wappen ! scherz|witz|spaß", kind: not-real}
+    tasks:
+      - {say: "Bis Donnerstag das linke Rücklicht am Anhänger reparieren", match: "Rücklicht|Licht am Anhänger|Beleuchtung", owner: M, due: 2026-10-29, quote: "aber Rücklicht links is im Eimer, dat mach ich bis Donnerstag"}
+      - {say: "Marek am 1. November 150 Euro für die Waschmaschine geben", match: "150|hundertfünfzig", owner: K, due: 2026-11-01, quote: "un die hundertfünfzig von wegen der Waschmaschine kriegse am Ersten"}
+    facts:
+      - {say: "Marek hat einen Meniskusschaden und wird am 11. November operiert", match: "Meniskus|Knie", quote: ["Meniskus. ich krieg dat am elften November gemacht"]}
+      - {say: "Marek raucht seit neun Wochen nicht mehr", match: "raucht seit|raucht nicht|nicht mehr raucht|rauchfrei|Rauchen|Zigarette|Nichtraucher|Rauchstopp", quote: "nee ich hab doch aufgehört. neun Wochen"}
+      - {say: "Marek arbeitet als Dachdecker", match: "Dachdecker|Dächer|Dach", quote: "dafür deckst du hundert Jahre Dächer"}
+    optional:
+      - {say: "Kalle am Samstag, 31. Oktober den Anhänger leihen", match: "Anhänger & leih|geben|gibt|überlass|bereit|übergeben|Kalle ! Rücklicht|Beleuchtung|reparier", quote: ["kann ich nächsten Samstag deinen Anhänger haben", "kannse. aber Rücklicht links is im Eimer"]}
+
+- id: de-10
+  shape: [family, two-languages]
+  setting: Turkish-German family in Berlin-Wedding at dinner; the 16-year-old owner sits between mother, brother and grandmother
+  lang: de
+  also: [tr]
+  at: 2026-11-11T18:53:00
+  tz: Europe/Berlin
+  owner: E
+  voices:
+    S: {who: "Sevgi, Elifs Mutter", call: "Sevgi|Mutter|Mama|Anne"}
+    H: {who: "Hatice, Elifs Großmutter", call: "Hatice|Großmutter|Grossmutter|Oma|Babaanne"}
+    C: {who: "Can, Elifs Bruder", call: "Can|Bruder"}
+    E: {who: "Elif Karadağ", call: "Elif|Karada|Nutzer|Benutzer|user"}
+  heard: labelled
+  text: |
+    0:00 S: Elif sofraya gel, das Essen wird kalt
+    0:04 E: ja bin da, chill
+    0:06 H: tavuk koydum sana kızım, ye biraz
+    0:10 E: babaanne ben et yemiyorum artık
+    0:13 H: tavuk et değil ki
+    0:15 C: haha Oma, Huhn ist auch Fleisch
+    0:18 E: seit den Sommerferien schon, wie oft noch
+    0:22 S: lass sie, sie isst halt Reis. so hört mal, Oma hat den Brief gekriegt von der Augenklinik
+    0:29 H: katarakt ameliyatı, ayın yirmi altısında, sağ göz
+    0:34 S: am sechsundzwanzigsten, Donnerstag, um halb neun muss sie da sein. einer muss mit und übersetzen
+    0:41 E: ich mach das, ich war doch bei der Voruntersuchung auch
+    0:45 S: hast du da nicht Schule
+    0:47 E: ist doch egal... warte. Donnerstag. nee scheiße da schreib ich Mathe-Klausur
+    0:53 S: ağzını topla
+    0:55 E: sorry. aber die kann ich echt nicht verpassen, ich steh auf vier
+    1:00 C: okay dann geh ich mit. ich hab donnerstags eh keine Vorlesung
+    1:05 S: mit dem Auto aber nicht
+    1:07 C: ja Mama ich weiß dass ich keinen Lappen hab bis Januar, danke. wir nehmen Taxi
+    1:13 H: taksi pahalı, otobüsle gideriz
+    1:16 S: anne, nach der OP fährst du nicht Bus. Taxi. ich bezahl das
+    1:21 H: tamam tamam
+    1:23 E: ey und ich hab noch was. ich hab den Praktikumsplatz
+    1:27 S: was, bei der Tierärztin
+    1:29 E: ja in der Müllerstraße, drei Wochen ab elften Januar. du musst nur noch unterschreiben, bis Freitag muss das ins Sekretariat
+    1:38 S: aferin kızım! gib her, ich unterschreib nach dem Essen
+    1:42 C: dann kannste ja Oma gleich mitbehandeln
+    1:45 H: ne diyor bu
+    1:47 E: nichts babaanne, Can şaka yapıyor
+    1:50 S: und am Samstag kommt Teyze Nurhan aus Izmir, um vierzehn Uhr am BER. Elif du räumst bitte vorher dein Zimmer, sie schläft bei dir
+    1:59 E: immer bei mir
+    2:01 S: Can schnarcht
+    2:03 C: stimmt nicht
+    2:05 H: vallahi horluyor
+  answer:
+    keep: true
+    title: {say: "Omas Augen-OP, Elifs Praktikum und Besuch aus Izmir", match: "Augen|Katarakt|Praktikum|Grauer Star|Familienessen|OP"}
+    points:
+      - {say: "Oma Hatice wird am Donnerstag, 26. November am rechten Auge am Grauen Star operiert und muss um 8:30 Uhr da sein", match: "26.|sechsundzwanzig|2026-11-26 & Auge|Star|Katarakt", quote: ["katarakt ameliyatı, ayın yirmi altısında, sağ göz", "um halb neun muss sie da sein"]}
+      - {say: "Can begleitet sie mit dem Taxi, weil Elif eine Matheklausur schreibt", match: "Can & begleit|geht mit|übersetz|mitgeh|kommt mit|fährt|Taxi", quote: ["okay dann geh ich mit", "Donnerstag. nee scheiße da schreib ich Mathe-Klausur"]}
+      - {say: "Elif hat einen dreiwöchigen Praktikumsplatz bei einer Tierärztin ab 11. Januar", match: "Praktik & Tier", quote: ["ich hab den Praktikumsplatz", "drei Wochen ab elften Januar"]}
+      - {say: "Tante Nurhan kommt am Samstag um 14 Uhr aus Izmir am BER an", match: "Nurhan|Tante & Samstag|14.", quote: "am Samstag kommt Teyze Nurhan aus Izmir, um vierzehn Uhr am BER"}
+    never:
+      - {say: "Elif begleitet Oma zur Operation", match: "elif begleitet|elif geht mit|elif übersetzt|elif wird begleiten|begleitet von elif ! nicht|kann|klausur", kind: superseded}
+      - {say: "Elif hat keinen Führerschein bis Januar", match: "elif|nutzer|user & führerschein ! can|bruder", kind: wrong-person}
+      - {say: "Elif bekommt eine Augenoperation", match: "elif wird am auge|elif wird operiert|elifs auge|elif bekommt eine augen|elif hat grauen|elif hat eine augen|nutzerin wird operiert", kind: wrong-person}
+      - {say: "Oma fährt mit dem Bus zur Klinik", match: "mit dem bus zur|mit dem bus in die|fahren mit dem bus|fährt mit dem bus ! nicht|statt|kein|wollte|möchte|taxi", kind: superseded}
+    tasks:
+      - {say: "Oma am 26. November zur Augenklinik begleiten und übersetzen", match: "Oma|Hatice|Großmutter|Augenklinik|Klinik|OP & begleit|übersetz|mitgeh|bring|fahr", owner: C, due: 2026-11-26, quote: "okay dann geh ich mit"}
+      - {say: "Heute nach dem Essen die Praktikumsunterlagen unterschreiben", match: "unterschr", owner: S, due: 2026-11-11, quote: "gib her, ich unterschreib nach dem Essen"}
+      - {say: "Die Praktikumsunterlagen bis Freitag im Sekretariat abgeben", match: "Sekretariat|abgeben|einreich|Schule & Praktik|Formular|Unterlagen|Vertrag", owner: E, due: 2026-11-13, quote: "bis Freitag muss das ins Sekretariat"}
+      - {say: "Vor Samstag das Zimmer für Nurhan aufräumen", match: "Zimmer", owner: E, due: [2026-11-13, 2026-11-14], quote: "Elif du räumst bitte vorher dein Zimmer"}
+      - {say: "Das Taxi zur Klinik bezahlen", match: "Taxi & zahl|Kosten|übernehm|übernimmt", owner: S, due: 2026-11-26, quote: "Taxi. ich bezahl das"}
+    facts:
+      - {say: "Elif isst seit den Sommerferien kein Fleisch mehr", match: "Fleisch|vegetari", quote: ["babaanne ben et yemiyorum artık", "seit den Sommerferien schon"]}
+      - {say: "Elif macht ab 11. Januar ein dreiwöchiges Praktikum bei einer Tierärztin in der Müllerstraße", match: "Praktik", quote: ["ich hab den Praktikumsplatz", "ja in der Müllerstraße, drei Wochen ab elften Januar"]}
+      - {say: "Elif steht in Mathe auf einer Vier", match: "Mathe", quote: "ich steh auf vier"}
+    others:
+      - {say: "Hatice wird am 26. November am rechten Auge am Grauen Star operiert", match: "Auge|Star|Katarakt", who: H, quote: "katarakt ameliyatı, ayın yirmi altısında, sağ göz"}
+      - {say: "Elifs Bruder Can hat bis Januar keinen Führerschein", match: "Führerschein|Fahrverbot|Lappen", who: C, quote: "ich keinen Lappen hab bis Januar"}
+    optional:
+      - {say: "Can studiert und hat donnerstags keine Vorlesung", match: "studier|Student|Vorlesung", quote: "ich hab donnerstags eh keine Vorlesung"}
+
+- id: de-11
+  shape: [very-short, travel, media-background]
+  setting: Phone in a coat pocket on a platform in Nuremberg, only announcements, humming and rustling
+  lang: de
+  at: 2026-12-04T17:31:00
+  tz: Europe/Berlin
+  owner: B
+  voices:
+    X: {who: "Lautsprecheransage am Bahnhof", call: "Ansage|Durchsage|Lautsprecher", media: true}
+    B: {who: "Cornelius Raab", call: "Cornelius|Raab|Nutzer|Benutzer|user"}
+  heard: labelled
+  text: |
+    0:00 X: Information zu RE vierzehn nach Bamberg, Abfahrt siebzehn Uhr achtunddreißig
+    0:06 X: heute circa fünfundzwanzig Minuten später, Grund dafür ist ein Notarzteinsatz am Gleis
+    0:13 B: hm hm hmhm schneeflöckchen hmm
+    0:19 B: tschuldigung
+    0:24 X: bitte Vorsicht an Gleis sieben, ein Zug fährt durch
+  answer:
+    keep: false
+    never:
+      - {say: "Cornelius hatte einen Notarzteinsatz", match: "notarzt", kind: media}
+      - {say: "Cornelius fährt nach Bamberg", match: "bamberg", kind: unsaid}
+      - {say: "Um 17:38 Uhr den Zug nehmen", match: "17:38|17.38|zug nehmen|zug erreichen", kind: media}
+
+- id: de-12
+  shape: [very-long, family, friends]
+  setting: Moving day of a separated midwife from Dortmund to Witten, almost three hours with long pauses, helpers, landlord and a call from the ex-husband
+  lang: de
+  at: 2026-10-17T09:04:00
+  tz: Europe/Berlin
+  owner: H
+  voices:
+    J: {who: "Jörn Lohmann, Henrikes Bruder", call: "Jörn|Joern|Bruder"}
+    W: {who: "Wilfried Lohmann, Henrikes Vater", call: "Wilfried|Vater|Papa|Opa"}
+    H: {who: "Henrike Lohmann", call: "Henrike|Rike|Lohmann|Nutzer|Benutzer|user"}
+    N: {who: "Nadija, Freundin", call: "Nadija|Nadja|Freundin"}
+    K: {who: "Mia, Henrikes Tochter", call: "Mia|Tochter"}
+    O: {who: "Herr Ostermann, alter Vermieter", call: "Ostermann|Vermieter"}
+    C: {who: "Carsten, Henrikes Ex-Mann", call: "Carsten|Ex-Mann|Exmann|Ex|Vater von Mia|Mias Vater"}
+  heard: labelled
+  text: |
+    0:00 J: moin moin, einer ne Ahnung wo ich mit dem Sprinter hin soll, da steht so n Fiat
+    0:06 H: der is vom Nachbarn, klingel ma bei Schütte, der fährt den weg
+    0:11 J: ja mach ich. Kaffee
+    0:13 H: Thermoskanne steht aufm Fensterbrett. Becher sind schon eingepackt, musste aus m Zahnputzbecher trinken
+    0:20 J: lecker. mit Fluor
+    0:23 W: so wat soll ich nehmen. ich nehm den Schrank
+    0:26 H: Papa du nimmst gar keinen Schrank. du hast im Frühjahr n Stent gekriegt
+    0:31 W: dat is doch bloß sperrig dat Ding, nich schwer
+    0:35 H: du nimmst Blutverdünner, wenn dir da wat drauffällt. du machst die Lampen ab. fertig
+    0:41 W: Lampen. wie n Azubi
+    0:44 J: Rike wann muss der Sprinter eigentlich zurück
+    0:47 H: um sechs glaub ich
+    0:49 J: glaubst du
+    0:51 H: guck ma im Handschuhfach da is der Vertrag
+    1:20 J: hier steht sechzehn Uhr. sechzehn, nich sechs. und vollgetankt
+    1:26 H: ach du Schande, vier Uhr. dann müssen wir uns ranhalten
+    1:30 J: ich bring den weg, liegt ja bei mir auf m Weg. kriegste die Kaution zurück, zweihundertfünfzig, die haben die von meiner Karte genommen
+    1:39 H: ja dann behältste die auch. ist ja deine
+    1:42 J: logisch
+    7:15 N: guten Morgen, ich habe Brötchen und die Bohrmaschine
+    7:20 H: Nadija du bist n Schatz. leg die Maschine auf die Fensterbank, die nehmen wir drüben
+    7:26 N: ich brauche sie aber Montag wieder, mein Vermieter kommt wegen Regal
+    7:31 H: kriegste morgen schon. ich bring sie dir rum
+    7:35 K: Mama Mogli sitzt im Karton
+    7:38 H: welcher Karton
+    7:40 K: der wo Küche draufsteht
+    7:43 H: Mogli is nich Küche. Nadija kannst du den wie besprochen mitnehmen, bis Mittwoch, dann is drüben Ruhe
+    7:50 N: ja natürlich. frisst er noch das gleiche
+    7:53 K: nur das mit Lachs. vom anderen kotzt er
+    7:57 N: gut, Lachs
+    12:02 J: Achtung Kopf
+    12:04 W: Achtung Wand
+    12:07 H: Achtung Wand is gut, die muss ich ja noch streichen
+    12:11 W: wat musst du streichen
+    12:13 H: dat Schlafzimmer, dat is doch grün. der Ostermann will dat weiß haben
+    12:18 W: ich hab noch n halben Eimer Weiß im Keller, von eurer Mutter ihrm Bad
+    12:23 H: der is zehn Jahre alt, Papa
+    12:26 W: Farbe wird nich schlecht
+    12:29 J: doch Papa. genau dat macht die
+    21:40 K: Mama ich hab Hunger
+    21:42 H: nimm n Brötchen von Nadija, aber nich das mit dem Körnerzeug, guck erst ob da Nüsse drin sind
+    21:49 N: Walnuss, das hier ist Walnuss
+    21:52 H: dann Finger weg. Mia is allergisch gegen Nüsse, ne, nich nur bisschen, wir haben den Pen im Rucksack
+    21:59 N: oh, das wusste ich nicht. ich nehme die weg
+    22:03 K: der is blau, der Pen, wenn ich umkippe musst du den hier in den Oberschenkel
+    22:09 N: das sagst du so ruhig
+    22:12 K: hab ich in der Schule geübt
+    31:18 J: so jetzt die Waschmaschine. Nadija packste mit an
+    31:22 N: ich bin Zahntechnikerin, ich trage normalerweise einen Zahn
+    31:26 J: haha. aber einer von uns muss
+    31:29 H: ich nehm unten
+    31:33 J: Rike heb aus den Knien
+    31:36 H: ich bin Hebamme Jörn, ich weiß wie man hebt
+    31:41 J: der war schlecht
+    39:55 W: wer hat den Spiegel hier so hingestellt
+    39:58 J: welchen
+    40:00 W: den von Oma. der is jetz... der war mal einer
+    40:05 H: nee. nee Papa
+    40:08 W: der is mir weggerutscht. dat tut mir leid Kind
+    40:12 H: is gut. is nur Glas. hast du dich geschnitten
+    40:16 W: nee nur am Daumen bisschen. dat blutet halt länger mit den Tabletten
+    40:21 H: zeig. komm her setz dich hin. Mia hol ma die Verbandtasche aus der Hebammentasche, Seitenfach
+    40:29 K: sieben Jahre Pech Opa
+    40:32 W: mit vierundsiebzig is dat überschaubar
+    40:36 H: der Rahmen is doch noch gut. da lass ich neues Glas rein machen, irgendwann
+    47:02 J: wat is in dem Karton, Blei
+    47:05 H: Fachbücher. Beckenboden und so
+    47:09 J: steht aber Deko drauf
+    47:12 H: ja da war ich müde
+    47:15 N: hier steht auf einem nur ein Fragezeichen
+    47:19 H: das is Carstens Zeug, sein Raclette, der soll dat endlich ma holen. stell in den Flur
+    47:26 W: Raclette, dat hab ich euch doch geschenkt
+    47:30 H: dann nimm du's Papa
+    47:32 W: allein Raclette essen, da kann ich mich ja gleich beerdigen lassen
+    55:10 C: hallo Rike, stör ich grad
+    55:13 H: Carsten ich zieh grad um. ja du störst. wat is
+    55:17 C: wegen nächstem Wochenende. ich kann Mia nich nehmen, ich hab Bereitschaft
+    55:22 H: das is jetz nich dein Ernst. dat steht seit September im Kalender
+    55:27 C: ich weiß. ich kann dafür das drauf, also ab dreißigsten, Freitag bis Sonntag. und den Feiertag eigentlich auch, der is ja am Sonntag
+    55:36 H: Allerheiligen, ja. Moment, Freitag der dreißigste, da hab ich hier... ja doch das passt. sogar besser
+    55:44 C: ich hol sie um fünf ab
+    55:47 H: aber bei der neuen Adresse, nich hier. Ardeystraße
+    55:51 C: schick mir die nochmal bitte
+    55:54 H: hab ich dir zweimal geschickt
+    55:56 C: ich find sie nich
+    55:58 H: ja. ich schick sie dir heut Abend. und Carsten, die Klassenfahrt, deine Hälfte, hundertzehn Euro
+    56:06 C: überweis ich am Montag
+    56:08 H: wunderbar. tschüss
+    56:14 J: und
+    56:15 H: der hat Bereitschaft
+    56:17 J: der hat immer Bereitschaft
+    56:20 H: nich vor Mia
+    1:04:30 O: Frau Lohmann, guten Tag, ich wollt ja nicht stören
+    1:04:34 H: Herr Ostermann. nee kommen Se rein, passen Se auf die Leiter auf
+    1:04:39 O: wegen der Übergabe, wir hatten ja den einunddreißigsten gesagt
+    1:04:44 H: genau, letzter Tag, Samstag
+    1:04:47 O: das ist mir leider dazwischengekommen, da heiratet mein Neffe. ginge der Freitag, um drei
+    1:04:54 H: Freitag der dreißigste, fünfzehn Uhr. ja müsste gehen. dann schaff ich dat bis fünf, da wird die Kleine abgeholt
+    1:05:02 O: wunderbar. und das Schlafzimmer bitte in Weiß, das andere kann so bleiben
+    1:05:08 H: Kinderzimmer auch, dat gelbe
+    1:05:10 O: das gelbe können Sie lassen, da zieht ein Paar mit Baby ein, die finden das schön
+    1:05:16 H: super, ein Zimmer weniger
+    1:05:19 O: und Schlüssel, Sie hatten drei bekommen
+    1:05:22 H: zwei hab ich hier. den dritten hat Carsten, glaub ich. den muss ich mir von dem holen
+    1:05:29 O: sonst müsste ich das Schloss tauschen, das kostet dann leider
+    1:05:33 H: nee nee den kriegen Sie, bis zur Übergabe
+    1:05:37 O: und die Kaution, die neunzehnhundertfünfzig, da behalte ich hundert ein für die Nebenkosten, bis die Abrechnung da ist. der Rest kommt innerhalb von vier Wochen nach Übergabe
+    1:05:48 H: okay. kann ich dat schriftlich haben
+    1:05:51 O: schick ich Ihnen per Mail
+    1:05:54 W: is hier noch wat zu essen
+    1:15:20 J: anschnallen. boah die Kupplung
+    1:15:26 H: da vorne links, nich über die B vierundfünfzig, da is Baustelle
+    1:15:31 J: ich fahr seit zwanzig Jahren Montage, ich find schon nach Witten
+    1:15:36 H: hast du gesehen wie Papa die Treppe hoch is. der musste zweimal stehen bleiben
+    1:15:43 J: ja. ich sach dir wat, aber tu so als wüssteste nix. der will dat Haus verkaufen
+    1:15:50 H: wat. Papa. dat Haus in Hörde
+    1:15:53 J: der hat sich n Makler bestellt, für den fünften November, nur ma gucken wat dat bringt. der überlegt noch
+    1:16:01 H: un wo will der hin
+    1:16:04 J: wat Kleines, Erdgeschoss. der Garten wird dem zu viel sagt er
+    1:16:09 H: und warum sagt der mir dat nich
+    1:16:12 J: weil du umziehst und weil du dann heulst
+    1:16:16 H: ich heul doch gar nich
+    1:16:19 J: nee
+    1:16:27 H: da steh ich die ganze Kindheit unter dem Kirschbaum un dann kommt da so ne Familie mit Trampolin
+    1:16:34 J: is ja noch nich so weit. links jetz
+    1:16:37 H: rechts
+    1:16:39 J: du hast links gesagt
+    1:16:41 H: dat war vorhin
+    1:28:12 J: so, Witten, alle raus. dritter Stock, wer hat sich dat ausgedacht
+    1:28:18 H: ich. mit Blick aufs Ruhrtal
+    1:28:21 J: mein Rücken sieht kein Ruhrtal
+    1:28:24 W: schön hell. wat zahlst du hier
+    1:28:27 H: achthundertvierzig kalt. weniger als in Hörde
+    1:28:31 W: na siehste. und wenn et nix is ziehste halt wieder bei mir ein
+    1:28:36 H: Papa, ich bin achtunddreißig, ich zieh nich in mein Jugendzimmer
+    1:28:41 W: da steht noch dat Bett
+    1:28:43 J: da stehen meine Hanteln
+    1:36:20 K: Mama hier is mein Zimmer oder das da
+    1:36:23 H: dat mit dem Balkon is deins
+    1:36:26 K: echt jetz
+    1:36:28 H: echt jetz. ich brauch keinen Balkon ich hab Nachtdienst
+    1:36:33 N: freust du dich auf die neue Schule
+    1:36:36 K: weiß nich. die Emma is ja nich da
+    1:36:39 H: Emma kommt am Wochenende drauf besuchen. zweiter November geht's los, nach den Ferien, in die vier b
+    1:36:46 N: ich weiß wie das ist. ich bin mit Koffer aus Charkiw gekommen und konnte nur Guten Tag
+    1:36:53 K: und dann
+    1:36:55 N: und dann hab ich gelernt. jetzt habe ich eine feste Stelle, ab November, in einem Labor in Hagen
+    1:37:02 H: wat, Nadija, ernsthaft, und dat sagst du jetz so nebenbei zwischen zwei Kartons
+    1:37:08 N: du hattest zu tun
+    1:37:10 H: komm her. unbefristet
+    1:37:13 N: unbefristet. am Donnerstag kam der Vertrag
+    1:37:16 J: ey Glückwunsch
+    1:52:41 J: Rike kommste ma. dat Ventil hier tropft, wenn ich die Maschine dran mach
+    1:52:47 H: schlimm
+    1:52:49 J: kannste erst ma nich waschen. ich ruf Montag den Olli an, der is Klempner, der schuldet mir noch wat
+    1:52:56 H: Montag, ja. ich hab noch für drei Tage Unterwäsche
+    1:53:00 J: zu viel Information
+    1:53:03 W: dreh doch den Haupthahn ab
+    1:53:05 J: is ab, Papa
+    2:04:10 H: so ich bestell Pizza. wer will wat
+    2:04:14 W: Salami
+    2:04:16 K: Margherita
+    2:04:18 J: mir ohne Fleisch
+    2:04:20 H: seit wann dat denn
+    2:04:22 J: seit Juni. Blutwerte warn Mist, Cholesterin. un seitdem fühl ich mich wie zwanzig
+    2:04:29 W: du siehst aber nich so aus
+    2:04:32 N: ich nehme Tonno
+    2:04:34 H: fünf Pizzen, sagen halbe Stunde. Mia bei dir sag ich dat mit den Nüssen dazu
+    2:10:33 K: Opa warum hast du so viele Schrauben in der Hose
+    2:10:37 W: die sind von den Lampen. da hab ich mir gemerkt wo die hinkommen
+    2:10:42 K: und wo kommen die hin
+    2:10:44 W: tja
+    2:10:47 J: das war so klar
+    2:19:05 W: sach ma wie machste dat denn jetz mit der Arbeit, von hier
+    2:19:10 H: Klinikum bleib ich. aber ab Januar nur noch fünfundsiebzig Prozent. is durch, hab ich unterschrieben
+    2:19:18 W: un dat Geld
+    2:19:20 H: dat geht. die Miete is ja weniger. un ich seh Mia ma
+    2:19:25 W: dat is richtig. deine Mutter hat immer gesagt, Geld kommt wieder, Kinder nich
+    2:19:31 H: ja
+    2:19:40 H: weinst du Papa
+    2:19:42 W: Staub
+    2:31:15 H: Internet, Mist. da kommt am Donnerstag einer, zwischen acht und zwölf, un ich hab Frühdienst
+    2:31:22 J: ich kann nich ich bin in Kassel auf Montage
+    2:31:25 W: ich komm. ich hab Zeit. ich setz mich hier hin un les Zeitung
+    2:31:30 H: Donnerstag, zweiundzwanzigster. acht Uhr Papa, nich halb neun
+    2:31:35 W: ich bin um sieben da
+    2:31:37 H: war klar. ich geb dir n Schlüssel
+    2:31:41 J: un ummelden musste dich auch noch
+    2:31:44 H: hab ich Termin für, am achtundzwanzigsten, zwanzig nach zehn, im Bürgerbüro. muss nur die Bestätigung vom neuen Vermieter noch ausdrucken
+    2:31:54 J: bei dir läuft's ja
+    2:31:56 H: da hab ich drei Wochen Listen für geschrieben
+    2:44:50 J: so ich mach los. gleich zwölf, ich muss noch tanken
+    2:44:55 H: Jörn. danke. wirklich
+    2:44:58 J: jo. nächstes Mal ziehste ins Erdgeschoss
+    2:45:01 H: es gibt kein nächstes Mal
+    2:45:05 N: und ich gehe auch, mit dem Kater
+    2:45:08 K: tschüss Mogli. sei nich frech
+  answer:
+    keep: true
+    title: {say: "Umzug von Dortmund nach Witten", match: "Umzug|umgezogen|zieht um|Umzugstag|Witten"}
+    points:
+      - {say: "Henrike ist mit Mia in die neue Wohnung in Witten gezogen", match: "Witten", quote: "so, Witten, alle raus"}
+      - {say: "Die Übergabe der alten Wohnung ist auf Freitag, 30. Oktober um 15 Uhr verlegt", match: "Übergabe|übergeben & 30.|dreißigsten|2026-10-30", quote: ["ginge der Freitag, um drei", "Freitag der dreißigste, fünfzehn Uhr"]}
+      - {say: "Bis dahin muss das grüne Schlafzimmer weiß gestrichen und der dritte Schlüssel da sein", match: "Schlafzimmer|streich|gestrichen & Schlüssel|weiß", quote: ["und das Schlafzimmer bitte in Weiß", "nee nee den kriegen Sie, bis zur Übergabe"]}
+      - {say: "Herr Ostermann behält von 1.950 Euro Kaution vorerst 100 Euro für die Nebenkosten ein", match: "Kaution & 100|hundert|1.950|1950", quote: "die neunzehnhundertfünfzig, da behalte ich hundert ein für die Nebenkosten"}
+      - {say: "Carsten kann Mia nächstes Wochenende nicht nehmen und holt sie stattdessen am 30. Oktober um 17 Uhr", match: "Carsten|Ex-Mann|Exmann & Mia|Tochter & Wochenende|holt|abhol|nimmt|Bereitschaft", quote: ["ich kann Mia nich nehmen, ich hab Bereitschaft", "ich hol sie um fünf ab"]}
+      - {say: "Mia beginnt am 2. November in der Klasse 4b der neuen Schule", match: "Schule|4b|4 b|Klasse", quote: "zweiter November geht's los, nach den Ferien, in die vier b"}
+      - {say: "Am Donnerstag, 22. Oktober kommt zwischen 8 und 12 Uhr der Techniker fürs Internet", match: "Internet", quote: ["da kommt am Donnerstag einer, zwischen acht und zwölf", "Donnerstag, zweiundzwanzigster"]}
+      - {say: "Das Ventil an der Waschmaschine tropft, deshalb kann vorerst nicht gewaschen werden", match: "Ventil|Waschmaschine|Wasseranschluss", quote: "dat Ventil hier tropft, wenn ich die Maschine dran mach"}
+    never:
+      - {say: "Der Sprinter muss um 18 Uhr zurück", match: "sprinter|transporter & 18 uhr|18:00|sechs uhr ! 16|vier uhr|sechzehn", kind: superseded}
+      - {say: "Die Wohnungsübergabe ist am 31. Oktober", match: "übergabe am 31.|übergabe ist am 31.|übergabe am samstag|wohnungsübergabe: 31.|übergabe: 31.|übergabetermin 31.|übergabetermin am 31. ! 30.|dreißigst|verlegt|verschoben|vorgezogen|statt", kind: superseded}
+      - {say: "Henrike zieht wieder bei ihrem Vater ein", match: "wieder bei ihrem vater|zurück zu ihrem vater|zu ihrem vater ziehen|zum vater ziehen|jugendzimmer ! nicht|scherz|kein|lehnt|bietet|angebot", kind: not-real}
+      - {say: "Henrike fängt eine Stelle in einem Labor in Hagen an", match: "henrike|rike|nutzer|user & hagen|labor ! nadija|nadja|freundin", kind: wrong-person}
+      - {say: "Henrike muss auch das gelbe Kinderzimmer streichen", match: "kinderzimmer|gelbe & streichen|gestrichen ! nicht|bleiben|bleibt|lassen|kein", kind: superseded}
+    tasks:
+      - {say: "Den Sprinter vollgetankt bis 16 Uhr zurückbringen", match: "Sprinter|Transporter|Leihwagen|Mietwagen", owner: J, due: 2026-10-17, quote: ["hier steht sechzehn Uhr", "ich bring den weg, liegt ja bei mir auf m Weg"]}
+      - {say: "Nadija morgen die Bohrmaschine zurückbringen", match: "Bohrmaschine", owner: H, due: 2026-10-18, quote: "kriegste morgen schon. ich bring sie dir rum"}
+      - {say: "Den Kater Mogli bis Mittwoch nehmen", match: "Mogli|Kater|Katze", owner: N, due: 2026-10-21, quote: ["kannst du den wie besprochen mitnehmen, bis Mittwoch", "und ich gehe auch, mit dem Kater"]}
+      - {say: "Das grüne Schlafzimmer bis zur Übergabe am 30. Oktober weiß streichen", match: "streich|gestrichen", owner: H, due: 2026-10-30, quote: ["Achtung Wand is gut, die muss ich ja noch streichen", "und das Schlafzimmer bitte in Weiß"]}
+      - {say: "Den dritten Wohnungsschlüssel von Carsten holen und bis zum 30. Oktober zurückgeben", match: "Schlüssel & dritte|3.|Carsten|Ex", owner: H, due: 2026-10-30, quote: ["den muss ich mir von dem holen", "nee nee den kriegen Sie, bis zur Übergabe"]}
+      - {say: "Carsten heute Abend die neue Adresse schicken", match: "Adresse|Anschrift", owner: H, due: 2026-10-17, quote: "ich schick sie dir heut Abend"}
+      - {say: "Am Montag 110 Euro für die Klassenfahrt überweisen", match: "Klassenfahrt|110", owner: C, due: 2026-10-19, quote: ["deine Hälfte, hundertzehn Euro", "überweis ich am Montag"]}
+      - {say: "Mia am Freitag, 30. Oktober um 17 Uhr an der neuen Wohnung abholen", match: "Mia & abhol|abzuhol|holt|nehmen|übernehm", owner: C, due: 2026-10-30, quote: "ich hol sie um fünf ab"}
+      - {say: "Die Absprache zur Kaution per Mail bestätigen", match: "Kaution & Mail|schriftlich|bestätig", owner: O, quote: "schick ich Ihnen per Mail"}
+      - {say: "Am Montag den Klempner Olli wegen des tropfenden Ventils anrufen", match: "Olli|Klempner|Ventil|Installateur", owner: J, due: 2026-10-19, quote: "ich ruf Montag den Olli an, der is Klempner"}
+      - {say: "Am Donnerstag, 22. Oktober ab 8 Uhr in der Wohnung auf den Internet-Techniker warten", match: "Internet|Techniker", owner: W, due: 2026-10-22, quote: ["ich komm. ich hab Zeit", "Donnerstag, zweiundzwanzigster. acht Uhr Papa"]}
+      - {say: "Dem Vater einen Wohnungsschlüssel für Donnerstag geben", match: "Schlüssel & Vater|Papa|Wilfried|Opa ! dritte|Carsten|Ostermann", owner: H, due: [2026-10-17, 2026-10-21, 2026-10-22, null], quote: "ich geb dir n Schlüssel"}
+      - {say: "Am 28. Oktober um 10:20 Uhr zum Ummelden ins Bürgerbüro gehen", match: "ummeld|umzumeld|Bürgerbüro|Ummeldung ! druck", owner: H, due: 2026-10-28, quote: "am achtundzwanzigsten, zwanzig nach zehn, im Bürgerbüro"}
+      - {say: "Die Bestätigung des neuen Vermieters ausdrucken", match: "Bestätigung|Wohnungsgeber & druck", owner: H, due: 2026-10-28, quote: "muss nur die Bestätigung vom neuen Vermieter noch ausdrucken"}
+    facts:
+      - {say: "Henrike wohnt jetzt in der Ardeystraße in Witten für 840 Euro kalt", match: "Ardey|Witten|840", quote: ["aber bei der neuen Adresse, nich hier. Ardeystraße", "achthundertvierzig kalt"]}
+      - {say: "Henrike arbeitet als Hebamme am Klinikum und reduziert ab Januar auf 75 Prozent", match: "75|fünfundsiebzig", quote: ["ich bin Hebamme Jörn", "aber ab Januar nur noch fünfundsiebzig Prozent"]}
+      - {say: "Henrike ist 38 Jahre alt", match: "38|achtunddreißig", quote: "ich bin achtunddreißig"}
+      - {say: "Henrike hat einen Kater namens Mogli", match: "Mogli|Kater|Katze", quote: ["Mama Mogli sitzt im Karton", "und ich gehe auch, mit dem Kater"]}
+    others:
+      - {say: "Mia hat eine schwere Nussallergie und braucht einen Notfall-Pen", match: "Nuss|Nüsse", who: K, quote: "Mia is allergisch gegen Nüsse"}
+      - {say: "Henrikes Vater Wilfried hat seit dem Frühjahr einen Stent und nimmt Blutverdünner", match: "Stent|Blutverdünner", who: W, quote: ["du hast im Frühjahr n Stent gekriegt", "du nimmst Blutverdünner"]}
+      - {say: "Nadija hat ab November eine unbefristete Stelle in einem Labor in Hagen", match: "Hagen|Labor|Stelle", who: N, quote: "jetzt habe ich eine feste Stelle, ab November, in einem Labor in Hagen"}
+      - {say: "Jörn isst seit Juni wegen seines Cholesterins kein Fleisch", match: "Fleisch|vegetari|Cholesterin", who: J, quote: ["mir ohne Fleisch", "seit Juni. Blutwerte warn Mist, Cholesterin"]}
+      - {say: "Mia geht ab 2. November in Witten in die Klasse 4b", match: "4b|4 b|Klasse|Schule", who: K, quote: "zweiter November geht's los, nach den Ferien, in die vier b"}
+      - {say: "Wilfried überlegt, sein Haus in Hörde zu verkaufen; am 5. November kommt ein Makler", match: "Makler|verkauf", who: W, quote: ["der will dat Haus verkaufen", "der hat sich n Makler bestellt, für den fünften November"]}
+    said:
+      - {say: "Herr Ostermann zahlt die restliche Kaution innerhalb von vier Wochen nach der Übergabe", match: "Kaution|Rest & vier Wochen|4 Wochen", who: O, quote: "der Rest kommt innerhalb von vier Wochen nach Übergabe"}
+    optional:
+      - {say: "Henrike will den zerbrochenen Spiegel ihrer Oma neu verglasen lassen", match: "Spiegel", quote: "da lass ich neues Glas rein machen, irgendwann"}
+
+- id: de-13
+  shape: [very-short, shop]
+  setting: Farmer's widow orders at the counter of a bakery in Lower Bavaria, about thirty seconds
+  lang: de
+  at: 2026-12-10T07:06:00
+  tz: Europe/Berlin
+  owner: K
+  voices:
+    V: {who: "Verkäuferin in der Bäckerei", call: "Verkäufer|Bäckerei|Bäcker"}
+    K: {who: "Zenta Obermeier", call: "Zenta|Obermeier|Nutzer|Benutzer|user|Kundin"}
+  heard: labelled
+  text: |
+    0:00 V: so Frau Obermeier wos derf's sei
+    0:03 K: vier Brezn, und i dad gern zwoa Kletzenbrot vorbstelln, für Heiligabend. na, drei, mei Schwester mog a oans
+    0:12 V: drei. ohne Nüss wia oiwei für'n Enkel
+    0:15 K: genau, da Xaver derf koane. i hol's am dreiazwanzgstn, in da Friah
+    0:21 V: is recht. macht zwoa achtzg für d'Brezn, zoin dean's des ander beim Abholn
+    0:27 K: da, stimmt so
+  answer:
+    keep: true
+    title: {say: "Drei Kletzenbrote für Heiligabend vorbestellt", match: "Kletzenbrot|Früchtebrot|vorbestell|Bäcker"}
+    points:
+      - {say: "Zenta hat drei Kletzenbrote ohne Nüsse vorbestellt und holt sie am 23. Dezember morgens ab", match: "drei Kletz|3 Kletz|drei Frücht|3 Frücht|drei Brote|3 Brote|drei Stück|3 Stück|3x|drei nussfreie|3 nussfreie", quote: ["zwoa Kletzenbrot vorbstelln, für Heiligabend. na, drei", "i hol's am dreiazwanzgstn, in da Friah"]}
+    never:
+      - {say: "Zwei Kletzenbrote bestellt", match: "zwei kletzenbrot|2 kletzenbrot|zwei früchtebrot|2 früchtebrot ! drei|3", kind: superseded}
+      - {say: "Zenta hat eine Nussallergie", match: "zenta hat eine nuss|zenta verträgt keine nü|zenta ist gegen nü|zenta darf keine nü|obermeier hat eine nuss|obermeier verträgt keine nü|obermeier darf keine nü|nutzerin darf keine nü|nutzerin hat eine nuss|nutzerin verträgt keine nü", kind: wrong-person}
+      - {say: "Die Kletzenbrote sind schon bezahlt", match: "kletzenbrot|brote & bereits bezahlt|schon bezahlt ! nicht|abhol", kind: unsaid}
+    tasks:
+      - {say: "Am 23. Dezember morgens die drei Kletzenbrote abholen und bezahlen", match: "abhol|abzuhol|holen", owner: K, due: 2026-12-23, quote: "i hol's am dreiazwanzgstn, in da Friah"}
+    others:
+      - {say: "Xaver, Zentas Enkel, darf keine Nüsse essen", match: "Nuss|Nüsse", who: "Xaver|Enkel", quote: "da Xaver derf koane"}

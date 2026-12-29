@@ -61,16 +61,16 @@ def test_dream_sweep_declares_the_deployed_backend_sync_target_with_its_sync_oid
     assert not cap_hold['target']['uri'].split('/')[2].startswith('backend-sync-backfill-')
 
 
-def test_privacy_scrub_uses_the_production_backfill_invoker_and_audience():
+def test_privacy_scrub_uses_the_production_sync_invoker_and_audience():
     jobs = {job['name']: job for job in reconcile.load_manifest()['environments']['prod']['jobs']}
     scrub = jobs['recurring-voice-privacy-scrub']
     target = scrub['target']
     runtime_path = Path(__file__).resolve().parents[2] / 'deploy' / 'runtime_env.yaml'
     runtime = yaml.safe_load(runtime_path.read_text())
-    backfill = runtime['environments']['prod']['cloud_run']['services']['backend-sync-backfill']['env']
+    sync = runtime['environments']['prod']['cloud_run']['services']['backend-sync']['env']
     assert target['oidc'] == {
-        'audience': backfill['SYNC_TASKS_OIDC_AUDIENCE']['default'],
-        'service_account': backfill['SYNC_TASKS_INVOKER_SA']['default'],
+        'audience': sync['SYNC_TASKS_OIDC_AUDIENCE']['default'],
+        'service_account': sync['SYNC_TASKS_INVOKER_SA']['default'],
     }
     assert target['uri'] == target['oidc']['audience'].removesuffix('/v2/sync-jobs/run') + (
         '/v1/users/recurring-voice-privacy/sweep'
@@ -152,11 +152,22 @@ def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retire
         "frame-request-retention-hourly",
         "summary-auto-retry-sweep",
     }
-    # SCA-7911 step 2: two internal sweeps are declared ahead of their release apply.
+    # SCA-7911 step 2: internal sweeps are declared ahead of their release apply.
     assert set(prod_jobs) == PROD_DEPLOYED_JOBS | {
         "summary-auto-retry-sweep",
         "batch-stock-census-ages",
         "recurring-voice-privacy-scrub",
+        "conversations-v3-parts-sweep",
+    }
+    sweep = prod_jobs["conversations-v3-sweep"]
+    assert sweep["state"] == "ENABLED"
+    assert prod_jobs["conversations-v3-parts-sweep"] == {
+        **sweep,
+        "name": "conversations-v3-parts-sweep",
+        "schedule": "8-28/5,38-58/5 * * * *",
+        "state": "PAUSED",
+        "attempt_deadline": "120s",
+        "target": {**sweep["target"], "uri": sweep["target"]["uri"] + "-transcript-parts"},
     }
     for name in ("summary-auto-retry-sweep", "batch-stock-census-ages"):
         assert prod_jobs[name]["state"] == "ENABLED" and "lifecycle" not in prod_jobs[name]

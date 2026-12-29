@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart' show PairingChecks;
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
@@ -59,19 +60,17 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
     super.dispose();
   }
 
-  /// A missing Bluetooth (or, on Android 11 and older, location) permission goes through the one
-  /// global recovery prompt, [BluetoothGuidanceListener]: "Permissions required" with Open
-  /// Settings. This page never draws its own Bluetooth dialog (onboarding-home #12). Android's
-  /// Nearby devices block is the exception: the pairing card already carries its way out (Try Again
-  /// while Android can still ask, Open Settings once it will not), and the prompt covered it.
+  /// On iOS a missing Bluetooth permission goes through the one global recovery prompt,
+  /// [BluetoothGuidanceListener]: "Permissions required" with Open Settings. This page never draws its
+  /// own Bluetooth dialog (onboarding-home #12). Android's blocks (Nearby devices, or location on
+  /// Android 11 and older) stay on the pairing card, which carries its way out: Try Again while
+  /// Android can still ask, Open Settings once it will not. The prompt covered it.
   Future<void> _scanDevices() async {
-    void publishGuidance() {
-      if (mounted) unawaited(BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery));
-    }
-
     await _provider?.scanDevices(
-      onShowDialog: defaultTargetPlatform == TargetPlatform.android ? () {} : publishGuidance,
-      onShowLocationDialog: publishGuidance,
+      onShowDialog: () {
+        if (!mounted || defaultTargetPlatform == TargetPlatform.android) return;
+        unawaited(BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery));
+      },
     );
   }
 
@@ -92,8 +91,7 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
   Widget build(BuildContext context) {
     return Consumer<OnboardingProvider>(
       builder: (context, provider, child) {
-        final cantFind =
-            provider.deviceList.isEmpty && provider.enableInstructions && provider.pairingFailureReason == null;
+        final cantFind = provider.foundNothing;
         final notNow = widget.includeSkip
             ? OmiButton.tertiary(
                 key: const Key('find_devices_not_now'),
@@ -122,7 +120,17 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
             ),
             // Nothing found after a while: troubleshooting first, support last (onboarding-home #13).
             // The pairing guide has no support route, so Contact Support stays as a small link.
-            if (cantFind)
+            if (cantFind && OmiFreshScope.of(context)) ...[
+              const PairingChecks(),
+              const SizedBox(height: OmiSpacing.xl),
+              OmiButton(
+                key: const Key('find_devices_scan_again'),
+                label: context.l10n.tryAgain,
+                expand: true,
+                maxLines: null,
+                onPressed: _scanAgain,
+              ),
+            ] else if (cantFind)
               OmiEmptyState(
                 key: const Key('find_devices_none'),
                 glyph: Assets.images.omiWithoutRopeTurnedOff.image(width: 112, height: 112),

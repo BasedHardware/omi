@@ -19,6 +19,7 @@ from unittest.mock import MagicMock
 import pytest
 from google.cloud.exceptions import NotFound as BlobNotFound
 
+from database.conversation_effect_fence import AccountUnavailable
 from database.document_ids import document_id_from_seed
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.imports import limitless
@@ -661,6 +662,22 @@ def test_resumable_chunked_limitless_import_across_chunks_and_gcs_cleanup(store,
     assert final_state['processed_files'] == 5
     assert final_state['conversations_created'] == 5
     assert final_state.get('heartbeat_at') is not None
+
+
+def test_an_import_stops_without_a_notice_once_the_account_is_being_erased(store, monkeypatch, tmp_path):
+    zip_data = _zip_bytes({f'lifelogs/{FN_A}': _lifelog_md(), f'lifelogs/{FN_B}': _lifelog_md('Design review.')})
+    blob = ('syncing-local', f'imports/{UID}/job-erased.zip')
+    job = {'id': 'job-erased', 'uid': UID, 'status': 'pending', 'upload_bucket': blob[0], 'upload_blob': blob[1]}
+    client, _ref, _blobs, deleted_gcs = _setup_chunk_store(monkeypatch, tmp_path, zip_data, job)
+    save = MagicMock(side_effect=AccountUnavailable('erasing'))
+    monkeypatch.setattr(limitless.lifecycle_service, 'persist_imported_conversation', save)
+
+    result = asyncio.run(limitless.run_limitless_import_chunk('job-erased', firestore_client=client))
+
+    assert result == {'status': 'cancelled'}
+    assert save.call_count == 1, 'the second lifelog is not tried'
+    assert deleted_gcs == [blob], 'nothing resumes the job, so its archive goes too'
+    limitless.dispatch_notification.assert_not_called()
 
 
 def test_chunked_import_lease_takeover_after_crash_and_unexpired_lease_skip(store, monkeypatch, tmp_path):

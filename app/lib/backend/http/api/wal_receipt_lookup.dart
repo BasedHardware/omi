@@ -20,6 +20,73 @@ class _RecoveredJob extends _ReceiptDecision {
   final UploadFilesResult job;
 }
 
+/// The newest upload attempts, newest first, in one small file. They are not preferences: every
+/// preferences write re-encodes the whole plist, and every upload writes here.
+class _WalUploadAttempts {
+  static const _legacyPreference = 'recentWalUploadAttemptsV1';
+  static const _limit = 128;
+
+  Future<List<String>>? _loading;
+  List<String> _entries = const [];
+  List<String>? _stored;
+  Future<void> _writes = Future.value();
+
+  static Future<File> _file() async =>
+      File('${(await getApplicationDocumentsDirectory()).path}/wal_upload_attempts_v1.json');
+
+  Future<List<String>> read() async {
+    await (_loading ??= _load());
+    return _entries;
+  }
+
+  Future<List<String>> _load() async {
+    try {
+      final file = await _file();
+      if (await file.exists()) {
+        _stored = _entries = [...jsonDecode(await file.readAsString()) as List];
+      }
+    } catch (error) {
+      Logger.debug('WAL upload attempts unreadable: ${error.runtimeType}');
+    }
+    final legacy = SharedPreferencesUtil().getStringList(_legacyPreference);
+    if (legacy.isNotEmpty) {
+      // A file next to the preference means only its removal was lost.
+      if (_stored == null) _entries = legacy;
+      await _save();
+      if (_stored != null) await SharedPreferencesUtil().remove(_legacyPreference);
+    }
+    return _entries;
+  }
+
+  /// Completes once the file holds the change. A failed write never stops the upload: the hint only
+  /// saves bytes.
+  Future<void> update(List<String> Function(List<String> entries) change) async {
+    await read();
+    _entries = change(_entries).take(_limit).toList();
+    await _save();
+  }
+
+  Future<void> _save() => _writes = _writes.then((_) async {
+        final entries = _entries;
+        if (listEquals(entries, _stored)) return;
+        try {
+          final file = await _file();
+          final next = File('${file.path}.tmp');
+          await next.writeAsString(jsonEncode(entries), flush: true);
+          await next.rename(file.path);
+          _stored = entries;
+        } catch (error) {
+          Logger.debug('WAL upload attempts not saved: ${error.runtimeType}');
+        }
+      });
+}
+
+var _walUploadAttempts = _WalUploadAttempts();
+
+/// Forgets the loaded copy, as a restart does.
+@visibleForTesting
+void reloadWalUploadAttemptsForTesting() => _walUploadAttempts = _WalUploadAttempts();
+
 /// Persist a hint before sending. It can only cause a metadata lookup. The
 /// server derives the receipt from the authenticated owner and freshly hashed
 /// bytes. Keep successful hints through the later WAL-index commit.
@@ -32,33 +99,26 @@ class _WalUploadAttempt {
     key = sha256.convert(utf8.encode(jsonEncode([owner, url, names]))).toString();
   }
 
-  static const _preference = 'recentWalUploadAttemptsV1';
   static const _header = 'X-Omi-Wal-Receipt';
   final String owner;
   late final String key;
   late final Set<String> fileKeys;
   final List<File> files;
 
-  List<String> get _recent => SharedPreferencesUtil().getStringList(_preference);
   // V1 entries contain only the exact key. New entries also carry owner-scoped
   // filename hashes to measure overlap. They never authorize a receipt.
   bool _matches(String entry) => entry == key || entry.startsWith('$key:');
   Future<void> remember({bool disconnected = false}) async {
     final entry = [key, if (disconnected) 'offline', ...fileKeys].join(':');
-    final previous = _recent;
-    if (previous.isNotEmpty && previous.first == entry) return;
-    await SharedPreferencesUtil()
-        .saveStringList(_preference, [entry, ...previous.where((e) => !_matches(e)).take(127)]);
+    await _walUploadAttempts.update((entries) => [entry, ...entries.where((e) => !_matches(e))]);
   }
 
-  Future<void> forget() async {
-    await SharedPreferencesUtil().saveStringList(_preference, _recent.where((e) => !_matches(e)).toList());
-  }
+  Future<void> forget() => _walUploadAttempts.update((entries) => entries.where((e) => !_matches(e)).toList());
 
   static final _telemetry = WalBacklogTelemetry();
 
   Future<_ReceiptDecision> recover(String target) async {
-    final recent = _recent;
+    final recent = await _walUploadAttempts.read();
     final exact = recent.where(_matches).firstOrNull;
     if (exact == null) {
       if (recent.any((entry) => entry.split(':').skip(1).any(fileKeys.contains))) {

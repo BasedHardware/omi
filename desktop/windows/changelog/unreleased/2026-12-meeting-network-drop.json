@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "A short network drop no longer ends meeting capture: Omi reconnects by itself and keeps saving what is said, and tells you only if it cannot get back online."
+  ]
+}

@@ -2,6 +2,19 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Speaker IDs on merged conversation detail
+
+A gap between recording claims can restrict the owner's `GET /v1/conversations/{id}`
+response even when every transcript line falls inside a live claim. In that interval
+view, the reader keeps each line's stored `person_id` and numeric `speaker_id` only
+when it has verified the claims, no source is withheld, no deletion reaches the
+card and every line survives in order. A merge can renumber speakers, so the
+stored number can differ from the suffix of the original `speaker` label.
+
+This rule never restores IDs on partial or external views. The gap still hides
+the overview and media. Reading the card neither assigns a name nor teaches a voice.
+See the [merge readback tests](changes/2026-12-28-merged-speaker-detail.md).
+
 ## Explicit tags teach retained speaker voices
 
 Manual speaker receipts and their durable jobs can enroll a vector-only voice
@@ -19,6 +32,9 @@ a busy-gate 409 leaves no partial deletion. See
 [batch projection ordering](../batch-pipeline-serving.md#bounded-merge-head-wait)
 for the transactional settlement contract.
 See [quality, privacy and release contract](../runbooks/speaker-auto-enroll.md).
+
+When an owner deletes a conversation, the samples learned from it go too. See
+[voice samples and a deleted conversation](changes/2026-12-24-voice-samples-follow-delete.md).
 
 ## Recurring voice privacy scrub
 
@@ -467,7 +483,8 @@ sets it. Later repairs cannot certify unseen generations. Excluded members or fa
 make coverage partial; mobile then names only the available conversations. Budgets of 64
 members, 10,000 lines and 30 scopes bound each request: a recording over them offers only the
 open conversation (partial); an over-budget selection or open conversation fails with 413 before
-writes. Transactions recheck visibility.
+writes. Transactions recheck visibility. Deletion records are read for the open conversation and every member
+([details](changes/2026-12-25-speaker-view-conversation-check.md)).
 Each member commits its own receipt after whole-request prevalidation and a transactional
 voice fence. The response reports successes and failures per member, so mobile rolls back
 only failed members after a late conflict. Identical recording retries are read-only and

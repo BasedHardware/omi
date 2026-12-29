@@ -60,6 +60,8 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	chunks[0].ReceivedAt = time.Unix(110, 0)
 	var observed []float64
 	writer.ObserveAmbientText = func(seconds float64) { observed = append(observed, seconds) }
+	var captured []time.Duration
+	writer.ObserveCaptureText = func(wait, late time.Duration) { captured = append(captured, wait, late) }
 	if err := writer.Flush(ctx, a, row, chunks); err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +98,9 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	}
 	if ops["flush/write"] != 2 || !slices.Equal(observed, []float64{90}) {
 		t.Fatalf("first committed text: %v", observed)
+	}
+	if want := []time.Duration{99 * time.Second, 9 * time.Second}; !slices.Equal(captured, want) {
+		t.Fatalf("capture to first committed text = %v, want %v", captured, want)
 	}
 	if _, err := ref.Delete(ctx); err != nil {
 		t.Fatal(err)

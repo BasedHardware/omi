@@ -3,7 +3,12 @@
 from copy import deepcopy
 from unittest.mock import MagicMock
 
+import pytest
+
 from database import users
+from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures('direct_account_writes')
 
 
 class FieldMergeDocument:

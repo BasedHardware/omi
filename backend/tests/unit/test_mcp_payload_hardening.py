@@ -331,6 +331,56 @@ def test_hosted_daily_summaries_are_capped_but_rest_handler_keeps_whole_pages(mo
     assert seen == [row['date'] for row in summaries]
 
 
+def _chat(monkeypatch, texts):
+    rows = [{'id': f'm{i}', 'text': text, 'sender': 'ai', 'type': 'text'} for i, text in enumerate(texts)]
+    monkeypatch.setattr(
+        other.chat_db,
+        'get_messages',
+        lambda uid, *, limit, offset, **_: [dict(r) for r in rows[offset : offset + limit]],
+    )
+    return rows
+
+
+def _drain_chat():
+    pages, arguments = [], {}
+    while True:
+        page = registry.execute_tool(OWNER, 'get_chat_messages', arguments)
+        assert tool_response_serialized_chars(page) <= CAP
+        pages.append(page['messages'])
+        if 'next_cursor' not in page:
+            return pages
+        arguments = {'cursor': page['next_cursor']}
+
+
+def test_hosted_chat_messages_are_capped_but_rest_handler_keeps_whole_pages(monkeypatch):
+    rows = _chat(monkeypatch, ['r' * 9_000] * 60)
+    pages = _drain_chat()
+    assert len(pages) > 2
+    assert [m['id'] for page in pages for m in page] == [row['id'] for row in rows]
+    assert all(m['text'] == 'r' * 9_000 for page in pages for m in page)
+    assert len(other.get_chat_messages(OWNER, {})['messages']) == 50
+
+
+def test_short_hosted_chat_page_is_whole_and_has_no_cursor(monkeypatch):
+    _chat(monkeypatch, ['short reply'] * 50)
+    page = registry.execute_tool(OWNER, 'get_chat_messages', {})
+    assert len(page['messages']) == 50 and 'next_cursor' not in page
+    _chat(monkeypatch, [])
+    assert registry.execute_tool(OWNER, 'get_chat_messages', {}) == {'messages': []}
+
+
+@pytest.mark.parametrize(
+    'giant', ['x' * 200_000, '한' * 30_000, 'x' * 40_000 + '"' * 40_000], ids=['plain', 'korean', 'uneven']
+)
+def test_one_chat_message_over_the_budget_is_shortened_and_paging_moves_on(monkeypatch, giant):
+    _chat(monkeypatch, ['before', giant, 'after'])
+    messages = [m for page in _drain_chat() for m in page]
+    assert [m['id'] for m in messages] == ['m0', 'm1', 'm2']
+    assert (messages[0]['text'], messages[2]['text']) == ('before', 'after')
+    shortened = messages[1]['text'].removesuffix('... [message shortened]')
+    assert shortened != messages[1]['text'] and giant.startswith(shortened) and len(shortened) > 5_000
+
+
 # -- create_memories time budget ----------------------------------------------
 
 

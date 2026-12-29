@@ -13,7 +13,7 @@ http.Response _detail(int status, String detail) => http.Response('{"detail": "$
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('"no suitable update" 404 means nothing newer for this device on the CV1 firmware page', () async {
+  test('"no suitable update" 404 means nothing newer for this device on the firmware page', () async {
     // Every released backend answers a pendant with no newer eligible release this way.
     final answer = latestFirmwareAnswer(_detail(404, _noNewer), noNewerAsUpToDate: true);
 
@@ -58,7 +58,7 @@ void main() {
     expect(answer!['version'], '3.0.22');
   });
 
-  group('OpenGlass and the connection check read every answer as main does', () {
+  group('the connection check of other devices reads every answer as main does', () {
     final responses = <String, http.Response?>{
       '404 no suitable update': _detail(404, _noNewer),
       '404 device not found': _detail(404, 'Device not found'),
@@ -84,34 +84,16 @@ void main() {
       });
     });
 
-    test('the "no suitable update" 404 gives Glass no release to install', () {
-      final answer = latestFirmwareAnswer(_detail(404, _noNewer)) ?? {};
-      expect(answer, isEmpty);
-      expect(_mainGlassRelease(answer), isNull, reason: 'the OTA page gets no version or download URL');
-    });
-
     test('a valid Glass release keeps its version, download URL and changelog', () {
       expect(_mainGlassRelease(latestFirmwareAnswer(_glassRelease)!),
           {'version': '2.4.0', 'download_url': 'https://example.test/g.zip', 'changelog': 'Faster photos\nFixes'});
     });
 
-    test('only the CV1 firmware page asks for the up-to-date reading', () {
-      for (final path in ['lib/providers/device_provider.dart', 'lib/pages/home/omiglass_ota_update.dart']) {
-        final source = File(path).readAsStringSync();
-        expect(source.contains('noNewerAsUpToDate'), isFalse, reason: path);
-        expect(source.contains('firmwareNoNewer'), isFalse, reason: path);
-        expect(source.contains('isNoNewerFirmware'), isFalse, reason: path);
-      }
+    test('only the firmware page and OpenGlass ask for the up-to-date reading', () {
+      final provider = File('lib/providers/device_provider.dart').readAsStringSync();
+      expect(provider.contains('noNewerAsUpToDate: _isOmiGlassDevice'), isTrue);
       final callers = File('lib/pages/home/firmware_mixin.dart').readAsStringSync();
-      expect(callers.contains('isCv1FirmwareModel(deviceModelNumber)'), isTrue);
-    });
-
-    test('only the CV1 model numbers the backend knows get the up-to-date reading', () {
-      expect(isCv1FirmwareModel('Omi CV 1'), isTrue);
-      expect(isCv1FirmwareModel('nrf5340'), isTrue);
-      for (final model in ['Omi DevKit 2', 'Friend DevKit 1', 'Friend', 'OMI Glass', 'OmiGlass', 'OpenGlass']) {
-        expect(isCv1FirmwareModel(model), isFalse, reason: model);
-      }
+      expect(callers.contains('noNewerAsUpToDate: true'), isTrue);
     });
   });
 }

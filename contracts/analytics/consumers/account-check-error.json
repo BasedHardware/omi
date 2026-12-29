@@ -1,0 +1,13 @@
+{
+  "id": "account-check-error",
+  "kind": "question",
+  "owner": "kodjima33",
+  "events": [
+    "accountCheckErrorShown"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "How many people see \"Something went wrong\" with Try Again right after signing in or opening the app, because the account check failed, and why? A session reason on a new sign-in is the race this event was added for.",
+  "zero_policy": "Zero is expected on builds without the event. On newer builds a low count is healthy; events wait for the consent screen, so people who leave before it are not counted.",
+  "query": "contracts/analytics/consumers/account-check-error.sql",
+  "posthog_query": "SELECT properties['reason'], count(), count(DISTINCT person_id) FROM events WHERE event = 'Account Check Error Shown' AND properties['$app_namespace'] = '{app_namespace}' AND coalesce(properties['app_build'], properties['build_number']) = '{build_number}' GROUP BY properties['reason']"
+}

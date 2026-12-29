@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "table_version": "ja-modulate-1218",
+  "table_version": "he-soniox-1225",
   "selection": "ordered",
   "gpu_floor_percent": 0.0,
   "routes": {
@@ -139,6 +139,21 @@
           "route": "soniox",
           "quality_tier": "accepted",
           "quality_source": "public_eval_1127"
+        },
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        }
+      ]
+    },
+    {
+      "language_class": "he",
+      "options": [
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "synthetic_he_1225"
         },
         {
           "route": "modulate",

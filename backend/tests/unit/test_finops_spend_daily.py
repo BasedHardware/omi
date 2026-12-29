@@ -807,11 +807,10 @@ def test_backfill_bounds_and_warnings(modules, monkeypatch, capsys):
         entry.dates_for_run(today, None, '', '2026-09-01')
     with pytest.raises(SystemExit, match='not settled'):
         entry.dates_for_run(today, None, '', '2026-11-07')
-    import subprocess
 
     monkeypatch.setattr(
-        subprocess,
-        'run',
+        entry,
+        '_run_producer',
         lambda *a, **k: SimpleNamespace(
             returncode=0,
             stdout='ok',
@@ -851,7 +850,7 @@ def test_backfill_lease_contention_is_incomplete_until_owner_finishes(modules, m
         return present
 
     monkeypatch.setattr(entry, 'load_present_days', discover)
-    monkeypatch.setattr(entry, 'subprocess_run', lambda date: runs.append(date) or 0)
+    monkeypatch.setattr(entry, 'subprocess_run', lambda date, **kwargs: runs.append(date) or 0)
     monkeypatch.setattr(entry, 'release_lease', releases.append)
     assert entry.main() != 0
     assert reads == [(day, day)]
@@ -938,7 +937,10 @@ def test_book_only_load_writes_only_that_dates_plan_book(modules, monkeypatch, t
         loader, 'load_plan_revenue', lambda rows, dates, snap, *a: loaded.append((rows, dates, snap)) or len(rows)
     )
     book = {'plan': 'unlimited_v2', 'paying_subs': 3, 'trialing_subs': 1, 'mrr_usd': 90.0, 'arpu_usd': 30.0}
-    write(tmp_path / 'stripe_plan_mrr.json', {'by_plan': [book, dict(book, plan='unmapped:price_x')]})
+    write(
+        tmp_path / 'stripe_plan_mrr.json',
+        {'by_plan': [book, dict(book, plan='unmapped:price_x')], 'snapshot_date': '2026-12-18'},
+    )
     import sys
 
     argv = ['load_bigquery.py', '--raw', str(tmp_path), '--run-id', 'book-only_r', '--book-only', DAY]
@@ -947,9 +949,9 @@ def test_book_only_load_writes_only_that_dates_plan_book(modules, monkeypatch, t
     [(rows, dates, snap)] = loaded
     assert dates == [DAY]
     assert [(r['date'], r['plan'], r['mrr_usd'], r['run_id']) for r in rows] == [
-        (DAY, 'unlimited_v2', 90.0, 'book-only_r')
+        ('2026-12-18', 'unlimited_v2', 90.0, 'book-only_r')
     ]
-    assert rows[0]['snapshot_date'] == snap
+    assert rows[0]['snapshot_date'] == '2026-12-18'
 
 
 def test_spend_only_load_writes_no_unit_cost_drivers_or_mrr_rows(modules, monkeypatch, tmp_path):
@@ -1132,11 +1134,12 @@ def test_spend_backfill_window_and_cli(modules, monkeypatch):
     assert entry.spend_window(today, '2026-10-01') == ('2026-10-01', '2026-11-26')
     with pytest.raises(SystemExit, match='not settled'):
         entry.spend_window(today, '2026-11-27')
-    import subprocess
 
     seen = []
     monkeypatch.setattr(
-        subprocess, 'run', lambda argv, **k: seen.append(argv) or SimpleNamespace(returncode=0, stdout='', stderr='')
+        entry,
+        '_run_producer',
+        lambda argv, **k: seen.append(argv) or SimpleNamespace(returncode=0, stdout='', stderr=''),
     )
     assert entry.subprocess_run('2026-11-26', backfill_from='2026-10-01', spend_only=True) == 0
     assert seen[0][2:] == ['--date', '2026-11-26', '--load', '--backfill-from', '2026-10-01', '--spend-only']
@@ -1159,8 +1162,8 @@ def test_gap_fill_trusts_only_same_run_or_spend_only_billing(modules, monkeypatc
 def test_spend_backfill_releases_its_lease_even_when_the_run_raises(modules, monkeypatch):
     entry = load('cloudrun_entry')
     released = []
-    monkeypatch.setattr(entry, 'acquire_lease', lambda key: True)
-    monkeypatch.setattr(entry, 'release_lease', released.append)
+    monkeypatch.setattr(entry, 'acquire_lease', lambda key: 123)
+    monkeypatch.setattr(entry, 'release_lease', lambda key, generation: released.append((key, generation)))
 
     def boom(*a, **k):
         raise TimeoutError('child timeout')
@@ -1168,7 +1171,7 @@ def test_spend_backfill_releases_its_lease_even_when_the_run_raises(modules, mon
     monkeypatch.setattr(entry, 'subprocess_run', boom)
     with pytest.raises(TimeoutError):
         entry.run_spend_backfill('2026-10-01', '2026-11-26')
-    assert released == [entry.SPEND_BACKFILL_LEASE]
+    assert released == [(entry.SPEND_BACKFILL_LEASE, 123)]
 
 
 def test_retry_after_survives_provider_subprocess_boundary(modules, monkeypatch):
@@ -1359,6 +1362,12 @@ def test_margin_daily_never_sums_a_mixed_basis_day_and_needs_the_stripe_split(mo
         " AND (in_all_in OR in_margin_basis)) = 0)"
     )
     assert "IF(%s, SUM(IF(in_margin_basis, usd, 0)), NULL)" % current in sql
+    assert "cost.complete AND (cost.date < DATE '2026-12-01' OR revenue.mrr_usd IS NOT NULL) AS complete" in sql
+    # Bare names in HAVING would nest the MAX aliases inside COUNTIF in BigQuery.
+    assert (
+        "HAVING date < DATE '2026-12-01' OR COUNTIF(plans.trial_credit_usd_day IS NULL "
+        "OR plans.trial_credit_organic_delta_usd_day IS NULL OR plans.prepaid_revenue_usd_day IS NULL) = 0"
+    ) in " ".join(sql.split())
     assert "COUNTIF(source = 'mercury') > 0" in sql
     assert "COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete" in sql
     assert "SUM(IF(in_all_in, usd, 0))" in sql
@@ -1858,3 +1867,13 @@ def test_subscription_fee_line_takes_the_recognized_figure_when_present(modules,
     assert rows['stripe_fees_subscription']['usd'] == pytest.approx(61.25)
     assert 'billing period' in rows['stripe_fees_subscription']['note']
     assert rows['stripe_fees_other']['usd'] == pytest.approx(10.0)
+
+
+def test_invoice_follows_daily_read_units_or_preserves_existing_days(modules):
+    units = {f'2026-12-{i:02d}': 1 for i in range(1, 32)}
+    units['2026-12-01'] = 280
+    share = modules.assemble.pinecone_invoice_share
+    assert share('2026-12-23', 10, units) == pytest.approx(1)
+    assert sum(share(d, 10, units) for d in units) == pytest.approx(310)
+    del units['2026-12-01']
+    assert share('2026-12-23', 10, units) is None

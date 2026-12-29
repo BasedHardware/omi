@@ -126,8 +126,13 @@ func closeSample(a, b float64) bool {
 	return math.Abs(a-b) <= 2*max(math.Nextafter(a, math.Inf(1))-a, math.Nextafter(b, math.Inf(1))-b)
 }
 
-func (f frame) invalid(framed bool, total int) bool {
-	return f.Start == nil || f.Sequence == nil || f.Gap == nil || f.Samples == nil || *f.Start < 0 || *f.Start >= 1e11 || *f.Samples < 0 || *f.Samples > pb.Limit/2-total || framed && *f.Samples == 0
+func (f frame) invalid(framed, streaming bool, total int) bool {
+	return f.Start == nil || f.Sequence == nil || f.Gap == nil || f.Samples == nil || *f.Start < 0 || *f.Start >= 1e11 || *f.Samples < 0 || *f.Samples > math.MaxInt/pb.Rate-total || framed && *f.Samples == 0 || !streaming && *f.Samples > pb.Limit/2-total
+}
+
+func (f frame) follows(previous int64, end float64) bool {
+	delta := *f.Start - end
+	return *f.Sequence > previous && delta >= -0.001 && *f.Gap == (math.Abs(delta) > 0.002)
 }
 
 func frameEntries(c chunk, frames []frame, rate int, framed bool, gaps, samples int) ([]chunk, error) {
@@ -136,11 +141,11 @@ func frameEntries(c chunk, frames []frame, rate int, framed bool, gaps, samples 
 	var end float64
 	total, missing := 0, 0
 	for i, f := range frames {
-		if f.invalid(framed, total) {
+		if f.invalid(framed, c.streaming, total) {
 			return nil, pb.ErrInvalid
 		}
 		start, n := *f.Start, *f.Samples
-		if i > 0 && (*f.Sequence <= previous || start-end < -0.001 || *f.Gap != (math.Abs(start-end) > 0.002)) {
+		if i > 0 && !f.follows(previous, end) {
 			return nil, pb.ErrInvalid
 		}
 		previous, end = *f.Sequence, start+float64(n)/float64(rate)
@@ -165,7 +170,10 @@ func frameEntries(c chunk, frames []frame, rate int, framed bool, gaps, samples 
 		c.span = doc{"start": start, "samples": int64(count), "sample_rate": int64(pb.Rate)}
 		entries = append(entries, c)
 	}
-	if gaps >= 0 && missing != gaps || samples >= 0 && samples != total || rendition(total, rate) > pb.Limit/2 {
+	if gaps >= 0 && missing != gaps || samples >= 0 && samples != total {
+		return nil, pb.ErrInvalid
+	}
+	if !c.streaming && rendition(total, rate) > pb.Limit/2 {
 		return nil, pb.ErrInvalid
 	}
 	for i := range entries {
@@ -185,5 +193,6 @@ func (s Chunks) projectedFrames(ctx context.Context, uid, rid string, c chunk) (
 	if err != nil {
 		return nil, err
 	}
+	c.streaming = s.streaming
 	return frameEntries(c, frames, r.Rate, true, -1, r.Samples)
 }

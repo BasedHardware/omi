@@ -110,6 +110,8 @@ class WorkItem:
     receipt_clock_group: str | None = None  # Relative Home placement within a single estimated-time upload.
     live_receipt_overlap_samples: tuple[int, ...] = ()  # Flat [start, end) pairs, on the original sample clock.
     journal_generation: int | None = None
+    # ``capture_at`` is the receipt time: the recorder's clock was reset. Every job row says so, true or false.
+    capture_clock_reset: bool = False
 
     @classmethod
     def from_dict(cls, value: dict) -> 'WorkItem':
@@ -131,6 +133,8 @@ class WorkItem:
             value.pop('capture_source_conversation_id')
         if self.receipt_clock_group is None:
             value.pop('receipt_clock_group')
+        if include_nulls and not self.capture_clock_reset:
+            value.pop('capture_clock_reset')
         if self.source_reuse_key is None:
             value.pop('source_reuse_key')
         if self.source_alias_of is None:

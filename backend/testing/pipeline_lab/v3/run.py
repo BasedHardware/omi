@@ -50,7 +50,6 @@ from testing.pipeline_lab.v3.product import (
     clear_admission,
     install_action_item_ids,
     install_attribution,
-    install_emulator_size_errors,
     install_planner_trace,
     TRACE_ENV,
     read_v3_rows,
@@ -316,7 +315,6 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
         if clock.mode == 'sim':
             install_action_item_ids(stack, spec.day_start.isoformat())
         install_attribution(stack)
-        install_emulator_size_errors(stack)
         install_planner_trace(stack, trace_target)
         stack.enter_context(installed_clock(clock, product_monotonic=clock.mode == 'sim'))
         if any(d.get('name') == 'typesense_unavailable' for d in env.decisions.rows):

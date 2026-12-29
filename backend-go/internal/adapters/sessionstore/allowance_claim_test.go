@@ -133,6 +133,27 @@ func TestGoAdmitsWhatTheEdgeAllowedForEveryOwnerState(t *testing.T) {
 	}
 }
 
+// Held audio carries no reservation and admitted audio carries exactly its own,
+// so retiring or settling a held row can never credit seconds that were not charged.
+func TestHeldAudioNeverCarriesAReservation(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	for i := range 4 {
+		admitClaimed(t, s, "free", float64(1000*(i+1)), 300, metered(600))
+	}
+	var held, both, admitted, reserved int
+	if err := s.pool.QueryRow(t.Context(), `SELECT
+ count(*) FILTER (WHERE ready_at='infinity'),
+ count(*) FILTER (WHERE ready_at='infinity' AND COALESCE(metadata ? 'free_reserved',false)),
+ count(*) FILTER (WHERE ready_at<>'infinity'),
+ count(*) FILTER (WHERE ready_at<>'infinity' AND (metadata->>'free_reserved')::float8=300)
+ FROM session_chunks WHERE uid='free'`).Scan(&held, &both, &admitted, &reserved); err != nil {
+		t.Fatal(err)
+	}
+	if held != 2 || both != 0 || admitted != 2 || reserved != 2 {
+		t.Fatalf("held %d (%d reserved), admitted %d (%d reserved); want 2 (0), 2 (2)", held, both, admitted, reserved)
+	}
+}
+
 func TestMeteredClaimAdmitsOnlyWithinTheEdgeRemainderAcrossUploads(t *testing.T) {
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	admitClaimed(t, s, "free", 1000, 300, metered(600))
@@ -281,7 +302,7 @@ func processFor(t *testing.T, s *Store, uid, key string, now time.Time) (string,
 
 func leftFor(t *testing.T, s *Store, uid string, now time.Time) (float64, bool) {
 	t.Helper()
-	left, known, err := ownerLeft(t.Context(), s.pool, uid, AudioPlan{Now: now})
+	left, known, err := ownerLeft(t.Context(), s.pool, uid, AudioPlan{Now: now}.period(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,5 +411,28 @@ func TestAPaidReleaseWithNoDecisionStillReleasesEverything(t *testing.T) {
 	})
 	if err != nil || state != "processing" || seconds != 600 {
 		t.Fatalf("paid release = %q %v %v", state, seconds, err)
+	}
+}
+
+// The edge answers for one recording of a Free owner with minutes left. What the owner's uploads may still use
+// stays the number the last upload was signed with.
+func TestAFundedRecordingIsNotHeldAndLeavesTheUploadDecisionAlone(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{recordOwner: {}})
+	admitClaimed(t, s, recordOwner, 10, 5, metered(600))
+	for start, want := range map[float64]struct {
+		claim *session.AllowanceClaim
+		held  float64
+	}{100: {funded, 0}, 5000: {nil, 1}} {
+		if _, err := admitRecord(t, s, s.queue, session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.NativeRecord, Allowance: want.claim,
+			RecordRanges: []session.RecordRange{{Start: start, End: start + 1, Revision: 1}}}, recordChunk(start, "clip", "recording")); err != nil {
+			t.Fatal(err)
+		}
+		var held float64
+		if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM session_chunks WHERE capture_start_s=$1 AND ready_at='infinity'`, start).Scan(&held); err != nil || held != want.held {
+			t.Fatalf("recording at %v: held %v, want %v: %v", start, held, want.held, err)
+		}
+	}
+	if allowed, reserved := reservedSeconds(t, s, recordOwner, "claim:"+claimMonth), reservedSeconds(t, s, recordOwner, "monthly:"+claimMonth); allowed != 600 || reserved != 5 {
+		t.Fatalf("decision %v and %v reserved, want 600 and 5", allowed, reserved)
 	}
 }

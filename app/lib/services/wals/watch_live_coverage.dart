@@ -85,14 +85,17 @@ class WatchLiveCoverage {
       }
       final file = File('${(await directory()).path}/watch_live_coverage.json');
       final tmp = File('${file.path}.tmp');
-      final encoded =
-          await offUiIsolate(() => jsonEncode(payload), size: payload.toString().length, threshold: 16 * 1024);
-      await tmp.writeAsString(encoded, flush: true);
+      await tmp.writeAsString(await _encode(payload), flush: true);
       await tmp.rename(file.path);
     });
     _tail = work.catchError((_) {});
     return work;
   }
+
+  // Static, so the worker receives only [payload]: next to `_tail` the closure
+  // would also carry this object's pending future, which cannot cross isolates.
+  static Future<String> _encode(Map<String, dynamic> payload) =>
+      offUiIsolate(() => jsonEncode(payload), size: payload.toString().length, threshold: 16 * 1024);
 
   static List<(double, double)> _subtractInterval(List<(double, double)> ranges, double pStart, double pEnd) {
     final remaining = <(double, double)>[];

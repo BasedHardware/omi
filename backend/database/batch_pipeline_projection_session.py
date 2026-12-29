@@ -41,6 +41,7 @@ from database.privacy_ttl_cache import ttl_seconds
 
 from database.sync_ledger import sync_content_ledger_ref, LEDGER_RETENTION_DAYS
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
+from utils.batch_pipeline.projection_receipts import followup_receipt
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.input_retention import INPUT_AGE_DELETED_FIELD, age_deleted
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim
@@ -147,6 +148,69 @@ def check_retained_target(client, transaction, binding):
             raise ProjectionBlocked('retained without transcription')
 
 
+class ProjectedOutputDeleted(ProjectionBlocked):
+    """The canonical output is explicitly deleted. A missing row still retries."""
+
+
+def visible_outputs(
+    client,
+    transaction,
+    binding: ProjectionBinding,
+    receipts,
+    *,
+    source_deleted=False,
+    rows_out=None,
+    notes_outputs=None,
+) -> tuple[list[str], list[str]]:
+    """Earlier receipt IDs can have become bridge donors. Follow the same
+    server redirects, retaining only visible canonical IDs."""
+    # Both full and partial completion pass their aggregated receipts here.
+    if source_deleted or any(receipt.get('disposition') == 'source_deleted' for receipt in receipts):
+        if not projection_source_deleted_enabled():
+            raise ProjectionBlocked('privacy disposition requires a source deletion tombstone')
+        return [], []
+    mapped = []
+    outputs = (
+        (output, part.get('backlog_release'))
+        for part in receipts
+        for output in (part.get('size_rollover_outputs') or [part])
+    )
+    for receipt, released in outputs:
+        cid = receipt.get('conversation_id')
+        original_id = cid
+        seen = set()
+        while cid:
+            if cid in seen or len(seen) >= 128:
+                raise ProjectionBlocked('projection redirect cycle or bound exceeded')
+            seen.add(cid)
+            row = (
+                client.collection('users')
+                .document(binding.owner_id)
+                .collection('conversations')
+                .document(cid)
+                .get(transaction=transaction)
+                .to_dict()
+                or {}
+            )
+            if row.get('deleted') and not row.get('sync_merged_into'):
+                raise ProjectedOutputDeleted('projected conversation deleted')
+            if not row:
+                raise ProjectionBlocked('projected conversation deleted')
+            target = row.get('sync_merged_into')
+            if rows_out is not None and (not target or cid == binding.target_conversation_id):
+                rows_out[cid] = row
+            if not target:
+                break
+            cid = target
+        if cid:
+            if notes_outputs is not None and not released:
+                notes_outputs.add(cid)
+            mapped.append((cid, receipt['created'] and cid == original_id))
+    new = sorted({cid for cid, created in mapped if created})
+    updated = sorted({cid for cid, created in mapped if not created})
+    return new, updated
+
+
 class ProjectionSession:
     capture_followup_privacy = False
     capture_followup_privacy_from_snapshot = False
@@ -202,9 +266,9 @@ class ProjectionSession:
     def receipt(self) -> dict:
         parts = self.entry.get('projection_parts') or {}
         if self.part_index is not None and parts:
-            return parts.get(str(self.part_index)) or {}
+            return followup_receipt(self.entry, parts.get(str(self.part_index)) or {})
         receipt = self.entry.get('projection') or {}
-        return {} if receipt.get('privacy_control_only') else receipt
+        return {} if receipt.get('privacy_control_only') else followup_receipt(self.entry, receipt)
 
     def write_receipt(self, transaction, receipt) -> bool:
         """Write the receipt and return a sibling hold transition for post-commit logging."""
@@ -424,12 +488,6 @@ class ProjectionSession:
             if settling_deletion:
                 # Every input passed: the refusing deletion was an output, never proof for this row.
                 raise DeletedTargetRefused('privacy disposition requires a source deletion tombstone')
-        # After the account guard, so an account-level reason still wins: a revoked journal
-        # generation settles as RECORDING_PRIVACY_CHANGED, a hold reason.
-        if self.job.get('journal_generation') is not None:
-            from database.pendant_journal_intake import check_journal_generation
-
-            check_journal_generation(self.client, transaction, self.binding.owner_id, self.job['journal_generation'])
         for output in sorted(outputs):
             try:
                 self.guard(transaction, [output])
@@ -631,7 +689,7 @@ class ProjectionSession:
         repeat_only = assigned.get('_sync_lineage_repeat_only', False)
         historical = all(historical_tier.is_historical(row) and not row.get('idle_backlog') for row, _ in outputs)
         silent = (self.job.get('speech_redrive') or {}).get('silent') is True
-        if silent and assigned.get('id') and not superseded:
+        if silent and assigned.get('id') and not superseded and not repeat_only:
             # Same assignment transaction: even a previously queued enrichment
             # must observe the silent revision. A later normal append gets a new
             # revision and resumes its ordinary derived effects.
@@ -669,6 +727,7 @@ class ProjectionSession:
                 and not historical
             ),
         }
+        receipt = followup_receipt(self.entry, receipt)
         from database.batch_pipeline_source_reuse import claim
 
         claim(

@@ -2,12 +2,26 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outline cache controls](../runbooks/conversation-flex-replay.md#outline-cache-controls) for the gateway wire contract and rollback.
 
+## Recovery task origin
+
+Reconcile tasks inherit optional `origin: "sweep"` for age checks on summaries and created deliveries.
+
+## Transcript cleanup
+
+The internal `POST /v1/conversations-v3/sweep-transcript-parts` takes the sweep's service OIDC
+token and no input. It returns `{"outcome":"finished"}` after one successful page or HTTP 500 if
+setup or cleanup fails or reclamation is disabled. See the [change note](changes/2026-12-27-v3-parts-sweep.md).
+
 ## Day pagination and reconcile reads
 
 Python `FIRESTORE_READ_LEVERS` default to 100. Use 0 to revert. Only when `conversation_day_list_cursor` echoes `X-Omi-Day-Cursor: 1` can the client resume via `X-Omi-Next-Cursor`. Send cumulative offset for fallback. Off ignores cursors. Home unchanged.
+A commit reads the deletion marker of every recording that joins a conversation. [Rules](changes/2026-12-26-builder-reads-the-deletion-marker.md).
 `conversation_reconcile_snapshot_reuse` lets the first `lean_builder_pass` load reuse pending snapshots of linked sources. Retries read fresh. Commit checks lease, revisions and tombstones. [Checks](changes/2026-12-19-firestore-origin-reads.md).
 
 Exports omit deleted spans, require claims for pending sources and set `export_complete: false` for unknown bounds. [Rules](changes/2026-12-23-interval-disclosure.md).
+Installed apps read only what an owner kept of a recording. [Rules](changes/2026-12-24-app-reads-deleted-pieces.md).
+So do MCP and the developer API. [Rules](changes/2026-12-25-mcp-developer-deleted-pieces.md).
+A card's delete mark commits with `deleted_spans` on its recordings, or with `send_blocked_spans` while its erasure waits. [Rules](changes/2026-12-24-card-delete-one-commit.md).
 
 ## Correcting an early title from the first notes
 
@@ -219,12 +233,38 @@ starting at or after that elapsed time starts a separate v3 stretch. Set the
 value to `0` or `off` to disable the cap. See the
 [v3 runbook](../runbooks/conversations-v3.md) for bounds and rollout readback.
 
-`CONVERSATIONS_V3_LIVE_TITLE=on` is the default for v3 builder runtimes.
-Set it to `off` to stop new automatic title previews. An open, untitled derived
-row becomes eligible after 180 seconds of transcribed speech, with overlapping
-segments counted once. Its durable claim limits it to one title-only provider
-attempt. The builder publishes the preview through `structured.title` while the
-row is live. User titles and the final outline take precedence.
+### Early recording names
+
+`CONVERSATIONS_V3_LIVE_TITLE=on` enables the quiet task. Set it to `off` to stop scheduling,
+claims and publication. Python and Go recording commits wake the same builder. Its projection
+reserves one named task on the builder queue for `finished_at` plus 60 seconds. Late words can
+be due immediately. The task rechecks the deadline and moves it if speech continued.
+The model reads up to 6,000 o200k tokens of transcript. For longer recordings it reads the first
+and last 3,000. Allow 200 tokens for framing and 80 for the reply. The prompt asks for a title of up to
+7 words and a gist under 60 characters. Up to 120 and 160 characters are accepted.
+
+`POST /v1/conversations-v3/early-name` requires task OIDC. The payload holds `uid`, `cid`,
+`revision` and `due` (Unix seconds). The row's `v3_early_name` map holds the wake, claimed
+revision and word count, first publication time, paid word count, covered revision and encrypted
+gist. It also carries the source speech revisions and landing times in recording order.
+One attempt per input, refunded only for a missing gateway lane. A crash after the claim
+waits for new words. A crash before the task exists is repaired by the builder's own redelivery:
+it plans the same open row and submits the same task name. If words landed that the card does not
+show yet, the task drops its wake, and the builder pass those words are owed plans the next one. A rewrite needs half as many
+words again as the last saved name read, and at least 20. Smaller additions renew coverage after quiet without
+moving that word count. A failed or refused call does not move it either, and waits for new words.
+
+`GET /v1/conversations/live` and `GET /v1/conversations/live/preview` expose the open title
+and project the current gist into `structured.overview` only for matching revisions.
+Preview reads existing admission without renewing it. The gist stays separate from stored notes.
+`database/early_name_budget.py` holds two limits per UTC day, shared by all processes: $8.50 for names and
+$1 for preview polls (Python and Go). A task is paid before it is created and again for each retry. A model
+call reserves its largest cost first. Past the poll limit the preview answers like an account without v3,
+so Mac and web keep their ordinary list. Without an answer from Redis both limits count as reached.
+A finished card keeps `first_due` (its first quiet deadline) and `first_at` (its first early name).
+An owner edit wins. The final outline can correct a draft on a cache miss.
+
+See the [rollout note](changes/2026-12-27-early-recording-names.md).
 
 `CONVERSATIONS_V3_BATCH_COMMIT_READS=on` is the default. The projection commit uses
 transactional BatchGet chunks for input revisions, tombstones, and new-target existence
@@ -247,6 +287,8 @@ wake per committed pass and every settlement deadline. An earlier settlement rep
 C3 names continuations `-<minute>-unvisited` or `-backoff-<expiry second>`.
 Write wakes and slot follow-ups carry optional `c1_cohort` (`on` or `passes`) and `c1_wake_ms` (Unix ms at enqueue)
 for [C1 telemetry](changes/2026-12-20-c1-guard-inputs.md). Retries keep both. Budget continuations keep only the cohort.
+For `settle` and `backoff`, [C1 finish delay](changes/2026-12-22-c1-finish-delay.md) measures time
+from the scheduled task second to the first committed lock.
 
 At first lock, device-sync commits check source speech timestamps and content revisions against transaction reads.
 Changed sources stay pending for retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
@@ -327,3 +369,5 @@ answers 409 `locked`; ordinary background reconcile acknowledges `busy` with HTT
 `CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` defaults to on; off restores the generic 500 path. Synchronous mobile
 processing uses typed 503 + `Retry-After` while the switch is on. See the [provider retry change
 note](./changes/2026-11-23-v3-outline-retryable-503.md).
+
+Change notes: [longest unit first and two shadows](changes/2026-12-23-longest-unit-first-and-two-shadows.md), [tail bleed, capture hold, notes language](changes/2026-12-23-v3-tail-bleed-capture-hold-notes-language.md).

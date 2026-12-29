@@ -27,7 +27,7 @@ from database.conversations_v3_processing import processing_hash
 from database.guarded_scan import GuardedScan, Outcome, ScanPass
 from models.finalization_owner import python_owns_finalization
 from utils.async_tasks import gather_safe
-from utils.conversations import speaker_budget, transcribing_hold
+from utils.conversations import media_disclosure, speaker_budget, transcribing_hold
 from utils.conversations.layer import read_product
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.llm.usage_tracker import meter_tokens
@@ -102,6 +102,13 @@ def _claim_one(uid: str, conversation_id: str) -> tuple[str, dict[str, Any] | No
         return queue.claim(uid, conversation_id, None, None, 'skipped_account')
     product = read_product(conversations_db.get_conversation, uid, conversation_id)
     reason = product_skip_reason(product)
+    if product and not reason:
+        # Before the daily budget is spent. A state that cannot be read raises, so the row stays due.
+        card = media_disclosure.read_card(uid, conversation_id, product, owner=True)
+        if card.releasing:
+            raise media_disclosure.CardUnreadable
+        if card.view is None or card.holds_deleted:
+            reason = 'skipped_privacy'
     generation = attention.generation(product) if product else None
     key = attempt_key(product) if product and not reason else None
     return queue.claim(uid, conversation_id, generation, key, reason)

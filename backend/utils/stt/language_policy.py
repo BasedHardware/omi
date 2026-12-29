@@ -10,6 +10,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection
 
+from utils.observability.demand_cohort import telemetry_call
 from config.stt_provider_policy import (
     LANGUAGE_EQUIVALENCE,
     canonical_language,
@@ -329,6 +330,7 @@ def observe_live_segments(host: Any, segments: list[dict[str, Any]], provider: s
 
 
 def record_live_connection(host: Any, provider: str) -> None:
+    telemetry_call(host, 'recording_stt', 'connected', provider)
     observations = getattr(host, 'language_observations', None)
     if isinstance(observations, LiveLanguageObservations):
         try:

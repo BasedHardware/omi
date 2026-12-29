@@ -205,7 +205,7 @@ class _CapabilityAppsPageState extends State<CapabilityAppsPage> {
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.only(top: OmiSpacing.xs, bottom: 100),
+      padding: EdgeInsets.only(top: OmiSpacing.xs, bottom: OmiPanes.scrollEnd(context, 100)),
       itemCount: _categoryGroups.length,
       itemBuilder: (context, index) {
         final group = _categoryGroups[index];
@@ -227,7 +227,7 @@ class _CapabilityAppsPageState extends State<CapabilityAppsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
         backgroundColor: OmiColors.surface0,
         leading: const OmiBackButton(),
         title: Text(widget.capability.getLocalizedTitle(context)),

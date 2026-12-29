@@ -121,12 +121,17 @@ ApiResult<T> _decodeSuccess<T>(String body, T Function(String) decode, {bool tru
   }
 }
 
-String? _boundedDetail(String body) {
+const monthlyProCodeDetail = 'This code is for the monthly Omi Pro plan.';
+
+String? apiProblemDetail(String body) {
   try {
     final decoded = jsonDecode(body);
     final detail = decoded is Map ? decoded['detail'] : null;
+    if (detail == monthlyProCodeDetail) return 'monthly_only';
     // Only the workstream router's own 404 can establish that an anchor is unused.
     if (detail == 'Workflow resource not found') return 'workflow_resource_not_found';
+    // The server refuses an account that is being deleted.
+    if (detail is Map && accountDeletionCodes.contains(detail['code'])) return detail['code'] as String;
     if (detail is String && RegExp(r'^[a-z0-9_]{1,64}$').hasMatch(detail)) return detail;
   } catch (_) {}
   return null;
@@ -143,10 +148,15 @@ ApiResult<T> _classifyResponse<T>(http.Response response, T Function(String) dec
       statusCode: response.statusCode,
       retryAfter:
           kind == ApiProblemKind.rateLimited || response.statusCode == 503 ? parseApiRetryAfter(response, now) : null,
-      detail: _boundedDetail(response.body),
+      // The lock's reason travels as a header, so the body stays the one released apps know.
+      detail: apiProblemDetail(response.body) ??
+          (response.headers['x-omi-lock-reason'] == 'history' ? lockedByHistoryDetail : null),
     ),
   );
 }
+
+/// [ApiProblem.detail] of a 402 for a note that is only older than the free plan shows.
+const lockedByHistoryDetail = 'history';
 
 /// Existing shared.dart header/auth/pool/replay path supplies the default send.
 /// The typed path must never call nullable makeApiCall and guess why it failed.
@@ -158,14 +168,20 @@ Future<ApiResult<T>> executeApi<T>({
   DateTime Function()? now,
   bool Function()? canSend,
   void Function(Map<String, String>)? onResponseHeaders,
+  void Function(http.Response)? onErrorResponse,
 }) async {
   final clock = now ?? DateTime.now;
+  ApiResult<T> classify(http.Response response) {
+    if (response.statusCode >= 400) onErrorResponse?.call(response);
+    return _classifyResponse(response, decode, clock);
+  }
+
   try {
     if (canSend != null && !canSend()) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     if (send != null) {
       final response = await send(request);
       onResponseHeaders?.call(response.headers);
-      return _classifyResponse(response, decode, clock);
+      return classify(response);
     }
     AuthTokenResult? observedRefresh;
     final response = await sendUncaughtApiCall(
@@ -181,7 +197,7 @@ Future<ApiResult<T>> executeApi<T>({
     if (response.statusCode == 401 && observedRefresh is AuthTokenTransientFailure) {
       return const ApiFailure(ApiProblem(ApiProblemKind.authTransient, statusCode: 401));
     }
-    return _classifyResponse(response, decode, clock);
+    return classify(response);
   } on AuthTokenUnavailableException catch (e) {
     return _authFailure(e.result);
   } on SocketException {
@@ -243,7 +259,7 @@ Future<ApiResult<Uint8List>> executeApiBytes({
         retryAfter: kind == ApiProblemKind.rateLimited || response.statusCode == 503
             ? parseApiRetryAfter(response, clock)
             : null,
-        detail: _boundedDetail(response.body),
+        detail: apiProblemDetail(response.body),
       ),
     );
   } on AuthTokenUnavailableException catch (e) {
