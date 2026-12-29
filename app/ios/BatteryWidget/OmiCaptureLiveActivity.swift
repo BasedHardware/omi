@@ -195,12 +195,18 @@ private func noticeIsland(snapshot: CaptureSnapshot, notice: CaptureNotice, id: 
 }
 
 private func captureURL(_ id: String) -> URL? {
+    widgetRoute("/capture", recording: id)
+}
+
+private func widgetRoute(_ path: String, recording: String? = nil) -> URL? {
     // The callback scheme is supplied by the embedding app's configuration.
     var components = URLComponents()
     components.scheme = Bundle.main.object(forInfoDictionaryKey: "OmiCaptureURLScheme") as? String ?? "omi"
     components.host = "app"
-    components.path = "/capture"
-    components.queryItems = [URLQueryItem(name: "recording", value: id)]
+    components.path = path
+    if let recording {
+        components.queryItems = [URLQueryItem(name: "recording", value: recording)]
+    }
     return components.url
 }
 
@@ -929,7 +935,7 @@ struct OmiFirstHourActivity: Widget {
             .padding()
             .activityBackgroundTint(.black)
             .foregroundStyle(.white)
-            .widgetURL(omiWidgetURL("/conversations"))
+            .widgetURL(widgetRoute("/conversations"))
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.center) { Text(context.state.title) }
@@ -940,7 +946,7 @@ struct OmiFirstHourActivity: Widget {
             } minimal: {
                 Image(systemName: context.state.ready ? "checkmark" : "hourglass")
             }
-            .widgetURL(omiWidgetURL("/conversations"))
+            .widgetURL(widgetRoute("/conversations"))
         }
     }
 }

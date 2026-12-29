@@ -483,11 +483,23 @@ class WalSqliteStore {
 
   /// Disk audio overlapping [from, until) in device seconds, including terminal
   /// rows no longer kept in memory. Run on a reader worker only.
-  List<Map<String, dynamic>> recordedInWindow(String uid, {required int from, required int until}) =>
-      _payloads(_db.select(
+  static List<Map<String, dynamic>>? recordedInWindow(String path, String uid,
+      {required int from, required int until}) {
+    WalSqliteStore? store;
+    try {
+      store = openReader(path);
+      if (!store.authoritative) return null;
+      final rows = store._payloads(store._db.select(
           'SELECT payload_json FROM wals WHERE owner_uid=? AND resident IN (0,1) '
           "AND storage='disk' AND timer_start < ? AND timer_start + seconds > ?",
           [uid, until, from]));
+      return store.authoritative ? rows : null;
+    } on SqliteException {
+      return null;
+    } finally {
+      store?.dispose();
+    }
+  }
 
   /// The rows the UI isolate holds: every resident row of [ownerUids] (null
   /// matches unstamped legacy rows), plus, per owner, the newest

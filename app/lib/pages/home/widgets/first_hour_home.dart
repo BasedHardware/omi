@@ -85,6 +85,8 @@ class _FirstHourSlotState extends State<FirstHourSlot> with WidgetsBindingObserv
   Timer? _tick;
   bool _reading = false, _saving = false, _failed = false;
   bool? _phone;
+  bool _unavailable = false;
+  DateTime? _retryAt;
   (int?, bool)? _published;
 
   bool get _active =>
@@ -129,7 +131,12 @@ class _FirstHourSlotState extends State<FirstHourSlot> with WidgetsBindingObserv
   }
 
   Future<void> _refresh() async {
-    if (!_active || _reading || _saving) return;
+    if (!_active || _reading || _saving || _unavailable) return;
+    final retry = _retryAt?.difference(clock.now());
+    if (retry != null && retry > Duration.zero) {
+      _tick = Timer(retry, _refresh);
+      return;
+    }
     _reading = true;
     try {
       _phone ??= await widget.phone();
@@ -157,11 +164,18 @@ class _FirstHourSlotState extends State<FirstHourSlot> with WidgetsBindingObserv
         final result = await widget.request(widget.uid, 'return', widget.deviceId, returnedAt: start);
         if (mounted && result?.returned == true) setState(() => _state = result);
       }
+    } on FirstHourRequestFailure catch (failure) {
+      _unavailable = !failure.problem.retryable;
+      _retryAt = clock.now().add(failure.problem.retryAfter ?? const Duration(minutes: 1));
+      if (_unavailable && mounted) {
+        if (_published != null) _surface(null, false, null);
+        setState(() => _state = null);
+      }
     } on Exception {
       // Retry on the next Home update without discarding confirmed progress.
     } finally {
       _reading = false;
-      if (mounted && _phone != false && _active && _state?.returned != true) {
+      if (mounted && !_unavailable && _phone != false && _active && _state?.returned != true) {
         _tick?.cancel();
         final age = _state == null ? null : clock.now().difference(_state!.assignedAt);
         if (age == null || age < const Duration(days: 7)) {

@@ -3,7 +3,6 @@
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
-import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -49,85 +48,82 @@ abstract final class FirstHourAudio {
     }
     final path = walSqlitePath((await getApplicationDocumentsDirectory()).path);
     if (!await File(path).exists()) return null;
-    try {
-      return await _read(path, uid, deviceId, assignedAt, startedAt, now, speech);
-    } on SqliteException {
-      return null;
-    }
+    final window = _Window(path, uid, deviceId, assignedAt, startedAt, now, speech);
+    return offUiIsolate(window.measure, size: 1, threshold: 0, debugName: 'first_hour_audio');
   }
+}
 
-  static Future<FirstHourMeasurement?> _read(String path, String uid, String deviceId, DateTime assignedAt,
-          DateTime? startedAt, DateTime now, Map<String, DateTime> speech) =>
-      offUiIsolate(() {
-        final store = WalSqliteStore.openReader(path);
-        try {
-          if (!store.authoritative) return null;
-          final rows = store.recordedInWindow(uid,
-              from: assignedAt.millisecondsSinceEpoch ~/ 1000,
-              until: assignedAt.add(FirstHour.day * 2).millisecondsSinceEpoch ~/ 1000 + 1);
-          if (!store.authoritative) return null;
-          final spans = <FirstHourSpan>[];
-          final starts = <String, DateTime>{};
-          final spoken = <String>{};
-          for (final row in rows) {
-            if (row['owner_uid'] != uid ||
-                row['storage'] != 'disk' ||
-                row['status'] == 'corrupted' ||
-                row['clock_run'] != null ||
-                row['playback_copy'] == true ||
-                row['recovered_orphan'] == true ||
-                row['mic_epoch'] != null ||
-                (row['device_type'] != null && row['device_type'] != 'omi') ||
-                (row['live_device_id'] ?? row['device']) != deviceId) {
-              continue;
-            }
-            final seconds = row['seconds'];
-            final timer = row['timer_start'];
-            final frames = row['total_frames'];
-            if (timer is! int || seconds is! int || seconds <= 0 || frames is! int || frames <= 0) continue;
-            final start = DateTime.fromMillisecondsSinceEpoch(timer * 1000, isUtc: true);
-            if (start.isAfter(now)) continue;
-            if (startedAt != null && start.isBefore(assignedAt.add(FirstHour.day))) {
-              spans.add((
-                start: start,
-                end: start.add(Duration(seconds: seconds)),
-                device: DeviceType.omi,
-                source: CaptureSource.pendant,
-                sample: false
-              ));
-            }
-            final session = row['recording_session_id'];
-            final conversation = row['conversation_id'];
-            final key = session is String && session.isNotEmpty
-                ? 'session:$session'
-                : conversation is String && conversation.isNotEmpty
-                    ? 'conversation:$conversation'
-                    : null;
-            if (key == null) continue;
-            final original = speech[conversation];
-            final earliest = original != null && original.isBefore(start) ? original : start;
-            if (!starts.containsKey(key) || earliest.isBefore(starts[key]!)) starts[key] = earliest;
-            if (original != null || row['speech_detected_no_text'] == true) spoken.add(key);
-          }
-          DateTime? returnedAt;
-          for (final key in spoken) {
-            final start = starts[key]!;
-            if (FirstHour.countsAsReturn(
-                    assignedAt: assignedAt,
-                    sessionStartedAt: start,
-                    source: CaptureSource.pendant,
-                    device: DeviceType.omi,
-                    hasSpeech: true) &&
-                (returnedAt == null || start.isBefore(returnedAt))) {
-              returnedAt = start;
-            }
-          }
-          return (
-            progress: FirstHour.progress(assignedAt: assignedAt, startedAt: startedAt, now: now, spans: spans),
-            returnedAt: returnedAt
-          );
-        } finally {
-          store.dispose();
-        }
-      }, size: 1, threshold: 0, debugName: 'first_hour_audio');
+class _Window {
+  const _Window(this.path, this.uid, this.deviceId, this.assignedAt, this.startedAt, this.now, this.speech);
+  final String path, uid, deviceId;
+  final DateTime assignedAt, now;
+  final DateTime? startedAt;
+  final Map<String, DateTime> speech;
+
+  FirstHourMeasurement? measure() {
+    final rows = WalSqliteStore.recordedInWindow(path, uid,
+        from: assignedAt.millisecondsSinceEpoch ~/ 1000,
+        until: assignedAt.add(FirstHour.day * 2).millisecondsSinceEpoch ~/ 1000 + 1);
+    if (rows == null) return null;
+    final spans = <FirstHourSpan>[];
+    final starts = <String, DateTime>{};
+    final spoken = <String>{};
+    for (final row in rows) {
+      if (row['owner_uid'] != uid ||
+          row['storage'] != 'disk' ||
+          row['status'] == 'corrupted' ||
+          row['clock_run'] != null ||
+          row['playback_copy'] == true ||
+          row['recovered_orphan'] == true ||
+          row['mic_epoch'] != null ||
+          (row['device_type'] != null && row['device_type'] != 'omi') ||
+          (row['live_device_id'] ?? row['device']) != deviceId) {
+        continue;
+      }
+      final seconds = row['seconds'];
+      final timer = row['timer_start'];
+      final frames = row['total_frames'];
+      if (timer is! int || seconds is! int || seconds <= 0 || frames is! int || frames <= 0) continue;
+      final start = DateTime.fromMillisecondsSinceEpoch(timer * 1000, isUtc: true);
+      if (start.isAfter(now)) continue;
+      if (startedAt != null && start.isBefore(assignedAt.add(FirstHour.day))) {
+        spans.add((
+          start: start,
+          end: start.add(Duration(seconds: seconds)),
+          device: DeviceType.omi,
+          source: CaptureSource.pendant,
+          sample: false
+        ));
+      }
+      final session = row['recording_session_id'];
+      final conversation = row['conversation_id'];
+      final key = session is String && session.isNotEmpty
+          ? 'session:$session'
+          : conversation is String && conversation.isNotEmpty
+              ? 'conversation:$conversation'
+              : null;
+      if (key == null) continue;
+      final original = speech[conversation];
+      final earliest = original != null && original.isBefore(start) ? original : start;
+      if (!starts.containsKey(key) || earliest.isBefore(starts[key]!)) starts[key] = earliest;
+      if (original != null || row['speech_detected_no_text'] == true) spoken.add(key);
+    }
+    DateTime? returnedAt;
+    for (final key in spoken) {
+      final start = starts[key]!;
+      if (FirstHour.countsAsReturn(
+              assignedAt: assignedAt,
+              sessionStartedAt: start,
+              source: CaptureSource.pendant,
+              device: DeviceType.omi,
+              hasSpeech: true) &&
+          (returnedAt == null || start.isBefore(returnedAt))) {
+        returnedAt = start;
+      }
+    }
+    return (
+      progress: FirstHour.progress(assignedAt: assignedAt, startedAt: startedAt, now: now, spans: spans),
+      returnedAt: returnedAt
+    );
+  }
 }

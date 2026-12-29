@@ -7,12 +7,17 @@ import 'package:crypto/crypto.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 
-import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/flavors.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/first_hour.dart';
+
+class FirstHourRequestFailure implements Exception {
+  const FirstHourRequestFailure(this.problem);
+  final ApiProblem problem;
+}
 
 class FirstHourSession {
   static bool get enabled =>
@@ -66,24 +71,29 @@ class FirstHourSession {
     final snapshot = auth.captureSessionSnapshot(expectedUid: uid);
     if (snapshot == null) return null;
     bool current() => auth.isSessionSnapshotCurrent(snapshot) && SharedPreferencesUtil().uid == uid;
-    final response = await makeApiCall(
+    final response = await executeApi<FirstHourSession?>(
+      canSend: current,
+      request: ApiRequest(
         url: '${Env.apiBaseUrl}v1/users/me/first-hour',
-        headers: const {},
         method: 'POST',
-        timeout: const Duration(seconds: 8),
-        retries: 0,
-        retryServerErrors: false,
-        signOutOn401: false,
-        canSend: current,
         body: jsonEncode({
           'action': action,
           if (action == 'assign' || action == 'return') 'device_id': deviceId,
           if (action == 'assign')
             'paywall': SharedPreferencesUtil().getString('firstHourPro:$uid', defaultValue: 'none'),
           if (returnedAt != null) 'session_started_at': returnedAt.toUtc().toIso8601String(),
-        }));
-    if (!current() || response?.statusCode != 200) return null;
-    final state = jsonDecode(response!.body)['state'];
-    return state == null ? null : FirstHourSession.fromJson(state as Map<String, dynamic>);
+        }),
+      ),
+      decode: (body) {
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        if (!data.containsKey('state')) throw const FormatException('Missing assignment');
+        return data['state'] == null ? null : FirstHourSession.fromJson(data['state'] as Map<String, dynamic>);
+      },
+    );
+    if (!current()) return null;
+    return switch (response) {
+      ApiSuccess(:final data) => data,
+      ApiFailure(:final problem) => throw FirstHourRequestFailure(problem),
+    };
   }
 }

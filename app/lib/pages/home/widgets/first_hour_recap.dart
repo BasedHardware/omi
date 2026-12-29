@@ -194,12 +194,26 @@ class _NotePrompt extends StatefulWidget {
   State<_NotePrompt> createState() => _NotePromptState();
 }
 
-class _NotePromptState extends State<_NotePrompt> {
+class _NotePromptState extends State<_NotePrompt> with WidgetsBindingObserver {
   Timer? _timer;
   int _remaining = 120;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_timer == null || _remaining == 0) return;
+    _timer?.cancel();
+    if (state == AppLifecycleState.resumed) _runTimer();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     super.dispose();
   }
@@ -215,13 +229,17 @@ class _NotePromptState extends State<_NotePrompt> {
       await startPhoneMicFrom(context);
     }
     if (!mounted || _timer != null || !_live(context.read<CaptureProvider?>())) return;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    setState(_runTimer);
+  }
+
+  void _runTimer() {
     // This is a speaking prompt. Never stop an existing recording on timer expiry.
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!_live(context.read<CaptureProvider?>())) return;
       setState(() => _remaining--);
       if (_remaining == 0) timer.cancel();
     });
-    setState(() {});
   }
 
   @override

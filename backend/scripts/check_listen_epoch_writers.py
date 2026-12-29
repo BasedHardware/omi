@@ -84,6 +84,10 @@ def _writer(kind: str, reason: str, bump_owner: str | tuple[str, ...] | None = N
 # not_live: the write targets another document, is fenced on a non-live status, only touches
 # fields the socket does not watch, or is the socket's own lease renewal.
 INVENTORY: dict[str, Writer] = {
+    'backend/database/first_hour.py::apply': _writer(
+        NOT_LIVE,
+        'Updates only the first_hour_v1 field of the signed-in user document in the development project.',
+    ),
     'backend/scripts/repair_live_archive.py::Recording.repair': _writer(
         BUMP,
         'The operator commits words and visibility under the same epoch fence as claim and undo.',
