@@ -51,7 +51,8 @@ class _VoiceProfilePageState extends State<VoiceProfilePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(leading: const OmiBackButton()),
+      // The microphone is on here, so nothing in the rail may leave it running behind another page.
+      appBar: const OmiPageBar(isStep: true, leading: OmiBackButton()),
       body: TeachVoiceView(
         deviceConnected: _deviceConnected,
         onDone: _done,

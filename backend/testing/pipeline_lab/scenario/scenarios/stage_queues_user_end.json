@@ -93,7 +93,7 @@
     }
   ],
   "budget": {
-    "reads": 239,
+    "reads": 242,
     "writes": 65,
     "deletes": 1,
     "noop_writes": 5,
@@ -101,6 +101,6 @@
       "stt": 1,
       "llm": 8
     },
-    "note": "Two replays on 2026-12-26 measured 237 reads including deletion checks and memory and task lookups that now fit within the deadline after #30268. Keep two reads of headroom as in #28550. All 5 no-ops are lease renewals under the frozen clock."
+    "note": "Two replays on 2026-12-29 measured 240 reads. Card visibility adds one conversation read and two deletion marker reads to the previous 237. Keep two reads of headroom as in #28550. All 5 no-ops are lease renewals under the frozen clock."
   }
 }

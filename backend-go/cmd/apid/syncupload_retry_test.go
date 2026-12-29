@@ -75,3 +75,20 @@ func TestSyncUploadRouteCounter(t *testing.T) {
 		t.Fatalf("new admissions after retry = %v, want %d", admitted, len(item.Digests))
 	}
 }
+
+func TestReceiptAfterCollisionUpload(t *testing.T) {
+	f := openUpload(t)
+	const name = "audio_omimobilebatch_pcm16_16000_1800000000_u2.bin"
+	raw := fixture(t, "pcm").Files[latePart]
+	item := uploadFixture{Files: map[string][]byte{name: raw}}
+	handle := jobOf(t, f.post(t, item, ""), "queued")
+	// After a lost POST reply the phone still has the original basename.
+	if got := jobOf(t, f.probe(t, item), "queued"); got != handle {
+		t.Fatalf("receipt %q, want %q", got, handle)
+	}
+	item.Files[name] = append(item.Files[name], 1)
+	if out := f.probe(t, item); out.Code != http.StatusNoContent {
+		t.Fatalf("changed bytes got %d", out.Code)
+	}
+	f.counts(t, 1, 1)
+}

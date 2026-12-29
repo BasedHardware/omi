@@ -10,14 +10,21 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -116,6 +123,84 @@ func checkReceiptWait(t *testing.T, client *http.Client, base, token, uid string
 	got, err := io.ReadAll(resp.Body)
 	if closeErr := resp.Body.Close(); err != nil || closeErr != nil || resp.StatusCode != status || strings.TrimSpace(string(got)) != want {
 		t.Fatalf("receipts/wait: %d %s (%v, %v), want %d %s", resp.StatusCode, got, err, closeErr, status, want)
+	}
+}
+
+// The poller uses a server-lifetime context. Postgres must interrupt a stuck
+// read in time for the same wait to get a retry, without a Redis notification.
+func TestReceiptPollRetriesAfterStatementTimeout(t *testing.T) {
+	t.Setenv("APID_DATABASE_URL", audioDatabase(t))
+	b := &batch{uploadObjects: &originalObjects{}}
+	defer func() {
+		if err := b.close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	ctx := t.Context()
+	if err := b.openUploads(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for name, pool := range map[string]*pgxpool.Pool{"audio": b.audioPool, "upload": b.uploadPool} {
+		var timeout string
+		if err := pool.QueryRow(ctx, "SHOW statement_timeout").Scan(&timeout); err != nil || timeout != "15s" {
+			t.Fatalf("%s statement_timeout = %q, %v", name, timeout, err)
+		}
+	}
+
+	redis := redistest.Open(t, os.Getenv)
+	uid := redistest.Unique(t, "owner")
+	handle := "bp_go_" + strings.Repeat("ab", 32)
+	if _, err := b.audioPool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1)", uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.audioPool.Exec(ctx, `INSERT INTO session_chunks
+		(uid,chunk_key,kind,capture_start_s,capture_end_s,state,upload_ids,settled_at)
+		VALUES ($1,'chunk','external_upload',0,1,'silent',ARRAY[$2::text],now())`, uid, handle); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := b.uploadPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock := sync.OnceFunc(func() {
+		if rollbackErr := lock.Rollback(ctx); rollbackErr != nil {
+			t.Error(rollbackErr)
+		}
+	})
+	defer unlock()
+	if _, err = lock.Exec(ctx, "LOCK TABLE session_chunks IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+
+	finished := sessionFinished(sessionstore.New(b.audioPool, b.jobs))
+	first := true
+	poller := syncreceipts.NewPoller(func(ctx context.Context, waited []syncreceipts.Session) ([]syncreceipts.Session, error) {
+		done, err := finished(ctx, waited)
+		if first {
+			first = false
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "57014" || ctx.Err() != nil {
+				t.Errorf("locked Finished = %v, context = %v", err, ctx.Err())
+			}
+			unlock()
+		}
+		return done, err
+	}, clock.System{})
+	hub := syncreceipts.NewHub(redis, "dev", clock.System{})
+	var loops sync.WaitGroup
+	loopCtx, cancel := context.WithCancel(ctx)
+	defer loops.Wait()
+	defer cancel()
+	loops.Go(func() { hub.Run(loopCtx) })
+	loops.Go(func() { poller.Run(loopCtx) })
+	for deadline := time.Now().Add(5 * time.Second); !hub.Subscribed(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("receipt hub never subscribed")
+		}
+	}
+	waiter := syncreceipts.Waiter{Redis: redis, Hub: hub, Stage: "dev", Clock: clock.System{}, Sessions: poller}
+	ids := []string{handle}
+	if got, err := waiter.Wait(ctx, apitest.CallForTest(t, uid), ids); err != nil || !slices.Equal(got, ids) {
+		t.Fatalf("receipt after retry = %v, %v", got, err)
 	}
 }
 

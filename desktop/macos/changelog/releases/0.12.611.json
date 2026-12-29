@@ -1,0 +1,7 @@
+{
+  "version": "0.12.611",
+  "date": "2026-12-27",
+  "changes": [
+    "Fixed task lists appearing empty after a timeout and calendar events appearing out of order when clocks go back"
+  ]
+}

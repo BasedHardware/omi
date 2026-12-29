@@ -8,7 +8,6 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/lead_agent_voice_capture.dart';
-import 'package:omi/utils/app_channel.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
@@ -70,10 +69,9 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
-  Future<void> connect({AppChannel channel = AppChannel.beta, bool lead = true}) async {
+  Future<void> connect({bool lead = true}) async {
     world.controller.leadAgentVoice = LeadAgentVoiceCapture(
       leadAgentActive: () => lead,
-      channel: () => channel,
       // Each packet stands for 100 ms, loud or silent by its first byte.
       decode: (frame, _) => Int16List(1600)..fillRange(0, 1600, frame.first == loud ? 3000 : 0),
     );
@@ -180,29 +178,24 @@ void main() {
     expect(asked.sources, ['pendant']);
   });
 
-  for (final (name, channel, lead, source) in [
-    ('TestFlight without a Lead Agent', AppChannel.beta, false, 'pendant'),
-    ('the App Store build', AppChannel.store, true, null),
-  ]) {
-    test('$name keeps 15 s and never stops on silence', () async {
-      asked.result = const VoiceQuestionResult.answered('Done');
-      await connect(channel: channel, lead: lead);
-      tap();
-      await talk(loud, const Duration(seconds: 1));
-      await talk(silent, const Duration(seconds: 5));
-      expect(asking(), isTrue);
-      await world.elapse(const Duration(seconds: 14));
-      expect(asking(), isTrue);
-      await world.elapse(const Duration(seconds: 1));
-      expect(asking(), isFalse);
-      expect(asked.sources, [source]);
-      expect(pendant.pulses, [2]);
-    });
-  }
+  test('without a Lead Agent a question keeps 15 s and never stops on silence', () async {
+    asked.result = const VoiceQuestionResult.answered('Done');
+    await connect(lead: false);
+    tap();
+    await talk(loud, const Duration(seconds: 1));
+    await talk(silent, const Duration(seconds: 5));
+    expect(asking(), isTrue);
+    await world.elapse(const Duration(seconds: 14));
+    expect(asking(), isTrue);
+    await world.elapse(const Duration(seconds: 1));
+    expect(asking(), isFalse);
+    expect(asked.sources, ['pendant']);
+    expect(pendant.pulses, [2]);
+  });
 
   group('LeadAgentVoiceCapture', () {
     LeadAgentVoiceCapture capture({VoiceFrameDecoder? decode}) =>
-        LeadAgentVoiceCapture(leadAgentActive: () => true, channel: () => AppChannel.beta, decode: decode);
+        LeadAgentVoiceCapture(leadAgentActive: () => true, decode: decode);
 
     test('a tutorial question keeps 15 s; a held button gets 60 s but ends on release', () {
       Int16List noise(Uint8List frame, BleAudioCodec _) => Int16List(16000)..fillRange(0, 16000, frame.first * 3000);

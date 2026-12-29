@@ -23,6 +23,7 @@ class MemoriesErrorSanitizationTests(unittest.TestCase):
             pass
 
         stub_names = [
+            "utils.conversations.retry_unreadable",
             "database",
             "database._client",
             "database.legal_holds",

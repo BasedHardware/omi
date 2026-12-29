@@ -25,10 +25,10 @@ var migrations embed.FS
 // MigrationFiles returns the same immutable SQL used by Ready and Migrate.
 func MigrationFiles() embed.FS { return migrations }
 
-// CopyLookup reports, for each chunk, whether its staged audio still exists at
+// CopyLookup reports, for each chunk, what the bucket has of its staged audio at
 // exactly the generation its row names.
 type CopyLookup interface {
-	Stored(context.Context, queue.Admitting, []session.Chunk) ([]bool, error)
+	Stored(context.Context, queue.Admitting, []session.Chunk) ([]session.StagedCopy, error)
 }
 
 // Store persists session and chunk state in Postgres.
@@ -45,6 +45,9 @@ type Store struct {
 	Plans             *PlanReader
 	// Copies answers ReleasePaid whether expired chunks still have their audio.
 	Copies CopyLookup
+	locked session.LockedUploads
+	// SummaryRevision is the serving image revision. Empty disables cohort measurement.
+	SummaryRevision string
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and
@@ -62,13 +65,17 @@ type Store struct {
 	observeInterrupted func(route session.Route, cause VendorFailure, outcome string, count int)
 	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).
 	observeAudioEvent func(AudioEvent)
-	custody           custodyBounds
 	// observeReleaseFailed counts a releaseSettled transaction that failed.
 	observeReleaseFailed func()
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool
-	observeRepeat      func(outcome string, seconds float64)
-	speechAfter        string // where the next ResolveOverdueSpeech pass starts
+	// SecondError permits a final vendor send after two transient errors.
+	SecondError   bool
+	observeFinal  func(string, int)
+	observeRepeat func(outcome string, seconds float64)
+	speechAfter   string // where the next ResolveOverdueSpeech pass starts
+	// crowded is when ResolveOverdueSpeech last read an owner past recordedReads.
+	crowded map[string]time.Time
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)
@@ -78,6 +85,7 @@ type Store struct {
 	Audio AudioRequester
 	// AudioPull leaves every save to the saver, which claims it. Audio is then asked only for what it hands back.
 	AudioPull bool
+	audioWalk audioWalk
 	// AfterFence is a staging-only fault hook (SCA-9064): it runs after an upload
 	// admission passes its acceptance fence and before COMMIT. workerd sets it only
 	// from GO_BATCH_FAULT_POST_FENCE_STALL, which it refuses outside the dev
@@ -91,7 +99,9 @@ type Store struct {
 var _ session.Store = (*Store)(nil)
 
 // New constructs a session store using the supplied pool and queue.
-func New(pool *pgxpool.Pool, q *queue.Store) *Store { return &Store{pool: pool, queue: q} }
+func New(pool *pgxpool.Pool, q *queue.Store) *Store {
+	return &Store{pool: pool, queue: q, locked: session.LockedInDecember()}
+}
 
 // MigrationLock serializes manual and install-time migrations.
 const MigrationLock = 6617271580795099304

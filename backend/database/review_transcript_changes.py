@@ -1,5 +1,6 @@
 """Atomic summary edits, immutable speech overlays, journal and overlay Undo."""
 
+from database.review_change_sources import require_visible_change
 from database import transcript_pointer
 
 import logging
@@ -17,6 +18,7 @@ from database.legal_holds import DestructiveOperationInProgress
 from database.review_field_states import read_field_state, write_field_state
 from database.read_boundary import parse_payload_strict
 from models.transcript_segment import legacy_conversation_segment_id
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.review import ReviewChange, ChangeRef
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
@@ -114,6 +116,8 @@ def record_change(
             raise store.ReviewConflict('Transcript correction anchors moved to a merged capture')
         if current != expected_document or not current or current.get('deleted') or current.get('is_locked'):
             raise store.ReviewConflict('Transcript changed while preparing a correction')
+        if is_pre_pairing_quarantined(current):
+            raise store.ReviewConflict('Transcript no longer available')
         # Read and validate the current overlay in this transaction too. Captured
         # text alone cannot fence a second correction of the same segment.
         from database.conversations import decode_transcript_segments_verified
@@ -211,6 +215,7 @@ def set_undone(uid, change_id, undone):
 
     def build(tx):
         data = store.require_doc(uid, journal.get(transaction=tx).to_dict())
+        require_visible_change(uid, data, tx)
         if data['change']['undone'] == undone:
             result.update(data)
             raise _AlreadySettled
@@ -220,7 +225,7 @@ def set_undone(uid, change_id, undone):
         current = target.get(transaction=tx).to_dict()
         stored = store.require_doc(uid, overlay.get(transaction=tx).to_dict())
         rows = stored['source']
-        if not current or current.get('deleted') or current.get('is_locked'):
+        if not current or current.get('deleted') or current.get('is_locked') or is_pre_pairing_quarantined(current):
             raise store.ReviewConflict('Transcript no longer available')
         if original_fingerprint(uid, current, corrections=receipt['corrections']) != receipt['original_fingerprint']:
             raise store.ReviewConflict('Original speech changed after this correction')

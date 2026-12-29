@@ -28,6 +28,7 @@ import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/account_cutover/account_cutover_control_client.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -144,6 +145,20 @@ void main() {
     expect(find.text('Restore my account'), findsOneWidget);
     expect(after, isEmpty);
   });
+
+  for (final standing in [AccountStanding.deleting, AccountStanding.onHold, AccountStanding.unknown]) {
+    testWidgets('${standing.name} while a deletion waits here: nothing loads', (tester) async {
+      await show(tester, 0);
+      await steps(tester);
+      auth.signIn(Future.value(ApiSuccess(AccountDeletionStatus(standing: standing))));
+      await putOffDeletion('new-user', '', DateTime.utc(2027));
+      final after = await show(tester, 1);
+      await steps(tester);
+      expect(after, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 2));
+    });
+  }
 
   testWidgets('a launch already signed in still loads once', (tester) async {
     auth.signIn(Future.value(_active));

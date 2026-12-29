@@ -58,12 +58,13 @@ from routers import messaging  # also used directly for the adapter runtime belo
 from routers.pushd_app_integrations import validate_pushd_app_integrations_config
 from routers.listen.registry import proactive_message_dispatcher
 
-from utils import auto_monthly_runner, mcp_daily_rollup
+from utils import auto_monthly_runner, mcp_daily_rollup, payment_action_recovery
 from utils.conversations import search_index_retry, typesense_index
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
 from services.monthly_usage_shadow import install_month_shadow
 from utils.http_client import close_all_clients
+from utils.cpu_sampler import start_cpu_sampler
 from utils.device_signal_metrics import register_device_signal_metrics
 from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_server
 from utils.observability.sync_phases import shutdown_sync_metrics
@@ -94,6 +95,7 @@ from services.conversation_finalization import reconcile_stale_in_progress_conve
 from services.conversation_finalization import reconcile_stale_processing_conversations
 from database.durable_queue_age import publish_all_queue_oldest_ready_ages
 from database.batch_privacy_dead_letter_stock import publish_dead_letter_stock
+from database.delete_leftovers import publish_delete_leftovers
 from database.batch_privacy_late_sweeps import reconcile_batch_privacy_late_sweeps
 from services.users import account_analytics_erasure
 from services.users.account_analytics_erasure import reconcile_account_analytics_erases
@@ -106,24 +108,36 @@ from utils.other.local_storage import local_storage_root_from_env
 # Log LangSmith tracing status at startup
 log_langsmith_status()
 
-_auth_emulator_host = os.environ.get("FIREBASE_AUTH_EMULATOR_HOST", "").strip()
-_firebase_admin_options = firebase_admin_options()
-_verify_only_credential = firebase_verify_only_credential()
-if _verify_only_credential is not None:
-    firebase_admin.initialize_app(_verify_only_credential, options=_firebase_admin_options)
-elif _auth_emulator_host:
-    for _adc_key in ("GOOGLE_APPLICATION_CREDENTIALS", "SERVICE_ACCOUNT_JSON", "FIREBASE_AUTH_CREDENTIALS_PATH"):
-        os.environ.pop(_adc_key, None)
-    _firebase_project_id = (
-        os.environ.get("FIREBASE_AUTH_PROJECT_ID") or os.environ.get("FIREBASE_PROJECT_ID") or "demo-omi-local"
-    )
-    firebase_admin.initialize_app(options={"projectId": _firebase_project_id})  # type: ignore[reportUnknownMemberType]  # firebase_admin untyped
-elif os.environ.get("SERVICE_ACCOUNT_JSON"):
-    service_account_info = json.loads(os.environ["SERVICE_ACCOUNT_JSON"])
-    credentials = firebase_admin.credentials.Certificate(service_account_info)
-    firebase_admin.initialize_app(credentials, options=_firebase_admin_options)  # type: ignore[reportUnknownMemberType]  # firebase_admin untyped
-else:
-    firebase_admin.initialize_app(options=_firebase_admin_options)  # type: ignore[reportUnknownMemberType]  # firebase_admin untyped
+
+def _initialize_firebase_admin() -> None:
+    try:
+        firebase_admin.get_app()
+    except ValueError:
+        _auth_emulator_host = os.environ.get("FIREBASE_AUTH_EMULATOR_HOST", "").strip()
+        _firebase_admin_options = firebase_admin_options()
+        _verify_only_credential = firebase_verify_only_credential()
+        if _verify_only_credential is not None:
+            firebase_admin.initialize_app(_verify_only_credential, options=_firebase_admin_options)
+        elif _auth_emulator_host:
+            for _adc_key in (
+                "GOOGLE_APPLICATION_CREDENTIALS",
+                "SERVICE_ACCOUNT_JSON",
+                "FIREBASE_AUTH_CREDENTIALS_PATH",
+            ):
+                os.environ.pop(_adc_key, None)
+            _firebase_project_id = (
+                os.environ.get("FIREBASE_AUTH_PROJECT_ID") or os.environ.get("FIREBASE_PROJECT_ID") or "demo-omi-local"
+            )
+            firebase_admin.initialize_app(options={"projectId": _firebase_project_id})  # type: ignore[reportUnknownMemberType]  # firebase_admin untyped
+        elif os.environ.get("SERVICE_ACCOUNT_JSON"):
+            service_account_info = json.loads(os.environ["SERVICE_ACCOUNT_JSON"])
+            credentials = firebase_admin.credentials.Certificate(service_account_info)
+            firebase_admin.initialize_app(credentials, options=_firebase_admin_options)  # type: ignore[reportUnknownMemberType]  # firebase_admin untyped
+        else:
+            firebase_admin.initialize_app(options=_firebase_admin_options)  # type: ignore[reportUnknownMemberType]  # firebase_admin untyped
+
+
+_initialize_firebase_admin()
 
 # Bind private cohort resolution once at the serving composition root.
 configure_rollout_runtime()
@@ -258,6 +272,16 @@ def _run_fsr_loop(loop_name, callback, interval_seconds):
             return callback()
 
     on_skip = withdraw_queue_oldest_ready_ages if loop_name == 'publish_all_queue_oldest_ready_ages' else None
+    if loop_name == 'reconcile_conversation_batch_purges':
+        from database.conversation_batch_purge_jobs import clear_source_observations
+        from database.privacy_check_metrics import withdraw_originals
+
+        def withdraw_purge_samples():
+            clear_source_observations()
+            withdraw_originals()
+
+        on_skip = withdraw_purge_samples
+
     return loop_lease(loop_name).run(attributed, interval_seconds, on_skip=on_skip) or {}
 
 
@@ -292,6 +316,7 @@ async def startup_event():
         fast_finish.register_metrics()
     install_month_shadow()
     start_metrics_sidecar_server()
+    start_cpu_sampler(app)
     if listen_rollout.ENABLED:
         start_background_task(listen_rollout.refresh_forever(), name='listen_rollout_accounting')
     start_background_task(refresh_stt_cap_cohort_forever(), name='stt_cap_cohort_refresh')
@@ -345,6 +370,8 @@ def _start_maintenance() -> None:
         name='startup_byok_abandonment_reconcile',
     )
     start_background_task(_periodic_listen_finalization_reconcile(), name='periodic_listen_finalization_reconcile')
+    if os.getenv('K_SERVICE') == 'backend':
+        start_background_task(payment_action_recovery.drain_forever(), name='payment_action_recovery')
     # Automatic moves to monthly left open (a crash mid-move): finished whatever the test's rule says.
     # The same timer tells the notifications job, which has no flag store, whether that rule is on.
     start_background_task(auto_monthly_runner.reconcile_forever(), name='auto_monthly_reconcile')
@@ -524,6 +551,7 @@ async def _periodic_conversation_batch_purge_reconcile(interval_seconds: int | N
 async def _periodic_batch_privacy_dead_letter_stock():
     while True:
         await run_blocking(db_executor, publish_dead_letter_stock)
+        await run_blocking(db_executor, publish_delete_leftovers)
         await asyncio.sleep(30)
 
 
@@ -689,6 +717,7 @@ async def shutdown_event():
     # Keep the shutdown cleanup self-contained for isolated lifecycle callers.
     import logging
 
+    from utils.conversations import task_dates
     from utils.executors import db_executor, run_blocking
     from database.pinecone_partition_state import drain_mutations
     from database.pinecone_mutation_lifecycle import drain_on_shutdown
@@ -736,6 +765,8 @@ async def shutdown_event():
     await drain_writer_settlements()
     await close_all_clients()
     stop_metrics_sidecar_server()
+    # Date questions and exports use worker pools that stay open until interpreter exit.
+    await run_blocking(db_executor, task_dates.drain)
 
 
 paths = ['_temp', '_samples', '_segments', '_speech_profiles']

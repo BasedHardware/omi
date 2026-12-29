@@ -21,6 +21,10 @@ import 'package:omi/backend/schema/geolocation.dart';
 part 'wal_sync_display.dart';
 part 'wal_processing.dart';
 
+/// Both UUID and content-addressed receipts use this name. Older rows may store a full path.
+bool isRingMarkerName(String name) =>
+    name.endsWith('.ring-empty') && name.startsWith('custody_empty_', name.lastIndexOf('/') + 1);
+
 const chunkSizeInSeconds = 60;
 
 /// The app-cache folder (relative `filePath` prefix) holding pendant playback copies.
@@ -277,6 +281,7 @@ class Wal implements CustodyIndexRow {
     // A row that returns to custody is no longer released by its transcript; the next release decides.
     if (value != WalStatus.synced && _audioEvidence == WalAudioEvidence.transcriptOnly) _audioEvidence = null;
     if (value != WalStatus.miss) {
+      _autoJobRetryAt = 0;
       _recordWaitCopy = false;
       _recordWaitLongAnswers = 0;
       _recordWaitUntil = 0;
@@ -415,6 +420,10 @@ class Wal implements CustodyIndexRow {
 
   String? _filePath;
   String? get filePath => _filePath;
+
+  /// A pendant custody receipt can hold the only copy of an undecodable record. It is never audio.
+  bool get isRingMarker => isRingMarkerName(_filePath ?? '');
+
   String? _basenameOf;
   String _basename = '';
 
@@ -567,6 +576,10 @@ class Wal implements CustodyIndexRow {
     _conversationId = value;
     _changed();
   }
+
+  /// Dart kept capturing on the original device after the live handoff.
+  /// Only capture time can reconcile these files, even after an index reload.
+  final bool parkedWithoutSession;
 
   /// Client recording id (`activeRecordingId` / `external_data.recording_session_id`).
   /// Stamped when the WAL is created so a safety copy that misses
@@ -790,6 +803,18 @@ class Wal implements CustodyIndexRow {
     if (_geolocation == value) return;
     _changing();
     _geolocation = value;
+    _changed();
+  }
+
+  // Only automatic retries wait after exhausted processing failures. Reopening
+  // the app or reconnecting resets the network budget, not this per-file clock.
+  int _autoJobRetryAt;
+  int get autoJobRetryAt => _autoJobRetryAt;
+  static const _jobPause = 30 * 60;
+  bool jobRetryPaused(int now) => _autoJobRetryAt > now && _autoJobRetryAt - now <= _jobPause;
+  void deferAutomaticJobRetry(int now) {
+    _changing();
+    _autoJobRetryAt = now + _jobPause;
     _changed();
   }
 
@@ -1021,7 +1046,10 @@ class Wal implements CustodyIndexRow {
   /// wait only for bytes it has already compared, so from the fourth answer in a
   /// row that carries that hint the phone waits [walRecordWaitLongSeconds]
   /// before posting the same file again. A shorter hint ends that wait and starts the count again.
-  void noteRecordWait({required int nowSeconds, required bool longestServerHint}) {
+  void noteRecordWait({
+    required int nowSeconds,
+    required bool longestServerHint,
+  }) {
     // The count only has to tell "past the third"; capping it keeps a recording refused for
     // weeks from rewriting its row on every answer.
     final longAnswers = !longestServerHint
@@ -1128,7 +1156,10 @@ class Wal implements CustodyIndexRow {
   /// Display-only expiry: an old uploaded handle needs a recent server wait, 15 min for an allowance hold
   /// (the server re-asks every 5). Never retires the WAL or authorizes deleting any audio.
   int? get pendingWorkExpiresAt => status == WalStatus.uploaded && !catchUpStaleHandleOff
-      ? max(uploadedAt + 86401, jobPendingConfirmedAt + (allowanceHeldByServer ? 901 : 301))
+      ? max(
+          uploadedAt + 86401,
+          jobPendingConfirmedAt + (allowanceHeldByServer ? 901 : 301),
+        )
       : null;
 
   bool countsAsPendingWork({int? nowSeconds}) {
@@ -1225,7 +1256,11 @@ class Wal implements CustodyIndexRow {
 
   /// Retains refused bytes and the closed reason with a durable daily retry
   /// clock. Connectivity changes and manual gestures cannot reset this clock.
-  void markUploadRejected({String? reasonCode, int statusCode = 400, int? nowSeconds}) {
+  void markUploadRejected({
+    String? reasonCode,
+    int statusCode = 400,
+    int? nowSeconds,
+  }) {
     status = WalStatus.uploadRejected;
     uploadRejectionReason = WalUploadRejection.bounded(reasonCode);
     uploadRejectionStatusCode = statusCode;
@@ -1241,6 +1276,11 @@ class Wal implements CustodyIndexRow {
 
   /// Fresh budget for transient failures. Refusals use their separate clock.
   void prepareManualRetry() {
+    if (_autoJobRetryAt != 0) {
+      _changing();
+      _autoJobRetryAt = 0;
+      _changed();
+    }
     retryCount = 0;
     lastRetryAt = 0;
   }
@@ -1274,6 +1314,7 @@ class Wal implements CustodyIndexRow {
     WalStorage? originalStorage,
     String? conversationId,
     String? recordingSessionId,
+    this.parkedWithoutSession = false,
     String? ownerUid,
     String? captureRoot,
     int? sourceFrameStart,
@@ -1297,6 +1338,7 @@ class Wal implements CustodyIndexRow {
     Geolocation? geolocation,
     int retryCount = 0,
     int lastRetryAt = 0,
+    int autoJobRetryAt = 0,
     String? lastDiagnosticReceipt,
     String? jobId,
     int uploadedAt = 0,
@@ -1367,6 +1409,7 @@ class Wal implements CustodyIndexRow {
         _geolocation = geolocation,
         _retryCount = retryCount,
         _lastRetryAt = lastRetryAt,
+        _autoJobRetryAt = autoJobRetryAt,
         _lastDiagnosticReceipt = lastDiagnosticReceipt,
         _jobId = jobId,
         _uploadedAt = uploadedAt,
@@ -1412,7 +1455,9 @@ class Wal implements CustodyIndexRow {
           json['on_device_conversation'] is Map ? Map<String, dynamic>.from(json['on_device_conversation']) : null,
       onDeviceUploadFailure: json['on_device_upload_failure'] as String?,
       onDevicePreparedUpload: json['on_device_prepared_upload'] is Map
-          ? Map<String, dynamic>.from(json['on_device_prepared_upload'] as Map)
+          ? Map<String, dynamic>.from(
+              json['on_device_prepared_upload'] as Map,
+            )
           : null,
       capturedOnDeviceOnly: json['captured_on_device_only'] as bool?,
       filePath: json['file_path'],
@@ -1428,6 +1473,7 @@ class Wal implements CustodyIndexRow {
           json['original_storage'] != null ? WalStorage.values.asNameMap()[json['original_storage']] : null,
       conversationId: json['conversation_id'],
       recordingSessionId: json['recording_session_id'],
+      parkedWithoutSession: json['parked_without_session'] == true,
       ownerUid: json['owner_uid'],
       captureRoot: json['capture_root'],
       sourceFrameStart: json['source_frame_start'],
@@ -1449,8 +1495,14 @@ class Wal implements CustodyIndexRow {
         final int stamp when stamp > 0 => stamp,
         _ => null,
       },
-      mobileBatchHold: switch ((json['mobile_batch_hold_sealed_at_ms'], json['mobile_batch_hold_state'])) {
-        (final int sealedAtMs, final String state) => (sealedAtMs: sealedAtMs, state: state),
+      mobileBatchHold: switch ((
+        json['mobile_batch_hold_sealed_at_ms'],
+        json['mobile_batch_hold_state'],
+      )) {
+        (final int sealedAtMs, final String state) => (
+            sealedAtMs: sealedAtMs,
+            state: state,
+          ),
         _ => null,
       },
       liveFileWriteId: json['live_file_write_id'],
@@ -1459,8 +1511,9 @@ class Wal implements CustodyIndexRow {
           : null,
       retryCount: json['retry_count'] ?? 0,
       lastRetryAt: json['last_retry_at'] ?? 0,
+      autoJobRetryAt: json['auto_job_retry_at'] ?? 0,
       lastDiagnosticReceipt: json['last_diagnostic_receipt'] as String?,
-      jobId: json['job_id'],
+      jobId: json['job_id'] ?? json['syncJobId'],
       uploadedAt: json['uploaded_at'] ?? 0,
       jobPendingConfirmedAt: json['job_pending_confirmed_at'] ?? 0,
       allowanceHeldUntil: json['allowance_held_until'] is int ? json['allowance_held_until'] as int : 0,
@@ -1479,7 +1532,9 @@ class Wal implements CustodyIndexRow {
       recordWaitUntil: json['record_wait_until'] is int ? json['record_wait_until'] as int : 0,
       uploadRejectionReason: json['upload_rejection_reason'] == null
           ? null
-          : WalUploadRejection.bounded(json['upload_rejection_reason'] as String?),
+          : WalUploadRejection.bounded(
+              json['upload_rejection_reason'] as String?,
+            ),
       uploadRejectionStatusCode: json['upload_rejection_status_code'] ?? 400,
       uploadRejectedAt: json['upload_rejected_at'] ?? 0,
       uploadRefusalLastAttemptAt: json['upload_refusal_last_attempt_at'] ?? 0,
@@ -1524,6 +1579,7 @@ class Wal implements CustodyIndexRow {
       'original_storage': originalStorage?.name,
       'conversation_id': conversationId,
       'recording_session_id': recordingSessionId,
+      if (parkedWithoutSession) 'parked_without_session': true,
       'owner_uid': ownerUid,
       if (captureRoot != null) 'capture_root': captureRoot,
       if (sourceFrameStart != null) 'source_frame_start': sourceFrameStart,
@@ -1534,7 +1590,10 @@ class Wal implements CustodyIndexRow {
       if (batchLiveSession != null) 'batch_live_session': batchLiveSession,
       if (liveDeviceId != null) 'live_device_id': liveDeviceId,
       if (ringPosition != null) 'ring_position': ringPosition!.toJson(),
-      if (micSampleStart != null) ...{'mic_sample_start': micSampleStart, 'mic_epoch': micEpoch},
+      if (micSampleStart != null) ...{
+        'mic_sample_start': micSampleStart,
+        'mic_epoch': micEpoch,
+      },
       if (downloadRingId != null) 'download_ring_id': downloadRingId,
       if (downloadSeqStart != null) 'download_seq_start': downloadSeqStart,
       if (downloadSeqEnd != null) 'download_seq_end': downloadSeqEnd,
@@ -1549,6 +1608,7 @@ class Wal implements CustodyIndexRow {
       'geolocation': geolocation?.toJson(),
       'retry_count': retryCount,
       'last_retry_at': lastRetryAt,
+      if (autoJobRetryAt > 0) 'auto_job_retry_at': autoJobRetryAt,
       if (lastDiagnosticReceipt != null) 'last_diagnostic_receipt': lastDiagnosticReceipt,
       'job_id': jobId,
       'uploaded_at': uploadedAt,
@@ -1601,7 +1661,10 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, identityHashCode(onDevicePreparedUpload));
     h = _mixFingerprint(h, identityHashCode(onDeviceTranscript));
     h = _mixFingerprint(h, onDeviceUploadFailure?.hashCode ?? 0);
-    h = _mixFingerprint(h, capturedOnDeviceOnly == null ? -1 : (capturedOnDeviceOnly! ? 1 : 0));
+    h = _mixFingerprint(
+      h,
+      capturedOnDeviceOnly == null ? -1 : (capturedOnDeviceOnly! ? 1 : 0),
+    );
     h = _mixFingerprint(h, filePath?.hashCode ?? 0);
     if (audioReclaimed) h = _mixFingerprint(h, 1);
     h = _mixFingerprint(h, seconds);
@@ -1616,6 +1679,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, originalStorage?.index ?? -1);
     h = _mixFingerprint(h, conversationId?.hashCode ?? 0);
     h = _mixFingerprint(h, recordingSessionId?.hashCode ?? 0);
+    if (parkedWithoutSession) h = _mixFingerprint(h, 1);
     h = _mixFingerprint(h, ownerUid?.hashCode ?? 0);
     h = _mixFingerprint(h, captureRoot?.hashCode ?? 0);
     h = _mixFingerprint(h, sourceFrameStart ?? -1);
@@ -1638,6 +1702,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, identityHashCode(geolocation));
     h = _mixFingerprint(h, retryCount);
     h = _mixFingerprint(h, lastRetryAt);
+    h = _mixFingerprint(h, autoJobRetryAt);
     h = _mixFingerprint(h, lastDiagnosticReceipt?.hashCode ?? 0);
     h = _mixFingerprint(h, jobId?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadedAt);
@@ -1691,7 +1756,10 @@ class Wal implements CustodyIndexRow {
   /// A fresh run name for audio whose recording time the app had to estimate.
   static String newClockRun() {
     final random = Random.secure();
-    return List.generate(12, (_) => '0123456789abcdefghijklmnopqrstuvwxyz'[random.nextInt(36)]).join();
+    return List.generate(
+      12,
+      (_) => '0123456789abcdefghijklmnopqrstuvwxyz'[random.nextInt(36)],
+    ).join();
   }
 
   static Future<String?> getFilePath(String? pathOrName) async {
@@ -1715,7 +1783,11 @@ class Wal implements CustodyIndexRow {
 
 /// Refusals are operator feedback: no per-recording gesture can repair them.
 class WalRefusalSummary {
-  const WalRefusalSummary({required this.count, required this.seconds, required this.reportedCount});
+  const WalRefusalSummary({
+    required this.count,
+    required this.seconds,
+    required this.reportedCount,
+  });
   final int count;
   final int seconds;
   final int reportedCount;
@@ -1730,6 +1802,10 @@ class WalRefusalSummary {
       seconds += max(0, wal.seconds);
       if (wal.refusalReported(now)) reported++;
     }
-    return WalRefusalSummary(count: count, seconds: seconds, reportedCount: reported);
+    return WalRefusalSummary(
+      count: count,
+      seconds: seconds,
+      reportedCount: reported,
+    );
   }
 }

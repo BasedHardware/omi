@@ -485,7 +485,6 @@ FIELD_SITES = {
             'status',
             "'processing' if window['finished'] else 'in_progress'",
             (
-                'audio_files',
                 'created_at',
                 'data_protection_level',
                 'discarded',
@@ -499,7 +498,6 @@ FIELD_SITES = {
                 'language',
                 'manual_end',
                 'outline_kind',
-                'recording_pieces',
                 'source',
                 'started_at',
                 'status',
@@ -945,6 +943,7 @@ FIELD_SITES = {
         ('ProjectionStore.complete.commit', 'projection_state', "'ready'", ('projection_state',)),
         ('ProjectionStore.complete.commit', 'state', "'ready'", ('conversation_id', 'created', 'state')),
         ('ProjectionStore.complete_partial.commit', 'state', "'ready'", ('conversation_id', 'created', 'state')),
+        ('ProjectionStore.mark_enrichment.commit', 'state', "'ready'", ('state',)),
         (
             'ProjectionStore.mark_enrichment.commit',
             'state',
@@ -1714,16 +1713,20 @@ FIELD_SITES = {
         ),
         (
             '_dead_letter_finalization_job',
+            'finalization_status',
+            "'completed'",
+            ('finalization_status', 'summary_retryable'),
+        ),
+        (
+            '_dead_letter_finalization_job',
             'status',
             "'dead_letter'",
             (
-                'attempt_count',
                 'expires_at',
                 'last_failure_code',
                 'lease_expires_at',
                 'reconcile_after_at',
                 'status',
-                'task_retry_count',
                 'terminal_at',
                 'terminal_outcome',
                 'updated_at',
@@ -1917,21 +1920,6 @@ FIELD_SITES = {
         ),
         ('_resume_blocked_byok_job_txn', 'status', "'queued'", ('status',)),
         (
-            '_terminalize_exhausted_requeued_job_txn',
-            'status',
-            "'dead_letter'",
-            (
-                'expires_at',
-                'last_failure_code',
-                'lease_expires_at',
-                'reconcile_after_at',
-                'status',
-                'terminal_at',
-                'terminal_outcome',
-                'updated_at',
-            ),
-        ),
-        (
             'get_finalization_job_summary',
             'status',
             "'dead_letter'",
@@ -2040,7 +2028,7 @@ FIELD_SITES = {
             'finish_recovery.commit',
             'status',
             "'dead_letter'",
-            ('expires_at', 'failure_code', 'phase', 'reconcile_after_at', 'status', 'updated_at'),
+            ('failure_code', 'phase', 'status', 'updated_at'),
         ),
         (
             'wait_for_audio.commit',
@@ -2150,7 +2138,7 @@ FIELD_SITES = {
         ),
     ],
     'database/conversation_tombstones.py': [
-        ('accept_deletion.body', 'status', "'completed'", ('status',)),
+        ('hide_row', 'status', "'completed'", ('status',)),
     ],
     'database/conversation_terminal_title.py': [
         (
@@ -3583,6 +3571,10 @@ FIELD_SITES = {
             "'failed'",
             ('job_id', 'lane', 'poll_after_ms', 'reason_code', 'status', 'total_files', 'total_segments'),
         ),
+    ],
+    # Stdout telemetry only. The status is the final HTTP response code.
+    'utils/sync/designed_refusal.py': [
+        ('_record', 'status', '503', ('class', 'event', 'reason', 'status', 'trace')),
     ],
     'utils/sync/owner_cancel_legacy.py': [
         (
@@ -5111,6 +5103,11 @@ KNOWN_TERMINAL_WRITERS = {
     'conversation': {
         # A terminal-empty acknowledgement is an HTTP projection, with no conversation status write.
         ('utils/conversations/v3/finish.py', '_acknowledge'): 'response_only',
+        # Writes recording_pieces and audio_files of an existing card, never a status.
+        (
+            'utils/batch_pipeline/go_session_audio_listing.py',
+            '_card.commit',
+        ): 'known_extra_writer: playback fields without a status field',
         (
             'database/conversations_v3.py',
             'commit_projection.commit',
@@ -5145,12 +5142,8 @@ KNOWN_TERMINAL_WRITERS = {
             'database/conversation_finalization_jobs.py',
             '_dead_letter_finalization_job',
         ): 'known_extra_writer: dead_letter',
-        (
-            'database/conversation_finalization_jobs.py',
-            '_terminalize_exhausted_requeued_job_txn',
-        ): 'known_extra_writer: dead_letter',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',
-        ('database/conversation_tombstones.py', 'accept_deletion.body'): 'known_extra_writer: deletion_tombstone',
+        ('database/conversation_tombstones.py', 'hide_row'): 'known_extra_writer: deletion_tombstone',
         # Keeps a merged Go source as a deleted redirect. It copies identity and merge fields, never a status.
         (
             'database/go_conversation_purge.py',
@@ -5213,7 +5206,6 @@ KNOWN_TERMINAL_WRITERS = {
             'database/conversation_finalization_jobs.py',
             '_record_meeting_receipt_txn',
         ): 'known_extra_writer: meeting_receipt',
-        ('database/conversation_finalization_jobs.py', '_terminalize_exhausted_requeued_job_txn'): 'owner',
         ('database/conversation_merge_jobs.py', 'begin_recovery.commit'): 'unclassified',
         ('database/conversation_merge_jobs.py', 'finish.commit'): 'unclassified',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',

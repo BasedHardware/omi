@@ -1,7 +1,7 @@
 # Durable live audio custody
 
 `AUDIO_DURABLE_OUTBOX_ENABLED` is on by default. Only the literal `false`
-selects emergency legacy behavior; empty or malformed values retain custody.
+selects legacy behavior and is not an approved rollback; empty or malformed values retain custody.
 The rollout lead owns merge, coordinated listen/pusher rollout, alert activation
 and any emergency rollback. This change does not authorize a production write.
 
@@ -204,6 +204,10 @@ Keep `AUDIO_CUSTODY_FRAMED_PERCENT=0` until read-only checks confirm that the se
   Without purge authority, cleanup uses batched writes.
 
 Copying a framed projection requires neither regional object creation nor route creation or updates.
+
+**Stopped merges with a route (SCA-11150).** Also before raising the percent above 0, check that
+`omi_conversation_merge_leftover_objects_total{outcome="kept_referenced"}` stopped growing. An older worker reserved a
+route for such a copy. If its merge stopped, the route keeps the copies, and the cleanup only counts them.
 
 For consented capture, listen retains original packs through capacity pressure,
 upload errors and cancellation. Four commits can run at once; the fifth waits
@@ -569,8 +573,16 @@ the optional lossless representation described above. Encoding/decoding failure
 cannot prevent custody of even a one-sample frame.
 Do not count savings or assume the rollout's extra cost is zero.
 
-Emergency rollback: set `AUDIO_DURABLE_OUTBOX_ENABLED=false` on both listen and
-pusher through a lead-approved train. This restores known lossy legacy caps;
-retain all existing outbox objects and source WALs, record the incident ruling
-and restore custody as soon as storage is healthy. Re-enable by removing that
-override or setting it to `true`.
+Do not use `AUDIO_DURABLE_OUTBOX_ENABLED=false` as a rollback. It restores lossy
+legacy caps, and archive link reviews expect the outbox to be on.
+
+If the outbox itself fails:
+
+1. Roll listen and pusher back to an earlier image at or above the backend
+   release floor. Leave the outbox on.
+2. If custody writes fail because storage is unhealthy, restore storage. Audio
+   without a custody receipt is not acknowledged. Keep all existing outbox
+   objects and source WALs.
+3. If neither step helps, escalate to the rollout lead and the archive review
+   owner. No combination of switches is approved for running with the outbox off.
+   Record the incident ruling before any override.

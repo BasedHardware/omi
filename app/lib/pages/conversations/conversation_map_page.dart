@@ -157,7 +157,7 @@ class ConversationMapPage extends StatelessWidget {
     final groups = buildConversationMapGroups(conversations);
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.conversationMap)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(context.l10n.conversationMap)),
       body: groups.isEmpty
           ? OmiEmptyState(
               icon: Icons.map_outlined,

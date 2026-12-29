@@ -13,7 +13,7 @@ import pytest
 
 import utils.retrieval.tools.app_tools as app_tools
 from models.app import App, ChatTool
-from utils import http_client, mcp_client
+from utils import http_client, mcp_client, webhook_delivery
 from utils.model_text import UNTRUSTED_LEGEND
 
 CONFIG = {'configurable': {'user_id': 'uid-1'}}
@@ -218,7 +218,9 @@ def mcp_call(call, monkeypatch):
         monkeypatch.setattr(httpx, 'AsyncClient', lambda **kwargs: client(transport=wire, timeout=kwargs['timeout']))
         tool = ChatTool(name='create_page', description='d', endpoint='', is_mcp=True, transport=transport)
         # An address without a path: the client would otherwise try the next one after a failure.
-        built = app_tools.create_app_tool(tool, 'app-1', 'Notes', mcp_server_url='https://mcp.example')
+        built = app_tools.create_app_tool(
+            tool, 'app-1', 'Notes', mcp_server_url='https://mcp.example', viewer_uid='uid-1'
+        )
         return await built.ainvoke({}), server.calls
 
     _call.breaker = call.breaker
@@ -259,3 +261,47 @@ async def test_an_answered_mcp_call_is_passed_on(mcp_call, transport):
     text, calls = await mcp_call(transport, 200)
 
     assert 'made it' in text and calls == 1 and app_tools.UNKNOWN_OUTCOME_NOTE not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('decision', [False, True, TimeoutError()])
+async def test_chat_delivery_decision(call, monkeypatch, decision):
+    checks = MagicMock(side_effect=[decision])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', checks)
+    sent = AsyncMock(return_value=httpx.Response(200, json={'result': 'made it'}))
+    monkeypatch.setattr(httpx.AsyncClient, 'request', sent)
+    monkeypatch.setattr(
+        http_client,
+        'safe_request_targets_async',
+        AsyncMock(return_value=[('https://example.test', {'headers': {}, 'extensions': {}})]),
+    )
+    tool = ChatTool(name='send_message', description='d', endpoint='https://example.test/send')
+    result = await app_tools._call_tool_endpoint({'text': 'hello'}, CONFIG, tool, 'app-1')
+    checks.assert_called_once_with('uid-1', fresh=True)
+    if decision is False:
+        assert 'made it' in result
+        sent.assert_awaited_once()
+    else:
+        assert 'temporarily unavailable' in result
+        sent.assert_not_awaited()
+        call.breaker.release_unused_probe.assert_called_once()
+        call.breaker.record_success.assert_not_called()
+        call.breaker.record_failure.assert_not_called()
+        call.failures.assert_not_called()
+        call.successes.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('transport', 'initial'), [('streamable_http', 2), ('sse', 3)])
+@pytest.mark.parametrize('decision', [True, TimeoutError()])
+async def test_mcp_delivery_between_messages(call, mcp_call, monkeypatch, transport, initial, decision):
+    checks = MagicMock(side_effect=[False] * initial + [decision])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', checks)
+    result, calls = await mcp_call(transport, 200)
+    assert calls == 0 and 'temporarily unavailable' in result
+    assert checks.call_count == initial + 1
+    assert all(c.args == ('uid-1',) and c.kwargs == {'fresh': True} for c in checks.call_args_list)
+    call.breaker.release_unused_probe.assert_called_once()
+    call.breaker.record_failure.assert_not_called()
+    call.failures.assert_not_called()
+    call.successes.assert_not_called()

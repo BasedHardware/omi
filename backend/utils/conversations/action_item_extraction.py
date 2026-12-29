@@ -43,6 +43,18 @@ def filter_extracted_items(uid: str, items: Sequence[Any]) -> list[Any]:
     return reminders + kept
 
 
+def keep_only(conversation: Any, items: Sequence[Any]) -> None:
+    """Leave the other tasks out of the notes in hand. The stored notes have them, so a send has to know which."""
+    kept = {id(item) for item in items}
+    left_out = [item for item in conversation.structured.action_items if id(item) not in kept]
+    conversation._tasks_left_out = [*tasks_left_out(conversation), *left_out]
+    conversation.structured.action_items = list(items)
+
+
+def tasks_left_out(conversation: Any) -> list[Any]:
+    return getattr(conversation, '_tasks_left_out', None) or []
+
+
 def action_items_for_write(
     uid: str, conversation: Any, now: datetime, canonical_fields: Callable[[Any, Any], dict[str, Any]]
 ) -> list[dict[str, Any]]:

@@ -18,6 +18,7 @@ from openai import APITimeoutError
 
 import database.conversations as conversations_db
 import utils.open_loops.daily as daily
+from database import conversation_markers
 from database.open_loops import get_cards, get_cards_doc, get_loops
 from tests.support.open_loops_store_fake import FakeFirestore
 from utils.llm.usage_tracker import Features, LLMUsageCallback
@@ -137,9 +138,9 @@ def _seed_loops(pass_env, loops):
         upsert_loop(UID, loop, firestore_client=pass_env.fake)
 
 
-def _run(pass_env, llm, **kwargs):
+def _run(pass_env, llm, *, tz='UTC', **kwargs):
     return daily.run_daily_pass(
-        UID, date_str=DATE_STR, tz='UTC', now=NOW, firestore_client=pass_env.fake, llm=llm, **kwargs
+        UID, date_str=DATE_STR, tz=tz, now=NOW, firestore_client=pass_env.fake, llm=llm, **kwargs
     )
 
 
@@ -748,3 +749,57 @@ def test_parse_model_output_tolerates_fences_and_rejects_prose():
     assert daily.parse_model_output('```json\n{"loops": []}\n```') == {'loops': []}
     assert daily.parse_model_output('sounds good!') is None
     assert daily.parse_model_output(SimpleNamespace(content='{"surface": []}')) == {'surface': []}
+
+
+@pytest.mark.parametrize('status_fields', [{}, {'status': None}])
+def test_inactive_tasks_do_not_take_daily_prompt_slots(pass_env, monkeypatch, status_fields):
+    pass_env.tasks[0].update(status_fields)
+    pass_env.tasks[:0] = [
+        {'id': 'old', 'status': 'cancelled', 'completed': False},
+        {'id': 'replaced', 'status': 'superseded', 'completed': False},
+    ]
+    monkeypatch.setattr(store, 'OPEN_TASKS_PROMPT_CAP', 1)
+    llm = FakeLLM()
+    assert _run(pass_env, llm) == daily.RAN
+    payload = json.loads(llm.messages[1]['content'].split('INPUT (JSON):\n', 1)[1])
+    assert [task['task_id'] for task in payload['open_tasks']] == ['t1']
+
+
+@pytest.mark.parametrize(
+    'tz,created_hour,age',
+    [('Asia/Tokyo', 16, 1), ('America/Los_Angeles', 2, 3)],
+)
+def test_task_age_uses_the_same_local_calendar_as_the_review(pass_env, tz, created_hour, age):
+    pass_env.tasks[0]['created_at'] = NOW.replace(day=24, hour=created_hour)
+    llm = FakeLLM()
+    assert _run(pass_env, llm, tz=tz) == daily.RAN
+    payload = json.loads(llm.messages[1]['content'].split('INPUT (JSON):\n', 1)[1])
+    assert payload['open_tasks'][0]['age_days'] == age
+
+
+def test_open_tasks_fill_the_prompt_with_visible_ones(monkeypatch):
+    cap = daily.store.OPEN_TASKS_PROMPT_CAP
+    tasks = [
+        {
+            'id': f't{index}',
+            'description': 'Pay the plumber',
+            'completed': False,
+            'provenance': [{'kind': 'conversation', 'id': f'c{index}'}],
+        }
+        for index in range(3 * cap)
+    ]
+    checks = []
+
+    def deleted_ids(uid, ids, **kwargs):
+        checks.append(len(ids))
+        return {'c0', 'c1'}.intersection(ids)
+
+    monkeypatch.setattr(daily.action_items_db, 'get_action_items', lambda uid, **kwargs: list(tasks))
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', deleted_ids)
+    view = daily.open_tasks_view(UID, NOW.date(), None)
+    assert [task['task_id'] for task in view] == [f't{index}' for index in range(2, cap + 2)]
+    assert checks == [cap, cap]
+    checks.clear()
+    del tasks[:2]
+    assert len(daily.open_tasks_view(UID, NOW.date(), None)) == cap
+    assert checks == [cap]

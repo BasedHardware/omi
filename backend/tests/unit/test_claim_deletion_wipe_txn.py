@@ -49,6 +49,7 @@ setattr(_fake_client_mod, 'delete_collection_recursive', MagicMock())
 setattr(_fake_client_mod, 'document_id_from_seed', MagicMock())
 setattr(_fake_client_mod, 'get_firestore_client', MagicMock())
 setattr(_fake_client_mod, 'get_data_plane_firestore_client', MagicMock())
+setattr(_fake_client_mod, 'is_expired_transaction_error', MagicMock(return_value=False))
 setattr(_fake_client_mod, 'run_transactional', MagicMock())
 setattr(_fake_client_mod, 'data_plane_db', getattr(_fake_client_mod, 'db'))
 _install_stub('database._client', _fake_client_mod)
@@ -281,6 +282,7 @@ def test_mark_completed_commits_without_late_vm_cleanup():
     assert payload['post_delete_t7_due_at'] > payload['wipe_completed_at']
     assert payload['post_delete_t0_check'] is DELETE_FIELD
     assert payload['post_delete_t7_check'] is DELETE_FIELD
+    assert payload['post_delete_t7_pending_residual_since'] is DELETE_FIELD
 
 
 def test_record_late_cleanup_persists_numeric_instance_fence():

@@ -59,12 +59,13 @@ func refused(tx *docstore.Tx, row session.Session, stored map[string]any, chunks
 }
 
 // Python keeps new speech out of a row its owner has shared or edited. An edit of a row that shows
-// no speech yet does not refuse the speech it was made for. A share always does.
+// no speech yet does not refuse the speech it was made for. A share always does. A stored zero is
+// a row published before this upload was bound to it (bindLive); an absent revision is not.
 func takesNoSpeech(stored map[string]any, published int64) bool {
 	if visibility := value[string](stored, "visibility"); visibility != "" && visibility != "private" {
 		return true
 	}
-	if published == 0 {
+	if published == 0 && (stored[sessionRevision] == nil || !truthy(stored["has_content"])) {
 		return false
 	}
 	for _, field := range []string{"user_title", "starred", "folder_user_set", "has_transcript_corrections"} {

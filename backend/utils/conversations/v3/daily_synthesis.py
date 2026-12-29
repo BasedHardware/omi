@@ -29,7 +29,6 @@ from config.refactor_modes import default_on
 from models.daily_summary import DailySummaryResponse
 from utils.conversations import admission
 from utils.conversations.summary_selection import select_primary_summary
-from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
 from utils.observability.fallback import record_fallback
@@ -131,13 +130,8 @@ def select(conversations: Sequence[Any], start: datetime | None, end: datetime |
             continue
         if clock_anomaly(conversation, start, end):
             continue
-        if (
-            _field(conversation, 'home_hidden_reason') in BELOW_MINIMUM_REASONS
-            and not _structured(conversation, 'action_items')
-            and not admission.user_curated(conversation)
-            and not admission.protected_from_stored_media(conversation)
-        ):
-            continue  # a fragment under the Home word minimum, unless action-item or user-curated
+        if admission.is_fragment(conversation):
+            continue
         (voice_work if _field(conversation, 'kind') == 'voice_work' else episodes).append(conversation)
     order = lambda row: _utc(_field(row, 'started_at')) or datetime.min.replace(tzinfo=timezone.utc)
     # The newest MAX_EPISODES, still in time order (as ``daily_summary_budget`` keeps them).

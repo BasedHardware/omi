@@ -45,6 +45,7 @@ func sourceFields() []string {
 		"v3_claims_transferred_to", "sync_merged_into", "sync_merged_from", "is_locked", "claims", "deleted_spans",
 		"pre_pairing_quarantined", "home_hidden_reason", "capture_time_trust", "v3_derived", "manual_end",
 		"client_device_id", "device_key", "capture_device_key", "started_at", "finished_at",
+		"early_recording_opened",
 	}
 }
 
@@ -58,10 +59,12 @@ type Reader interface {
 
 // Cards answers for one owner within one snapshot.
 type Cards struct {
-	read    Reader
-	owner   string
-	sources map[string]source
-	user    map[string]any // the owner's document, once read
+	ownerPage bool
+	read      Reader
+	owner     string
+	sources   map[string]source
+	removed   map[string]bool // cards of ReviewLines that lose time to a removed recording
+	user      map[string]any  // the owner's document, once read
 }
 
 // source is a stored recording (nil fields: none) and whether its own deletion marker exists.
@@ -72,7 +75,15 @@ type source struct {
 
 // New returns the owner's disclosure rules over one snapshot.
 func New(read Reader, owner string) *Cards {
-	return &Cards{read: read, owner: owner, sources: map[string]source{}}
+	return &Cards{read: read, owner: owner, sources: map[string]source{}, removed: map[string]bool{}}
+}
+
+// OwnerPage applies visible_cards(owner=True). The card carries the plan
+// decision, and its recordings are shared by the rows in this batch.
+func OwnerPage(read Reader, owner string) *Cards {
+	c := New(read, owner)
+	c.ownerPage = true
+	return c
 }
 
 // Allowed is media_disclosure.is_visible without the deletion marker, which the detail read
@@ -82,7 +93,7 @@ func (c *Cards) Allowed(fields map[string]any) (bool, error) {
 	if truthy(fields["deleted"]) || truthy(fields["v3_audio_erased"]) || truthy(fields["v3_audio_purge_pending"]) {
 		return false, nil
 	}
-	return c.pairingAllows(fields)
+	return c.PairingAllows(fields)
 }
 
 // Project is project_card(owner=True) over a prepared row. It answers the row itself when all of
@@ -90,39 +101,91 @@ func (c *Cards) Allowed(fields map[string]any) (bool, error) {
 // cannot be verified, and ErrHidden when nothing is left. A reduced row is output only: nothing
 // stored about the whole card may be added to it.
 func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, err error) {
+	return c.project(row, true, nil)
+}
+
+// Shared requires reciprocal claims. A visitor cannot see the owner's fallback
+// text when a source is missing, or borrow time from another live card.
+func (c *Cards) Shared(row readmodel.Row) (readmodel.Row, error) {
+	card, _, err := c.project(row, false, nil)
+	return card, err
+}
+
+// ProjectListed asks for decoded lines when a source has unavailable time.
+// The caller loads them from the same snapshot as the masked card.
+func (c *Cards) ProjectListed(row readmodel.Row, load func() ([]any, error)) (readmodel.Row, error) {
+	card, _, err := c.project(row, true, load)
+	return card, err
+}
+
+func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error)) (readmodel.Row, bool, error) {
 	raw := row["v3_recording_ids"]
 	list, isList := raw.([]any)
 	if raw == nil || isList && len(list) == 0 {
 		return row, false, nil
 	}
 	cid, _ := validID(row["id"])
-	ids := make([]string, 0, len(list))
-	for _, item := range list {
-		id, ok := validID(item)
-		if !ok || id == cid {
-			return nil, false, ErrHidden
-		}
-		if !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
+	ids := recordingIDs(cid, list)
 	if len(ids) == 0 {
-		return nil, false, ErrHidden // not a list
+		return nil, false, ErrHidden
 	}
-	claims, err := c.gather(cid, ids)
+	claims, err := c.gather(cid, ids, owner)
 	if err != nil {
 		return nil, false, err
 	}
+	if load != nil && claims.withheld && len(claims.allowed) == 0 {
+		c.removed[cid] = true
+		return nil, false, ErrHidden
+	}
+	// A line can extend beyond the card's timestamps.
+	if load != nil && len(claims.removed) > 0 {
+		lines, loadErr := load()
+		if loadErr != nil {
+			return nil, false, loadErr
+		}
+		row = maps.Clone(row)
+		row["transcript_segments"] = lines
+	}
+	if c.ownerPage && claims.clear(row) {
+		return row, false, nil
+	}
+	c.removed[cid] = len(claims.removed) > 0
 	if claims.uncertain {
-		card, err = claims.ownerText(row)
+		if !owner {
+			return nil, false, ErrHidden
+		}
+		card, err := claims.ownerText(row)
 		return card, true, err
 	}
 	return claims.project(row)
 }
 
+func recordingIDs(cid string, list []any) []string {
+	ids := make([]string, 0, len(list))
+	for _, item := range list {
+		id, ok := validID(item)
+		if !ok || id == cid {
+			return nil
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// An owner page keeps the entire card if no unavailable time reaches it.
+func (c *claims) clear(row readmodel.Row) bool {
+	if c.withheld {
+		return false
+	}
+	card, ok := bounds(row)
+	return len(c.removed) == 0 || ok && !slices.ContainsFunc(c.removed, func(w window) bool { return reaches(row, card, w) })
+}
+
 // gather reads the card's recordings, then the deletion marker of every other card that claims
 // part of one.
-func (c *Cards) gather(cid string, ids []string) (*claims, error) {
+func (c *Cards) gather(cid string, ids []string, owner bool) (*claims, error) {
 	if err := c.load(ids); err != nil {
 		return nil, err
 	}
@@ -148,6 +211,10 @@ func (c *Cards) gather(cid string, ids []string) (*claims, error) {
 		if found[i].Exists {
 			out.observe(found[i].UpdateTime)
 		}
+		if !owner && !found[i].Exists {
+			out.elsewhere = append(out.elsewhere, out.others[id]...)
+			continue
+		}
 		if err := out.neighbour(out.others[id], found[i].Exists); err != nil {
 			return nil, err
 		}
@@ -157,6 +224,10 @@ func (c *Cards) gather(cid string, ids []string) (*claims, error) {
 
 // load reads recordings and their deletion markers, as media_disclosure._load.
 func (c *Cards) load(ids []string) error {
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { _, ok := c.sources[id]; return ok })
+	if len(ids) == 0 {
+		return nil
+	}
 	rows, err := c.read.GetMasked(conversations, ids, sourceFields())
 	if err != nil {
 		return unread(err)
@@ -218,10 +289,10 @@ func (c *Cards) recording(id string) (fields map[string]any, blocked bool, err e
 	if src.fields == nil || field(src.fields, "id", id) != any(id) || field(src.fields, "owner_uid", c.owner) != any(c.owner) {
 		return nil, false, ErrHidden
 	}
-	if src.marked || truthy(src.fields["v3_audio_erased"]) || truthy(src.fields["v3_audio_purge_pending"]) || truthy(src.fields["is_locked"]) {
+	if src.marked || truthy(src.fields["v3_audio_erased"]) || truthy(src.fields["v3_audio_purge_pending"]) || !c.ownerPage && truthy(src.fields["is_locked"]) {
 		return src.fields, true, nil
 	}
-	allowed, err := c.pairingAllows(src.fields)
+	allowed, err := c.PairingAllows(src.fields)
 	return src.fields, !allowed, err
 }
 
@@ -257,4 +328,72 @@ func unread(err error) error {
 		return ErrHidden // an id that names no document, as Python's rejected lookup
 	}
 	return fmt.Errorf("%w: %w", ErrUnread, err)
+}
+
+// ReviewFields includes sourceFields because a card named by one change
+// can itself be the recording of another change on the page.
+func ReviewFields() []string {
+	return append(sourceFields(), "v3_recording_ids", "transcript_segments", "transcript_segments_compressed", "data_protection_level")
+}
+
+// Review keeps the reduction decision as well as the lazily selected lines.
+func (c *Cards) Review(row readmodel.Row, load func() ([]any, error)) (readmodel.Row, bool, error) {
+	return c.project(row, true, load)
+}
+
+// Removed reports whether a removed recording, or a removed part of one, reaches a reviewed card.
+func (c *Cards) Removed(id string) bool { return c.removed[id] }
+
+// PrepareReview batches the recording lookups across a journal page. The
+// reader caches marker answers, including those for neighbouring claims.
+func (c *Cards) PrepareReview(rows map[string]docstore.Snapshot) error {
+	pending := map[string]bool{}
+	for id, row := range rows {
+		src := source{}
+		if row.Fields != nil {
+			src.fields = maps.Clone(row.Fields)
+			src.fields["updated_at"] = row.UpdateTime
+		}
+		c.sources[id] = src
+		for _, v := range as[[]any](row.Fields["v3_recording_ids"]) {
+			if rid, ok := validID(v); ok && rid != id {
+				pending[rid] = true
+			}
+		}
+	}
+	neighbours := map[string]bool{}
+	for range maxMergeHops {
+		if len(pending) == 0 {
+			break
+		}
+		if err := c.load(slices.Sorted(maps.Keys(pending))); err != nil {
+			return err
+		}
+		pending = c.reviewDependencies(pending, neighbours)
+	}
+	if len(neighbours) > 0 {
+		if _, err := c.read.GetMany(markers, slices.Sorted(maps.Keys(neighbours))); err != nil {
+			return unread(err)
+		}
+	}
+	return nil
+}
+
+func (c *Cards) reviewDependencies(pending, neighbours map[string]bool) map[string]bool {
+	next := map[string]bool{}
+	for rid := range pending {
+		src := c.sources[rid]
+		if to, ok := mergedInto(src.fields); ok && !src.marked {
+			if _, read := c.sources[to]; !read {
+				next[to] = true
+			}
+			continue
+		}
+		for _, v := range as[[]any](src.fields["claims"]) {
+			if id, ok := validID(as[map[string]any](v)["conversation_id"]); ok {
+				neighbours[id] = true
+			}
+		}
+	}
+	return next
 }

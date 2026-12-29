@@ -25,6 +25,7 @@ import 'package:omi/pages/conversations/widgets/create_folder_sheet.dart';
 import 'package:omi/pages/conversations/widgets/folder_options_sheet.dart';
 import 'package:omi/pages/conversations/daily_recaps_page.dart';
 import 'package:omi/pages/conversations/widgets/daily_summaries_list.dart';
+import 'package:omi/pages/home/widgets/page_rail_foot.dart';
 import 'package:omi/pages/memories/page.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/pages/settings/widgets/people_list.dart';
@@ -69,6 +70,9 @@ class SearchDropRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T>, OmiPane
 
   @override
   bool get floats => true;
+
+  @override
+  bool get sideRail => true;
 
   @override
   bool get barrierDismissible => false;
@@ -690,6 +694,28 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   @override
   Widget build(BuildContext context) {
+    final rail = OmiSideRail.shownIn(context);
+    return OmiSideRail(
+      leave: const OmiCloseButton.circled(key: ValueKey('global_search_close'), diameter: kOmiMinTapTarget),
+      actions: [
+        OmiIconButton.filled(
+          key: const ValueKey('global_search_calendar'),
+          icon: const Icon(Icons.calendar_month_outlined),
+          label: context.l10n.filterByDate,
+          diameter: kOmiMinTapTarget,
+          onPressed: _pickDate,
+        ),
+      ],
+      foot: rail ? pageRailFoot(context) : const [],
+      // The panel is solid, so the page below must not show in the strip beside it.
+      child: OmiEdgeToEdge(
+        background: ColoredBox(color: OmiColors.surface0),
+        child: _panel(context, rail: rail),
+      ),
+    );
+  }
+
+  Widget _panel(BuildContext context, {required bool rail}) {
     final l10n = context.l10n;
     return Material(
       color: OmiColors.surface0,
@@ -712,18 +738,22 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                       onSubmitted: _remember,
                     ),
                   ),
-                  OmiIconButton(
-                    key: const ValueKey('global_search_calendar'),
-                    icon: const Icon(Icons.calendar_month_outlined),
-                    label: l10n.filterByDate,
-                    onPressed: _pickDate,
-                  ),
-                  OmiButton.tertiary(
-                    key: const ValueKey('global_search_cancel'),
-                    label: l10n.cancel,
-                    size: OmiButtonSize.compact,
-                    onPressed: () => omiMaybePop(context),
-                  ),
+                  if (!rail)
+                    OmiIconButton(
+                      key: const ValueKey('global_search_calendar'),
+                      icon: const Icon(Icons.calendar_month_outlined),
+                      label: l10n.filterByDate,
+                      onPressed: _pickDate,
+                    ),
+                  if (rail)
+                    const SizedBox(width: OmiSpacing.xs)
+                  else
+                    OmiButton.tertiary(
+                      key: const ValueKey('global_search_cancel'),
+                      label: l10n.cancel,
+                      size: OmiButtonSize.compact,
+                      onPressed: () => omiMaybePop(context),
+                    ),
                 ],
               ),
             ),

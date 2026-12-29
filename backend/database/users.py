@@ -11,6 +11,9 @@ from config.subscription_promo import (
 )
 from config.summary_guarantee import first_week_enabled
 from utils.speakers.person_pool import (
+    HELD_KEY,
+    held_from,
+    held_samples,
     pool_profile,
     retract_profile,
     remove_sample,
@@ -1472,6 +1475,13 @@ def add_person_speech_sample(
     return add_sample_transaction(transaction, person_ref, sample_path, transcript, max_samples)
 
 
+def person_references_sample(uid: str, person_id: str, sample_path: str) -> bool:
+    """Read the committed profile, including dismissed people, before retiring a staged sample."""
+    ref = db.collection('users').document(uid).collection('people').document(person_id)
+    snapshot = ref.get()
+    return snapshot.exists and sample_path in snapshot.to_dict().get('speech_samples', [])
+
+
 def get_person_speech_samples_count(uid: str, person_id: str) -> int:
     """Get the count of speech samples for a person."""
     person_ref = db.collection('users').document(uid).collection('people').document(person_id)
@@ -1486,9 +1496,18 @@ def get_person_speech_samples_count(uid: str, person_id: str) -> int:
 
 @transactional
 def _replace_speech_profile_transaction(
-    transaction, person_ref, expected_updated_at, profile, user_ref=None, source=None, enrollment_privacy_version=None
+    transaction,
+    person_ref,
+    expected_updated_at,
+    profile,
+    user_ref=None,
+    source=None,
+    enrollment_privacy_version=None,
+    checked_recording=None,
 ):
-    if source and not person_teaching_authorized(transaction, user_ref, person_ref.id, *source):
+    if source and not person_teaching_authorized(
+        transaction, user_ref, person_ref.id, *source, publication_client=db, checked_recording=checked_recording
+    ):
         return None
     snapshot = person_ref.get(transaction=transaction)
     if not snapshot.exists:
@@ -1544,6 +1563,7 @@ def replace_person_speech_profile(
     speech_seconds: Optional[float] = None,
     expected_receipt_generation: Optional[int] = None,
     enrollment_privacy_version: Optional[int] = None,
+    checked_recording=None,
 ) -> Optional[list[str]]:
     """Publish verified teaching atomically; None means its source/version fence failed."""
     user_ref = db.collection('users').document(uid)
@@ -1564,12 +1584,13 @@ def replace_person_speech_profile(
         profile,
         user_ref=user_ref,
         source=(uid, conversation_id, segment_ids, expected_receipt_generation),
+        checked_recording=checked_recording,
         enrollment_privacy_version=enrollment_privacy_version,
     )
 
 
 @transactional
-def _invalidate_speech_profile_transaction(transaction, person_ref, conversation_id, segment_ids):
+def _invalidate_speech_profile_transaction(transaction, person_ref, conversation_id, segment_ids, retain=False):
     snapshot = person_ref.get(transaction=transaction)
     if not snapshot.exists:
         return []
@@ -1585,17 +1606,25 @@ def _invalidate_speech_profile_transaction(transaction, person_ref, conversation
         update.update(
             speech_samples=[], speech_sample_transcripts=[], speaker_embedding=None, speech_sample_source=None
         )
+    held = held_from(person, conversation_id)
+    if retain and len(update) > 1:
+        update[HELD_KEY] = held_samples(person, update)
+    elif held and not retain:
+        update[HELD_KEY] = [sample for sample in person[HELD_KEY] if sample not in held]
     transaction.update(person_ref, update)
     bump_people_generation(transaction, person_ref)
     return removed
 
 
 def invalidate_person_speech_profile(
-    uid: str, person_id: str, conversation_id: str, segment_ids: list[str]
+    uid: str, person_id: str, conversation_id: str, segment_ids: list[str], *, retain: bool = False
 ) -> list[str]:
-    """A corrected teaching label must stop identifying that voice as the old person."""
+    """A corrected teaching label must stop identifying that voice as the old person.
+
+    ``retain`` keeps what is taken out in the person's row, for an account under a legal hold.
+    """
     ref = db.collection('users').document(uid).collection('people').document(person_id)
-    return _invalidate_speech_profile_transaction(db.transaction(), ref, conversation_id, segment_ids)
+    return _invalidate_speech_profile_transaction(db.transaction(), ref, conversation_id, segment_ids, retain)
 
 
 @transactional
@@ -2926,7 +2955,12 @@ def set_user_training_data_opt_in(uid: str, status: str):
 
 
 def get_user_valid_subscription(
-    uid: str, *, firestore_client: Any | None = None, provision: bool = True, include_promotions: bool = True
+    uid: str,
+    *,
+    firestore_client: Any | None = None,
+    provision: bool = True,
+    include_promotions: bool = True,
+    use_cache: bool = False,
 ) -> Optional[Subscription]:
     """
     Gets the user's subscription if it is currently valid for use.
@@ -2959,9 +2993,12 @@ def get_user_valid_subscription(
             subscription = get_user_subscription(uid, firestore_client=firestore_client)
     else:
         if include_promotions and get_existing_user_subscription is _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
-            subscription, extra = get_existing_user_subscription_and_fields(
-                uid, (PROMO_FIELD,), firestore_client=firestore_client
+            reader = (
+                get_existing_user_subscription_and_fields_cached
+                if use_cache
+                else get_existing_user_subscription_and_fields
             )
+            subscription, extra = reader(uid, (PROMO_FIELD,), firestore_client=firestore_client)
             promo = extra.get(PROMO_FIELD)
         else:
             subscription = get_existing_user_subscription(uid, firestore_client=firestore_client)

@@ -119,6 +119,20 @@ void main() {
     OnDeviceTranscriptionController.instance = originalController;
   });
 
+  testWidgets('a sent code with no answer holds the limit offer back, and it comes once the code is refused',
+      (tester) async {
+    final scenario = _Scenario();
+    await scenario.mount(tester);
+    scenario.setPlan(PlanType.basic, TranscriptionAllowanceSnapshot.modeOnDevice, planAllowanceExhaustedReason);
+    scenario.capture.freemiumThresholdReached = true;
+    scenario.usage.addPendingCode('OMI-TEST-CODE');
+    scenario.captureChanged(recording: false);
+    expect(scenario.queue.offers, 0);
+    scenario.usage.removePendingCode('OMI-TEST-CODE');
+    scenario.captureChanged(recording: false);
+    expect(scenario.queue.offers, 1);
+  });
+
   testWidgets('P-Plus meter warning appears at most once per subscription period', (tester) async {
     final scenario = _Scenario();
     await scenario.mount(tester);

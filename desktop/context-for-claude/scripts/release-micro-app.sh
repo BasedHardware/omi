@@ -414,7 +414,7 @@ if GH_TOKEN="$GITHUB_TOKEN" gh release view "$TAG" --repo "$GITHUB_REPO" >/dev/n
 fi
 
 RELEASE_TITLE="$APP_NAME $VERSION"
-RELEASE_ARGS=(--repo "$GITHUB_REPO" --verify-tag --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES")
+RELEASE_ARGS=(--repo "$GITHUB_REPO" --verify-tag --latest=false --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES")
 if [[ "$REHEARSAL" -eq 1 ]]; then
     RELEASE_TITLE="$APP_NAME $VERSION (REHEARSAL — not distributable)"
     RELEASE_ARGS=(--repo "$GITHUB_REPO" --verify-tag --prerelease --title "$RELEASE_TITLE"

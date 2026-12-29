@@ -429,7 +429,7 @@ async def test_a_failing_server_is_not_named_to_whoever_uses_the_app(monkeypatch
     refuse = AsyncMock(side_effect=error)
     monkeypatch.setattr(mcp_client, '_initialize_session', refuse)
     monkeypatch.setattr(mcp_client, '_call_tool_via_sse', refuse)
-    result = await mcp_client.call_mcp_tool(_SERVER, 'calendar', {}, transport=transport)
+    result = await mcp_client.call_mcp_tool(_SERVER, 'calendar', {}, transport=transport, uid='owner')
     assert result.startswith('Error') and result.endswith(failure) and 'example' not in result
 
 

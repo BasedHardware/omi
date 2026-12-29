@@ -150,13 +150,13 @@ def test_app_http_response_receives_a_fresh_account_bound_launch(config, monkeyp
 @pytest.mark.asyncio
 @pytest.mark.parametrize('visibility', ['visible', 'removed', 'unavailable'])
 async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(config, monkeypatch, visibility):
-    def check(uid, ids):
-        assert uid == 'user-a' and ids == ['conversation-a']
+    def check(uid, held, **_):
+        assert uid == 'user-a' and held is conversation
         if visibility == 'unavailable':
             raise integrations.ConversationMarkersUnavailable()
-        return set(ids) if visibility == 'removed' else set()
+        return None if visibility == 'removed' else held
 
-    monkeypatch.setattr(integrations, 'deleted_ids', check)
+    monkeypatch.setattr(integrations, 'as_sent', check)
     app = MagicMock()
     app.id, app.uid, app.enabled = APP, 'author', True
     app.external_integration.webhook_url = BASE + '/conversation'
@@ -239,6 +239,11 @@ def test_head_and_get_recheck_current_backup_audio_capability(config, monkeypatc
         assert client.get(path, headers=headers).status_code == 404
         playback.assert_called_once()
         removed.clear()
+        for mark in ({'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}):
+            monkeypatch.setattr(backup_audio, 'get_conversation', lambda uid, cid: {'id': cid, **mark})
+            assert client.head(path, headers=headers).status_code == 404
+            assert client.get(path, headers=headers).status_code == 404
+        playback.assert_called_once()
         _registry(monkeypatch, [ZAPIER_CONNECTION])
         assert client.head(path, headers=headers).status_code == 401
         assert client.get(path, headers=headers).status_code == 401

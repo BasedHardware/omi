@@ -33,7 +33,7 @@ type custodian interface {
 // same Firestore database. Opening
 // makes no RPC; it reads /proc once for the producer identity. It returns the custody ports,
 // the owner source the settings read goes through, and a release function.
-func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodyPorts, ownerSource, func() error, error) {
+func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodyPorts, *pushdowner.Store, func() error, error) {
 	docs, err := docstore.Open(ctx, a.firestore, custodyAccounting(m))
 	if err != nil {
 		return custodyPorts{}, nil, nil, fmt.Errorf("pushd custody firestore: %w", err)
@@ -62,10 +62,10 @@ func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodyPorts
 	}
 	owner := pushdowner.Store{Docs: docs, Clock: clock.System{}}
 	ports := custodyPorts{
-		writer: newCustodian(storage.Objects, a, owner), windows: newC1Windows, tokens: tokens,
+		writer: newCustodian(storage.Objects, a, owner, m), windows: newC1Windows, tokens: tokens,
 		debt: pushdprojection.Debt{Docs: debtDocs, Clock: clock.System{}},
 	}
-	return ports, owner, release, nil
+	return ports, &owner, release, nil
 }
 
 // custodyAccounting counts the owner fence's Firestore reads in
@@ -90,8 +90,9 @@ func prefixedAccounting(m *metrics, prefix string) docstore.Accounting {
 }
 
 // newCustodian is the GCS writer behind the owner fence; tests pass a probe for objects.
-func newCustodian(objects *gcs.ObjectsService, a adapterConfig, fence pushdcustody.Fence) custodian {
+func newCustodian(objects *gcs.ObjectsService, a adapterConfig, fence pushdcustody.Fence, m *metrics) custodian {
 	return pushdcustody.Writer{
+		PCM:            &pushdcustody.PCMStorage{Clock: clock.System{}, Enabled: a.compressPCM, Observe: m.recordCodec},
 		RegionalBucket: a.regionalBucket, RegionalPercent: a.regionalPercent,
 		Objects: objects, Bucket: a.privateBucket, Codec: crypt.New(a.encryptionSecret), Fence: fence,
 	}

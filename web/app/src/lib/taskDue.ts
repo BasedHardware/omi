@@ -160,6 +160,7 @@ export function snoozeAllDayDue(
   due: ActionItem['due'],
   days: number,
   now: Date = new Date(),
+  from: 'deadline' | 'today' = 'deadline',
 ): NonNullable<ActionItem['due']> {
   if (due?.kind !== 'date' || !due.date) {
     const date = new Date(now);
@@ -167,8 +168,11 @@ export function snoozeAllDayDue(
     return editAllDayDue(null, date);
   }
   const remaining = taskDueDays({ due }, now) ?? 0;
+  // Bulk choices always count from today in the task's zone. Single snoozes
+  // keep a future deadline as their starting point.
+  const offset = from === 'today' ? remaining : Math.min(0, remaining);
   const [year, month, day] = due.date!.split('-').map(Number);
-  const value = new Date(Date.UTC(year, month - 1, day + days - Math.min(0, remaining)))
+  const value = new Date(Date.UTC(year, month - 1, day + days - offset))
     .toISOString()
     .slice(0, 10);
   return { ...due, date: value, expression: value, year_basis: null };

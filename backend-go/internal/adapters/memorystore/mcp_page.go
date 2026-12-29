@@ -285,9 +285,9 @@ func historicalExclusions(tx docstore.TenantReadTx, codec *crypt.Codec, uid stri
 		if err != nil {
 			return nil, err
 		}
-		for i, d := range docs {
-			if d.Exists {
-				excluded[ids[i]] = true
+		for i, id := range ids {
+			if docs[i].Exists {
+				excluded[id] = true
 			}
 		}
 	}

@@ -228,6 +228,51 @@ void main() {
       );
     });
 
+    test('native copies require the signed-in owner under age, capacity and low disk policies', () async {
+      SharedPreferencesUtil().uid = 'owner-a';
+      SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      Wal recording(String? owner, int i, {double age = 80}) => _wal(age, offset: i)
+        ..filePath = 'audio_omibatchphone_pcm16_16000_1_fs160_${_now - (age * _day).round() + i}.bin'
+        ..ownerUid = owner;
+      const owners = [null, '', 'legacy', 'owner-b', 'owner-a'];
+      final old = [for (final (i, owner) in owners.indexed) recording(owner, i)];
+      final recent = [for (final (i, owner) in owners.indexed) recording(owner, i, age: 2)];
+      expect(old.where((w) => LocalAudioRetention.existingInstallEligible(w, _now)), [old.last]);
+      expect(const LocalAudioRetention(capBytes: 0).select(recent, nowSeconds: _now, sizeOf: (_) => 10), [recent.last]);
+      expect(const LocalAudioRetention().select(recent, nowSeconds: _now, sizeOf: (_) => 10, freeBytes: 0), [
+        recent.last,
+      ]);
+      for (final wal in old) {
+        await File('${documents.path}/${wal.filePath}').writeAsBytes([1]);
+      }
+      sync.testWals = old.toList();
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 1);
+      for (final wal in old) {
+        expect(File('${documents.path}/${wal.filePath}').existsSync(), wal.ownerUid != 'owner-a');
+      }
+      SharedPreferencesUtil().uid = 'owner-b';
+      expect(LocalAudioRetention.deletable(old[3]), isTrue);
+      expect(LocalAudioRetention.deletable(old.last), isFalse);
+    });
+
+    test('only an account deleting its own indexed native file can purge it', () async {
+      SharedPreferencesUtil().uid = 'owner-a';
+      final rows = [
+        for (final (i, owner) in const [null, '', 'legacy', 'owner-b', 'owner-a'].indexed)
+          _wal(80, offset: i, status: WalStatus.miss, syncedAt: 0)
+            ..filePath = 'audio_omibatchoverflow_pcm16_16000_1_fs160_${_now - 80 * _day + i}.bin'
+            ..ownerUid = owner,
+      ];
+      for (final row in rows) {
+        await File('${documents.path}/${row.filePath}').writeAsBytes([1]);
+      }
+      sync.testWals = rows.toList();
+      expect(await sync.purgeAccountWals('owner-a'), 1);
+      for (final row in rows) {
+        expect(File('${documents.path}/${row.filePath}').existsSync(), row.ownerUid != 'owner-a');
+      }
+    });
+
     test('new installs: the 7-day policy deletes expired confirmed audio and keeps everything else', () async {
       SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
       final old = _wal(8);
@@ -548,7 +593,7 @@ void main() {
 
     for (final flag in ['true', 'absent', 'unreadable', 'false']) {
       test('existing install retention off=$flag, real file and export/playback leases', () async {
-        SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+        SharedPreferencesUtil().autoRemoveSyncedCopies = true;
         final row = _wal(8)..custodyDigest = confirmedDigest();
         final file = await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
         final ledger = LocalWalSyncImpl(_Listener(),
@@ -579,7 +624,7 @@ void main() {
     }
 
     test('reclaimed confirmed onDeviceOnly row clears local-only flags in inventory (F2)', () async {
-      SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+      SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       final row = _wal(8)
         ..onDeviceOnly = true
         ..custodyDigest = confirmedDigest();

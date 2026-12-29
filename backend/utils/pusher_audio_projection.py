@@ -353,7 +353,7 @@ class PusherAudioProjection:
                 component='pusher',
                 from_mode='playback_metadata',
                 to_mode='durable_repair',
-                reason='capacity_full',
+                reason='normal_close' if admitted is None else 'capacity_full',
                 outcome='degraded',
                 log=logger,
             )

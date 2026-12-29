@@ -266,6 +266,7 @@ class World:
 
         monkeypatch.setattr(task_sync, 'httpx', SimpleNamespace(AsyncClient=_NoNetworkClient))
         monkeypatch.setattr(task_sync, 'run_blocking', inline)
+        monkeypatch.setattr('database.conversation_markers.deleted_ids', lambda *a, **k: set())
         monkeypatch.setattr(task_sync, 'create_task_internal', create_task_internal)
         monkeypatch.setattr(task_sync, 'send_apple_reminders_sync_push_async', apple_push)
         monkeypatch.setattr(task_sync.users_db, 'get_default_task_integration', lambda uid: self.default_app)

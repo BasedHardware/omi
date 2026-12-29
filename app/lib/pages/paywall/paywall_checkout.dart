@@ -7,6 +7,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/backend/http/api/payment.dart' show paymentRefusalMessage, useGooglePlayCode;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/paywall/code_check_page.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/services/billing/play_billing.dart';
@@ -50,6 +51,12 @@ abstract final class PaywallCheckout {
     void Function(String sessionId)? onCheckoutSession,
   }) async {
     final provider = context.read<UsageProvider>();
+    // A code sent earlier may be about to bring the plan this would pay for.
+    if (provider.codePending) {
+      final result = await CodeCheckPage.open(context, provider, overSuperwall: superwallPaywall);
+      if (result == CodeCheckResult.pro) return PaywallCheckoutOutcome.alreadyPaid;
+      if (result != CodeCheckResult.refused || !context.mounted) return PaywallCheckoutOutcome.cancelled;
+    }
     final l10n = context.l10n;
     final subscription = provider.subscription?.subscription;
     final previousPlan = subscription?.plan.wireName ?? 'basic';
@@ -186,6 +193,7 @@ abstract final class PaywallCheckout {
   /// What the reader is told about a refused checkout. An existing subscription, answered as a 409 or
   /// as [_pendingSyncDetail], is said in the app's language and is never a pending cancellation.
   static String refusalText(Map<String, dynamic> refusal, AppLocalizations l10n) {
+    if (refusal['code'] == 'monthly_only') return l10n.monthlyProCodeOnly;
     final message = paymentRefusalMessage(refusal);
     if (message != null) return message;
     final detail = refusal['detail'] as String?;

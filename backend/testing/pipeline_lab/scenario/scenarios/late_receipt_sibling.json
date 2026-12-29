@@ -59,6 +59,13 @@
   ],
   "expect": [
     {
+      "at": 790,
+      "label": "early_title_before_next_pass",
+      "conversation_of": "First",
+      "titled": true,
+      "has_notes": false
+    },
+    {
       "at": 1950,
       "label": "first_published",
       "conversation_of": "First",
@@ -116,7 +123,7 @@
     }
   ],
   "budget": {
-    "reads": 490,
+    "reads": 518,
     "writes": 127,
     "deletes": 4,
     "noop_writes": 13,
@@ -124,6 +131,6 @@
       "stt": 0,
       "llm": 16
     },
-    "note": "Two replays on 2026-12-26 measured 488 reads. The memory allowance refills on the scenario clock, so lookups 1070 and 3760 seconds after the first can finish even on a fast host. Keep two reads of headroom, including the three transactional source marker reads from #30733."
+    "note": "Two replays on 2026-12-29 measured 516 reads with the early title and completed memory lookups at +1070s and +3760s. Compared with 488 before the early title, 15 more reads check card visibility and pairing, and 13 net reads cover the title work and additional checkpoint. Keep two reads of headroom."
   }
 }
