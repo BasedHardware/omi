@@ -199,10 +199,9 @@ func TestDeletedUploadHasNoStorageClaim(t *testing.T) {
 	var s UploadStatus
 	r := &UploadResult{}
 	s.addChunk(r, session.Failed, true, false, false, "", false, false)
-	s.ownerDeleted = 1
 	s.finalize(r, 0, 0, 0)
 	(&uploadProof{}).apply(&s)
-	if s.Status != "completed" || s.Reason != "conversation_deleted" || s.Failed != 0 || r.Failed != 0 || s.AudioDisposition != "" || r.AudioDisposition != "" {
+	if s.Status != "failed" || s.Reason != "" || s.Failed != 1 || r.Failed != 1 || s.AudioDisposition != "" || r.AudioDisposition != "" {
 		t.Fatalf("%+v %+v", s, r)
 	}
 }
@@ -230,38 +229,6 @@ func TestSettledSilenceNeedsWorkerEvidence(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-	}
-}
-
-func TestStatusRequiresOwnerDeletionReceipt(t *testing.T) {
-	s, q := testStore(t)
-	ctx := t.Context()
-	for _, tc := range []struct{ name, notice, want, reason string }{
-		{"missing", "", "failed", ""},
-		{"cleanup", "UPDATE session_privacy_purges SET inferred=false WHERE uid=$1", "failed", ""},
-		{"merged", "INSERT INTO session_privacy_purges(uid,conversation_id,owner_delete) VALUES ($1,'other',true)", "failed", ""},
-		{"storage_off", "INSERT INTO session_privacy_purges(uid) VALUES ($1)", "failed", ""},
-		{"owner", "UPDATE session_privacy_purges SET inferred=false,owner_delete=true WHERE uid=$1", "completed", "conversation_deleted"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := q.Tenant(ctx, tc.name, func(sc *queue.Scope) error {
-				addComputeChunk(t, s, sc.Admitting(), 100, session.GPU)
-				for _, sql := range []string{"UPDATE session_chunks SET upload_ids=ARRAY['upload'] WHERE uid=$1", "UPDATE sessions SET conversation_id='conv', deleted_at=now() WHERE uid=$1", tc.notice} {
-					if sql != "" {
-						if _, err := s.pool.Exec(ctx, sql, tc.name); err != nil {
-							return err
-						}
-					}
-				}
-				got, err := s.Status(ctx, sc.Admitting(), "upload")
-				if err != nil || got.Status != tc.want || got.Reason != tc.reason || got.AudioDisposition != "" {
-					t.Fatalf("%+v %v", got, err)
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-		})
 	}
 }
 

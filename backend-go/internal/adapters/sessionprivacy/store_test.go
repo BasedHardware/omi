@@ -147,7 +147,7 @@ func migrationComment(t *testing.T, s Store) string {
 func TestMigrateReplaysUnrecordedPrivacySQL(t *testing.T) {
 	s := openTestStore(t)
 	ctx := t.Context()
-	sql := schema + refreshSchema + purgeSchema + refusedStagingSchema + publicationSchema + publicationParkedSchema + purgeWaitSchema + ownerDeleteSchema
+	sql := schema + refreshSchema + purgeSchema + refusedStagingSchema + publicationSchema + publicationParkedSchema + purgeWaitSchema
 	want := fmt.Sprintf("%x", sha256.Sum256([]byte(sql)))
 	for _, marker := range []string{"NULL", "'old hash'"} {
 		if _, err := s.pool.Exec(ctx, `DROP TRIGGER session_privacy_deleted ON sessions;
@@ -229,22 +229,5 @@ func TestLatestNoticeWins(t *testing.T) {
 		"SELECT refused,memo_token FROM session_owner_privacy WHERE uid=$1", "owner").Scan(&refused, &token)
 	if err != nil || !refused || token != "token" {
 		t.Fatalf("latest policy lost: refused=%v token=%q err=%v", refused, token, err)
-	}
-}
-
-func TestOnlyOwnerNoticeUpgradesCleanup(t *testing.T) {
-	s := openTestStore(t)
-	ctx := t.Context()
-	if _, err := s.pool.Exec(ctx, "INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ('owner','conv')"); err != nil {
-		t.Fatal(err)
-	}
-	for _, step := range []struct{ explicit, want bool }{{false, false}, {true, true}, {false, true}} {
-		if err := s.EnqueueConversationNotice(ctx, "owner", "conv", step.explicit); err != nil {
-			t.Fatal(err)
-		}
-		var got bool
-		if err := s.pool.QueryRow(ctx, "SELECT owner_delete IS TRUE AND NOT inferred FROM session_privacy_purges WHERE uid='owner' AND conversation_id='conv'").Scan(&got); err != nil || got != step.want {
-			t.Fatalf("notice %+v: owner delete %v, %v", step, got, err)
-		}
 	}
 }

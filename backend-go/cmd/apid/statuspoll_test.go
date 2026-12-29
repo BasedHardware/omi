@@ -266,11 +266,8 @@ func TestStatusPollHTTP(t *testing.T) {
 }
 
 func TestStatusPollDisposition(t *testing.T) {
-	for _, proof := range []string{"silence_proved", "unproved", ""} {
+	for _, proof := range []string{"stored", "silence_proved", "unproved", ""} {
 		u := sessionstore.UploadStatus{JobID: goldenHandle, Status: "completed", AudioDisposition: proof, Result: &sessionstore.UploadResult{AudioDisposition: proof}}
-		if proof == "" {
-			u.Reason = "conversation_deleted"
-		}
 		w, _ := pollGolden(t, func(context.Context, apix.Call, string) (synchttp.Status, error) { return uploadStatus(u), nil }, false, "")
 		var got synchttp.Status
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Reason != u.Reason || got.AudioDisposition != proof || got.Result == nil || got.Result.AudioDisposition != proof {

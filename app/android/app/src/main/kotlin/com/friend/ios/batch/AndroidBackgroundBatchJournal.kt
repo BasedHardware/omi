@@ -42,15 +42,19 @@ internal class AndroidBackgroundBatchJournal(
         // The same lock fences upload, receipt processing and Dart recovery.
         fun finish(file: File, journal: File, metadata: JSONObject, body: JSONObject): Boolean {
             val receipt = NativeBatchUploadState.receipt(body, 200)
-            if (receipt == NativeBatchUploadState.StartReceipt.Proven &&
-                metadata.optString("upload_sha256") == sha256(file)) {
+            if (receipt == NativeBatchUploadState.StartReceipt.Proven) {
+                if (metadata.optString("upload_sha256") != sha256(file)) {
+                    // The receipt covers only the bytes sent with the old job.
+                    NativeBatchUploadState.markForRetry(metadata)
+                    persist(journal, metadata)
+                    return false
+                }
                 if (!file.delete()) return false
                 journal.delete()
                 File(file.path + ".lock").delete()
                 return true
             }
-            if (receipt != NativeBatchUploadState.StartReceipt.Proven &&
-                receipt != NativeBatchUploadState.StartReceipt.Completed) return false
+            if (receipt != NativeBatchUploadState.StartReceipt.Completed) return false
             metadata.remove("job_id")
             metadata.remove("syncJobId")
             metadata.put("status", "synced").put("synced_at", System.currentTimeMillis() / 1000)

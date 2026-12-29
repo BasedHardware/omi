@@ -20,7 +20,8 @@ format. Both native (Android JNI) and Flutter (Dart FFI) acquire OS `flock(2)` o
 locks on `<file_path>.lock` before upload, recovery, or deletion and on `.budget.lock` for shared
 budget admission, so only one engine owns a batch at a time even within the same Android process.
 The native worker parks files when owner, token, cached sync policy, or network checks fail. It
-deletes on an explicit audio proof or terminal user deletion from HTTP 200 or a completed/synced poll. `android_bg_batch_journal_enabled`
+deletes only when a `stored` receipt matches the current file’s SHA-256 digest. If the file changed,
+it clears the old job and retries the upload. `android_bg_batch_journal_enabled`
 starts off pending David's Dec 16 battery gate and real-device Android measurement.
 
 ### Upload receipts (SCA-7843)
@@ -30,7 +31,7 @@ or the job's `result`. Conflicting fields, errors, partial failures and held aud
 
 | Disposition | Phone action |
 | --- | --- |
-| `stored` | The server retained the originals. Allow cleanup. |
+| `stored` | Allow cleanup only if the current file matches the uploaded digest. |
 | `covered` | Stop retrying. Record transcript coverage only and keep the original. |
 | `silence_proved` | Stop retrying and keep the original. Zero-frame clips contain no audio. |
 | `unproved`, explicit null or missing | Stop retrying and keep the original, including empty legacy completions. |
@@ -132,7 +133,7 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `SyncUploadGate.upload`. It also forbids direct `uploadLocalFilesV2`, `fetchSyncJobStatus`, and
    the custody endpoint path outside the ledger and HTTP-client namespace. Native upload is
    serialized with Flutter by the same kernel file lock.
-2. **Delete only on confirmation.** A custody file is deleted only when a completed upload proves audio disposition,
+2. **Delete only on confirmation.** A custody file is deleted only when a completed upload proves storage of those bytes,
    when audited audio receipts cover it, when the user deletes it,
    or when a Watch copy is proven redundant (invariant 5), when a pendant playback copy (never
    custody; [below](#pendant-playback-copies)) ages out, or under the narrowly scoped

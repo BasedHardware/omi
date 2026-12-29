@@ -75,11 +75,16 @@ internal object NativeBatchUploadState {
         val retryable = (body != null && status in terminal && !finished(body)) ||
             status in setOf("failed", "partial_failure", "expired", "dead", "not_found")
         if (code != 404 && code != 410 && !(code == 200 && retryable)) return false
+        markForRetry(metadata)
+        return true
+    }
+
+    fun markForRetry(metadata: JSONObject) {
         metadata.remove("job_id")
         metadata.remove("syncJobId")
         metadata.remove("uploaded_at")
+        metadata.remove("upload_sha256")
         metadata.put("status", "miss")
-        return true
     }
 
     fun accountMatches(fileOwner: String, firebaseUid: String?, sharedPrefsUid: String, tokenSubject: String?): Boolean =

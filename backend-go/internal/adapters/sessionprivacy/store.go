@@ -38,9 +38,6 @@ var publicationParkedSchema string
 //go:embed migrations/008_purge_wait.sql
 var purgeWaitSchema string
 
-//go:embed migrations/009_owner_delete.sql
-var ownerDeleteSchema string
-
 // Store maintains session privacy projections and purge requests in Postgres.
 type Store struct {
 	pool   *pgxpool.Pool
@@ -67,7 +64,6 @@ const privacyCurrent = `SELECT
             ('session_chunks','staging_purge_at'),
             ('session_chunks','staging_purge_if_refused_at'),
             ('session_privacy_purges','wait_reason'),
-            ('session_privacy_purges','owner_delete'),
             ('session_chunks','staging_wait_reason'),
             ('session_chunks','staging_wait_since'),
             ('session_external_parts','wait_reason'),
@@ -88,7 +84,7 @@ func (s Store) Migrate(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '500ms'; SET LOCAL statement_timeout = '120s'"); err != nil {
 			return err
 		}
-		sql := schema + refreshSchema + purgeSchema + refusedStagingSchema + publicationSchema + publicationParkedSchema + purgeWaitSchema + ownerDeleteSchema
+		sql := schema + refreshSchema + purgeSchema + refusedStagingSchema + publicationSchema + publicationParkedSchema + purgeWaitSchema
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(sql)))
 		var current bool
 		if err := tx.QueryRow(ctx, privacyCurrent, hash).Scan(&current); err != nil || current {
@@ -112,7 +108,7 @@ func (s Store) Migrate(ctx context.Context) error {
 
 // Ready checks that the session privacy schema is available.
 func (s Store) Ready(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `SELECT owner_delete,purge_staging,staging_purge_at,staging_purge_if_refused_at FROM
+	_, err := s.pool.Exec(ctx, `SELECT purge_staging,staging_purge_at,staging_purge_if_refused_at FROM
 		session_owner_privacy,session_privacy_refresh,session_privacy_purges,session_chunks,
 		session_publication_targets(clock_timestamp(), 0) LIMIT 0`)
 	return err

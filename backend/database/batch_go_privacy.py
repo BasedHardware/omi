@@ -268,9 +268,7 @@ def close_conversation(uid: str, conversation_id: str) -> bool:
         return False
 
 
-def push_conversation_deletion(
-    uid: str, conversation_id: str, *, required: bool = False, owner_delete: bool = False
-) -> bool:
+def push_conversation_deletion(uid: str, conversation_id: str, *, required: bool = False) -> bool:
     """Raise NoticeRejected for an explicit refusal. An unavailable delivery still returns False."""
     # A durable notice for recorded Go custody still requires delivery after cohort handback.
     try:
@@ -281,7 +279,7 @@ def push_conversation_deletion(
             url, audience = target
             _send(
                 (url + '/conversation-delete', audience),
-                {'uid': uid, 'conversation_id': conversation_id, **({'owner_delete': True} if owner_delete else {})},
+                {'uid': uid, 'conversation_id': conversation_id},
                 read_timeout=NOTICE_READ_SECONDS,
             )
         return target is not None or not required

@@ -23,18 +23,41 @@ class NativeBatchDispositionTest {
                     val job = JSONObject().put("result", result).put("status", "completed")
                     assertTrue(state.finished(job))
                     assertFalse(state.dropFinishedJob(metadata, 200, job))
-                    assertTrue(AndroidBackgroundBatchJournal.finish(audio, journal, metadata, job))
+                    val retry = reason == "stored" && !matches
+                    assertEquals(!retry, AndroidBackgroundBatchJournal.finish(audio, journal, metadata, job))
                     val kept = reason != "stored" || !matches
                     assertEquals(kept, audio.exists())
                     assertEquals(kept, journal.exists())
                     if (kept) {
                         assertArrayEquals(before, audio.readBytes())
                         val saved = JSONObject(journal.readText())
-                        assertEquals("synced", saved.getString("status"))
+                        assertEquals(if (retry) "miss" else "synced", saved.getString("status"))
                         assertEquals("", state.persistedJob(saved))
                     }
                 }
             }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun storedReceiptForEarlierBytesLeavesAppendedAudioRetryable() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val audio = java.io.File(dir, "audio.bin").apply { writeBytes(byteArrayOf(1)) }
+            val journal = java.io.File(dir, "journal")
+            val metadata = state.withJob(JSONObject(), "old", 42)
+                .put("upload_sha256", AndroidBackgroundBatchJournal.sha256(audio))
+            audio.appendBytes(byteArrayOf(2))
+            val receipt = JSONObject().put("audio_disposition", "stored")
+            assertFalse(AndroidBackgroundBatchJournal.finish(audio, journal, metadata, receipt))
+            assertArrayEquals(byteArrayOf(1, 2), audio.readBytes())
+            val saved = JSONObject(journal.readText())
+            assertEquals("miss", saved.getString("status"))
+            assertEquals("", state.persistedJob(saved))
+            assertFalse(saved.has("synced_at"))
+            assertFalse(saved.has("uploaded_at"))
+            assertFalse(saved.has("upload_sha256"))
         } finally {
             dir.deleteRecursively()
         }

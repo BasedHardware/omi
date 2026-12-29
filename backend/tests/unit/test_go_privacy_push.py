@@ -360,19 +360,3 @@ def test_prod_privacy_uses_the_durable_custody_marker_with_the_writer_off(destin
     assert send.call_args.args[1]['purge_staging'] is True
     assert batch_go_privacy.push_conversation_deletion('prior-owner', 'go-conversation')
     assert send.call_args.args[1] == {'uid': 'prior-owner', 'conversation_id': 'go-conversation'}
-
-
-@pytest.mark.parametrize('owner_delete', [False, True])
-def test_only_explicit_owner_receipt_is_forwarded(destination, monkeypatch, owner_delete):
-    from database import go_conversation_purge
-
-    writer = MagicMock()
-    go_conversation_purge.arm(
-        writer, MagicMock(), 'fixture', 'conv', {'sync_batch_session_id': 'session'}, owner_receipt=owner_delete
-    )
-    fields = writer.set.call_args.args[1]
-    assert fields.get('owner_delete', False) is owner_delete
-    send = MagicMock()
-    monkeypatch.setattr(batch_go_privacy, '_send', send)
-    assert batch_go_privacy.push_conversation_deletion('fixture', 'conv', required=True, owner_delete=owner_delete)
-    assert send.call_args.args[1].get('owner_delete', False) is owner_delete

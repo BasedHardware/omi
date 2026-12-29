@@ -21,11 +21,6 @@ const enqueueAccountPurge = `INSERT INTO session_privacy_purges(uid,conversation
 
 // EnqueueConversation records a conversation for deferred purge.
 func (s Store) EnqueueConversation(ctx context.Context, uid, conversation string) error {
-	return s.EnqueueConversationNotice(ctx, uid, conversation, false)
-}
-
-// EnqueueConversationNotice distinguishes an explicit owner receipt from routine cleanup.
-func (s Store) EnqueueConversationNotice(ctx context.Context, uid, conversation string, ownerDelete bool) error {
 	if !ValidID(uid) || !ValidID(conversation) {
 		return errors.New("invalid conversation purge identity")
 	}
@@ -33,11 +28,9 @@ func (s Store) EnqueueConversationNotice(ctx context.Context, uid, conversation 
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock("+ownerLockKey+")", uid); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id,owner_delete) VALUES ($1,$2,$3)
-			ON CONFLICT (uid,conversation_id) DO UPDATE SET inferred=false,
-				owner_delete=EXCLUDED.owner_delete OR session_privacy_purges.owner_delete IS TRUE,
-				retry_at=clock_timestamp(),wait_reason=NULL
-			WHERE session_privacy_purges.inferred OR (EXCLUDED.owner_delete AND session_privacy_purges.owner_delete IS NOT TRUE)`, uid, conversation, ownerDelete)
+		_, err := tx.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ($1,$2)
+			ON CONFLICT (uid,conversation_id) DO UPDATE SET inferred=false,retry_at=clock_timestamp(),wait_reason=NULL
+			WHERE session_privacy_purges.inferred`, uid, conversation)
 		return err
 	})
 }
