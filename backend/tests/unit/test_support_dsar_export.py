@@ -696,6 +696,23 @@ class _FakeFirestore:
         return [ref.get(field_paths=field_paths) for ref in refs]
 
 
+@pytest.mark.parametrize("with_staging", [False, True])
+def test_dsar_discovers_one_preserved_chunk_after_staging_expiry(monkeypatch, with_staging):
+    from utils.support import dsar_export_audio as audio
+
+    monkeypatch.setenv("BUCKET_BATCH_PIPELINE", "fixture")
+    owner = hashlib.sha256(UID.encode()).hexdigest()
+    segment = "a" * 64
+    held = f"batch-pipeline/batch_pipeline_prod/session-held/owners/{owner}/{segment}/audio"
+    objects = {held: b"kept", held + "/result": b"wrong", held.replace(owner, "other"): b"foreign"}
+    if with_staging:
+        objects[held.replace("session-held", "session-staging")] = b"staging"
+    client = FakeClient({}, bucket_objects={"fixture": objects}, time_created=NOW)
+    selected = audio.select_staging_audio(client, None, UID, [])["session_staging_items"]
+    assert [(item["segment_id"], item["blob"].name) for item in selected] == [(segment, held)]
+    assert audio.parse_session_staging_audio_path(held, "other") is None
+
+
 def test_staging_audio_decryption_dedup_session_staging_and_speech_profile(monkeypatch):
     import base64
     import struct

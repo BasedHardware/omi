@@ -7618,6 +7618,11 @@
       ]
     },
     {
+      "collectionGroup": "recording_facts",
+      "fieldPath": "expires_at",
+      "indexes": []
+    },
+    {
       "collectionGroup": "llm_gateway_attempts",
       "fieldPath": "keyed_notes_result",
       "ttl": false,
@@ -8490,12 +8495,6 @@
       "collectionGroup": "conversations",
       "fieldPath": "structured.note_claims",
       "ttl": false,
-      "indexes": []
-    },
-    {
-      "collectionGroup": "recording_facts",
-      "fieldPath": "expires_at",
-      "ttl": true,
       "indexes": []
     }
   ]

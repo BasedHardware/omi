@@ -2102,7 +2102,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 transaction.update(conversation_ref, privacy_neutral_update(stamped, existing))
             else:
                 transaction.set(conversation_ref, stamped, merge=True)
-            recording_facts.summary(transaction, conversation_ref, ledger_stages)
+            recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
             return
 
         if idle_automatic:
@@ -2124,7 +2124,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         stamped = home_visibility_index.stamp(with_creation_scope_index(write_data))
         conversation_headroom.make_space(transaction, conversation_ref, uid, {}, stamped)
         transaction.set(conversation_ref, stamped)
-        recording_facts.summary(transaction, conversation_ref, ledger_stages)
+        recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
 
     run_preloaded_transactional(db, _write_processing_result)
     summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
@@ -2629,7 +2629,7 @@ def persist_processing_result_with_lifecycle(
             transaction.update(conversation_ref, privacy_neutral_update(write_data, existing))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
-        recording_facts.summary(transaction, conversation_ref, ledger_stages)
+        recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
         if notes_refresh_state_write is not None:
             state_document, state_update = notes_refresh_state_write
             transaction.set(state_document, state_update)

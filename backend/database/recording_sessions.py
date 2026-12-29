@@ -195,7 +195,9 @@ def _create_or_get_recording_session_txn(
     else:
         transaction.create(session_ref, current)
         if not (conversation or {}).get('deleted'):
-            recording_facts.emit(transaction, conversation_ref, 'open', origin_id=recording_session_id)
+            recording_facts.emit_for_owner(
+                transaction, user_ref, binding['conversation_id'], 'open', origin_id=recording_session_id
+            )
 
     if conversation is not None and not conversation.get('deleted') and not listen_reconnect.producer(conversation):
         external_data = conversation.get('external_data')

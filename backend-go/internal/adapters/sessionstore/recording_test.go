@@ -186,6 +186,9 @@ func TestHeldCopyHonorsStorageAndPurge(t *testing.T) {
 	check(true, false)
 	exe("UPDATE session_chunks SET staging_purge_at=NULL; UPDATE sessions SET deleted_at=now()")
 	check(false, true)
-	exe("UPDATE sessions SET deleted_at=NULL; UPDATE session_chunks SET object_uri='gs://fixture/staged'")
-	check(true, false)
+	// Clearing deleted_at cannot undo the purge queued by session_privacy_deleted.
+	exe("UPDATE sessions SET deleted_at=NULL")
+	check(false, true)
+	exe("UPDATE session_chunks SET object_uri='gs://fixture/staged'")
+	check(true, true)
 }
