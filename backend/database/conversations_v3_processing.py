@@ -32,7 +32,7 @@ from database.conversation_effect_fence import (
 )
 from database.conversation_processing_result import cleared_native_visibility
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
-from utils.conversations.v3 import Conflict, policy
+from utils.conversations.v3 import Conflict, policy, quiet_late, sweep_delivery
 from utils.conversations.home_step import PROCESS_STARTED_FIELD
 from utils.conversations import quality_levers, summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
@@ -677,6 +677,48 @@ def show_summary_stored(uid, cid, token, *, firestore_client=None):
 CREATED_CLAIM = timedelta(minutes=5)
 CREATED_MAX_ATTEMPTS = 5
 CREATED_PAGE = 8
+# A sweep stops reading one owner's owed deliveries here when all it finds is older than its window.
+CREATED_SWEEP_SCAN = 256
+
+
+def prepare_sweep_summary(uid, cid, row, now, *, firestore_client=None):
+    """Fence a late handoff against replacement and deletion. A manual End more than a day old is quiet too."""
+    age = quiet_late.sweep_age(row, now)
+    if age is None or age > quiet_late.SWEEP_MAX_AGE:
+        return False
+    # Written notes already had their deliveries, and the card's text clock does not move when late words are added.
+    if row.get('v3_notes_written') or not quiet_late.needs_silence(row, age):
+        return True
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(cid)
+
+    @firestore.transactional
+    def mark(tx):
+        current = ref.get(transaction=tx).to_dict() or {}
+        if (
+            not python_owns_finalization(current)
+            or not current.get('v3_process_pending')
+            or current.get('deleted')
+            or current.get('is_locked')
+            or current.get('v3_notes_written')
+            or current.get('sync_content_revision') != row.get('sync_content_revision')
+            or not policy.processing_due(current, now)
+            or quiet_late.sweep_age(current, now) != age
+        ):
+            return False
+        try:
+            require_active_account(tx, client, uid)
+            require_conversation_not_tombstoned(tx, client, uid, cid)
+        except ConversationEffectFenced:
+            return False  # Deletion owns this row now. That is not a sweep failure.
+        if not current.get(quiet_late.QUIET_FIELD):
+            tx.update(ref, {quiet_late.QUIET_FIELD: True})
+        return True
+
+    if not run_preloaded_transaction_with_contention_retry(client, mark):
+        return False
+    row[quiet_late.QUIET_FIELD] = True
+    return True
 
 
 def pending_created(uid, *, firestore_client=None):
@@ -685,11 +727,25 @@ def pending_created(uid, *, firestore_client=None):
     query = store.user_conversations(client, uid).where(filter=FieldFilter('v3_created_pending', '==', True))
     ids = []
     page = query
+    scanned = 0
+    now = datetime.now(timezone.utc)
     while True:
         page_size = CREATED_PAGE - len(ids)
         snapshots = list(page.limit(page_size).stream())
-        ids.extend(snapshot.id for snapshot in snapshots if python_owns_finalization(snapshot.to_dict() or {}))
+        scanned += len(snapshots)
+        for snapshot in snapshots:
+            row = snapshot.to_dict() or {}
+            if not python_owns_finalization(row):
+                continue
+            if sweep_delivery.get():
+                # The claim leaves these alone, so they must not fill the page ahead of newer work.
+                age = quiet_late.sweep_age(row, now)
+                if age is None or age > quiet_late.SWEEP_MAX_AGE:
+                    continue
+            ids.append(snapshot.id)
         if len(ids) >= CREATED_PAGE or len(snapshots) < page_size:
+            return ids
+        if sweep_delivery.get() and scanned >= CREATED_SWEEP_SCAN:
             return ids
         # A full page including parked deliveries can hide Python work behind it.
         page = query.start_after(snapshots[-1])
@@ -711,6 +767,16 @@ def claim_created(uid, cid, *, firestore_client=None):
         if not snapshot.exists or not python_owns_finalization(row) or not row.get('v3_created_pending'):
             return None
         now = datetime.now(timezone.utc)
+        if sweep_delivery.get():
+            # A summary task also drains deliveries for unrelated cards of this owner.
+            age = quiet_late.sweep_age(row, now)
+            if age is None or age > quiet_late.SWEEP_MAX_AGE:
+                return None
+            if quiet_late.needs_silence(row, age) and policy.created_eligible(row):
+                if row.get('v3_created_claim_until') and row['v3_created_claim_until'] > now:
+                    return None
+                tx.update(ref, {'v3_created_pending': False, 'v3_created_withheld': True})
+                return None
         if not policy.created_eligible(row):
             tx.update(ref, {'v3_created_pending': False, 'v3_created_claim_until': None})
             return None

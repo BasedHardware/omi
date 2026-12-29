@@ -245,7 +245,7 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
                         and not name.startswith(go_owned)
                         and 'cluster="__run__"' not in node['model']['expr']
                     ):
-                        if name.startswith('omi_go_audio_saver_'):
+                        if f'job="{saver_name}"' in node['model']['expr'] or name.startswith('omi_go_audio_saver_'):
                             assert f'job="{saver_name}"' in node['model']['expr']
                             assert retained(saver_endpoint['metricRelabeling'], name), (rule['uid'], name)
                         else:

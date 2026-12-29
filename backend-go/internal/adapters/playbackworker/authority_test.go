@@ -129,3 +129,47 @@ func TestALockWhoseReplyWasLostIsHeldByItsWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPackedSourceFingerprintAndDeletion(t *testing.T) {
+	bench := docstoretest.Open(t)
+	s := store{Config{Docs: bench.Store, Cutover: func(*docstore.Tx, string) (bool, error) { return false, nil }}}
+	data, _ := fixture(t)
+	r := data.recordings["r"]
+	files, err := pb.Rows(r["audio_files"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := files[0]
+	f["chunk_timestamps"] = []any{10.1249, 12.5}
+	f["chunk_spans"] = []any{doc{"start": 10.125, "end": 11.875}, doc{"start": 12.5, "end": 13.75}}
+	plain, err := pb.Snapshot("c", data.owner, data.recordings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := digest(plain.Material)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f["chunk_spans"] = "z1:eJxzUHFgAAEH9QMQWpMBQms3gGkAOpEDIA=="
+	for id, d := range map[string]doc{"c": data.owner, "r": r} {
+		if _, e := bench.Raw.Doc("users/u/conversations/"+id).Set(t.Context(), d); e != nil {
+			t.Fatal(e)
+		}
+	}
+	j, err := parse(task(t, v2, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := s.load(t.Context(), apitest.CallForTest(t, ""), j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := pb.Snapshot("c", snap.owner, snap.recordings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := digest(plan.Material)
+	if err != nil || got != want || len(plan.Parts) != 1 || len(plan.Parts[0].Windows) != 2 {
+		t.Fatalf("packed source changed the clipped plan: %v", err)
+	}
+}
