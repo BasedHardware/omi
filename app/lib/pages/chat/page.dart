@@ -138,6 +138,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
   String? _selectedContext;
   bool _quotaSheetShown = false;
+  // Removing the About chip relaxes retrieval only. The sheet keeps its thread.
+  bool get _conversationThread => widget.initialChatContext?.conversationSessionId != null;
   ChatPageContext? _chatScope;
   Timer? _draftSaveTimer;
 
@@ -147,14 +149,15 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   @override
   void initState() {
     WidgetsBinding.instance.addObserver(this);
+    _chatScope = widget.initialChatContext;
     if (widget.initialDraft != null) {
       textController.text = widget.initialDraft!;
-    } else if (prefs.chatMessageDraft.isNotEmpty) {
+    } else if (!_conversationThread && prefs.chatMessageDraft.isNotEmpty) {
       // Keep typed input across app close/kill; cleared only after a send is
       // accepted (see _sendMessageUtil).
       textController.text = prefs.chatMessageDraft;
     }
-    textController.addListener(_scheduleDraftSave);
+    if (!_conversationThread) textController.addListener(_scheduleDraftSave);
     apps = prefs.appsList;
     scrollController = ScrollController();
     textFieldFocusNode = FocusNode();
@@ -180,11 +183,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
       if (provider.messages.isEmpty && !provider.isFreshChat) {
         provider.refreshMessages();
       }
-      // Fetch enabled chat apps
-      provider.fetchChatApps();
-      if (widget.initialChatContext != null) {
-        setState(() => _chatScope = widget.initialChatContext);
-      }
+      if (!_conversationThread) provider.fetchChatApps();
       // Sync Apple Health data if connected (ensures fresh data for health queries)
       if (!widget.resting) _syncHealthOnce();
       // Auto-start voice recording if requested (e.g., from home chat bar mic button)
@@ -286,7 +285,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     _latestJumpIdleTimer?.cancel();
     _cancelPendingScrolls();
     _draftSaveTimer?.cancel();
-    _persistDraft();
+    if (!_conversationThread) _persistDraft();
     textController.dispose();
     scrollController.dispose();
     textFieldFocusNode.dispose();
@@ -399,7 +398,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                 backgroundColor: Colors.transparent,
                 appBar: ChatHeader(provider: provider, docked: docked, closable: !widget.resting, rail: rail),
                 endDrawer: ChatAppsDrawer(
-                  onSelectApp: (id) => _handleAppSelection(id, context.read<AppProvider>()),
+                  onSelectApp:
+                      _conversationThread ? null : (id) => _handleAppSelection(id, context.read<AppProvider>()),
                   onEnableApps: _navigateToChatAppsPage,
                   onDisableApp: _disableChatApp,
                   onClearChat: _showClearChatDialog,
@@ -449,7 +449,14 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                                   : (provider.messages.isEmpty)
                                       ? historyFailed
                                           // One scroll view: at the largest text the two do not fit together.
-                                          ? SingleChildScrollView(child: Column(children: [historyError, greeting]))
+                                          ? SingleChildScrollView(
+                                              child: Column(children: [
+                                              if (_conversationThread)
+                                                _HiddenWhenShort(tight: true, child: historyError)
+                                              else
+                                                historyError,
+                                              greeting,
+                                            ]))
                                           : greeting
                                       : _buildTranscript(provider),
                         ),
@@ -969,7 +976,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     // so the post-send decision below can compare against it exactly.
     final draftText = textController.text;
     _draftSaveTimer?.cancel();
-    prefs.chatMessageDraft = draftText;
+    if (!_conversationThread) prefs.chatMessageDraft = draftText;
     if (currentContext != null) {
       text = 'Context: "$currentContext"\n\n$text';
     }
@@ -991,6 +998,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     if (turn != _sendTurn) return;
     provider.clearSelectedFiles();
     provider.setSendingMessage(false);
+    if (_conversationThread) return;
     // The persisted draft is cleared only once the server accepted the send: a
     // reply that arrived and did not fail. A failed reply, a quota refusal (no
     // reply at all) or an interrupted send keeps the draft so the text

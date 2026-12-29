@@ -1,6 +1,9 @@
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import 'package:omi/providers/message_provider.dart';
 
 import 'package:omi/pages/chat/page.dart';
 import 'package:omi/ui/navigation/omi_edge_swipe.dart';
@@ -17,7 +20,15 @@ const Duration kChatSheetFallDuration = Duration(milliseconds: 280);
 /// With room for two panes the same chat docks beside the page it was opened from: nothing is
 /// blurred or dimmed, and it closes on its X, a swipe from its edge, or system back.
 Future<T?> openChatSheet<T>(BuildContext context, ChatPage page) {
-  return OmiPanes.push<T>(context, ChatSheetRoute<T>(builder: (_) => page));
+  final sessionId = page.initialChatContext?.conversationSessionId;
+  return OmiPanes.push<T>(context, ChatSheetRoute<T>(builder: (context) {
+    if (sessionId == null) return page;
+    // Install before the first frame so even the sheet entrance cannot paint Home.
+    return ChangeNotifierProvider<MessageProvider>(
+      create: (context) => context.read<MessageProvider>().forConversation(sessionId),
+      child: page,
+    );
+  }));
 }
 
 /// The chat sheet's route: not opaque, so the page underneath stays painted behind the blur.
@@ -39,7 +50,7 @@ class ChatSheetRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T>, OmiPaneR
   @override
   bool get sideRail => true;
 
-  /// Chats share one transcript, so two never stand side by side.
+  /// Two chat composers never stand side by side.
   @override
   Object get paneGroup => 'chat';
 
