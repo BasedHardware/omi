@@ -10,6 +10,8 @@ from config import audio_archive, sync_playback_audio_files
 from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from database import conversations as conversations_db, conversation_tombstones, record_projection_rebuild as jobs
 from database._client import get_firestore_client
+from database.batch_account_authority_schema import account_recording_policy_denies
+from utils.batch_pipeline.playback_listing_policy import ListingRefused, check_listing
 from utils.other import storage, raw_audio_read
 from utils.other.relay_archive_recovery import validated_uncovered_packs
 from utils.other.relay_recovery_metrics import SAMPLES
@@ -136,6 +138,12 @@ def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wa
     None retains debt for incomplete discovery. Uncovered originals are decoded
     under fixed budgets; no audio object is created, rewritten or deleted.
     """
+
+    def guard(tx, current, owner):
+        if account_recording_policy_denies(owner):
+            raise ListingRefused('storage_off')
+        check_listing(uid, cid, current)
+
     if projection_owner_gone(uid, cid):
         return False
     if not jobs.preflight_projection(uid, cid):
@@ -155,10 +163,13 @@ def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wa
                 {'audio_files': [af.model_dump() for af in files]},
                 expected_audio_files=expected,
                 skip_unchanged=True,
+                guard=guard,
             )
             if applied is True:
                 SAMPLES.labels(stage='recovered').inc(diagnostics.get('samples', 0))
             return applied
+        except ListingRefused:
+            return None
         except conversations_db.AudioFilesChanged:
             continue
     raise RuntimeError('audio projection refresh exhausted')

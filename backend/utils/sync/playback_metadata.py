@@ -117,7 +117,8 @@ def _refresh(uid: str, cid: str):
     if not row.get('audio_files') and version is not None and applied != 'too_large':
         raise MetadataPending('input_missing' if applied == 'no_objects' else 'unavailable')
     # The consumer owes a v3 wake for recordings, even when the next rebuild is unchanged.
-    if applied is True and not row.get('recording'):
+    # A final size refusal has already exhausted any eligible packing attempt.
+    if applied == 'too_large' or (applied is True and not row.get('recording')):
         try:
             debt.retire_observed(uid, cid, observed_update_time=version)
         except Exception:

@@ -14,6 +14,7 @@ from database import record_projection_rebuild as jobs
 from database.conversations import AudioFilesChanged
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from utils import record_projection_rebuild as consumer
+from utils.batch_pipeline import record_projection_rebuild as repair
 from utils.batch_pipeline.record_seal_budget import SweepBudget
 
 ROW = ('users', 'u', 'conversations', 'c')
@@ -165,7 +166,7 @@ def test_consumer_clears_only_observed_marker_and_preserves_request_time(monkeyp
     assert client.collection.call_args.args == (jobs.COLLECTION,)
     client.collection.return_value.order_by.assert_called_once_with('requested_at')
     client.collection.return_value.order_by.return_value.limit.assert_called_once_with(consumer.MAX_PER_PASS)
-    if result is True or result is False:
+    if result is True or result is False or result == 'too_large':
         ref.delete.assert_called_once()
         assert client.write_option.call_args.kwargs == {'last_update_time': 'observed'}
     else:
@@ -763,3 +764,22 @@ def test_terminal_sweep_restarts_after_cooldown_and_revisits_earlier_ids(monkeyp
     else:
         cursor.set.assert_not_called()
         jobs.retire_terminal.assert_not_called()
+
+
+@pytest.mark.parametrize('fence', ['owner_off', 'row_off', 'v3_audio_erased', 'v3_audio_purge_pending'])
+def test_repair_commit_rechecks_storage_after_discovery(client, monkeypatch, fence):
+    def discover(*args, **kwargs):
+        if fence == 'owner_off':
+            client.rows[('users', 'u')]['private_cloud_sync_enabled'] = False
+        elif fence == 'row_off':
+            client.rows[ROW]['private_cloud_sync_enabled'] = False
+        else:
+            client.rows[ROW][fence] = True
+        return [], [], [SimpleNamespace(model_dump=lambda: {'id': 'new'})], True
+
+    monkeypatch.setattr(jobs, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(repair, 'projection_owner_gone', lambda *_: False)
+    monkeypatch.setattr(repair, 'discover', discover)
+    assert repair.rebuild('u', 'c') is not True
+    assert client.transactions[-1].updates == []
+    assert client.rows[ROW]['audio_files'] == []

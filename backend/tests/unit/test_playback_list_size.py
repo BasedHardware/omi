@@ -141,14 +141,14 @@ def test_a_refused_list_is_counted_and_not_queued_again(monkeypatch, caplog):
     assert 'outcome=too_large parts=1' in caplog.text and 'owner-9' not in caplog.text and 'conv-9' not in caplog.text
 
 
-def test_opening_a_recording_whose_list_was_refused_keeps_repair_debt(monkeypatch):
+def test_opening_a_recording_whose_list_was_refused_retires_observed_debt(monkeypatch):
     retired = []
     monkeypatch.setattr(jobs, 'pending_version', lambda *_a: 'v1')
     monkeypatch.setattr(jobs, 'preflight_projection', lambda *_a: True)
     monkeypatch.setattr(jobs, 'retire_observed', lambda *_a, observed_update_time: retired.append(observed_update_time))
     monkeypatch.setattr(rebuild, 'rebuild', lambda *_a: 'too_large')
     monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', lambda *_a, **_k: {'audio_files': []})
-    assert playback_metadata._refresh('u', 'c') == {'audio_files': []} and retired == []
+    assert playback_metadata._refresh('u', 'c') == {'audio_files': []} and retired == ['v1']
 
 
 @pytest.mark.parametrize(
