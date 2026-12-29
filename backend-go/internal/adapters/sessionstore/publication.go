@@ -39,7 +39,8 @@ type InitRecovery interface {
 
 const sessionColumns = `uid,session_id,COALESCE(conversation_id,''),live,capture_start_s,capture_end_s,last_chunk_at,
 dirty_since,last_result_at,revision,flushed,deleted_at,summary_at,initialize_started_at,COALESCE(protection_level,''),first_flush_started_at,conversation_version,empty_at IS NOT NULL,revision=0 AND ` + noActiveChunks + `,
-kind,record_ranges,finish,finished_at,journal_generation,target_conversation_id,COALESCE(summary_disposition,'')='reopened',` + noActiveChunks
+kind,record_ranges,finish,finished_at,journal_generation,target_conversation_id,COALESCE(summary_disposition,'')='reopened',
+ CASE WHEN s.kind='native_record' AND jsonb_array_length(s.record_ranges)>1 THEN ` + allReplaced + ` ELSE ` + noActiveChunks + ` END`
 
 func readSession(ctx context.Context, db database, uid, id string, lock bool) (session.Session, bool, error) {
 	var row session.Session
@@ -65,12 +66,6 @@ func readSession(ctx context.Context, db database, uid, id string, lock bool) (s
 		err = session.ErrAbsent
 	}
 	return row, init != nil, err
-}
-
-// publishDue applies the debounce, except that a finished recording whose
-// compute drained publishes at once.
-func publishDue(now time.Time, row session.Session) bool {
-	return rules.Publish(now, row.DirtySince, row.LastResultAt, row.Finish != nil, row.Drained).Due
 }
 
 // RecordFinished marks the session's current Finish as published. It is a

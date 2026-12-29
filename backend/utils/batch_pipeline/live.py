@@ -988,6 +988,34 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
     finishes = row.get('finished_at'), current.get('finished_at')
+    direct = (
+        not raw_gaps
+        and handback is None
+        and go_native_record.declared_server_batch_native_record_enabled()
+        and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal))
+    )
+    if direct:
+        # Keep the strict raw-gap listing above until the partial coordinator
+        # moves. No Python source downloads or WAV assembly on this path.
+        _admission_stage.set('native')
+        go_outcome = await go_native_record.route(
+            store,
+            pending,
+            current,
+            None,
+            None,
+            retained_tail={
+                'snapshot': finishes[0].timestamp() if finishes[0] is not None else 0,
+                'current': finishes[1].timestamp() if finishes[1] is not None else 0,
+            },
+            untrusted_pin=untrusted_pin,
+            now=now,
+            provider_finish=finish_route is not None,
+            paid_vendor=paid_vendor_language(row.get('language'), tier),
+            **go_terminal,
+        )
+        if go_outcome is not None:
+            return go_outcome
     tail_fingerprint = _tail_refusal_fingerprint(chunks, *finishes, *raw_gaps)
     if default_on('RECORD_READ_CUT_ENABLED') and not raw_gaps:
         _admission_stage.set('tail')
@@ -1053,7 +1081,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             raise record_raw_gaps.refusal(raw_gaps, code=refused)
         record_raw_gaps.admitted(raw_gaps)
         return {'outcome': 'partial'}
-    if handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
+    if not direct and handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
         _admission_stage.set('native')

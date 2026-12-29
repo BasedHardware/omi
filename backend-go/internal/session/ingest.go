@@ -292,3 +292,45 @@ func OriginalKey(content string, epoch int64) IdempotencyKey {
 	digest := sha256.Sum256([]byte("sync-wal-v1:" + strconv.FormatInt(epoch, 10) + ":" + content))
 	return IdempotencyKey(hex.EncodeToString(digest[:]))
 }
+
+// AdmitRecord streams the exact manifest under the upload lock. Staged objects
+// are reusable on retry. Only the complete transaction can schedule compute.
+func (s Intake) AdmitRecord(ctx context.Context, uid string, d UploadDetails, read func(func(Audio, error) bool)) (UploadReceipt, error) {
+	if d.Kind != NativeRecord || !d.ValidManifest() || len(d.Keys) == 0 || len(d.Keys) > 128 || len(d.Keys) != len(d.RecordRanges) {
+		return UploadReceipt{}, ErrIngestManifest
+	}
+	receipt := UploadReceipt{Handle: UploadHandle(d.Keys)}
+	err := s.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		return sc.Subject(ctx, "session.upload", receipt.Handle, func() error {
+			a := sc.Admitting()
+			var chunks []Chunk
+			for audio, readErr := range read {
+				if readErr != nil {
+					return readErr
+				}
+				i := len(chunks)
+				if i >= len(d.Keys) {
+					return ErrRecordManifestKey
+				}
+				part, _, err := prepareUpload(uid, []Audio{audio}, nil)
+				if err != nil {
+					return err
+				}
+				if part[0].Key != d.Keys[i] || part[0].CaptureStart != d.RecordRanges[i].Start {
+					return ErrRecordManifestKey
+				}
+				if err = s.stage(ctx, a, &part[0], audio.Bytes); err != nil {
+					return err
+				}
+				chunks = append(chunks, part[0])
+			}
+			if len(chunks) != len(d.Keys) {
+				return ErrRecordManifestKey
+			}
+			var admitErr error
+			receipt.Chunks, receipt.Inserted, admitErr = s.Store.AdmitUpload(ctx, a, receipt.Handle, chunks, d)
+			return admitErr
+		})
+	})
+	return receipt, err
+}

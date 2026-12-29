@@ -80,6 +80,37 @@ def upload_handle(keys):
     return 'bp_go_' + digest
 
 
+class RetainedRecord:
+    """Prepare keys without admission, then submit only after the revision CAS."""
+
+    def __init__(self, uid, source, byok):
+        self.uid = uid
+        self.wire = {'version': 1, 'lane': 'fresh', 'kind': 'native_record', 'record_source': source}
+        prepare = {**self.wire, 'record_source': {**source, 'prepare': True}}
+        reply = _call('POST', ADMISSION_PATH, uid, _json_bytes(prepare), byok=byok)
+        keys = reply.get('chunk_keys') or []
+        ranges = reply.get('record_ranges') or []
+        if (
+            not 1 <= len(keys) <= MAX_UPLOAD_CHUNKS
+            or len(set(keys)) != len(keys)
+            or len(ranges) != len(keys)
+            or any(not re.fullmatch('[0-9a-f]{64}', key) for key in keys)
+            or any(span.get('revision') != source['revision'] for span in ranges)
+        ):
+            raise GoAdmissionRefused('invalid retained record manifest')
+        self.wire.update(chunk_keys=keys, record_ranges=ranges, total_files=len(keys))
+
+    def handle(self):
+        return upload_handle(sorted(self.wire['chunk_keys']))
+
+    def submit(self, *, record, send_by, grant):
+        if record['finish'] is not None:
+            self.wire['finish'] = record['finish']
+        return _submit(
+            self.uid, _json_bytes(self.wire), self.handle(), byok=record['byok'], send_by=send_by, grant=grant
+        )
+
+
 class Upload:
     """Spool decoded chunks until the complete set of keys is known."""
 

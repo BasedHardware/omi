@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/recordaudio"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -53,6 +54,7 @@ type sessionHTTP struct {
 	byok bool
 	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
 	nativeRecord bool
+	walkRecord   recordaudio.Walk
 }
 
 // sessionOwnerProof is the signed edge claim. Funding is only present on an
@@ -192,6 +194,10 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "wire", "")
 		return
 	}
+	if wire.Source != nil {
+		s.admitSource(w, r, proof, wire)
+		return
+	}
 	if wire.Version != 1 || !wire.validRepeat() || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
 		(wire.Lane != "fresh" && wire.Lane != "backfill") || len(wire.Chunks) > 0 && !s.validBackfill(wire) {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "envelope", "")
@@ -261,17 +267,6 @@ func admissionFailure(err error) (int, string) {
 	default:
 		return http.StatusServiceUnavailable, "store"
 	}
-}
-
-// admissionLimit bounds acceptance by the proof, not only the request's start:
-// a body that arrives after the proof expires is refused, and admission stops by then.
-func (s sessionHTTP) admissionLimit(proof sessionOwnerProof) (time.Duration, bool) {
-	limit := 25 * time.Second
-	if proof.expires.IsZero() {
-		return limit, true
-	}
-	remaining := proof.expires.Sub(s.clock.Now())
-	return min(limit, remaining), remaining > 0
 }
 
 func (s sessionHTTP) recordCustody(kind session.Kind, err error) {

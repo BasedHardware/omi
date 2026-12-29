@@ -335,7 +335,7 @@ def _server_batch_marked(pending, current) -> bool:
 
 def _declared_server_batch_eligible(pending, current) -> bool:
     """Declared-language server_batch_only captures route to Go workerd behind its ops_kill."""
-    from config.server_batch import SUPPORTED
+    from config.server_batch import AUTO_LANGUAGES, SUPPORTED
     from config.stt_provider_policy import normalized_stt_language
     from utils.batch_pipeline import live_receipt_overlap
 
@@ -343,7 +343,7 @@ def _declared_server_batch_eligible(pending, current) -> bool:
         return False
     snapshot = pending.get('record_snapshot') or {}
     language = snapshot.get('language') if snapshot else current.get('language')
-    if normalized_stt_language(language if isinstance(language, str) else '') not in SUPPORTED:
+    if normalized_stt_language(language if isinstance(language, str) else '') not in (SUPPORTED | AUTO_LANGUAGES):
         return False
     if (
         live_receipt_overlap.enabled()
@@ -354,7 +354,7 @@ def _declared_server_batch_eligible(pending, current) -> bool:
     return True
 
 
-def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
+def ineligible(pending, current, units, *, untrusted_pin=False, retained=False) -> str | None:
     """Anything the Go record path does not carry yet stays on Python."""
     from config.server_batch import AUTO_LANGUAGES, UNSUPPORTED
     from config.stt_provider_policy import normalized_stt_language
@@ -372,8 +372,8 @@ def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
         and pending.get('record_validated_byok') is not True
     ):
         return 'byok'
-    # WAL custody stays on Python; never mix lanes for one recording.
-    if current.get('record_wal_handoff_present'):
+    # Legacy WAV submissions cannot prove the WAL bundle inventory.
+    if not retained and current.get('record_wal_handoff_present'):
         return 'wal_present'
     if type(revision) is not int or revision < 1:
         return 'revision'
@@ -383,12 +383,14 @@ def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
     snapshot = pending.get('record_snapshot') or {}
     if _server_batch_marked(pending, current):
         language = snapshot.get('language') if snapshot else current.get('language')
-        if normalized_stt_language(language if isinstance(language, str) else '') in AUTO_LANGUAGES:
+        if not retained and normalized_stt_language(language if isinstance(language, str) else '') in AUTO_LANGUAGES:
             return 'server_batch_only_auto'
         if not _declared_server_batch_eligible(pending, current):
             return 'server_batch_only_declared'
     if normalized_stt_language(current.get('language')) in UNSUPPORTED:
         return 'language'
+    if retained:
+        return None if declared_server_batch_native_record_enabled() else 'external_route'
     if not units:
         return 'units'
     if sum(duration for _, duration, _ in units) > MAX_ROUTE_SECONDS:
@@ -561,6 +563,25 @@ def _claim_authority(tx, uid, cid, generation):
     return snapshots
 
 
+def _wal_ready(tx, uid, cid, revision, generation):
+    from database.record_wal_handoff import BUNDLE_KIND, intake_collection
+
+    query = (
+        intake_collection(tx.client, tx.namespace)
+        .where('owner_id', '==', uid)
+        .where('conversation_id', '==', cid)
+        .where('kind', '==', BUNDLE_KIND)
+        .limit(129)
+    )
+    bundles = [doc.to_dict() for doc in query.stream(transaction=tx.transaction)]
+    return 0 < len(bundles) <= 128 and all(
+        bundle.get('state') in ('accepted', 'settled')
+        and bundle.get('privacy_generation') == generation
+        and 0 < bundle.get('upload_revision', 0) <= revision
+        for bundle in bundles
+    )
+
+
 def _claim(
     store,
     uid,
@@ -649,7 +670,14 @@ def _claim(
             barrier['record_upload_revision'] != marker['upload_revision']
             or barrier['record_lane_owner'] != 'batch_live_v1'
             or barrier['record_audio_partial']
-            or row.get('record_wal_handoff_present')
+            or (marker.get('retained') and not declared_server_batch_native_record_enabled())
+            or (
+                row.get('record_wal_handoff_present')
+                and (
+                    not marker.get('retained')
+                    or not _wal_ready(tx, uid, cid, marker['upload_revision'], latest['privacy_generation'])
+                )
+            )
             or row.get('deleted')
             or row.get('discarded')
             or row.get('uses_custom_stt')
@@ -671,13 +699,14 @@ def _claim(
             )
             snapshot_server_batch = snapshot.get('server_batch_only') is True
             if declared_server_batch:
-                from config.server_batch import SUPPORTED
+                from config.server_batch import AUTO_LANGUAGES, SUPPORTED
                 from config.stt_provider_policy import normalized_stt_language
 
                 if (
                     not declared_server_batch_native_record_enabled()
                     or not (snapshot_server_batch or row_server_batch)
-                    or normalized_stt_language(language if isinstance(language, str) else '') not in SUPPORTED
+                    or normalized_stt_language(language if isinstance(language, str) else '')
+                    not in (SUPPORTED | AUTO_LANGUAGES)
                 ):
                     return 'stale'
             elif snapshot_server_batch or row_server_batch:
@@ -877,7 +906,7 @@ async def _status(uid, handle):
 
 def _valid_declared_speech_seconds(status) -> float | None:
     seconds = status.get('speech_seconds')
-    if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 <= seconds <= MAX_ROUTE_SECONDS:
+    if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 <= seconds <= MAX_ROUTE_SECONDS * 128:
         return None
     return float(seconds)
 
@@ -1139,6 +1168,7 @@ async def route(
     units,
     read,
     *,
+    retained_tail=None,
     untrusted_pin=False,
     provider_finish=False,
     paid_vendor=False,
@@ -1199,7 +1229,8 @@ async def route(
         external_evidence = (pending['privacy_generation'], current.get('language'), byok)
     if external_evidence is None and (byok or not protected_native_record_enabled(uid)):
         return await decline('ineligible', 'external_route')
-    reason = ineligible(pending, current, units, untrusted_pin=untrusted_pin)
+    retained = retained_tail is not None
+    reason = ineligible(pending, current, units, untrusted_pin=untrusted_pin, retained=retained)
     if reason is not None:
         return await decline('ineligible', reason)
     if not session_log_configured():
@@ -1228,36 +1259,38 @@ async def route(
         return await decline('ineligible', 'allowance')
     epoch = pin.epoch + 1 if enroll else pin.epoch
     revision = current['record_upload_revision']
-    upload = await run_blocking(sync_executor, go_session.Upload, uid)
+    meta = {
+        'engine_epoch': epoch,
+        'privacy_generation': pending['privacy_generation'],
+        'language': current.get('language') or 'multi',
+        'source': current.get('source') or 'omi',
+        'client_device_id': current.get('client_device_id') or '',
+        'conversation_id': pending['conversation_id'],
+        'is_locked': False,
+        'fresh': True,
+        'untrusted_capture': False,
+    }
+    upload = None
     try:
         try:
-            frames = []
-            for start, _, refs in units:
-                wav = await run_blocking(storage_executor, unit_wav, read, refs)
-                frames.append(await run_blocking(sync_executor, _wav_frames, wav))
-                await run_blocking(
-                    sync_executor,
-                    upload.add,
-                    wav,
-                    start,
-                    'gpu',
-                    {
-                        'engine_epoch': epoch,
-                        'privacy_generation': pending['privacy_generation'],
-                        'language': current.get('language') or 'multi',
-                        'source': current.get('source') or 'omi',
-                        'client_device_id': current.get('client_device_id') or '',
-                        'conversation_id': pending['conversation_id'],
-                        'is_locked': False,
-                        'fresh': True,
-                        'untrusted_capture': False,
-                    },
-                )
+            record = {'finish': await run_blocking(sync_executor, finish_evidence, current, revision), 'byok': byok}
+            if retained:
+                from config.server_batch import AUTO_LANGUAGES
+
+                if meta['language'] in AUTO_LANGUAGES:
+                    meta['language'] = 'multi'
+                source = {'revision': revision, 'tail': retained_tail, 'meta': meta}
+                upload = await run_blocking(sync_executor, go_session.RetainedRecord, uid, source, byok)
+            else:
+                upload = await run_blocking(sync_executor, go_session.Upload, uid)
+                frames = []
+                for start, _, refs in units:
+                    wav = await run_blocking(storage_executor, unit_wav, read, refs)
+                    frames.append(await run_blocking(sync_executor, _wav_frames, wav))
+                    await run_blocking(sync_executor, upload.add, wav, start, 'gpu', meta)
+                record['ranges'] = record_ranges(units, frames, revision)
         except Exception as error:
             return await decline('audio_unavailable', type(error).__name__)
-        # finish_evidence is pure, but it lives beside Firestore code: keep it off the event loop.
-        finish = await run_blocking(sync_executor, finish_evidence, current, revision)
-        record = {'ranges': record_ranges(units, frames, revision), 'finish': finish, 'byok': byok}
         handle = upload.handle()
         token = uuid.uuid4().hex
         # Minted from the clock now, after audio preparation; never earlier than ``now``.
@@ -1268,6 +1301,7 @@ async def route(
             'upload_revision': revision,
             'engine_epoch': epoch,
             'routed_at': admission_time,
+            **({'retained': True} if retained else {}),
             **({'server_batch_only': True, 'byok': byok} if declared_server_batch else {}),
         }
         claimed = await run_blocking(
@@ -1302,8 +1336,7 @@ async def route(
             await run_blocking(
                 sync_executor,
                 upload.submit,
-                len(units),
-                'fresh',
+                *(() if retained else (len(units), 'fresh')),
                 record=record,
                 send_by=send_deadline(lease_until),
                 grant=grant,
@@ -1330,7 +1363,8 @@ async def route(
             _observe('fallback_unavailable', content)
             return {'outcome': 'go_pending', 'job_id': handle}
     finally:
-        await run_blocking(sync_executor, upload.close)
+        if upload is not None and not retained:
+            await run_blocking(sync_executor, upload.close)
     if not await run_blocking(db_executor, _submitted, store, uid, content, handle, token, now):
         _observe('fence_lost', content)
         return {'outcome': 'go_fence_lost'}
