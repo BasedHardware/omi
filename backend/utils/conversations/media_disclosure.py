@@ -527,6 +527,8 @@ def _resolve_source(
     user: Any,
     sources: dict[str, _Source],
     anchors: dict[Any, datetime | None] | None = None,
+    *,
+    claimant: str | None = None,
 ) -> tuple[dict[str, Any] | None, bool, bool]:
     """Follow only same-owner merge donors with reciprocal live lineage.
 
@@ -568,10 +570,19 @@ def _resolve_source(
                 or not seen.issubset(lineage)
             ):
                 raise ValueError
-        if source.get('recording') is not True:
-            raise ValueError
         gone = bool(erased or source.get('deleted'))
-        return source, bool(blocked or gone or source.get('v3_claims_transferred_to')), gone
+        blocked = bool(blocked or gone or source.get('v3_claims_transferred_to'))
+        if source.get('recording') is not True:
+            # Check the final source for this card on every read. A page can share the source cache.
+            claims = source.get('claims')
+            if (
+                not claimant
+                or blocked
+                or not isinstance(claims, list)
+                or not any(isinstance(claim, dict) and claim.get('conversation_id') == claimant for claim in claims)
+            ):
+                raise ValueError
+        return source, blocked, gone
     raise ValueError
 
 
@@ -669,6 +680,7 @@ def read_card(
     page: _Page | None = None,
     listed: bool = False,
     preview: bool = False,
+    allow_claimed_sources: bool = False,
 ) -> CardRead:
     """Verify live reciprocal sources with masked reads, then check each card segment.
 
@@ -705,7 +717,9 @@ def read_card(
         reads: list[datetime | None] = []
         withheld = uncertain = missing = withdrawn = False
         for rid in dict.fromkeys(ids):
-            source, blocked, gone = _resolve_source(uid, rid, client, user, sources, anchors)
+            source, blocked, gone = _resolve_source(
+                uid, rid, client, user, sources, anchors, claimant=cid if allow_claimed_sources else None
+            )
             if source is None:
                 uncertain = missing = True
                 continue

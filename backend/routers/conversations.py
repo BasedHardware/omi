@@ -374,6 +374,7 @@ def _get_valid_conversation_by_id(
     conversation_id: str,
     *,
     follow_sync_bridge: bool = False,
+    summary_wait: bool = False,
     allow_recording: bool = False,
     allow_hidden_history: bool = False,
 ) -> dict:
@@ -388,9 +389,8 @@ def _get_valid_conversation_by_id(
         allow_recording=allow_recording,
         allow_hidden_history=allow_hidden_history,
     )
-
     if follow_sync_bridge:
-        card = read_card(uid, conversation['id'], conversation).view
+        card = read_card(uid, conversation['id'], conversation, detail=not summary_wait).view
         if card is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         if card is not conversation:
@@ -448,10 +448,10 @@ def _validate_conversation_access(
     return conversation
 
 
-def read_card(uid: str, cid: str, conversation: dict, *, owner: bool = True) -> media_disclosure.CardRead:
-    """What its owner may see of a card. When that cannot be read now: the retryable 503, never the text."""
+def read_card(uid: str, cid: str, row: dict, *, owner: bool = True, detail: bool = False) -> media_disclosure.CardRead:
+    """Only detail and the public link accept a visible source. An unreadable card returns a retryable 503."""
     with retry_if_unreadable('card_sources'):
-        return media_disclosure.read_card(uid, cid, conversation, owner=owner)
+        return media_disclosure.read_card(uid, cid, row, owner=owner, allow_claimed_sources=detail)
 
 
 def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
@@ -4103,7 +4103,7 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
         with retry_if_unreadable('conversation', (Exception,)):
             # The free-history rule is for the owner's own reads; a link they gave out keeps working.
             conversation = _get_conversation_to_share(uid, conversation_id, allow_hidden_history=True)
-            conversation = read_card(uid, conversation_id, conversation, owner=False).view
+            conversation = read_card(uid, conversation_id, conversation, owner=False, detail=True).view
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation is private")
     except HTTPException as exc:
@@ -4928,7 +4928,7 @@ async def wait_for_conversation_summary(
         raise HTTPException(status_code=404, detail='Not Found')
 
     def read_visible():
-        row = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
+        row = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True, summary_wait=True)
         _assert_detail_visible(row, None)
         return row
 
