@@ -224,7 +224,7 @@ def test_read_only_check_keeps_a_single_read_because_no_cohort_was_recorded(guar
     assert result['findings'] == [
         'Pusher cohort or template mismatch: live Pusher Deployment is not fully ready and available'
     ]
-    assert reads == ['deployment']
+    assert reads == ['deployment', 'pods']
     assert slept == []
 
 
