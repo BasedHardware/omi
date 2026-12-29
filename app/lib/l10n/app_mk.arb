@@ -12972,13 +12972,13 @@
     "exportIncomplete": "Omi не можеше да ги вклучи сите ваши податоци. Ниедна датотека не беше споделена.",
     "exportSaveFailed": "Не можеше да се зачува извозот на овој уред. Проверете го достапниот простор за складирање и обидете се повторно.",
     "syncInvalidFile": "Omi не можеше да прикачи датотека во овој формат. Контактирајте со поддршката за помош.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Моментално не можеме да го вчитаме овој транскрипт.",
+    "deviceLastKnownLocation": "Последна позната локација",
+    "deviceApproximateLocation": "Приближна последна локација",
+    "deviceLastSeenWhen": "Последно виден {when}",
+    "deviceLastSeenJustNow": "Последно виден токму сега",
+    "deviceLocationSavedWhen": "Локацијата е зачувана {when}, пред да се исклучи",
+    "openInMaps": "Отвори во Мапи",
+    "deviceSaveLastLocation": "Зачувај ја последната локација",
+    "deviceSaveLastLocationDesc": "Дозволете пристап до локација за да видите каде ќе се исклучи вашиот уред следниот пат."
 }

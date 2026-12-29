@@ -5498,13 +5498,13 @@
     "exportIncomplete": "Omi ei voinut sisällyttää kaikkia tietojasi. Tiedostoa ei jaettu.",
     "exportSaveFailed": "Vientiä ei voitu tallentaa tälle laitteelle. Tarkista käytettävissä oleva tallennustila ja yritä uudelleen.",
     "syncInvalidFile": "Omi ei voinut ladata tiedostoa tällaisessa muodossa. Ota yhteyttä tukeen.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Tätä litterointia ei voi ladata juuri nyt.",
+    "deviceLastKnownLocation": "Viimeksi tunnettu sijainti",
+    "deviceApproximateLocation": "Arvioitu viimeisin sijainti",
+    "deviceLastSeenWhen": "Nähty viimeksi {when}",
+    "deviceLastSeenJustNow": "Nähty viimeksi juuri nyt",
+    "deviceLocationSavedWhen": "Sijainti tallennettu {when}, ennen yhteyden katkeamista",
+    "openInMaps": "Avaa Kartoissa",
+    "deviceSaveLastLocation": "Tallenna viimeisin sijainti",
+    "deviceSaveLastLocationDesc": "Salli sijainnin käyttö, jotta näet seuraavan kerran, missä laitteesi yhteys katkeaa."
 }

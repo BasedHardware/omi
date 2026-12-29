@@ -5533,13 +5533,13 @@
     "exportIncomplete": "Omi nie mogło uwzględnić wszystkich Twoich danych. Żaden plik nie został udostępniony.",
     "exportSaveFailed": "Nie udało się zapisać eksportu na tym urządzeniu. Sprawdź dostępną pamięć i spróbuj ponownie.",
     "syncInvalidFile": "Omi nie mogło przesłać pliku w tym formacie. Skontaktuj się z pomocą techniczną.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Nie można teraz wczytać tej transkrypcji.",
+    "deviceLastKnownLocation": "Ostatnia znana lokalizacja",
+    "deviceApproximateLocation": "Przybliżona ostatnia lokalizacja",
+    "deviceLastSeenWhen": "Ostatnio widziano {when}",
+    "deviceLastSeenJustNow": "Ostatnio widziano przed chwilą",
+    "deviceLocationSavedWhen": "Lokalizacja zapisana {when}, przed rozłączeniem",
+    "openInMaps": "Otwórz w Mapach",
+    "deviceSaveLastLocation": "Zapisz ostatnią lokalizację",
+    "deviceSaveLastLocationDesc": "Zezwól na dostęp do lokalizacji, aby zobaczyć, gdzie urządzenie rozłączy się następnym razem."
 }

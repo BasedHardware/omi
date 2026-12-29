@@ -18570,33 +18570,34 @@ class AppLocalizationsCa extends AppLocalizations {
       'Omi no ha pogut pujar un fitxer en aquest format. Contacteu amb el suport per obtenir ajuda.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'No podem carregar aquesta transcripció ara mateix.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Última ubicació coneguda';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Última ubicació aproximada';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Vist per última vegada $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Vist per última vegada ara mateix';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Ubicació desada $when, abans que es desconnectés';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Obre a Mapes';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Desa l\'última ubicació';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Permet l\'accés a la ubicació per veure on es desconnectarà el dispositiu la propera vegada.';
 }

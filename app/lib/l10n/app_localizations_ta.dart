@@ -18625,33 +18625,34 @@ class AppLocalizationsTa extends AppLocalizations {
       'இந்த வடிவத்திலான கோப்பை Omi பதிவேற்ற முடியவில்லை. உதவிக்கு ஆதரவு அணியைத் தொடர்பு கொள்ளுங்கள்.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'இந்த உரையாடல் எழுத்துப்பதிவை இப்போது ஏற்ற முடியவில்லை.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'கடைசியாகத் தெரிந்த இருப்பிடம்';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'தோராயமான கடைசி இருப்பிடம்';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'கடைசியாகப் பார்க்கப்பட்டது $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'கடைசியாகப் பார்க்கப்பட்டது இப்போதுதான்';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'இருப்பிடம் சேமிக்கப்பட்டது $when, துண்டிக்கப்படுவதற்கு முன்பு';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'வரைபடத்தில் திறக்கவும்';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'கடைசி இருப்பிடத்தைச் சேமிக்கவும்';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'அடுத்த முறை உங்கள் சாதனம் எங்கே துண்டிக்கப்படுகிறது என்பதைப் பார்க்க இருப்பிட அணுகலை அனுமதிக்கவும்.';
 }

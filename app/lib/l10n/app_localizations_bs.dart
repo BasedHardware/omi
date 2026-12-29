@@ -18495,33 +18495,34 @@ class AppLocalizationsBs extends AppLocalizations {
   String get syncInvalidFile => 'Omi nije mogao otpremiti datoteku u ovom formatu. Kontaktirajte podršku za pomoć.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Trenutno nije moguće učitati ovaj prepis.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Posljednja poznata lokacija';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Približna posljednja lokacija';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Posljednji put viđen $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Posljednji put viđen upravo sada';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Lokacija sačuvana $when, prije nego što se uređaj iskopčao';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Otvori u Mapama';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Sačuvaj posljednju lokaciju';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Dozvolite pristup lokaciji da biste vidjeli gdje će se vaš uređaj sljedeći put iskopčati.';
 }

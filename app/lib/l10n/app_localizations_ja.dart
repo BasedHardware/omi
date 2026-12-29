@@ -18168,33 +18168,33 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncInvalidFile => 'Omiではこの形式のファイルをアップロードできませんでした。サポートにお問い合わせください。';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => '現在、この文字起こしを読み込めません。';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => '最後に確認できた位置情報';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => '最後のおおよその位置情報';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return '最終接続: $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => '最終接続: たった今';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return '位置情報を $when に保存しました（切断前）';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'マップで開く';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => '最後の位置情報を保存';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc => '位置情報へのアクセスを許可すると、次回デバイスが切断された場所を確認できます。';
 }

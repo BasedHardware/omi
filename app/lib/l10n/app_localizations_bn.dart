@@ -18448,33 +18448,34 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncInvalidFile => 'Omi এই ফরম্যাটের ফাইল আপলোড করতে পারেনি। সাহায্যের জন্য সাপোর্টের সাথে যোগাযোগ করুন।';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'আমরা এখন এই প্রতিলিপিটি লোড করতে পারছি না।';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'সর্বশেষ পরিচিত অবস্থান';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'আনুমানিক সর্বশেষ অবস্থান';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'সর্বশেষ দেখা গেছে $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'সর্বশেষ দেখা গেছে এইমাত্র';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'অবস্থান সংরক্ষণ করা হয়েছে $when, সংযোগ বিচ্ছিন্ন হওয়ার আগে';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'মানচিত্রে খুলুন';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'শেষ অবস্থান সংরক্ষণ করুন';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'পরের বার আপনার ডিভাইসের সংযোগ কোথায় বিচ্ছিন্ন হয় তা দেখতে অবস্থানের অ্যাক্সেস অনুমতি দিন।';
 }

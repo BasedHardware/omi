@@ -5498,13 +5498,13 @@
     "exportIncomplete": "Omi आपका सारा डेटा शामिल नहीं कर सका। कोई फ़ाइल साझा नहीं की गई।",
     "exportSaveFailed": "इस डिवाइस पर निर्यात सहेजा नहीं जा सका। उपलब्ध स्टोरेज जांचें और पुनः प्रयास करें।",
     "syncInvalidFile": "Omi इस फ़ॉर्मैट की फ़ाइल अपलोड नहीं कर सका। मदद के लिए सपोर्ट से संपर्क करें।",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "यह प्रतिलेख अभी लोड नहीं हो पा रहा है।",
+    "deviceLastKnownLocation": "अंतिम ज्ञात स्थान",
+    "deviceApproximateLocation": "अनुमानित अंतिम स्थान",
+    "deviceLastSeenWhen": "आखिरी बार देखा गया {when}",
+    "deviceLastSeenJustNow": "आखिरी बार अभी-अभी देखा गया",
+    "deviceLocationSavedWhen": "स्थान सहेजा गया {when}, डिस्कनेक्ट होने से पहले",
+    "openInMaps": "मैप्स में खोलें",
+    "deviceSaveLastLocation": "अंतिम स्थान सहेजें",
+    "deviceSaveLastLocationDesc": "लोकेशन एक्सेस की अनुमति दें ताकि अगली बार आप देख सकें कि आपका डिवाइस कहाँ डिस्कनेक्ट होता है।"
 }

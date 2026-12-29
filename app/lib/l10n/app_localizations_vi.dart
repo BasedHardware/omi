@@ -18470,33 +18470,34 @@ class AppLocalizationsVi extends AppLocalizations {
       'Omi không thể tải lên tệp ở định dạng này. Hãy liên hệ bộ phận hỗ trợ để được trợ giúp.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Hiện tại không thể tải bản chép lời này.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Vị trí đã biết cuối cùng';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Vị trí cuối cùng gần đúng';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Xuất hiện lần cuối $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Xuất hiện lần cuối vừa xong';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Đã lưu vị trí $when, trước khi thiết bị ngắt kết nối';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Mở trong Maps';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Lưu vị trí cuối cùng';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Cho phép truy cập vị trí để xem thiết bị của bạn sẽ ngắt kết nối ở đâu vào lần sau.';
 }

@@ -18616,33 +18616,34 @@ class AppLocalizationsEl extends AppLocalizations {
       'Το Omi δεν μπόρεσε να ανεβάσει αρχείο σε αυτή τη μορφή. Επικοινωνήστε με την υποστήριξη για βοήθεια.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Δεν μπορούμε να φορτώσουμε αυτή την απομαγνητοφώνηση προς το παρόν.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Τελευταία γνωστή τοποθεσία';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Τελευταία τοποθεσία κατά προσέγγιση';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Τελευταία σύνδεση $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Τελευταία σύνδεση μόλις τώρα';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Η τοποθεσία αποθηκεύτηκε $when, πριν αποσυνδεθεί η συσκευή';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Άνοιγμα στους Χάρτες';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Αποθήκευση τελευταίας τοποθεσίας';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Επιτρέψτε την πρόσβαση στην τοποθεσία για να δείτε πού θα αποσυνδεθεί η συσκευή σας την επόμενη φορά.';
 }

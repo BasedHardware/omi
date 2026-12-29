@@ -18509,33 +18509,34 @@ class AppLocalizationsUk extends AppLocalizations {
       'Omi не вдалося надіслати файл у цьому форматі. Зверніться по допомогу до служби підтримки.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Наразі не вдається завантажити цю транскрипцію.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Остання відома локація';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Приблизна остання локація';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Востаннє на зв\'язку $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Востаннє на зв\'язку щойно';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Локацію збережено $when, до від\'єднання пристрою';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Відкрити у Картах';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Зберегти останню локацію';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Надайте доступ до локації, щоб бачити, де ваш пристрій від\'єднається наступного разу.';
 }

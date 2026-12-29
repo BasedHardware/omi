@@ -5533,13 +5533,13 @@
     "exportIncomplete": "Omi n'a pas pu inclure toutes vos données. Aucun fichier n'a été partagé.",
     "exportSaveFailed": "Impossible d'enregistrer l'exportation sur cet appareil. Vérifiez l'espace de stockage disponible et réessayez.",
     "syncInvalidFile": "Omi n'a pas pu téléverser un fichier dans ce format. Contactez l'assistance pour obtenir de l'aide.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Impossible de charger cette transcription pour le moment.",
+    "deviceLastKnownLocation": "Dernière position connue",
+    "deviceApproximateLocation": "Dernière position approximative",
+    "deviceLastSeenWhen": "Vu pour la dernière fois {when}",
+    "deviceLastSeenJustNow": "Vu pour la dernière fois à l'instant",
+    "deviceLocationSavedWhen": "Position enregistrée {when}, avant la déconnexion",
+    "openInMaps": "Ouvrir dans Plans",
+    "deviceSaveLastLocation": "Enregistrer la dernière position",
+    "deviceSaveLastLocationDesc": "Autorisez l'accès à la position pour voir où votre appareil se déconnectera la prochaine fois."
 }

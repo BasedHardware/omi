@@ -18621,33 +18621,34 @@ class AppLocalizationsDe extends AppLocalizations {
       'Omi konnte eine Datei in diesem Format nicht hochladen. Wenden Sie sich für Hilfe an den Support.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Dieses Transkript kann gerade nicht geladen werden.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Letzter bekannter Standort';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Ungefährer letzter Standort';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Zuletzt gesehen $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Zuletzt gesehen gerade eben';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Standort gespeichert $when, bevor die Verbindung getrennt wurde';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'In Karten öffnen';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Letzten Standort speichern';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Erlauben Sie den Standortzugriff, um zu sehen, wo die Verbindung zu Ihrem Gerät das nächste Mal abbricht.';
 }

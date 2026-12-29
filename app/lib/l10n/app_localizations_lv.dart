@@ -18502,33 +18502,34 @@ class AppLocalizationsLv extends AppLocalizations {
       'Omi nevarēja augšupielādēt failu šādā formātā. Palīdzības gadījumā sazinieties ar atbalstu.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Pašlaik nevar ielādēt šo transkripciju.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Pēdējā zināmā atrašanās vieta';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Aptuvenā pēdējā atrašanās vieta';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Pēdējo reizi redzēts $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Pēdējo reizi redzēts tikko';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Atrašanās vieta saglabāta $when, pirms atvienošanās';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Atvērt kartēs';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Saglabāt pēdējo atrašanās vietu';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Atļaujiet piekļuvi atrašanās vietai, lai redzētu, kur jūsu ierīce nākamajā reizē atvienosies.';
 }

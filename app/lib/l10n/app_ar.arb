@@ -5498,13 +5498,13 @@
     "exportIncomplete": "لم يتمكن Omi من تضمين جميع بياناتك. لم تتم مشاركة أي ملف.",
     "exportSaveFailed": "تعذر حفظ ملف التصدير على هذا الجهاز. تحقق من مساحة التخزين المتوفرة وحاول مرة أخرى.",
     "syncInvalidFile": "لم يتمكن Omi من رفع ملف بهذه الصيغة. تواصل مع الدعم للحصول على مساعدة.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "يتعذر تحميل هذا النص المكتوب حالياً.",
+    "deviceLastKnownLocation": "آخر موقع معروف",
+    "deviceApproximateLocation": "آخر موقع تقريبي",
+    "deviceLastSeenWhen": "آخر ظهور {when}",
+    "deviceLastSeenJustNow": "آخر ظهور قبل لحظات",
+    "deviceLocationSavedWhen": "تم حفظ الموقع {when}، قبل انقطاع الاتصال",
+    "openInMaps": "فتح في الخرائط",
+    "deviceSaveLastLocation": "حفظ آخر موقع",
+    "deviceSaveLastLocationDesc": "اسمح بالوصول إلى الموقع لمعرفة مكان انقطاع اتصال جهازك في المرة القادمة."
 }

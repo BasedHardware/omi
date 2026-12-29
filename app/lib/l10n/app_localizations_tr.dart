@@ -18481,33 +18481,34 @@ class AppLocalizationsTr extends AppLocalizations {
       'Omi bu biçimdeki bir dosyayı yükleyemedi. Yardım için destek ekibiyle iletişime geçin.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Bu transkripti şu anda yükleyemiyoruz.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Bilinen son konum';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Yaklaşık son konum';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Son görülme $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Son görülme az önce';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Konum $when kaydedildi, bağlantı kesilmeden önce';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Haritalar\'da aç';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Son Konumu Kaydet';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Cihazınızın bir dahaki sefer nerede bağlantısının kesileceğini görmek için konum erişimine izin verin.';
 }

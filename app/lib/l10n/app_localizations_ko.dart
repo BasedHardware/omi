@@ -18187,33 +18187,33 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncInvalidFile => 'Omi에서 이 형식의 파일을 업로드하지 못했습니다. 도움이 필요하면 지원팀에 문의해 주세요.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => '지금은 이 녹취록을 불러올 수 없습니다.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => '마지막으로 확인된 위치';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => '대략적인 마지막 위치';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return '마지막 연결: $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => '마지막 연결: 방금 전';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return '위치가 $when에 저장되었습니다(연결 끊김 전)';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => '지도에서 열기';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => '마지막 위치 저장';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc => '위치 접근 권한을 허용하면 다음에 기기 연결이 끊기는 위치를 확인할 수 있습니다.';
 }

@@ -18454,33 +18454,34 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncInvalidFile => 'Omi نتوانست فایلی با این قالب را بارگذاری کند. برای راهنمایی با پشتیبانی تماس بگیرید.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'در حال حاضر نمی‌توانیم این متن مکالمه را بارگذاری کنیم.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'آخرین موقعیت شناخته‌شده';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'آخرین موقعیت تقریبی';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'آخرین بار $when دیده شد';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'آخرین بار همین حالا دیده شد';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'موقعیت $when ذخیره شد، پیش از قطع‌شدن';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'باز کردن در نقشه‌ها';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'ذخیره آخرین موقعیت';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'برای دیدن اینکه دفعه بعد دستگاه‌تان کجا قطع می‌شود، اجازه دسترسی به موقعیت را بدهید.';
 }

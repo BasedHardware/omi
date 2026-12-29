@@ -5498,13 +5498,13 @@
     "exportIncomplete": "Omi 无法包含您的所有数据。未分享任何文件。",
     "exportSaveFailed": "无法在此设备上保存导出的文件。请检查可用存储空间，然后重试。",
     "syncInvalidFile": "Omi 无法上传此格式的文件。如需帮助，请联系客服。",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "我们暂时无法加载此文字记录。",
+    "deviceLastKnownLocation": "最后已知位置",
+    "deviceApproximateLocation": "最后的大致位置",
+    "deviceLastSeenWhen": "最后出现于 {when}",
+    "deviceLastSeenJustNow": "最后出现于刚刚",
+    "deviceLocationSavedWhen": "位置保存于 {when}，在断开连接之前",
+    "openInMaps": "在地图中打开",
+    "deviceSaveLastLocation": "保存最后位置",
+    "deviceSaveLastLocationDesc": "允许获取位置权限，以便查看您的设备下次在何处断开连接。"
 }

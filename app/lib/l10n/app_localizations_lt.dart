@@ -18496,33 +18496,34 @@ class AppLocalizationsLt extends AppLocalizations {
       'Omi nepavyko įkelti šio formato failo. Jei reikia pagalbos, susisiekite su pagalbos centru.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Šiuo metu nepavyksta įkelti šios transkripcijos.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Paskutinė žinoma vieta';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Apytikslė paskutinė vieta';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Paskutinį kartą matyta $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Paskutinį kartą matyta ką tik';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Vieta išsaugota $when, iki atsijungimo';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Atidaryti žemėlapiuose';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Išsaugoti paskutinę vietą';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Leiskite prieigą prie vietos, kad pamatytumėte, kur jūsų įrenginys kitą kartą atsijungs.';
 }

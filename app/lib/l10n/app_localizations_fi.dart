@@ -18480,33 +18480,34 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncInvalidFile => 'Omi ei voinut ladata tiedostoa tällaisessa muodossa. Ota yhteyttä tukeen.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Tätä litterointia ei voi ladata juuri nyt.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Viimeksi tunnettu sijainti';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Arvioitu viimeisin sijainti';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Nähty viimeksi $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Nähty viimeksi juuri nyt';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Sijainti tallennettu $when, ennen yhteyden katkeamista';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Avaa Kartoissa';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Tallenna viimeisin sijainti';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Salli sijainnin käyttö, jotta näet seuraavan kerran, missä laitteesi yhteys katkeaa.';
 }

@@ -18546,33 +18546,34 @@ class AppLocalizationsRo extends AppLocalizations {
       'Omi nu a putut încărca un fișier în acest format. Contactează echipa de suport pentru ajutor.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Nu putem încărca această transcriere acum.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Ultima locație cunoscută';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Ultima locație aproximativă';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Văzut ultima dată $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Văzut ultima dată chiar acum';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Locație salvată $when, înainte de deconectare';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Deschide în Hărți';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Salvează ultima locație';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Permite accesul la locație pentru a vedea unde se deconectează dispozitivul data viitoare.';
 }

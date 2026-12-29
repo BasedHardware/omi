@@ -5498,13 +5498,13 @@
     "exportIncomplete": "Omi nevarēja iekļaut visus jūsu datus. Nekāds fails netika kopīgots.",
     "exportSaveFailed": "Neizdevās saglabāt eksportu šajā ierīcē. Pārbaudiet pieejamo krātuvi un mēģiniet vēlreiz.",
     "syncInvalidFile": "Omi nevarēja augšupielādēt failu šādā formātā. Palīdzības gadījumā sazinieties ar atbalstu.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Pašlaik nevar ielādēt šo transkripciju.",
+    "deviceLastKnownLocation": "Pēdējā zināmā atrašanās vieta",
+    "deviceApproximateLocation": "Aptuvenā pēdējā atrašanās vieta",
+    "deviceLastSeenWhen": "Pēdējo reizi redzēts {when}",
+    "deviceLastSeenJustNow": "Pēdējo reizi redzēts tikko",
+    "deviceLocationSavedWhen": "Atrašanās vieta saglabāta {when}, pirms atvienošanās",
+    "openInMaps": "Atvērt kartēs",
+    "deviceSaveLastLocation": "Saglabāt pēdējo atrašanās vietu",
+    "deviceSaveLastLocationDesc": "Atļaujiet piekļuvi atrašanās vietai, lai redzētu, kur jūsu ierīce nākamajā reizē atvienosies."
 }

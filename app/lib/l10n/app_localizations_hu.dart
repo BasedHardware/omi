@@ -18541,33 +18541,34 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncInvalidFile => 'Omi nem tudott ilyen formátumú fájlt feltölteni. Segítségért fordulj a támogatáshoz.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Az átiratot jelenleg nem lehet betölteni.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Utolsó ismert hely';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Hozzávetőleges utolsó hely';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Utoljára látva $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Utoljára látva épp most';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Hely mentve $when, mielőtt megszakadt a kapcsolat';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Megnyitás Térképekben';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Utolsó hely mentése';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Engedélyezd a helymeghatározást, hogy lásd, hol csatlakozik le az eszközöd legközelebb.';
 }

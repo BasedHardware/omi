@@ -18489,33 +18489,33 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncInvalidFile => 'Omi kunde inte ladda upp en fil i det här formatet. Kontakta supporten för hjälp.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Vi kan inte läsa in den här transkriptionen just nu.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Senast kända plats';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Ungefärlig senaste plats';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Sågs senast $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Sågs senast just nu';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Platsen sparades $when, innan den kopplades från';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Öppna i Kartor';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Spara senaste plats';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc => 'Tillåt platsåtkomst för att se var din enhet kopplar från nästa gång.';
 }

@@ -18534,33 +18534,34 @@ class AppLocalizationsTe extends AppLocalizations {
       'Omi ఈ ఫార్మాట్‌లో ఉన్న ఫైల్‌ను అప్‌లోడ్ చేయలేకపోయింది. సహాయం కోసం సపోర్ట్‌ను సంప్రదించండి.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'ప్రస్తుతం ఈ ట్రాన్‌స్క్రిప్ట్‌ను లోడ్ చేయలేకపోతున్నాము.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'చివరిగా తెలిసిన స్థానం';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'చివరి సుమారు స్థానం';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'చివరిగా కనిపించింది $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'ఇప్పుడే చివరిగా కనిపించింది';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'స్థానం సేవ్ చేయబడింది $when, డిస్‌కనెక్ట్ కావడానికి ముందు';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'మ్యాప్స్‌లో తెరవండి';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'చివరి స్థానాన్ని సేవ్ చేయండి';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'మీ డివైస్ తదుపరిసారి ఎక్కడ డిస్‌కనెక్ట్ అవుతుందో చూడటానికి లొకేషన్ యాక్సెస్‌ను అనుమతించండి.';
 }

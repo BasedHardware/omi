@@ -18626,33 +18626,34 @@ class AppLocalizationsTl extends AppLocalizations {
       'Hindi ma-upload ng Omi ang file sa ganitong format. Makipag-ugnayan sa support para sa tulong.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Hindi ma-load ang transcript na ito sa ngayon.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Huling kilalang lokasyon';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Tinatayang huling lokasyon';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Huling nakita $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Huling nakita ngayon lang';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Nai-save ang lokasyon $when, bago ito nawalan ng koneksyon';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Buksan sa Maps';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'I-save ang Huling Lokasyon';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Payagan ang access sa lokasyon para makita kung saan madidisconnect ang iyong device sa susunod.';
 }

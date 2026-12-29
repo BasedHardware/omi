@@ -18348,33 +18348,33 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncInvalidFile => 'لم يتمكن Omi من رفع ملف بهذه الصيغة. تواصل مع الدعم للحصول على مساعدة.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'يتعذر تحميل هذا النص المكتوب حالياً.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'آخر موقع معروف';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'آخر موقع تقريبي';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'آخر ظهور $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'آخر ظهور قبل لحظات';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'تم حفظ الموقع $when، قبل انقطاع الاتصال';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'فتح في الخرائط';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'حفظ آخر موقع';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc => 'اسمح بالوصول إلى الموقع لمعرفة مكان انقطاع اتصال جهازك في المرة القادمة.';
 }

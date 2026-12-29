@@ -18528,33 +18528,34 @@ class AppLocalizationsNl extends AppLocalizations {
       'Omi kon een bestand in dit formaat niet uploaden. Neem voor hulp contact op met de ondersteuning.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'We kunnen deze transcriptie nu niet laden.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Laatst bekende locatie';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Geschatte laatste locatie';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Laatst gezien $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Zojuist gezien';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Locatie opgeslagen $when, voordat de verbinding verbroken werd';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Openen in Kaarten';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Laatste locatie opslaan';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Sta locatietoegang toe om te zien waar je apparaat de volgende keer de verbinding verliest.';
 }

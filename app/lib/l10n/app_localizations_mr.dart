@@ -18465,33 +18465,34 @@ class AppLocalizationsMr extends AppLocalizations {
   String get syncInvalidFile => 'Omi या फॉरमॅटमधील फाइल अपलोड करू शकला नाही. मदतीसाठी सपोर्टशी संपर्क साधा.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'आत्ता हा प्रतिलेख लोड करू शकत नाही.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'शेवटचे ज्ञात स्थान';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'अंदाजे शेवटचे स्थान';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'शेवटचे दिसले: $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'शेवटचे दिसले: आत्ताच';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'स्थान $when सेव्ह केले (डिस्कनेक्ट होण्यापूर्वी)';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'नकाशात उघडा';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'शेवटचे स्थान सेव्ह करा';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'तुमचे डिव्हाइस पुढे कुठे डिस्कनेक्ट होते हे पाहण्यासाठी स्थानाची परवानगी द्या.';
 }

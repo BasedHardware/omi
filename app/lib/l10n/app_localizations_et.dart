@@ -18463,33 +18463,34 @@ class AppLocalizationsEt extends AppLocalizations {
       'Omi ei saanud sellises vormingus faili üles laadida. Abi saamiseks võtke ühendust toega.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Seda transkriptsiooni ei saa praegu laadida.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Viimane teadaolev asukoht';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Ligikaudne viimane asukoht';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Viimati nähtud $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Viimati nähtud just praegu';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Asukoht salvestati $when, enne ühenduse katkemist';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Ava kaardirakenduses';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Salvesta viimane asukoht';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Lubage asukoha juurdepääs, et näha, kuhu teie seade järgmine kord ühenduse kaotab.';
 }

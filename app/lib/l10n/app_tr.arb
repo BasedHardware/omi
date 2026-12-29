@@ -5533,13 +5533,13 @@
     "exportIncomplete": "Omi, verilerinizin tamamını dahil edemedi. Hiçbir dosya paylaşılmadı.",
     "exportSaveFailed": "Dışa aktarılan dosya bu cihaza kaydedilemedi. Kullanılabilir depolama alanını kontrol edin ve tekrar deneyin.",
     "syncInvalidFile": "Omi bu biçimdeki bir dosyayı yükleyemedi. Yardım için destek ekibiyle iletişime geçin.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Bu transkripti şu anda yükleyemiyoruz.",
+    "deviceLastKnownLocation": "Bilinen son konum",
+    "deviceApproximateLocation": "Yaklaşık son konum",
+    "deviceLastSeenWhen": "Son görülme {when}",
+    "deviceLastSeenJustNow": "Son görülme az önce",
+    "deviceLocationSavedWhen": "Konum {when} kaydedildi, bağlantı kesilmeden önce",
+    "openInMaps": "Haritalar'da aç",
+    "deviceSaveLastLocation": "Son Konumu Kaydet",
+    "deviceSaveLastLocationDesc": "Cihazınızın bir dahaki sefer nerede bağlantısının kesileceğini görmek için konum erişimine izin verin."
 }

@@ -5498,13 +5498,13 @@
     "exportIncomplete": "Omi nu a putut include toate datele tale. Nu a fost partajat niciun fișier.",
     "exportSaveFailed": "Nu s-a putut salva exportul pe acest dispozitiv. Verifică spațiul de stocare disponibil și încearcă din nou.",
     "syncInvalidFile": "Omi nu a putut încărca un fișier în acest format. Contactează echipa de suport pentru ajutor.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Nu putem încărca această transcriere acum.",
+    "deviceLastKnownLocation": "Ultima locație cunoscută",
+    "deviceApproximateLocation": "Ultima locație aproximativă",
+    "deviceLastSeenWhen": "Văzut ultima dată {when}",
+    "deviceLastSeenJustNow": "Văzut ultima dată chiar acum",
+    "deviceLocationSavedWhen": "Locație salvată {when}, înainte de deconectare",
+    "openInMaps": "Deschide în Hărți",
+    "deviceSaveLastLocation": "Salvează ultima locație",
+    "deviceSaveLastLocationDesc": "Permite accesul la locație pentru a vedea unde se deconectează dispozitivul data viitoare."
 }

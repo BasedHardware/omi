@@ -5498,13 +5498,13 @@
     "exportIncomplete": "Omi sa nepodarilo zahrnúť všetky vaše údaje. Nebol zdieľaný žiadny súbor.",
     "exportSaveFailed": "Nepodarilo sa uložiť export na tomto zariadení. Skontrolujte dostupné úložisko a skúste to znova.",
     "syncInvalidFile": "Omi sa nepodarilo nahrať súbor v tomto formáte. Pre pomoc kontaktujte podporu.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Tento prepis sa momentálne nedá načítať.",
+    "deviceLastKnownLocation": "Posledná známa poloha",
+    "deviceApproximateLocation": "Približná posledná poloha",
+    "deviceLastSeenWhen": "Naposledy videné {when}",
+    "deviceLastSeenJustNow": "Naposledy videné práve teraz",
+    "deviceLocationSavedWhen": "Poloha uložená {when}, pred odpojením",
+    "openInMaps": "Otvoriť v Mapách",
+    "deviceSaveLastLocation": "Uložiť poslednú polohu",
+    "deviceSaveLastLocationDesc": "Povoľte prístup k polohe, aby ste nabudúce videli, kde sa zariadenie odpojí."
 }

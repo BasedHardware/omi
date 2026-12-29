@@ -18548,33 +18548,34 @@ class AppLocalizationsMk extends AppLocalizations {
       'Omi не можеше да прикачи датотека во овој формат. Контактирајте со поддршката за помош.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Моментално не можеме да го вчитаме овој транскрипт.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Последна позната локација';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Приближна последна локација';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Последно виден $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Последно виден токму сега';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Локацијата е зачувана $when, пред да се исклучи';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Отвори во Мапи';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Зачувај ја последната локација';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Дозволете пристап до локација за да видите каде ќе се исклучи вашиот уред следниот пат.';
 }

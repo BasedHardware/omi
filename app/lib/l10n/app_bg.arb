@@ -5498,13 +5498,13 @@
     "exportIncomplete": "Omi не можа да включи всички ваши данни. Не беше споделен нито един файл.",
     "exportSaveFailed": "Експортът не можа да бъде запазен на това устройство. Проверете наличното място и опитайте отново.",
     "syncInvalidFile": "Omi не можа да качи файл в този формат. Свържете се с поддръжката за помощ.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "В момента не можем да заредим този транскрипт.",
+    "deviceLastKnownLocation": "Последно известно местоположение",
+    "deviceApproximateLocation": "Приблизително последно местоположение",
+    "deviceLastSeenWhen": "Последна връзка {when}",
+    "deviceLastSeenJustNow": "Последна връзка точно сега",
+    "deviceLocationSavedWhen": "Местоположението е запазено {when}, преди връзката да прекъсне",
+    "openInMaps": "Отвори в Карти",
+    "deviceSaveLastLocation": "Запази последното местоположение",
+    "deviceSaveLastLocationDesc": "Разрешете достъп до местоположението, за да видите къде устройството ви ще прекъсне връзката следващия път."
 }

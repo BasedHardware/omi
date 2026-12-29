@@ -12972,13 +12972,13 @@
     "exportIncomplete": "Omi не змог уключыць усе вашы даныя. Ніводзін файл не быў абагулены.",
     "exportSaveFailed": "Не атрымалася захаваць экспарт на гэтай прыладзе. Праверце даступную памяць і паспрабуйце яшчэ раз.",
     "syncInvalidFile": "Omi не змог загрузіць файл у гэтым фармаце. Звярніцеся ў службу падтрымкі за дапамогай.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Зараз не ўдаецца загрузіць гэтую транскрыпцыю.",
+    "deviceLastKnownLocation": "Апошняе вядомае месцазнаходжанне",
+    "deviceApproximateLocation": "Прыблізкае апошняе месцазнаходжанне",
+    "deviceLastSeenWhen": "Апошняя сувязь: {when}",
+    "deviceLastSeenJustNow": "Апошняя сувязь: толькі што",
+    "deviceLocationSavedWhen": "Месцазнаходжанне захавана {when}, да адключэння прылады",
+    "openInMaps": "Адкрыць у мапах",
+    "deviceSaveLastLocation": "Захаваць апошняе месцазнаходжанне",
+    "deviceSaveLastLocationDesc": "Дайце доступ да месцазнаходжання, каб убачыць, дзе ваша прылада адключыцца ў наступны раз."
 }

@@ -5533,13 +5533,13 @@
     "exportIncomplete": "Omi не удалось включить все ваши данные. Ни один файл не был отправлен.",
     "exportSaveFailed": "Не удалось сохранить экспорт на этом устройстве. Проверьте доступное хранилище и попробуйте снова.",
     "syncInvalidFile": "Omi не удалось загрузить файл в этом формате. Обратитесь в службу поддержки за помощью.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Не удалось загрузить эту расшифровку.",
+    "deviceLastKnownLocation": "Последнее известное местоположение",
+    "deviceApproximateLocation": "Примерное последнее местоположение",
+    "deviceLastSeenWhen": "Последний раз видели {when}",
+    "deviceLastSeenJustNow": "Последний раз видели только что",
+    "deviceLocationSavedWhen": "Местоположение сохранено {when}, до отключения устройства",
+    "openInMaps": "Открыть в Картах",
+    "deviceSaveLastLocation": "Сохранить последнее местоположение",
+    "deviceSaveLastLocationDesc": "Разрешите доступ к местоположению, чтобы в следующий раз увидеть, где отключится ваше устройство."
 }

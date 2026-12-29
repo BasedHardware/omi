@@ -12972,13 +12972,13 @@
     "exportIncomplete": "Omi तुमचा सर्व डेटा समाविष्ट करू शकला नाही. कोणतीही फाइल शेयर केली गेली नाही.",
     "exportSaveFailed": "या डिव्हाइसवर निर्यात सेव्ह करू शकली नाही. उपलब्ध स्टोरेज तपासा आणि पुन्हा प्रयत्न करा.",
     "syncInvalidFile": "Omi या फॉरमॅटमधील फाइल अपलोड करू शकला नाही. मदतीसाठी सपोर्टशी संपर्क साधा.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "आत्ता हा प्रतिलेख लोड करू शकत नाही.",
+    "deviceLastKnownLocation": "शेवटचे ज्ञात स्थान",
+    "deviceApproximateLocation": "अंदाजे शेवटचे स्थान",
+    "deviceLastSeenWhen": "शेवटचे दिसले: {when}",
+    "deviceLastSeenJustNow": "शेवटचे दिसले: आत्ताच",
+    "deviceLocationSavedWhen": "स्थान {when} सेव्ह केले (डिस्कनेक्ट होण्यापूर्वी)",
+    "openInMaps": "नकाशात उघडा",
+    "deviceSaveLastLocation": "शेवटचे स्थान सेव्ह करा",
+    "deviceSaveLastLocationDesc": "तुमचे डिव्हाइस पुढे कुठे डिस्कनेक्ट होते हे पाहण्यासाठी स्थानाची परवानगी द्या."
 }

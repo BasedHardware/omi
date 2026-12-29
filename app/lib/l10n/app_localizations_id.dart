@@ -18493,33 +18493,34 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncInvalidFile => 'Omi tidak dapat mengunggah file dalam format ini. Hubungi dukungan untuk bantuan.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Transkrip ini tidak dapat dimuat saat ini.';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => 'Lokasi terakhir yang diketahui';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => 'Perkiraan lokasi terakhir';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return 'Terakhir terlihat $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => 'Terakhir terlihat baru saja';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return 'Lokasi disimpan $when, sebelum terputus';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => 'Buka di Maps';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => 'Simpan Lokasi Terakhir';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc =>
+      'Izinkan akses lokasi untuk melihat di mana perangkat Anda terputus berikutnya.';
 }

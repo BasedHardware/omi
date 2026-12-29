@@ -12972,13 +12972,13 @@
     "exportIncomplete": "Omi ni uspelo vključiti vseh vaših podatkov. Nobena datoteka ni bila deljena.",
     "exportSaveFailed": "Izvoza ni bilo mogoče shraniti na tej napravi. Preverite razpoložljivi prostor za shranjevanje in poskusite ponovno.",
     "syncInvalidFile": "Omi ni uspelo naložiti datoteke v tem formatu. Za pomoč kontaktirajte podporo.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Tega prepisa trenutno ni mogoče naložiti.",
+    "deviceLastKnownLocation": "Zadnja znana lokacija",
+    "deviceApproximateLocation": "Približna zadnja lokacija",
+    "deviceLastSeenWhen": "Nazadnje videno {when}",
+    "deviceLastSeenJustNow": "Nazadnje videno pravkar",
+    "deviceLocationSavedWhen": "Lokacija shranjena {when}, pred odklopom",
+    "openInMaps": "Odpri v Zemljevidih",
+    "deviceSaveLastLocation": "Shrani zadnjo lokacijo",
+    "deviceSaveLastLocationDesc": "Omogočite dostop do lokacije, da boste naslednjič videli, kje se naprava odklopi."
 }

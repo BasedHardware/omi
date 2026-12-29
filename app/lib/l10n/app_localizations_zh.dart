@@ -18136,33 +18136,33 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncInvalidFile => 'Omi 无法上传此格式的文件。如需帮助，请联系客服。';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => '我们暂时无法加载此文字记录。';
 
   @override
-  String get deviceLastKnownLocation => 'Last known location';
+  String get deviceLastKnownLocation => '最后已知位置';
 
   @override
-  String get deviceApproximateLocation => 'Approximate last location';
+  String get deviceApproximateLocation => '最后的大致位置';
 
   @override
   String deviceLastSeenWhen(String when) {
-    return 'Last seen $when';
+    return '最后出现于 $when';
   }
 
   @override
-  String get deviceLastSeenJustNow => 'Last seen just now';
+  String get deviceLastSeenJustNow => '最后出现于刚刚';
 
   @override
   String deviceLocationSavedWhen(String when) {
-    return 'Location saved $when, before it disconnected';
+    return '位置保存于 $when，在断开连接之前';
   }
 
   @override
-  String get openInMaps => 'Open in Maps';
+  String get openInMaps => '在地图中打开';
 
   @override
-  String get deviceSaveLastLocation => 'Save Last Location';
+  String get deviceSaveLastLocation => '保存最后位置';
 
   @override
-  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+  String get deviceSaveLastLocationDesc => '允许获取位置权限，以便查看您的设备下次在何处断开连接。';
 }

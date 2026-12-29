@@ -5533,13 +5533,13 @@
     "exportIncomplete": "Omi tidak dapat menyertakan semua data Anda. Tidak ada file yang dibagikan.",
     "exportSaveFailed": "Tidak dapat menyimpan ekspor di perangkat ini. Periksa ruang penyimpanan yang tersedia dan coba lagi.",
     "syncInvalidFile": "Omi tidak dapat mengunggah file dalam format ini. Hubungi dukungan untuk bantuan.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Transkrip ini tidak dapat dimuat saat ini.",
+    "deviceLastKnownLocation": "Lokasi terakhir yang diketahui",
+    "deviceApproximateLocation": "Perkiraan lokasi terakhir",
+    "deviceLastSeenWhen": "Terakhir terlihat {when}",
+    "deviceLastSeenJustNow": "Terakhir terlihat baru saja",
+    "deviceLocationSavedWhen": "Lokasi disimpan {when}, sebelum terputus",
+    "openInMaps": "Buka di Maps",
+    "deviceSaveLastLocation": "Simpan Lokasi Terakhir",
+    "deviceSaveLastLocationDesc": "Izinkan akses lokasi untuk melihat di mana perangkat Anda terputus berikutnya."
 }

@@ -5498,13 +5498,13 @@
     "exportIncomplete": "Το Omi δεν μπόρεσε να συμπεριλάβει όλα τα δεδομένα σας. Δεν κοινοποιήθηκε κανένα αρχείο.",
     "exportSaveFailed": "Δεν ήταν δυνατή η αποθήκευση της εξαγωγής σε αυτή τη συσκευή. Ελέγξτε τον διαθέσιμο χώρο αποθήκευσης και δοκιμάστε ξανά.",
     "syncInvalidFile": "Το Omi δεν μπόρεσε να ανεβάσει αρχείο σε αυτή τη μορφή. Επικοινωνήστε με την υποστήριξη για βοήθεια.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "Δεν μπορούμε να φορτώσουμε αυτή την απομαγνητοφώνηση προς το παρόν.",
+    "deviceLastKnownLocation": "Τελευταία γνωστή τοποθεσία",
+    "deviceApproximateLocation": "Τελευταία τοποθεσία κατά προσέγγιση",
+    "deviceLastSeenWhen": "Τελευταία σύνδεση {when}",
+    "deviceLastSeenJustNow": "Τελευταία σύνδεση μόλις τώρα",
+    "deviceLocationSavedWhen": "Η τοποθεσία αποθηκεύτηκε {when}, πριν αποσυνδεθεί η συσκευή",
+    "openInMaps": "Άνοιγμα στους Χάρτες",
+    "deviceSaveLastLocation": "Αποθήκευση τελευταίας τοποθεσίας",
+    "deviceSaveLastLocationDesc": "Επιτρέψτε την πρόσβαση στην τοποθεσία για να δείτε πού θα αποσυνδεθεί η συσκευή σας την επόμενη φορά."
 }

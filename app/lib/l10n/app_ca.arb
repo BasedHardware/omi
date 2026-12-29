@@ -5498,13 +5498,13 @@
     "exportIncomplete": "Omi no ha pogut incloure totes les vostres dades. No s'ha compartit cap fitxer.",
     "exportSaveFailed": "No s'ha pogut desar l'exportació en aquest dispositiu. Comproveu l'emmagatzematge disponible i torneu-ho a provar.",
     "syncInvalidFile": "Omi no ha pogut pujar un fitxer en aquest format. Contacteu amb el suport per obtenir ajuda.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "No podem carregar aquesta transcripció ara mateix.",
+    "deviceLastKnownLocation": "Última ubicació coneguda",
+    "deviceApproximateLocation": "Última ubicació aproximada",
+    "deviceLastSeenWhen": "Vist per última vegada {when}",
+    "deviceLastSeenJustNow": "Vist per última vegada ara mateix",
+    "deviceLocationSavedWhen": "Ubicació desada {when}, abans que es desconnectés",
+    "openInMaps": "Obre a Mapes",
+    "deviceSaveLastLocation": "Desa l'última ubicació",
+    "deviceSaveLastLocationDesc": "Permet l'accés a la ubicació per veure on es desconnectarà el dispositiu la propera vegada."
 }

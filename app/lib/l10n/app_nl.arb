@@ -5498,13 +5498,13 @@
     "exportIncomplete": "Omi kon niet al je gegevens meenemen. Er is geen bestand gedeeld.",
     "exportSaveFailed": "Kan de export niet opslaan op dit apparaat. Controleer de beschikbare opslag en probeer het opnieuw.",
     "syncInvalidFile": "Omi kon een bestand in dit formaat niet uploaden. Neem voor hulp contact op met de ondersteuning.",
-    "transcriptReadUnavailable": "We can't load this transcript right now.",
-    "deviceLastKnownLocation": "Last known location",
-    "deviceApproximateLocation": "Approximate last location",
-    "deviceLastSeenWhen": "Last seen {when}",
-    "deviceLastSeenJustNow": "Last seen just now",
-    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
-    "openInMaps": "Open in Maps",
-    "deviceSaveLastLocation": "Save Last Location",
-    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
+    "transcriptReadUnavailable": "We kunnen deze transcriptie nu niet laden.",
+    "deviceLastKnownLocation": "Laatst bekende locatie",
+    "deviceApproximateLocation": "Geschatte laatste locatie",
+    "deviceLastSeenWhen": "Laatst gezien {when}",
+    "deviceLastSeenJustNow": "Zojuist gezien",
+    "deviceLocationSavedWhen": "Locatie opgeslagen {when}, voordat de verbinding verbroken werd",
+    "openInMaps": "Openen in Kaarten",
+    "deviceSaveLastLocation": "Laatste locatie opslaan",
+    "deviceSaveLastLocationDesc": "Sta locatietoegang toe om te zien waar je apparaat de volgende keer de verbinding verliest."
 }
