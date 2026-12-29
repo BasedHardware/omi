@@ -70,7 +70,7 @@ def _startup_inventory():
     # provider clients are started. Import executes their real zero-init paths.
     metrics = importlib.import_module('utils.metrics')
     gateway_metrics = importlib.import_module('llm_gateway.gateway.metrics')
-    for name in ('fallback', 'transcription', 'subscription_events'):
+    for name in ('fallback', 'transcription', 'transcript_omissions', 'subscription_events'):
         importlib.import_module(f'utils.observability.{name}')
     importlib.import_module('utils.stt.stream_close')
     connect = importlib.import_module('utils.stt.connect_metrics')
@@ -151,6 +151,12 @@ def test_alert_metrics_have_startup_children_or_declared_sparse_debt(startup):
         f'remove obsolete sparse declarations: {sorted(DECLARED_SPARSE.keys() - sparse)}'
     )
     assert all(reason.strip() for reason in DECLARED_SPARSE.values())
+
+
+def test_spoken_task_dates_start_at_zero_for_both_pricing_states(startup):
+    name = 'llm_gateway_spoken_task_dates_attempts_total'
+    counts = {labels['pricing']: value for sample, labels, value in startup[name]['samples'] if sample == name}
+    assert counts == {'priced': 0, 'unpriced': 0}
 
 
 def test_close_initializer_is_wired_for_streaming_and_direct_vendor_users():

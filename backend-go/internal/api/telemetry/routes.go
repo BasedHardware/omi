@@ -155,19 +155,19 @@ func (u *unit) announcementRoutes() []apix.Route {
 	return []apix.Route{
 		{
 			Method: "GET", Pattern: "/v1/announcements/changelogs", Policy: public,
-			Handle: apix.Typed(decodeChangelogs, u.changelogs, announcementList),
+			Handle: apix.Typed(decodeChangelogs, u.changelogs, announcementsForApp),
 		},
 		{
 			Method: "GET", Pattern: "/v1/announcements/features", Policy: public,
-			Handle: apix.Typed(decodeFeatures, u.features, announcementList),
+			Handle: apix.Typed(decodeFeatures, u.features, announcementsForApp),
 		},
 		{
 			Method: "GET", Pattern: "/v1/announcements/general", Policy: public,
-			Handle: apix.Typed(decodeGeneral, u.general, announcementList),
+			Handle: apix.Typed(decodeGeneral, u.general, announcementsForApp),
 		},
 		{
 			Method: "GET", Pattern: "/v1/announcements/pending", Policy: activityPolicy(domain, apix.BodyNone),
-			Handle: u.withActivity(apix.Typed(decodePending, u.pending, announcementList), false),
+			Handle: u.withActivity(apix.Typed(decodePending, u.pending, announcementsForApp), false),
 		},
 		{
 			Method: "POST", Pattern: one + "/dismiss", Policy: jsonPolicy(activityPolicy(domain, smallBody)),

@@ -70,6 +70,11 @@ class RecordingSessionEvent(TypedDict):
     discard_reason: str | None
 
 
+def _made_by(conversation: Mapping[str, Any], recording_session_id: str | None) -> bool:
+    external = conversation.get('external_data') or {}
+    return bool(recording_session_id) and external.get('recording_session_id') == recording_session_id
+
+
 def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
     """An empty-row cleanup never authorizes deleting a registered recording.
 
@@ -314,8 +319,12 @@ def tombstone_and_delete_empty_conversation(
     require_expired_recording_lease: bool = False,
     allow_empty_server_batch: bool = False,
     transaction_guard: Any = None,
+    creator_only: bool = False,
 ) -> bool:
     """Atomically delete an empty live row and terminalize its bound session.
+
+    ``creator_only`` keeps a row that no longer names ``recording_session_id``: another socket
+    stamps its own session when it takes a recording over.
 
     Segment/photo writes set the conversation's durable ``has_content`` marker
     in transactions on this same parent document. Firestore therefore retries
@@ -354,7 +363,7 @@ def tombstone_and_delete_empty_conversation(
         if not getattr(snapshot, 'exists', False):
             return False
         conversation = snapshot.to_dict() or {}
-        if RETAINED_AT in conversation:
+        if RETAINED_AT in conversation or (creator_only and not _made_by(conversation, recording_session_id)):
             return False
         closed_empty_batch = bool(
             server_batch_owned(conversation)
@@ -447,6 +456,7 @@ def tombstone_and_delete_empty_conversation(
                                 'lifecycle_phase': 'discarded',
                                 'lifecycle_sequence': int(session.get('lifecycle_sequence') or 0) + 1,
                                 'updated_at': updated_at,
+                                'empty_row_removed_at': updated_at,
                             },
                         )
         if deleted_conversation is not None:

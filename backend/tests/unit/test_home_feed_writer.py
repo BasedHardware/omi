@@ -54,6 +54,17 @@ def test_source_preconditions_positions_and_fields_are_preserved():
     assert control.update.fields['ready'].boolean_value is False
 
 
+def test_player_only_commit_keeps_home_and_list_versions():
+    files = Value(array_value={'values': []})
+    sound = dict(audio_files=files, recording_pieces=files)
+    writes = [update(cid='recording', audio_files=files), update(**sound)]
+    request = {'database': 'projects/p/databases/(default)', 'writes': writes}
+    prepared, count = augment_commit(request)
+    assert count == 2 and prepared is request
+    mixed = update(**sound, user_title=Value(string_value='New title'))
+    assert 'home_source_version' in writer.augment_home_writes([mixed])[0].update.fields
+
+
 def test_parking_a_recording_does_not_stamp_it_but_mixed_content_still_does():
     fields = dict(v3_pending=Value(boolean_value=False), v3_owner_deleted=Value(boolean_value=True))
     source = update(**fields)
@@ -82,6 +93,17 @@ def test_live_title_claim_leaves_home_ready_but_publication_invalidates_it():
 
     publication = update(v3_live_title_state=state, structured=Value(map_value={}))
     assert len(writer.augment_home_writes([publication])) > 1
+
+
+def test_enrichment_progress_does_not_rebuild_home():
+    progress = update(
+        demand_memories=Value(map_value={}),
+        demand_app=Value(map_value={}),
+        derived_effects_transcript_sha256=Value(string_value='digest'),
+        go_eager_applied_revision=Value(integer_value=1),
+        demand_enrichment_applied_hash=Value(string_value='digest'),
+    )
+    assert writer.augment_home_writes([progress]) == [progress]
 
 
 def test_additive_live_append_and_progress_do_not_require_repreparation():

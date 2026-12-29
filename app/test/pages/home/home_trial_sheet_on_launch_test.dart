@@ -208,6 +208,31 @@ void main() {
     });
   }
 
+  testWidgets('a sent code with no answer keeps the offer for later, unshown and unused', (tester) async {
+    usage.addPendingCode('OMI-TEST-CODE');
+    await launch(tester);
+    expect(decisions, 0);
+    expect(pending(), isTrue);
+    expect(find.byType(TrialPaywallPage), findsNothing);
+    usage.removePendingCode('OMI-TEST-CODE');
+    background(tester);
+    await resume(tester);
+    expect(find.text('Superwall'), findsOneWidget);
+    expect(pending(), isFalse);
+  });
+
+  testWidgets('a code sent during the placement check keeps the offer too', (tester) async {
+    final decision = Completer<bool>();
+    PaywallRouter.superwallForTesting = (_, source) => decision.future;
+    await launch(tester);
+    usage.addPendingCode('OMI-TEST-CODE');
+    decision.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('Superwall'), findsNothing);
+    expect(find.byType(TrialPaywallPage), findsNothing);
+    expect(pending(), isTrue);
+  });
+
   testWidgets('does not cover a route opened during the placement check', (tester) async {
     final decision = Completer<bool>();
     PaywallRouter.superwallForTesting = (_, source) => decision.future;

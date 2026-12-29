@@ -29,6 +29,75 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
+  const phoneKeys = {
+    'unlimitedLocalStorageEnabled',
+    'localAudioRetention',
+    'autoRemoveSyncedCopies',
+    'autoRemoveSyncedCopiesDays',
+    'autoRemoveSyncedCopiesDefaultMigrated',
+    'localAudioRetentionDefaultMigrated',
+  };
+  test('both keep lists explicitly preserve all six phone preferences', () {
+    expect(SharedPreferencesUtil.phoneAudioRetentionKeys, phoneKeys);
+    expect(kPreferencesKeptOnSignOut, containsAll(phoneKeys));
+  });
+
+  for (final (route, reset) in [
+    ('sign out', clearPreferencesForSignOut),
+    ('use a different account', () => SharedPreferencesUtil().clear()),
+  ]) {
+    test('$route does not turn a legacy opt-out into Recent on startup', () async {
+      SharedPreferences.setMockInitialValues({'autoRemoveSyncedCopies': false});
+      await SharedPreferencesUtil.init();
+      await reset();
+      final prefs = SharedPreferencesUtil();
+      await prefs.migrateAutoRemoveSyncedCopiesDefault();
+      await prefs.migrateLocalAudioRetentionDefault();
+      expect(prefs.localAudioRetention, isEmpty);
+      expect(prefs.autoRemoveSyncedCopies, isFalse);
+    });
+    for (final (label, choice) in <(String, Map<String, Object>)>[
+      ('Always', {'unlimitedLocalStorageEnabled': true, 'localAudioRetention': 'recent'}),
+      ('Until you delete it', {'autoRemoveSyncedCopies': false}),
+      ('recent', {'localAudioRetention': 'recent', 'unlimitedLocalStorageEnabled': false}),
+      ('custom', {'autoRemoveSyncedCopies': true, 'autoRemoveSyncedCopiesDays': 21}),
+      ('unset', {}),
+    ]) {
+      test('$route keeps $label across return and startup', () async {
+        final saved = {
+          ...choice,
+          if (label != 'unset') ...{
+            'autoRemoveSyncedCopiesDefaultMigrated': true,
+            'localAudioRetentionDefaultMigrated': true,
+          },
+        };
+        SharedPreferences.setMockInitialValues(
+            {...saved, 'uid': 'returning', 'accountOnly': true, 'chatMessageDraft': 'draft'});
+        await SharedPreferencesUtil.init();
+        final store = await SharedPreferences.getInstance();
+        void verify() {
+          for (final key in phoneKeys) {
+            expect(store.get(key), saved[key], reason: key);
+          }
+        }
+
+        await reset();
+        await store.reload();
+        expect(store.containsKey('accountOnly'), isFalse);
+        expect(store.containsKey('chatMessageDraft'), isFalse);
+        expect(store.containsKey('uid'), isFalse);
+        verify();
+        await store.setString('uid', 'returning');
+        await SharedPreferencesUtil.init();
+        verify();
+        await SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault();
+        await SharedPreferencesUtil().migrateLocalAudioRetentionDefault();
+        await store.reload();
+        verify();
+      });
+    }
+  }
+
   test('sign out keeps the paired device and display preferences', () async {
     await clearPreferencesForSignOut();
     final prefs = await SharedPreferences.getInstance();
@@ -54,6 +123,23 @@ void main() {
     expect(prefs.getString('givenName'), isNull);
     expect(prefs.getBool('onboardingCompleted'), isNull);
   });
+
+  for (final (name, wipe) in [
+    ('sign out', clearPreferencesForSignOut),
+    ('a full clear', () => SharedPreferencesUtil().clear()),
+  ]) {
+    test('$name deletes memories not sent yet and keeps the server cancels still owed', () async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList('pendingMemories:user-123', ['{"id":"draft"}']);
+      await prefs.setStringList('pendingMemories:another-user', ['{"id":"other"}']);
+      await prefs.setStringList(SharedPreferencesUtil.walServerCancelTombstonesKey, ['{"job_id":"job-1"}']);
+
+      await wipe();
+      await prefs.reload();
+      expect(prefs.getKeys().where((key) => key.startsWith('pendingMemories')), isEmpty);
+      expect(prefs.getStringList(SharedPreferencesUtil.walServerCancelTombstonesKey), ['{"job_id":"job-1"}']);
+    });
+  }
 
   test('sign out keeps the migrated installation reconnect cap and clears account enrollment', () async {
     final prefs = await SharedPreferences.getInstance();
@@ -264,13 +350,15 @@ void main() {
   });
 
   for (final pending in [false, true]) {
-    test('onboarding resets device and account settings, keeping only a pending WAL owner (pending=$pending)',
+    test(
+        'onboarding resets device and account settings, keeping the recording boundary and any pending WAL owner (pending=$pending)',
         () async {
       final prefs = await SharedPreferences.getInstance();
       if (pending) await prefs.setString(WalFileManager.ownerStampPendingKey, 'user-123');
       await SharedPreferencesUtil().clear();
       await prefs.reload();
-      expect(prefs.getKeys(), pending ? {WalFileManager.ownerStampPendingKey} : isEmpty);
+      expect(prefs.getKeys(),
+          {'recordingsAtSignOut', 'pendingRecordingBoundary', if (pending) WalFileManager.ownerStampPendingKey});
       expect(WalFileManager.pendingOwnerStamp, pending ? 'user-123' : '');
     });
   }

@@ -355,6 +355,17 @@ def three_seeds():
     return rows
 
 
+def set_sweep_clock(monkeypatch):
+    """Keep the fixture's pending markers inside the recovery window."""
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return AT + timedelta(days=1)
+
+    monkeypatch.setattr(service, 'datetime', Clock)
+
+
 @pytest.fixture
 def owner(monkeypatch):
     rows = three_seeds()
@@ -475,6 +486,7 @@ async def test_the_sweep_does_not_wake_an_owner_whose_only_stale_work_is_set_asi
     monkeypatch.setenv('CONVERSATIONS_V3_BOUNDED_PENDING', bounded)
     enabled = quarantine == bounded == 'on'
     monkeypatch.setattr(service, 'python_owns_finalization', lambda row: True)
+    set_sweep_clock(monkeypatch)
     assert await service.sweep() == (0 if enabled else 1)
     assert len(owner.wakes) == (0 if enabled else 1)
     # Any other stale pending recording still wakes the owner.
@@ -489,6 +501,7 @@ async def test_a_repaired_recording_commits_once_its_hold_lapses(owner, monkeypa
     monkeypatch.setattr(service, 'python_owns_finalization', lambda row: True)
     assert await service.reconcile('u') == 'blocked'
     assert await service.reconcile('u') == 'committed'  # The independent seed.
+    set_sweep_clock(monkeypatch)
     assert await service.sweep() == 0  # Only held work is left.
     owner.state.oversized = None  # The oversize row is repaired.
     for rid in ('a', 'b'):
@@ -572,6 +585,7 @@ async def test_one_unreadable_lease_does_not_stop_the_sweep(owner, monkeypatch, 
         outcome='recovered',
     )
     before = _fallbacks(**labels)
+    set_sweep_clock(monkeypatch)
     with caplog.at_level('WARNING'):
         assert await service.sweep() == 1  # Treated as not quarantined: the owner is still woken.
     assert 'event=v3_size_quarantine_read outcome=error exception_type=RuntimeError' in caplog.messages
@@ -764,6 +778,7 @@ async def test_size_quarantine_keeps_owner_attention_until_the_recording_lands(o
     assert await service.reconcile('u') == 'committed'
     counter = service.metrics.QUARANTINED_PENDING
     before = counter._value.get()
+    set_sweep_clock(monkeypatch)
     assert await service.sweep() == 0
     assert counter._value.get() == before + 2
     owner.rows[C + 'a']['structured'] = {'overview': 'Earlier summary', 'title': 'Private recording'}

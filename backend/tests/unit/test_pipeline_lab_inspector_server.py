@@ -512,3 +512,28 @@ def test_manifest_run_ids_never_leave_the_store(tmp_path):
     assert view['card'] is None and view['error']
     text = ' '.join(view['gaps'])
     assert 'invalid run id' in text and 'run failed' not in text  # bc is not picked once the baseline has no day
+
+
+def test_missing_manifest_entry_never_borrows_a_conventional_run(lab):
+    store = lab['base'] / 'store'
+    full = json.loads((store / 'experiments' / f'{EXP}.json').read_text())
+    del full['runs'][f'{DAY}/s2']
+    path = store / 'experiments/partial.json'
+    path.write_text(json.dumps(full))
+    try:
+        status, view = get_json(lab, '/api/experiments/partial?noise=s2&arms=bc')
+        assert status == 200 and view['coverage']['s2'] == {DAY: None}
+        assert view['measurement_validity'] == view['card']['measurement_validity'] == 'invalid-test'
+        assert any('no accepted run' in gap for gap in view['gaps'])
+        # The cached card for the same effective selection must remain usable without a noise request.
+        _, complete = get_json(lab, '/api/experiments/partial?arms=bc')
+        assert complete['measurement_validity'] == complete['card']['measurement_validity'] == 'valid'
+    finally:
+        path.unlink()
+
+
+@pytest.mark.parametrize('query', ['noise=S1', 'arms=bc,BC'])
+def test_experiment_aliases_are_invalid(lab, query):
+    status, view = get_json(lab, f'/api/experiments/{EXP}?{query}')
+    assert status == 200 and view['error'] and view['card'] is None
+    assert view['measurement_validity'] == 'invalid-test'

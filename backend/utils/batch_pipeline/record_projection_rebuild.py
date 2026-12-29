@@ -163,7 +163,9 @@ def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wa
     raise RuntimeError('audio projection refresh exhausted')
 
 
-def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=None, chunks_only=False) -> str:
+def project_sync_playback(
+    uid: str, cid: str, *, recording: bool, on_listing=None, chunks_only=False, guard=None
+) -> str:
     """Turn the chunks a batch sync upload stored into the row's ``audio_files``.
 
     Pusher does this for the live lane and the legacy sync finalizer did it for legacy sync; the batch
@@ -171,14 +173,19 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=Non
     (``v3/planner.py`` reads ``recording.audio_files``). The prior-projection CAS keeps a concurrent
     pusher or an earlier part from being overwritten. The assignment's v3 wake ran before the chunks
     existed, so a changed recording is woken again under its own task name. Consent is checked before
-    any object is listed; a hold, a partial listing or a lost CAS leaves cold repair debt. Returns a
-    closed outcome label.
+    any object is listed. A hold, a partial listing or a lost CAS leaves cold repair debt
+    unless the saver supplies a quiet guard. Returns a closed outcome label.
     """
     from database.conversations import audio_files_revision
 
+    def defer():
+        # A quiet saver must never schedule a repair which can wake the builder.
+        if guard is None:
+            jobs.mark_due(uid, cid)
+
     if not jobs.preflight_projection(uid, cid):
         # Consent, privacy or deletion forbids even listing the owner's objects; cold repair rechecks later.
-        jobs.mark_due(uid, cid)
+        defer()
         return 'held'
     for _ in range(2):
         discovery = discover(
@@ -194,7 +201,7 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=Non
             return 'no_chunks'
         if not raw_complete:
             # A failed pack listing is partial coverage: never project it as the row's playback.
-            jobs.mark_due(uid, cid)
+            defer()
             return 'deferred'
         payload = [af.model_dump() for af in files]
         if audio_files_revision(payload) == audio_files_revision(expected):
@@ -207,6 +214,7 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=Non
                 cid,
                 {'audio_files': payload},
                 expected_audio_files=expected,
+                **({'guard': guard} if guard is not None else {}),
                 **({'chunks_only': True} if chunks_only else {}),
             )
         except conversations_db.AudioFilesChanged:
@@ -219,11 +227,11 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=Non
             return 'too_large'
         if applied is None:
             # A privacy hold wrote nothing, or the write committed while a live producer still holds the row.
-            jobs.mark_due(uid, cid)
+            defer()
         if recording:
             _wake_v3(uid, cid)
         return 'applied' if applied else 'deferred'
-    jobs.mark_due(uid, cid)
+    defer()
     return 'deferred'
 
 

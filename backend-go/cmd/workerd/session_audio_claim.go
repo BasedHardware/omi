@@ -46,28 +46,51 @@ func (s sessionHTTP) claimAudio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		Limit int `json:"limit"`
+		Limit   int  `json:"limit"`
+		Reserve bool `json:"reserve"`
 	}
-	if !decodeSessionRequest(w, r, &request) || request.Limit < 1 || request.Limit > 64 {
+	if !decodeSessionRequest(w, r, &request) || request.Limit > 64 || request.Limit < 0 || request.Reserve != (request.Limit == 0) {
 		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	if request.Reserve {
+		seconds := 0
+		if s.pullAudio {
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			defer cancel()
+			var reserveErr error
+			seconds, reserveErr = s.store.ReserveAudio(ctx)
+			if reserveErr != nil {
+				batchComputeError(w, http.StatusServiceUnavailable)
+				return
+			}
+		}
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "grant_seconds": seconds})
 		return
 	}
 	type claim struct {
 		UID     string `json:"uid"`
 		Session string `json:"session"`
 	}
-	sessions := make([]claim, 0, request.Limit)
+	var reply struct {
+		Version  int     `json:"version"`
+		Sessions []claim `json:"sessions"`
+		More     bool    `json:"more,omitempty"`
+	}
+	reply.Version = 1
+	reply.Sessions = make([]claim, 0, request.Limit)
 	if s.pullAudio {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		targets, claimErr := s.store.ClaimAudio(ctx, now, request.Limit)
+		targets, more, claimErr := s.store.ClaimAudio(ctx, now, request.Limit)
 		if claimErr != nil {
 			batchComputeError(w, http.StatusServiceUnavailable)
 			return
 		}
+		reply.More = more
 		for _, target := range targets {
-			sessions = append(sessions, claim{target.UID, target.ID})
+			reply.Sessions = append(reply.Sessions, claim{target.UID, target.ID})
 		}
 	}
-	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "sessions": sessions})
+	writeBatchCompute(w, http.StatusOK, reply)
 }

@@ -31,7 +31,7 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	// revision, an abandoned transaction or a tombstone contributes nothing.
 	added := s.newScopes(row)
 	if handled, updateErr := s.flushPlaceholder(ctx, a, row, spans, added); handled {
-		return s.observeFlush(chunks, added, updateErr)
+		return s.observeFlush(row, chunks, added, updateErr)
 	}
 	v3 := false
 	err = s.tx(ctx, a, "flush", func(tx *docstore.Tx) error {
@@ -45,14 +45,14 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	if err == nil && v3 && s.WakeV3 != nil {
 		s.WakeV3(ctx, a, row)
 	}
-	return s.observeFlush(chunks, added, err)
+	return s.observeFlush(row, chunks, added, err)
 }
 
 // flushIn is one attempt of the fenced flush transaction. It reports whether the written
 // revision waits for v3 processing.
 func (s SessionWriter) flushIn(tx *docstore.Tx, ref docstore.Ref, row session.Session, chunks []session.Chunk, spans []rules.SessionSpan, added map[string]bool) (bool, error) {
-	if err := s.journal(tx, row, "flush"); err != nil {
-		return false, err
+	if row.Metadata.JournalGeneration != nil {
+		return false, session.ErrInvalid
 	}
 	clear(added)
 	stored, err := s.readBoundSession(tx, ref, row)
@@ -106,7 +106,7 @@ func (s SessionWriter) withoutHomeless(tx *docstore.Tx, row session.Session, sto
 	written := speakerScopes(value[[]any](logical, transcriptField))
 	kept := make([]rules.SessionSpan, 0, len(spans))
 	for _, span := range spans {
-		if span.Rescued && !slices.Contains(written, span.Scope) {
+		if span.Rescued && !slices.Contains(written, span.Scope) && !slices.Contains(written, rules.FallbackScope(span.Scope)) {
 			joins, readErr := s.joinsCard(tx, row.UID, stored, span)
 			if readErr != nil {
 				return nil, readErr
@@ -140,6 +140,9 @@ func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, 
 	update, ok := any(s.Docs).(sessionUpdater)
 	if row.Metadata.JournalGeneration != nil || !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
 		return false, nil
+	}
+	if historicalUpload(row, s.Clock.Now()) {
+		return false, nil // This write also titles the row, so it must see the owner's edits and lock.
 	}
 	// The processing placeholder has an empty transcript. Publish the first
 	// revision without loading it. SQL marks the attempt before calling us

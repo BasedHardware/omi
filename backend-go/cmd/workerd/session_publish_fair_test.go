@@ -13,7 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -426,15 +426,59 @@ func TestUnpublishedSessionsGauge(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	l := &leader{dsn: b.pool.Config().ConnString()}
 	t.Cleanup(func() { l.Close(t.Context()) })
-	custody := newCustodyCollector(b.store, clock.System{}, l)
-	registry.MustRegister(custody)
-	if err := custody.refresh(t.Context()); err != nil {
+	ages := newAgeCollector(b.store, l, 3)
+	registry.MustRegister(ages.unpublished)
+	if err := ages.refreshUnpublished(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	body := scrape(t, metricsHandler(registry))
 	for _, step := range []string{"create", "update"} {
 		if !strings.Contains(body, `omi_go_batch_unpublished_sessions_over_1h{step="`+step+`"} 1`) {
 			t.Errorf("%s gauge missing or wrong:\n%s", step, body)
+		}
+	}
+}
+
+// Keep the dirty rows out of both intake windows and beyond the key walk.
+func TestPublishWalksPastParkedDirtyPage(t *testing.T) {
+	b := openRecordBench(t, true)
+	ctx := t.Context()
+	if _, err := b.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('a'),('z');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
+			SELECT 'a',i::text,i::text,1,2,1,1 FROM generate_series(1,4096) i;
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,dirty_since,last_result_at,summary_at)
+			SELECT 'z',i::text,i::text,1,2,1,now()-interval '1 hour'+i*interval '1 second',now(),now()
+			FROM generate_series(1,129) i;
+		ANALYZE sessions;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	var p recordPublisher
+	for i := 1; i <= 128; i++ {
+		p.park(sessionprivacy.PublicationCandidate{UID: "z", ID: fmt.Sprint(i)}, now)
+	}
+	for pass := range 2 {
+		page, next, err := b.privacy.PublicationPage(ctx, now, p.cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selected := p.selectPage(page, now)
+		p.advance(page, selected, next)
+		if pass == 0 && (len(page) != 128 || len(selected) != 0) {
+			t.Fatal("expected only parked sessions on the first dirty page")
+		}
+		if pass == 0 {
+			canceled, cancel := context.WithCancel(ctx)
+			cancel()
+			s := sessionRuntime{privacy: b.privacy, records: &p}
+			if err := s.publish(canceled); !errors.Is(err, context.Canceled) || p.cursor != next {
+				t.Fatalf("canceled pass changed the cursor or lost its error: %v", err)
+			}
+		}
+		if pass == 1 && (len(selected) != 1 || selected[0].ID != "129") {
+			t.Fatal("second pass did not reach the next dirty session")
 		}
 	}
 }

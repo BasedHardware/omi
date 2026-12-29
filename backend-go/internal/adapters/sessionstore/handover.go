@@ -33,6 +33,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		moved = new(string(raw))
 	}
 	var handles []string
+	var charged string
 	var seconds float64
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
@@ -43,13 +44,13 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		authorized_at=CASE WHEN $6::jsonb IS NULL THEN c.authorized_at END,
 		attempts=CASE WHEN $6::jsonb IS NULL THEN c.attempts ELSE 0 END,
 		lease_until=NULL,ready_at=statement_timestamp(),
-		staging_purge_at=CASE WHEN $6::jsonb IS NULL AND `+keepNoAudio+` THEN statement_timestamp() ELSE c.staging_purge_at END,
+		staging_purge_at=CASE WHEN $6::jsonb IS NULL AND `+erasesAudio+` THEN statement_timestamp() ELSE c.staging_purge_at END,
 		metadata=CASE WHEN $6::jsonb IS NULL THEN c.metadata
 			ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',$6::jsonb) END
 		FROM sessions s
 		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
-		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s`,
-		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds)
+		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s,COALESCE(c.metadata->>'free_period','')`,
+		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &charged)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -59,6 +60,9 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 	if moved != nil {
 		s.observeHandoverTo("modulate")
 		return true, nil
+	}
+	if charged != "" {
+		s.releaseSettled(ctx, a, charged)
 	}
 	s.observeHandoverTo("no_speech")
 	s.observeAudio(AudioEvent{Kind: "completed", Outcome: "silence", Seconds: seconds})
@@ -114,7 +118,7 @@ func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.I
 	if err = a.Err(); err != nil || !s.SecondTranscriber {
 		return false, false, err
 	}
-	if _, err = s.checkedReopenable(ctx, a, key); err == nil {
+	if err = s.checkedReopenable(ctx, a, key); err == nil {
 		err = s.pool.QueryRow(ctx, replaceCopySQL, a.Tenant(), key).Scan(&replace)
 	}
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, session.ErrDeleted) {
@@ -123,14 +127,17 @@ func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.I
 	return err == nil, replace, err
 }
 
-func (s *Store) checkedReopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) (*int64, error) {
+func (s *Store) checkedReopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) error {
 	var generation *int64
 	err := s.pool.QueryRow(ctx, `SELECT s.journal_generation FROM session_chunks c,sessions s
 		WHERE c.uid=$1 AND c.chunk_key=$2 AND `+reopenable, a.Tenant(), key).Scan(&generation)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return generation, s.JournalOpen(ctx, a, generation)
+	if generation != nil {
+		return session.ErrInvalid
+	}
+	return nil
 }
 
 // ReopenableUpload reports whether any chunk of an upload may be reopened. Its

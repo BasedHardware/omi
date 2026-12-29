@@ -10,6 +10,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 const (
@@ -180,26 +181,7 @@ func nextRevision(fields row) int64 {
 	return int64(number(fields[revisionField])) + 1
 }
 
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case map[string]any:
-		return len(v) != 0
-	case []any:
-		return len(v) != 0
-	default:
-		return true
-	}
-}
+func truthy(value any) bool { return pyvalue.Truthy(value) }
 
 // Begin persists custody before any linked frame can be buffered.
 func (s Store) Begin(ctx context.Context, uid, cid, token string) (registered, late bool, err error) {
@@ -243,7 +225,7 @@ func (s Store) Begin(ctx context.Context, uid, cid, token string) (registered, l
 		sessions[token] = producer
 		updateSessions(fields, patch, sessions)
 		registered = true
-		return tx.Update(ref, patch)
+		return updateRecording(tx, ref, uid, cid, patch)
 	})
 	return registered && err == nil, late && err == nil, err
 }
@@ -338,7 +320,7 @@ func (s Store) renewToken(tx *docstore.Tx, ref docstore.Ref, uid, cid, token str
 		}
 	}
 	updateSessions(fields, patch, sessions)
-	return closed || partial || elapsed || !exists, tx.Update(ref, patch)
+	return closed || partial || elapsed || !exists, updateRecording(tx, ref, uid, cid, patch)
 }
 
 // Clear releases this producer after a successful drain. A missing exact
@@ -390,7 +372,7 @@ func (s Store) finishToken(ctx context.Context, uid, cid, token string, abandon 
 		patch := row{}
 		updateSessions(fields, patch, sessions)
 		changed = true
-		return tx.Update(ref, patch)
+		return updateRecording(tx, ref, uid, cid, patch)
 	})
 	return changed && err == nil, err
 }
@@ -403,6 +385,6 @@ func (s Store) MarkFailed(ctx context.Context, uid, cid string) error {
 		}
 		patch := row{"record_upload_failed": true, "record_upload_failed_at": epoch(s.Clock.Now()), revisionField: nextRevision(fields)}
 		s.Config.Held.reopenUnlessHeld(uid, cid, patch)
-		return tx.Update(ref, patch)
+		return updateRecording(tx, ref, uid, cid, patch)
 	})
 }

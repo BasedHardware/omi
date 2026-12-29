@@ -106,6 +106,27 @@ def _optional_submodel(model_cls: type[_SubModel], sub_data: Optional[Mapping[st
         return None
 
 
+def _plain(fields: Mapping[str, Any], *keys: str) -> dict[str, Any]:
+    return {k: fields[k] for k in keys if k in fields and not isinstance(fields[k], (Mapping, list))}
+
+
+def _content_for_app(content: Mapping[str, Any]) -> dict[str, Any]:
+    out = _plain(content, "title", "body", "image_url", "starts_on", "days")
+    cta = _nested_dict(content.get("cta"))
+    if cta is not None:
+        out["cta"] = _plain(cta, "text", "action")
+    lists = {
+        "steps": ("title", "description", "image_url", "video_url", "highlight_text"),
+        "changes": ("title", "description", "icon"),
+    }
+    for name, keys in lists.items():
+        items = content.get(name)
+        if isinstance(items, list):
+            parts = [_nested_dict(item) for item in cast(List[Any], items)]
+            out[name] = [_plain(part, *keys) for part in parts if part is not None]
+    return out
+
+
 class Announcement(BaseModel):
     id: str
     type: AnnouncementType
@@ -159,6 +180,22 @@ class Announcement(BaseModel):
         return Display(
             expires_at=self.expires_at,
         )
+
+    def for_app(self) -> "Announcement":
+        """What an app receives: declared fields only. The stored record is for administrators.
+
+        AnnouncementForApp in backend-go/internal/api/telemetry/rules is the same list.
+        """
+        targeting = self.targeting and Targeting(
+            app_version_min=self.targeting.app_version_min,
+            app_version_max=self.targeting.app_version_max,
+            firmware_version_min=self.targeting.firmware_version_min,
+            firmware_version_max=self.targeting.firmware_version_max,
+            device_models=self.targeting.device_models,
+            platforms=self.targeting.platforms,
+            trigger=self.targeting.trigger,
+        )
+        return self.model_copy(update={"targeting": targeting, "content": _content_for_app(self.content)})
 
     @staticmethod
     def from_dict(data: Mapping[str, Any]) -> "Announcement":

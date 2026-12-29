@@ -4,6 +4,7 @@ import asyncio
 import json
 import zlib
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -16,11 +17,13 @@ from firebase_admin.exceptions import UnavailableError as FirebaseUnavailable
 from google.api_core.exceptions import ServiceUnavailable
 
 from database import _client, conversation_tombstones, conversations_v3, redis_db, sync_capture_clock, vector_db
+from database import transcript_multipart, transcript_pointer
 from models.conversation import SearchRequest
 from routers import conversations as routes, integration, screen_frames, sync
 from tests.unit.test_mcp_conversation_cards_dream_duplicates import UID, _Client, _Snapshot
 from utils.conversations import media_disclosure, pre_pairing_quarantine as policy, retry_unreadable, shared_chat
 from utils.llm.gateway_error_contract import RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
+from utils.metrics import OMI_FALLBACK_TOTAL
 from utils.mcp_server.handlers import conversations as mcp
 from utils.retrieval.tool_services import conversations as ask
 
@@ -148,6 +151,7 @@ def test_ask_omi_excludes_hidden_words_and_citations(store, monkeypatch):
 
 
 def test_mcp_projects_visibility_on_search_and_detail(store, monkeypatch):
+    monkeypatch.setattr(mcp.media_disclosure, 'has_markers', lambda *a, **kw: False)
     page = mcp.get_conversations(UID, {'limit': 10})
     assert [item['id'] for item in page['conversations']] == ['visible']
     monkeypatch.setattr(mcp, 'resolve_mcp_conversation_search_ids', lambda *a, **kw: IDS)
@@ -638,3 +642,153 @@ def test_detail_readers_require_visible_source_before_enrichment(store, monkeypa
     with pytest.raises(HTTPException) as error:
         read('visible', uid=UID)
     assert error.value.status_code == 404
+
+
+@pytest.mark.parametrize(
+    'case, status',
+    [
+        ('unreadable', 503),
+        ('no-summary', 503),
+        ('temporary', 500),
+        ('deleted', 404),
+        ('marked', 404),
+        ('not-owned', 404),
+        ('locked', 402),
+        ('quarantined', 404),
+        ('discarded', 404),
+        ('hidden', 404),
+        ('source', 404),
+    ],
+)
+def test_detail_transcript_read_failure(store, monkeypatch, case, status):
+    row = store._rows['visible']
+    row['structured'] = {
+        'title': 'Original',
+        'overview': 'Window garden',
+        'action_items': [{'description': 'Buy basil'}],
+    }
+    query = ''
+    reader = UID
+    if case in ('unreadable', 'no-summary'):
+        row['user_title'] = 'Herb beds'
+        if case == 'no-summary':
+            row['structured'] = {'title': '', 'overview': ''}
+    elif case == 'not-owned':
+        reader = 'other-owner'
+        other = _ReaderStore([])
+        monkeypatch.setattr(store, 'document', lambda uid: other if uid == reader else store)
+    elif case == 'quarantined':
+        row['pre_pairing_quarantined'] = True
+    elif case == 'discarded':
+        row['discarded'] = True
+        query = '?include_discarded=false'
+    elif case == 'hidden':
+        row['sync_bridge_pending'] = {'expires_at': 4102444800}
+    elif case == 'source':
+        row['source'] = 'phone'
+        query = '?source=omi'
+    row['transcript_segments'] = {'format': transcript_multipart.FORMAT, 'parts': []}
+    if case == 'temporary':
+        monkeypatch.setattr(
+            transcript_pointer, 'resolve_pointer', Mock(side_effect=transcript_pointer.MultipartPointerReadExpired())
+        )
+    elif case == 'deleted':
+        row['deleted'] = True
+    elif case == 'marked':
+        store.tombstones.add('visible')
+    elif case == 'locked':
+        row['is_locked'] = True
+        monkeypatch.setattr(routes.paid_lock_recovery, 'heal_conversations', lambda *args: None)
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: reader
+    with TestClient(app, raise_server_exceptions=False) as http:
+        url = '/v1/conversations/visible' + query
+        answer = http.get(url, headers={'X-Omi-Transcript-Preview': '1'})
+        if status == 503:
+            legacy = http.get(url)
+            assert legacy.status_code == 503
+            assert legacy.json() == {'detail': 'transcript_unavailable'}
+            row['transcript_segments'] = _row('visible')['transcript_segments']
+            normal = http.get(url)
+    assert answer.status_code == status
+    if status == 503:
+        assert normal.status_code == 200
+        assert answer.headers.get('cache-control') == 'no-store'
+        fields = (
+            'id',
+            'created_at',
+            'started_at',
+            'finished_at',
+            'source',
+            'status',
+            'discarded',
+            'structured',
+            'apps_results',
+        )
+        expected = {key: normal.json()[key] for key in fields}
+        assert answer.json() == {
+            'detail': 'transcript_unavailable',
+            'conversation': {**expected, 'transcript_unavailable': True},
+        }
+        assert expected['structured']['title'] == 'Herb beds'
+        if case == 'unreadable':
+            assert expected['structured']['action_items'][0]['description'] == 'Buy basil'
+        else:
+            assert not expected['structured']['overview']
+    elif status == 404:
+        assert answer.json() == {'detail': 'Conversation not found'}
+    elif status == 402:
+        assert answer.json() == {'detail': 'A paid plan is required to access this conversation.'}
+    else:
+        assert 'transcript_unavailable' not in answer.text
+
+
+_PREVIEW_CASES = (
+    Path(__file__).resolve().parents[3]
+    / 'backend-go/internal/adapters/conversationviews/testdata/transcript_preview.json'
+)
+
+
+@pytest.mark.parametrize('case', json.loads(_PREVIEW_CASES.read_text()), ids=lambda case: case['name'])
+def test_detail_preview_disclosure(store, case):
+    row = store._rows['visible']
+    row.update(case['card'])
+    row['structured'] = {
+        'title': 'Herb beds',
+        'overview': 'Window garden',
+        'action_items': [{'description': 'Buy basil'}],
+    }
+    row['transcript_segments'] = {'format': transcript_multipart.FORMAT, 'parts': []}
+    store._rows.update({cid: dict(id=cid, **doc) for cid, doc in case['docs'].items()})
+    store.tombstones.update(case['markers'])
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID
+    shown = OMI_FALLBACK_TOTAL.labels(
+        component='conversations_v3',
+        from_mode='detail_transcript',
+        to_mode='detail_summary_only',
+        reason='transcript_unreadable',
+        outcome='degraded',
+    )
+    before = shown._value.get()
+    with TestClient(app) as http:
+        url = '/v1/conversations/visible'
+        answer = http.get(url, headers={'X-Omi-Transcript-Preview': '1'})
+        legacy = http.get(url)
+    # Only an answer that shows the summary without its transcript counts.
+    assert shown._value.get() - before == (1 if case['preview'] else 0)
+    assert answer.status_code == 503
+    assert answer.json()['detail'] == 'transcript_unavailable'
+    if case['preview']:
+        assert answer.headers['cache-control'] == 'no-store'
+        note = answer.json()['conversation']['structured']
+        assert note['title'] == 'Herb beds'
+        assert note['overview'] == 'Window garden'
+        assert note['action_items'][0]['description'] == 'Buy basil'
+    else:
+        assert answer.json() == {'detail': 'transcript_unavailable'}
+    assert legacy.status_code == 503
+    assert legacy.json() == {'detail': 'transcript_unavailable'}

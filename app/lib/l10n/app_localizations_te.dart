@@ -38,7 +38,8 @@ class AppLocalizationsTe extends AppLocalizations {
       'మీ ఖాతా మరియు సింక్ చేసిన అన్ని పరికరాల నుంచి క్లౌడ్ కాపీలు తొలగించబడతాయి. రద్దు చేసే సమయం ముగిశాక వాటిని తిరిగి పొందలేరు.';
 
   @override
-  String get deleteConversationMessage => 'ఇది సంబంధిత జ్ఞాపకాలు, పనులు మరియు ఆడియో ఫైల్‌లను కూడా తొలగిస్తుంది.';
+  String get deleteConversationMessage =>
+      'సంబంధిత పనులు, ఆడియో, జ్ఞాపకాలు కూడా తొలగించబడతాయి. మీరు రాసిన లేదా సవరించిన జ్ఞాపకాలు ఉంటాయి.';
 
   @override
   String get confirm => 'ఖచ్చితం చేయండి';
@@ -1543,8 +1544,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get enterApiKey => 'మీ API కీని నమోదు చేయండి';
 
   @override
-  String get storedLocallyNeverShared =>
-      'ఈ ఫోన్‌లో సేవ్ చేయబడింది. మీ ట్రాన్స్‌క్రిప్షన్ ప్రొవైడర్‌కు మాత్రమే పంపబడుతుంది.';
+  String get storedLocallyNeverShared => 'API కీ ఈ ఫోన్‌లో నిల్వ చేయబడి, మీ లిప్యంతరీకరణ సేవా ప్రదాతకు పంపబడుతుంది.';
 
   @override
   String get host => 'హోస్ట్';
@@ -9251,6 +9251,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'ప్రస్తుత ప్లాన్‌కు వర్తింపజేయండి';
 
   @override
+  String get monthlyProCodeOnly => 'ఈ కోడ్ Omi Pro నెలవారీ ప్లాన్ కోసం.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -9849,7 +9852,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'ముడి ఆడియో Omiకి పంపబడకుండా ఉండటానికి దీన్ని ఆఫ్ చేయండి. ట్రాన్స్‌క్రిప్ట్‌లు మరియు క్లౌడ్ ఫీచర్లకు అవసరమైన డేటా ఇప్పటికీ Omiకి పంపబడవచ్చు.';
+      'దీన్ని ఆఫ్ చేస్తే మీ సేవా ప్రదాత అందించే లిప్యంతరీకరణతో పాటు ప్రత్యక్ష ఆడియో కాపీని పంపడం ఆగుతుంది. వాయిస్ ప్రశ్నలు, ఇతర ఫీచర్‌లు ఇప్పటికీ Omiకి ఆడియో పంపవచ్చు.';
 
   @override
   String get findDevice => 'కనుగొనండి';
@@ -10078,7 +10081,8 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'ఇది వాటి జ్ఞాపకాలు, పనులు మరియు ఆడియో ఫైల్‌లను కూడా తొలగిస్తుంది.';
+  String get deleteConversationsMessage =>
+      'సంబంధిత పనులు, ఆడియో, జ్ఞాపకాలు కూడా తొలగించబడతాయి. మీరు రాసిన లేదా సవరించిన జ్ఞాపకాలు ఉంటాయి.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -13724,13 +13728,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPTని కనెక్ట్ చేయండి';
 
   @override
-  String get connectChatGptStepOpen => 'మేము ChatGPTలో Omiని తెరుస్తాము';
-
-  @override
   String get connectChatGptStepApprove => '\"కనెక్ట్ చేయండి\" నొక్కి, ఆ తర్వాత Omiకి సైన్ ఇన్ చేయండి';
 
   @override
-  String get connectChatGptStepReturn => 'Omiకి తిరిగి రండి';
+  String get connectChatGptStepSend => 'మీ కోసం మేము టైప్ చేసిన సందేశాన్ని పంపండి';
 
   @override
   String get openChatGpt => 'ChatGPTని తెరవండి';
@@ -13779,11 +13780,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get copyPrompt => 'ప్రాంప్ట్ కాపీ చేయండి';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name కనెక్ట్ అయింది';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return '$name కీని రిభోక్ చేయాలా?';
   }
@@ -13798,11 +13794,6 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'మరిన్ని యాక్సెస్ అవసరం. సరిచేయడానికి మళ్లీ కనెక్ట్ చేయండి.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name ఇంకా కనెక్ట్ కాలేదు';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'ఇంకా సారాంశం చేయలేదు';
@@ -14107,7 +14098,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'సారాంశం కూడా ఈ iPhone‌లోనే రాయబడింది.';
 
   @override
-  String get onDeviceWhyNoSummary => 'మీరు అన్నింటినీ ఈ ఫోన్‌లోనే ఉంచుతారు, కాబట్టి సారాంశం లేదు.';
+  String get onDeviceWhyNoSummary => 'పరికరంలో రూపొందించిన లిప్యంతరీకరణలకు సారాంశాలు ఆఫ్ చేసి ఉన్నందున సారాంశం లేదు.';
 
   @override
   String get onDeviceWhyCloudTitle => 'ఈ సారాంశాన్ని Omi Cloud ఎందుకు రాసింది';
@@ -14128,10 +14119,11 @@ class AppLocalizationsTe extends AppLocalizations {
       'మాట్లాడేవారిని వేరు చేయడానికి మరియు మరింత ఖచ్చితత్వం కోసం Omi Proకి అప్‌గ్రేడ్ చేయండి';
 
   @override
-  String get onDeviceKeepEverything => 'అన్నింటినీ ఈ ఫోన్‌లోనే ఉంచండి';
+  String get onDeviceKeepEverything => 'పరికరంలో రూపొందించిన లిప్యంతరీకరణల సారాంశాలను దాటవేయండి';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'ట్రాన్‌స్క్రిప్ట్‌లు మాత్రమే, సారాంశాలు ఉండవు';
+  String get onDeviceKeepEverythingSubtitle =>
+      'పరికరంలో రూపొందించిన లిప్యంతరీకరణలకు ఆటోమేటిక్‌గా సారాంశం రాదు. ప్రత్యక్ష లిప్యంతరీకరణ, క్లౌడ్ సింక్ ద్వారా Omi ఇప్పటికీ ఆడియోను పొందవచ్చు. మీరు చాట్ చేసినప్పుడు, సవరించినప్పుడు లేదా ఈ సెట్టింగ్‌ను ఆఫ్ చేసిన తర్వాత Omi టెక్స్ట్‌ను కూడా పొందవచ్చు.';
 
   @override
   String get onDeviceAfterLiveHours => 'మీరు పరిమితిని చేరుకున్నప్పుడు';
@@ -14259,25 +14251,16 @@ class AppLocalizationsTe extends AppLocalizations {
   String get processingPaused => 'ప్రాసెసింగ్ నిలిపివేయబడింది. మీరు ఈ నెల పరిమితిని చేరుకున్నారు.';
 
   @override
-  String get processingStored =>
-      'మీ రికార్డింగ్‌లు మరియు లిప్యంతరీకరణలు సేవ్ చేయబడ్డాయి. మీరు ప్రాసెస్ చేయాలని ఎంచుకునే వరకు వేచి ఉన్న రికార్డింగ్‌లు అలాగే ఉంటాయి.';
+  String get processingStored => 'మీ రికార్డింగ్‌లు తర్వాత కోసం సేవ్ చేయబడ్డాయి.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration వేచి ఉంది · ఇప్పుడు ప్రాసెస్ చేస్తే ఈ నెలలో సుమారు $percent% ఉపయోగించబడుతుంది';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'సుమారు $hours గంటల ప్రాసెసింగ్ · ఈ నెల కోటాలో $percent%.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, ఈ నెల మొత్తం సమయంలో $percent%.';
   }
 
   @override
   String get processingNewestFirst =>
       'అందుబాటులో ఉన్న కోటాలో కొత్త రికార్డింగ్‌లను ముందుగా ప్రాసెస్ చేస్తాము. మిగిలినవి వేచి ఉంటాయి.';
-
-  @override
-  String get processingAction => 'వేచి ఉన్న రికార్డింగ్‌లను ప్రాసెస్ చేయండి';
 
   @override
   String get processingProgress => 'మీ వేచి ఉన్న రికార్డింగ్‌లు ప్రాసెస్ అవుతున్నాయి…';
@@ -15346,6 +15329,11 @@ class AppLocalizationsTe extends AppLocalizations {
       'మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan కొనసాగించడానికి కార్డును అప్‌డేట్ చేయండి';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan తిరిగి పొందడానికి కార్డును అప్‌డేట్ చేయండి';
   }
@@ -16214,6 +16202,19 @@ class AppLocalizationsTe extends AppLocalizations {
   String get activityOnThisPhone => 'ఈ ఫోన్‌లో';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ఈ ఫోన్‌లో $count రికార్డింగ్‌లు ఏ ఖాతాతో చేశారో గుర్తించలేకపోయాం. అవి ఈ ఫోన్‌లోనే ఉంటాయి.',
+      many: 'ఈ ఫోన్‌లో $count రికార్డింగ్‌లు ఏ ఖాతాతో చేశారో గుర్తించలేకపోయాం. అవి ఈ ఫోన్‌లోనే ఉంటాయి.',
+      few: 'ఈ ఫోన్‌లో $count రికార్డింగ్‌లు ఏ ఖాతాతో చేశారో గుర్తించలేకపోయాం. అవి ఈ ఫోన్‌లోనే ఉంటాయి.',
+      one: 'ఈ ఫోన్‌లో $count రికార్డింగ్ ఏ ఖాతాతో చేశారో గుర్తించలేకపోయాం. అది ఈ ఫోన్‌లోనే ఉంటుంది.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16327,9 +16328,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get pairingHelpOtherDevices => 'మరో పరికరాన్ని ఉపయోగిస్తున్నారా? మద్దతు ఉన్న అన్ని పరికరాలను చూడండి';
 
   @override
-  String get connectAgentChatApps => 'చాట్ యాప్‌లు';
-
-  @override
   String get connectClaudeTitle => 'Claudeను కనెక్ట్ చేయండి';
 
   @override
@@ -16340,6 +16338,30 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Add నొక్కి, తర్వాత Connect నొక్కి, Omiలో సైన్ ఇన్ చేయండి';
+
+  @override
+  String get connectClaudeStepRoutine => 'దీనికి Omi అని పేరు పెట్టి, మేము కాపీ చేసినది పేస్ట్ చేయండి';
+
+  @override
+  String get connectClaudeStepApi => 'API నొక్కి, తర్వాత Create నొక్కండి';
+
+  @override
+  String get connectClaudeStepToken => 'టోకెన్‌ను కాపీ చేసి, తిరిగి వచ్చి పేస్ట్ చేయండి';
+
+  @override
+  String get connectClaudePasteEmpty => 'పేస్ట్ చేయడానికి ఏమీ లేదు. ముందుగా Claudeలో కాపీ చేయండి.';
+
+  @override
+  String get connectClaudeTokenMissing => 'ఇది టోకెన్ కాదు. Claudeలో దాన్ని కాపీ చేసి ఇక్కడ పేస్ట్ చేయండి.';
+
+  @override
+  String get connectClaudeRejected => 'Claude ఈ టోకెన్‌ను అంగీకరించలేదు. Claudeలో కొత్తది సృష్టించి పేస్ట్ చేయండి.';
+
+  @override
+  String get connectClaudeStepLink => 'Done నొక్కి, API లింక్‌ను కాపీ చేసి, తిరిగి వచ్చి పేస్ట్ చేయండి';
+
+  @override
+  String get connectClaudeLinkMissing => 'ఇది API లింక్ కాదు. Claudeలో దాన్ని కాపీ చేసి ఇక్కడ పేస్ట్ చేయండి.';
 
   @override
   String get connectClaudeOpen => 'లింక్ కాపీ చేసి Claudeను తెరవండి';
@@ -16817,9 +16839,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get connectAgentKeyWhat => 'కీ';
 
   @override
-  String get connectAgentYourAgents => 'ఇతర ఏజెంట్‌లు';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return '$nameను డిస్‌కనెక్ట్ చేయాలా?';
   }
@@ -16847,6 +16866,12 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'ఇతర';
+
+  @override
+  String get moreAgents => 'మరిన్ని ఏజెంట్లు';
+
+  @override
+  String get moreApps => 'మరిన్ని అనువర్తనాలు';
 
   @override
   String get connectAgentAgents => 'ఏజెంట్లు';
@@ -18020,18 +18045,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'వాయిస్ సెటప్ ప్రాంప్ట్‌ను కాపీ చేయండి';
 
   @override
-  String get leadAgentStatusListening => 'లీడ్ · వింటున్నది';
-
-  @override
-  String get leadAgentStatusWebhook => 'లీడ్ · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'లీడ్ · ఆఫ్‌లైన్‌లో క్యూ అవుతోంది';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'వాయిస్ సిద్ధంగా ఉంది';
-
-  @override
   String leadAgentSentTo(String name) {
     return '$nameకి పంపబడింది';
   }
@@ -18317,32 +18330,152 @@ class AppLocalizationsTe extends AppLocalizations {
   String get doubleTapAskOmi => 'Omiని అడగండి (ఒకే ట్యాప్ ఆఫ్)';
 
   @override
-  String get pendantButtonTitle => 'పెండెంట్ బటన్';
+  String get memoryOnlyYouCanSee => 'Only you can see this';
 
   @override
-  String get pendantButtonOmi => 'Omi (డిఫాల్ట్)';
+  String get summaryEditChanged =>
+      'సారాంశం మారింది, కాబట్టి మీ సవరణ సేవ్ కాలేదు. మీ వచనాన్ని చూడటానికి సారాంశంపై రెండుసార్లు నొక్కండి.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'మీ ఎంపిక సేవ్ అయింది, కానీ $appName ఇంకా మీ పనులను అందుకోవడం లేదు.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'అప్‌డేట్ పూర్తయిందని $deviceName నిర్ధారించలేదు. కాసేపు ఆగి, దాని వెర్షన్‌ను చూడటానికి మళ్లీ ప్రయత్నించండి.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi ఇంకా పాజ్‌లో ఉంది';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'ఈ ఫోన్ నంబర్ సరైనదిగా అనిపించడంలేదు. దీన్ని సరిచూసుకోండి, లేదా దేశ కోడ్‌ను చేర్చండి.';
+
+  @override
+  String get planChangedNowMessage => 'మీ కొత్త ప్లాన్ ఇప్పుడు అమల్లో ఉంది.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'మీ ఉచిత ట్రయల్ కొనసాగుతుంది. అది ముగిసినప్పుడు మీ కొత్త ప్లాన్ ప్రారంభమవుతుంది.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'మార్పు షెడ్యూల్ అయ్యింది! మీ వార్షిక ప్లాన్ మీ బిల్లింగ్ కాలం ముగిసే వరకు కొనసాగుతుంది, ఆ తర్వాత స్వయంచాలకంగా నెలవారీకి మారుతుంది.';
+
+  @override
+  String get transcriptLineChanged => 'మీరు సవరిస్తుండగా ఈ వరుస మారిపోయింది. దాన్ని సరిచేయడానికి మళ్లీ తెరవండి.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'మీ యాప్ సిద్ధంగా ఉంది, కానీ దాని ఐకాన్ రూపొందలేదు. ఐకాన్‌ను మాత్రమే మళ్లీ రూపొందించడానికి మీ ప్రాంప్ట్‌ను మళ్లీ పంపండి.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'ట్రాన్స్‌క్రైబ్ చేయడం సాధ్యపడలేదు';
+
+  @override
+  String get tasksLoadFailed => 'మీ పనులను లోడ్ చేయడం సాధ్యపడలేదు.';
+
+  @override
+  String get couldNotLoadTask => 'ఈ పనిని లోడ్ చేయడం సాధ్యపడలేదు';
+
+  @override
+  String get homeLockedProcess => 'ప్రాసెస్ చేయడానికి ట్యాప్ చేయండి';
+
+  @override
+  String get processingLimitReached => 'నెలవారీ పరిమితి చేరుకుంది';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count రికార్డింగ్‌లను ప్రాసెస్ చేయాలా?',
+      one: '$count రికార్డింగ్‌ను ప్రాసెస్ చేయాలా?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'సుమారు $count నిమిషాలు',
+      one: 'సుమారు $count నిమిషం',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'సుమారు $hours గంటలు',
+      one: 'సుమారు $hours గంట',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'ధ్వని కోసం ఎదురుచూస్తోంది';
+
+  @override
+  String get agentHandoffNotDelivered => 'డెలివరీ కాలేదు';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'నిర్ధారణ కాలేదు';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name కు ఇది ఇప్పటికే అంది ఉండవచ్చు. మళ్లీ అడిగే ముందు $name చూడండి.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name దాని పరిమితికి చేరుకుంది';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name కనెక్ట్ కాలేదు';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'పంపలేదు. Omi దీన్ని స్వయంగా చేయలేదు.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'ఇటీవలి చాట్ సందేశాలు కూడా వెళ్తాయి.';
+
+  @override
+  String get agentHandoffIncluded => 'తర్వాతి అభ్యర్థనలో చేర్చబడింది.';
+
+  @override
+  String get agentHandoffAsksOnce => 'తదుపరిసారి Omi నేరుగా పంపుతుంది, అవసరమైతే ఇటీవలి సందేశాలతో.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi బదులుగా $name మీ పెండెంట్ బటన్‌కు కూడా స్పందిస్తుంది. దీన్ని ఇంటిగ్రేషన్‌లులో మార్చవచ్చు.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'పెండెంట్ బటన్';
 
   @override
   String get pendantButtonOmiDetail => 'మీ పెండెంట్ బటన్‌కు స్పందిస్తుంది';
 
   @override
-  String get pendantButtonLiveWebhook => 'లైవ్ · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'లైవ్ · వింటోంది';
-
-  @override
-  String get pendantButtonQueuing => 'సిద్ధం · ఆఫ్‌లైన్‌లో క్యూ అవుతోంది';
+  String pendantButtonPressOnce(String name) {
+    return '$nameతో మాట్లాడటానికి ఒకసారి నొక్కండి';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'వాయిస్ సెటప్ అవసరం';
-
-  @override
-  String get pendantButtonSetUpAgent => 'వాయిస్ కోసం ఒక ఏజెంట్‌ను సెటప్ చేయండి…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'కనెక్ట్ చేయడానికి లేదా దాని వాయిస్ సెటప్ ప్రాంప్ట్‌ను కాపీ చేయడానికి, ఈ జాబితాలోని ఒక ఏజెంట్‌ను నొక్కండి.';
 
   @override
   String get pendantButtonSendTest => 'పరీక్ష పంపండి';
@@ -18380,4 +18513,26 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'పరీక్షను పంపడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get updatePaymentMethod => 'చెల్లింపు పద్ధతిని నవీకరించు';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'ఖరారు చేయబడిన బ్యాకప్ లేని ఆడియో ($duration) శాశ్వతంగా పోవచ్చు.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi మీ డేటా మొత్తాన్ని చేర్చలేకపోయింది. ఏ ఫైల్ కూడా భాగస్వామ్యం చేయబడలేదు.';
+
+  @override
+  String get exportSaveFailed =>
+      'ఎగుమతిని ఈ డివైస్‌లో సేవ్ చేయడంలో విఫలమైంది. అందుబాటులో ఉన్న స్టోరేజ్‌ను చెక్ చేసి, మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi ఈ ఫార్మాట్‌లో ఉన్న ఫైల్‌ను అప్‌లోడ్ చేయలేకపోయింది. సహాయం కోసం సపోర్ట్‌ను సంప్రదించండి.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

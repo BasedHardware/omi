@@ -110,6 +110,8 @@ class OmiBleManager private constructor(private val application: Application) {
         /** Two fresh links may repair CCCD state; then stop battery-draining retries until an ACK. */
         internal const val CCCD_TIMEOUT_RECONNECT_BUDGET = 2
         internal const val CCCD_TIMEOUT_STATUS = -2
+        /** Distinct from BluetoothGatt.GATT_FAILURE (257) so discovery timeouts are visible separately in diagnostics. */
+        internal const val DISCOVERY_TIMEOUT_STATUS = -3
     }
 
     // ── Listener for the foreground service ──
@@ -729,14 +731,34 @@ class OmiBleManager private constructor(private val application: Application) {
         val operation = GattSetupTimeout.Operation.DISCOVER_SERVICES
         // Adoption of an already-connected link can ask for discovery while its first request is pending.
         if (gattQueue.any { it is GattSetupTimeout && it.matches(gatt, operation) }) return
-        enqueueGattSetup(gatt, operation, gatt::discoverServices) { status ->
-            if (status != null) handleServicesDiscovered(gatt, status)
-        }
+        val address = gatt.device.address.uppercase()
+        enqueueGattSetup(
+            gatt = gatt,
+            operation = operation,
+            start = gatt::discoverServices,
+            onResult = { status -> if (status != null) handleServicesDiscovered(gatt, status) },
+            onTimeout = {
+                Log.w(TAG, "$operation callback timed out for $address")
+                discoveryFailureRetire.onDiscoveryFailed(gatt, address, gatt.hashCode(), DISCOVERY_TIMEOUT_STATUS)
+            },
+        )
     }
 
     internal fun requestMtu(gatt: BluetoothGatt, mtu: Int, onFinished: () -> Unit) {
-        // A rejection or error callback can proceed to readiness at the available MTU.
-        enqueueGattSetup(gatt, GattSetupTimeout.Operation.REQUEST_MTU, { gatt.requestMtu(mtu) }) { onFinished() }
+        val address = gatt.device.address.uppercase()
+        // A rejection, error callback, or missing onMtuChanged (Android 14+ auto-MTU) can proceed
+        // to readiness at the available MTU without retiring a live link (SCA-11585). If the link
+        // is truly dead, the subsequent audio CCCD subscription times out and retires it cleanly.
+        enqueueGattSetup(
+            gatt = gatt,
+            operation = GattSetupTimeout.Operation.REQUEST_MTU,
+            start = { gatt.requestMtu(mtu) },
+            onResult = { onFinished() },
+            onTimeout = {
+                Log.w(TAG, "REQUEST_MTU callback timed out for $address; proceeding at available MTU")
+                onFinished()
+            },
+        )
     }
 
     private fun enqueueGattSetup(
@@ -744,6 +766,7 @@ class OmiBleManager private constructor(private val application: Application) {
         operation: GattSetupTimeout.Operation,
         start: () -> Boolean,
         onResult: (Int?) -> Unit,
+        onTimeout: () -> Unit,
     ) {
         val address = gatt.device.address.uppercase()
         enqueueCommand(GattSetupTimeout(
@@ -763,10 +786,7 @@ class OmiBleManager private constructor(private val application: Application) {
                 }
             },
             onResult = onResult,
-            onTimeout = {
-                Log.w(TAG, "$operation callback timed out for $address")
-                discoveryFailureRetire.onDiscoveryFailed(gatt, address, gatt.hashCode(), BluetoothGatt.GATT_FAILURE)
-            },
+            onTimeout = onTimeout,
         ))
     }
 

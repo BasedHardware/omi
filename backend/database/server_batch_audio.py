@@ -203,7 +203,7 @@ def note_server_batch_audio(
     end: float,
     *,
     firestore_client=None,
-    producer_token: str | None = None
+    producer_token: str | None = None,
 ) -> bool | Literal['finalized']:
     """Retain audio-only content after a committed original-audio window.
 
@@ -298,9 +298,17 @@ def note_server_batch_audio(
 
 
 def close_server_batch_audio(
-    uid: str, conversation_id: str, *, firestore_client=None, producer_token: str | None = None
+    uid: str,
+    conversation_id: str,
+    *,
+    firestore_client=None,
+    producer_token: str | None = None,
+    creator_session: str | None = None,
 ) -> bool:
-    """Publish the archive-close barrier before empty cleanup or batch handoff."""
+    """Publish the archive-close barrier before empty cleanup or batch handoff.
+
+    With ``creator_session``, only the original creator can close a still-unused batch row.
+    """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
 
@@ -311,6 +319,17 @@ def close_server_batch_audio(
         if (
             not snapshot.exists
             or not server_batch_owned(row)
+            or (
+                creator_session
+                and (
+                    (row.get('external_data') or {}).get('recording_session_id') != creator_session
+                    or row.get('server_batch_audio_received') is not False
+                    or row.get('server_batch_audio_start') is not None
+                    or row.get('server_batch_audio_end') is not None
+                    or row.get('audio_files')
+                    or row.get('has_content')
+                )
+            )
             or (listen_reconnect.producer(row) and row.get('status') != 'in_progress')
             or (listen_reconnect.producer(row) and listen_reconnect.producer(row).get('token') != producer_token)
             or any(row.get(key) for key in ('deleted', 'discarded', 'is_locked'))

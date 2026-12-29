@@ -76,7 +76,7 @@ func (s *Store) onboarding(ctx context.Context, call apix.Call, _ struct{}) (int
 		}
 		out = integrations.CalendarOnboarding(truth(row.Connected), truth(row.Skipped),
 			truth(row.Reauth), truth(row.Token), text(row.Reason))
-		if truth(row.Reauth) && row.Reason != nil && out.ReauthReason == nil {
+		if out.NeedsReconnect && truth(row.Reauth) && row.Reason != nil && out.ReauthReason == nil {
 			return internalReadError()
 		}
 		return nil

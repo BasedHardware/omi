@@ -13,6 +13,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
@@ -184,14 +186,15 @@ def _valid(cid):
 
 
 @pytest.fixture
-def detail_markers(monkeypatch):
+def detail_markers(monkeypatch, nothing_deleted):
     removed = set()
 
-    def deleted_ids(uid, ids):
+    def deleted_ids(uid, ids, **kwargs):
         assert uid == 'uid1'
         return removed.intersection(ids)
 
-    monkeypatch.setattr('utils.developer_item_reads.deleted_ids', deleted_ids)
+    monkeypatch.setattr('utils.conversations.media_disclosure.deleted_ids', deleted_ids)
+    monkeypatch.setattr('utils.conversations.media_disclosure.has_markers', lambda uid, **kwargs: bool(removed))
     return removed
 
 

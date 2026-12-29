@@ -1,0 +1,12 @@
+{
+  "GET /v1/agent/vm-status: route is gone": "Cloud agents ended. Only with the developer toggle on: chat says 'Failed to connect to agent' until it is off.",
+  "GET /v1/users/me/referral: route is gone": "The referral programme ended. The Mac page shows its failed state. No phone screen calls it.",
+  "GET /v2/users/me/referral/campaign: route is gone": "The referral programme ended. The phone page falls back to the affiliate page.",
+  "POST /v1/agent/keepalive: route is gone": "Cloud agents ended. Only with the developer toggle on: chat says 'Failed to connect to agent' until it is off.",
+  "POST /v1/agent/vm-ensure: route is gone": "Cloud agents ended. Only with the developer toggle on: chat says 'Failed to connect to agent' until it is off.",
+  "POST /v1/jit/proactivity/reservations: JITProactivityReservationEnvelope: the route no longer describes its answer": "Retired with 410. The Mac app shows no such notification.",
+  "POST /v1/jit/trigger-feedback: JITTriggerFeedbackResponse: the route no longer describes its answer": "Retired with 410. The Mac app keeps the feedback in its queue and shows nothing.",
+  "POST /v3/memories/{}/use: MemoryStatusResponse: the route no longer describes its answer": "Retired with 410. The Mac app hides the buttons because the server stopped sending X-Omi-Memory-Belief-Enabled.",
+  "POST /v3/memories/{}/use: answers no success code, not a code this app accepts": "Retired with 410. No screen of these versions calls it.",
+  "push important_conversation: the server no longer sends it": "The long-conversation notification ended. The app's handler is never called."
+}

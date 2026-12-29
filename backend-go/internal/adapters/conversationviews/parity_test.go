@@ -30,7 +30,8 @@ func TestCaptureAndDuplicateVisibility(t *testing.T) {
 		t.Errorf("duplicate detail %v", err)
 	}
 	views, err := s.InFolder(t.Context(), call, "work", folders.Page{Limit: 5})
-	if err != nil || len(views) != 1 {
+	// A raw capture is not a folder conversation, even while recording.
+	if err != nil || len(views) != 0 {
 		t.Errorf("folder %+v %v", views, err)
 	}
 	if _, err = b.Raw.Doc("users/"+ownerID+"/conversations/partial").Set(t.Context(), map[string]any{"discarded": false}); err != nil {

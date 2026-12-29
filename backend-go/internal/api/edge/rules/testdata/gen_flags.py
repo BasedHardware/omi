@@ -20,6 +20,7 @@ def flag_vectors() -> None:
         'Any': Any,
         'Mapping': Mapping,
         'RECEIPT_LONG_POLL_FLAG_KEY': 'receipt_long_poll',
+        'record_evaluation': lambda _key, _enabled: None,
     }
     lift('backend/database/omi_flags.py', {'FLAG_PLATFORMS', 'InvalidFlagPlatformsError', 'parse_platforms'}, ns)
     lift(
@@ -33,6 +34,7 @@ def flag_vectors() -> None:
             'Snapshot',
             'rollout_hash',
             'evaluate',
+            '_evaluate',
             '_build_number',
             'resolve_surface',
         },
@@ -83,6 +85,20 @@ def flag_vectors() -> None:
             'rollout_percentage': 100,
             'variant': '',
             'payload': '',
+            'surfaces': ['mobile'],
+        },
+        'i-own-payload': {
+            'active': True,
+            'rollout_percentage': 100,
+            'platforms': ['ios'],
+            'payload': '{"n":1}',
+            'uid_payloads': {'uid-test-1': '{"n":2}', 'uid-test-2': ''},
+            'surfaces': ['mobile'],
+        },
+        'i-own-payload-not-admitted': {
+            'active': True,
+            'rollout_percentage': 0,
+            'uid_payloads': {'uid-test-1': '{"n":2}'},
             'surfaces': ['mobile'],
         },
         'j-over': {'active': True, 'rollout_percentage': 250, 'surfaces': ['mobile']},

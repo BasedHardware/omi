@@ -133,6 +133,27 @@ func TestGoAdmitsWhatTheEdgeAllowedForEveryOwnerState(t *testing.T) {
 	}
 }
 
+// Held audio carries no reservation and admitted audio carries exactly its own,
+// so retiring or settling a held row can never credit seconds that were not charged.
+func TestHeldAudioNeverCarriesAReservation(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	for i := range 4 {
+		admitClaimed(t, s, "free", float64(1000*(i+1)), 300, metered(600))
+	}
+	var held, both, admitted, reserved int
+	if err := s.pool.QueryRow(t.Context(), `SELECT
+ count(*) FILTER (WHERE ready_at='infinity'),
+ count(*) FILTER (WHERE ready_at='infinity' AND COALESCE(metadata ? 'free_reserved',false)),
+ count(*) FILTER (WHERE ready_at<>'infinity'),
+ count(*) FILTER (WHERE ready_at<>'infinity' AND (metadata->>'free_reserved')::float8=300)
+ FROM session_chunks WHERE uid='free'`).Scan(&held, &both, &admitted, &reserved); err != nil {
+		t.Fatal(err)
+	}
+	if held != 2 || both != 0 || admitted != 2 || reserved != 2 {
+		t.Fatalf("held %d (%d reserved), admitted %d (%d reserved); want 2 (0), 2 (2)", held, both, admitted, reserved)
+	}
+}
+
 func TestMeteredClaimAdmitsOnlyWithinTheEdgeRemainderAcrossUploads(t *testing.T) {
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	admitClaimed(t, s, "free", 1000, 300, metered(600))

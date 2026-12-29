@@ -26,6 +26,18 @@ MARKER = ('users', 'synthetic', 'deleted_conversations', 'r')
 RECORDING = {'recording': True, 'v3_pending': True, 'started_at': AT}
 
 
+def test_deleted_and_unreadable_source_series_exist_before_the_first_increment():
+    def values(counter, reason, label):
+        return {
+            sample.labels[label]
+            for sample in counter.collect()[0].samples
+            if sample.name.endswith('_total') and sample.labels['reason'] == reason
+        }
+
+    assert values(metrics.SET_ASIDE, 'source_deleted', 'outcome') == {'set_aside', 'left'}
+    assert values(metrics.BLOCKED, 'backfill_source_unreadable', 'stopped') == {'under_a_day', 'over_a_day'}
+
+
 def card(**fields):
     return {
         'id': 'c',
@@ -145,7 +157,7 @@ def test_a_replacement_does_not_authorize_another_new_conversation(deleted, dire
 
 def test_a_redirect_on_the_source_is_not_owner_deletion(strict):
     strict.rows[R] = dict(RECORDING, sync_merged_into='other', deleted=True)
-    strict.rows[MARKER] = conversation_tombstones._tombstone_payload('r', strict.rows[R])
+    strict.rows[MARKER] = conversation_tombstones._tombstone_payload('r', strict.rows[R], None)
     assert 'sync_merged_into' not in strict.rows[MARKER]
     store._set_aside_deleted(strict, 'synthetic', ['r'])
     assert policy.OWNER_DELETED not in strict.rows[R] and not policy.builder_eligible(strict.rows[R])

@@ -546,4 +546,37 @@ void main() {
     expect(find.text('Failed to load usage data. Please try again later.'), findsOneWidget);
     expect(find.text('Manage Plan'), findsNothing);
   });
+
+  testWidgets('a period that failed to load says so and offers Try Again', (tester) async {
+    var fails = true;
+    final provider = UsageProvider(
+      deviceTimeZone: () async => 'UTC',
+      usageRequest: ({required String period, required String? timeZone}) async => period == 'today'
+          ? UserUsageResponse(today: stats(), history: [])
+          : fails
+              ? null
+              : UserUsageResponse(monthly: stats(), history: []),
+    );
+    addTearDown(provider.dispose);
+    Future<void> frames() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await provider.fetchUsageStats(period: 'today');
+    await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
+    await tester.tap(find.text('Month'));
+    await provider.fetchUsageStats(period: 'monthly');
+    await frames();
+
+    final retry = find.text('Try Again');
+    expect(retry, findsOneWidget);
+    fails = false;
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await frames();
+    expect(retry, findsNothing);
+    expect(provider.monthlyUsage, isNotNull);
+  });
 }

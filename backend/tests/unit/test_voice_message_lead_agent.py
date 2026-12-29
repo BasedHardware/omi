@@ -1,5 +1,6 @@
 """``POST /v2/voice-messages`` with ``source=pendant`` goes to the Lead Agent, never to Omi's model."""
 
+import asyncio
 import base64
 import io
 import json
@@ -19,6 +20,11 @@ class _Attempt:
         self.finished = True
 
 
+def _run_in_background(coroutine, *, name, finish_on_shutdown):
+    assert finish_on_shutdown  # A deploy must not lose a press or its line in the chat.
+    return asyncio.get_running_loop().create_task(coroutine, name=name)
+
+
 @pytest.fixture
 def voice():
     client, router_module, chat_utils, chat_db, saved = _make_client()
@@ -33,8 +39,12 @@ def voice():
         wake = sys.modules['database.voice_chat_wake']
         wake.publish_voice_inbox_message = AsyncMock(return_value=True)
         chat_utils.transcribe_voice_message_segment = MagicMock(return_value=('hello agent', 'en'))
-        voice_inbox.deliver_voice_prompt = MagicMock(return_value='delivery')
-        voice_inbox.start_background_task = MagicMock()
+        voice_inbox.deliver_voice_prompt = AsyncMock()
+        voice_inbox.start_background_task = _run_in_background
+        handoff = sys.modules['utils.agent_handoff']
+        handoff.start_background_task = _run_in_background
+        handoff.tool_enabled = lambda _uid: True
+        _delivery(status='delivered')
         llm_calls = []
 
         async def omi_answer(*args, **kwargs):
@@ -62,8 +72,14 @@ def _decode(payload):
     return json.loads(base64.b64decode(payload))
 
 
+def _delivery(*, status, error=None):
+    """What the message row says once the agent was asked."""
+    voice_inbox_db = sys.modules['database.voice_inbox']
+    voice_inbox_db.delivery_state = MagicMock(return_value=voice_inbox_db.DeliveryState(status, error))
+
+
 def test_pendant_prompt_is_saved_and_handed_off_without_the_llm(voice):
-    post, router_module, _, chat_db, wake, voice_inbox, llm_calls = voice
+    post, router_module, chat_utils, chat_db, wake, voice_inbox, llm_calls = voice
     frames = post(source='pendant')
 
     assert [name for name, _ in frames] == ['message', 'routed']
@@ -73,25 +89,64 @@ def test_pendant_prompt_is_saved_and_handed_off_without_the_llm(voice):
     assert message['text'] == 'hello agent'
     assert (message['routed_to_agent_key_id'], message['routed_to_agent_name']) == ('key-1', 'Hermes')
     assert (message['delivery_status'], message.get('delivered_at')) == ('pending', None)
+    reply = routed.pop('reply')
     assert routed == {
         'agent_key_id': 'key-1',
         'agent_name': 'Hermes',
         'message_id': message['id'],
-        'delivery_status': 'pending',
+        'delivery_status': 'delivered',
+        'delivery_error': None,
     }
+    assert (reply['sender'], reply['text']) == ('ai', 'Sent to Hermes')
+    assert reply['content_blocks'][0]['messageId'] == message['id']
 
-    [write] = chat_db.add_message.call_args_list
-    assert write.args[1]['routed_to_agent_key_id'] == 'key-1'
-    assert write.kwargs == {'voice_upload': True, 'document_id': message['id']}
+    pressed, line = chat_db.add_message.call_args_list
+    assert pressed.args[1]['routed_to_agent_key_id'] == 'key-1'
+    assert pressed.kwargs == {'voice_upload': True, 'document_id': message['id']}
+    assert line.args[1]['id'] == line.kwargs['document_id'] == reply['id']
     wake.publish_voice_message.assert_awaited_once_with('test-uid', message['id'])
     wake.publish_voice_inbox_message.assert_awaited_once_with('test-uid', 'key-1', message['id'])
     assert voice_inbox.deliver_voice_prompt.call_args.args[2:4] == (message['id'], 'hello agent')
-    voice_inbox.start_background_task.assert_called_once_with('delivery', name='voice_inbox:webhook')
+
+    push = chat_utils.send_client_displayed_notification_async
+    push.assert_awaited_once()
+    assert push.await_args.args[2] == 'Sent to Hermes'
 
     assert llm_calls == []
     router_module.enforce_chat_quota.assert_not_called()
     router_module.llm_usage_db.record_chat_quota_question.assert_not_called()
     router_module.try_consume_budget.assert_called_once()
+
+
+def test_a_press_the_agent_did_not_take_says_so_and_has_no_second_push(voice):
+    post, _, chat_utils, _, _, _, _ = voice
+    _delivery(status='pending', error='limit')
+    routed = _decode(post(source='pendant')[1][1])
+    assert (routed['delivery_status'], routed['delivery_error']) == ('pending', 'limit')
+    assert routed['reply']['text'] == 'Hermes is at its limit'
+    chat_utils.send_client_displayed_notification_async.assert_not_awaited()
+
+
+def test_outside_the_rollout_the_press_goes_out_and_the_chat_says_nothing(voice):
+    post, _, chat_utils, chat_db, wake, _, _ = voice
+    sys.modules['utils.agent_handoff'].tool_enabled = lambda _uid: False
+    routed = _decode(post(source='pendant')[1][1])
+    assert routed['delivery_status'] == 'pending' and 'reply' not in routed
+    assert chat_db.add_message.call_count == 1  # Only the person's words.
+    wake.publish_voice_inbox_message.assert_awaited_once()
+    chat_utils.send_client_displayed_notification_async.assert_not_awaited()
+
+
+def test_a_slow_agent_does_not_hold_the_app(voice):
+    post, _, _, _, _, voice_inbox, _ = voice
+    sys.modules['utils.agent_handoff'].WAIT_SECONDS = 0.01
+
+    async def slow(*_args):
+        await asyncio.sleep(0.2)
+
+    voice_inbox.deliver_voice_prompt = slow
+    routed = _decode(post(source='pendant')[1][1])
+    assert routed['delivery_status'] == 'pending' and 'reply' not in routed
 
 
 def test_silent_pendant_prompt_saves_and_sends_nothing(voice):
@@ -116,4 +171,4 @@ def test_other_uploads_still_get_the_omi_answer(voice, data, has_lead):
     router_module.enforce_chat_quota.assert_called_once()
     router_module.llm_usage_db.record_chat_quota_question.assert_called_once()
     wake.publish_voice_inbox_message.assert_not_awaited()
-    assert chat_db.add_message.call_args_list[0].kwargs == {'voice_upload': True}
+    assert chat_db.add_message.call_args_list[0].kwargs['voice_upload'] is True

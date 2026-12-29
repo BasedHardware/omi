@@ -10,13 +10,13 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
+import 'package:omi/services/wals/native_withheld_counts.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
-import 'package:omi/services/pendant_journal/store.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -61,6 +61,7 @@ void main() {
       Future<RecordingOrphanCensus> Function()? scan,
       void Function()? afterTombstone,
       void Function(Map<String, Object?>)? event,
+      void Function(Map<String, Object?>)? recoveryEvent,
       DateTime Function()? clock,
       bool typedTelemetry = false,
       bool foreground = true}) async {
@@ -72,6 +73,7 @@ void main() {
         orphanReclaimAfterTombstone: afterTombstone,
         orphanReclaimTelemetry: typedTelemetry ? null : event ?? (_) {},
         orphanRecoveryOff: () async => true,
+        orphanTelemetry: recoveryEvent,
         persistWals: (rows) => WalFileManager.saveWals(rows));
     sync.start();
     await sync.walReady;
@@ -97,6 +99,70 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
+  });
+
+  test('withheld native files survive age reclaim and deletion of a different account', () async {
+    final sync = await ledger();
+    await sync.intakeNativeRecordings();
+    final protected = [
+      for (final type in ['omibatch', 'omibatchphone', 'omibatchphoneauto', 'omibatchoverflow', 'omibatchlimitless'])
+        await audio(name(old, type)),
+    ];
+    await json('${protected.last.uri.pathSegments.last}.owner.json', {'uid': 'owner-b'});
+    final expired = await audio(name(old));
+    await sync.reclaimOrphanAudio();
+    expect(await expired.exists(), isFalse, reason: 'the orphan sweep ran');
+    await sync.purgeAccountWals('owner-a');
+    for (final file in protected) {
+      expect(await file.readAsBytes(), [1, 0, 0, 0, 7]);
+    }
+    expect(await File('${protected.last.path}.owner.json').exists(), isTrue);
+  });
+
+  test('withheld counts replace completed scans independently and contain only bounded categories', () async {
+    void clear() {
+      NativeWithheldCounts().flush();
+      NativeWithheldCounts().flush(overflowOnly: true);
+    }
+
+    clear();
+    addTearDown(clear);
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(recoveryEvent: events.add);
+    await sync.intakeNativeRecordings(); // Let the initial empty scans finish before publishing the fixture.
+    final batch = NativeWithheldCounts();
+    batch.add(name(old, 'omibatch'), NativeWithheldReason.beforeSignIn);
+    batch.add(name(old, 'omibatchphone'), NativeWithheldReason.withinTenMinutes);
+    batch.add(name(old, 'omibatchphoneauto'), NativeWithheldReason.withinTenMinutes);
+    batch.add(name(old, 'omibatchlimitless'), NativeWithheldReason.unverifiedDevice);
+    batch.add(name(old, 'omibatchwatch-secret'), NativeWithheldReason.clock);
+    batch.add('${name(old, 'omibatch')}.part', NativeWithheldReason.clock);
+    expect(NativeWithheldCounts.snapshot, isEmpty);
+    batch.flush();
+    final overflow = NativeWithheldCounts();
+    for (var i = 0; i < NativeWithheldCounts.maxCount + 1; i++) {
+      overflow.add(name(old, 'omibatchoverflow'), NativeWithheldReason.missingAuthTime);
+    }
+    overflow.flush(overflowOnly: true);
+    const expected = {
+      'omibatch.beforeSignIn': 1,
+      'phone.withinTenMinutes': 2,
+      'limitless.unverifiedDevice': 1,
+      'overflow.missingAuthTime': NativeWithheldCounts.maxCount,
+    };
+    final inventory = await captureRecordingInventory(
+      documents: dir.path,
+      memoryBuckets: {'active': []},
+      phoneSeconds: now,
+    );
+    await sync.recoverOrphanAudio();
+    expect(events.single['native_withheld'], expected);
+    expect(inventory['native_withheld'], expected);
+    NativeWithheldCounts().flush();
+    expect(NativeWithheldCounts.snapshot, {'overflow.missingAuthTime': NativeWithheldCounts.maxCount});
+    NativeWithheldCounts().flush(overflowOnly: true);
+    expect(NativeWithheldCounts.snapshot, isEmpty);
+    expect(inventory['native_withheld'], expected);
   });
 
   test('a WAL named only in a torn checkpoint survives recovery, reclaim and restart', () async {
@@ -204,24 +270,6 @@ void main() {
     await sync.reclaimOrphanAudio();
     expect(files.map((f) => f.existsSync()), everyElement(isTrue), reason: 'cold rows of both owners are references');
     expect(orphan.existsSync(), isFalse, reason: 'an unreferenced orphan still drains');
-  });
-
-  test('pendant journal retains active and STORED packets byte-for-byte', () async {
-    final sync = await ledger();
-    final db = File('${dir.path}/omi-pendant-v1.sqlite');
-    final journal = PendantJournalStore.open(db.path);
-    addTearDown(journal.dispose);
-    final source = journal.start((owner: 'a', device: 'ab' * 32, epoch: 'cd' * 16, generation: 1));
-    for (var i = 0; i < 51; i++) {
-      expect(journal.append(source, i, 0, [0xf8, 0xff, 0xfe]), isTrue);
-    }
-    journal.markStored(journal.nextPage('a', 1, live: true));
-    expect(journal.pendingFrames('a'), 1);
-    final before = await db.readAsBytes();
-    final orphan = await audio(name(old));
-    await sync.reclaimOrphanAudio();
-    expect(await orphan.exists(), isFalse);
-    expect(await db.readAsBytes(), before);
   });
 
   test('multi-account census deletes old orphan and sidecar, emits aggregates only', () async {

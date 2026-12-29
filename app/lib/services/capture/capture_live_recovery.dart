@@ -26,6 +26,9 @@ class _LiveRecoveryState {
   /// A pendant start arrived inside a capture-fencing sync pass.
   bool deferredStart = false;
   bool deferredStartRunning = false;
+
+  Timer? listenWatch;
+  bool recoveredSilentSocket = false;
 }
 
 /// Capture-recovery analytics; one registered event, bounded fields.
@@ -174,6 +177,57 @@ extension _CaptureLiveRecovery on CaptureController {
     _liveRecovery.kickTimer?.cancel();
     _liveRecovery.kickTimer = null;
     _liveRecovery.kicks.clear();
+  }
+
+  /// No words alone can mean a quiet room. Wait for a whole interval with
+  /// outgoing audio and no server frames on a connection that used to ping.
+  void _watchListenProgress(TranscriptSegmentSocketService socket, int generation) {
+    _liveRecovery.listenWatch?.cancel();
+    final transport = socket.socket;
+    if (socket.customSttMode || transport is! ListenProgress) return;
+    const interval = Duration(seconds: 35);
+    var frames = transport.listenFrames;
+    var bytes = socket.binaryAudioBytesSent;
+    var healthyIntervals = 0;
+    var lastTick = _now();
+    _liveRecovery.listenWatch = _scheduling.periodic(interval, (timer) {
+      if (!_isCurrentSocketListener(socket, generation) || !_transcriptServiceReady) {
+        timer.cancel();
+        return;
+      }
+      final now = _now();
+      final elapsed = now.difference(lastTick);
+      final onTime = elapsed >= const Duration(seconds: 30) && elapsed <= const Duration(seconds: 40);
+      final progressed = frames != null && frames != transport.listenFrames;
+      healthyIntervals = onTime && progressed ? healthyIntervals + 1 : 0;
+      if (healthyIntervals >= 6) _liveRecovery.recoveredSilentSocket = false;
+      final stalled = frames != null && !progressed && socket.binaryAudioBytesSent > bytes;
+      frames = transport.listenFrames;
+      bytes = socket.binaryAudioBytesSent;
+      lastTick = now;
+      // A suspended process may still have inbound events queued when it wakes.
+      if (!stalled || !onTime) return;
+      final staged = _capture.stagedReadModel;
+      if (_liveRecovery.recoveredSilentSocket ||
+          !_shouldReconnectTranscriptionSocket ||
+          !_socketRouteCurrent ||
+          staged.phase != CapturePhase.pendantLive ||
+          staged.callActive ||
+          staged.phoneOwnsCapture ||
+          _preferences.capturePolicy.muted ||
+          _preferences.batchModeEnabled ||
+          _mobileBatchOwnsSocketAudio ||
+          _pendingEnd != null ||
+          SyncWakeScope.syncOnly) {
+        return;
+      }
+
+      // Re-arm after words, a new capture or six healthy intervals (3½ quiet minutes).
+      // Closing the transport uses the normal guarded close path and retry spacing.
+      _liveRecovery.recoveredSilentSocket = true;
+      timer.cancel();
+      unawaited(transport.stop());
+    });
   }
 
   bool _orphanAudioAdmitted(String deviceId, {bool ignoreMute = false}) {
@@ -375,6 +429,7 @@ extension _CaptureLiveRecovery on CaptureController {
     _noteStartStep(isPaused ? RecordingStartStep.captureMuted : RecordingStartStep.awaitingAudio, activeRecordingId);
     final phone = source != CaptureMuteSource.pendantState && _capture.stagedReadModel.liveOwnerName == 'phone';
     if (!isPaused && !phone && source != CaptureMuteSource.pendantState) _pendantResumedByHand = true;
+    if (!isPaused && !phone) PausedPendantReminder.instance.pauseEnded(onHome: source == CaptureMuteSource.homeRow);
     PlatformManager.instance.analytics.recordingMuteToggled(
       muted: isPaused,
       recordingType: phone ? 'phone' : 'device',

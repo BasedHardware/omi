@@ -369,8 +369,11 @@ void main() {
       await tester.pumpWidget(_app(const SizedBox(), monitor: monitor));
       expect(find.byKey(const Key('activity_needs_attention')), findsOneWidget);
 
-      // Upload progress ends the stall row only; the storage row survives it.
+      // An unrelated completion cannot clear the warning before the inventory refresh.
       monitor.onUploadCompleted();
+      await tester.pump();
+      expect(find.byKey(const Key('activity_attention_upload_stalled')), findsOneWidget);
+      monitor.observeWalBacklog(pendingCount: 0, oldestPendingAt: null);
       await tester.pump();
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsNothing);
       expect(find.byKey(const Key('activity_attention_storage')), findsOneWidget);
@@ -421,12 +424,8 @@ void main() {
       storage.clearStorageAtRisk();
       expect(NeedsAttentionSection.hasContent(store, idle, storage), isFalse);
 
-      // A finished upload arms the silence threshold's freshness guard, so the
-      // stall case needs its own monitor.
-      final upload = _monitor();
-      addTearDown(upload.dispose);
-      _seedUploadStall(upload);
-      expect(NeedsAttentionSection.hasContent(store, idle, upload), isTrue);
+      _seedUploadStall(storage);
+      expect(NeedsAttentionSection.hasContent(store, idle, storage), isTrue);
     });
   });
 

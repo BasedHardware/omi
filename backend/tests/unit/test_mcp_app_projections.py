@@ -323,12 +323,21 @@ def test_owner_tool_definition_changes_require_review(marketplace, app_doc, monk
 
 
 @pytest.mark.parametrize('requires_oauth', [False, True])
-def test_mcp_creation_leaves_marketplace_approval_pending(marketplace, monkeypatch, requires_oauth):
+@pytest.mark.parametrize(
+    'user,author',
+    [
+        ({'display_name': 'Owner', 'email': None}, 'Owner'),
+        ({'display_name': None, 'email': 'ada@example.test'}, 'ada'),
+        ({'display_name': None, 'email': None}, 'Anonymous'),
+        (None, 'Anonymous'),
+    ],
+)
+def test_mcp_creation_leaves_marketplace_approval_pending(marketplace, monkeypatch, requires_oauth, user, author):
     client, _, _ = marketplace
     saved = []
     monkeypatch.setenv('BASE_API_URL', 'https://backend.example.test')
     monkeypatch.setattr(apps_router, 'fetch_brandfetch_logo', AsyncMock(return_value=None))
-    monkeypatch.setattr(apps_router, 'get_user_from_uid', lambda uid: {'display_name': 'Owner'})
+    monkeypatch.setattr(apps_router, 'get_user_from_uid', lambda uid: user)
     metadata = {
         'authorization_endpoint': 'https://mcp.example.test/authorize',
         'registration_endpoint': 'https://mcp.example.test/register',
@@ -354,6 +363,8 @@ def test_mcp_creation_leaves_marketplace_approval_pending(marketplace, monkeypat
     assert registered['private'] is True
     assert registered['approved'] is False
     assert registered['status'] == ('pending_mcp_auth' if requires_oauth else 'approved')
+    assert registered['author'] == author
+    assert App(**registered).id == response.json()['app_id']  # an app that fails to load answers 404
 
 
 @pytest.mark.asyncio
@@ -418,7 +429,7 @@ async def test_a_failing_server_is_not_named_to_whoever_uses_the_app(monkeypatch
     refuse = AsyncMock(side_effect=error)
     monkeypatch.setattr(mcp_client, '_initialize_session', refuse)
     monkeypatch.setattr(mcp_client, '_call_tool_via_sse', refuse)
-    result = await mcp_client.call_mcp_tool(_SERVER, 'calendar', {}, transport=transport)
+    result = await mcp_client.call_mcp_tool(_SERVER, 'calendar', {}, transport=transport, uid='owner')
     assert result.startswith('Error') and result.endswith(failure) and 'example' not in result
 
 

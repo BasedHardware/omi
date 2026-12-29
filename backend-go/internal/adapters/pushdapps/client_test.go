@@ -101,7 +101,7 @@ func TestTranscriptEncodesMissingSegmentsAsAnEmptyList(t *testing.T) {
 	}
 }
 
-func TestTranscriptRequiresStableRequestIDBeforeSending(t *testing.T) {
+func TestTranscriptRequestBounds(t *testing.T) {
 	t.Parallel()
 	calls := 0
 	client := newWithTransport(
@@ -114,6 +114,17 @@ func TestTranscriptRequiresStableRequestIDBeforeSending(t *testing.T) {
 	)
 	if err := client.Transcript(t.Context(), "uid-1", "ios", pushd.TranscriptItem{}); err == nil || calls != 0 {
 		t.Fatalf("missing request ID err=%v calls=%d, want rejection before send", err, calls)
+	}
+	item := pushd.TranscriptItem{RequestID: "request", Segments: make([]json.RawMessage, 257)}
+	if err := client.Transcript(t.Context(), "uid-1", "ios", item); err == nil || calls != 0 {
+		t.Fatalf("oversized batch err=%v calls=%d, want rejection before send", err, calls)
+	}
+	item.Segments = item.Segments[:256]
+	for i := range item.Segments {
+		item.Segments[i] = json.RawMessage("{}")
+	}
+	if err := client.Transcript(t.Context(), "uid-1", "ios", item); err != nil || calls != 1 {
+		t.Fatalf("full batch err=%v calls=%d, want one accepted request", err, calls)
 	}
 }
 

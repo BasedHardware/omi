@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -34,6 +34,37 @@ func multipartError(shared bool, code, message string) output {
 }
 
 func parts(in apix.Input, shared bool) ([]clip, output) {
+	files, o := parseParts(in, shared)
+	if !shared || (o.Status != 0 && o.Status != 422) {
+		return files, o
+	}
+	var validation model
+	if len(in.Query("conversation_id")) == 0 {
+		validation.problem([]any{"query", "conversation_id"}, "missing", "Field required", nil, nil)
+	}
+	const header = "X-Omi-Shared-Receipt"
+	if len(in.HeaderValues(header)) == 0 {
+		validation.problem([]any{"header", header}, "missing", "Field required", nil, nil)
+	} else if descriptor := in.Header(header); utf8.RuneCountInString(descriptor) > 1024 {
+		validation.problem([]any{"header", header}, "string_too_long", "String should have at most 1024 characters", descriptor, fields{"max_length": 1024})
+	}
+	// Both expand_upload and sync_local_files_v2 validate the same files.
+	if o.Status == 422 {
+		body, ok := o.Body.(fields)
+		if !ok {
+			return nil, o
+		}
+		issues, ok := body["detail"].([]fields)
+		if !ok {
+			return nil, o
+		}
+		validation.issues = append(validation.issues, issues...)
+		validation.issues = append(validation.issues, issues...)
+	}
+	return files, validation.result()
+}
+
+func parseParts(in apix.Input, shared bool) ([]clip, output) {
 	media, params, err := mime.ParseMediaType(in.Header("Content-Type"))
 	if !strings.HasPrefix(strings.ToLower(in.Header("Content-Type")), "multipart/form-data") {
 		return nil, missing("body", "files")
@@ -58,6 +89,7 @@ func parts(in apix.Input, shared bool) ([]clip, output) {
 
 func readParts(reader *multipart.Reader, shared bool, scratch []byte, names *[]string) ([]clip, output) {
 	var files []clip
+	var validation model
 	counts := map[string]int{}
 	for {
 		part, e := reader.NextRawPart()
@@ -76,29 +108,45 @@ func readParts(reader *multipart.Reader, shared bool, scratch []byte, names *[]s
 		if o := countPart(counts, names, filename, isFile, shared); o.Status != 0 {
 			return nil, o
 		}
-		// Read straight into a single bounded arena. No body copy or growing
-		// ReadAll buffers. One spare byte distinguishes a full part from overflow.
-		n, e := io.ReadFull(part, scratch)
-		if e != nil && !errors.Is(e, io.ErrUnexpectedEOF) && !errors.Is(e, io.EOF) {
-			return nil, multipartError(shared, "malformed_multipart", "Malformed multipart body")
-		}
-		if n == len(scratch) {
-			return nil, multipartError(shared, "too_large", "Part exceeded maximum size of 204800KB.")
+		n, o := readPart(part, scratch, shared)
+		if o.Status != 0 {
+			return nil, o
 		}
 		if name != "files" {
 			continue
 		}
 		data := scratch[:n:n]
 		scratch = scratch[n:]
-		if !isFile {
-			return nil, invalid("body", "files", "value_error", "Value error, Expected UploadFile, received: <class 'str'>", string(data))
+		const message = "Value error, Expected UploadFile, received: <class 'str'>"
+		switch {
+		case isFile:
+			files = append(files, clip{Name: filename, original: filename, data: data})
+		case shared:
+			validation.problem([]any{"body", "files", len(files) + len(validation.issues)}, "value_error", message, string(data), fields{"error": fields{}})
+		default:
+			return nil, invalid("body", "files", "value_error", message, string(data))
 		}
-		files = append(files, clip{Name: filename, original: filename, data: data})
+	}
+	if len(validation.issues) > 0 {
+		return nil, validation.result()
 	}
 	if len(files) == 0 {
 		return nil, missing("body", "files")
 	}
 	return files, output{}
+}
+
+func readPart(part *multipart.Part, scratch []byte, shared bool) (int, output) {
+	// Read straight into a single bounded arena. No body copy or growing
+	// ReadAll buffers. One spare byte distinguishes a full part from overflow.
+	n, e := io.ReadFull(part, scratch)
+	if e != nil && !errors.Is(e, io.ErrUnexpectedEOF) && !errors.Is(e, io.EOF) {
+		return 0, multipartError(shared, "malformed_multipart", "Malformed multipart body")
+	}
+	if n == len(scratch) {
+		return 0, multipartError(shared, "too_large", "Part exceeded maximum size of 204800KB.")
+	}
+	return n, output{}
 }
 
 // countPart also keeps every file name, whatever its field, as Python's form does.
@@ -115,38 +163,18 @@ func countPart(counts map[string]int, names *[]string, filename string, isFile, 
 	return output{}
 }
 
-func validSparse(q Sparse) bool {
-	valid := func(n *int64, limit int64) bool { return n != nil && *n >= 0 && *n <= limit }
-	return valid(q.Hour, 100000000) && valid(q.Epoch, 1<<53-1) && valid(q.First, 1<<53-1) && q.Count >= 1 && q.Count <= 16384 &&
-		matches(`^[a-zA-Z0-9_-]{1,128}$`, q.Conversation) && matches(`^[a-zA-Z0-9_.-]{1,255}$`, q.Name) &&
-		matches(`^[0-9a-f]{64}$`, q.SHA256) && matches(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`, q.Root)
-}
-
-func (p Ports) expand(ctx context.Context, c apix.Call, in apix.Input, files []clip) output {
+func (p Ports) expand(ctx context.Context, c apix.Call, in apix.Input, files []clip, recoverFile func(context.Context, apix.Call, Sparse, []byte) ([]byte, error)) output {
 	descriptor := in.Header("X-Omi-Shared-Receipt")
-	if descriptor == "" {
-		return missing("header", "X-Omi-Shared-Receipt")
-	}
-	if len(in.Query("conversation_id")) == 0 {
-		return missing("query", "conversation_id")
-	}
-	if len(descriptor) > 1024 {
-		return invalid("header", "X-Omi-Shared-Receipt", "string_too_long", "String should have at most 1024 characters", descriptor)
-	}
-	retry, e := p.Cache.Coverage(ctx, c)
-	if e != nil {
-		return detail(503, "Coverage rate limiter unavailable")
-	}
-	if retry > 0 {
-		return retryAfter(detail(429, "Coverage query rate exceeded"), retry)
+	if o := coverageLimit(ctx, c, p.Cache); o.Status != 0 {
+		return o
 	}
 	miss := detail(409, "Capture receipt unavailable")
 	miss.Header = headers{"X-Omi-Shared-Receipt": "miss"}
-	var q Sparse
-	if json.Unmarshal([]byte(descriptor), &q) != nil || !validSparse(q) || len(files) != 1 || files[0].Name != q.Name || q.Conversation != query(in, "conversation_id") || len(files[0].data) == 0 || len(files[0].data) > 8<<20 {
+	q, o := receiptFields([]byte(descriptor))
+	if o.Status != 0 || !matches(`^[a-zA-Z0-9_.-]{1,255}$`, q.Name) || !matches(`^[0-9a-f]{64}$`, q.SHA256) || len(files) != 1 || files[0].Name != q.Name || q.Conversation != query(in, "conversation_id") {
 		return miss
 	}
-	data, err := p.Blobs.Recover(ctx, c, q, files[0].data)
+	data, err := recoverFile(ctx, c, q, files[0].data)
 	if errors.Is(err, ErrPrivacyBlocked) {
 		return detail(403, "Capture unavailable")
 	}
@@ -159,8 +187,29 @@ func (p Ports) expand(ctx context.Context, c apix.Call, in apix.Input, files []c
 
 func matches(expr, s string) bool { return regexp.MustCompile(expr).MatchString(s) }
 
+var collisionSequence = regexp.MustCompile(`^(.+?)(_clke[0-9a-z]{1,32})?_([0-9]+(?:\.[0-9]+)?)_(u[0-9]{1,9})\.bin$`)
+
+func canonicalName(name string) string {
+	return collisionSequence.ReplaceAllString(name, "${1}_${4}${2}_${3}.bin")
+}
+
+// A receipt probe carries the phone's names. Match POST's spelling without
+// merging two members of a bundle or changing any signed retry claims.
+func (p Ports) receiptIdentity(uid string, files []Claim) string {
+	normalized := make([]Claim, len(files))
+	seen := make(map[string]bool, len(files))
+	for i, f := range files {
+		f.Name = canonicalName(f.Name)
+		if seen[f.Name] {
+			return p.identity(uid, files)
+		}
+		seen[f.Name] = true
+		normalized[i] = f
+	}
+	return p.identity(uid, normalized)
+}
+
 func canonical(files []clip) []clip {
-	re := regexp.MustCompile(`^(.+?)(_clke[0-9a-z]{1,32})?_([0-9]+(?:\.[0-9]+)?)_(u[0-9]{1,9})\.bin$`)
 	kept := files[:0]
 	old, names := map[string]bool{}, map[string]bool{}
 	for _, f := range files {
@@ -168,7 +217,7 @@ func canonical(files []clip) []clip {
 			continue
 		}
 		old[f.Name] = true
-		f.Name = re.ReplaceAllString(f.Name, "${1}_${4}${2}_${3}.bin")
+		f.Name = canonicalName(f.Name)
 		names[f.Name] = true
 		kept = append(kept, f)
 	}

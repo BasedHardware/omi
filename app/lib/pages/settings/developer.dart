@@ -367,7 +367,7 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
             child: GestureDetector(
               onTap: () => FocusScope.of(context).unfocus(),
               child: Scaffold(
-                appBar: AppBar(
+                appBar: OmiPageBar(
                   leading: const OmiBackButton(),
                   title: Text(l10n.developerSettings),
                   actions: [

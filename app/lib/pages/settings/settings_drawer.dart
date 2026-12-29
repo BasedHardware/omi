@@ -37,8 +37,10 @@ class SettingsDrawer extends StatefulWidget {
   /// Opens Settings; resolves when the sheet closes (callers compare settings after that).
   static Future<void> show(BuildContext context) async {
     // With two panes Settings is a step like any other: it stands beside Home, and its pages open
-    // beside it.
-    if (OmiPanes.twoPane(context)) return await routeToPage(context, const _SettingsPage());
+    // beside it. Beside iPhone Duo's strip it is a page too, since a sheet has no side rail.
+    if (OmiPanes.twoPane(context) || OmiPanes.hasSideStrip(context)) {
+      return await routeToPage(context, const _SettingsPage());
+    }
     // Settings is a grouped list: surface1 rows on the page colour, so the sheet itself is surface0
     // (showOmiSheet paints surface1). Same shell otherwise: framework drag handle, own header with
     // a trailing close X. The surface is read on every rebuild, so switching Light/Dark from a page
@@ -239,12 +241,6 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               tag: SettingsTag(l10n.beta, OmiColors.textSecondary),
             ),
             _row(
-              SettingsDestination.connectAgent,
-              key: 'settings_row_connect_agent',
-              icon: FontAwesomeIcons.terminal,
-              title: l10n.connectAnAgent,
-            ),
-            _row(
               SettingsDestination.getOmiForMac,
               key: 'settings_row_get_omi_for_mac',
               icon: FontAwesomeIcons.laptop,
@@ -379,10 +375,20 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
                   onChanged: (value) => setState(() => _searchQuery = value),
                 ),
               ),
-              OmiButton.tertiary(label: l10n.cancel, size: OmiButtonSize.compact, onPressed: _stopSearch),
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.8,
+                child: OmiButton.tertiary(label: l10n.cancel, size: OmiButtonSize.compact, onPressed: _stopSearch),
+              ),
             ],
           ),
         ),
+      );
+    }
+    if (OmiSideRail.shownIn(context)) {
+      return OmiPageBar(
+        leading: const OmiBackButton(),
+        title: Text(l10n.settings),
+        actions: [OmiIconButton(icon: const Icon(Icons.search), label: l10n.search, onPressed: _startSearch)],
       );
     }
     return SizedBox(
@@ -396,7 +402,15 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
             Expanded(
               child: Semantics(
                 header: true,
-                child: Text(l10n.settings, textAlign: TextAlign.center, style: OmiType.headline),
+                child: Text(
+                  l10n.settings,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: OmiType.headline,
+// The 48pt bar holds the title up to this scale.
+                  textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.8),
+                ),
               ),
             ),
             const OmiCloseButton(),

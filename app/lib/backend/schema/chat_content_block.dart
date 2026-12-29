@@ -13,6 +13,8 @@
 /// text fallback instead of losing content.
 library;
 
+import 'package:omi/backend/schema/agent_delivery.dart';
+
 sealed class ChatContentBlock {
   const ChatContentBlock({required this.id});
 
@@ -149,6 +151,41 @@ sealed class ChatContentBlock {
           output: _string(raw, 'output') ?? '',
           status: _string(raw, 'status') ?? 'completed',
         );
+      case 'agentHandoff':
+      case 'agent_handoff':
+        final messageId = _string(raw, 'messageId', 'message_id');
+        final delivery = AgentDelivery.from(
+          agentId: _string(raw, 'agentId', 'agent_id'),
+          agentName: _string(raw, 'agentName', 'agent_name'),
+          status: _string(raw, 'deliveryStatus', 'delivery_status'),
+          error: _string(raw, 'deliveryError', 'delivery_error'),
+        );
+        if (messageId == null || delivery == null) return null;
+        return AgentHandoffContentBlock(
+          id: id,
+          messageId: messageId,
+          task: _string(raw, 'task') ?? '',
+          delivery: delivery,
+        );
+      case 'askAgent':
+      case 'ask_agent':
+        final messageId = _string(raw, 'messageId', 'message_id');
+        final agentId = _string(raw, 'agentId', 'agent_id');
+        final agentName = _string(raw, 'agentName', 'agent_name');
+        if (messageId == null || agentId == null || agentName == null) return null;
+        return AskAgentContentBlock(
+          id: id,
+          messageId: messageId,
+          agentId: agentId,
+          agentName: agentName,
+          task: _string(raw, 'task') ?? '',
+          earlierMessages: (raw['earlierMessages'] ?? raw['earlier_messages']) == true,
+          takesButton: (raw['takesButton'] ?? raw['takes_button']) == true,
+        );
+      case 'connectAgent':
+      case 'connect_agent':
+        final messageId = _string(raw, 'messageId', 'message_id');
+        return messageId == null ? null : ConnectAgentContentBlock(id: id, messageId: messageId);
       default:
         return UnknownContentBlock(id: id, type: type, raw: Map.unmodifiable(raw));
     }
@@ -466,6 +503,64 @@ class AgentCompletionContentBlock extends ChatContentBlock {
 
   @override
   String get type => 'agentCompletion';
+}
+
+/// A request Omi passed on to the person's agent.
+class AgentHandoffContentBlock extends ChatContentBlock {
+  const AgentHandoffContentBlock({
+    required super.id,
+    required this.messageId,
+    required this.task,
+    required this.delivery,
+  });
+
+  /// The person's message with the request. That message has the current [AgentDelivery].
+  final String messageId;
+  final String task;
+
+  /// As it was when this block was written.
+  final AgentDelivery delivery;
+
+  @override
+  String get type => 'agentHandoff';
+}
+
+/// "Send this to ChatGPT?": a request that goes out only when the person says so.
+class AskAgentContentBlock extends ChatContentBlock {
+  const AskAgentContentBlock({
+    required super.id,
+    required this.messageId,
+    required this.agentId,
+    required this.agentName,
+    required this.task,
+    this.earlierMessages = false,
+    this.takesButton = false,
+  });
+
+  /// The person's message with the request.
+  final String messageId;
+  final String agentId;
+  final String agentName;
+  final String task;
+
+  /// Recent chat messages go to the agent too.
+  final bool earlierMessages;
+
+  /// The person chose Omi for the pendant button, and a yes gives the button to this agent.
+  final bool takesButton;
+
+  @override
+  String get type => 'askAgent';
+}
+
+/// A request no agent could take, because none is connected. Once one is, the chat asks whether to send it.
+class ConnectAgentContentBlock extends ChatContentBlock {
+  const ConnectAgentContentBlock({required super.id, required this.messageId});
+
+  final String messageId;
+
+  @override
+  String get type => 'connectAgent';
 }
 
 /// What an `editReceipt` changed. A kind this client does not know decodes to

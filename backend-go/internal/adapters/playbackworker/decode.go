@@ -16,7 +16,7 @@ import (
 func rawSamples(o *gcs.Object) int {
 	a, ok := parsed(o.Metadata["capture_start"])
 	b, valid := parsed(o.Metadata["capture_end"])
-	if !ok || !valid || b <= a || b-a > float64(pb.Limit)/32000 {
+	if !ok || !valid || b <= a {
 		return 0
 	}
 	return int(math.RoundToEven((b - a) * pb.Rate))
@@ -24,7 +24,7 @@ func rawSamples(o *gcs.Object) int {
 
 // A raw pack can supply disjoint holes. Never project a gapped or framed
 // receipt as one wall interval, even when its PCM length happens to match.
-func uncovered(rows, items []chunk) ([]chunk, error) {
+func (s Chunks) uncovered(rows, items []chunk) ([]chunk, error) {
 	for _, pack := range rows {
 		start, count := pack.stamp, pack.count
 		a := math.RoundToEven(start * pb.Rate)
@@ -48,7 +48,7 @@ func uncovered(rows, items []chunk) ([]chunk, error) {
 			c.stamp, c.offset, c.count = stamp, pack.offset+int(window.Left-a), n
 			c.span = doc{"start": stamp, "samples": int64(n), "sample_rate": int64(pb.Rate)}
 			items = append(items, c)
-			if len(items) > 10000 {
+			if !s.streaming && len(items) > 10000 {
 				return nil, errRetry
 			}
 		}

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -31,12 +33,24 @@ class _Usage extends UsageProvider {
   _Usage(this.response);
   final UserSubscriptionResponse response;
   int fetches = 0;
+
+  /// Setting it signs another account in.
+  int get session => accountSessionGeneration;
+  set session(int _) => clearUserData();
   @override
   UserSubscriptionResponse get subscription => response;
   @override
   bool get billingProviderUnknown => false;
   @override
   Future<void> fetchSubscription({bool fresh = false}) async => fetches++;
+}
+
+/// Runs [onPop] while a page or sheet is closing.
+class _OnPop extends NavigatorObserver {
+  _OnPop(this.onPop);
+  final VoidCallback onPop;
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => onPop();
 }
 
 Widget _app(Widget child) => MaterialApp(
@@ -112,6 +126,7 @@ void main() {
     (400, 'invalid_code', "This code isn't valid. Check it and try again."),
     (409, 'code_used', 'This code has already been used.'),
     (400, 'code_expired', 'This code has expired.'),
+    (400, 'monthly_only', 'This code is for the monthly Omi Pro plan.'),
     (409, 'has_plan', 'You already have a plan. Your code was not used. Redeem it after your plan ends.'),
     (400, 'not_prepaid', "This code can't be redeemed here. Use it when you choose a plan."),
     (400, 'not_eligible', "This code can't be used on this account."),
@@ -193,6 +208,66 @@ void main() {
     expect(find.byKey(const ValueKey('prepaid_code_field')), findsOneWidget);
   });
 
+  testWidgets('a yes that comes after an account switch is not shown to the next account', (tester) async {
+    final usage = _Usage(_response(switchOn: true));
+    final answer = Completer<ApiResult<PrepaidCodeRedemption>>();
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+      value: usage,
+      child: _app(Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showPrepaidCodeSheet(context, redeem: (_) => answer.future),
+          child: const Text('open'),
+        ),
+      )),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'OMI-BUNDLE-1');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+    await tester.pump();
+    usage.session++;
+    answer.complete(ApiSuccess(PrepaidCodeRedemption(plan: 'Omi Pro', endsAt: DateTime(2027, 12, 27), months: 12)));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byKey(const ValueKey('prepaid_code_done')), findsNothing);
+    expect(usage.codeAccepted, isFalse);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  for (final changed in [false, true]) {
+    testWidgets('an accepted code is reported ${changed ? 'to no other account' : 'once, after Done closes the sheet'}',
+        (tester) async {
+      final usage = _Usage(_response(switchOn: true));
+      var reported = 0;
+      await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+        value: usage,
+        child: _app(Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showPrepaidCodeSheet(
+              context,
+              redeem: (_) async =>
+                  ApiSuccess(PrepaidCodeRedemption(plan: 'Omi Pro', endsAt: DateTime(2027, 12, 27), months: 12)),
+              onRedeemed: () => reported++,
+            ),
+            child: const Text('open'),
+          ),
+        )),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'OMI-BUNDLE-1');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      expect(reported, 0);
+      if (changed) usage.session++;
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_done')));
+      await tester.pumpAndSettle();
+      expect(reported, changed ? 0 : 1);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
   testWidgets('legacy entry still hands discount codes to its existing checkout field', (tester) async {
     final handedOff = <String>[];
     prepaidCodeRedeemer = (_) async => _refused(400, 'not_prepaid');
@@ -212,6 +287,91 @@ void main() {
     expect(find.byType(PrepaidCodeSheet), findsNothing);
     expect(find.text('Only fully prepaid codes can be redeemed here.'), findsNothing);
   });
+
+  testWidgets('a discount code goes to no other account that signed in while the sheet closed', (tester) async {
+    final usage = _Usage(_response(switchOn: true));
+    final handedOff = <String>[];
+    prepaidCodeRedeemer = (_) async => _refused(400, 'not_prepaid');
+    addTearDown(() => prepaidCodeRedeemer = redeemPrepaidCode);
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+      value: usage,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        navigatorObservers: [_OnPop(() => usage.session++)],
+        home: Scaffold(body: PrepaidCodeEntry(onDiscountCode: handedOff.add)),
+      ),
+    ));
+    await tester.tap(find.byKey(const ValueKey('prepaid_code_entry')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'OMI-DISCOUNT-FIXTURE');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+    await tester.pumpAndSettle();
+    expect(usage.session, 1);
+    expect(find.byType(PrepaidCodeSheet), findsNothing);
+    expect(handedOff, isEmpty);
+  });
+
+  testWidgets('a code accepted after its sheet closed is told to the opener once', (tester) async {
+    final usage = _Usage(_response(switchOn: true));
+    final answer = Completer<ApiResult<PrepaidCodeRedemption>>();
+    prepaidCodeRedeemer = (_) => answer.future;
+    addTearDown(() => prepaidCodeRedeemer = redeemPrepaidCode);
+    var told = 0;
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+      value: usage,
+      child: _app(Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showPrepaidCodeSheet(context, onRedeemed: () => told++),
+          child: const Text('open'),
+        ),
+      )),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'OMI-BUNDLE-1');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+    await tester.pump();
+    await tester.tapAt(const Offset(400, 10));
+    await tester.pump(const Duration(minutes: 1));
+    expect(told, 0);
+    answer.complete(ApiSuccess(PrepaidCodeRedemption(plan: 'Omi Pro', endsAt: DateTime(2027, 11, 26), months: 12)));
+    await tester.pump(const Duration(seconds: 5));
+    expect(told, 1);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  for (final changed in [false, true]) {
+    testWidgets('a lost answer is ${changed ? 'nothing to the next account' : 'told to the opener'}', (tester) async {
+      final usage = _Usage(_response(switchOn: true));
+      final answer = Completer<ApiResult<PrepaidCodeRedemption>>();
+      bool? unknown;
+      prepaidCodeRedeemer = (_) => answer.future;
+      addTearDown(() => prepaidCodeRedeemer = redeemPrepaidCode);
+      await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+        value: usage,
+        child: _app(Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => unknown = await showPrepaidCodeSheet(context),
+            child: const Text('open'),
+          ),
+        )),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'OMI-BUNDLE-1');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pump();
+      expect(unknown, isNull);
+      if (changed) usage.session++;
+      await tester.tapAt(const Offset(400, 10));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(unknown, !changed);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
 
   group('trial paywall', () {
     const offer = PaywallOffer(
@@ -327,6 +487,127 @@ void main() {
       await tester.pump(const Duration(seconds: 5)); // the delayed second refresh
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+    final redeemedCode = ApiSuccess(PrepaidCodeRedemption(plan: 'Omi Pro', endsAt: DateTime(2027, 12, 27), months: 12));
+
+    /// Opens the paywall and sends a code whose [answer] the test holds back. Reads what the paywall answered.
+    Future<Object? Function()> sendCode(
+        WidgetTester tester, _Usage usage, Completer<ApiResult<PrepaidCodeRedemption>> answer) async {
+      prepaidCodeRedeemer = (_) => answer.future;
+      addTearDown(() => prepaidCodeRedeemer = redeemPrepaidCode);
+      Object? closed = 'open';
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          ChangeNotifierProvider<UsageProvider>.value(value: usage),
+          ChangeNotifierProvider<AuthenticationProvider>(
+              create: (_) => AuthenticationProvider(initializeListeners: false)),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                closed = await Navigator.of(context).push<Object?>(MaterialPageRoute(
+                  builder: (_) => TrialPaywallPage(
+                    source: 'onboarding',
+                    offer: offer,
+                    now: DateTime(2026, 11, 23),
+                    checkout: (_, __, ___) async => PaywallCheckoutOutcome.failed,
+                  ),
+                ));
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      final entry = find.byKey(const ValueKey('prepaid_code_entry'));
+      await tester.scrollUntilVisible(entry, 200, scrollable: find.byType(Scrollable).first);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('prepaid_code_field'));
+      await tester.enterText(field, 'OMI-BUNDLE-1');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pump(const Duration(milliseconds: 100));
+      return () => closed;
+    }
+
+    Future<void> swipeAway(WidgetTester tester) async {
+      await tester.tapAt(const Offset(400, 10));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(const ValueKey('prepaid_code_field')), findsNothing);
+    }
+
+    for (final wait in const [Duration(seconds: 1), Duration(minutes: 2)]) {
+      testWidgets('a code accepted ${wait.inSeconds} s after its sheet was swiped away closes the paywall with true',
+          (tester) async {
+        final answer = Completer<ApiResult<PrepaidCodeRedemption>>();
+        final closed = await sendCode(tester, _Usage(_response(switchOn: true)), answer);
+        await swipeAway(tester);
+        await tester.pump(wait);
+        expect(closed(), 'open');
+        answer.complete(redeemedCode);
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(seconds: 1)); // the check closes, then the paywall
+        }
+        expect(closed(), isTrue);
+        expect(find.byType(TrialPaywallPage), findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+    }
+
+    testWidgets('a late success waits under a page that opened over the paywall', (tester) async {
+      final answer = Completer<ApiResult<PrepaidCodeRedemption>>();
+      final closed = await sendCode(tester, _Usage(_response(switchOn: true)), answer);
+      await swipeAway(tester);
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+      unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const Text('incoming call'))));
+      await tester.pump(const Duration(seconds: 1));
+      answer.complete(redeemedCode);
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.text('incoming call'), findsOneWidget);
+      expect(closed(), 'open');
+      navigator.pop();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(closed(), isTrue);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('a success under another page stops waiting once the account changes', (tester) async {
+      final usage = _Usage(_response(switchOn: true));
+      final answer = Completer<ApiResult<PrepaidCodeRedemption>>();
+      final closed = await sendCode(tester, usage, answer);
+      await swipeAway(tester);
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+      unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const Text('incoming call'))));
+      await tester.pump(const Duration(seconds: 1));
+      answer.complete(redeemedCode);
+      await tester.pump(const Duration(seconds: 5));
+      usage.session++;
+      await tester.pump(const Duration(seconds: 1));
+      expect(closed(), 'open');
+      expect(find.text('incoming call'), findsOneWidget);
+      // Ends covered: a wait still going would leave its timer behind and fail the test.
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('a success is dropped when the account changed before Done', (tester) async {
+      final usage = _Usage(_response(switchOn: true));
+      final answer = Completer<ApiResult<PrepaidCodeRedemption>>();
+      final closed = await sendCode(tester, usage, answer);
+      answer.complete(redeemedCode);
+      await tester.pumpAndSettle();
+      usage.session++;
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_done')));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      expect(closed(), 'open');
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
     testWidgets('a refused code keeps the paywall up', (tester) async {
       prepaidCodeRedeemer =
           (code) async => const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 409, detail: 'code_used'));
@@ -343,5 +624,57 @@ void main() {
       expect(find.text('This code has already been used.'), findsOneWidget);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('a Stripe paywall still points a discount code to checkout', (tester) async {
+      prepaidCodeRedeemer = (code) async => _refused(400, 'not_prepaid');
+      addTearDown(() => prepaidCodeRedeemer = redeemPrepaidCode);
+      await pumpPaywall(tester, switchOn: true);
+      expect(find.text('Have a code?'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_entry')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'SAVE50');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pumpAndSettle();
+      expect(find.text("This code can't be redeemed here. Use it when you choose a plan."), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
+
+  testWidgets('a held trial page takes no code and no Account touch while a checkout runs', (tester) async {
+    final checkout = Completer<PaywallCheckoutOutcome>();
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+      value: _Usage(_response(switchOn: true)),
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: TrialPaywallPage(
+          source: 'onboarding',
+          offer: const PaywallOffer(
+            tierId: 'unlimited_v2',
+            monthly: PaywallPrice(priceId: 'price_month', interval: 'month', amountMinor: 2999, currency: 'usd'),
+            yearly: PaywallPrice(priceId: 'price_year', interval: 'year', amountMinor: 26991, currency: 'usd'),
+          ),
+          hold: ValueNotifier<bool>(true),
+          onSignOut: () async {},
+          checkout: (_, __, ___) => checkout.future,
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(seconds: 1));
+    bool codeBlocked() => tester
+        .widgetList<IgnorePointer>(
+            find.ancestor(of: find.byType(PrepaidCodeEntry), matching: find.byType(IgnorePointer)))
+        .any((widget) => widget.ignoring);
+    expect(find.byKey(const Key('held_account')), findsOneWidget);
+    expect(codeBlocked(), isFalse);
+    await tester.tap(find.byKey(const Key('trial_paywall_cta')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('held_account')), findsNothing);
+    expect(codeBlocked(), isTrue);
+    checkout.complete(PaywallCheckoutOutcome.failed);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byKey(const Key('held_account')), findsOneWidget);
+    expect(codeBlocked(), isFalse);
+    await tester.pump(const Duration(seconds: 10));
   });
 }

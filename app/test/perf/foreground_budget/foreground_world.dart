@@ -506,7 +506,7 @@ class _Cold implements WalColdHistory {
   }
 
   @override
-  Future<T> coldHistorySummary<T>(T Function(List<Wal> rows) summarize) async => summarize(rows);
+  Future<ColdHistorySummary> coldHistorySummary() async => summarizeColdHistory(rows);
 }
 
 /// The recent rows a phone keeps in RAM; the rest of [recordings] live in SQLite.
@@ -646,7 +646,7 @@ Future<ForegroundRun> runRetentionSweep({required int recordings, required int d
     return ForegroundRun('retention_sweep', recordings, counts.counters, {'rows': recordings, 'doomed': doomed});
   } finally {
     walSqliteStoreOverride = sqliteBefore;
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     await documents.delete(recursive: true);
   }
 }

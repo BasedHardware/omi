@@ -32,6 +32,7 @@ from database.batch_pipeline_policy import check_unit_privacy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_provider_dispatch import DispatchBlocked, check_dispatch
 from database.sync_capture_clock import account_created_at
+from models.playback_spans import unpack_audio_file
 from models.pre_pairing_quarantine import utc_datetime
 from utils.batch_pipeline.contracts import WorkItem
 from utils.conversations.pre_pairing_quarantine import earliest_pendant_paired_at
@@ -242,7 +243,7 @@ def before_connection(facts: Any, uid: str, user: dict, created: float, job: dic
 
 def _spans(row: dict) -> Iterable[tuple[float, float]]:
     """The stored audio's exact spans, or the whole recording when any of its files has none."""
-    files = row.get('audio_files') or []
+    files = [unpack_audio_file(f) for f in row.get('audio_files') or []]
     if files and all(audio.get('chunk_spans') for audio in files):
         return [(span['start'], span['end']) for audio in files for span in audio['chunk_spans']]
     started = _epoch(row.get('started_at'))
@@ -321,13 +322,18 @@ def piece_refusal(
         return refusal
     if refusal := facts.input_refusal(job.get('audio_uri') or ''):
         return refusal
-    return 'recorded' if already_recorded(facts, uid, job) else None
+    if already_recorded(facts, uid, job):
+        return 'recorded'
+    # Again, and last: a delete writes its marker before the recording goes. One that lands during these checks
+    # is missing from the first read and its recording from the one above, but its marker is here.
+    return 'deletion' if deleted(facts.deletions(uid, MAX_DELETIONS_READ), job) else None
 
 
 def queued_behind(owner: dict, job: dict) -> bool:
-    """A piece that was already waiting when this account's release began: it leaves only through these checks.
+    """A piece that was already backlog when this account's release began: it leaves only through these checks.
 
-    One the monthly allowance parked is not theirs: it leaves when the allowance does, as before.
+    One uploaded in the three days before that keeps plain order, as does one the monthly allowance parked: that
+    leaves when the allowance does.
     """
     started = (owner.get(FIELD) or {}).get('started_at')
     enqueued = job.get('enqueued_at')
@@ -335,7 +341,7 @@ def queued_behind(owner: dict, job: dict) -> bool:
         started is not None
         and job.get('fresh_capture') is not True
         and not job.get('idle_backlog')
-        and (enqueued is None or enqueued < started)
+        and (enqueued is None or enqueued <= started - MIN_WAIT_SECONDS)
     )
 
 

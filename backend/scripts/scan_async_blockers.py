@@ -92,10 +92,11 @@ def _node_lineno(node: ast.AST) -> int:
     return cast(int, getattr(node, "lineno", 0))
 
 
-def get_db_imports(source: str) -> Tuple[Set[str], Set[str]]:
+def get_db_imports(source: str, tree: Optional[ast.AST] = None) -> Tuple[Set[str], Set[str]]:
     db_names: Set[str] = set()
     db_module_aliases: Set[str] = set()
-    tree = ast.parse(source)
+    if tree is None:
+        tree = ast.parse(source)
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module and 'database' in node.module:
             if node.module == 'database':
@@ -113,6 +114,9 @@ def get_db_imports(source: str) -> Tuple[Set[str], Set[str]]:
                         'redis_username_kwargs',
                     ):
                         continue
+                    # Forgets a broken channel: a lock and one dict entry, no RPC.
+                    if node.module == 'database._client' and alias.name == 'recycle_mcp_auth_firestore_client':
+                        continue
                     db_names.add(alias.asname or alias.name)
         if isinstance(node, ast.ImportFrom) and node.module == 'firebase_admin':
             for alias in node.names:
@@ -125,9 +129,10 @@ def get_db_imports(source: str) -> Tuple[Set[str], Set[str]]:
     return db_names, db_module_aliases
 
 
-def get_storage_imports(source: str) -> Set[str]:
+def get_storage_imports(source: str, tree: Optional[ast.AST] = None) -> Set[str]:
     names: Set[str] = set()
-    tree = ast.parse(source)
+    if tree is None:
+        tree = ast.parse(source)
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module and 'storage' in node.module:
             for alias in node.names:
@@ -135,7 +140,7 @@ def get_storage_imports(source: str) -> Set[str]:
     return names
 
 
-def get_prerecorded_stt_imports(source: str) -> Set[str]:
+def get_prerecorded_stt_imports(source: str, tree: Optional[ast.AST] = None) -> Set[str]:
     """Return imported synchronous prerecorded-STT callables.
 
     The public ``prerecorded*`` entry points perform synchronous provider HTTP
@@ -143,7 +148,8 @@ def get_prerecorded_stt_imports(source: str) -> Set[str]:
     names do not become false positives.
     """
     names: Set[str] = set()
-    tree = ast.parse(source)
+    if tree is None:
+        tree = ast.parse(source)
     for node in ast.walk(tree):
         if not isinstance(node, ast.ImportFrom) or not node.module:
             continue
@@ -155,7 +161,7 @@ def get_prerecorded_stt_imports(source: str) -> Set[str]:
     return names
 
 
-def get_asyncio_to_thread_imports(source: str) -> Tuple[Set[str], Set[str]]:
+def get_asyncio_to_thread_imports(source: str, tree: Optional[ast.AST] = None) -> Tuple[Set[str], Set[str]]:
     """Return bound names for ``asyncio`` modules and direct ``to_thread`` imports.
 
     Matching the imported binding, rather than the source spelling alone,
@@ -164,7 +170,8 @@ def get_asyncio_to_thread_imports(source: str) -> Tuple[Set[str], Set[str]]:
     """
     module_names: Set[str] = set()
     callable_names: Set[str] = set()
-    tree = ast.parse(source)
+    if tree is None:
+        tree = ast.parse(source)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -177,11 +184,12 @@ def get_asyncio_to_thread_imports(source: str) -> Tuple[Set[str], Set[str]]:
     return module_names, callable_names
 
 
-def get_sync_utility_imports(source: str) -> Tuple[Set[str], Set[str]]:
+def get_sync_utility_imports(source: str, tree: Optional[ast.AST] = None) -> Tuple[Set[str], Set[str]]:
     """Return aliased synchronous utility imports grouped by blocking effect."""
     db_names: Set[str] = set()
     network_names: Set[str] = set()
-    tree = ast.parse(source)
+    if tree is None:
+        tree = ast.parse(source)
     for node in ast.walk(tree):
         if not isinstance(node, ast.ImportFrom) or not node.module:
             continue
@@ -201,14 +209,26 @@ def _walk_body(node: FunctionNode) -> Iterator[ast.AST]:
         yield from ast.walk(stmt)
 
 
-def has_await(node: ast.AsyncFunctionDef) -> bool:
+def _function_scope_nodes(node: FunctionNode) -> Tuple[List[ast.AST], List[ast.AST]]:
+    """Materialize the function subtree and body-statement nodes once.
+
+    Several analyses used to walk the same function repeatedly; sharing one
+    walk per scope keeps the scanner's cost linear in the source it reads.
+    """
+    all_nodes = list(ast.walk(node))
+    body_nodes = [descendant for statement in node.body for descendant in ast.walk(statement)]
+    return all_nodes, body_nodes
+
+
+def has_await(node: ast.AsyncFunctionDef, *, body_nodes: Optional[Sequence[ast.AST]] = None) -> bool:
     """True when the coroutine actually suspends.
 
     ``async for`` and ``async with`` suspend without an ``ast.Await`` node, and a
     function using either cannot be rewritten as a plain ``def``. Counting only
     ``await`` reported those endpoints as structurally-sync.
     """
-    for child in _walk_body(node):
+    children = body_nodes if body_nodes is not None else _walk_body(node)
+    for child in children:
         if isinstance(child, (ast.Await, ast.AsyncFor, ast.AsyncWith)):
             return True
     return False
@@ -223,7 +243,7 @@ def get_route_info(decorators: Sequence[ast.AST]) -> Tuple[str, Any]:
     return "?", "?"
 
 
-def _get_offloaded_lines(node: FunctionNode) -> Set[int]:
+def _get_offloaded_lines(node: FunctionNode, nodes: Optional[Sequence[ast.AST]] = None) -> Set[int]:
     """Find line numbers of calls inside recognized executor wrappers.
 
     These are lambda bodies and nested def functions passed as arguments to
@@ -232,7 +252,7 @@ def _get_offloaded_lines(node: FunctionNode) -> Set[int]:
     should not be flagged.
     """
     offloaded: Set[int] = set()
-    for child in ast.walk(node):
+    for child in nodes if nodes is not None else ast.walk(node):
         if not isinstance(child, ast.Call):
             continue
         is_to_thread = isinstance(child.func, ast.Attribute) and child.func.attr == 'to_thread'
@@ -249,14 +269,14 @@ def _get_offloaded_lines(node: FunctionNode) -> Set[int]:
     return offloaded
 
 
-def _collect_nested_func_lines(node: FunctionNode) -> Set[int]:
+def _collect_nested_func_lines(node: FunctionNode, nodes: Optional[Sequence[ast.AST]] = None) -> Set[int]:
     """Collect line numbers inside nested def/lambda within an async function.
 
     Calls inside nested sync functions are not directly on the event loop,
     even if those functions are defined inside if/for/try blocks.
     """
     nested: Set[int] = set()
-    for child in ast.walk(node):
+    for child in nodes if nodes is not None else ast.walk(node):
         if child is node:
             continue
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
@@ -269,11 +289,14 @@ def _unmanaged_to_thread_calls(
     node: ast.AsyncFunctionDef,
     asyncio_module_names: Set[str],
     asyncio_to_thread_names: Set[str],
+    *,
+    all_nodes: Optional[Sequence[ast.AST]] = None,
+    body_nodes: Optional[Sequence[ast.AST]] = None,
 ) -> List[Dict[str, Any]]:
     """Return imported asyncio.to_thread calls outside nested function scopes."""
-    nested = _collect_nested_func_lines(node)
+    nested = _collect_nested_func_lines(node, all_nodes)
     calls: List[Dict[str, Any]] = []
-    for child in _walk_body(node):
+    for child in body_nodes if body_nodes is not None else _walk_body(node):
         if not isinstance(child, ast.Call) or child.lineno in nested:
             continue
         is_module_call = (
@@ -288,20 +311,20 @@ def _unmanaged_to_thread_calls(
     return calls
 
 
-def _awaited_call_ids(node: FunctionNode) -> Set[int]:
+def _awaited_call_ids(node: FunctionNode, nodes: Optional[Sequence[ast.AST]] = None) -> Set[int]:
     """Identities of the Call nodes that are the direct operand of an `await`.
 
     Keyed on identity rather than line number: one line can hold both an awaited call and a
     synchronous one, and only the awaited half is safe.
     """
     awaited: Set[int] = set()
-    for child in ast.walk(node):
+    for child in nodes if nodes is not None else ast.walk(node):
         if isinstance(child, ast.Await) and isinstance(child.value, ast.Call):
             awaited.add(id(child.value))
     return awaited
 
 
-def _coroutine_handoff_call_ids(node: FunctionNode) -> Set[int]:
+def _coroutine_handoff_call_ids(node: FunctionNode, nodes: Optional[Sequence[ast.AST]] = None) -> Set[int]:
     """Identities of the Call nodes handed to asyncio to be awaited on the event loop.
 
     `await asyncio.gather(load_a(), load_b())`, `asyncio.create_task(load())` and
@@ -316,7 +339,7 @@ def _coroutine_handoff_call_ids(node: FunctionNode) -> Set[int]:
     with the rest of this scanner.
     """
     handed_off: Set[int] = set()
-    for child in ast.walk(node):
+    for child in nodes if nodes is not None else ast.walk(node):
         if not isinstance(child, ast.Call) or not _is_coroutine_handoff(child.func):
             continue
         for argument in [*child.args, *(keyword.value for keyword in child.keywords)]:
@@ -387,14 +410,14 @@ def _database_context_manager_imports(tree: ast.Module, source_path: str, cache:
                     contextlib_names.update(
                         alias.asname or alias.name for alias in statement.names if alias.name == 'contextlib'
                     )
-            db_names, db_modules = get_db_imports(source)
-            utility_db, utility_network = get_sync_utility_imports(source)
+            db_names, db_modules = get_db_imports(source, tree=module_tree)
+            utility_db, utility_network = get_sync_utility_imports(source, tree=module_tree)
             effects = analyze_local_sync_helpers(
                 module_tree,
                 db_names | utility_db,
                 db_modules,
-                get_storage_imports(source),
-                get_prerecorded_stt_imports(source),
+                get_storage_imports(source, tree=module_tree),
+                get_prerecorded_stt_imports(source, tree=module_tree),
                 utility_network,
             )
             for name, function in _module_sync_helpers(module_tree).items():
@@ -420,6 +443,9 @@ def _scan_function_body(
     prerecorded_stt_names: Set[str],
     sync_network_names: Set[str],
     context_manager_names: Optional[Set[str]] = None,
+    *,
+    all_nodes: Optional[Sequence[ast.AST]] = None,
+    body_nodes: Optional[Sequence[ast.AST]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], Set[int]]:
     """Return direct blocking calls in a function body, excluding nested scopes."""
     db_calls: List[Dict[str, Any]] = []
@@ -428,19 +454,24 @@ def _scan_function_body(
     sleeps: List[Dict[str, Any]] = []
     body_call_lines: Set[int] = set()
 
-    offloaded = _get_offloaded_lines(node)
-    nested = _collect_nested_func_lines(node)
-    awaited = _awaited_call_ids(node) | _coroutine_handoff_call_ids(node)
+    if all_nodes is None or body_nodes is None:
+        computed_all, computed_body = _function_scope_nodes(node)
+        all_nodes = computed_all if all_nodes is None else all_nodes
+        body_nodes = computed_body if body_nodes is None else body_nodes
+
+    offloaded = _get_offloaded_lines(node, all_nodes)
+    nested = _collect_nested_func_lines(node, all_nodes)
+    awaited = _awaited_call_ids(node, all_nodes) | _coroutine_handoff_call_ids(node, all_nodes)
 
     context_calls = {
         id(item.context_expr)
-        for statement in _walk_body(node)
+        for statement in body_nodes
         if isinstance(statement, ast.With)
         for item in statement.items
         if isinstance(item.context_expr, ast.Call)
     }
 
-    for child in _walk_body(node):
+    for child in body_nodes:
         if not isinstance(child, ast.Call):
             continue
         line = child.lineno
@@ -507,12 +538,22 @@ def _module_sync_helpers(tree: ast.Module) -> Dict[str, ast.FunctionDef]:
     return {name: nodes[0] for name, nodes in candidates.items() if len(nodes) == 1}
 
 
-def _local_helper_calls(node: FunctionNode, helper_names: Set[str]) -> List[Tuple[str, int]]:
+def _local_helper_calls(
+    node: FunctionNode,
+    helper_names: Set[str],
+    *,
+    all_nodes: Optional[Sequence[ast.AST]] = None,
+    body_nodes: Optional[Sequence[ast.AST]] = None,
+) -> List[Tuple[str, int]]:
     """Return direct calls to resolvable local sync helpers in this function."""
     calls: List[Tuple[str, int]] = []
-    offloaded = _get_offloaded_lines(node)
-    nested = _collect_nested_func_lines(node)
-    for child in _walk_body(node):
+    if all_nodes is None or body_nodes is None:
+        computed_all, computed_body = _function_scope_nodes(node)
+        all_nodes = computed_all if all_nodes is None else all_nodes
+        body_nodes = computed_body if body_nodes is None else body_nodes
+    offloaded = _get_offloaded_lines(node, all_nodes)
+    nested = _collect_nested_func_lines(node, all_nodes)
+    for child in body_nodes:
         if not isinstance(child, ast.Call):
             continue
         line = child.lineno
@@ -544,6 +585,7 @@ def analyze_local_sync_helpers(
     edges: Dict[str, List[Tuple[str, int]]] = {}
 
     for name, node in helpers.items():
+        all_nodes, body_nodes = _function_scope_nodes(node)
         db_calls, file_io, network_io, sleeps, _ = _scan_function_body(
             node,
             db_names,
@@ -552,6 +594,8 @@ def analyze_local_sync_helpers(
             prerecorded_stt_names,
             sync_network_names,
             context_manager_names,
+            all_nodes=all_nodes,
+            body_nodes=body_nodes,
         )
         direct_by_field = {
             "db_calls": db_calls,
@@ -562,7 +606,7 @@ def analyze_local_sync_helpers(
         for field, calls in direct_by_field.items():
             for call in calls:
                 effects[name][(field, call["line"], call["call"])] = ()
-        edges[name] = _local_helper_calls(node, helper_names)
+        edges[name] = _local_helper_calls(node, helper_names, all_nodes=all_nodes, body_nodes=body_nodes)
 
     changed = True
     while changed:
@@ -582,11 +626,14 @@ def analyze_local_sync_helpers(
 def _propagated_helper_calls(
     node: ast.AsyncFunctionDef,
     local_helper_effects: LocalHelperEffects,
+    *,
+    all_nodes: Optional[Sequence[ast.AST]] = None,
+    body_nodes: Optional[Sequence[ast.AST]] = None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Materialize blocking helper paths at their async call sites."""
     propagated: Dict[str, List[Dict[str, Any]]] = {field: [] for field in BLOCKING_EFFECT_FIELDS}
     helper_names = set(local_helper_effects)
-    for helper, call_line in _local_helper_calls(node, helper_names):
+    for helper, call_line in _local_helper_calls(node, helper_names, all_nodes=all_nodes, body_nodes=body_nodes):
         for (field, sink_line, sink_call), helper_path in sorted(local_helper_effects[helper].items()):
             via = [helper, *(callee for callee, _ in helper_path)]
             chain_lines = [call_line, *(line for _, line in helper_path), sink_line]
@@ -612,8 +659,15 @@ def scan_async_function(
     prerecorded_stt_names: Optional[Set[str]] = None,
     sync_network_names: Optional[Set[str]] = None,
     context_manager_names: Optional[Set[str]] = None,
+    *,
+    all_nodes: Optional[Sequence[ast.AST]] = None,
+    body_nodes: Optional[Sequence[ast.AST]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], Set[int]]:
     """Scan direct and module-local transitive blocking calls on the event loop."""
+    if all_nodes is None or body_nodes is None:
+        computed_all, computed_body = _function_scope_nodes(node)
+        all_nodes = computed_all if all_nodes is None else all_nodes
+        body_nodes = computed_body if body_nodes is None else body_nodes
     db_calls, file_io, network_io, sleeps, body_call_lines = _scan_function_body(
         node,
         db_names,
@@ -622,9 +676,11 @@ def scan_async_function(
         prerecorded_stt_names or set(),
         sync_network_names or set(),
         context_manager_names,
+        all_nodes=all_nodes,
+        body_nodes=body_nodes,
     )
     if local_helper_effects:
-        propagated = _propagated_helper_calls(node, local_helper_effects)
+        propagated = _propagated_helper_calls(node, local_helper_effects, all_nodes=all_nodes, body_nodes=body_nodes)
         db_calls.extend(propagated["db_calls"])
         file_io.extend(propagated["file_io"])
         network_io.extend(propagated["network_io"])
@@ -678,11 +734,11 @@ def scan_dirs(dirs: Sequence[str]) -> Dict[str, Any]:
             continue
         files_scanned += 1
 
-        db_names, db_module_aliases = get_db_imports(source)
-        storage_names = get_storage_imports(source)
-        prerecorded_stt_names = get_prerecorded_stt_imports(source)
-        asyncio_module_names, asyncio_to_thread_names = get_asyncio_to_thread_imports(source)
-        utility_db_names, sync_network_names = get_sync_utility_imports(source)
+        db_names, db_module_aliases = get_db_imports(source, tree=tree)
+        storage_names = get_storage_imports(source, tree=tree)
+        prerecorded_stt_names = get_prerecorded_stt_imports(source, tree=tree)
+        asyncio_module_names, asyncio_to_thread_names = get_asyncio_to_thread_imports(source, tree=tree)
+        utility_db_names, sync_network_names = get_sync_utility_imports(source, tree=tree)
         db_names.update(utility_db_names)
         context_manager_names = _database_context_manager_imports(tree, fpath, context_manager_cache)
         local_helper_effects = analyze_local_sync_helpers(
@@ -714,6 +770,7 @@ def scan_dirs(dirs: Sequence[str]) -> Dict[str, Any]:
             is_endpoint = any('router' in ast.dump(d).lower() for d in node.decorator_list) or (
                 is_dependency_module and node in module_level_nodes
             )
+            all_nodes, body_nodes = _function_scope_nodes(node)
             db_calls, file_io, network_io, sleeps, body_call_lines = scan_async_function(
                 node,
                 db_names,
@@ -723,9 +780,17 @@ def scan_dirs(dirs: Sequence[str]) -> Dict[str, Any]:
                 prerecorded_stt_names=prerecorded_stt_names,
                 sync_network_names=sync_network_names,
                 context_manager_names=context_manager_names,
+                all_nodes=all_nodes,
+                body_nodes=body_nodes,
             )
-            unmanaged_offloads = _unmanaged_to_thread_calls(node, asyncio_module_names, asyncio_to_thread_names)
-            endpoint_has_await = has_await(node)
+            unmanaged_offloads = _unmanaged_to_thread_calls(
+                node,
+                asyncio_module_names,
+                asyncio_to_thread_names,
+                all_nodes=all_nodes,
+                body_nodes=body_nodes,
+            )
+            endpoint_has_await = has_await(node, body_nodes=body_nodes)
             start_line, end_line = _line_span(node)
             blocking_call_lines = {
                 call["line"] for call in db_calls + file_io + network_io + sleeps + unmanaged_offloads

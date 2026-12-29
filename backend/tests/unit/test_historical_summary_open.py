@@ -22,6 +22,8 @@ from utils.conversations.deterministic_minimum import build_deterministic_minimu
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import summary as v3_summary
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
 
 

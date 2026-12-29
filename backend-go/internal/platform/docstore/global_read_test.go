@@ -202,6 +202,9 @@ func TestScanGlobalChildrenPagesACollectionUnderANonTenantDocument(t *testing.T)
 		"a dotted collection":              {parent, with(ok, func(s *docstore.GroupScan) { s.Collection = ".." })},
 		"no projection":                    {parent, docstore.GroupScan{Collection: "topics", Limit: 10}},
 		"no limit":                         {parent, docstore.GroupScan{Collection: "topics", Fields: []string{"topic"}}},
+		"an excessive offset":              {parent, with(ok, func(s *docstore.GroupScan) { s.Offset = 501 })},
+		"an offset with a cursor":          {parent, with(ok, func(s *docstore.GroupScan) { s.Offset, s.AfterPath = 1, "trends/c1/topics/t1" })},
+		"a full document":                  {parent, docstore.GroupScan{Collection: "topics", FullDocument: true, Limit: 1}},
 		"a limit over 500":                 {parent, with(ok, func(s *docstore.GroupScan) { s.Limit = 501 })},
 		"a cursor in another category":     {parent, with(ok, func(s *docstore.GroupScan) { s.AfterPath = "trends/c2/topics/z" })},
 		"a cursor in a tenant":             {parent, with(ok, func(s *docstore.GroupScan) { s.AfterPath = "users/uid-test-1/topics/z" })},
@@ -362,5 +365,35 @@ func TestDesktopReleasesProjectsOnlyFeedFields(t *testing.T) {
 	rows, err := b.Store.DesktopReleases(ctx, 1, docstore.ScanRow{})
 	if err != nil || len(rows) != 1 || !maps.Equal(rows[0].Fields, want) {
 		t.Fatalf("release projection: %v %v", rows, err)
+	}
+}
+
+func TestGlobalChildrenHonorPageOptions(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	parent := ref(t, "trends", "c1")
+	const prefix = "trends/c1/topics/"
+	for _, id := range []string{"a", "b", "c"} {
+		if _, err := b.Raw.Doc(prefix+id).Set(t.Context(), map[string]any{"count": 3}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := docstore.GroupScan{Collection: "topics", Fields: []string{"count"}, Limit: 1}
+	for _, tc := range []struct {
+		name string
+		scan docstore.GroupScan
+		want string
+	}{
+		{"skip", with(base, func(s *docstore.GroupScan) { s.Offset = 1 }), "b"},
+		{"inclusive", with(base, func(s *docstore.GroupScan) { s.StartPath = prefix + "c" }), "c"},
+		{"descending ties", with(base, func(s *docstore.GroupScan) {
+			s.Orders = []docstore.ScanOrder{{Field: "count", Descending: true}}
+			s.DocumentIDDescending = true
+		}), "c"},
+	} {
+		rows, err := b.Store.ScanGlobalChildren(t.Context(), parent, tc.scan)
+		if err != nil || len(rows) != 1 || rows[0].Path != prefix+tc.want {
+			t.Errorf("%s: got %v, %v, want %s", tc.name, rows, err, tc.want)
+		}
 	}
 }

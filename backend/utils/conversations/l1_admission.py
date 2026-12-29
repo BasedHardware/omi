@@ -39,7 +39,7 @@ from database.sync_capture_clock import account_created_at
 from utils.conversations.admission import excluded_by_r20261026_02
 from utils.conversations.minimum_derived import is_server_minimum
 from utils.conversations.owner_attribution import speaker_role_projection
-from utils.conversations.relevance_rules import transcript_word_count
+from utils.conversations.v3.word_floor import text_word_count
 from utils.feature_activity import recently_active
 from utils.observability.fallback import record_fallback
 
@@ -77,7 +77,7 @@ def _text(row: Any) -> str:
 
 
 def total_word_count(segments: Sequence[Any] | None) -> int:
-    return sum(transcript_word_count(_text(row)) for row in segments or ())
+    return sum(text_word_count(_text(row)) for row in segments or ())
 
 
 def owner_word_count(segments: Sequence[Any] | None) -> int | None:
@@ -98,7 +98,7 @@ def owner_word_count(segments: Sequence[Any] | None) -> int | None:
         if roles.for_segment(row).role != 'primary_user':
             continue
         identified = True
-        total += transcript_word_count(_text(row))
+        total += text_word_count(_text(row))
     return total if identified else None
 
 

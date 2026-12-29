@@ -1169,7 +1169,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
   }
 
   /// Whether the provider's input transcription accepts an explicit language hint.
-  /// OpenAI's whisper transcription does; Gemini Live's inputAudioTranscription has no
+  /// OpenAI's gpt-transcribe transcription does (via `languages`); Gemini Live's inputAudioTranscription has no
   /// language field at all (native-audio models pick per utterance — the misdetect bug).
   var supportsInputTranscriptionLanguage: Bool { provider == .openai }
 
@@ -1194,10 +1194,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
   }
 
   private func openAISessionPayload() -> [String: Any] {
-    var transcription: [String: Any] = ["model": "whisper-1"]
-    if let inputTranscriptionLanguage {
-      transcription["language"] = inputTranscriptionLanguage
-    }
+    let transcription = Self.openAIInputTranscription(language: inputTranscriptionLanguage)
     return [
       "type": "session.update",
       "session": [

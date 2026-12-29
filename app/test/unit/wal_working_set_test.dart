@@ -1,3 +1,4 @@
+import '../support/wait_for_condition.dart';
 import '../support/wal_audio_proof.dart';
 // SCA-6336 PR 2: while wal_index.sqlite is the index, the phone ledger keeps
 // only its working set in RAM; cold history stays in SQLite and every reader or
@@ -21,6 +22,7 @@ import 'package:omi/services/playback/local_conversation_audio.dart';
 import 'package:omi/services/playback/local_playback.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
+import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
@@ -31,6 +33,7 @@ import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// Include asynchronous audio deletes, which the sync-I/O budget omits.
@@ -45,6 +48,18 @@ final class _CleanupIO extends IOOverrides {
   @override
   Future<FileSystemEntityType> fseGetType(String path, bool followLinks) =>
       Zone.root.run(() => FileSystemEntity.type(path, followLinks: followLinks));
+}
+
+class _BoundaryStore extends InMemorySharedPreferencesStore {
+  _BoundaryStore(super.data) : super.withData();
+
+  int refused = 0;
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) async {
+    if (key == 'flutter.recordingsAtSignOut' && refused++ < 2) return false;
+    return super.setValue(type, key, value);
+  }
 }
 
 class _Listener implements IWalSyncListener {
@@ -136,7 +151,9 @@ void main() {
     ledgers.add(sync);
     sync.start();
     await sync.walReady;
-    await pumpEventQueue(times: 20);
+    // walReady does not join the startup owner stamp. An empty reference read
+    // waits for it without issuing a SQLite query.
+    await WalFileManager.coldFileReferences(const {});
     return sync;
   }
 
@@ -167,6 +184,496 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
+  });
+
+  for (final rollback in [false, true]) {
+    for (final next in [_owner, 'second']) {
+      test('fresh ledger after sign-out, rollback=$rollback returning=${next == _owner}', () async {
+        var now = _sweepDay;
+        final epoch = now.millisecondsSinceEpoch ~/ 1000;
+        final copy = _row(1)
+          ..timerStart = epoch - 600
+          ..syncedAt = epoch - 300;
+        await seed([copy], files: true);
+        SharedPreferences.setMockInitialValues({});
+        final disk = _BoundaryStore({
+          'flutter.uid': _owner,
+          'flutter.unlimitedLocalStorageEnabled': true,
+          'flutter.localAudioRetention': 'recent',
+          'flutter.onboardingCompleted': true,
+          if (!rollback) 'flutter.recordingsAtSignOut': epoch - 86400,
+        });
+        if (rollback) disk.refused = 2;
+        SharedPreferencesStorePlatform.instance = disk;
+        await SharedPreferencesUtil.init();
+        final first = await startLedger(now: () => now);
+        await first.applySyncedCopyRetention();
+        final raw = await SharedPreferences.getInstance();
+        await raw.remove('unlimitedLocalStorageEnabled');
+        if (rollback) now = now.subtract(const Duration(hours: 1));
+        first.clearUserData();
+        await clearPreferencesForSignOut();
+        if (!rollback) expect(disk.refused, 2);
+        await raw.setString('uid', next);
+        await raw.setBool('onboardingCompleted', true);
+        await first.rehydrateForCurrentUser();
+        await first.stop();
+        ledgers.remove(first);
+        await WalFileManager.resetIndexStoreForTesting();
+        await WalFileManager.init();
+        // Discard optimistic preference values and the entire in-memory ledger.
+        await raw.reload();
+        SharedPreferences.setMockInitialValues({for (final key in raw.getKeys()) key: raw.get(key)!});
+        await SharedPreferencesUtil.init();
+        await SharedPreferencesUtil().migrateLocalAudioRetentionDefault();
+        expect(SharedPreferencesUtil().localAudioRetention, 'recent');
+        final fresh = await startLedger(now: () => now, freeBytes: 511 << 20);
+        for (final day in [0, 2, 29, 31]) {
+          if (day != 0) now = _sweepDay.add(Duration(days: day));
+          await fresh.applySyncedCopyRetention();
+          expect(onDisk(copy), isTrue, reason: 'day $day');
+          expect(stored(copy), isTrue, reason: 'day $day');
+        }
+        // A later, successful sign-out is a reliable upper bound again.
+        fresh.clearUserData();
+        await clearPreferencesForSignOut();
+        await (await SharedPreferences.getInstance()).reload();
+        SharedPreferencesUtil().uid = next;
+        await fresh.rehydrateForCurrentUser();
+        await fresh.applySyncedCopyRetention();
+        expect(onDisk(copy), isFalse);
+      });
+    }
+  }
+
+  test('sign-out during initial admission keeps unloaded recordings pending across restart', () async {
+    final now = DateTime.now().subtract(const Duration(hours: 1));
+    final epoch = now.millisecondsSinceEpoch ~/ 1000;
+    final copy = _row(1)
+      ..timerStart = epoch + 300
+      ..syncedAt = epoch + 600;
+    await seed([copy], files: true);
+    final sync = LocalWalSyncImpl(_Listener(), now: () => now, periodic: (_, __) => _NoTimer());
+    ledgers.add(sync);
+    sync.start();
+    expect(sync.fleetInventoryReady, isFalse);
+    sync.clearUserData();
+    await clearPreferencesForSignOut();
+    await sync.walReady;
+    await sync.stop();
+    ledgers.remove(sync);
+    final raw = await SharedPreferences.getInstance();
+    await raw.reload();
+    await SharedPreferencesUtil.init();
+    final prefs = SharedPreferencesUtil()
+      ..uid = _owner
+      ..localAudioRetention = 'recent'
+      ..unlimitedLocalStorageEnabled = false;
+    expect(prefs.recordingBoundaryPending, isTrue);
+    final fresh = await startLedger(now: () => now.add(const Duration(days: 40)), freeBytes: 511 << 20);
+    await fresh.applySyncedCopyRetention();
+    expect(onDisk(copy), isTrue);
+    expect(stored(copy), isTrue);
+  });
+
+  for (final reason in ['skip retirement', 'pending ahead', 'row ahead', 'reversal during sign-out']) {
+    test('only a complete retirement with a reliable clock releases the marker: $reason', () async {
+      final now = DateTime.now();
+      final epoch = now.millisecondsSinceEpoch ~/ 1000;
+      final floor = reason == 'pending ahead' ? epoch + 3600 : epoch - 60;
+      final raw = await SharedPreferences.getInstance();
+      await raw.setInt('pendingRecordingBoundary', floor);
+      await SharedPreferencesUtil.init();
+      final prefs = SharedPreferencesUtil();
+      var clock = now;
+      final row = _row(1)..timerStart = reason == 'row ahead' ? epoch + 3600 : epoch - 60;
+      await seed([row], files: true);
+      final sync = await startLedger(now: () => clock);
+      if (reason != 'skip retirement') sync.clearUserData();
+      if (reason == 'reversal during sign-out') clock = now.subtract(const Duration(seconds: 1));
+      await prefs.clear();
+      await raw.reload();
+      await SharedPreferencesUtil.init();
+      expect(prefs.recordingBoundaryPending, isTrue);
+      expect(prefs.recordingsAtSignOut, greaterThanOrEqualTo(floor));
+      clock = now.add(const Duration(hours: 2));
+      await sync.rehydrateForCurrentUser();
+      sync.clearUserData();
+      await prefs.clear();
+      await raw.reload();
+      expect(prefs.recordingBoundaryPending, isFalse);
+      await prefs.clear();
+      await raw.reload();
+      expect(prefs.recordingBoundaryPending, isTrue, reason: 'a retirement is single use');
+    });
+  }
+
+  test('an existing recording ahead of the launch clock stays in the sign-out window', () async {
+    final epoch = _sweepDay.millisecondsSinceEpoch ~/ 1000;
+    final copy = _row(1)
+      ..timerStart = epoch - 300
+      ..syncedAt = epoch;
+    await seed([copy], files: true);
+    var now = _sweepDay.subtract(const Duration(hours: 1));
+    final sync = await startLedger(now: () => now);
+    await sync.applySyncedCopyRetention();
+    final prefs = SharedPreferencesUtil()
+      ..localAudioRetention = 'recent'
+      ..unlimitedLocalStorageEnabled = false;
+    sync.clearUserData();
+    await clearPreferencesForSignOut();
+    prefs.uid = _owner;
+    now = _sweepDay.add(const Duration(days: 8));
+    await sync.rehydrateForCurrentUser();
+    await sync.applySyncedCopyRetention();
+    expect(onDisk(copy), isTrue);
+    expect(stored(copy), isTrue);
+  });
+
+  for (final policy in ['recent', 'upgrade', 'legacy']) {
+    test('recheck the ledger clock at worker dispatch, $policy', () async {
+      final row = _row(3);
+      final confirmed = DateTime.fromMillisecondsSinceEpoch(row.syncedAt * 1000);
+      var clock = confirmed.add(Duration(days: policy == 'legacy' ? 31 : 8));
+      await seed([row], files: true);
+      final sync = await startLedger(now: () => clock, existingRetentionOff: () async => policy != 'upgrade');
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil()
+        ..localAudioRetention = policy == 'recent' ? 'recent' : ''
+        ..autoRemoveSyncedCopies = true
+        ..unlimitedLocalStorageEnabled = false;
+      var requests = 0;
+      WalFileManager.sqliteWorkerForTesting.onRequestForTesting = (request) {
+        if ((request as List).first != WalSqliteOp.cleanupBatch.index) return;
+        requests++;
+        clock = confirmed.add(const Duration(days: 2));
+      };
+      addTearDown(() => WalFileManager.sqliteWorkerForTesting.onRequestForTesting = null);
+      await sync.applySyncedCopyRetention();
+      expect(requests, 1);
+      expect(onDisk(row), isTrue);
+      expect(stored(row), isTrue);
+    });
+  }
+
+  for (final mode in ['older', 'held older', 'young only', 'future', 'recovered', 'rolled back']) {
+    test('early cleanup needs a blocked recording and a current clock: $mode', () async {
+      var now = _sweepDay;
+      final epoch = now.millisecondsSinceEpoch ~/ 1000;
+      // The oldest recording was confirmed only five minutes ago.
+      final recent = _row(1)
+        ..timerStart = epoch - 5 * 86400
+        ..syncedAt = epoch - 300;
+      if (mode == 'future') recent.syncedAt = epoch + 60;
+      final older = _row(2)
+        ..timerStart = epoch - 3 * 86400
+        ..syncedAt = epoch - 2 * 86400;
+      final second = _row(3)
+        ..timerStart = epoch - 2 * 86400
+        ..syncedAt = epoch - 86400;
+      final data = Uint8List(2048);
+      final rows = [
+        recent,
+        if (mode == 'held older') older..holdForUser = true,
+        if (mode == 'older') ...[older, second]
+      ];
+      for (final row in rows) {
+        row.custodyDigest = confirmedDigest(data);
+      }
+      await seed(rows);
+      for (final row in rows) {
+        File('${dir.path}/${row.filePath}').writeAsBytesSync(data);
+      }
+      var arm = false, reads = 0;
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          periodic: (_, __) => _NoTimer(),
+          freeDiskBytes: () async {
+            if (arm && ++reads >= 3 && mode == 'recovered') return 4 << 30;
+            return minFreeDiskReserveBytes - 1;
+          });
+      ledgers.add(sync);
+      sync.start();
+      await sync.walReady;
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil()
+        ..localAudioRetention = 'recent'
+        ..unlimitedLocalStorageEnabled = false;
+      await sync.applySyncedCopyRetention();
+      expect(await sync.ensureStorageAdmission(bytes: 1, admittedGeneration: sync.sessionGeneration), isFalse);
+      await sync.retentionSweepInFlightForTesting;
+      expect(rows.every(onDisk), isTrue, reason: 'no live recording');
+      await sync.onAudioCodecChanged(BleAudioCodec.opus);
+      sync.setDeviceInfo('omi-1', 'Omi');
+      sync.onFrameCaptured(WalFrame(payload: [1, 2], syncKey: FrameSyncKey.fromIndex(1)));
+      if (mode == 'rolled back') now = now.subtract(const Duration(seconds: 10));
+      arm = true;
+      await expectLater(sync.sealForRouteChange(), throwsStateError);
+      await sync.retentionSweepInFlightForTesting;
+      expect(onDisk(recent), mode != 'young only');
+      if (mode == 'held older') expect(onDisk(older), isTrue);
+      if (mode == 'older') {
+        expect(onDisk(older), isFalse);
+        expect(onDisk(second), isTrue, reason: 'stop once the shortfall is covered');
+      }
+    });
+  }
+
+  for (final (choice, age, upgrade, low) in [
+    ('recent', 8, false, false),
+    ('recent', 2, false, true),
+    ('custom', 24, false, false),
+    ('custom', 8, true, false),
+  ]) {
+    test('signed-out due copy keeps the longer window: $choice, $age days, upgrade=$upgrade', () async {
+      var now = _sweepDay.subtract(const Duration(days: 2));
+      final epoch = _sweepDay.millisecondsSinceEpoch ~/ 1000;
+      final row = _row(1, conversationId: 'confirmed')
+        ..timerStart = epoch - age * Duration.secondsPerDay - 120
+        ..syncedAt = epoch - age * Duration.secondsPerDay
+        ..audioEvidence = WalAudioEvidence.serverAudio;
+      await seed([row], files: true);
+      final sync = await startLedger(
+          now: () => now, existingRetentionOff: () async => !upgrade, freeBytes: low ? 1 << 30 : 64 << 30);
+      final prefs = SharedPreferencesUtil()
+        ..localAudioRetention = choice == 'recent' ? 'recent' : ''
+        ..autoRemoveSyncedCopies = true
+        ..autoRemoveSyncedCopiesDays = 21
+        ..unlimitedLocalStorageEnabled = false;
+      sync.clearUserData();
+      await clearPreferencesForSignOut();
+      await (await SharedPreferences.getInstance()).reload();
+      await SharedPreferencesUtil.init();
+      prefs.uid = 'second';
+      await sync.rehydrateForCurrentUser();
+      now = _sweepDay;
+      await sync.applySyncedCopyRetention();
+      await sync.applySyncedCopyRetention();
+      expect(onDisk(row), isTrue);
+      expect(stored(row), isTrue);
+      now = now.add(Duration(days: 31 - age));
+      await sync.applySyncedCopyRetention();
+      expect(onDisk(row), isFalse);
+    });
+  }
+
+  for (final always in [true, false]) {
+    for (final upgrade in [true, false]) {
+      test('signed-out due copy stays with Always=$always, upgrade=$upgrade', () async {
+        final row = _row(1);
+        await seed([row], files: true);
+        final sync = await startLedger(now: () => _sweepDay, existingRetentionOff: () async => !upgrade);
+        final prefs = SharedPreferencesUtil();
+        prefs.autoRemoveSyncedCopies = always;
+        prefs.unlimitedLocalStorageEnabled = always;
+        await clearPreferencesForSignOut();
+        expect(await sync.applySyncedCopyRetention(), 0);
+        expect(onDisk(row), isTrue);
+        expect(stored(row), isTrue);
+        prefs.uid = _owner;
+        expect(await sync.applySyncedCopyRetention(), 0);
+        expect(onDisk(row), isTrue);
+      });
+    }
+  }
+
+  group('battery-RC1 2/2', () {
+    ServerConversation window(int minutes, {int startSeconds = _t0}) {
+      final start = DateTime.fromMillisecondsSinceEpoch(startSeconds * 1000);
+      return ServerConversation(
+        id: 'target',
+        createdAt: start,
+        startedAt: start,
+        finishedAt: start.add(Duration(minutes: minutes)),
+        structured: Structured('t', ''),
+        transcriptSegments: [],
+      );
+    }
+
+    test('default playback drops the whole result on an account change between replies', () async {
+      WalFileManager.warmTerminalRows = 1;
+      await seed([for (var i = 0; i < 102; i++) _row(i, conversationId: 'target')]);
+      final sync = await startLedger();
+      var replies = 0;
+      final result = await LocalPlayback.coldCandidates(sync, window(101), _owner, onPage: (page) {
+        replies++;
+        expect(page.rows.length, 100);
+        SharedPreferencesUtil().uid = 'owner-b';
+      });
+      expect(replies, 1);
+      expect(result, isEmpty);
+    });
+
+    for (final rollback in [false, true]) {
+      test('empty store rollback=$rollback', () async {
+        await seed([]);
+        final sync = await startLedger(workerMutationsOff: () => rollback);
+        final page = await sync.coldHistoryPage();
+        expect(page.rows, isEmpty);
+        expect(page.next, isNull);
+        expect((await sync.coldHistorySummary()).rows, 0);
+        expect(await LocalPlayback.coldCandidates(sync, window(1), _owner), isEmpty);
+      });
+
+      test('tied starts and deletion across the cursor rollback=$rollback', () async {
+        WalFileManager.warmTerminalRows = 1;
+        final tied = [for (var i = 0; i < 201; i++) _row(i)..timerStart = _t0];
+        await seed([...tied, _row(300)], files: true);
+        final sync = await startLedger(workerMutationsOff: () => rollback);
+        final first = await sync.coldHistoryPage(limit: rollback ? 100 : 1000);
+        expect(first.rows, hasLength(100));
+        expect(() => first.rows.clear(), throwsUnsupportedError);
+        final unseen = await sync.coldHistoryPage(after: first.next, limit: 1);
+        await sync.deleteWal(first.rows.last);
+        await sync.deleteWal(unseen.rows.single);
+        final second = await sync.coldHistoryPage(after: first.next);
+        expect(second.rows, hasLength(100));
+        expect((await sync.coldHistoryPage(after: second.next)).next, isNull);
+        expect({...first.rows.map((w) => w.filePath), ...second.rows.map((w) => w.filePath)},
+            tied.map((w) => w.filePath).toSet()..remove(unseen.rows.single.filePath));
+        expect((await sync.coldHistorySummary()).rows, 199);
+      });
+
+      test('groups span pages, separated by device, gaps and failure state rollback=$rollback', () async {
+        WalFileManager.warmTerminalRows = 1;
+        final rows = [
+          for (var i = 0; i < 205; i++)
+            _row(100000 + i, status: i.isEven ? WalStatus.synced : WalStatus.unsupportedAudio)
+              ..syncedAt = _t0 + 9000000,
+          _row(100003, file: 'separate.bin')..device = 'second',
+          _row(101000),
+        ];
+        await seed([...rows, _row(101001, owner: 'owner-b'), _row(101002)]);
+        final sync = await startLedger(workerMutationsOff: () => rollback);
+        final summary = await sync.coldHistorySummary();
+        final expected = summarizeColdHistory(rows);
+        expect(summary.rows, rows.length);
+        expect(summary.syncedRows, expected.syncedRows);
+        expect(summary.syncedGroups, 3);
+        expect(summary.failedGroups, 1);
+        expect(summary.amounts.allSeconds, expected.amounts.allSeconds);
+        expect(summary.amounts.uploadedCount, expected.amounts.uploadedCount);
+        expect(summary.amounts.otherUnuploadedSeconds, expected.amounts.otherUnuploadedSeconds);
+      });
+
+      test('trusted overlap supplements a stamped file across the warm boundary rollback=$rollback', () async {
+        WalFileManager.warmTerminalRows = 1;
+        final rows = [
+          _row(100000),
+          _row(100000, file: 'estimated.bin')..clockRun = 'estimated',
+          _row(100000, file: 'other.bin', conversationId: 'another'),
+          _row(100001, conversationId: 'target'),
+        ];
+        await seed(rows);
+        final sync = await startLedger(workerMutationsOff: () => rollback);
+        final conversation = window(2, startSeconds: rows.first.timerStart);
+        final cold = await LocalPlayback.coldCandidates(sync, conversation, _owner);
+        expect(cold.single.filePath, rows.first.filePath);
+        final warm = LocalConversationAudio.candidates(conversation, await sync.getAllWals(), ownerUid: _owner);
+        final audio = LocalConversationAudio.matchCandidates(conversation, [...warm, ...cold]);
+        expect(audio.coverage, LocalAudioCoverage.full);
+        expect(audio.parts.map((p) => p.wal.filePath), [rows.first.filePath, rows.last.filePath]);
+      });
+
+      test('playback spans pages, filters other stamps and follows the account rollback=$rollback', () async {
+        WalFileManager.warmTerminalRows = 1;
+        final rows = [
+          for (var i = 0; i < 201; i++) _row(i, conversationId: 'target'),
+          _row(3, file: 'wrong.bin', conversationId: 'other'),
+          _row(4, file: 'invalid.bin', status: WalStatus.unsupportedAudio, conversationId: 'target')..syncedAt = _t0,
+          _row(0, owner: 'owner-b', conversationId: 'target'),
+          _row(300),
+        ];
+        await seed(rows);
+        final sync = await startLedger(workerMutationsOff: () => rollback);
+        final conversation = window(201);
+        final sizes = <int>[];
+        final matches = await LocalPlayback.coldCandidates(sync, conversation, _owner, onPage: (page) {
+          expect(() => page.rows.removeLast(), throwsUnsupportedError);
+          sizes.add(page.rows.length);
+        });
+        if (!rollback) expect(sizes, [100, 100, 1]);
+        final audio = LocalConversationAudio.matchCandidates(conversation, matches);
+        final expected = LocalConversationAudio.match(conversation, rows, ownerUid: _owner);
+        expect(audio.coverage, LocalAudioCoverage.full);
+        expect(audio.parts.map((p) => (p.wal.filePath, p.wallOffset, p.seconds)),
+            expected.parts.map((p) => (p.wal.filePath, p.wallOffset, p.seconds)));
+        expect(await LocalPlayback.coldCandidates(sync, conversation, 'owner-b'), isEmpty);
+        SharedPreferencesUtil().uid = 'owner-b';
+        await sync.rehydrateForCurrentUser();
+        expect(await LocalPlayback.coldCandidates(sync, conversation, _owner), isEmpty);
+        final other = await LocalPlayback.coldCandidates(sync, conversation, 'owner-b');
+        expect(other.single.ownerUid, 'owner-b');
+        expect((await sync.coldHistorySummary()).rows, 1);
+      });
+
+      test('census reserves foreign files and fails closed on a malformed row rollback=$rollback', () async {
+        final foreign = _row(1, owner: 'owner-b');
+        await seed([foreign], files: true);
+        Future<RecordingOrphanCensus> census() => captureRecordingCensus(
+            documents: dir.path,
+            memoryBuckets: {'active': []},
+            phoneSeconds: _t0,
+            currentOwner: _owner,
+            dryRunObservation: (at: _sweepDay, reclaimOff: true),
+            workerReads: !rollback);
+        final before = await census();
+        expect(before.complete, isTrue);
+        expect(before.orphans, isEmpty);
+        expect(before.dryRun!['offline_sync_coverage'], containsPair('sqlite_rows', 1));
+        store((s) => s.replaceAll([foreign.toJson(), _row(2).toJson()..remove('codec')]));
+        final after = await census();
+        expect(after.complete, isFalse);
+        expect(after.summary['invalid_minimum_schema_rows'], 1);
+        expect(onDisk(foreign), isTrue);
+      });
+
+      for (final size in [10, 6800]) {
+        test('read counters n=$size rollback=$rollback', () async {
+          // Force cold reads even at 10. One long window overlaps other conversations.
+          WalFileManager.warmTerminalRows = 2;
+          final rows = [for (var i = 0; i < size; i++) _row(i, conversationId: i == 0 ? 'target' : 'other')];
+          await seed(rows);
+          final sync = await startLedger(workerMutationsOff: () => rollback);
+          final warm = sync.testWals.length;
+          final opens = WalSqliteStore.opensForTesting;
+          walRowKeyEncodes = 0;
+          var cleanup = 0;
+          WalFileManager.sqliteWorkerForTesting.onRequestForTesting = (request) {
+            if ((request as List).first == WalSqliteOp.cleanupBatch.index) cleanup++;
+          };
+          addTearDown(() => WalFileManager.sqliteWorkerForTesting.onRequestForTesting = null);
+          final census = await captureRecordingCensus(
+              documents: dir.path,
+              memoryBuckets: sync.recordingInventorySnapshot,
+              phoneSeconds: _t0 + size * 60,
+              currentOwner: _owner,
+              workerReads: !rollback);
+          final inventory = ((census.summary['buckets'] as Map)['sqlite_index'] as Map)['rows'];
+          final page = await sync.coldHistoryPage();
+          final summary = await sync.coldHistorySummary();
+          final conversation = window(size);
+          var transferred = 0;
+          final cold = await LocalPlayback.coldCandidates(sync, conversation, _owner,
+              onPage: (page) => transferred += page.rows.length);
+          final matches = LocalConversationAudio.candidates(conversation, cold, ownerUid: _owner);
+          final sqlite = WalSqliteStore.opensForTesting - opens;
+          final hydrated = sync.testWals.length - warm;
+          // ignore: avoid_print
+          print('RC1 reads n=$size rollback=$rollback census=$inventory page=${page.rows.length} '
+              'summary=${summary.rows} groups=${summary.syncedGroups} playback_rows=$transferred '
+              'matches=${matches.length} ui_keys=$walRowKeyEncodes ui_sqlite=$sqlite hydrated=$hydrated cleanup=$cleanup');
+          expect(inventory, size);
+          expect(page.rows.length, size < 100 ? size - 2 : 100);
+          expect(summary.rows, size - 2);
+          expect(summary.syncedGroups, size - 2); // Undated clocks never group.
+          expect(summary.amounts.allSeconds, (size - 2) * 60);
+          expect(matches.single.timerStart, _t0);
+          expect(transferred, rollback ? size - 2 : 1);
+          expect([sqlite, walRowKeyEncodes, hydrated, cleanup], [0, 0, 0, 0]);
+        }, timeout: const Timeout(Duration(minutes: 2)));
+      }
+    }
   });
 
   group('battery-RC1 1/2', () {
@@ -362,6 +869,52 @@ void main() {
     expect(store((s) => s.rowCount), synced + active, reason: 'boot writes nothing and loses nothing');
   });
 
+  for (final mode in ['JSON', 'worker off', 'length override']) {
+    test('blocked write uses local file lengths with $mode', () async {
+      final data = Uint8List(2048);
+      final epoch = _sweepDay.millisecondsSinceEpoch ~/ 1000;
+      final row = _row(1)
+        ..timerStart = epoch - 3 * 86400
+        ..syncedAt = epoch - 2 * 86400
+        ..custodyDigest = confirmedDigest(data);
+      if (mode == 'JSON') {
+        walSqliteStoreOverride = false;
+        await WalFileManager.resetIndexStoreForTesting();
+        await WalFileManager.init();
+        await WalFileManager.saveWals([row]);
+        expect(WalFileManager.sqliteIndexActive, isFalse);
+      } else {
+        await seed([row]);
+      }
+      File('${dir.path}/${row.filePath}').writeAsBytesSync(data);
+      var probes = 0;
+      WalFileManager.sqliteWorkerForTesting.onRequestForTesting = (request) {
+        if ((request as List).first == WalSqliteOp.cleanupLengths.index) probes++;
+      };
+      addTearDown(() => WalFileManager.sqliteWorkerForTesting.onRequestForTesting = null);
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => _sweepDay,
+          periodic: (_, __) => _NoTimer(),
+          workerMutationsOff: () => mode == 'worker off',
+          walFileLength: mode == 'length override' ? (_) async => data.length : null,
+          freeDiskBytes: () async => minFreeDiskReserveBytes - 1);
+      ledgers.add(sync);
+      sync.start();
+      await sync.walReady;
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil()
+        ..localAudioRetention = 'recent'
+        ..unlimitedLocalStorageEnabled = false;
+      await sync.onAudioCodecChanged(BleAudioCodec.opus);
+      sync.setDeviceInfo('omi-1', 'Omi');
+      sync.onFrameCaptured(WalFrame(payload: [1, 2], syncKey: FrameSyncKey.fromIndex(1)));
+      await expectLater(sync.sealForRouteChange(), throwsStateError);
+      await sync.retentionSweepInFlightForTesting;
+      expect(probes, 0);
+      expect(onDisk(row), isFalse);
+    });
+  }
+
   group('history consumers reach cold rows', () {
     setUp(() => WalFileManager.warmTerminalRows = 10);
 
@@ -382,19 +935,28 @@ void main() {
       expect(sync.testWals.where((w) => w.filePath == cold.filePath).single.status, WalStatus.synced);
     });
 
-    test('native intake never takes a file another account holds in cold history (F1)', () async {
-      const name = 'audio_omibatchphone_opus_16000_1_fs320_$_t0.bin';
-      await seed([_row(0, file: name), for (var i = 1; i < 30; i++) _row(i)]);
-      File('${dir.path}/$name').writeAsBytesSync([1, 0, 0, 0, 5]);
-      SharedPreferencesUtil().uid = 'owner-b';
-      final sync = await startLedger();
-      expect(sync.nativeWalForFileName(name), isNull, reason: 'cold at boot');
-
-      await NativeRecordingIntake(sync).scan();
-      expect(store((s) => s.byFilePath(name)).map((r) => r['owner_uid']), [_owner], reason: 'never a B row');
-      expect(sync.testWals.where((w) => w.filePath == name), isEmpty, reason: 'nothing B could upload');
-      expect(File('${dir.path}/$name').existsSync(), isTrue);
-    });
+    for (final atBoot in [true, false]) {
+      test('native intake never takes a file another account holds in cold history (F1), atBoot=$atBoot', () async {
+        const name = 'audio_omibatchphone_opus_16000_1_fs320_$_t0.bin';
+        const bytes = [1, 0, 0, 0, 5];
+        final file = File('${dir.path}/$name');
+        await seed([_row(0, file: name), for (var i = 1; i < 30; i++) _row(i)]);
+        if (atBoot) file.writeAsBytesSync(bytes);
+        SharedPreferencesUtil().uid = 'owner-b';
+        // start() launches intake as soon as walReady completes. Check the cold row before that scan.
+        expect((await WalFileManager.loadWals()).where((w) => w.filePath == name), isEmpty);
+        final sync = await startLedger();
+        if (!atBoot) {
+          expect(sync.nativeWalForFileName(name), isNull);
+          file.writeAsBytesSync(bytes);
+        }
+        await sync.nativeIntake.scan();
+        expect(sync.nativeWalForFileName(name)?.ownerUid, _owner);
+        expect(store((s) => s.byFilePath(name)).map((r) => r['owner_uid']), [_owner], reason: 'never a B row');
+        expect(sync.testWals.where((w) => w.filePath == name), isEmpty, reason: 'nothing B could upload');
+        expect(file.readAsBytesSync(), bytes);
+      });
+    }
 
     test('native intake never takes a file A\'s cold row names by an old container path (R12 #5)', () async {
       const name = 'audio_omibatchphoneauto_opus_fs320_16000_1_fs320_$_t0.bin';
@@ -534,7 +1096,7 @@ void main() {
       final pager = SyncedHistoryPager(() {})..observe(sync);
       for (var read = 0; read < 5; read++) {
         await sync.coldHistoryPage(limit: 10);
-        await sync.coldHistorySummary((rows) => rows.length);
+        await sync.coldHistorySummary();
         await WalFileManager.readColdRows(const WalColdQuery(conversationId: 'conv-old'),
             exclude: sync.coldShadowKeysForTesting());
       }
@@ -569,7 +1131,7 @@ void main() {
       final sync = await startLedger();
       final pager = SyncedHistoryPager(() {})..observe(sync);
       sync.didChangeAppLifecycleState(AppLifecycleState.paused);
-      await pumpEventQueue(times: 20);
+      await sync.testWalIoQuiescent;
       SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
       final cold = rows.where((w) => w.timerStart < WalFileManager.sqliteColdBefore!).toList();
       expect(cold, isNotEmpty);
@@ -577,7 +1139,6 @@ void main() {
       await sync.applySyncedCopyRetention(); // what every upload pass ends with
       sync.evictColdHistory();
       pager.observe(sync); // SyncProvider's 10 s refresh
-      await pumpEventQueue(times: 20);
       // ignore: avoid_print
       print('M7 background: cold reads ${WalFileManager.coldReadsForTesting - reads}');
       expect(WalFileManager.coldReadsForTesting - reads, 0);
@@ -587,9 +1148,7 @@ void main() {
       await sync.applySyncedCopyRetention();
       expect(cold.where(stored), isEmpty, reason: 'the foreground sweep reaches them');
       expect(pager.summary, isNull, reason: 'a summary pass starts when a screen reads totals');
-      for (var i = 0; i < 200 && pager.summary == null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await waitForCondition(() => pager.summary != null, 'cold history summary');
       expect(pager.summary, isNotNull);
     });
 
@@ -756,9 +1315,7 @@ void main() {
       final warmFiles = sync.testWals.map((w) => w.filePath).toSet();
       var notified = 0;
       final pager = SyncedHistoryPager(() => notified++)..observe(sync);
-      for (var i = 0; i < 200 && pager.summary == null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await waitForCondition(() => pager.summary != null, 'cold history summary');
       expect(pager.summary?.rows, 250);
       expect(pager.summary?.syncedRows, 250);
       final sizes = <int>[];
@@ -1020,7 +1577,6 @@ void main() {
       await WalFileManager.resetIndexStoreForTesting();
       await WalFileManager.init();
       final asB = await startLedger();
-      await pumpEventQueue(times: 50);
       expect(store((s) => s.byFilePath(twin.filePath!)).map((r) => r['owner_uid']), isNot(contains('owner-b')));
       expect((await asB.coldHistoryPage(limit: 1000)).rows.where((w) => w.filePath == twin.filePath), isEmpty);
     });
@@ -1112,7 +1668,6 @@ void main() {
       test('the next launch, as B, stamps A\'s ownerless cold rows with A, never B', () async {
         await seedAsB();
         final asB = await startLedger();
-        await pumpEventQueue(times: 50);
         await expectHiddenFromB(asB);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
         expect(WalFileManager.pendingOwnerStamp, isEmpty, reason: 'cleared once the stamp committed');
@@ -1122,7 +1677,6 @@ void main() {
         await seedAsB();
         WalFileManager.failOwnerStampForTesting = true;
         final asB = await startLedger();
-        await pumpEventQueue(times: 50);
         await expectHiddenFromB(asB);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {null});
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'kept for the next launch');
@@ -1133,7 +1687,6 @@ void main() {
         await expectHiddenFromB(await startLedger());
         await relaunch();
         await expectHiddenFromB(await startLedger());
-        await pumpEventQueue(times: 50);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
         expect(WalFileManager.pendingOwnerStamp, isEmpty);
       });
@@ -1145,20 +1698,17 @@ void main() {
         SharedPreferencesUtil().uid = _owner;
         WalFileManager.failOwnerStampForTesting = true;
         final sync = await startLedger();
-        await pumpEventQueue(times: 50);
         sync.clearUserData();
         await WalFileManager.readColdRows(const WalColdQuery(limit: 1));
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'the stamp failed');
         WalFileManager.failOwnerStampForTesting = false;
         SharedPreferencesUtil().uid = 'owner-b';
         await sync.rehydrateForCurrentUser();
-        await pumpEventQueue(times: 50);
         await expectHiddenFromB(sync);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {null},
             reason: 'never B\'s');
         await relaunch();
         await expectHiddenFromB(await startLedger());
-        await pumpEventQueue(times: 50);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
         expect(WalFileManager.pendingOwnerStamp, isEmpty);
       });
@@ -1168,7 +1718,6 @@ void main() {
         SharedPreferencesUtil().uid = _owner;
         WalFileManager.failOwnerStampForTesting = true;
         final sync = await startLedger();
-        await pumpEventQueue(times: 50);
         WalFileManager.failOwnerStampForTesting = false;
         SharedPreferencesUtil().uid = 'owner-b';
         sync.clearUserData(ownerUid: _owner);
@@ -1185,7 +1734,6 @@ void main() {
         SharedPreferencesUtil().uid = _owner;
         WalFileManager.failOwnerStampForTesting = true; // A's own load stamp fails: the rows stay ownerless
         final sync = await startLedger();
-        await pumpEventQueue(times: 50);
         WalFileManager.failOwnerStampForTesting = false;
         sync.clearUserData();
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'recorded before any await');
@@ -1205,7 +1753,6 @@ void main() {
         SharedPreferencesUtil().uid = 'owner-b';
         WalFileManager.failOwnerStampForTesting = true; // the launch stamp fails: the row stays ownerless
         final asB = await startLedger();
-        await pumpEventQueue(times: 50);
         await asB.purgeAccountWals('owner-b');
         expect(File('${dir.path}/${rows[3].filePath}').existsSync(), isTrue, reason: 'A\'s audio, not B\'s');
         expect(stored(rows[3]), isTrue);
@@ -1231,7 +1778,6 @@ void main() {
           await WalFileManager.resetIndexStoreForTesting();
           await WalFileManager.init();
           final asB = await startLedger();
-          await pumpEventQueue(times: 50);
           final names = {for (final w in rows) w.filePath};
           expect((await asB.getAllWals()).where((w) => names.contains(w.filePath)), isEmpty,
               reason: 'Offline Sync lists and plays only these rows');
@@ -1282,7 +1828,7 @@ void main() {
   group('confirmed-copy reclaim and cold rows', () {
     setUp(() async {
       WalFileManager.warmTerminalRows = 10;
-      SharedPreferences.setMockInitialValues({'uid': _owner, 'autoRemoveSyncedCopies': false});
+      SharedPreferences.setMockInitialValues({'uid': _owner, 'unlimitedLocalStorageEnabled': true});
       await SharedPreferencesUtil.init();
     });
 
@@ -1303,6 +1849,8 @@ void main() {
         return !enabled;
       });
       expect(sync.testWals, hasLength(10));
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
       enabled = true;
       final removed = await sync.applySyncedCopyRetention();
       expect(hydrate, isNotNull, reason: 'the hydrate started mid-pass');
@@ -1330,6 +1878,8 @@ void main() {
       await seed(rows, files: true);
       var enabled = false;
       final sync = await startLedger(existingRetentionOff: () async => !enabled);
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
       enabled = true;
       expect(await sync.applySyncedCopyRetention(), rows.length);
       final cold = (await WalFileManager.readColdRows(const WalColdQuery())).rows.map((r) => r.$2).toList();

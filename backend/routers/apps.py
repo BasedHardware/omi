@@ -42,6 +42,7 @@ from utils.executors import (
     start_background_task,
     submit_with_context,
 )
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
 from utils.http_client import (
     UnsafeWebhookURLError,
     get_pinned_delivery_client,
@@ -116,6 +117,7 @@ from models.persona_sources import (
 )
 from database.webhook_health import clear_app_webhook_health
 from database.auth import get_user_from_uid
+from database.redis_claims import claim_key
 from database.redis_db import (
     request_deadline_redis_client,
     get_generic_cache,
@@ -1091,6 +1093,12 @@ def get_popular_apps_endpoint(
     return _project_payment_links([app_list_item(app, uid) for app in filtered_apps], http_request, uid)
 
 
+def _author_name(user: dict) -> str:
+    """The author stored on a new app. App requires a string; display_name and email can both be null."""
+    email = user.get('email')
+    return user.get('display_name') or (email.split('@')[0] if email else None) or 'Anonymous'
+
+
 @router.post('/v1/apps', tags=['v1'], response_model=AppCreateResponse)
 @max_part_size(APP_IMAGE_MAX_PART_SIZE)
 def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depends(auth.get_current_user_uid)):
@@ -1103,10 +1111,8 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
     data['uid'] = uid
     if not data.get('author') and not data.get('email'):
         user = get_user_from_uid(uid) or {}
-        email = user.get('email')
-        # author is required + non-null on AppCreate; display_name/email can both be null.
-        data['author'] = user.get('display_name') or (email.split('@')[0] if email else None) or 'Anonymous'
-        data['email'] = email
+        data['author'] = _author_name(user)
+        data['email'] = user.get('email')
     if not data.get('is_paid'):
         data['is_paid'] = False
     else:
@@ -1195,7 +1201,7 @@ async def create_persona(
     data['uid'] = uid
     data['capabilities'] = ['persona']
     user = await run_blocking(db_executor, get_user_from_uid, uid) or {}
-    data['author'] = user.get('display_name', '')
+    data['author'] = _author_name(user)
     data['email'] = user.get('email')
 
     if 'username' not in data or data['username'] == '' or data['username'] is None:
@@ -1290,12 +1296,13 @@ async def update_persona(
     built_from = {**persona, **edit_sources(persona, update_dict, requested_sources)}
     choice = built_from.get('private_sources')
     generated: dict[str, str] = {}
+    # The prompt first: it reads the conversations, and without them nothing is generated.
+    if connects_omi:
+        generated['persona_prompt'] = await generate_persona_prompt(uid, built_from)
     if describe:
         generated['description'] = await run_blocking(
             llm_executor, generate_persona_desc, uid, update_dict['name'], choice
         )
-    if connects_omi:
-        generated['persona_prompt'] = await generate_persona_prompt(uid, built_from)
 
     saved = await run_blocking(
         db_executor,
@@ -1421,14 +1428,14 @@ async def get_or_create_user_persona(uid: str = Depends(auth.get_current_user_ui
     # Create persona data
     persona_data = {
         'id': persona_id,
-        'name': user.get('display_name', 'My Persona'),
+        'name': user.get('display_name') or 'My Persona',
         'username': await run_blocking(
             db_executor, increment_username, (user.get('display_name') or 'MyPersona').replace(' ', '').lower()
         ),
-        'description': f"This is {user.get('display_name', 'my')} personal AI clone.",
+        'description': f"This is {user.get('display_name') or 'my'} personal AI clone.",
         'image': '',  # Empty image as specified in the task
         'uid': uid,
-        'author': user.get('display_name', ''),
+        'author': _author_name(user),
         'email': user.get('email', ''),
         'approved': False,
         'status': 'under-review',
@@ -1674,7 +1681,7 @@ def issue_zapier_connection(app_id: str, request: Request):
     if ttl <= 0:
         raise HTTPException(status_code=401, detail='Zapier setup credential expired')
     try:
-        consumed = request_deadline_redis_client().set(nonce_key(claims), '1', nx=True, ex=ttl)
+        consumed = claim_key(request_deadline_redis_client(), nonce_key(claims), ttl)
     except RedisError:
         raise HTTPException(status_code=503, detail='Zapier exchange is unavailable') from None
     if not consumed:
@@ -2393,6 +2400,9 @@ async def update_omi_persona_connected_accounts(uid: str):
 # ******************************************************
 
 
+_MCP_UNAVAILABLE = 'MCP server is temporarily unavailable. Please try again shortly.'
+
+
 class McpServerRequest(PydanticBaseModel):
     name: str
     mcp_server_url: str
@@ -2438,10 +2448,13 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
     logo_url = await fetch_brandfetch_logo(domain) or ''
 
     app_id = str(ULID())
-    user = await run_blocking(db_executor, get_user_from_uid, uid)
+    user = await run_blocking(db_executor, get_user_from_uid, uid) or {}
 
     # Check for OAuth metadata
-    oauth_meta = await discover_oauth_metadata(server_url)
+    try:
+        oauth_meta = await discover_oauth_metadata(server_url, uid=uid)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
 
     if oauth_meta and oauth_meta.get('authorization_endpoint'):
         # OAuth required — register client and return auth URL
@@ -2455,8 +2468,13 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
         if oauth_meta.get('registration_endpoint'):
             try:
                 client_info = await register_oauth_client(
-                    oauth_meta['registration_endpoint'], redirect_uri, scopes=oauth_meta.get('scopes_supported')
+                    oauth_meta['registration_endpoint'],
+                    redirect_uri,
+                    scopes=oauth_meta.get('scopes_supported'),
+                    uid=uid,
                 )
+            except (DeliveryBlocked, DeliveryCheckUnavailable):
+                raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
             except HTTPException:
                 raise
             except Exception as e:
@@ -2496,7 +2514,7 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
             'description': app_description,
             'image': logo_url,
             'uid': uid,
-            'author': user.get('display_name', ''),
+            'author': _author_name(user),
             'email': user.get('email', ''),
             'private': True,
             'approved': False,
@@ -2527,7 +2545,9 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
     else:
         # No OAuth — discover tools directly
         try:
-            tools = await discover_mcp_tools(server_url)
+            tools = await discover_mcp_tools(server_url, uid=uid)
+        except (DeliveryBlocked, DeliveryCheckUnavailable):
+            raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
         except McpAuthenticationRequired as e:
             raise HTTPException(status_code=422, detail='MCP server requires authentication') from e
         except HTTPException:
@@ -2548,7 +2568,7 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
             'description': app_description,
             'image': logo_url,
             'uid': uid,
-            'author': user.get('display_name', ''),
+            'author': _author_name(user),
             'email': user.get('email', ''),
             'private': True,
             'approved': False,
@@ -2607,7 +2627,10 @@ async def mcp_oauth_callback(code: str, state: str):
             oauth_tokens['client_id'],
             oauth_tokens.get('client_secret'),
             code_verifier=oauth_tokens.get('code_verifier'),
+            uid=uid,
         )
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        return HTMLResponse(f'<html><body><h1>{_MCP_UNAVAILABLE}</h1></body></html>', status_code=503)
     except Exception as e:
         logger.error(f"Token exchange failed: {e}")
         return HTMLResponse(
@@ -2623,7 +2646,9 @@ async def mcp_oauth_callback(code: str, state: str):
 
     # Discover tools with the new access token
     try:
-        tools = await discover_mcp_tools(server_url, token_data['access_token'])
+        tools = await discover_mcp_tools(server_url, token_data['access_token'], uid=uid)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        return HTMLResponse(f'<html><body><h1>{_MCP_UNAVAILABLE}</h1></body></html>', status_code=503)
     except Exception as e:
         logger.error(f"Tool discovery failed: {e}")
         return HTMLResponse(
@@ -2704,7 +2729,10 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
     if not server_url or not tokens.get('client_id') or not tokens.get('redirect_uri'):
         raise HTTPException(status_code=422, detail='App is not an OAuth MCP server app')
 
-    oauth_meta = await discover_oauth_metadata(server_url)
+    try:
+        oauth_meta = await discover_oauth_metadata(server_url, uid=uid)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
     if not oauth_meta or not oauth_meta.get('authorization_endpoint'):
         raise HTTPException(status_code=502, detail='MCP server authorization is unavailable')
     try:
@@ -2752,7 +2780,9 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
     access_token = oauth_tokens.get('access_token') if oauth_tokens else None
 
     try:
-        tools = await discover_mcp_tools(server_url, access_token)
+        tools = await discover_mcp_tools(server_url, access_token, uid=uid)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
     except PermissionError:
         # Try token refresh
         if (
@@ -2770,7 +2800,10 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
                     old_refresh_token,
                     oauth_tokens['client_id'],
                     oauth_tokens.get('client_secret'),
+                    uid=uid,
                 )
+            except (DeliveryBlocked, DeliveryCheckUnavailable):
+                raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
             except (httpx.HTTPError, UnsafeWebhookURLError, ValueError, KeyError) as refresh_err:
                 status_part = (
                     f' status={refresh_err.response.status_code}'
@@ -2829,7 +2862,9 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
                     raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
 
             try:
-                tools = await discover_mcp_tools(server_url, effective_access_token)
+                tools = await discover_mcp_tools(server_url, effective_access_token, uid=uid)
+            except (DeliveryBlocked, DeliveryCheckUnavailable):
+                raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
             except PermissionError:
                 raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
             except HTTPException:
@@ -2952,6 +2987,7 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
             for pinned_url, pin_kwargs in pinned_targets:
                 try:
                     async with get_webhook_semaphore():
+                        await check_delivery(uid, event_type='app_setup')
                         res = await client.get(
                             pinned_url,
                             headers=pin_kwargs['headers'],
@@ -2959,6 +2995,10 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                             follow_redirects=False,
                         )
                     break
+                except (DeliveryBlocked, DeliveryCheckUnavailable):
+                    raise HTTPException(
+                        status_code=503, detail='App setup is temporarily unavailable. Please try again shortly.'
+                    ) from None
                 except (UnsafeWebhookURLError, httpx.InvalidURL):
                     # InvalidURL: a malformed developer URL that survived pinning (e.g. illegal
                     # characters in the path) must not 500 — it is an app misconfiguration,

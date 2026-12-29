@@ -18,6 +18,7 @@ import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/conversation_detail/widgets/transcript_line_menu.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/pages/conversation_detail/transcript_unavailable.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_meta.dart';
 import 'package:omi/pages/conversation_detail/widgets.dart'
     show ProcessingSurface, conversationProgressLabel, transcriptProcessingSurface, transcriptStillProcessing;
@@ -392,7 +393,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       onSave: (newText) {
         saved = true;
         PlatformManager.instance.analytics.editSegmentTextSaved();
-        provider.saveEditingSegmentText(segmentIndex, newText);
+        provider.saveEditingSegmentText(segment.id, newText);
       },
       onDismissed: () {
         if (!saved) PlatformManager.instance.analytics.editSegmentTextCancelled();
@@ -618,7 +619,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
             final photos = conversation.photos;
 
             Widget? empty;
-            if (segments.isEmpty && photos.isEmpty) {
+            if (provider.transcriptUnavailable) {
+              empty = TranscriptReadError(onRetry: () => provider.refreshConversation(trackLoad: true));
+            } else if (segments.isEmpty && photos.isEmpty) {
               empty = _pendingTranscriptState(context, provider, conversation) ??
                   Padding(
                     padding: const EdgeInsets.only(top: OmiSpacing.xxl),
@@ -634,7 +637,21 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
             }
             final tail = widget.livePreviewTail?.call(conversation, empty);
             // No list of its own: the page's header stays where it is.
-            if (tail == null && empty != null) return ConversationScrollingHeaderPinned(child: empty);
+            if (tail == null && empty != null) {
+              // Large text can make the header taller than the page, so there the two scroll together.
+              if (isLargeText(context)) {
+                return ListView(
+                  padding: EdgeInsets.only(
+                    top: ConversationScrollingHeader.insetOf(context),
+                    bottom: detailFloatingBarHeight +
+                        detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom,
+                            besideStrip: OmiPanes.besideStrip(context)),
+                  ),
+                  children: [empty],
+                );
+              }
+              return ConversationScrollingHeaderPinned(child: empty);
+            }
 
             final selection = _selection;
             // A bar pinned above the lines holds the page's header in place too; otherwise the
@@ -648,6 +665,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
                     provider.offerSpeakerSummaryRefresh;
                 return ConversationScrollingHeaderPinned(
                   pinned: barPinned,
+                  yieldsToLargeText: true,
                   child: Column(
                     children: [
                       SpeakerSummaryAction(provider: provider),
@@ -666,10 +684,16 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
                         builder: (context, _) {
                           final outcome = _outcome.outcome;
                           if (outcome == null) return const SizedBox.shrink();
-                          return SpeakerTagOutcomeCard(
+                          final card = SpeakerTagOutcomeCard(
                             outcome: outcome,
                             onClose: _outcome.dismiss,
                             onReview: () => _reviewEarlierMatches(outcome),
+                          );
+                          if (!isLargeText(context)) return card;
+                          // Room is left for the lines the card is about.
+                          return ConstrainedBox(
+                            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.35),
+                            child: SingleChildScrollView(primary: false, child: card),
                           );
                         },
                       ),
@@ -714,7 +738,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         // What the page's floating bar and the fade above it cover at the foot of the list. While
         // audio plays the player is two rows tall, and the foot grows with it.
         final expandedExtra = controller?.playerExpanded == true ? kDetailPlayerExpandedExtra : 0.0;
-        final barReach = detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom) +
+        final barReach = detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom,
+                besideStrip: OmiPanes.besideStrip(context)) +
             detailFloatingBarHeight +
             expandedExtra +
             _barFade;
