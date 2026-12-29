@@ -26,13 +26,14 @@ func TestHeldDeferredPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases []struct {
-		Name            string
-		Limit           int
-		Marked          int
-		Ages            []any
-		IDs             []string
-		Next            any
-		Skipped, Capped float64
+		Name    string   `json:"name"`
+		Limit   int      `json:"limit"`
+		Marked  int      `json:"marked"`
+		Ages    []any    `json:"ages"`
+		IDs     []string `json:"ids"`
+		Next    any      `json:"next"`
+		Skipped float64  `json:"skipped"`
+		Capped  float64  `json:"capped"`
 	}
 	if err = json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)

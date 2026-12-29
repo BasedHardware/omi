@@ -43,43 +43,56 @@ func heldDeferred(value any, now float64) bool {
 	return at > now-86400 && at <= now+60
 }
 
+type heldScan struct {
+	capture float64
+	segment string
+	skipped int
+	oldest  float64
+}
+
+func (s *heldScan) allDeferred(rows []HeldJob, now float64) bool {
+	offered, deferred := false, false
+	for i, row := range rows {
+		if row.ID == "" {
+			continue
+		}
+		s.capture, s.segment = heldNumber(row.Data["capture_at"]), row.ID
+		if heldDeferred(row.Data["local_replay_refused_at"], now) {
+			rows[i].Deferred, deferred = true, true
+			s.skipped++
+			if s.capture > 0 {
+				s.oldest = max(s.oldest, now-s.capture)
+			}
+		} else {
+			offered = true
+		}
+	}
+
+	return deferred && !offered
+}
+
+// AvailableHeldPage skips deferred jobs and follows the last owned cursor past empty pages.
 func AvailableHeldPage(read HeldPage, clock func() time.Time, observe func(int, float64, bool)) HeldPage {
 	return func(ctx context.Context, c apix.Call, limit int, capture float64, segment string) ([]HeldJob, error) {
 		now := float64(clock().UnixMicro()) / 1e6
-		skipped, oldest := 0, 0.0
+		scan := heldScan{capture: capture, segment: segment}
 		var last []HeldJob
 		for range heldScanPages {
-			rows, err := read(ctx, c, limit, capture, segment)
+			rows, err := read(ctx, c, limit, scan.capture, scan.segment)
 			if err != nil {
 				return nil, err
 			}
 			if len(rows) == 0 {
-				observe(skipped, oldest, false)
+				observe(scan.skipped, scan.oldest, false)
 				return last, nil
 			}
-			offered, deferred := false, false
-			for i, row := range rows {
-				if row.ID == "" {
-					continue
-				}
-				capture, segment = heldNumber(row.Data["capture_at"]), row.ID
-				if heldDeferred(row.Data["local_replay_refused_at"], now) {
-					rows[i].Deferred, deferred = true, true
-					skipped++
-					if capture > 0 {
-						oldest = max(oldest, now-capture)
-					}
-				} else {
-					offered = true
-				}
-			}
-			if offered || !deferred || len(rows) < limit {
-				observe(skipped, oldest, false)
+			if !scan.allDeferred(rows, now) || len(rows) < limit {
+				observe(scan.skipped, scan.oldest, false)
 				return rows, nil
 			}
 			last = rows
 		}
-		observe(skipped, oldest, true)
+		observe(scan.skipped, scan.oldest, true)
 		return last, nil
 	}
 }

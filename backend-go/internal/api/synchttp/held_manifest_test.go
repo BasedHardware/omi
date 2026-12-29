@@ -78,11 +78,22 @@ func TestHeldPhonePassReadsEachJobOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body := heldResponse(rows, 100).Body.(fields)
-		if len(body["units"].([]fields)) == 0 || body["next_cursor"] == nil {
+		body, ok := heldResponse(rows, 100).Body.(fields)
+		if !ok {
+			t.Fatal("missing response")
+		}
+		units, ok := body["units"].([]fields)
+		if !ok {
+			t.Fatal("missing units")
+		}
+		cursor, ok := body["next_cursor"].(string)
+		if !ok || len(units) == 0 || cursor == "" {
 			break
 		}
-		capture, segment, _ = heldCursor(body["next_cursor"].(string))
+		capture, segment, ok = heldCursor(cursor)
+		if !ok {
+			t.Fatal(cursor)
+		}
 	}
 	if reads != 16000 || segment != last {
 		t.Fatal(reads, segment, last)
