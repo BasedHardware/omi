@@ -444,3 +444,29 @@ def test_snapshot_identity(pair, when):
     at = snapshot.create_time if when == 'equal' else DAY
     assert copy_decision({'erases_voice_samples': True, 'accepted': at}, row.created) == 'prior_or_uncertain'
     assert 'created' not in row
+
+
+@pytest.mark.asyncio
+async def test_live_home_uses_no_copy_probes(pair, monkeypatch):
+    arm = pair.old
+    monkeypatch.setattr(service, 'enqueue', Mock())
+    monkeypatch.setattr(service, 'drain_processing', AsyncMock())
+    monkeypatch.setattr(service.models, 'require_current_generated_compute', Mock())
+    monkeypatch.setattr(service.models, 'outline', lambda *args: '')
+    arm.coll.document('live').set(recording('live', DAY, 12))
+    await service.reconcile(arm.user.id, background=False)
+    card = next(s.id for s in arm.coll.stream() if s.to_dict().get('v3_derived'))
+    query = type(arm.coll.where(filter=FieldFilter('started_at', '>=', DAY)))
+    stream, probes = query.stream, []
+
+    def count_probe(self, *args, **kwargs):
+        if self._limit == 65:
+            probes.append(self)
+        return stream(self, *args, **kwargs)
+
+    monkeypatch.setattr(query, 'stream', count_probe)
+    async with client_for(arm.user.id, monkeypatch) as client:
+        response = await client.get('/v1/conversations?limit=10&include_discarded=true')
+    assert response.status_code == 200
+    assert card in {row['id'] for row in response.json()}
+    assert not probes

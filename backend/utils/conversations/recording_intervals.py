@@ -75,7 +75,9 @@ def _timed(row):
 
 def evidence(uid, rows, *, client=None, budget=None, cards=False):
     """None means incomplete. Two separate queries include documents that lack the other field."""
-    targets = [r for r in rows if has_sync(r) or (cards and r.get('v3_recording_ids'))]
+    targets = [
+        r for r in rows if has_sync(r) or (cards and 'transcript_segments' not in r and r.get('v3_recording_ids'))
+    ]
     if not targets:
         return {}
 
