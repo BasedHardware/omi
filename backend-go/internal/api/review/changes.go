@@ -17,6 +17,8 @@ import (
 // Capture describes the original lines still visible on one journal source.
 type Capture struct {
 	Cut bool
+	// Removed tells a cut by a removed recording from a card that cannot be verified.
+	Removed bool
 	// Keeps reports whether every correction still has its line. moved says that lines may have
 	// changed places since.
 	Keeps func(corrections []map[string]any, moved bool) bool
