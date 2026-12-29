@@ -350,7 +350,8 @@ def test_regional_metadata_attempts_have_fixed_purposes(monkeypatch, module, pur
     usage.instrument_storage_session(session, 'private-synthetic')
     calls = Mock()
     monkeypatch.setattr(usage, 'REGIONAL_METADATA', calls)
-    frame = SimpleNamespace(f_globals={'__name__': module}, f_back=None)
+    code = SimpleNamespace(co_name='read')
+    frame = SimpleNamespace(f_globals={'__name__': module}, f_code=code, f_back=None)
     monkeypatch.setattr(usage, 'inspect', SimpleNamespace(currentframe=lambda: frame))
     base = 'https://storage.googleapis.com/storage/v1/b/'
     for suffix in (
@@ -362,3 +363,19 @@ def test_regional_metadata_attempts_have_fixed_purposes(monkeypatch, module, pur
         assert session.send(SimpleNamespace(method='GET', url=base + suffix)) == 'ok'
     calls.labels.assert_called_once_with(purpose)
     calls.labels.return_value.inc.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    'consumer,purpose',
+    [
+        ('utils.batch_pipeline.live', 'admission'),
+        ('utils.batch_pipeline.record_seal_repair', 'repair'),
+        ('utils.batch_pipeline.record_lease_append', 'repair'),
+    ],
+)
+def test_regional_purpose_names_the_consumer_of_the_retained_walker(consumer, purpose):
+    def frame(module, name, back=None):
+        return SimpleNamespace(f_globals={'__name__': module}, f_code=SimpleNamespace(co_name=name), f_back=back)
+
+    walker = frame('utils.batch_pipeline.live', 'retained_record_units', frame(consumer, 'read'))
+    assert usage._regional_purpose(walker) == purpose
