@@ -8,6 +8,7 @@ from typing import Any
 from prometheus_client import Counter
 
 from config.conversations_v3 import released_audio_purge_paused
+from database import conversation_finalization_jobs
 from database import conversation_merge_jobs as store, conversation_merge_policy, kept_originals, legal_holds
 from database import raw_live_routes
 from database.listen_audio_writers import REVISIONS
@@ -42,6 +43,38 @@ class MergeLeaseLost(RuntimeError):
 
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:
     return store.admit(uid, conversation_ids, reprocess, firestore_client=firestore_client)
+
+
+def get_status(uid: str, job_id: str) -> dict | None:
+    job = conversation_finalization_jobs.get_finalization_job(job_id)
+    if not job or job.get('kind') != store.KIND or job.get('uid') != uid:
+        return None
+    # Firestore TTL deletion can lag the retention deadline.
+    expires_at = job.get('expires_at')
+    if expires_at is not None and expires_at <= datetime.now(timezone.utc):
+        return None
+
+    # Go records rollbacks as completed. Python records rollbacks and holds as dead_letter.
+    if job.get('phase') in ('rolled_back', store.HELD):
+        state = outcome = job['phase']
+    elif job['status'] == 'completed':
+        state, outcome = 'completed', 'success'
+    elif job['status'] == 'dead_letter':
+        state, outcome = 'dead_letter', 'failed'
+    else:
+        state = 'queued' if job['status'] == 'queued' else 'running'
+        outcome = 'unknown'
+    return {
+        'job_id': job_id,
+        'state': state,
+        'terminal': outcome != 'unknown',
+        'outcome': outcome,
+        'failure_code': job.get('failure_code'),
+        'source_conversation_ids': job['conversation_ids'],
+        'merged_conversation_id': job['merge_target_id'],
+        'updated_at': job.get('updated_at'),
+        'settled_at': job.get('settled_at'),
+    }
 
 
 def checkpoint(job_id: str, epoch: int, phase: str | None = None) -> None:

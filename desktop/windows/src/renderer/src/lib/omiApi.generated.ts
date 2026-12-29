@@ -4124,10 +4124,23 @@ export interface MergeConversationsRequest {
 
 export interface MergeConversationsResponse {
   conversation_ids: Array<string>;
+  job_id?: string | null;
   merged_conversation_id?: string | null;
   message?: string;
   status?: string;
   warning?: string | null;
+}
+
+export interface MergeJobStatusResponse {
+  failure_code: string | null;
+  job_id: string;
+  merged_conversation_id: string;
+  outcome: "success" | "rolled_back" | "held" | "failed" | "unknown";
+  settled_at: string | null;
+  source_conversation_ids: Array<string>;
+  state: "queued" | "running" | "completed" | "rolled_back" | "held" | "dead_letter";
+  terminal: boolean;
+  updated_at: string | null;
 }
 
 export interface Message {
@@ -7879,6 +7892,7 @@ export interface OmiApiSchemas {
   "MentorNotificationSettingsUpdate": MentorNotificationSettingsUpdate;
   "MergeConversationsRequest": MergeConversationsRequest;
   "MergeConversationsResponse": MergeConversationsResponse;
+  "MergeJobStatusResponse": MergeJobStatusResponse;
   "Message": Message;
   "MessageConversation": MessageConversation;
   "MessageConversationStructured": MessageConversationStructured;
@@ -9461,6 +9475,17 @@ export interface OmiApiPaths {
       responses: {
         "200": MergeConversationsResponse;
         "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/conversations/merge/{job_id}": {
+    get: {
+      operationId: "get_merge_job_status_v1_conversations_merge__job_id__get";
+      responses: {
+        "200": MergeJobStatusResponse;
+        "401": void;
+        "404": void;
         "422": HTTPValidationError;
       };
     };
@@ -16676,6 +16701,25 @@ export async function merge_conversations_v1_conversations_merge_post(header: { 
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function get_merge_job_status_v1_conversations_merge__job_id__get(path: { job_id: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<MergeJobStatusResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/conversations/merge/${path.job_id}`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();

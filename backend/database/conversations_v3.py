@@ -4207,7 +4207,9 @@ def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', pr
     return run_preloaded_transaction_with_contention_retry(client, begin)
 
 
-def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False, retry=False, firestore_client=None):
+def update_early_name(
+    uid, cid, wake, *, attempt=None, result=None, refund=False, retry=False, rewrites=True, firestore_client=None
+):
     """Only the waiting task may claim. Only its exact input may publish or refund."""
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
@@ -4276,11 +4278,11 @@ def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False
             if words < policy.MIN_TASK_WORDS:
                 return {}
             state.pop('wake')
-            if not policy.name_due(words, state.get('words', 0)):
+            if not policy.name_due(words, state.get('words', 0), rewrites):
                 # Count from the last saved name, even across several additions.
                 state['covered'] = revision
                 tx.update(ref, {policy.EARLY_NAME: state})
-                return {}
+                return {'held': policy.name_due(words, state.get('words', 0))}
             state['attempt'] = [revision, words]
             state.setdefault('first_due', due)
             tx.update(ref, {policy.EARLY_NAME: state})
