@@ -1533,7 +1533,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'บันทึกไว้ในโทรศัพท์เครื่องนี้ ส่งเฉพาะไปยังผู้ให้บริการถอดเสียงของคุณเท่านั้น';
+      'คีย์ API จะจัดเก็บไว้ในโทรศัพท์เครื่องนี้และส่งไปยังผู้ให้บริการถอดเสียงของคุณ';
 
   @override
   String get host => 'Host';
@@ -13974,7 +13974,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'สรุปนี้เขียนบน iPhone เครื่องนี้ด้วย';
 
   @override
-  String get onDeviceWhyNoSummary => 'คุณเก็บทุกอย่างไว้บนโทรศัพท์เครื่องนี้ จึงไม่มีสรุป';
+  String get onDeviceWhyNoSummary => 'ไม่มีสรุปเพราะปิดการสรุปข้อความที่ถอดเสียงบนอุปกรณ์ไว้';
 
   @override
   String get onDeviceWhyCloudTitle => 'ทำไม Omi Cloud จึงเขียนสรุปนี้';
@@ -13994,10 +13994,11 @@ class AppLocalizationsTh extends AppLocalizations {
   String get onDeviceRedoHint => 'อัปเกรดเป็น Omi Pro เพื่อแยกผู้พูดและเพิ่มความแม่นยำ';
 
   @override
-  String get onDeviceKeepEverything => 'เก็บทุกอย่างไว้บนโทรศัพท์เครื่องนี้';
+  String get onDeviceKeepEverything => 'ข้ามการสรุปข้อความที่ถอดเสียงบนอุปกรณ์';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'เฉพาะบันทึกคำพูด ไม่มีสรุป';
+  String get onDeviceKeepEverythingSubtitle =>
+      'ข้อความที่ถอดเสียงบนอุปกรณ์จะไม่มีสรุปอัตโนมัติ Omi ยังอาจได้รับเสียงจากการถอดเสียงสดและการซิงค์บนคลาวด์ รวมถึงข้อความเมื่อคุณแชท แก้ไข หรือปิดการตั้งค่านี้';
 
   @override
   String get onDeviceAfterLiveHours => 'เมื่อคุณถึงขีดจำกัด';
@@ -18371,4 +18372,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi ไม่สามารถอัปโหลดไฟล์ในรูปแบบนี้ได้ กรุณาติดต่อฝ่ายสนับสนุนเพื่อขอความช่วยเหลือ';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

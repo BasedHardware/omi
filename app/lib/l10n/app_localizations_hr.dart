@@ -1542,7 +1542,8 @@ class AppLocalizationsHr extends AppLocalizations {
   String get enterApiKey => 'Unesite svoj API ključ';
 
   @override
-  String get storedLocallyNeverShared => 'Spremljeno na ovom telefonu. Šalje se samo tvojem pružatelju transkripcije.';
+  String get storedLocallyNeverShared =>
+      'API ključ sprema se na ovaj telefon i šalje vašem pružatelju usluge prijepisa.';
 
   @override
   String get host => 'Domaćin';
@@ -14077,7 +14078,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'I sažetak je napisan na ovom iPhoneu.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Sve čuvate na ovom telefonu pa nema sažetka.';
+  String get onDeviceWhyNoSummary => 'Sažeci za prijepise izrađene na uređaju su isključeni pa nema sažetka.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Zašto je Omi Cloud napisao ovaj sažetak';
@@ -14097,10 +14098,11 @@ class AppLocalizationsHr extends AppLocalizations {
   String get onDeviceRedoHint => 'Nadogradite na Omi Pro za razdvajanje govornika i veću točnost';
 
   @override
-  String get onDeviceKeepEverything => 'Sve čuvaj na ovom telefonu';
+  String get onDeviceKeepEverything => 'Preskoči sažetke prijepisa izrađenih na uređaju';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Samo transkripti, bez sažetaka';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Za prijepise na uređaju ne izrađuju se automatski sažeci. Omi i dalje može primati zvuk pri prijepisu uživo i sinkronizaciji s oblakom, a tekst tijekom čavrljanja, uređivanja ili nakon isključivanja ove postavke.';
 
   @override
   String get onDeviceAfterLiveHours => 'Kada dosegnete svoje ograničenje';
@@ -18511,4 +18513,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi nije mogao učitati datoteku u ovom formatu. Za pomoć kontaktiraj podršku.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

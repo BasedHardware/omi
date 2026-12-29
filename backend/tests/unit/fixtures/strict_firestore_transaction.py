@@ -284,6 +284,7 @@ class StrictFirestoreDocument:
                 ],
                 ['processing_tier'],
                 ['cloud_admission_grace', 'first_device_paired_at'],
+                ['cloud_admission_grace', 'first_device_paired_at', 'pendant_use_by_v1'],
                 ['deleted'],
                 ['deleted', 'discarded', 'sync_merged_into'],
                 ['action_item_refresh', 'structured.action_items', 'deleted', 'discarded', 'sync_relevance_user_kept'],

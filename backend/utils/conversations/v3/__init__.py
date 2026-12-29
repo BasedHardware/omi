@@ -22,6 +22,20 @@ def bind_request_log_trace(headers: Mapping[bytes, bytes]) -> Iterator[None]:
         _REQUEST_TRACE_ID.reset(token)
 
 
+# A sweep task can drain other owed rows for the same owner. Carry its origin
+# across executor hops and through the tasks it schedules, scoped to this delivery.
+sweep_delivery = ContextVar('v3_sweep_delivery', default=False)
+
+
+@contextmanager
+def delivery_origin(origin):
+    token = sweep_delivery.set(origin == 'sweep')
+    try:
+        yield
+    finally:
+        sweep_delivery.reset(token)
+
+
 def request_log_trace_id() -> str:
     return _REQUEST_TRACE_ID.get()
 

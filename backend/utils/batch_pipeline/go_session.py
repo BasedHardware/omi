@@ -559,9 +559,10 @@ def reserve_audio() -> int:
     return seconds
 
 
-def claim_audio(limit: int = AUDIO_CLAIM_LIMIT) -> list[tuple[str, str]]:
+def claim_audio(limit: int = AUDIO_CLAIM_LIMIT) -> tuple[list[tuple[str, str]], bool]:
     # Empty subject. Owner proofs require a nonempty uid.
-    claims = _session_call(AUDIO_CLAIM_PATH, '', {'limit': limit}).get('sessions')
+    reply = _session_call(AUDIO_CLAIM_PATH, '', {'limit': limit})
+    claims = reply.get('sessions')
     if not isinstance(claims, list) or len(claims) > limit:
         raise GoAdmissionUnavailable('invalid audio claims')
     result = []
@@ -571,7 +572,7 @@ def claim_audio(limit: int = AUDIO_CLAIM_LIMIT) -> list[tuple[str, str]]:
         ):
             raise GoAdmissionUnavailable('invalid audio target')
         result.append((claim['uid'], claim['session']))
-    return result
+    return result, reply.get('more') is True
 
 
 def hand_back_audio(uid, session):

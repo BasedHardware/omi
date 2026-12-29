@@ -1542,7 +1542,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Захавана на гэтым тэлефоне. Адпраўляецца толькі вашаму пастаўшчыку транскрыпцыі.';
+      'Ключ API захоўваецца на гэтым тэлефоне і адпраўляецца вашаму правайдару расшыфроўкі.';
 
   @override
   String get host => 'Хост';
@@ -14077,7 +14077,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Зводка таксама створана на гэтым iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Вы захоўваеце ўсё на гэтым тэлефоне, таму зводкі няма.';
+  String get onDeviceWhyNoSummary => 'Для расшыфровак на тэлефоне зводкі выключаны, таму зводкі няма.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Чаму гэту зводку напісаў Omi Cloud';
@@ -14097,10 +14097,11 @@ class AppLocalizationsBe extends AppLocalizations {
   String get onDeviceRedoHint => 'Перайдзіце на Omi Pro для падзелу суразмоўцаў і большай дакладнасці';
 
   @override
-  String get onDeviceKeepEverything => 'Захоўваць усё на гэтым тэлефоне';
+  String get onDeviceKeepEverything => 'Без зводак для расшыфровак на тэлефоне';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Толькі стэнаграмы, без зводак';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Для расшыфровак на тэлефоне зводкі не ствараюцца аўтаматычна. Omi па-ранейшаму можа атрымліваць гук пры расшыфроўцы ў рэальным часе і воблачнай сінхранізацыі, а тэкст у чаце, пры праўках і пасля выключэння гэтай налады.';
 
   @override
   String get onDeviceAfterLiveHours => 'Калі вы дасягнеце ліміту';
@@ -18500,4 +18501,7 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi не змог загрузіць файл у гэтым фармаце. Звярніцеся ў службу падтрымкі за дапамогай.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

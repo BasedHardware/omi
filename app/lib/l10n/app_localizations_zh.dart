@@ -1518,7 +1518,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get enterApiKey => '输入您的 API 密钥';
 
   @override
-  String get storedLocallyNeverShared => '保存在这部手机上。仅发送给你的转录服务商。';
+  String get storedLocallyNeverShared => 'API 密钥保存在这部手机上，并会发送给你的转录服务提供商。';
 
   @override
   String get host => '主机';
@@ -13819,7 +13819,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => '摘要也是在本 iPhone 上生成的，所有内容都未离开设备。';
 
   @override
-  String get onDeviceWhyNoSummary => '你选择将所有内容保留在本机，因此没有摘要。';
+  String get onDeviceWhyNoSummary => '已关闭设备上生成的转录文本的摘要功能，因此没有摘要。';
 
   @override
   String get onDeviceWhyCloudTitle => '为什么由 Omi Cloud 生成此摘要';
@@ -13838,10 +13838,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onDeviceRedoHint => '升级到 Omi Pro，获得说话人分离和更高准确度';
 
   @override
-  String get onDeviceKeepEverything => '所有内容保留在本机';
+  String get onDeviceKeepEverything => '跳过在设备上生成的转录文本的摘要';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => '仅文字记录，不生成摘要';
+  String get onDeviceKeepEverythingSubtitle => '在设备上生成的转录文本不会自动生成摘要。Omi 仍可能在实时转录和云同步时收到音频，也可能在您聊天、编辑或关闭此设置后收到文本。';
 
   @override
   String get onDeviceAfterLiveHours => '达到用量上限时';
@@ -18134,4 +18134,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi 无法上传此格式的文件。如需帮助，请联系客服。';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

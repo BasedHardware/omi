@@ -147,7 +147,8 @@ class _AddAppPageState extends State<AddAppPage> {
           isDirty: provider.hasUnsavedInput,
           child: Scaffold(
             backgroundColor: OmiColors.surface0,
-            appBar: AppBar(
+            appBar: OmiPageBar(
+              isStep: true,
               leading: const OmiBackButton(),
               title: Text(l10n.submitApp),
               backgroundColor: OmiColors.surface0,

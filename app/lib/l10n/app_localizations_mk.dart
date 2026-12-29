@@ -1544,7 +1544,7 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Зачувано на овој телефон. Се испраќа само до вашиот добавувач за транскрипција.';
+      'Клучот за API се чува на овој телефон и се испраќа до вашиот давател на услуги за транскрипција.';
 
   @override
   String get host => 'Домаќин';
@@ -14105,7 +14105,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'И резимето е напишано на овој iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Сè чувате на овој телефон, па нема резиме.';
+  String get onDeviceWhyNoSummary => 'Резимеата за транскрипти создадени на уредот се исклучени, па затоа нема резиме.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Зошто Omi Cloud го напиша ова резиме';
@@ -14125,10 +14125,11 @@ class AppLocalizationsMk extends AppLocalizations {
   String get onDeviceRedoHint => 'Надградете на Omi Pro за раздвојување на говорниците и поголема точност';
 
   @override
-  String get onDeviceKeepEverything => 'Чувај сè на овој телефон';
+  String get onDeviceKeepEverything => 'Прескокни ги резимеата за транскриптите создадени на уредот';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Само преписи, без резимеа';
+  String get onDeviceKeepEverythingSubtitle =>
+      'За транскриптите на уредот не се создава автоматско резиме. Omi и понатаму може да добива звук при транскрипција во живо и синхронизација со облакот, а текст при разговор во чат, уредување или по исклучување на поставкава.';
 
   @override
   String get onDeviceAfterLiveHours => 'Кога ќе ја достигнете границата';
@@ -18545,4 +18546,7 @@ class AppLocalizationsMk extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi не можеше да прикачи датотека во овој формат. Контактирајте со поддршката за помош.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

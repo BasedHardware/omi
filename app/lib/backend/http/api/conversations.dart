@@ -766,7 +766,7 @@ Future<List<CalendarEventLink>?> listGoogleCalendarEvents({
   return null;
 }
 
-typedef ConversationByIdResult = ({ServerConversation? item, bool ok, bool inaccessible});
+typedef ConversationByIdResult = ({ServerConversation? item, bool ok, bool inaccessible, bool transcriptUnavailable});
 
 Future<ConversationByIdResult> getConversationDetailReadResult(String conversationId,
     {bool userInitiated = false}) async {
@@ -776,24 +776,35 @@ Future<ConversationByIdResult> getConversationDetailReadResult(String conversati
     method: 'GET',
     body: '',
   );
-  if (response == null) return (item: null, ok: false, inaccessible: false);
+  return conversationDetailResult(response);
+}
+
+const transcriptUnavailableDetail = 'transcript_unavailable';
+
+ConversationByIdResult conversationDetailResult(http.Response? response) {
+  if (response == null) return (item: null, ok: false, inaccessible: false, transcriptUnavailable: false);
   if (response.statusCode == 200) {
     return (
       item: ServerConversation.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
       ok: true,
-      inaccessible: false
+      inaccessible: false,
+      transcriptUnavailable: false
     );
   } else if (response.statusCode == 402) {
     // Locked conversations are still returned by the list endpoint as a
     // redacted completed row, but their detail endpoint intentionally returns
     // 402. Treat that response as an authoritative terminal result for
     // lifecycle reconciliation so a stale Processing card is cleared.
-    Logger.debug('Conversation is locked/redacted: $conversationId');
-    return (item: null, ok: true, inaccessible: true);
+    return (item: null, ok: true, inaccessible: true, transcriptUnavailable: false);
   } else if (response.statusCode == 404) {
-    return (item: null, ok: true, inaccessible: true);
+    return (item: null, ok: true, inaccessible: true, transcriptUnavailable: false);
   }
-  return (item: null, ok: false, inaccessible: response.statusCode == 401 || response.statusCode == 403);
+  return (
+    item: null,
+    ok: false,
+    inaccessible: response.statusCode == 401 || response.statusCode == 403,
+    transcriptUnavailable: response.statusCode == 503 && apiProblemDetail(response.body) == transcriptUnavailableDetail,
+  );
 }
 
 /// Reliability experiment `fast_end_feedback`: a request that the server holds until the ended
@@ -828,6 +839,7 @@ Future<({ConversationByIdResult result, bool settled})> waitForConversationSumma
         item: ServerConversation.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
         ok: true,
         inaccessible: false,
+        transcriptUnavailable: false,
       ),
       settled: response.headers['x-omi-summary-wait'] == 'ready',
     );
@@ -924,6 +936,7 @@ class ConversationApi {
   final ApiSend? _send;
 
   Future<ApiResult<List<ServerConversation>>> list({
+    bool acceptVerifiedPrefix = false,
     bool acceptHomeListTranscriptEvidence = false,
     int limit = 50,
     int offset = 0,
@@ -941,6 +954,7 @@ class ConversationApi {
     bool dayCursor = false,
   }) =>
       _listHomeConversations(this,
+          acceptVerifiedPrefix: acceptVerifiedPrefix,
           acceptHomeListTranscriptEvidence: acceptHomeListTranscriptEvidence,
           limit: limit,
           offset: offset,
@@ -979,13 +993,17 @@ class ConversationApi {
         debugName: 'conversation_parse',
       );
 
-  Future<ApiResult<ServerConversation>> byId(String id, {bool userInitiated = false}) async {
+  Future<ApiResult<ServerConversation>> byId(String id,
+      {bool userInitiated = false, void Function(String)? onTranscriptPreview}) async {
     final sent = await executeApi<String>(
-      request: ApiRequest(
-          url: '${_baseUrl}v1/conversations/$id',
-          method: 'GET',
-          headers: conversationDetailHeaders(userOpen: userInitiated)),
+      request: ApiRequest(url: '${_baseUrl}v1/conversations/$id', method: 'GET', headers: {
+        ...conversationDetailHeaders(userOpen: userInitiated),
+        if (onTranscriptPreview != null) 'X-Omi-Transcript-Preview': '1',
+      }),
       send: _send,
+      onErrorResponse: (response) {
+        if (response.statusCode == 503) onTranscriptPreview?.call(response.body);
+      },
       decode: (body) => body,
     );
     switch (sent) {

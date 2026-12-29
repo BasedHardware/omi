@@ -1540,7 +1540,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Tallennettu tähän puhelimeen. Lähetetään vain transkriptiopalvelun tarjoajalle.';
+      'API-avain tallennetaan tähän puhelimeen ja lähetetään litterointipalvelusi tarjoajalle.';
 
   @override
   String get host => 'Isäntä';
@@ -14045,7 +14045,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Myös yhteenveto tehtiin tällä iPhonella.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Pidät kaiken tällä puhelimella, joten yhteenvetoa ei ole.';
+  String get onDeviceWhyNoSummary =>
+      'Laitteella tehtyjen litterointien yhteenvedot on poistettu käytöstä, joten yhteenvetoa ei ole.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Miksi Omi Cloud teki tämän yhteenvedon';
@@ -14065,10 +14066,11 @@ class AppLocalizationsFi extends AppLocalizations {
   String get onDeviceRedoHint => 'Päivitä Omi Pro-versioon puhujien erottelua ja parempaa tarkkuutta varten';
 
   @override
-  String get onDeviceKeepEverything => 'Pidä kaikki tällä puhelimella';
+  String get onDeviceKeepEverything => 'Ohita laitteella tehtyjen litterointien yhteenvedot';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Vain litteroinnit, ei yhteenvetoja';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Laitteella tehdyistä litteroinneista ei luoda automaattisia yhteenvetoja. Omi voi edelleen saada ääntä reaaliaikaisesta litteroinnista ja pilvisynkronoinnista sekä tekstiä, kun keskustelet, muokkaat tai poistat tämän asetuksen käytöstä.';
 
   @override
   String get onDeviceAfterLiveHours => 'Kun saavutat rajasi';
@@ -18476,4 +18478,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi ei voinut ladata tiedostoa tällaisessa muodossa. Ota yhteyttä tukeen.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

@@ -449,12 +449,16 @@ def _prepare_conversation_for_write(
     uid: str,
     level: str,
     *,
+    writer: str = 'prepare',
     preserve_transcript_identity: bool = False,
     conversation_id: Optional[str] = None,
     conversation_state: Optional[Mapping[str, Any]] = None,
     allow_offload: bool = True,
     home_list_context: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
+    transcript_pointer.require_own_reference(
+        uid, conversation_id if conversation_id is not None else data.get('id'), data, writer
+    )
     data = copy.deepcopy(data)
     data.pop(home_visibility_index.FIELD, None)
     data.pop('transcription_admission', None)  # Current authenticated read evidence, never persisted.
@@ -1439,6 +1443,11 @@ class _PageFill:
         self.has_more = False
         self._unconsumed_row_pending = False
         self.cap = _HIDDEN_ROW_PAGE_SKIP_CAP if budget is not None else _UNBUDGETED_HIDDEN_ROW_SKIP_CAP
+        # A released large-page indexer cannot advance past a short page. Allow one
+        # more hidden window under the same document and wall deadlines, since a
+        # same-offset retry would otherwise hit exactly the same stopping point.
+        if budget is not None and budget.require_full_conversation_page:
+            self.cap *= 2
 
     def scanned(self) -> List[Any]:
         """``scan`` of the storage rows this page consumed, in query order; rewound rows are trimmed."""
@@ -1957,7 +1966,8 @@ def _collect_visible_conversation_page(
 
 @set_data_protection_level(data_arg_name='conversation_data')
 @prepare_for_write(
-    data_arg_name='conversation_data', prepare_func=partial(_prepare_conversation_for_write, allow_offload=False)
+    data_arg_name='conversation_data',
+    prepare_func=partial(_prepare_conversation_for_write, writer='upsert', allow_offload=False),
 )
 @after_write('conversations')
 def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
@@ -2204,7 +2214,7 @@ def _quality_processing_notes(uid: str, data: dict, existing: Mapping[str, Any])
 @set_data_protection_level(data_arg_name='conversation_data')
 @prepare_for_write(
     data_arg_name='conversation_data',
-    prepare_func=partial(_prepare_conversation_for_write, allow_offload=False),
+    prepare_func=partial(_prepare_conversation_for_write, writer='processing', allow_offload=False),
     preserve_result=True,
 )
 @after_write('conversations')
@@ -2688,7 +2698,7 @@ def persist_processing_result_with_lifecycle(
 @set_data_protection_level(data_arg_name='conversation_data')
 @prepare_for_write(
     data_arg_name='conversation_data',
-    prepare_func=partial(_prepare_conversation_for_write, allow_offload=False),
+    prepare_func=partial(_prepare_conversation_for_write, writer='create', allow_offload=False),
     preserve_result=True,
 )
 @after_write('conversations')
@@ -4031,6 +4041,7 @@ def _update_conversation_once(
         current.get('folder_user_set') or current.get('folder_id') or current.get('deleted')
     ):
         return None
+    transcript_pointer.require_own_reference(uid, conversation_id, update_data, 'update')
     changes_transcript = 'transcript_segments' in update_data
 
     if changes_transcript and transcript_multipart.is_multipart(current.get('transcript_segments')):
@@ -5647,12 +5658,7 @@ def assign_conversation_speaker(
     """
     from database import recording_speakers as recording_decisions
     from database import speaker_assignment_access as access
-    from database.speaker_assignment_effects import (
-        persist_assignment_effects,
-        run_assignment_transaction,
-        owner_confirmation_updates,
-        record_assignment_commit,
-    )
+    from database import speaker_assignment_effects as effects
     from database.speaker_learning_jobs import extract_learning_receipt_markers
 
     validate_assignment_range(time_range)
@@ -5709,7 +5715,7 @@ def assign_conversation_speaker(
         readable = access.readable_line_ids(uid, current)
         # The teaching job reads the recording again and joins its lines, so a deleted part would teach too.
         train = use_for_speech_training and readable is None
-        owner_updates = owner_confirmation_updates(
+        owner_updates = effects.owner_confirmation_updates(
             current,
             owner_confirmation,
             segment_only,
@@ -5770,7 +5776,7 @@ def assign_conversation_speaker(
         replacement = transcript_part_retirement.plan_replacement(
             transaction, ref, uid, raw, segments, payload, firestore_client=client
         )
-        removed, relabeled = persist_assignment_effects(
+        removed, relabeled = effects.persist_assignment_effects(
             transaction,
             user_ref,
             uid,
@@ -5806,13 +5812,14 @@ def assign_conversation_speaker(
             current.pop(match_scores.FIELD, None)
         for field in PROJECTION_FAMILY_FIELDS:
             current.pop(field, None)
-        return access.drop_unreadable(readable, current), resolved, removed, relabeled
+        observed = effects.observed_previous_segments(before, segments, relabeled)
+        return access.drop_unreadable(readable, current), resolved, removed, observed
 
     try:
-        result = run_assignment_transaction(client, assign, uid=uid)
+        result = effects.run_assignment_transaction(client, assign, uid=uid)
     except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
         raise LookupError('Conversation not found') from None
-    record_assignment_commit(uid, result, logger)
+    effects.record_assignment_commit(uid, result, logger)
     current = result[0]
     try:
         _reveal_match_scores_for_read(current, uid)

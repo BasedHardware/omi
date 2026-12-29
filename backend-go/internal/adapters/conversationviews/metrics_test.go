@@ -203,10 +203,11 @@ func TestRefusalSitesListed(t *testing.T) {
 		}
 	}
 	kinds := map[string]error{
-		"conversations.ErrPendingAudio": conversations.ErrPendingAudio,
-		"conversations.ErrUnsupported":  conversations.ErrUnsupported,
-		"conversations.ErrRefused":      conversations.ErrRefused,
-		"conversations.ErrPythonRaises": conversations.ErrPythonRaises,
+		"conversations.TranscriptUnavailableError": conversations.TranscriptUnavailableError{},
+		"conversations.ErrPendingAudio":            conversations.ErrPendingAudio,
+		"conversations.ErrUnsupported":             conversations.ErrUnsupported,
+		"conversations.ErrRefused":                 conversations.ErrRefused,
+		"conversations.ErrPythonRaises":            conversations.ErrPythonRaises,
 	}
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -241,6 +242,9 @@ func TestRefusalSitesListed(t *testing.T) {
 }
 
 func exprName(e ast.Expr) string {
+	if lit, ok := e.(*ast.CompositeLit); ok {
+		return exprName(lit.Type)
+	}
 	if id, ok := e.(*ast.Ident); ok {
 		return id.Name
 	}

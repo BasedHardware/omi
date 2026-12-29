@@ -129,6 +129,16 @@ class SelectorTest(unittest.TestCase):
                         self.assertIn('1 passed, 1 skipped', result.stdout)
                         self.assertIn('Incomplete proof', result.stdout)
 
+    def test_required_replay_rejects_a_missing_case_even_if_all_collected_cases_pass(self):
+        def only_three(args, *, plugins):
+            plugins[0].collected = plugins[0].passed = 3
+            return 0
+
+        with patch.object(required_proof.pytest, 'main', side_effect=only_three), patch.object(
+            sys, 'argv', ['required_proof', '--expected-count', '4', 'test_replay.py::test_cases']
+        ):
+            self.assertEqual(required_proof.main(), 1)
+
     def test_pushd_recordings(self):
         proofs = list(selector.inventory())
         index = str(next(i for i, (label, _, _) in enumerate(proofs) if label == 'pushd Python recordings'))

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/ui/navigation/omi_panes.dart';
 import 'package:omi/ui/omi_tokens.dart';
 
 /// Smallest comfortable touch target: Apple's HIG asks for 44x44pt, Material for 48dp. Icon
@@ -24,7 +25,7 @@ const double kOmiIconCircleDiameter = 36;
 /// Use [OmiIconButton.filled] for header controls that float over content or sit in the tab-root
 /// headers (a [diameter] circle in [OmiColors.surface1]); the plain style for toolbar and row
 /// actions. For leaving a page or a modal use `OmiBackButton` / `OmiCloseButton`, not this.
-class OmiIconButton extends StatelessWidget {
+class OmiIconButton extends StatelessWidget implements OmiSymbolAction {
   const OmiIconButton({
     super.key,
     required this.icon,
@@ -74,19 +75,28 @@ class OmiIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
+    final inRail = OmiInRail.of(context);
     var glyphColor = color ?? (isDestructive ? OmiColors.danger : OmiColors.textPrimary);
     if (!enabled) glyphColor = glyphColor.withValues(alpha: 0.38);
 
     Widget glyph = IconTheme.merge(
-      data: IconThemeData(color: glyphColor, size: filled ? 18 : 22),
+      data: IconThemeData(
+          color: glyphColor,
+          size: inRail
+              ? 20
+              : filled
+                  ? 18
+                  : 22),
       child: ExcludeSemantics(child: icon),
     );
-    if (filled) {
+    if (filled || inRail) {
       glyph = Container(
-        width: diameter,
-        height: diameter,
+        width: inRail ? kOmiMinTapTarget : diameter,
+        height: inRail ? kOmiMinTapTarget : diameter,
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: fillColor ?? OmiColors.surface1, shape: BoxShape.circle),
+        // One circle down the whole rail, whatever fill suited the top bar.
+        decoration:
+            BoxDecoration(color: inRail ? OmiColors.surface1 : fillColor ?? OmiColors.surface1, shape: BoxShape.circle),
         child: glyph,
       );
     }

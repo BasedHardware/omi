@@ -1538,7 +1538,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Salvestatud sellesse telefoni. Saadetakse ainult sinu transkriptsiooniteenuse pakkujale.';
+      'API-võti salvestatakse sellesse telefoni ja saadetakse sinu transkriptsiooniteenuse pakkujale.';
 
   @override
   String get host => 'Host';
@@ -14039,7 +14039,8 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Ka kokkuvõte koostati selles iPhone\'is.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Hoiate kõike selles telefonis, seega kokkuvõtet pole.';
+  String get onDeviceWhyNoSummary =>
+      'Seadmes loodud transkriptsioonide kokkuvõtted on välja lülitatud, seega kokkuvõtet pole.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Miks Omi Cloud selle kokkuvõtte koostas';
@@ -14059,10 +14060,11 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onDeviceRedoHint => 'Mine üle Omi Pro-le kõnelejate eristamiseks ja suurema täpsuse saamiseks';
 
   @override
-  String get onDeviceKeepEverything => 'Hoia kõike selles telefonis';
+  String get onDeviceKeepEverything => 'Jäta seadmes loodud transkriptsioonide kokkuvõtted vahele';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Ainult transkriptsioonid, kokkuvõtteid pole';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Seadmes loodud transkriptsioonidest ei tehta automaatselt kokkuvõtteid. Omi võib endiselt saada heli reaalajas transkribeerimisel ja pilvega sünkroonimisel ning teksti vestlemisel, muutmisel või pärast selle sätte väljalülitamist.';
 
   @override
   String get onDeviceAfterLiveHours => 'Kui jõuad oma limiidini';
@@ -18459,4 +18461,7 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi ei saanud sellises vormingus faili üles laadida. Abi saamiseks võtke ühendust toega.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

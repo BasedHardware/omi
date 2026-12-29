@@ -1544,7 +1544,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get enterApiKey => 'API anahtarınızı girin';
 
   @override
-  String get storedLocallyNeverShared => 'Bu telefonda kaydedilir. Yalnızca transkripsiyon sağlayıcınıza gönderilir.';
+  String get storedLocallyNeverShared =>
+      'API anahtarı bu telefonda saklanır ve deşifre hizmeti sağlayıcınıza gönderilir.';
 
   @override
   String get host => 'Sunucu';
@@ -14057,7 +14058,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Özet de bu iPhone\'da yazıldı.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Her şeyi bu telefonda tutuyorsunuz, bu yüzden özet yok.';
+  String get onDeviceWhyNoSummary => 'Cihazda oluşturulan dökümler için özetler kapalı olduğundan özet yok.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Bu özeti neden Omi Cloud yazdı';
@@ -14077,10 +14078,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get onDeviceRedoHint => 'Konuşmacı ayrımı ve daha yüksek doğruluk için Omi Pro\'ya yükseltin';
 
   @override
-  String get onDeviceKeepEverything => 'Her şeyi bu telefonda tut';
+  String get onDeviceKeepEverything => 'Cihazda oluşturulan dökümler için özetleri atla';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Yalnızca transkriptler, özet yok';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Cihazda oluşturulan dökümler otomatik olarak özetlenmez. Omi canlı deşifre ve bulut eşitlemesinden ses, sohbet ettiğinizde, düzenleme yaptığınızda veya bu ayarı kapattıktan sonra da metin alabilir.';
 
   @override
   String get onDeviceAfterLiveHours => 'Sınırınıza ulaştığınızda';
@@ -18477,4 +18479,7 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi bu biçimdeki bir dosyayı yükleyemedi. Yardım için destek ekibiyle iletişime geçin.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

@@ -1551,7 +1551,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get enterApiKey => 'Add meg az API kulcsodat';
 
   @override
-  String get storedLocallyNeverShared => 'Ezen a telefonon mentve. Csak az átíró szolgáltatódnak küldjük el.';
+  String get storedLocallyNeverShared =>
+      'Az API-kulcsot ezen a telefonon tároljuk, és elküldjük az átírási szolgáltatódnak.';
 
   @override
   String get host => 'Host';
@@ -14098,7 +14099,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Az összefoglaló is ezen az iPhone-on készült.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Mindent ezen a telefonon tartasz, ezért nincs összefoglaló.';
+  String get onDeviceWhyNoSummary =>
+      'Az eszközön készült átiratokhoz ki vannak kapcsolva az összefoglalók, ezért nincs összefoglaló.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Miért az Omi Cloud készítette ezt az összefoglalót';
@@ -14118,10 +14120,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onDeviceRedoHint => 'Válts Omi Pro-ra a beszélők elkülönítéséhez és a nagyobb pontosságért';
 
   @override
-  String get onDeviceKeepEverything => 'Minden maradjon ezen a telefonon';
+  String get onDeviceKeepEverything => 'Az eszközön készült átiratok összefoglalóinak kihagyása';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Csak átiratok, összefoglalók nélkül';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Az eszközön készült átiratokhoz nem készül automatikus összefoglaló. Az Omi továbbra is kaphat hangot élő átíráskor és felhőszinkronizáláskor, szöveget pedig csevegéskor, szerkesztéskor vagy a beállítás kikapcsolása után.';
 
   @override
   String get onDeviceAfterLiveHours => 'Amikor eléri a keretét';
@@ -18536,4 +18539,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi nem tudott ilyen formátumú fájlt feltölteni. Segítségért fordulj a támogatáshoz.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

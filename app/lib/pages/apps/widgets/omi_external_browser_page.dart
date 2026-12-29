@@ -51,7 +51,7 @@ class _OmiExternalBrowserPageState extends State<OmiExternalBrowserPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(widget.title)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(widget.title)),
       body: SafeArea(
         child: LayoutBuilder(
             builder: (context, constraints) => SingleChildScrollView(

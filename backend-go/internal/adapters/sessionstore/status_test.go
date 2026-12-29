@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -120,5 +121,49 @@ func TestStatusReportsAllowanceExpiry(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A shared chunk can match handles from different GIN groups. Check the
+// original owner/handle pairs and every state that can hold back a wake.
+func TestFinishedSharedChunks(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('a'),('b');
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,conversation_id,revision,dirty_since,deleted_at)
+		VALUES ('a','clean',1,2,'c',0,NULL,NULL),('a','dirty',1,2,'d',1,now(),NULL),
+			('a','gone',1,2,'g',0,NULL,now()),('b','clean',1,2,'c',0,NULL,NULL);
+		INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,
+			state,upload_ids,result,allowance_deadline,metadata) VALUES
+			('a','clean','shared',1,2,'complete',ARRAY['first','z-last','mixed','held','other'],NULL,NULL,NULL),
+			('a','clean','pending',1,2,'pending',ARRAY['mixed'],NULL,NULL,NULL),
+			('a','clean','repeat',1,2,'failed',ARRAY['held','retry'],NULL,now(),'{"already_recorded":1}'),
+			('a','clean','failed',1,2,'failed',ARRAY['retry'],NULL,NULL,NULL),
+			('a','dirty','empty',1,2,'complete',ARRAY['empty','dirty'],NULL,NULL,NULL),
+			('a','dirty','text',1,2,'complete',ARRAY['dirty'],'{}',NULL,NULL),
+			('a','gone','deleted',1,2,'pending',ARRAY['gone'],NULL,NULL,NULL),
+			('b','clean','own',1,2,'pending',ARRAY['other'],NULL,NULL,NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	waited := []Upload{{"a", "z-last"}, {"a", "first"}, {"b", "first"}, {"a", "mixed"}, {"a", "held"},
+		{"a", "retry"}, {"a", "dirty"}, {"a", "empty"}, {"a", "gone"}, {"b", "other"}, {"a", "missing"}, {"a", "z-last"}}
+	want := []Upload{{"a", "z-last"}, {"a", "first"}, {"a", "retry"}, {"a", "empty"}, {"a", "gone"}}
+	for _, u := range waited {
+		if err := q.Tenant(ctx, u.UID, func(sc *queue.Scope) error {
+			st, err := s.Status(ctx, sc.Admitting(), u.Handle)
+			if err != nil && !errors.Is(err, session.ErrAbsent) {
+				return err
+			}
+			if terminal := err == nil && st.PollAfter == 0; terminal != slices.Contains(want, u) {
+				t.Errorf("Status(%v) = %+v, %v", u, st, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.Finished(ctx, waited); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("finished = %v, %v; want %v", got, err, want)
 	}
 }

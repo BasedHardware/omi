@@ -32,6 +32,7 @@ from database.batch_pipeline_policy import check_unit_privacy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_provider_dispatch import DispatchBlocked, check_dispatch
 from database.sync_capture_clock import account_created_at
+from models.playback_spans import unpack_audio_file
 from models.pre_pairing_quarantine import utc_datetime
 from utils.batch_pipeline.contracts import WorkItem
 from utils.conversations.pre_pairing_quarantine import earliest_pendant_paired_at
@@ -242,7 +243,7 @@ def before_connection(facts: Any, uid: str, user: dict, created: float, job: dic
 
 def _spans(row: dict) -> Iterable[tuple[float, float]]:
     """The stored audio's exact spans, or the whole recording when any of its files has none."""
-    files = row.get('audio_files') or []
+    files = [unpack_audio_file(f) for f in row.get('audio_files') or []]
     if files and all(audio.get('chunk_spans') for audio in files):
         return [(span['start'], span['end']) for audio in files for span in audio['chunk_spans']]
     started = _epoch(row.get('started_at'))

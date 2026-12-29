@@ -1528,7 +1528,8 @@ class AppLocalizationsAr extends AppLocalizations {
   String get enterApiKey => 'أدخل مفتاح API الخاص بك';
 
   @override
-  String get storedLocallyNeverShared => 'محفوظ على هذا الهاتف. يُرسل فقط إلى مزوّد النسخ.';
+  String get storedLocallyNeverShared =>
+      'يُحفظ مفتاح API على هذا الهاتف ويُرسل إلى مزوّد خدمة تحويل الكلام إلى نص الذي اخترته.';
 
   @override
   String get host => 'المضيف';
@@ -13961,7 +13962,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'كُتب الملخص أيضًا على هذا iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'تحتفظ بكل شيء على هذا الهاتف، لذا لا يوجد ملخص.';
+  String get onDeviceWhyNoSummary => 'لا يوجد ملخص لأن التلخيص معطّل للنصوص المفرّغة على الجهاز.';
 
   @override
   String get onDeviceWhyCloudTitle => 'لماذا كتب Omi Cloud هذا الملخص';
@@ -13981,10 +13982,11 @@ class AppLocalizationsAr extends AppLocalizations {
   String get onDeviceRedoHint => 'قم بالترقية إلى Omi Pro لفصل المتحدثين ودقة أعلى';
 
   @override
-  String get onDeviceKeepEverything => 'الاحتفاظ بكل شيء على هذا الهاتف';
+  String get onDeviceKeepEverything => 'تخطّي ملخصات النصوص المفرّغة على الجهاز';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'نصوص فقط، بدون ملخصات';
+  String get onDeviceKeepEverythingSubtitle =>
+      'لا يُنشأ ملخص تلقائي للنصوص المفرّغة على الجهاز. قد يظل Omi يتلقى الصوت من التفريغ المباشر والمزامنة السحابية، والنص عند الدردشة أو التعديل أو بعد إيقاف هذا الخيار.';
 
   @override
   String get onDeviceAfterLiveHours => 'عند بلوغ حدك';
@@ -18344,4 +18346,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'لم يتمكن Omi من رفع ملف بهذه الصيغة. تواصل مع الدعم للحصول على مساعدة.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

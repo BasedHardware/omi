@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from pydantic import ValidationError
+from langchain_core.runnables import RunnableConfig
 
 from models.chat import PageContext
 from utils.retrieval.chat_scope import apply_chat_scope_dates, build_chat_scope
@@ -168,7 +169,7 @@ def test_get_conversations_tool_fail_closed_on_timeframe_scope():
     get_many.assert_not_called()
 
 
-def test_search_conversations_tool_rejects_other_exact_reference_under_scope():
+def test_search_conversations_tool_rejects_other_exact_reference_before_verification():
     cfg = {
         "configurable": {
             "user_id": "u1",
@@ -273,7 +274,7 @@ def test_search_conversations_tool_does_not_claim_no_transcript_match_when_index
     assert 'cannot establish' in out
 
 
-def test_get_action_items_tool_forces_conversation_scope():
+def test_get_action_items_tool_forces_unverified_conversation_scope():
     import utils.retrieval.tools.action_item_tools as action_tools
 
     cfg = {
@@ -289,14 +290,15 @@ def test_get_action_items_tool_forces_conversation_scope():
     assert "no action items found" in out.lower()
 
 
-def test_get_action_items_tool_rejects_foreign_conversation_under_scope():
+def test_get_action_items_tool_rejects_foreign_conversation_under_timeframe():
     import utils.retrieval.tools.action_item_tools as action_tools
 
     cfg = {
         "configurable": {
             "user_id": "u1",
             "user_timezone": "UTC",
-            "chat_scope": {"conversation_id": "only-me"},
+            "chat_scope": {"conversation_id": "only-me", "start_date": "2026-08-01T00:00:00+00:00"},
+            "verified_attachment": ("u1", "only-me"),
         }
     }
     with patch.object(action_tools.action_items_db, "get_action_items") as get_items:
@@ -423,3 +425,20 @@ def test_get_conversations_tool_scoped_offset_does_not_repeat_the_conversation()
         out = tools.get_conversations_tool.invoke({"offset": 1, "include_transcript": False}, config=cfg)
     assert out.startswith("No conversations found")
     get_many.assert_not_called()
+
+
+@pytest.mark.parametrize('requested', [None, 'earlier'])
+def test_owner_private_tasks_can_extend_beyond_verified_attachment(requested):
+    from utils.retrieval.tools import action_item_tools
+
+    cfg: RunnableConfig = {
+        'configurable': {
+            'user_id': 'owner',
+            'user_timezone': 'UTC',
+            'chat_scope': {'conversation_id': 'attached'},
+            'verified_attachment': ('owner', 'attached'),
+        }
+    }
+    with patch.object(action_item_tools.action_items_db, 'get_action_items', return_value=[]) as read:
+        action_item_tools.get_action_items_tool.invoke({'conversation_id': requested}, config=cfg)
+    assert read.call_args.kwargs['conversation_id'] == requested

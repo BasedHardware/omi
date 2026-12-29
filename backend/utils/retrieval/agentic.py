@@ -759,14 +759,7 @@ def _messages_to_anthropic(messages: List[Message]) -> list:
 
 
 def _inject_current_datetime(anthropic_messages: list, datetime_block: str) -> list:
-    """Prepend the current-datetime block to the latest user turn.
-
-    The datetime changes every request, so it is kept out of the cache_control system
-    prefix (which must stay byte-identical for prompt-cache hits) and delivered here in the
-    user turn instead. Handles both string content (prepended as text) and list/multimodal
-    content (prepended as a leading text block). Falls back to appending a new user message
-    only if there is no user turn to attach it to.
-    """
+    """Keep the changing clock in the latest user turn, after any separately mounted attachment."""
     if not datetime_block:
         return anthropic_messages
     for msg in reversed(anthropic_messages):
@@ -974,7 +967,7 @@ async def _run_openai_agent_stream(
     configurable: dict,
 ) -> Optional[str]:
     """Run the managed agent loop through the OpenAI chat-completions contract."""
-    messages = chat_request_messages(messages, configurable)
+    messages = chat_request_messages(messages, configurable, attachment=await hydrate_attachment(configurable))
     current_turn = len(messages)
     try:
         base_model = get_llm('chat_agent', streaming=True)
@@ -1134,7 +1127,11 @@ async def _run_openai_agent_stream(
     return await end_with_answer_guarantee(callback, full_response, 'openai')
 
 
-from utils.retrieval.shaped_chat import BUDGET_SYNTHESIS_INSTRUCTION, run_shaped_chat_stream as _run_shaped_chat_stream
+from utils.retrieval.shaped_chat import (
+    BUDGET_SYNTHESIS_INSTRUCTION,
+    hydrate_attachment,
+    run_shaped_chat_stream as _run_shaped_chat_stream,
+)
 
 
 class _ShadowCallback:
@@ -1162,6 +1159,7 @@ async def _run_routed_chat_stream(
     if route == 'new':
         return await _run_shaped_chat_stream(*args)
     if route == 'shadow':
+        fields = ('user_id', 'user_timezone', 'chat_scope', 'shaped_selected_app', 'public_shared_conversation_chat')
         start_background_task(
             _run_shaped_chat_stream(
                 system_prompt,
@@ -1171,7 +1169,7 @@ async def _run_routed_chat_stream(
                 _ShadowCallback(),
                 [],
                 AgentSafetyGuard(max_tool_calls=25, max_context_tokens=500000),
-                {key: configurable.get(key) for key in ('user_id', 'chat_scope', 'shaped_selected_app')},
+                {key: configurable.get(key) for key in fields},
                 shadow=True,
             ),
             name='shaped-chat-shadow',

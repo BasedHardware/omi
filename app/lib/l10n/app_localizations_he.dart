@@ -1529,7 +1529,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get enterApiKey => 'הזן את API key שלך';
 
   @override
-  String get storedLocallyNeverShared => 'נשמר בטלפון הזה. נשלח רק לספק התמלול שלך.';
+  String get storedLocallyNeverShared => 'מפתח ה-API נשמר בטלפון הזה ונשלח לספק שירותי התמלול שלך.';
 
   @override
   String get host => 'Host';
@@ -13942,7 +13942,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'גם הסיכום נכתב ב-iPhone הזה.';
 
   @override
-  String get onDeviceWhyNoSummary => 'אתה שומר הכול בטלפון הזה, ולכן אין סיכום.';
+  String get onDeviceWhyNoSummary => 'אין סיכום כי הסיכומים לתמלולים שנוצרו במכשיר מושבתים.';
 
   @override
   String get onDeviceWhyCloudTitle => 'למה Omi Cloud כתב את הסיכום הזה';
@@ -13962,10 +13962,11 @@ class AppLocalizationsHe extends AppLocalizations {
   String get onDeviceRedoHint => 'שדרגו ל-Omi Pro להפרדה בין דוברים ולדיוק גבוה יותר';
 
   @override
-  String get onDeviceKeepEverything => 'לשמור הכול בטלפון הזה';
+  String get onDeviceKeepEverything => 'דילוג על סיכומים לתמלולים שנוצרו במכשיר';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'תמלולים בלבד, בלי סיכומים';
+  String get onDeviceKeepEverythingSubtitle =>
+      'לתמלולים שנוצרו במכשיר לא נוצר סיכום אוטומטי. Omi עדיין עשויה לקבל שמע מתמלול בזמן אמת ומסנכרון בענן, וטקסט בזמן צ׳אט, בעת עריכה או לאחר כיבוי ההגדרה.';
 
   @override
   String get onDeviceAfterLiveHours => 'כשמגיעים למכסה';
@@ -18313,4 +18314,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi לא הצליח להעלות קובץ בפורמט הזה. פנה לתמיכה לקבלת עזרה.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

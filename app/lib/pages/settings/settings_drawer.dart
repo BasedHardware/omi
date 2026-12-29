@@ -37,8 +37,10 @@ class SettingsDrawer extends StatefulWidget {
   /// Opens Settings; resolves when the sheet closes (callers compare settings after that).
   static Future<void> show(BuildContext context) async {
     // With two panes Settings is a step like any other: it stands beside Home, and its pages open
-    // beside it.
-    if (OmiPanes.twoPane(context)) return await routeToPage(context, const _SettingsPage());
+    // beside it. Beside iPhone Duo's strip it is a page too, since a sheet has no side rail.
+    if (OmiPanes.twoPane(context) || OmiPanes.hasSideStrip(context)) {
+      return await routeToPage(context, const _SettingsPage());
+    }
     // Settings is a grouped list: surface1 rows on the page colour, so the sheet itself is surface0
     // (showOmiSheet paints surface1). Same shell otherwise: framework drag handle, own header with
     // a trailing close X. The surface is read on every rebuild, so switching Light/Dark from a page
@@ -380,6 +382,13 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
             ],
           ),
         ),
+      );
+    }
+    if (OmiSideRail.shownIn(context)) {
+      return OmiPageBar(
+        leading: const OmiBackButton(),
+        title: Text(l10n.settings),
+        actions: [OmiIconButton(icon: const Icon(Icons.search), label: l10n.search, onPressed: _startSearch)],
       );
     }
     return SizedBox(

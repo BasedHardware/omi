@@ -32,7 +32,14 @@ def accept_sources(uid: str, conversation_id: str, scope: DeleteScope) -> None:
     """The sources that were deleted with this conversation follow it.
 
     Call it after the conversation's own record is wider. A merge that deletes them later reads that one.
+    A source that a living conversation uses is left out. The others follow, and the delete is not finished.
     """
+    in_use = False
     for source in _went_with(uid, conversation_id):
         if tombstones.adds_to_delete(uid, source, scope):
-            accept(uid, source, scope)
+            try:
+                accept(uid, source, scope)
+            except tombstones.RecordingInUse:
+                in_use = True
+    if in_use:
+        raise tombstones.SourcesUndecided(conversation_id)

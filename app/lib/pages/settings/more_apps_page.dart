@@ -42,7 +42,7 @@ class _MoreAppsPageState extends State<MoreAppsPage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.moreApps)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.moreApps)),
       body: SafeArea(
         bottom: false,
         child: ExploreInstallPage(

@@ -10,6 +10,7 @@ import (
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
@@ -103,6 +104,9 @@ func readRow(tx *docstore.Tx, uid, id string) (doc, time.Time, error) {
 	}
 	if found || pb.Quarantined(d) {
 		return nil, v, pb.ErrDeleted
+	}
+	if err := audiospans.Expand(d); err != nil {
+		return nil, v, pb.ErrInvalid
 	}
 	return d, v, nil
 }

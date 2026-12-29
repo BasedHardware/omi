@@ -62,6 +62,14 @@ class DeviceDiagnosticsContractTest {
         assertEquals("gatt_status_22", BleDisconnectReason.connectionErrorFromStatus(0x16, false))
     }
 
+    @Test fun `discovery timeout reports a dedicated reason distinct from GATT_FAILURE`() {
+        val status = OmiBleManager.DISCOVERY_TIMEOUT_STATUS
+        assertEquals("discovery_timeout", BleDisconnectReason.fromStatus(status))
+        assertEquals("discovery_timeout", BleDisconnectReason.connectionErrorFromStatus(status, true))
+        assertEquals("manual", BleDisconnectReason.connectionErrorFromStatus(status, isManual = true))
+        assertEquals("gatt_error_257", BleDisconnectReason.fromStatus(257))
+    }
+
     @Test fun `local host termination during readiness keeps its status without a pairing claim`() {
         assertEquals("gatt_status_22", BleDisconnectReason.connectionErrorFromStatus(0x16))
     }

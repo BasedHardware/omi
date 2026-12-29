@@ -1535,7 +1535,8 @@ class AppLocalizationsPt extends AppLocalizations {
   String get enterApiKey => 'Insira sua API Key';
 
   @override
-  String get storedLocallyNeverShared => 'Salvo neste celular. Enviado somente ao seu provedor de transcrição.';
+  String get storedLocallyNeverShared =>
+      'A chave de API é armazenada neste telefone e enviada ao seu provedor de transcrição.';
 
   @override
   String get host => 'Host';
@@ -14067,7 +14068,8 @@ class AppLocalizationsPt extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'O resumo também foi escrito neste iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Você mantém tudo neste telefone, então não há resumo.';
+  String get onDeviceWhyNoSummary =>
+      'Não há resumo porque os resumos das transcrições feitas no dispositivo estão desativados.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Por que o Omi Cloud escreveu este resumo';
@@ -14087,10 +14089,11 @@ class AppLocalizationsPt extends AppLocalizations {
   String get onDeviceRedoHint => 'Faça upgrade para Omi Pro para separar os falantes e obter maior precisão';
 
   @override
-  String get onDeviceKeepEverything => 'Manter tudo neste telefone';
+  String get onDeviceKeepEverything => 'Pular resumos de transcrições feitas no dispositivo';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Só transcrições, sem resumos';
+  String get onDeviceKeepEverythingSubtitle =>
+      'As transcrições feitas no dispositivo não recebem resumo automático. O Omi ainda pode receber áudio da transcrição ao vivo e da sincronização na nuvem, e texto quando você conversa no chat, edita ou desativa esta opção.';
 
   @override
   String get onDeviceAfterLiveHours => 'Quando você atingir seu limite';
@@ -18507,4 +18510,7 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'O Omi não conseguiu enviar um arquivo neste formato. Entre em contato com o suporte para obter ajuda.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

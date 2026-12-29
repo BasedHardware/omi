@@ -3039,10 +3039,10 @@ abstract class AppLocalizations {
   /// **'Enter your API key'**
   String get enterApiKey;
 
-  /// No description provided for @storedLocallyNeverShared.
+  /// Where the transcription API key is stored and sent.
   ///
   /// In en, this message translates to:
-  /// **'Saved on this phone. Only sent to your transcription provider.'**
+  /// **'Your API key is stored on this phone and sent to your transcription provider.'**
   String get storedLocallyNeverShared;
 
   /// No description provided for @host.
@@ -25089,10 +25089,10 @@ abstract class AppLocalizations {
   /// **'The summary was written on this iPhone too.'**
   String get onDeviceWhySummaryOnPhone;
 
-  /// Explanation: no summary because the user keeps everything local
+  /// Why an on-device transcript has no summary.
   ///
   /// In en, this message translates to:
-  /// **'You keep everything on this phone, so there\'s no summary.'**
+  /// **'Summaries are off for on-device transcripts, so there’s no summary.'**
   String get onDeviceWhyNoSummary;
 
   /// Heading of an explanation box
@@ -25125,16 +25125,16 @@ abstract class AppLocalizations {
   /// **'Upgrade to Omi Pro for speaker separation and higher accuracy'**
   String get onDeviceRedoHint;
 
-  /// Setting: never send anything to the cloud
+  /// Switch to skip summaries for transcripts made on this device.
   ///
   /// In en, this message translates to:
-  /// **'Keep everything on this phone'**
+  /// **'Skip summaries for on-device transcripts'**
   String get onDeviceKeepEverything;
 
-  /// Subtitle of the keep-everything setting
+  /// What the setting does and when audio or text can still reach Omi. Turning the setting off can send text.
   ///
   /// In en, this message translates to:
-  /// **'Transcripts only, no summaries'**
+  /// **'On-device transcripts get no automatic summary. Omi can still get audio from live transcription and cloud sync, and text when you chat, edit or turn this off.'**
   String get onDeviceKeepEverythingSubtitle;
 
   /// Settings section header for what happens when the usage limit is reached
@@ -32180,6 +32180,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Omi couldn’t upload a file in this format. Contact support for help.'**
   String get syncInvalidFile;
+
+  /// Shown with Try Again when the saved transcript cannot be read.
+  ///
+  /// In en, this message translates to:
+  /// **'We can\'t load this transcript right now.'**
+  String get transcriptReadUnavailable;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

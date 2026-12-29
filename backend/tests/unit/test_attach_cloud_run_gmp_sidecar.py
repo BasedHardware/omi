@@ -1725,6 +1725,7 @@ def test_recovery_outcomes_and_visibility_survive_relabeling(profile):
         'omi_recovery_last_success_timestamp_seconds',
         'omi_summary_auto_retry_total',
         'omi_conversations_v3_quarantined_pending_total',
+        'omi_conversations_v3_sweep_outside_window',
         'omi_conversations_v3_first_speech_to_visible_seconds_bucket',
     ):
         assert any(re.fullmatch(pattern, name) for pattern in keep), name

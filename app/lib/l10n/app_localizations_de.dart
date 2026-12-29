@@ -1553,7 +1553,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Auf diesem Telefon gespeichert. Wird nur an deinen Transkriptionsanbieter gesendet.';
+      'Der API-Schlüssel wird auf diesem Telefon gespeichert und an deinen Transkriptionsanbieter gesendet.';
 
   @override
   String get host => 'Host';
@@ -14152,7 +14152,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Auch die Zusammenfassung wurde auf diesem iPhone erstellt.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Sie behalten alles auf diesem Telefon, daher gibt es keine Zusammenfassung.';
+  String get onDeviceWhyNoSummary =>
+      'Für auf dem Gerät erstellte Transkripte sind Zusammenfassungen deaktiviert. Deshalb gibt es hier keine Zusammenfassung.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Warum Omi Cloud diese Zusammenfassung erstellt hat';
@@ -14172,10 +14173,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get onDeviceRedoHint => 'Upgrade auf Omi Pro für Sprechertrennung und höhere Genauigkeit';
 
   @override
-  String get onDeviceKeepEverything => 'Alles auf diesem Telefon behalten';
+  String get onDeviceKeepEverything => 'Keine Zusammenfassungen für auf dem Gerät erstellte Transkripte';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Nur Transkripte, keine Zusammenfassungen';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Für Transkripte auf dem Gerät werden keine automatischen Zusammenfassungen erstellt. Omi kann weiterhin Audio bei Live-Transkription und Cloud-Synchronisierung erhalten sowie Text beim Chatten, Bearbeiten oder nach dem Ausschalten dieser Einstellung.';
 
   @override
   String get onDeviceAfterLiveHours => 'Wenn Sie Ihr Limit erreichen';
@@ -18617,4 +18619,7 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi konnte eine Datei in diesem Format nicht hochladen. Wenden Sie sich für Hilfe an den Support.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

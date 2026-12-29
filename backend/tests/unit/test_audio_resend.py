@@ -566,6 +566,7 @@ def test_a_change_between_two_parts_of_one_piece_stores_nothing_more(phone, why,
 
     phone.world.bucket.after = change
     assert phone.send() == result and len(phone.world.stored) == left
+    assert phone.asked == (1 if result == 'later' else 0)
     assert len(phone.world.bucket.metadata) == 1  # The second part was never written.
 
 
