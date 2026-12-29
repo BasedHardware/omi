@@ -98,7 +98,8 @@ type StagedCopy int
 const (
 	NoCopy StagedCopy = iota
 	CopyStored
-	CopyHeld
+	CopyHeld   // temporary hold for allowance recovery
+	CopyBarred // a different hold prevents processing
 )
 
 // LockedUploads is when the copies were written that an operator locks in the bucket
