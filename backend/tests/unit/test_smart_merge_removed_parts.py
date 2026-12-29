@@ -316,3 +316,43 @@ def test_missing_context_part_leaves_the_pair_eligible(halves):
     halves.add('context', -15, 10, sync_merged_from=['missing'])
     assert halves.finish('later')
     assert 'overview context' not in halves.jev_calls[-1]['state']
+
+
+def test_flatten_ancestor_disappears_before_write(monkeypatch):
+    monkeypatch.setenv('CONVERSATION_SMART_MERGE_FLATTEN_ENABLED', 'on')
+    group = World(monkeypatch)
+    _setup_pair(group)
+    group.on_ask = lambda: group.store.rows.pop(_path('g1'))
+    decode = Mock(wraps=smart_merge._decode_row)
+    monkeypatch.setattr(smart_merge, '_decode_row', decode)
+    assert not group.finish('n')
+    assert len(group.jev_calls) == 1
+    assert group.raw('n')['smart_merge_decision']['reason'] == 'flatten_ancestor_invalid'
+    decode.assert_not_called()
+
+
+def test_latest_fragment_disappears_before_write(monkeypatch):
+    monkeypatch.setenv('CONVERSATION_SMART_MERGE_FLATTEN_ENABLED', 'off')
+    group = World(monkeypatch)
+    group.add('first', 0, 10)
+    group.add('middle', 15, 10)
+    assert group.finish('middle')
+    group.add('later', 30, 10)
+    group.on_ask = lambda: group.store.rows.pop(_path('middle'))
+    assert not group.finish('later')
+    assert len(group.jev_calls) == 2
+    assert group.raw('later')['smart_merge_decision']['reason'] == 'flatten_ancestor_invalid'
+    assert not group.raw('later').get('sync_merged_into')
+
+
+@pytest.mark.parametrize(
+    'parts, reason',
+    [('part', 'flatten_ancestor_invalid'), ([f'part{i}' for i in range(12)], 'flatten_ancestor_cap')],
+)
+def test_part_list_changes_before_write(halves, monkeypatch, parts, reason):
+    monkeypatch.setenv('CONVERSATION_SMART_MERGE_FLATTEN_ENABLED', 'off')
+    halves.on_ask = lambda: halves.raw('earlier').update(sync_merged_from=parts)
+    assert not halves.finish('later')
+    assert len(halves.jev_calls) == 1
+    assert halves.raw('later')['smart_merge_decision']['reason'] == reason
+    assert not halves.raw('later').get('sync_merged_into')
