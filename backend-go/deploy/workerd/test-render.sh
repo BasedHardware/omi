@@ -424,4 +424,7 @@ verify '<no value>' "$head_commit" || { echo 'verify-image refused a legacy imag
 if verify '<no value>' "$fixture_commit"; then echo 'verify-image accepted a legacy image of another commit' >&2; exit 1; fi
 if verify '' ''; then echo 'verify-image accepted an image with neither label' >&2; exit 1; fi
 
+# SCA-11649: prod workerd must request at least 1000m CPU so it cannot pack onto a saturated 4-core node next to 3-CPU jobs.
+[[ "$disabled" == *"cpu: 1000m"* ]] || { echo 'prod workerd missing cpu: 1000m request' >&2; exit 1; }
+
 echo 'workerd chart render and release identity checks passed'
