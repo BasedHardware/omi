@@ -99,3 +99,22 @@ func TestExportDropsSoftDeleted(t *testing.T) {
 		t.Errorf("people = %s", got)
 	}
 }
+
+func TestExportPackedAndDamagedAudio(t *testing.T) {
+	ctx := t.Context()
+	c := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
+	makeRow := func(id, spans string) Record {
+		return Record{"id": id, "text": "kept", "audio_files": []any{Record{"chunk_timestamps": []any{10.1249, 12.5}, "chunk_spans": spans}}}
+	}
+	src := source{Snapshot{Rows: map[string][]Record{"conversations": {makeRow("bad", "z1:bad"), makeRow("good", "z1:eJxzUHFgAAEH9QMQWpMBQms3gGkAOpEDIA==")}}}}
+	for _, stream := range []bool{true, false} {
+		data, err := Export(ctx, c, src, stream)
+		var doc struct{ Conversations []Record }
+		if err != nil || json.Unmarshal(data, &doc) != nil || len(doc.Conversations) != 2 || bytes.Contains(data, []byte("z1:")) {
+			t.Fatalf("invalid export: %v", err)
+		}
+		if doc.Conversations[0]["audio_status"] != "sound unavailable" || doc.Conversations[0]["text"] != "kept" || !bytes.Contains(data, []byte(`"start":10.125`)) {
+			t.Fatal("lost speech or exact bounds")
+		}
+	}
+}

@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, StreamingResponse, RedirectResponse
 from pydub import AudioSegment
 
 from config.repeat_work import playback_on_demand
+from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from config.pusher_record import close_fast_path_enabled
 from utils.other.gcs_read_reuse import ReadMemo
 from utils.other.playback_identity import resolve_sources, validate_sources
@@ -171,6 +172,10 @@ def _run_parallel_precache(
 def precache_audio_files(
     uid: str, conversation_id: str, audio_files: list[dict[str, Any]], *, playback_epoch: str | None = None
 ) -> dict[str, Any]:
+    try:
+        audio_files = [unpack_audio_file(f) for f in audio_files]
+    except InvalidPackedSpans:
+        return {'status': 'unavailable', 'message': 'sound unavailable'}
     if any(af.get('recording_id') for af in audio_files):
         from utils.conversations.v3.audio import resolve
         from database import conversations as conversations_db
@@ -179,7 +184,10 @@ def precache_audio_files(
         if not owner or owner.get('deleted') or owner.get('is_locked'):
             raise HTTPException(404, 'Conversation not found')
         for alias in audio_files:
-            rid, original, recording = resolve(uid, owner, alias)
+            try:
+                rid, original, recording = resolve(uid, owner, alias)
+            except InvalidPackedSpans:
+                return {'status': 'unavailable', 'message': 'sound unavailable'}
             precache_audio_files(
                 uid,
                 rid,
@@ -453,6 +461,16 @@ def get_audio_signed_urls(
     audio_files: list[dict[str, Any]],
     conversation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    try:
+        return _signed_urls(uid, conversation_id, [unpack_audio_file(f) for f in audio_files], conversation)
+    except InvalidPackedSpans:
+        return {
+            'audio_files': [{'id': f['id'], 'status': 'unavailable'} for f in audio_files],
+            'conversation_audio': {'status': 'unavailable'},
+        }
+
+
+def _signed_urls(uid, conversation_id, audio_files, conversation):
     if _has_recording_pieces(conversation) or any(af.get('recording_id') for af in audio_files):
         from utils.conversations.v3.audio import playback_snapshot
         from database import conversations as conversations_db

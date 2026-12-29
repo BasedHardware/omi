@@ -68,6 +68,14 @@ func (s *Store) RegisterAudioEvents(reg *prometheus.Registry) error {
 		return err
 	}
 	s.observeReleaseFailed = releaseFailed.Inc
+	damaged, err := registerOnce(reg, prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "omi_go_batch_session_audio_damaged_total",
+		Help: "Recording scans stopped by invalid packed audio spans, including retries.",
+	}))
+	if err != nil {
+		return err
+	}
+	s.observeDamagedAudio = damaged.Inc
 	for _, event := range []string{"admitted", "failed"} {
 		correctness.WithLabelValues(event)
 	}

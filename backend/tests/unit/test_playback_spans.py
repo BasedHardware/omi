@@ -6,6 +6,7 @@ from models.audio_file import AudioFile
 from utils.audio_timeline import validated_chunk_spans
 from utils.conversations.audio_placement import manifest_inventory, prepare_audio_coverage
 from utils.other import storage
+from utils.sync import playback
 from utils.speaker_tag_prompts.clips import v2_relevant_timestamps
 
 BOUNDS = [(10.125, 11.875), (12.5, 13.75)]
@@ -51,3 +52,16 @@ def test_invalid_data_cannot_authorize_an_artifact(bad):
 def test_wrong_count_refuses_instead_of_truncating():
     with pytest.raises(ValueError):
         AudioFile(**{**PACKED, 'chunk_timestamps': [10.125]})
+
+
+def test_damaged_playback_is_unavailable_not_empty(monkeypatch):
+    damaged = [dict(PACKED, chunk_spans='z1:bad')]
+    monkeypatch.setattr(playback, 'is_audio_merge_dispatch_enabled', lambda: True)
+    monkeypatch.setattr(
+        playback, 'enqueue_conversation_audio_merge', lambda *a, **kw: pytest.fail('queued broken file')
+    )
+    monkeypatch.setattr(playback, '_get_audio_urls_via_artifacts', lambda *a: pytest.fail('looked up broken file'))
+    assert playback.precache_audio_files('u', 'c', damaged)['status'] == 'unavailable'
+    result = playback.get_audio_signed_urls('u', 'c', damaged)
+    assert result['conversation_audio']['status'] == 'unavailable'
+    assert result['audio_files'][0]['status'] == 'unavailable'

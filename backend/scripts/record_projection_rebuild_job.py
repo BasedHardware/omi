@@ -53,6 +53,8 @@ def main(mode):
     report['document_reads'] = projection.billed_reads() - started
     logger.info('%s', json.dumps(report, sort_keys=True))
     registry = CollectorRegistry()
+    if mode == 'consume':
+        registry.register(projection.jobs.PACK_MISMATCH)
     if mode == 'consume' and 'gauges' in report:
         for metric in (
             projection.BACKLOG,

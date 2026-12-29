@@ -428,9 +428,26 @@ func TestPackedAudioDetail(t *testing.T) {
 		if err != nil || !bytes.Equal(want, got) {
 			t.Fatalf("packed detail changed: %v", err)
 		}
+		bad := make(readmodel.Served)
+		for k, v := range rows[0] {
+			bad[k] = v
+		}
+		bad["id"] = "bad"
+		bad["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{1.0}, "chunk_spans": "z1:bad"}, f}
+		for _, encode := range []func([]readmodel.Served) (json.RawMessage, error){EncodeList, EncodeCompactList} {
+			data, err := encode([]readmodel.Served{bad, readmodel.Served(rows[0])})
+			var page []map[string]any
+			if err != nil || json.Unmarshal(data, &page) != nil || len(page) != 2 {
+				t.Fatalf("damaged audio broke page: %v", err)
+			}
+			if page[0]["audio_status"] != "sound unavailable" || page[0]["conversation_audio"] != nil || len(asList(page[0]["audio_files"])) != 1 || bytes.Contains(data, []byte("z1:")) || !bytes.Contains(data, []byte("10.125")) {
+				t.Fatal("incorrect page with damaged recording")
+			}
+		}
 		f["chunk_timestamps"] = []any{10.1249}
-		if _, err := run(c, rows); !errors.Is(err, ErrInvalid) {
-			t.Fatalf("wrong count: %v", err)
+		got, err = run(c, rows)
+		if err != nil || !bytes.Contains(got, []byte("sound unavailable")) || bytes.Contains(got, []byte("z1:")) {
+			t.Fatalf("wrong count should affect only playback: %v", err)
 		}
 		return
 	}

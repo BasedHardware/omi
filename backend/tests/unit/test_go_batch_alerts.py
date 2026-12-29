@@ -107,3 +107,16 @@ def test_an_age_that_is_not_measured_opens_a_ticket_too():
     assert rule['for'] == sibling['for'] == '15m' and not rule['isPaused']
     assert rule['labels'] == sibling['labels'] | {'alert_identity': 'omi-go-session-staging-erase-unmeasured'}
     assert rule['notification_settings'] == sibling['notification_settings']
+
+
+def test_damaged_audio_blocks_planning_and_fires_within_an_hour():
+    rule = RULES['omi-go-session-audio-damaged']
+    # increase alone misses a new instance whose first observed sample is already positive.
+    metric = 'omi_go_batch_session_audio_damaged_total{job="prod-omi-workerd"}'
+    assert expr(rule) == (
+        f'sum((increase({metric}[30m]) > 0) or '
+        f'(max_over_time({metric}[30m]) unless max_over_time({metric}[30m] offset 30m))) or vector(0)'
+    )
+    assert rule['for'] == '5m' and not rule['isPaused']
+    assert rule['data'][1]['model']['expression'] == '$A > 0'
+    assert rule['data'][2]['model']['expression'] == 'C'

@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 )
 
 // Record is a portable JSON object.
@@ -161,8 +162,11 @@ func visible(key string, rows []Record) []Record {
 		if filter && truthy(row["deleted"]) {
 			continue
 		}
-		if key == "conversations" && row["status"] == "failed" {
-			continue
+		if key == "conversations" {
+			if row["status"] == "failed" {
+				continue
+			}
+			row = audiospans.ForDisplay(row)
 		}
 		out = append(out, row)
 	}

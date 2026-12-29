@@ -84,3 +84,37 @@ func Expand(row map[string]any) error {
 	}
 	return nil
 }
+
+// ForDisplay expands a response without modifying the stored row. Omit only broken
+// files and the artifact that depends on them. Playback authority still uses Expand.
+func ForDisplay(row map[string]any) map[string]any {
+	files, _ := row["audio_files"].([]any)
+	var out []any
+	for i, raw := range files {
+		f, _ := raw.(map[string]any)
+		if _, packed := f["chunk_spans"].(string); packed {
+			if out == nil {
+				out = make([]any, i, len(files))
+				copy(out, files[:i])
+			}
+			expanded, err := File(f)
+			if err != nil {
+				continue
+			}
+			raw = expanded
+		}
+		if out != nil {
+			out = append(out, raw)
+		}
+	}
+	if out == nil {
+		return row
+	}
+	shown := maps.Clone(row)
+	shown["audio_files"] = out
+	if len(out) != len(files) {
+		shown["audio_status"] = "sound unavailable"
+		delete(shown, "conversation_audio")
+	}
+	return shown
+}

@@ -227,3 +227,22 @@ def test_too_many_file_maps_still_refused(recording, monkeypatch):
         == 'too_large'
     )
     assert 'audio_files' not in ref.get().to_dict()
+
+
+def test_repair_damaged_list_from_pieces(recording, monkeypatch):
+    client, ref = recording
+    chunks = [piece(START + 5.01 * i, 5) for i in range(2900)]
+    expected = files_for(len(chunks), 5000)
+    ref.update({'audio_files': [dict(f, chunk_spans='z1:bad') for f in expected], 'transcript_segments': ['kept']})
+    monkeypatch.setattr(jobs, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(rebuild, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: ref.get().to_dict())
+    monkeypatch.setattr(storage, 'list_audio_chunks', lambda *a, **kw: chunks)
+    monkeypatch.setattr(rebuild.audio_archive, 'admitted', lambda *a: False)
+    monkeypatch.setenv('PLAYBACK_SPAN_READER_VERSION', 'z1')
+    monkeypatch.setenv('PLAYBACK_PACK_SPANS_ENABLED', 'true')
+    assert rebuild.rebuild('u', 'r') is True
+    row = ref.get().to_dict()
+    assert row['transcript_segments'] == ['kept']
+    assert [AudioFile(**f).model_dump() for f in row['audio_files']] == expected
+    assert rebuild.rebuild('u', 'r') == 'wake_pending'

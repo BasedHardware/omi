@@ -58,7 +58,7 @@ func beforeModel(name string, data map[string]any) (map[string]any, error) {
 		}
 		return file, nil
 	case "Conversation":
-		withIDs, err := legacySegmentIDs(data)
+		withIDs, err := legacySegmentIDs(audiospans.ForDisplay(data))
 		if err != nil {
 			return nil, err
 		}

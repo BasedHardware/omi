@@ -165,3 +165,24 @@ def test_packing_needs_serving_readers_and_respects_the_kill_switch(apply, monke
     file = {'id': 'source', 'chunk_timestamps': keys, 'chunk_spans': [{'start': t, 'end': t + 0.5} for t in keys]}
     assert estimate_firestore_value_bytes([file]) > jobs.MAX_AUDIO_LIST_BYTES
     assert apply([file]) == ((True, 1) if allowed else ('too_large', 0))
+
+
+def test_check_exact_packed_floats_before_write(apply, monkeypatch):
+    monkeypatch.setenv('PLAYBACK_SPAN_READER_VERSION', 'z1')
+    monkeypatch.setenv('PLAYBACK_PACK_SPANS_ENABLED', 'true')
+    spans = [{'start': -0.0, 'end': 5e-324}, {'start': 0.1, 'end': 0.10000000000000002}] * 1100
+    file = {'id': 'odd', 'chunk_timestamps': list(range(len(spans))), 'chunk_spans': spans}
+    assert apply([file]) == (True, 1)
+    pack = jobs.pack_audio_file
+    before = jobs.PACK_MISMATCH._value.get()
+
+    def change_sign(value):
+        return pack({**value, 'chunk_spans': [dict(spans[0], start=0.0), *spans[1:]]})
+
+    monkeypatch.setattr(jobs, 'pack_audio_file', change_sign)
+    assert apply([file]) == (None, 0)
+    monkeypatch.setattr(jobs, 'pack_audio_file', lambda value: dict(value, chunk_spans='z1:bad'))
+    assert apply([file]) == (None, 0)
+    assert jobs.PACK_MISMATCH._value.get() == before + 2
+    monkeypatch.setattr(jobs, 'pack_audio_file', lambda _: pytest.fail('short list went through packing'))
+    assert apply([dict(file, chunk_timestamps=[0, 1], chunk_spans=spans[:2])]) == (True, 1)

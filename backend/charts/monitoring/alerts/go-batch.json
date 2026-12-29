@@ -1818,5 +1818,135 @@
       ]
     },
     "record": null
+  },
+  {
+    "uid": "omi-go-session-audio-damaged",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Go Batch planning blocked by damaged playback spans",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 3600,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum((increase(omi_go_batch_session_audio_damaged_total{job=\"prod-omi-workerd\"}[30m]) > 0) or (max_over_time(omi_go_batch_session_audio_damaged_total{job=\"prod-omi-workerd\"}[30m]) unless max_over_time(omi_go_batch_session_audio_damaged_total{job=\"prod-omi-workerd\"}[30m] offset 30m))) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-29T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "A recording scan refused invalid packed playback spans.",
+      "threshold": "At least one scan stopped in the last 30 minutes, for 5 minutes.",
+      "user_impact": "An affected owner can still read their conversations, but planning for held audio stops until the stored list is repaired.",
+      "scope": "gmp-cloud-run omi_go_batch_session_audio_damaged_total from prod-omi-workerd. Retries count again.",
+      "verification": "Check the workerd reader version and scan failures. Verify that the authorized repair lists the saved pieces and the next planning pass succeeds.",
+      "safe_next_action": "Stop packing. Keep dual readers running. For the affected recording use record_projection_rebuild as described in 2026-12-28-playback-span-writer.md. Never clear the audio list to unblock planning.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-session-audio-damaged",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
   }
 ]

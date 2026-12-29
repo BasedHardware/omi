@@ -65,6 +65,7 @@ type span struct{ start, end float64 }
 
 // recordingLook is one read of an owner's conversations: how many it may read, and what it found.
 type recordingLook struct {
+	damaged      func()
 	limit, reads int
 	audio        map[capture][]span // has its words
 	waiting      map[capture][]span // still waits for its words
@@ -161,6 +162,7 @@ func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []
 			return err
 		}
 	}
+	look.damaged = s.observeDamagedAudio
 	return s.Plans.recordedAudio(ctx, a, disjoint(around), look)
 }
 
@@ -201,6 +203,9 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 		return true, nil
 	}
 	if err := audiospans.Expand(row.Fields); err != nil {
+		if look.damaged != nil {
+			look.damaged()
+		}
 		return false, err
 	}
 	by, spans := conversationAudio(row)

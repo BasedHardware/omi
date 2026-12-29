@@ -5,15 +5,20 @@ import json
 from datetime import datetime, timezone
 
 from google.cloud import firestore
+from prometheus_client import Counter
 from google.api_core.exceptions import FailedPrecondition, NotFound
 
 from config.sync_playback_audio_files import pack_spans_enabled
-from models.playback_spans import pack_audio_file
+from models.playback_spans import matches_projection, pack_audio_file
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database._client import get_firestore_client, run_transactional
 from utils.firestore_document_size import estimate_firestore_document_bytes, estimate_firestore_value_bytes
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 
+PACK_MISMATCH = Counter(
+    'omi_playback_span_roundtrip_failures_total',
+    'Projection writes refused because packed audio did not decode exactly',
+)
 COLLECTION = 'record_projection_rebuild_jobs'
 KIND = 'record_projection_rebuild_due'
 MAX_MARKERS_PER_BATCH = 256
@@ -218,7 +223,11 @@ def apply_projection(
         if too_large(projected):
             if not pack_spans_enabled():
                 return 'too_large'
-            projected = [pack_audio_file(file) for file in projected]
+            packed = [pack_audio_file(file) for file in projected]
+            if not all(matches_projection(file, candidate) for file, candidate in zip(projected, packed, strict=True)):
+                PACK_MISMATCH.inc()
+                return None  # Keep repair debt. No change to the stored list.
+            projected = packed
             if too_large(projected):
                 return 'too_large'
         if skip_unchanged and projected == current:

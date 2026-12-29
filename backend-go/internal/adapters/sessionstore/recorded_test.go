@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -235,8 +237,15 @@ func TestPackedRecordedCoverage(t *testing.T) {
 	if !slices.Equal(look.audio[recordedBy(row)], []span{{10.125, 11.875}, {12.5, 13.75}}) {
 		t.Fatal("incorrect held audio coverage")
 	}
+	var store Store
+	reg := prometheus.NewRegistry()
+	if err := store.RegisterAudioEvents(reg); err != nil {
+		t.Fatal(err)
+	}
+	look.damaged = store.observeDamagedAudio
 	row.Fields["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{10.1249}, "chunk_spans": "z1:bad"}}
 	if _, err := look.record(row); err == nil {
 		t.Fatal("accepted invalid recording")
 	}
+	wantAudio(t, reg, map[string]float64{"omi_go_batch_session_audio_damaged_total": 1})
 }
