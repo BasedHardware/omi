@@ -315,8 +315,8 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 		b.row(t, journalOwner, row.id, b.now.Add(-time.Duration(i)*time.Minute), row.fields)
 	}
 	b.seed(t, "users/"+journalOwner+"/action_items/deleted", map[string]any{"conversation_id": "live"})
-	// The journal rows, the account marker, one task, one marker per distinct conversation, the marks of those left and the newest deletion.
-	page, err := b.page(t, "", int64(len(rows)+1+1+4+1+1))
+	// The journal rows, the account marker, one task, one marker per distinct conversation, the marks of those left and the two dated markers.
+	page, err := b.page(t, "", int64(len(rows)+1+1+4+1+2))
 	assertJournalPage(t, page, err, []string{
 		"ref-live", "ref-task", "edit-live", "edit-task", "transcript-live", "cleanup-live",
 		"rewrite-mixed", "rewrite-source-live", "rewrite-other-source", "rewrite-no-source", "merge-mixed", "no-source",
