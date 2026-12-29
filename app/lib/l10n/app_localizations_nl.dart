@@ -18528,5 +18528,11 @@ class AppLocalizationsNl extends AppLocalizations {
       'Omi kon een bestand in dit formaat niet uploaden. Neem voor hulp contact op met de ondersteuning.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'We kunnen deze transcriptie nu niet laden.';
+
+  @override
+  String get connectDotStepPaste => 'Plak het gekopieerde bericht in je Dot';
+
+  @override
+  String get connectDotSetUp => 'Instellen in Dot';
 }

@@ -18432,4 +18432,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+
+  @override
+  String get connectDotStepPaste => 'Paste the copied message into your Dot';
+
+  @override
+  String get connectDotSetUp => 'Set Up in Dot';
 }

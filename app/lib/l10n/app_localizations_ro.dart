@@ -18546,5 +18546,11 @@ class AppLocalizationsRo extends AppLocalizations {
       'Omi nu a putut încărca un fișier în acest format. Contactează echipa de suport pentru ajutor.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Nu putem încărca această transcriere momentan.';
+
+  @override
+  String get connectDotStepPaste => 'Lipește mesajul copiat în Dot-ul tău';
+
+  @override
+  String get connectDotSetUp => 'Configurează în Dot';
 }

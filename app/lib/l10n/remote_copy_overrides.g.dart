@@ -896,6 +896,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'connectDevice',
     'connectDeviceForOfflineSync',
     'connectDeviceMessage',
+    'connectDotSetUp',
+    'connectDotStepPaste',
     'connectExternalAiTools',
     'connectLater',
     'connectMacOsCalendar',
@@ -9035,6 +9037,13 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get connectDeviceMessage =>
       RemoteCopy.active?.text('connectDeviceMessage', localeName) ?? super.connectDeviceMessage;
+
+  @override
+  String get connectDotSetUp => RemoteCopy.active?.text('connectDotSetUp', localeName) ?? super.connectDotSetUp;
+
+  @override
+  String get connectDotStepPaste =>
+      RemoteCopy.active?.text('connectDotStepPaste', localeName) ?? super.connectDotStepPaste;
 
   @override
   String get connectExternalAiTools =>

@@ -18446,5 +18446,11 @@ class AppLocalizationsHi extends AppLocalizations {
   String get syncInvalidFile => 'Omi इस फ़ॉर्मैट की फ़ाइल अपलोड नहीं कर सका। मदद के लिए सपोर्ट से संपर्क करें।';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'हम अभी यह प्रतिलेख लोड नहीं कर पा रहे हैं।';
+
+  @override
+  String get connectDotStepPaste => 'कॉपी किया गया संदेश अपने Dot में पेस्ट करें';
+
+  @override
+  String get connectDotSetUp => 'Dot में सेट अप करें';
 }
