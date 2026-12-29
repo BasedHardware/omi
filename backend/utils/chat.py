@@ -2,7 +2,7 @@ import base64
 import json
 import uuid
 from datetime import datetime, timezone
-from typing import Any, AsyncGenerator, Awaitable, Callable, List, Optional, Tuple
+from typing import Any, AsyncGenerator, Awaitable, Callable, FrozenSet, List, Optional, Tuple
 
 from fastapi import HTTPException
 
@@ -10,6 +10,7 @@ import database.chat as chat_db
 import database.notifications as notification_db
 import database.users as user_db
 from database.apps import record_app_usage
+from database.live_language_profile import get_live_language_sessions
 from models.app import App, UsageHistoryType
 from models.chat import ChatSession, Message, ResponseMessage, MessageConversation
 from models.notification_message import NotificationMessage
@@ -27,6 +28,7 @@ from utils.other.storage import (
     schedule_syncing_temporal_file_deletion,
 )
 from utils.retrieval.graph import execute_graph_chat_stream
+from utils.stt import server_text_send
 from utils.stt.pre_recorded import (
     postprocess_words,
     prerecorded,
@@ -42,6 +44,7 @@ from utils.stt.outcomes import (
     empty_unexpected_failure,
     failure_from_exception,
 )
+from utils.stt.stray_language import is_fragment, speaks_any, stray_fragment_languages, written_languages
 from utils.stt.vad import (
     VADAudioDecodeError,
     VADProcessingError,
@@ -50,7 +53,9 @@ from utils.stt.vad import (
     strict_speech_seconds,
     vad_is_empty_strict,
 )
-from utils.voice_inbox import LeadAgent, hand_off_voice_prompt
+from utils.agent_handoff import finished_press, hand_off_press
+from utils.user_language import normalize_user_language
+from utils.voice_inbox import LeadAgent
 from utils.llm.usage_tracker import set_usage_context, reset_usage_context, Features
 import logging
 
@@ -58,6 +63,7 @@ logger = logging.getLogger(__name__)
 
 # Three windows of the speech check. Nobody can say a subtitle credit or a video sign-off in this.
 CREDIT_LINE_MIN_SPEECH_SECONDS = 0.1
+SPOKEN_LANGUAGE_CHAT_MESSAGES = 30
 
 
 def _log_skipped_memory(member, exc) -> None:
@@ -288,9 +294,10 @@ def transcribe_voice_message_segment(
             return None, detected_language
 
         allowance_was_open = _allowance_open()
-        result = _transcribe_voice_message_url(
-            url, path, language, detect_language, **({"return_provider": True} if return_provider else {})
-        )
+        with server_text_send.sound_of(uid):
+            result = _transcribe_voice_message_url(
+                url, path, language, detect_language, **({"return_provider": True} if return_provider else {})
+            )
         if _invented_credit(result[0], lambda: strict_speech_seconds(path), allowance_was_open=allowance_was_open):
             return (None, None, *result[2:])
         return result
@@ -342,7 +349,7 @@ def transcribe_pcm_bytes(
     served_model = stt_model
     allowance_was_open = _allowance_open()
     try:
-        with parakeet_caller('voice_message'):
+        with parakeet_caller('voice_message'), server_text_send.sound_of(uid):
             result = prerecorded_from_bytes(
                 audio_bytes,
                 sample_rate=sample_rate,
@@ -394,6 +401,33 @@ def transcribe_pcm_bytes(
     if return_provider:
         return text, detected_language, served_provider, served_model
     return text, detected_language
+
+
+def _user_never_speaks(uid: str, languages: FrozenSet[str], request_language: str) -> bool:
+    """Whether nothing we know about the user fits ``languages``. Unknown or unavailable keeps the question."""
+    try:
+        primary = normalize_user_language(user_db.get_user_language_preference(uid))
+        if primary in (None, 'multi') or speaks_any(languages, frozenset({primary, request_language})):
+            return False
+        learned = frozenset(code for session in get_live_language_sessions(uid) for code in session)
+        if speaks_any(languages, learned):
+            return False
+        # Earlier fragments may be the same noise, so only a longer message shows the user's own language.
+        return not any(
+            speaks_any(languages, written_languages(message['text'], allow_mixed=True))
+            for message in chat_db.get_messages(uid, limit=SPOKEN_LANGUAGE_CHAT_MESSAGES)
+            if message.get('sender') == 'human' and message.get('text') and not is_fragment(message['text'])
+        )
+    except Exception as error:
+        logger.warning('Voice question language check failed uid=%s exception_type=%s', uid, type(error).__name__)
+        record_fallback(
+            component='other',
+            from_mode='voice_language_check',
+            to_mode='unchecked',
+            reason='other',
+            outcome='degraded',
+        )
+        return False
 
 
 CHAT_STREAM_ERROR_TEXT = "Sorry, something went wrong while generating a response. Please try again."
@@ -500,6 +534,7 @@ async def process_voice_message_segment_stream(
     *,
     register_answer: Callable[[str, Callable[[], Awaitable[int]]], None],
     lead_agent: Optional[LeadAgent] = None,
+    can_ask_agent: bool = False,
 ) -> AsyncGenerator[str, None]:
     if not language:
         language = await run_blocking(db_executor, resolve_voice_message_language, uid, None)
@@ -515,6 +550,11 @@ async def process_voice_message_segment_stream(
         detect_language=False,
     )
     if text is None:
+        return
+    # Room noise that passes VAD can come back as a stock word in an unrelated language.
+    fragment_languages = stray_fragment_languages(text)
+    if fragment_languages and await run_blocking(db_executor, _user_never_speaks, uid, fragment_languages, language):
+        logger.info('Voice question treated as no speech: stray fragment uid=%s', uid)
         return
 
     # create message
@@ -533,28 +573,42 @@ async def process_voice_message_segment_stream(
         message.chat_session_id = chat_session.id
         await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, message.id)
 
-    # A routed prompt is acknowledged by message id, so its document carries that id.
-    document_id = {'document_id': message.id} if lead_agent else {}
-    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump(), voice_upload=True, **document_id)
+    # A prompt that goes to an agent is acknowledged by message id, so its document carries that id.
+    await run_blocking(
+        db_executor, chat_db.add_message, uid, message.model_dump(), voice_upload=True, document_id=message.id
+    )
 
     from database.voice_chat_wake import publish_voice_message
 
     await publish_voice_message(uid, message.id)
-    if lead_agent:
-        # Before the first yield: a client that hangs up must not cancel the hand-off.
-        await hand_off_voice_prompt(uid, lead_agent, message.id, message.text, message.created_at)
+    # Before the first yield: a client that hangs up must not cancel the hand-off.
+    press = await hand_off_press(uid, lead_agent, message) if lead_agent else None
 
     # stream
     mdata = base64.b64encode(bytes(message.model_dump_json(), 'utf-8')).decode('utf-8')
     yield f"message: {mdata}\n\n"
 
     if lead_agent:
-        routed = {
+        routed: dict[str, Any] = {
             'agent_key_id': lead_agent.key_id,
             'agent_name': lead_agent.name,
             'message_id': message.id,
             'delivery_status': 'pending',
         }
+        handoff = await finished_press(press) if press else None
+        if handoff:
+            line = handoff.line
+            routed.update(
+                delivery_status=handoff.state.status,
+                delivery_error=handoff.state.error,
+                reply=ResponseMessage(**line.model_dump()).model_dump(mode='json'),
+            )
+            if not handoff.state.error:  # A failure has its own push.
+
+                async def notify_sent():
+                    return await send_chat_message_notification_async(uid, "omi", "omi", line.text, line.id)
+
+                register_answer(line.id, notify_sent)
         yield f"routed: {base64.b64encode(json.dumps(routed).encode()).decode()}\n\n"
         return
 
@@ -581,6 +635,7 @@ async def process_voice_message_segment_stream(
             langsmith_run_id=langsmith_run_id,  # Store run_id for feedback tracking
             prompt_name=prompt_name,  # LangSmith prompt name for versioning
             prompt_commit=prompt_commit,  # LangSmith prompt commit for traceability
+            content_blocks=list(callback_data.get('agent_handoffs', ())),
         )
 
         chat_session = await run_blocking(db_executor, chat_db.get_chat_session, uid)
@@ -685,6 +740,7 @@ async def process_voice_message_segment_stream(
             callback_data=callback_data,
             platform=platform,
             voice_message_id=message.id,
+            can_ask_agent=can_ask_agent,
         ):
             if chunk:
                 if chunk.startswith('error: '):

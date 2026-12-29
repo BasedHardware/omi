@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any, Callable, Mapping, Optional, TypedDict
 
@@ -6,6 +6,9 @@ from database import user_usage as user_usage_db
 from database.legal_holds import DestructiveOperationInProgress
 from database.monthly_usage_totals import UsagePublicationRootMissing
 from utils.observability.fallback import record_fallback
+
+# Far longer than a live interval is ever retried. The marker carries it in the ledger's own expiry field.
+LIVE_USAGE_MARKER_LIFETIME = timedelta(days=2)
 
 
 class _MetadataKwargs(TypedDict, total=False):
@@ -77,9 +80,14 @@ def record_usage(
     cost_exclusion: str | None = None,
     usage_metadata: Mapping[str, Any] | None = None,
     allowance_operation: Any = None,
+    recorded_at: datetime | None = None,
 ):
-    """Record hourly usage without failing capture on an erasure-fence refusal."""
-    now = datetime.now(timezone.utc)
+    """Record hourly usage without failing capture on an erasure-fence refusal.
+
+    ``recorded_at`` fixes the hour of an interval that may be written late. Its ``idempotency_key`` only has to
+    recognise that interval's own retries, so its marker expires.
+    """
+    now = recorded_at or datetime.now(timezone.utc)
     effective_cost_exclusion = cost_exclusion or ('provider_cost_not_recorded' if cost_status != 'complete' else None)
     updates = {
         'transcription_seconds': transcription_seconds,
@@ -104,6 +112,7 @@ def record_usage(
                 cost_status=cost_status,
                 cost_exclusion=effective_cost_exclusion,
                 **metadata_kwargs,
+                **({'marker_expires_at': now + LIVE_USAGE_MARKER_LIFETIME} if recorded_at is not None else {}),
             )
         else:
             user_usage_db.update_hourly_usage(

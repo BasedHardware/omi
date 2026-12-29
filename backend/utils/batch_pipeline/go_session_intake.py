@@ -1,5 +1,6 @@
 """Submit decoded batches to the Go session log while preserving the Go ownership fence."""
 
+from contextlib import suppress
 from dataclasses import replace
 from datetime import timezone
 from functools import partial
@@ -38,10 +39,11 @@ from database.batch_engine_pin import (
     settle_parked_go_owner,
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
-from utils.batch_pipeline import go_session, go_session_repeats
+from utils.batch_pipeline import go_session, go_session_repeats, zero_span_sample
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionUnavailable
 from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+from utils.batch_pipeline.route_selection import vendor_tier
 from utils.batch_pipeline.intake_support import (
     next_unit,
     select_intake_route,
@@ -450,8 +452,6 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, allowa
     backfill = journal.pop('backfill', None)
     if backfill and not backfill.enabled(uid):
         return None
-    if 'claim_deadline' in journal:
-        admit_by = min(admit_by, journal.pop('claim_deadline'))
     grant = allowance_claim() if callable(allowance_claim) else allowance_claim
     external = bool(journal)  # Step 0 owners send no content journal
     if external:
@@ -587,6 +587,7 @@ async def admit_session_upload(
         store=store,
         priority=int(seed.priority),
         sync_predecessor=False,
+        tier=vendor_tier(user.get('subscription')),
     )
     repeats = spare_directory = None
     spares: list[str] = []
@@ -610,15 +611,7 @@ async def admit_session_upload(
             content_id=content_id,
             artifacts=partial(artifacts_for, store),
             conversations=go_session_repeats.conversation_row,
-            compare=go_session_repeats.eligible(
-                intake_context,
-                device=device,
-                platform=client_platform,
-                conversation=seed.conversation_id,
-                record=False,
-                decode=decoder,
-                content_id=content_id,
-            ),
+            compare=go_session_repeats.eligible(uid, intake_context, device=device, platform=client_platform),
         )
 
     async def resend_whole(trimmed):
@@ -639,6 +632,7 @@ async def admit_session_upload(
             decoder=upload_decoder(uid, device, intake_context),
         )
     maximum = min(provider_config().max_unit_seconds, go_session.MAX_ADMISSION_UNIT_SECONDS)
+    zero_spans = []
     upload = await run_blocking(sync_executor, go_session.Upload, uid)
     try:
         if repeats is not None and repeats.comparing:
@@ -680,6 +674,10 @@ async def admit_session_upload(
                         'vendor_skip': not spans or seconds < min_speech_seconds(),
                     }
                 recovery_id = getattr(unit, 'recovery_id', None)
+                if evidence_fields.get('vendor_spans') == [] and not (
+                    byok or locked or recovery_id or wal_target or backfill
+                ):
+                    zero_spans.append((capture, unit.duration_seconds))
                 await run_blocking(
                     sync_executor,
                     upload.add,
@@ -734,7 +732,7 @@ async def admit_session_upload(
                 return await resend_whole(repeats)
             repeats.record(upload)
         if not upload and not upload.covered:
-            return covered_response()
+            return covered_response(disposition='unproved')
         facts = await capture_facts(intake_context, client_platform)
         from utils.conversations.v3 import triggers as v3_triggers
 
@@ -754,11 +752,6 @@ async def admit_session_upload(
             if not journal or not backfill.enabled(uid):
                 return sync_unavailable_response('go_cohort_closed')
             journal['backfill'] = backfill
-            if backfill.generation is not None:
-                bucket, journal['claim_deadline'] = await run_blocking(
-                    db_executor, store.prepare_go, uid, upload.keys()
-                )
-                upload.bind_journal(bucket, store.claim_token)
         if journal and not content_id:
             return sync_unavailable_response('go_content_missing')
         try:
@@ -785,6 +778,9 @@ async def admit_session_upload(
             repeats.accepted()
         if receipt['disposition'] == 'accepted':  # a cache_hit retry is not a new admission
             batch_rollout.observe_byok_intake('go', byok, user)
+            with suppress(Exception):  # An observation failure must not turn acceptance into a retry.
+                for capture, duration in zero_spans:
+                    zero_span_sample.observe(uid, seed.conversation_id, language or 'multi', capture, duration)
     finally:
         await run_blocking(sync_executor, upload.close)
         if spare_directory is not None:

@@ -1,6 +1,7 @@
 """Compact, content-bounded Home timeline contract (details hydrate separately)."""
 
 from datetime import datetime
+from models.visibility_response import VisibilityResponse
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_serializer
@@ -37,7 +38,7 @@ class HomeFeedCard(BaseModel):
         return data
 
 
-class HomeFeedResponse(BaseModel):
+class HomeFeedResponse(VisibilityResponse):
     generation: str
     items: list[HomeFeedCard] = Field(default_factory=list)
     next_cursor: Optional[str] = None

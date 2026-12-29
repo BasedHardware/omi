@@ -766,6 +766,54 @@ describe('useChat — C5 abort on reset (agent-task path)', () => {
 })
 
 describe('useChat — recordVoiceTurn (native hub turn → one timeline, no LLM/TTS)', () => {
+  it.each(['thread', 'app'])(
+    'merges a late %s page without duplicating a live reply',
+    async (scope) => {
+      const page = Promise.withResolvers<unknown[]>()
+      sessionMocks.getMessages.mockReturnValueOnce(page.promise)
+      const { result } = renderHook(() => useChat())
+      act(() => {
+        if (scope === 'thread') result.current.switchThread('thread')
+        else result.current.selectApp('app')
+      })
+      act(() => result.current.recordVoiceTurn('question', 'answer'))
+      const live = result.current.history
+      await act(async () =>
+        page.resolve([
+          { id: live[1].id, sender: 'ai', text: 'answer' },
+          { id: 'old', sender: 'human', text: 'question' }
+        ])
+      )
+      expect(result.current.history).toEqual([
+        { id: 'old', role: 'user', content: 'question' },
+        ...live
+      ])
+      expect(saveDesktopMessageSpy).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it('preserves both local history and a voice turn made during startup', async () => {
+    prefs.chatHistoryMode = 'infinite'
+    const page =
+      Promise.withResolvers<Awaited<ReturnType<typeof window.omi.getLocalConversation>>>()
+    window.omi.getLocalConversation = () => page.promise
+    const { result } = renderHook(() => useChat())
+    act(() => result.current.recordVoiceTurn('new', 'answer'))
+    const live = result.current.history
+    const older = { id: 'old', role: 'user' as const, content: 'before' }
+    await act(async () =>
+      page.resolve({
+        id: 'chat',
+        startedAt: 1,
+        endedAt: 2,
+        createdAt: 1,
+        transcript: '',
+        messages: [older]
+      })
+    )
+    expect(result.current.history).toEqual([older, ...live])
+  })
+
   it('appends the user + assistant messages and persists them, with NO fetch', async () => {
     const { result } = renderHook(() => useChat())
     act(() => result.current.recordVoiceTurn('what time is it', "it's noon"))
@@ -930,6 +978,46 @@ describe('useChat — chat attachments (file_ids)', () => {
     }
     expect(userMsg.attachments).toEqual([
       { id: 'srv-a.txt', name: 'a.txt', mimeType: 'text/plain' }
+    ])
+  })
+
+  it('streams into the attachment placeholder even after a task starts', async () => {
+    const subscribe = vi.fn<typeof window.omi.onAgentCardEvent>(() => () => {})
+    window.omi.onAgentCardEvent = subscribe
+    const { result } = renderHook(() => useChat())
+    await act(async () => result.current.switchThread('thread'))
+    addAttachments([pick('notes.txt')], { upload: immediateUpload })
+    await awaitUploadsSettled()
+    let send!: Promise<void>
+    await act(async () => {
+      send = result.current.send('read')
+      await waitForStream(0)
+    })
+    const id = result.current.history[1].id
+    const block = {
+      type: 'agentSpawn' as const,
+      id: 'card',
+      sessionId: 'agent',
+      runId: 'task',
+      title: 'Review',
+      objective: 'Review'
+    }
+    await act(async () => {
+      subscribe.mock.calls[0][0]({ chatId: 'thread', block, createdAtMs: 1 })
+      streams[0].push('data: first\n')
+      await flush()
+    })
+    const partial = result.current.history.slice(1)
+    await act(async () => {
+      streams[0].push('done: ' + b64(JSON.stringify({ id: 'saved', text: 'final' })) + '\n\n')
+      streams[0].close()
+      await send
+    })
+    const card = { id: 'card', blocks: [block] }
+    expect(partial).toMatchObject([{ id, content: 'first' }, card])
+    expect(result.current.history.slice(1)).toMatchObject([
+      { id, content: 'final', serverId: 'saved' },
+      card
     ])
   })
 

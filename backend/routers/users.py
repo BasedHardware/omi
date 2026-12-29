@@ -8,6 +8,8 @@ concentrate here even though most routes are plain users/{uid} CRUD.
 
 from __future__ import annotations
 
+from utils.conversations.retry_unreadable import retry_if_unreadable
+from utils.conversations.layer import read_live_product
 import re
 import uuid
 from typing import Annotated, List, Dict, Any, Literal, Union, Optional
@@ -36,7 +38,6 @@ from database import (
     users as users_db,
 )
 import database.device_pairing_state as device_pairing_state_db
-from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from omi_logging import trace_context
 from database._client import get_customer_firestore_client
@@ -51,6 +52,7 @@ from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.webhook_health import record_dev_webhook_success
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_scan import conversation_scan_budget, people_stats_scan
 from database.conversations import get_in_progress_conversation, get_conversation
 from database.redis_db import (
@@ -65,8 +67,8 @@ from database.redis_db import (
     set_user_preferred_app,
     clear_user_preferred_app,
     set_user_data_protection_level,
-    delete_generic_cache,
     get_generic_cache,
+    release_generic_cache,
     set_generic_cache,
     get_daily_summary_uid,
     store_daily_summary_to_uid,
@@ -104,12 +106,15 @@ from utils.marketplace_reviewers import is_marketplace_reviewer
 from database.users import *
 from models.conversation import Conversation
 from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
+from utils.conversations import deletion_batch_purge
 from utils.conversations.factory import deserialize_conversation, deserialize_conversations
+from utils.conversations.outgoing import ask_again_if_unread
 from models.other import Person, CreatePerson
 from typing import Optional
 from datetime import datetime, time, timedelta
 
 from models.users import (
+    AIUserProfileResponse,
     TranscriptionAllowanceSnapshot,
     ChatUsageQuota,
     ChatQuotaUnit,
@@ -170,7 +175,6 @@ from utils.cloud_tasks import (
 from database import (
     batch_pipeline_conversation_purge_scans,
     conversation_batch_purge_jobs,
-    session_audio_purge_jobs,
     speaker_evidence_verification as evidence_verification,
 )
 from database.speaker_auto_enroll import NewerPrivacyChoiceSaved
@@ -187,6 +191,7 @@ from utils.other.notifications import (
     bound_daily_summary_conversations,
     generate_daily_summary_on_demand,
     local_day_bounds_utc,
+    local_day_start,
 )
 from models.notification_message import NotificationMessage
 from models.daily_summary import DailySummariesResponse, DailySummaryResponse
@@ -461,7 +466,7 @@ async def run_conversation_batch_purge(
         kind = payload.get('kind', 'batch_purge') if isinstance(payload, dict) else None
         if not isinstance(job_id, str) or not job_id or not isinstance(generation, int) or generation < 1:
             raise ValueError('job_id and a positive generation are required')
-        if kind not in {'batch_purge', 'erasure', 'session_audio'}:
+        if kind not in {'batch_purge', 'erasure', 'partial_erasure', 'session_audio'}:
             raise ValueError('unknown obligation kind')
     except Exception as e:
         logger.error(f'conversation_batch_purge handler: invalid payload, dropping task: {sanitize(str(e))}')
@@ -470,12 +475,26 @@ async def run_conversation_batch_purge(
     if kind == 'erasure':
         # An accepted delete's cascade erasure; the eraser is the delete route's own cascade.
         from routers.conversations import erase_accepted_conversation
+        from utils.conversations.merge_conversations import hide_held_voice_samples
 
-        run = functools.partial(conversation_batch_purge_jobs.run_erasure_job, erase=erase_accepted_conversation)
+        run = functools.partial(
+            conversation_batch_purge_jobs.run_erasure_job,
+            erase=erase_accepted_conversation,
+            hide=hide_held_voice_samples,
+        )
+    elif kind == 'partial_erasure':
+        # A delete whose request did not finish and that keeps the tasks.
+        from routers.conversations import erase_interrupted_delete
+
+        run = functools.partial(
+            conversation_batch_purge_jobs.run_erasure_job,
+            erase=erase_interrupted_delete,
+            collection=conversation_batch_purge_jobs.PARTIAL_ERASURE_COLLECTION,
+        )
     elif kind == 'session_audio':
-        from utils.batch_pipeline.go_session_audio import erase_saved_audio
-
-        run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio)
+        run = deletion_batch_purge.run_session_audio
+    elif job_id.startswith(conversation_batch_purge_jobs.SOURCE_PREFIX):
+        run = deletion_batch_purge.run_source
     else:
         run = batch_pipeline_conversation_purge_scans.run_job
     try:
@@ -655,7 +674,8 @@ def store_recording_permission(value: bool, uid: str = Depends(auth.get_current_
 
 @router.delete('/v1/users/store-recording-permission', tags=['v1'], response_model=UserStatusResponse)
 def delete_permission_and_recordings(uid: str = Depends(auth.get_current_user_uid)):
-    revoke_journal_recordings(uid, delete_recordings=delete_all_conversation_recordings)
+    set_user_store_recording_permission(uid, False)
+    delete_all_conversation_recordings(uid)
     return {'status': 'ok'}
 
 
@@ -886,7 +906,8 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
         if not memory:
             raise HTTPException(status_code=400, detail='No memory in progres')
     else:
-        memory = get_conversation(uid, memory_id)
+        with retry_if_unreadable('conversation_visibility'):
+            memory = read_live_product(get_conversation, uid, memory_id)
     if not memory or memory.get('deleted', False) or memory.get('recording') or is_pre_pairing_quarantined(memory):
         raise HTTPException(status_code=404, detail='Conversation not found')
     if memory.get('is_locked', False):
@@ -923,8 +944,12 @@ def get_memory_summary_rating(memory_id: str, uid: str = Depends(auth.get_curren
     rating = get_conversation_summary_rating_score(memory_id)
     if not rating or rating.get('uid') != uid:
         return {'has_rating': False}
-    owner_record = conversations_db.get_conversation_raw_snapshot(uid, memory_id, field_paths=['deleted'])
-    if owner_record is None or owner_record.get('deleted'):
+    fields = ['id', 'deleted', 'pre_pairing_quarantined', 'home_hidden_reason']
+    with retry_if_unreadable('conversation_visibility'):
+        owner_record = read_live_product(
+            conversations_db.get_conversation_raw_snapshot, uid, memory_id, field_paths=fields
+        )
+    if owner_record is None or owner_record.get('deleted') or is_pre_pairing_quarantined(owner_record):
         return {'has_rating': False}
     return {'has_rating': rating.get('value', -1) != -1, 'rating': rating.get('value', -1)}
 
@@ -1676,6 +1701,8 @@ async def _user_subscription_response(
 
     if billed_snapshot:
         subscription = _with_stripe_trial_dates(subscription, billed_snapshot)
+    # Grace keeps a current paid plan, so Basic reconciliation skipped its Stripe read.
+    recovery_snapshot = stripe_snapshot if subscription.plan == PlanType.basic else billed_snapshot
 
     # Populate dynamic fields for the response
     subscription.limits = get_plan_limits(subscription.plan)
@@ -1807,10 +1834,10 @@ async def _user_subscription_response(
         phone_call_quota=phone_call_quota,
         desktop_grandfather_until=desktop_grandfather_until,
         payment_issue=(
-            await read_billing_stripe(billing_recovery.payment_issue_for, uid, subscription, stripe_snapshot)
+            await read_billing_stripe(billing_recovery.payment_issue_for, uid, subscription, recovery_snapshot)
             if is_mobile
             and show_subscription_ui
-            and billing_recovery.needs_payment_issue_lookup(subscription, stripe_snapshot)
+            and billing_recovery.needs_payment_issue_lookup(subscription, recovery_snapshot)
             else None
         ),
         # Test yearly-decline-step-down: the one confirmation after an automatic move to monthly. Read
@@ -2013,9 +2040,8 @@ def test_daily_summary(
         try:
             user_tz = pytz.timezone(time_zone_name)
             if target_date:
-                # Use the specified date
                 date_str = target_date.strftime('%Y-%m-%d')
-                start_of_day = user_tz.localize(datetime.combine(target_date, time.min))
+                start_of_day = local_day_start(target_date, user_tz)
                 end_of_day = user_tz.localize(datetime.combine(target_date, time.max))
             else:
                 # Use local day boundaries (midnight-to-midnight)
@@ -2027,7 +2053,7 @@ def test_daily_summary(
                 else:
                     display_date = now_in_user_tz.date()
                 date_str = display_date.strftime('%Y-%m-%d')
-                start_of_day = user_tz.localize(datetime.combine(display_date, time.min))
+                start_of_day = local_day_start(display_date, user_tz)
                 end_of_day = user_tz.localize(datetime.combine(display_date, time.max))
 
             start_date_utc = start_of_day.astimezone(pytz.utc)
@@ -2057,10 +2083,9 @@ def test_daily_summary(
     conversations_data = conversations_db.get_conversations(
         uid, limit=recap_window.MAX_ROWS, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
     )
-    if conversations_data:
-        conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
+    conversations_data = [c for c in recap_window.as_shown(uid, conversations_data or []) if recap_window.may_read(c)]
 
-    if not conversations_data or len(conversations_data) == 0:
+    if not conversations_data:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
     conversations = deserialize_conversations(conversations_data)
@@ -2424,7 +2449,8 @@ def regenerate_daily_summary(
     # window was wide enough that two concurrent requests could both pass
     # the guard and double-bill the LLM. This isn't atomic SETNX, but the
     # eager set closes the practical race for accidental double-taps.
-    set_generic_cache(cooldown_key, {'at': datetime.utcnow().isoformat()}, ttl=_REGENERATE_COOLDOWN_SECONDS)
+    attempt = {'at': datetime.utcnow().isoformat(), 'attempt': uuid.uuid4().hex}
+    set_generic_cache(cooldown_key, attempt, ttl=_REGENERATE_COOLDOWN_SECONDS)
 
     # Resolve the user's local day boundaries the same way the scheduled job
     # does, so the regenerated payload uses the identical conversation set.
@@ -2432,7 +2458,7 @@ def regenerate_daily_summary(
     if time_zone_name:
         try:
             user_tz = pytz.timezone(time_zone_name)
-            start_of_day = user_tz.localize(datetime.combine(target_date, time.min))
+            start_of_day = local_day_start(target_date, user_tz)
             end_of_day = user_tz.localize(datetime.combine(target_date, time.max))
             start_date_utc = start_of_day.astimezone(pytz.utc)
             end_date_utc = end_of_day.astimezone(pytz.utc)
@@ -2446,35 +2472,45 @@ def regenerate_daily_summary(
         end_date_utc = datetime.combine(target_date, time.max).replace(tzinfo=pytz.utc)
 
     kept = recap_window.stored_fields(summary)
-    conversations_data = recap_window.recorded_rows(uid, summary)
-    if conversations_data is None:
-        conversations_data = conversations_db.get_conversations(
-            uid,
-            limit=recap_window.MAX_ROWS,
-            start_date=start_date_utc,
-            end_date=end_date_utc,
-            date_field='started_at',
-            complete=True,
-        )
-    else:
-        start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
+    try:
+        with ask_again_if_unread():
+            conversations_data = recap_window.recorded_rows(uid, summary)
+            if conversations_data is None:
+                conversations_data = conversations_db.get_conversations(
+                    uid,
+                    limit=recap_window.MAX_ROWS,
+                    start_date=start_date_utc,
+                    end_date=end_date_utc,
+                    date_field='started_at',
+                    complete=True,
+                )
+                conversations_data = recap_window.as_shown(uid, conversations_data or [])
+            else:
+                start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
+    except ConversationMarkersUnavailable:
+        release_generic_cache(cooldown_key, attempt)  # nothing was generated, so a retry need not wait
+        raise
     if conversations_data:
         conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
     if not conversations_data:
-        delete_generic_cache(cooldown_key)  # nothing was generated, so a retry need not wait
+        release_generic_cache(cooldown_key, attempt)  # nothing was generated, so a retry need not wait
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
     conversations = deserialize_conversations(conversations_data)
     conversations = bound_daily_summary_conversations(uid, date_str, conversations)
 
-    summary_data = generate_comprehensive_daily_summary(
-        uid,
-        conversations,
-        date_str,
-        start_date_utc,
-        end_date_utc,
-        memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
-    )
+    try:
+        summary_data = generate_comprehensive_daily_summary(
+            uid,
+            conversations,
+            date_str,
+            start_date_utc,
+            end_date_utc,
+            memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
+        )
+    except ConversationMarkersUnavailable:
+        release_generic_cache(cooldown_key, attempt)  # its tasks could not be read, and nothing was generated yet
+        raise
     # Preserve fields readers care about that the generator silently resets:
     # - visibility: sharing state shouldn't toggle off on regenerate
     # - created_at: generator stamps a fresh utcnow(), but UI sorts/displays
@@ -2611,7 +2647,9 @@ def export_all_user_data(
             description=(
                 'Stream the export lazily instead of spooling it server-side before headers. '
                 'When true, clients MUST verify the body ends with the "export_complete": true '
-                'completion suffix; a truncated body is a failed export even after HTTP 200.'
+                'completion suffix; a truncated body is a failed export even after HTTP 200. '
+                'If conversation visibility cannot be verified, retry the entire export. '
+                'Streaming returns export_complete=false with a retryable error, and eager export returns HTTP 503.'
             )
         ),
     ] = False,
@@ -2624,20 +2662,20 @@ def export_all_user_data(
     }
     if stream:
         headers['X-Accel-Buffering'] = 'no'
+    # Eager construction validates the full export before committing HTTP 200.
+    try:
         return DataExportStreamingResponse(
             uid,
-            iterator_factory=iter_user_data_export_streaming,
+            iterator_factory=iter_user_data_export_streaming if stream else iter_user_data_export,
             media_type='application/json',
             headers=headers,
         )
-    # Iterator construction eagerly validates and spools the complete export,
-    # including retained image bytes, before HTTP 200 and headers are committed.
-    return DataExportStreamingResponse(
-        uid,
-        iterator_factory=iter_user_data_export,
-        media_type='application/json',
-        headers=headers,
-    )
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={'code': 'conversation_markers_unavailable', 'retryable': True},
+            headers={'Retry-After': '5', 'Cache-Control': 'private, no-store'},
+        ) from exc
 
 
 # ============================================================================
@@ -2764,14 +2802,6 @@ class UpdateAIUserProfileRequest(BaseModel):
     data_sources_used: int | None = Field(None, ge=0)
     # Current clients say who wrote the text; the backend folds it into the next refresh.
     source: Literal['user_edit', 'exploration'] | None = None
-
-
-class AIUserProfileResponse(BaseModel):
-    profile_text: str | None = None
-    generated_at: Optional[str] = None
-    data_sources_used: int | None = None
-    source: Optional[str] = None
-    refreshed_at: Optional[str] = None
 
 
 @router.get('/v1/users/ai-profile', tags=['users'], response_model=AIUserProfileResponse | None)

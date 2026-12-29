@@ -455,6 +455,9 @@ def check_codemagic_release_publishers() -> list[str]:
         errors.append("canonical workflow must contain exactly one Create GitHub release script")
     else:
         publication_script = publication_steps[0]["script"]
+        command_lines = publication_script.replace("\\\n", "")
+        if not re.search(r'(?m)^[ \t]*gh release create "\$CM_TAG"[ \t]+--latest=false(?:[ \t]|$)', command_lines):
+            errors.append("desktop gh release create must pass --latest=false to preserve the repository latest release")
         expected_publication = contract.get(CANONICAL_WORKFLOW, {}).get("publication_script")
         if publication_script != expected_publication:
             errors.append("canonical publication script text does not match the approved fixture")

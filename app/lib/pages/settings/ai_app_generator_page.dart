@@ -82,7 +82,8 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
       child: Scaffold(
         backgroundColor: OmiColors.surface0,
         // Pushed page: one leading back.
-        appBar: AppBar(
+        appBar: OmiPageBar(
+          isStep: true,
           leading: OmiBackButton(
             onPressed: () {
               provider.clear();
@@ -97,8 +98,10 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
               Expanded(
                 child: isGenerating
                     ? _buildGenerationProgressView(provider)
-                    : Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                    : Center(
+                        child: SingleChildScrollView(
+                            child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
                             context.l10n.trySomethingLike,
@@ -111,14 +114,15 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
                             // Three lines and Try it grow with the reader's text size (a fixed 160pt
                             // strip cut them at 1.3x).
                             height: 160 * math.max(1.0, MediaQuery.textScalerOf(context).scale(16) / 16),
-                            child: ListView.builder(
+                            child: OmiStripEdgeFade(
+                                child: ListView.builder(
                               scrollDirection: Axis.horizontal,
                               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.lg),
                               itemCount: provider.isLoadingPrompts ? 3 : provider.samplePrompts.length,
                               itemBuilder: (context, index) => provider.isLoadingPrompts
                                   ? const _SuggestionCardShimmer()
                                   : _buildSuggestionCard(provider.samplePrompts[index]),
-                            ),
+                            )),
                           ),
 
                           if (provider.errorMessage != null) ...[
@@ -133,7 +137,7 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
                             ),
                           ],
                         ],
-                      ),
+                      ))),
               ),
               // The step list is the one progress surface while generating; the input bar would
               // repeat it with a second shimmer and spinner.
@@ -418,7 +422,8 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
   Widget _buildGeneratedAppView(AiAppGeneratorProvider provider) {
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        isStep: true,
         // Back steps to the prompt (the page's PopScope clears the generated app).
         leading: const OmiBackButton(),
         actions: [
@@ -486,7 +491,7 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
                       color: OmiColors.onAccent,
                       fillColor: OmiColors.accent,
                       diameter: 32,
-                      onPressed: provider.isLoading ? null : () => provider.regenerateIcon(),
+                      onPressed: provider.isLoading ? null : () => _regenerateIcon(provider),
                     ),
                   ),
                 ],
@@ -696,6 +701,11 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
     PlatformManager.instance.analytics.aiAppGeneratorPromptSubmitted(promptLength: _promptController.text.length);
     await provider.generateApp(_promptController.text);
     PlatformManager.instance.analytics.aiAppGeneratorAppGenerated(success: provider.hasGeneratedApp);
+  }
+
+  Future<void> _regenerateIcon(AiAppGeneratorProvider provider) async {
+    final generated = await provider.regenerateIcon();
+    if (!generated && mounted && provider.errorMessage != null) OmiFeedback.error(context, provider.errorMessage!);
   }
 
   Future<void> _submitApp(AiAppGeneratorProvider provider) async {

@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-duo-rail-home.png",
+      "platform": "mobile-ios",
+      "description": "Live iPhone Duo Simulator (closed 466x678, iOS 27.2): Home with its controls in the side strip, synthetic data",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-duo-rail-tasks.png",
+      "platform": "mobile-ios",
+      "description": "Live iPhone Duo Simulator (closed 466x678, iOS 27.2): Tasks (empty) with its controls in the side strip, synthetic data",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-duo-rail-conversation.png",
+      "platform": "mobile-ios",
+      "description": "Live iPhone Duo Simulator (closed 466x678, iOS 27.2): a conversation with its controls in the side strip, synthetic data",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-duo-rail-chat.png",
+      "platform": "mobile-ios",
+      "description": "Closed iPhone Duo (466x678) widget render: Ask Omi with its controls in the side strip and a long conversation title that keeps its remove control; system clock is a drawn stand-in, synthetic data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-duo-rail-recording.png",
+      "platform": "mobile-ios",
+      "description": "Live iPhone Duo Simulator (closed 466x678, iOS 27.2): a recording with its controls in the side strip, synthetic data",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-duo-rail-light.png",
+      "platform": "mobile-ios",
+      "description": "Live iPhone Duo Simulator (closed 466x678, iOS 27.2): Home in light mode with its controls in the side strip, synthetic data",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-duo-rail-unfolded-detail.png",
+      "platform": "mobile-ios",
+      "description": "Unfolded iPhone Duo (951x669) widget render: Home and a conversation, only the page beside the strip uses it; system clock is a drawn stand-in",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

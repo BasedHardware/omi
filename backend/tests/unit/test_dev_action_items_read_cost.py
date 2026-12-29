@@ -128,6 +128,7 @@ def endpoint(monkeypatch):
     )
     monkeypatch.setattr(items, 'db', db)
     # The list query ledger excludes the separate live source checks.
+    monkeypatch.setattr(items, '_of_marked_recording', lambda *_: False)
     state.markers = Mock(return_value=set())
     monkeypatch.setattr(conversation_markers, 'deleted_ids', state.markers)
     monkeypatch.setattr(cache, '_client', FakeRedis())

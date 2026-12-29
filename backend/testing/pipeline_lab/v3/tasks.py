@@ -41,6 +41,7 @@ from urllib.parse import urlsplit
 
 RECONCILE_PATH = '/v1/conversations-v3/reconcile'
 MEMORY_PATH = '/v1/conversations-v3/memory'
+EARLY_NAME_PATH = '/v1/conversations-v3/early-name'
 FILLER = 'filler'
 
 
@@ -173,6 +174,7 @@ class LoopbackTasks:
         audience: Optional[str] = None,
         invoker_sa: Optional[str] = None,
         schedule_at: Optional[int] = None,
+        timeout: Optional[float] = None,
     ) -> bool:
         """Drop-in for ``utils.cloud_tasks.enqueue_named_task``: True when this call created the task, False
         when the name was refused as a duplicate; raises ``NotFound`` for a queue modelled as missing."""

@@ -1497,7 +1497,7 @@ def test_a_prompt_omi_does_not_write_can_still_be_edited(world):
 
 @pytest.mark.parametrize('build', ['generate_persona_prompt', '_refreshed_prompt'])
 def test_the_posts_guideline_names_the_person(monkeypatch, build):
-    async def sources(uid, persona, refresh=False):
+    async def sources(uid, persona, **_):
         return [], 'talk'
 
     async def condensed(*args):

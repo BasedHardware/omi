@@ -129,6 +129,11 @@
       "measured": 13,
       "comment": "WAL chunk and flush timers only. Protected tails have their own write deadline."
     },
+    "services/capture/capture_live_recovery.dart _CaptureLiveRecovery._watchListenProgress": {
+      "budget": 1,
+      "measured": 1,
+      "comment": "One heartbeat check while the uplink is still live. Parking cancels the watch."
+    },
     "services/capture/capture_continuity_watch.dart _CaptureContinuityWatch._syncContinuityWatch": {
       "budget": 0,
       "measured": 0,
@@ -330,6 +335,11 @@
         "budget": 21,
         "measured": 19,
         "comment": "As timer_sites, with Standard batch granted."
+      },
+      "services/capture/capture_live_recovery.dart _CaptureLiveRecovery._watchListenProgress": {
+        "budget": 1,
+        "measured": 1,
+        "comment": "One heartbeat check while the uplink is still live. Parking cancels the watch."
       },
       "services/capture/capture_continuity_watch.dart _CaptureContinuityWatch._syncContinuityWatch": {
         "budget": 0,

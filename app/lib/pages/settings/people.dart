@@ -62,12 +62,22 @@ class _UserPeoplePageState extends State<UserPeoplePage> {
 
   @override
   Widget build(BuildContext context) {
+    final selecting = context.watch<PeopleProvider>().selecting;
     return PopScope(
-      canPop: !context.watch<PeopleProvider>().selecting,
+      canPop: !selecting,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) context.read<PeopleProvider>().endSelection();
       },
-      child: Consumer<PeopleProvider>(builder: (context, provider, child) => _scaffold(context, provider)),
+      // Leaving for another page ends the selection and closes this one.
+      child: OmiPaneLeaveGuard(
+        confirm: selecting
+            ? () async {
+                context.read<PeopleProvider>().endSelection();
+                return true;
+              }
+            : null,
+        child: Consumer<PeopleProvider>(builder: (context, provider, child) => _scaffold(context, provider)),
+      ),
     );
   }
 
@@ -81,7 +91,7 @@ class _UserPeoplePageState extends State<UserPeoplePage> {
     final allSelected = selectable.isNotEmpty && selectable.every(provider.selectedIds.contains);
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: selecting
             ? OmiIconButton(icon: const Icon(Icons.close), label: l10n.cancel, onPressed: provider.endSelection)
             : const OmiBackButton(),

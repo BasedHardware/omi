@@ -623,11 +623,17 @@ _REJECT_MUTATIONS = {
 @pytest.mark.parametrize('case', sorted(_REJECT_MUTATIONS))
 def test_rejected_flatten_absorb_writes_nothing(world, reads, case):
     _setup_pair(world)
-    if case == 'survivor_overlap':
-        world.add('old', 3, 2)
-    _REJECT_MUTATIONS[case](world)
-    before = _rows_without_decision(world)
+    before = {}
+
+    def change():
+        if case == 'survivor_overlap':
+            world.add('old', 3, 2)
+        _REJECT_MUTATIONS[case](world)
+        before.update(_rows_without_decision(world))
+
+    world.on_ask = change
     assert world.finish('n') is False
+    assert before
     assert _rows_without_decision(world) == before
     absorbs = _absorb_attempts(world, reads)
     assert absorbs
@@ -654,8 +660,10 @@ def test_stale_sync_revision_fences_the_absorb(world, reads):
 
 
 def test_union_over_budget_rejects_before_ancestor_reads(world, reads):
-    _setup_pair(world, ancestors=tuple(f'g{i}' for i in range(12)))
+    _setup_pair(world, ancestors=())
+    world.on_ask = lambda: world.raw('n').update(sync_merged_from=[f'g{i}' for i in range(12)])
     assert world.finish('n') is False
+    assert world.jev_calls
     absorbs = _absorb_attempts(world, reads)
     assert absorbs and all(not txn.has_written for txn in absorbs)
     assert not any(path[:3] == _path('x')[:3] and path[-1].startswith('g') for _, path in reads)
@@ -1263,9 +1271,14 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
             for key in [key for key, row in memory_map.items() if row['conversation_id'] == cid]:
                 del memory_map[key]
 
-    calls = {'vector': [], 'index': [], 'survivor': [], 'batch_purge': []}
+    calls = {'vector': [], 'index': [], 'survivor': [], 'batch_purge': [], 'voice': []}
     monkeypatch.setattr(merge_conversations, 'firestore_db', store)
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(merge_conversations.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
+    monkeypatch.setattr(
+        merge_conversations, 'delete_voice_samples_taught_from', lambda _uid, ids, **_k: calls['voice'].extend(ids)
+    )
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     # Merge-source tombstone writes go through their own module-level client;
     # bind it to the same fake store or the write hits real Firestore.
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'db', store)
@@ -1322,9 +1335,43 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
         assert cid in calls['vector']
     assert sorted(calls['batch_purge']) == ['g1', 'g2', 'n']
     assert calls['survivor'] == ['p']
+    assert sorted(calls['voice']) == ['g1', 'g2', 'n', 'p']
     assert not memory_map
     assert not task_map
     assert not blobs
+
+
+@pytest.mark.parametrize('merge_lands', ['before the delete', 'after the mark', 'after the claim', 'never'])
+def test_a_source_either_moves_with_the_merge_or_goes_with_its_deleted_conversation(world, monkeypatch, merge_lands):
+    """``n`` lists g1 and g2. Its owner deletes it while the background merge would fold it into ``p``."""
+    from database import merged_sources
+
+    _setup_pair(world)
+    monkeypatch.setattr(merged_sources._client, 'db', world.store)
+    marks = ('users', UID, 'deleted_conversations')
+    listed = list(world.raw('n')['sync_merged_from'])
+    moves = merge_lands == 'before the delete'
+    if moves:
+        assert world.finish('n') is True
+    world.store.rows[(*marks, 'n')] = {'conversation_id': 'n'}
+    if merge_lands == 'after the mark':
+        assert world.finish('n') is False
+    before = {cid: dict(world.raw(cid)) for cid in listed}
+    claimed = merged_sources.claim(UID, 'n', listed)
+    if merge_lands == 'after the claim':
+        assert world.finish('n') is False
+    assert claimed == ([] if moves else listed)
+    for cid in listed:
+        assert world.raw(cid) == before[cid]
+        assert world.raw(cid)['sync_merged_into'] == ('p' if moves else 'n')
+        assert ((*marks, cid) in world.store.rows) is not moves
+
+
+def test_nothing_is_merged_into_a_conversation_marked_deleted(world):
+    _setup_pair(world)
+    world.store.rows[('users', UID, 'deleted_conversations', 'p')] = {'conversation_id': 'p'}
+    assert world.finish('n') is False
+    assert not world.raw('n').get('deleted') and world.raw('g1')['sync_merged_into'] == 'n'
 
 
 def _ordinary_chain(world):

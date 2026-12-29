@@ -216,13 +216,11 @@ class _FakeSnapshot:
 
 
 @pytest.mark.parametrize(
-    ("conversation_data", "deletion_tombstone_exists"),
-    [
-        ({"id": "conversation-1", "deleted": True}, False),
-        ({"id": "conversation-1", "deleted": False}, True),
-    ],
+    'hidden',
+    [{'deleted': True}, {'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}],
 )
-def test_attach_frame_request_rejects_soft_deleted_conversation_tombstone(conversation_data, deletion_tombstone_exists):
+@pytest.mark.parametrize('deletion_tombstone_exists', [False, True])
+def test_attach_frame_request_rejects_a_hidden_conversation(hidden, deletion_tombstone_exists):
     uid = "user-1"
     request_id = "frame-1"
     device_id = "desktop-1"
@@ -257,7 +255,7 @@ def test_attach_frame_request_rejects_soft_deleted_conversation_tombstone(conver
         path=f"users/{uid}/frame_requests/{request_id}",
     )
     conv_snap = _FakeSnapshot(
-        {**conversation_data, "data_protection_level": "standard"},
+        {"id": conversation_id, "data_protection_level": "standard", **hidden},
         exists=True,
         doc_id=conversation_id,
         path=f"users/{uid}/conversations/{conversation_id}",

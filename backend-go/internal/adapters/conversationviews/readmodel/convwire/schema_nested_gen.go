@@ -103,7 +103,7 @@ func nestedSchema(name string) *model {
 			{name: "data_protection_level", t: &typ{kind: kindOptional, elem: &typ{kind: kindStr}}, def: "null"},
 		}}
 	case "AudioFile":
-		return &model{name: "AudioFile", forbidExtra: false, hooks: []string{}, fields: []field{
+		return &model{name: "AudioFile", forbidExtra: false, hooks: []string{"expand_stored_spans"}, fields: []field{
 			{name: "recording_id", t: &typ{kind: kindOptional, elem: &typ{kind: kindStr}}, def: "null"},
 			{name: "recording_file_id", t: &typ{kind: kindOptional, elem: &typ{kind: kindStr}}, def: "null"},
 			{name: "id", t: &typ{kind: kindStr}, required: true},

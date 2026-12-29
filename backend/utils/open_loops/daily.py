@@ -52,6 +52,7 @@ import database.action_items as action_items_db
 import database.conversations as conversations_db
 import database.daily_summaries as daily_summaries_db
 import database.open_loops as open_loops_db
+from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.media_consumers import eligible_conversations
 from utils.conversations.render import conversations_to_string
@@ -177,13 +178,19 @@ def render_day(rows: Sequence[Mapping[str, Any]]) -> str:
     return conversations_to_string(bounded.conversations)
 
 
-def open_tasks_view(uid: str, today: date) -> List[Dict[str, Any]]:
+def open_tasks_view(uid: str, today: date, tz: Optional[str]) -> List[Dict[str, Any]]:
     """The owner's open tasks with created/due dates and age, capped."""
-    items = action_items_db.get_action_items(uid, completed=False) or []
+    items = action_items_db.get_action_items(uid, completed=False, extra_fields=TASK_SOURCE_FIELDS) or []
+    items = [item for item in items if (item.get('status') or 'active') == 'active']
+    cap = store.OPEN_TASKS_PROMPT_CAP
+    shown: List[Dict[str, Any]] = []
+    while items and len(shown) < cap:
+        shown += visible_action_items(uid, items[:cap], include_evidence=True)
+        items = items[cap:]
     view: List[Dict[str, Any]] = []
-    for item in items[: store.OPEN_TASKS_PROMPT_CAP]:
+    for item in shown[:cap]:
         created = item.get('created_at')
-        created_day = created.date() if created is not None and hasattr(created, 'date') else today
+        created_day = local_today(tz, created) if isinstance(created, datetime) else today
         view.append(
             {
                 'task_id': item.get('id'),
@@ -496,7 +503,7 @@ def _run_claimed_pass(
     """Build the prompt, obtain one result and persist it under this claim."""
     carried = sorted(open_loops, key=store.carried_relevance)[: store.CARRIED_LOOPS_PROMPT_CAP]
     carried_views = [store.carried_view(loop, today) for loop in carried]
-    tasks = open_tasks_view(uid, today)
+    tasks = open_tasks_view(uid, today, tz)
     day_summary = day_summary_view(uid, date_str)
 
     conversation_meta = {

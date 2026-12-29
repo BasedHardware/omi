@@ -91,6 +91,29 @@ type ObjectRef struct {
 	Generation int64
 }
 
+// StagedCopy says what the bucket has of the staged audio a chunk names.
+type StagedCopy int
+
+// A stored copy goes by its age. A hold keeps one whatever its age.
+const (
+	NoCopy StagedCopy = iota
+	CopyStored
+	CopyHeld   // temporary hold for allowance recovery
+	CopyBarred // a different hold prevents processing
+)
+
+// LockedUploads is when the copies were written that an operator locks in the bucket
+// for up to 60 days, because audio that waits for minutes had no other copy.
+type LockedUploads struct{ From, Until time.Time }
+
+// LockedInDecember are the hours of the locks of December 2026.
+func LockedInDecember() LockedUploads {
+	return LockedUploads{
+		From:  time.Date(2026, 12, 23, 20, 45, 0, 0, time.UTC),
+		Until: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC),
+	}
+}
+
 // Chunk capture clocks are seconds since Unix epoch. SpeechSeconds and Result
 // are populated at settlement. Result uses the existing batch worker JSON.
 type Chunk struct {
@@ -160,13 +183,6 @@ func (s Session) MatchesDevice() bool {
 		s.Metadata.ConversationID == "" && s.Metadata.ClientDeviceID != ""
 }
 
-// OwnerUsage is incremented in the same transaction that settles a chunk.
-type OwnerUsage struct {
-	UID           string
-	SpeechSeconds float64
-	PaidCalls     int64
-}
-
 // Conversation identifies the document selected for a session.
 type Conversation struct {
 	ID         string
@@ -177,6 +193,8 @@ type Conversation struct {
 
 // Result carries settled recognition output and usage evidence.
 type Result struct {
+	// SilenceProved requires a validated zero-speech recognition result.
+	SilenceProved        bool
 	SpeechDetectedNoText bool
 	Payload              json.RawMessage
 	SpeechSeconds        float64
@@ -184,6 +202,8 @@ type Result struct {
 	Failed               bool
 	// FailureReason is a closed cause kept on a failed chunk.
 	FailureReason string
+	// VendorError identifies a transport error, rate limit or server failure independently of billing.
+	VendorError bool
 }
 
 // InitializationDeletionError identifies a witnessed deletion before SQL saved the binding.
@@ -273,6 +293,9 @@ type Metadata struct {
 
 // ResendRecovered marks a chunk an old worker failed and the one-time rescue sent again.
 const ResendRecovered = "recovered"
+
+// ResendFinal marks the one delayed send after two vendor errors.
+const ResendFinal = "second_error"
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
 func (m Metadata) StoreOnly() bool {

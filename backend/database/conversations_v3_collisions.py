@@ -196,7 +196,7 @@ WRITERS: dict[str, tuple[Family, ...]] = {
             (),
         ),
         # The title and summary shown while a conversation is still open.
-        ('live_title', frozenset({'v3_live_title_state'}), ()),
+        ('live_title', frozenset({'v3_live_title_state', 'v3_early_name'}), ()),
         ('live_summary', frozenset({'v3_live_summary'}), ()),
         # v3_first_title_at only rides a write that changes the title in ``structured``.
         (

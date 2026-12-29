@@ -33,6 +33,7 @@ def restore_store(monkeypatch):
     client = StrictFirestore()
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setattr(conversations_db, 'db', client)
+    monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(conversations_db, 'invalidate_people_stats_cache', lambda *_: None)
     monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda *_: None)
     monkeypatch.setattr(batch_pipeline_privacy, 'lever_enabled', lambda *_: False)

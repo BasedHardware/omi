@@ -2835,6 +2835,24 @@
       ]
     },
     {
+      "collectionGroup": "session_audio_purge_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "last_outcome",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "original_owner",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "sync_backfill_pending",
       "queryScope": "COLLECTION",
       "fields": [

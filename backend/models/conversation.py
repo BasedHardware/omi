@@ -66,6 +66,7 @@ __all__ = [
     'ExternalIntegrationCreateConversation',
     'MergeConversationsRequest',
     'MergeConversationsResponse',
+    'MergeJobStatusResponse',
     'PluginResult',
     'ProcessConversationRequest',
     'SearchRequest',
@@ -745,6 +746,7 @@ class Conversation(BaseModel):
     # Server-only context. These values are never serialized into API responses or notes writes.
     _pending_task_capture: Optional[str] = PrivateAttr(default=None)
     _capture_group_member_context: Optional[Dict[str, Any]] = PrivateAttr(default=None)
+    _tasks_left_out: List[Any] = PrivateAttr(default_factory=list)  # Stored tasks that are not in these notes.
 
     content_kind: Optional[ContentKind] = None
     discarded: bool = False
@@ -1212,6 +1214,7 @@ class MergeConversationsRequest(BaseModel):
 class MergeConversationsResponse(BaseModel):
     """Response model for merge initiation."""
 
+    job_id: str | None = Field(default=None, description="Durable job ID for polling. Absent on older servers.")
     status: str = Field(default="merging", description="Current merge status")
     message: str = Field(default="Merge started", description="Status message")
     warning: Optional[str] = Field(default=None, description="Warning message (e.g., large time gaps)")
@@ -1219,6 +1222,18 @@ class MergeConversationsResponse(BaseModel):
     merged_conversation_id: Optional[str] = Field(
         default=None, description="Stable target ID allocated at admission; the worker may not have created it yet"
     )
+
+
+class MergeJobStatusResponse(BaseModel):
+    job_id: str
+    state: Literal['queued', 'running', 'completed', 'rolled_back', 'held', 'dead_letter']
+    terminal: bool
+    outcome: Literal['success', 'rolled_back', 'held', 'failed', 'unknown']
+    failure_code: str | None
+    source_conversation_ids: list[str]
+    merged_conversation_id: str
+    updated_at: datetime | None
+    settled_at: datetime | None
 
 
 class SpeakerAnalytics(BaseModel):

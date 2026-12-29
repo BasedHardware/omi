@@ -32,19 +32,12 @@ from llm_gateway.gateway.dream_usage import with_dream_usage
 from llm_gateway.gateway.dream_lanes import DREAM_LANES
 from llm_gateway.gateway.auth import ServiceAuthDependency
 from llm_gateway.gateway.config_loader import GatewayConfig
-from llm_gateway.gateway.credentials import (
-    CredentialContext,
-    build_byok_credential_context,
-    build_omi_managed_credential_context,
-    parse_forwarded_byok_headers,
-)
+from llm_gateway.gateway.credentials import CredentialContext
 from llm_gateway.gateway.errors import (
     GatewayError,
-    GatewayErrorCode,
     GatewayInvalidRouteConfigError,
     GatewayInvalidRequestError,
 )
-from llm_gateway.gateway.schemas import ProviderRejection
 from llm_gateway.gateway.executor import (
     ProviderRegistry,
     execute_chat_completion,
@@ -73,17 +66,20 @@ from llm_gateway.gateway.request_context import request_id_for
 from llm_gateway.gateway.vertex_diagnostics import vertex_attempt_scope
 from llm_gateway.gateway.reserved_fallback import can_try_next_provider, record_reserved_rejection_fallback
 from llm_gateway.gateway.resolver import ResolvedRoute, resolve_chat_completion_route
-from llm_gateway.gateway.schemas import FailureClass, RouteArtifact, RouteServingClass
+from llm_gateway.gateway.schemas import RouteArtifact, RouteServingClass
 from llm_gateway.gateway.sse import SSEEvent, SSEEventDecoder
 from llm_gateway.routers.dependencies import get_gateway_config, get_provider_registry
+
+from llm_gateway.routers.openai_common import (
+    accounting_context as _accounting_context,
+    error_response as _error_response,
+    request_json as _request_json,
+    resolve_credentials as _resolve_credentials,
+)
 
 router = APIRouter()
 _image_generation_client: httpx.AsyncClient | None = None
 
-# The provider throttled the caller's own key. These reach the router as a
-# credential failure, but they are not a bad credential: answering 401 tells
-# callers the key is invalid and makes a transient failure look permanent.
-_THROTTLED_FAILURE_CLASSES = frozenset({FailureClass.BYOK_RATE_LIMIT, FailureClass.BYOK_QUOTA})
 # Keep CRLF atomic: without the atomic group, the regex engine can backtrack
 # from ``\r\n`` to ``\r`` + ``\n`` and split a multi-line SSE event at its
 # first line ending.
@@ -371,25 +367,6 @@ def _safe_observe(fn: Callable[[], None], *, request_id: str, api_surface: str) 
         report_observation_failure(api_surface=api_surface, request_id=request_id)
 
 
-async def _request_json(request: Request) -> dict[str, Any]:
-    try:
-        body = await request.json()
-    except ValueError as exc:
-        raise GatewayInvalidRequestError(
-            'request body must be valid JSON', rejection_reason='request_body_json'
-        ) from exc
-    if not isinstance(body, dict):
-        raise GatewayInvalidRequestError('request body must be an object', rejection_reason='request_body_object')
-    return cast(dict[str, Any], body)
-
-
-def _resolve_credentials(request: Request, caller: ServiceAuthDependency) -> CredentialContext:
-    forwarded = parse_forwarded_byok_headers(request.headers)
-    if forwarded:
-        return build_byok_credential_context(caller, forwarded)
-    return build_omi_managed_credential_context(caller)
-
-
 def _capped_outline(request_id: str, lane: str, streaming: bool) -> JSONResponse | StreamingResponse:
     choice = {
         'index': 0,
@@ -408,73 +385,6 @@ def _capped_outline(request_id: str, lane: str, streaming: bool) -> JSONResponse
             iter([f'data: {json.dumps(body)}\n\ndata: [DONE]\n\n']), media_type='text/event-stream'
         )
     return JSONResponse(content=body)
-
-
-def _error_response(exc: GatewayError) -> JSONResponse:
-    error: dict[str, object] = {
-        'message': exc.message,
-        'type': _error_type_for_code(exc.code, exc.failure_class),
-        'param': exc.param,
-        'code': exc.code.value,
-    }
-    if exc.failure_class is not None:
-        # This is a bounded gateway-owned classifier, never an upstream body.
-        # Backend composition boundaries need it to preserve intentional
-        # credential policy without conflating distinct throttling failures.
-        error['failure_class'] = exc.failure_class.value
-    if exc.provider_rejection is not ProviderRejection.NONE:
-        # Bounded gateway-owned classifier over an allowlisted param set, never
-        # an upstream body. Downstream composition boundaries (file chat) need
-        # it to tell request-shape 400s from unreadable user attachments.
-        error['provider_rejection'] = exc.provider_rejection.value
-    content: dict[str, object] = {'error': error}
-    return JSONResponse(
-        status_code=_status_code_for_error(exc),
-        content=content,
-    )
-
-
-def _error_type_for_code(code: GatewayErrorCode, failure_class: FailureClass | None = None) -> str:
-    """Map an internal error code to an OpenAI API error category.
-
-    OpenAI distinguishes ``type`` (a broad error category) from ``code`` (the
-    specific identifier). Without this distinction clients that categorize
-    errors by ``type`` cannot classify them correctly.
-    """
-    if failure_class in _THROTTLED_FAILURE_CLASSES:
-        return 'rate_limit_error'
-    if code == GatewayErrorCode.CREDENTIAL_FAILURE:
-        return 'authentication_error'
-    if code in {
-        GatewayErrorCode.INVALID_REQUEST,
-        GatewayErrorCode.INVALID_ROUTE_CONFIG,
-        GatewayErrorCode.UNSUPPORTED_MODEL,
-        GatewayErrorCode.CAPABILITY_NOT_SUPPORTED,
-        GatewayErrorCode.PROVIDER_REQUEST_REJECTED,
-    }:
-        return 'invalid_request_error'
-    return 'api_error'
-
-
-def _status_code_for_error(exc: GatewayError) -> int:
-    if exc.failure_class in _THROTTLED_FAILURE_CLASSES:
-        return 429
-    if exc.code == GatewayErrorCode.MODEL_NOT_FOUND:
-        return 404
-    if exc.code in {
-        GatewayErrorCode.INVALID_REQUEST,
-        GatewayErrorCode.UNSUPPORTED_MODEL,
-        GatewayErrorCode.CAPABILITY_NOT_SUPPORTED,
-        GatewayErrorCode.PROVIDER_REQUEST_REJECTED,
-    }:
-        return 400
-    if exc.code == GatewayErrorCode.CREDENTIAL_FAILURE:
-        return 401
-    if exc.code == GatewayErrorCode.INVALID_ROUTE_CONFIG:
-        return 503
-    if exc.code == GatewayErrorCode.PROVIDER_FAILURE:
-        return 502
-    return 500
 
 
 @router.post('/v1/images/generations')
@@ -895,28 +805,6 @@ async def _stream_with_terminal_metrics(
                 error_class='consumer_abandoned_stream',
                 phase='midstream' if saw_output else 'before_output',
             )
-
-
-def _accounting_context(
-    *,
-    request_id: str,
-    caller: ServiceAuthDependency,
-    api_surface: str,
-    payer: str,
-    fallback_feature: str,
-) -> AccountingContext:
-    feature = caller.usage_feature or fallback_feature
-    return AccountingContext.create(
-        request_id=request_id,
-        caller=caller.name,
-        user_uid=caller.user_uid,
-        feature=feature.strip(),
-        api_surface=api_surface,
-        payer=payer,
-        app_platform=caller.app_platform,
-        product_lane=caller.product_lane,
-        client_platform=caller.client_platform,
-    )
 
 
 def _request_stream_usage(request: dict[str, Any], provider: str) -> None:

@@ -36,7 +36,7 @@ const promotionTargetsSQL = `SELECT uid,session_id,finish FROM sessions s WHERE 
 		ORDER BY last_chunk_at,uid,session_id LIMIT $1`
 
 // PromotionTargets lists finished, drained and published native recordings
-// whose Finish has not been promoted.
+// whose Finish has not been promoted. An unreadable Finish is returned as zero.
 func (s *Store) PromotionTargets(ctx context.Context, limit int) ([]PromotionTarget, error) {
 	rows, err := s.pool.Query(ctx, promotionTargetsSQL, limit)
 	if err != nil {
@@ -49,7 +49,7 @@ func (s *Store) PromotionTargets(ctx context.Context, limit int) ([]PromotionTar
 			return out, err
 		}
 		if json.Unmarshal(raw, &out.Finish) != nil {
-			return out, session.ErrInvalid
+			out.Finish = session.Finish{}
 		}
 		return out, nil
 	})

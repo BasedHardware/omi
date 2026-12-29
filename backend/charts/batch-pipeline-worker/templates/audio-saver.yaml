@@ -1,7 +1,13 @@
 {{- if and .Values.enabled .Values.audioSaver.enabled }}
 {{- $s := .Values.audioSaver }}
+{{- if or (gt (int $s.replicas) 6) (lt (int $s.parallel) 1) (gt (int $s.parallel) 8) }}
+{{- fail "audioSaver compute reservation covers at most six pods with 1-8 saves per pod" }}
+{{- end }}
 {{- if or (ne .Values.stage "prod") (ne .Release.Namespace "prod-omi-backend") }}
 {{- fail "audioSaver requires prod-omi-backend" }}
+{{- end }}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .Values.image.digest) }}
+{{- fail "audioSaver requires a pinned sha256 image digest" }}
 {{- end }}
 {{- if eq $s.serviceAccountName .Values.serviceAccountName }}
 {{- fail "audioSaver requires a separate identity" }}
@@ -25,6 +31,7 @@ metadata:
   name: go-playback-saver
 spec:
   backoffLimit: 0
+  activeDeadlineSeconds: 14400
 {{- else }}
 apiVersion: apps/v1
 kind: Deployment
@@ -87,10 +94,14 @@ spec:
             - {name: GO_BATCH_WORKERD_URL, value: {{ required "workerd URL required" .Values.worker.goComputeUrl | quote }}}
             - {name: GO_BATCH_WORKERD_AUDIENCE, value: {{ required "workerd audience required" .Values.worker.goComputeAudience | quote }}}
             - {name: GO_BATCH_AUDIO_SAVER_CHUNKS_ONLY, value: "true"}
-            # Each pod spends an equal share of the daily limit in utils/batch_pipeline/audio_saver_budget.py.
+            # Replica count sets local pacing. Workerd enforces the shared daily limit.
+            - {name: GO_BATCH_AUDIO_SAVER_PARALLEL, value: {{ $s.parallel | quote }}}
             - {name: GO_BATCH_AUDIO_SAVER_REPLICAS, value: {{ $s.replicas | quote }}}
+            - {name: GO_BATCH_AUDIO_SAVER_STOP_SAVES, value: {{ $s.stopSaves | quote }}}
+            - {name: GO_BATCH_AUDIO_SAVER_CHECK_SHARE, value: {{ $s.checkShare | quote }}}
             {{- with $s.stopUsd }}
             - {name: GO_BATCH_AUDIO_SAVER_STOP_USD, value: {{ . | quote }}}
+            - {name: GO_BATCH_AUDIO_SAVER_TRIAL, value: "true"}
             {{- end }}
             - name: GO_BATCH_AUDIO_SAVER_KEY
               valueFrom:

@@ -62,6 +62,27 @@ write again. A legacy takeover changes the token and invalidates the saved scan,
 even if the legacy worker subsequently releases its lease. Handback emits the
 shared `record_fallback` event once per committed transition.
 
+## Transaction size rejections
+
+On Firestore's `InvalidArgument` for an oversized transaction, a rejected seal
+falls back to individual execution. An existing group hands back the jobs it
+still owns with a nonempty discovery cursor. Old and new workers both honor
+this cursor and resume each job with its own segment journal. Discovery can
+split journal writes, advancing the cursor only with the final chunk. Removal
+of receipts can split only after the corresponding bindings have been erased.
+Delayed batches can shrink admission and persist the remaining members after
+each successful completion chunk.
+
+An HTTP 200 with `outcome=transaction_too_big` acknowledges a **terminal
+failure**. Alert the deletion owner on any such outcome. The job stays in the
+collection with this `last_outcome`, a new generation, no active lease and
+neither due field. Count these separately from scheduled work when checking
+the oldest outstanding obligation. A delayed job rewinds to the initial cursor
+so it cannot block other jobs for that owner. Its membership and journal stay
+intact. A fresh deletion arm can schedule work again. Reverting code alone
+does not reschedule terminal failures. Investigate and resolve them through
+the deletion review process before any production replay.
+
 ## Switch, mixed versions and rollback
 
 `CONVERSATION_BATCH_PURGE_COALESCING_ENABLED` is an `ops_kill`, default **on**.
@@ -152,6 +173,12 @@ Runs that are already going are not stopped, and user deletes go as usual. Nothi
 again, so the next normal one starts delayed runs. The brake sees slowness only once a minute, and it does not see
 slow requests that use neither Firestore nor this process.
 
+A start more than ten minutes ahead can make a delayed job look younger and put it later in the queue.
+In Grafana Explore on gmp-cloud-run, read `omi_batch_pipeline_privacy_post_window_future_starts` on the replica with
+the newest positive `omi_batch_pipeline_privacy_post_window_future_starts_observed_at_seconds`. A missing or stale
+count is unknown. The alert (silent route for now) fires after 30 minutes above zero or 24 hours without a count. Check the clock and
+reconciler count errors. Do not edit rows by hand.
+
 **What to watch.** `omi_batch_pipeline_privacy_post_window_overdue_seconds` is how far the oldest delayed job is past
 its plan. People under a legal hold are left out, because their jobs wait on purpose. The alert
 `omi-bpp-delayed-erasure-overdue` pages above 24 hours, and when nothing measured it for 24 hours. The reconciler log
@@ -168,7 +195,7 @@ old ones by their leases. An old reconciler can still send a second job of one p
 consumer. Tasks that were queued before the rollout still run, so the limits hold fully only after they drain.
 
 **Rollback.** Redeploy the old revision. There is nothing to undo in the data: the only new value is
-`last_outcome: dispatched`, which old code ignores, and every job keeps a finite schedule.
+`last_outcome: dispatched`, which old code ignores. The transaction size exception above applies on rollback too.
 
 [Why it changed](../listen_pusher_pipeline/changes/2026-12-25-delayed-erasure-fair-queue.md).
 

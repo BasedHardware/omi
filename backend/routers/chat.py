@@ -86,6 +86,7 @@ from utils.chat import (
     transcribe_voice_message_segment,
     transcribe_pcm_bytes,
 )
+from config.agent_handoff import CAN_ASK_HEADER
 from utils.voice_inbox import resolve_lead_agent
 from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
 from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
@@ -94,6 +95,7 @@ from routers import chat_video
 from utils.stt.streaming import STTService, connect_stt_socket_with_fallback, drain_stt_socket
 from utils.stt.streaming import get_stt_service_for_language, process_audio_modulate, process_audio_parakeet
 from utils.stt.provider_resilience import close_rejected_socket, fallback_socket_is_serving
+from utils.stt import server_text
 from utils.stt.pre_recorded import get_prerecorded_service
 from config.prerecorded_stt import TranscriptionOutcome
 from models.transcription_wire import TranscriptionOutcome as WireTranscriptionOutcome
@@ -420,7 +422,10 @@ def create_voice_message_stream(
     source: Optional[str] = Form(None),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "voice:message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
+    x_omi_agent_question: Optional[str] = Header(None, alias=CAN_ASK_HEADER),
 ):
+    if server_text.refused(uid):
+        raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
     # A pendant prompt for the user's own Lead Agent calls no Omi model, so it uses no chat quota.
     lead_agent = resolve_lead_agent(uid) if source == 'pendant' else None
     if lead_agent is None:
@@ -509,6 +514,7 @@ def create_voice_message_stream(
                     platform=x_app_platform,
                     register_answer=delivery.register,
                     lead_agent=lead_agent,
+                    can_ask_agent=x_omi_agent_question == '1',
                 )
             ) as stream:
                 async for chunk in stream:
@@ -585,6 +591,8 @@ async def transcribe_voice_message(
 
     Returns {"transcript": "...", "language": "..."}.
     """
+    if await server_text.refused_async(uid):
+        raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
     content_type = request.headers.get("content-type", "")
 
     if "application/octet-stream" in content_type:
@@ -989,6 +997,10 @@ async def transcribe_voice_message_stream(
     )
 
     await websocket.accept()
+
+    if await server_text.refused_async(uid):
+        await websocket.close(code=1008, reason=server_text.OFF_MESSAGE)
+        return
 
     if codec != 'linear16':
         await websocket.close(code=1008, reason='Unsupported codec; only linear16 is supported')
@@ -1445,6 +1457,11 @@ async def transcribe_voice_message_stream(
 
             if stt_drained:
                 await websocket.close(code=1008, reason='Transcription already finalized')
+                break
+
+            if server_text.refused(uid):
+                stt_audio_buffer.clear()
+                await websocket.close(code=1008, reason=server_text.OFF_MESSAGE)
                 break
 
             last_audio_time = asyncio.get_event_loop().time()

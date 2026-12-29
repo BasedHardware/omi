@@ -423,7 +423,7 @@ void main() {
     provider.dispose();
   });
 
-  test('each double tap pulses immediately while a repeated Finish stays suppressed', () async {
+  test('a double tap pulses immediately, and a repeated Finish stays suppressed without a pulse', () async {
     final link = _ButtonLink();
     addTearDown(link.events.close);
     final actions = _RecordingCaptureExternalActions();
@@ -440,8 +440,8 @@ void main() {
     expect(link.pulses, [1]);
     await Future<void>.delayed(Duration.zero);
     link.events.add([2, 0, 0, 0]);
-    expect(link.pulses, [1, 1]);
     await Future<void>.delayed(Duration.zero);
+    expect(link.pulses, [1]);
     expect(actions.finishes, 1);
   });
 
@@ -499,7 +499,7 @@ void main() {
     expect(provider.hasVoiceCommandSessionForTesting, isFalse);
   });
 
-  test('stopping before audio arrives acknowledges the tap without sending empty audio', () {
+  test('stopping before audio arrives says that nothing was sent', () {
     final actions = _RecordingCaptureExternalActions();
     final pulses = <int>[];
     final provider = _NoSocketCaptureProvider(
@@ -513,8 +513,28 @@ void main() {
     provider.updateRecordingDevice(_device(DeviceType.omi));
     provider.handleButtonEventForTesting('test-id', 1);
     provider.handleButtonEventForTesting('test-id', 1);
-    expect(pulses, [2, 1]);
+    expect(pulses, [2, 3]);
     expect(actions.sendCount, 0);
+  });
+
+  test('a failure pulse whose link lookup outlasts its press is not played', () async {
+    final link = _ButtonLink();
+    addTearDown(link.events.close);
+    final lookup = Completer<DeviceConnection?>();
+    var lookups = 0;
+    final provider =
+        _NoSocketCaptureProvider(deviceConnectionLoader: (_) => lookups++ == 0 ? Future.value(link) : lookup.future);
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+    await provider.streamButton('test-id');
+    for (var tap = 0; tap < 3; tap++) {
+      link.events.add([1, 0, 0, 0]);
+      await pumpEventQueue();
+    }
+    expect(link.pulses, [2, 2], reason: 'an empty question, then a new one');
+    lookup.complete(link);
+    await pumpEventQueue();
+    expect(link.pulses, [2, 2]);
   });
 
   test('second tap pulses before codec lookup completes and a late reply stays silent', () async {

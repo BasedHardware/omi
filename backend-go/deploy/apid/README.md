@@ -178,14 +178,15 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
 - There is no inverse to Python. `wave_plan.py plan` and `canary.py plan` refuse
   `--to-weight` below 100 for a graduated route and for a wave that holds one. Roll back apid
   (the previous image), or revert the deletion and deploy `backend` before moving the map.
-- A wave is one URL-map rule, so waves 2B, 2C and 2E also lose the planner inverse for
+- A wave is one URL-map rule, so waves 2A, 2B, 2C and 2E also lose the planner inverse for
   their other routes until the graduated ones have a rule of their own. A `gate` `ROLLBACK`
   on those waves cannot be planned.
 - `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
   a graduated route to a Python that no longer serves it.
 - Their app-client contract lives in `backend/scripts/openapi_go_app_client.json`. A contract
   change is made there and in Go.
-- Dev runs no apid: these routes answer 404 or 405 there and on a local Python backend.
+- The dev project's own Python backend and local Python return 404 or 405 for these routes.
+  The public api.omiapi.com host forwards to the production load balancer.
 
 ## Domain-unit waves
 
@@ -713,6 +714,15 @@ projects N matching jobs and checks the deletion marker once for nonempty pages,
 versus Python's N query hits and N job rereads. Both incur the same empty-query minimum
 and share admission. The manifest writes no documents and never opens audio objects.
 
+A job's optional `local_replay_refused_at` is Unix seconds. Skip the job for 24 hours
+after that time, tolerating one minute of clock skew. Continue from the last owned
+job read, including a skipped tail. Released phones stop on empty pages, so a full
+deferred page can trigger up to seven further page reads per request. At the limit
+return the cursor and increment `omi_held_replay_scan_limit_total`. Each nonempty
+page costs at most 101 reads. `omi_held_replay_deferred_units_total` counts repeated
+observations and `omi_held_replay_deferred_oldest_age_seconds` reports the oldest
+skipped capture in the latest request. Roll out the reader before the writer.
+
 ### Developer conversation cards
 
 `wave_plan.py values --wave developer-cards` loads the exact GET under routed-write
@@ -819,6 +829,8 @@ Rollout order (Release; verify before queueing/merging this PR — do NOT set `D
      Delete the other one and send it again: 409 once the purge is done. Then send new audio: it is accepted.
    - Keep the share of 409 and of 503 on POST `/v2/sync-local-files` for the last 24 hours on backend-sync, so
      both can be compared with apid's from the first step on.
+   - apid does not refuse an owner of the `no-server-text` cohort as Python's route does. Add that first, or their
+     uploads wait in `session-staging/`, which keeps them 14 days, instead of on the phone.
 6. Ramp `wave_plan.py plan --wave sync-upload` `0 -> 10 -> 100` (15m gate per R-20261215-01).
    Rollback: plan weight back to `0` (`inverseWeight: 0`) first; keep
    `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` until admitted upload retries drain, then set `'off'`.

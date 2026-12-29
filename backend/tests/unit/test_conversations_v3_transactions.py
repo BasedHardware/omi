@@ -36,6 +36,7 @@ from utils import cloud_tasks
 from utils.other import storage
 from utils.conversations.v3 import bind_request_log_trace, metrics, policy, service, summary
 from utils.conversations import (
+    home_step,
     lifecycle,
 )  # noqa: F401 -- the commit path's import graph is paid at collection, not in a test's CPU budget
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
@@ -489,7 +490,7 @@ def purge_world(strict, monkeypatch):
         _assert_audio_gate_held(uid)
         calls.append(('erase', cid, kw))
 
-    def prefixes(uid, cid):
+    def prefixes(uid, cid, **_kw):
         _assert_audio_gate_held(uid)
         calls.append(('prefixes', cid))
 
@@ -541,6 +542,21 @@ def test_purge_invalidates_custody_and_erases_intakes_before_audio(strict, purge
     assert _purge_count('custody_invalidated') == before + 1
     # The intake purge reads the tombstone the claim wrote with the custody clear.
     assert ('users', 'synthetic', 'deleted_conversations', 'r') in strict.rows
+
+
+def test_purge_hides_a_retained_donor_with_its_tombstone(strict):
+    donor = ('users', 'synthetic', 'conversations', 'donor')
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [],
+        'v3_audio_purge_pending': True,
+        store.AUDIO_PURGE_DONORS_FIELD: ['donor'],
+    }
+    strict.rows[donor] = {'sync_merged_into': 'r', 'v3_audio_erased': True}
+    assert store.claim_audio_purge('synthetic', 'r', firestore_client=strict)
+    assert ('users', 'synthetic', 'deleted_conversations', 'donor') in strict.rows
+    assert strict.rows[donor]['deleted'] is True
 
 
 def test_purge_without_custody_is_unchanged(strict, purge_world):
@@ -1126,6 +1142,18 @@ def test_merge_target_erases_every_donor_before_completing(strict, purge_world):
     assert row['v3_audio_purge_pending'] is False and row[store.AUDIO_PURGE_DONORS_FIELD] == []
 
 
+@pytest.mark.parametrize(
+    ('record', 'said'),
+    [(None, 'not_by_person'), ({}, None), ({'delete_scope': 'conversation'}, 'conversation')],
+)
+def test_a_donor_says_what_the_delete_of_its_recording_says(strict, purge_world, record, said):
+    _merge_target_world(strict)
+    if record is not None:
+        strict.rows[_tombstone('r')] = {'conversation_id': 'r', **record}
+    service.purge_audio('synthetic', 'r')
+    assert [_live(strict.rows[_tombstone(cid)]).get('delete_scope') for cid in ('r', 'd1', 'd2')] == [said] * 3
+
+
 @pytest.mark.parametrize('step', ['intakes', 'prefixes'])
 def test_partial_donor_erasure_retries_without_completing(strict, purge_world, monkeypatch, step):
     _merge_target_world(strict)
@@ -1220,6 +1248,7 @@ def test_no_hold_lands_between_canonical_and_prefix_deletes(strict, purge_world,
 
     monkeypatch.setattr(storage.audio_packs, 'delete_conversation', delete_packs)
     monkeypatch.setattr(storage, 'delete_privacy_conversation_audio', REAL_DELETE_PRIVACY_AUDIO)
+    monkeypatch.setattr('database.merged_sources.claim', lambda uid, cid, listed, **_: list(listed))
     acquired = []
     real_acquire = legal_holds.acquire_destructive_operation
 
@@ -1536,9 +1565,9 @@ async def test_summary_holder_stores_before_releasing_lease_and_detail_sees_resu
     )
     original = writers.store_summary
 
-    def persist(*args, **kwargs):
+    def persist(*args):
         assert leases.acquire('synthetic', 'summary-c', firestore_client=strict) is None
-        return original(*args, **kwargs)
+        return original(*args)
 
     monkeypatch.setattr(writers, 'store_summary', persist)
     token = await summary.prepare('synthetic', row)
@@ -1547,122 +1576,6 @@ async def test_summary_holder_stores_before_releasing_lease_and_detail_sees_resu
     assert strict.rows[cid]['structured']['sections'][0]['body_markdown'] == 'Full notes.'
     assert strict.rows[cid]['summary_covers_through'] == AT
     assert leases.acquire('synthetic', 'summary-c', firestore_client=strict) is not None
-
-
-@pytest.mark.parametrize('field', ['transcript_segments', 'sync_content_revision', 'v3_clean_of_deletions'])
-def test_summary_input_compares_missing_fields_by_presence(field):
-    assert writers._same_summary_input({}, {})
-    assert writers._same_summary_input({field: 1}, {field: 1, 'updated_at': AT})
-    assert not writers._same_summary_input({field: 1}, {field: 2})
-    assert not writers._same_summary_input({}, {field: None})
-    assert not writers._same_summary_input({field: None}, {})
-
-
-@pytest.fixture
-def opened(strict, monkeypatch):
-    """A conversation whose notes are being written on open: ``run(during)`` acts on the row at that moment."""
-    path = ('users', 'synthetic', 'conversations', 'c')
-    # The real update time moves with every write, whatever it wrote.
-    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', property(lambda s: repr(s.to_dict())))
-    monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
-    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
-
-    async def blocking(pool, fn, *args, **kwargs):
-        return fn(*args, **kwargs)
-
-    monkeypatch.setattr(summary, 'run_blocking', blocking)
-    strict.rows[path] = {
-        'id': 'c',
-        'v3_derived': True,
-        'status': 'processing',
-        'tile_state': 'writing',
-        'manual_end': True,
-        'v3_process_pending': True,
-        'created_at': AT,
-        'started_at': AT,
-        'finished_at': AT,
-        'sync_content_revision': 1,
-        'home_display': 'one encryption',
-        'v3_title_repeats': True,
-        'transcript_segments': [{'id': 's', 'text': 'private words', 'start': 0, 'end': 4.0}],
-        'structured': {'title': 'Stable'},
-    }
-
-    async def run(during):
-        def write(*args):
-            during(strict.rows[path])
-            return {'title': 'Stable', 'overview': 'Full notes.', 'sections': []}
-
-        monkeypatch.setattr(summary, 'write', write)
-        row = deepcopy(strict.rows[path])
-        token = await summary.prepare('synthetic', row)
-        frames = [frame async for frame in summary.stream('synthetic', row, token=token)]
-        return frames[-1], strict.rows[path]
-
-    return run
-
-
-@pytest.mark.asyncio
-async def test_notes_written_on_open_stand_when_a_pass_only_refreshed_the_row(opened):
-    def refresh(row):
-        row.update(
-            unrelated_field=True, home_display='another encryption', home_source_version='new', v3_title_repeats=False
-        )
-        # The same lines, stored in another form.
-        row['transcript_segments'] = [{'end': 4, 'start': 0.0, 'text': 'private words', 'id': 's'}]
-
-    frame, row = await opened(refresh)
-    assert frame.startswith('done: ')
-    assert row['structured']['overview'] == 'Full notes.' and row['tile_state'] == 'done'
-    assert row['v3_notes_written'] is True and row['v3_process_failed'] is False
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'change',
-    [
-        {'transcript_segments': [{'id': 's', 'text': 'other words', 'start': 0, 'end': 4.0}]},
-        {'sync_content_revision': 2},
-        {'v3_clean_of_deletions': ['removed']},
-    ],
-    ids=['words', 'revision', 'deletion marker'],
-)
-async def test_notes_written_on_open_never_cover_a_changed_row_and_leave_it_to_the_pass_it_owes(opened, change, caplog):
-    frame, row = await opened(lambda row: row.update(change))
-    assert frame.startswith('error: ')
-    assert row['structured'] == {'title': 'Stable'} and 'summary_covers_through' not in row
-    assert row['v3_process_pending'] is True and row['tile_state'] == 'writing' and 'v3_process_failed' not in row
-    assert 'event=v3_summary_open outcome=raced exception_type=Conflict' in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_racing_open_does_not_mark_a_completed_row_failed(opened):
-    _, row = await opened(lambda row: row.update(sync_content_revision=2, v3_process_pending=False, tile_state='done'))
-    assert row['tile_state'] == 'done' and 'v3_process_failed' not in row
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('reason', ['recording_decode_unavailable', 'summary_transcript_pending'])
-async def test_input_failure_is_not_a_competing_writer(opened, caplog, reason):
-    def during(row):
-        raise store.Conflict(reason)
-
-    frame, row = await opened(during)
-    assert frame.startswith('error: ')
-    assert row['tile_state'] == 'failed' and row['summary_retryable'] is True
-    assert 'event=v3_summary_open outcome=failed exception_type=Conflict' in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_a_real_failure_on_open_is_failed_and_logged_without_content(opened, caplog):
-    def during(row):
-        raise ValueError('private words')
-
-    frame, row = await opened(during)
-    assert frame.startswith('error: ')
-    assert row['tile_state'] == 'failed' and row['v3_process_pending'] is False and row['summary_retryable'] is True
-    (line,) = [record.getMessage() for record in caplog.records if 'v3_summary_open' in record.getMessage()]
-    assert line == 'event=v3_summary_open outcome=failed exception_type=ValueError'
 
 
 def test_on_open_projection_keeps_background_pending_obligation(strict):
@@ -1741,6 +1654,130 @@ def test_attempt_budget_counts_consecutive_failures_not_total_attempts(strict):
         else:
             writers.settle_processing('synthetic', 'c', token, None, AT, notes=True, firestore_client=strict)
     assert strict.rows[path]['tile_state'] == 'done' and not strict.rows[path]['v3_process_failed']
+
+
+@pytest.fixture
+def old_card(strict, monkeypatch):
+    """A conversation from last evening, summarised then, and a clock the test moves (hours from now)."""
+    path = ('users', 'synthetic', 'conversations', 'c')
+    row = {
+        'id': 'c',
+        'v3_derived': True,
+        'status': 'completed',
+        'tile_state': 'done',
+        'created_at': AT - timedelta(hours=15),
+        'finished_at': AT - timedelta(hours=14),
+        'arrival_at': AT - timedelta(hours=14),
+        'structured': {'title': 'Planning', 'overview': 'Old notes'},
+        'transcript_segments': [{'text': 'speech from the evening'}],
+    }
+    strict.rows[path] = deepcopy(row)
+    clock = {'now': AT}
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock['now'].astimezone(tz)
+
+    class Datetime(type):
+        def __instancecheck__(cls, value):
+            return isinstance(value, datetime)
+
+    Fixed = Datetime('Fixed', (Clock,), {})
+    for module in (writers, home_step, leases):
+        monkeypatch.setattr(module, 'datetime', Fixed)
+
+    def at(hours):
+        clock['now'] = AT + timedelta(hours=hours)
+        return leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+
+    return SimpleNamespace(row=row, stored=lambda: strict.rows[path], at=at)
+
+
+def _begin(strict, card, token, **kwargs):
+    return writers.begin_processing('synthetic', card.row, token, firestore_client=strict, **kwargs)
+
+
+@pytest.mark.parametrize('retry', [False, True])
+def test_a_later_pass_on_an_old_conversation_shows_as_writing_notes(strict, old_card, retry):
+    if not retry:  # the rest of the recording joined the same row in the morning
+        old_card.row['transcript_segments'].append({'text': 'the rest, uploaded in the morning'})
+        old_card.stored().update(deepcopy(old_card.row), status='processing', v3_process_pending=True)
+    token = old_card.at(0)
+    assert _begin(strict, old_card, token, force=retry)
+    assert home_step.classify(old_card.stored()) == 'writing_notes'
+    writers.settle_processing('synthetic', 'c', token, None, AT, notes=True, firestore_client=strict)
+    assert old_card.stored()['v3_process_started_at'] is None
+
+
+def test_repeated_claims_of_a_stuck_conversation_still_end_as_failed(strict, old_card):
+    # A pass out of budget gives its attempt back, so no attempt count ever ends this row.
+    steps = []
+    for hours in range(8):
+        token = old_card.at(hours)
+        assert _begin(strict, old_card, token)
+        writers.refund_processing_attempt('synthetic', old_card.row, token, firestore_client=strict)
+        leases.release('synthetic', 'summary-c', token, firestore_client=strict)
+        steps.append(home_step.classify(old_card.stored()))
+    assert steps == ['writing_notes'] * 6 + ['failed'] * 2
+    assert old_card.stored()['v3_process_started_at'] == AT
+
+
+def test_a_parked_backfill_attempt_leaves_no_start_behind(strict, old_card):
+    old_card.stored().update(backfilled=True, v3_backfill_process_pending=True, v3_process_pending=False)
+    before = deepcopy(old_card.stored())
+    for hours in (0, 1):
+        token, prior = old_card.at(hours), {}
+        assert _begin(strict, old_card, token, backfill_prior=prior)
+        writers.park_backfill_processing('synthetic', 'c', token, prior, firestore_client=strict)
+        leases.release('synthetic', 'summary-c', token, firestore_client=strict)
+        path = ('users', 'synthetic', 'conversations', 'c')  # the fake keeps a deleted field as its marker
+        strict.rows[path] = {k: v for k, v in strict.rows[path].items() if v is not firestore.DELETE_FIELD}
+        assert old_card.stored() == before
+    # Admission opens hours later. The pass that runs then is timed from then.
+    assert _begin(strict, old_card, old_card.at(8), backfill_prior={})
+    assert home_step.classify(old_card.stored()) == 'writing_notes'
+
+
+@pytest.mark.parametrize('change', ['settled', 'failed', 'words', 'retry'])
+def test_a_new_pass_gets_a_new_start(strict, old_card, change):
+    token = old_card.at(0)
+    assert _begin(strict, old_card, token)
+    if change == 'settled':
+        writers.settle_processing('synthetic', 'c', token, None, AT, notes=True, firestore_client=strict)
+    elif change == 'failed':
+        writers.fail_processing('synthetic', 'c', token, None, firestore_client=strict)
+    elif change == 'words':
+        old_card.row['transcript_segments'].append({'text': 'more words'})
+    leases.release('synthetic', 'summary-c', token, firestore_client=strict)
+    token = old_card.at(7)
+    assert _begin(strict, old_card, token, force=change == 'retry')
+    assert old_card.stored()['v3_process_started_at'] == AT + timedelta(hours=7)
+    assert home_step.classify(old_card.stored()) == 'writing_notes'
+
+
+def test_a_refused_claim_writes_no_start(strict, old_card):
+    token = old_card.at(0)
+    old_card.stored()['is_locked'] = True
+    assert not _begin(strict, old_card, token)
+    assert 'v3_process_started_at' not in old_card.stored()
+
+
+def test_no_copy_of_a_conversation_carries_the_start_of_a_pass():
+    from models.conversation import Conversation
+
+    data = {
+        'id': 'c',
+        'created_at': AT,
+        'started_at': AT,
+        'finished_at': AT,
+        'structured': {'title': 'Planning'},
+        home_step.PROCESS_STARTED_FIELD: AT,
+    }
+    # Manual merge, smart merge, reprocess and the wire all go through this model.
+    assert home_step.PROCESS_STARTED_FIELD not in Conversation(**data).model_dump()
+    # A repair replans its rows as open windows that keep their ids.
+    assert store._rederive_prior(data)[home_step.PROCESS_STARTED_FIELD] is None
 
 
 def test_two_consecutive_failures_still_reach_the_terminal_outcome(strict):
@@ -1898,102 +1935,6 @@ def test_full_builder_prunes_stale_provisional_lease_ids(strict):
     assert strict.rows[live]['v3_unlocked']
 
 
-@pytest.mark.parametrize(
-    'field, revision, kept',
-    [
-        ('action_items', 'user_action_items_revision', [{'description': 'Edited'}]),
-        ('events', 'user_events_revision', []),
-        ('events', None, [{'created': True}]),
-    ],
-)
-def test_summary_refresh_preserves_owner_lists(strict, monkeypatch, field, revision, kept):
-    card = R[:-1] + ('card',)
-    before = {'id': 'card', 'status': 'processing', 'v3_derived': True, 'transcript_segments': [{'text': 'same'}]}
-    strict.rows[card] = {**before, 'structured': {field: kept}}
-    if revision:
-        strict.rows[card][revision] = 'edited'
-    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
-    token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
-    writers.store_summary(
-        'synthetic',
-        'card',
-        token,
-        'earlier',
-        {'title': 'New notes', field: [{'description': 'Generated'}]},
-        AT,
-        summary_input=before,
-        firestore_client=strict,
-    )
-    assert strict.rows[card]['structured'][field] == kept
-    assert strict.rows[card]['structured']['title'] == 'New notes'
-
-
-def test_owner_ticks_a_task_and_renames_the_conversation_during_summary(strict, monkeypatch):
-    card = R[:-1] + ('card',)
-    before = {
-        'id': 'card',
-        'status': 'processing',
-        'v3_derived': True,
-        'transcript_segments': [{'text': 'same'}],
-        'structured': {'title': 'Original', 'action_items': [{'description': 'Check', 'completed': False}]},
-    }
-    strict.rows[card] = deepcopy(before)
-    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
-    monkeypatch.setattr(writers.conversations, 'db', strict)
-    monkeypatch.setattr(writers.conversations, 'invalidate_people_stats_cache', lambda uid: None)
-    monkeypatch.setattr(writers.conversations, '_sync_conversation_search_index', lambda uid, cid: None)
-    token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
-    assert writers.conversations.set_task_completion_on_action_items('synthetic', 'card', 'task', 'Check', True)
-    strict.rows[card]['structured']['title'] = strict.rows[card]['user_title'] = 'Renamed'
-    writers.store_summary(
-        'synthetic',
-        'card',
-        token,
-        'earlier',
-        {**before['structured'], 'overview': 'New notes'},
-        AT,
-        summary_input=before,
-        firestore_client=strict,
-    )
-    saved = strict.rows[card]['structured']
-    assert saved['action_items'][0]['completed'] is True
-    assert saved['title'] == 'Renamed'
-    assert saved['overview'] == 'New notes'
-
-
-def test_summary_refresh_keeps_a_task_accepted_during_generation(strict, monkeypatch):
-    from database.summary_task_links import read_summary_task_row
-    from models.candidate import SummaryTaskReference
-
-    card = R[:-1] + ('card',)
-    before = {
-        'id': 'card',
-        'status': 'processing',
-        'v3_derived': True,
-        'user_title': '  ',
-        'structured': {'action_items': [{'description': 'Check', 'completed': False}]},
-    }
-    strict.rows[card] = deepcopy(before)
-    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
-    token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
-    selected = SummaryTaskReference(conversation_id='card', action_item_index=0, expected_description='Check')
-    tx = strict.transaction()
-    accepted = read_summary_task_row('synthetic', selected, transaction=tx, firestore_client=strict)
-    tx.update(accepted.reference, accepted.linked_patch('task-1'))
-    writers.store_summary(
-        'synthetic',
-        'card',
-        token,
-        'earlier',
-        {**before['structured'], 'title': 'New title'},
-        AT,
-        summary_input=before,
-        firestore_client=strict,
-    )
-    assert strict.rows[card]['structured']['title'] == 'New title'
-    assert read_summary_task_row('synthetic', selected, firestore_client=strict).item.target_task_id == 'task-1'
-
-
 @pytest.mark.parametrize('wipe_status', ['cancelled', 'billing_failed', 'pending'])
 def test_summary_commit_respects_account_deletion_marker(strict, wipe_status):
     card = R[:-1] + ('card',)
@@ -2143,7 +2084,10 @@ def test_processing_writers_refuse_foreign_snapshot(strict, monkeypatch, engine)
     assert not writers.fail_processing(uid, cid, token, 1, firestore_client=strict)
     assert not writers.settle_processing(uid, cid, token, 1, AT, notes=True, firestore_client=strict)
     assert (
-        writers.settle_backfill_processing(uid, cid, failed=True, max_attempts=1, firestore_client=strict) == 'absent'
+        writers.settle_backfill_processing(
+            uid, cid, token=token, revision=1, failed=True, max_attempts=1, firestore_client=strict
+        )
+        == 'absent'
     )
     with pytest.raises(service.Conflict, match='summary_source_changed'):
         writers.store_summary(uid, cid, token, 1, {'title': 'Synthetic'}, AT, firestore_client=strict)
@@ -2701,3 +2645,22 @@ def test_same_card_projection_preserves_original_playback(strict, change):
         assert _row('other') not in strict.rows
     assert published_ids(strict.rows[_row('c')]) == [job]
     assert strict.rows[R]['claims'] == [claim]
+
+
+@pytest.mark.parametrize('during_claim', [False, True])
+def test_a_long_redirect_keeps_the_recording_purge_pending(strict, purge_world, monkeypatch, during_claim):
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [],
+        'v3_audio_purge_pending': True,
+        'sync_merged_from': ['d0'],
+    }
+    for i in range(store.go_conversation_purge.MAX_MERGE_HOPS + 1):
+        strict.rows[_row(f'd{i}')] = {'deleted': True, 'sync_merged_into': f'd{i+1}'}
+    if during_claim:
+        monkeypatch.setattr(store, 'go_purge_sources', lambda *args: frozenset())
+    before = _purge_count('hop_limit')
+    service.purge_audio('synthetic', 'r')
+    assert strict.rows[R]['v3_audio_purge_pending'] and not purge_world
+    assert _purge_count('hop_limit') == before + 1

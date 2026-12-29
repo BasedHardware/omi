@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi.responses import JSONResponse
 
+from config import rollout_cohorts
 from database import waiting_uploads as store
 from database.stuck_people import owner_key
 from database.sync_content_documents import LEDGER_RETENTION_DAYS
@@ -122,6 +123,22 @@ def test_every_app_holds_only_this_recording(client, monkeypatch, platform, buil
     assert response.json()['retry_after_seconds'] == 3600
     assert not response.headers['Retry-After'].isdigit()
     assert response.headers['X-Omi-Record-Retry'] == 'missing-jobs-v1'
+
+
+@pytest.mark.parametrize('days', [61, 200, 700])
+def test_an_owner_without_the_limit_is_accepted_at_any_age(client, monkeypatch, days):  # noqa: F811
+    listed = {(UID, 'no-upload-age-limit')}
+    monkeypatch.setattr(rollout_cohorts, '_membership_resolver', lambda uid, name, **_: (uid, name) in listed)
+    assert _post(client, _filename(-days * DAY)).status_code == 202
+    listed.clear()
+    assert _post(client, _filename(-days * DAY)).status_code == 422
+
+
+def test_an_unreadable_membership_never_gives_the_final_refusal(client, monkeypatch):  # noqa: F811
+    unread = Mock(side_effect=rollout_cohorts.RolloutCohortUnavailable)
+    monkeypatch.setattr(rollout_cohorts, '_membership_resolver', unread)
+    response = _post(client, _filename(-200 * DAY))
+    assert (response.status_code, response.json()['code']) == (503, 'record_capture_pending')
 
 
 def test_a_lost_record_means_the_ordinary_limit(client):  # noqa: F811

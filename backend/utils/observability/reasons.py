@@ -81,6 +81,12 @@ class MemoryGateReason(StrEnum):
     UNKNOWN = 'unknown'
 
 
+class SmartMergeSkipReason(StrEnum):
+    UNKNOWN = 'unknown'
+    OFFER = 'removed_parts_offer'
+    WRITE = 'removed_parts_write'
+
+
 class CalendarLinkReason(StrEnum):
     """Why an overlapping calendar event was not linked to a conversation automatically."""
 
@@ -375,8 +381,6 @@ class PersonVoiceQualityReason(StrEnum):
 
 
 class RecordingRotationOutcome(StrEnum):
-    """Disposition of one listen v3 recording rotation step."""
-
     UNKNOWN = 'unknown'
     ROTATED = 'rotated'
     SAME_ROW = 'same_row'
@@ -388,6 +392,7 @@ class RecordingRotationOutcome(StrEnum):
     POINTER_FAILED = 'pointer_failed'
     SKIPPED_PRODUCER = 'skipped_producer'
     SUCCESSOR_KEPT = 'successor_kept'
+    ATTEMPT_LIMIT = 'attempt_limit'
 
 
 class StaleRecoveryOutcome(StrEnum):
@@ -497,6 +502,14 @@ class HeldRecoverySkipOutcome(StrEnum):
     TEXT_OUT_OF_SCOPE = 'text_out_of_scope'
     # Intended: Free owners never recover (David, 2026-11-01). Kept out of the recovery gate.
     NOT_PAID = 'not_paid'
+
+
+class HeldReplayRefusalReason(StrEnum):
+    UNKNOWN = 'unknown'
+    CLAIM = 'claim'
+    CUT = 'cut'
+    TRANSFERRED = 'transferred'
+    ERASURE = 'erasure'
 
 
 class HeldLiveGapOutcome(StrEnum):
@@ -650,6 +663,7 @@ class AdmissionHoldReason(StrEnum):
     BUDGET_EXHAUSTED = 'budget_exhausted'
     ALLOWANCE_UNAVAILABLE = 'allowance_unavailable'
     ACCESS_DENIED = 'access_denied'
+    SERVER_TEXT_OFF = 'server_text_off'
     # The upload intake is gone and the unit has no positive duration of its own: nothing can price it.
     INTAKE_MISSING = 'intake_missing'
 

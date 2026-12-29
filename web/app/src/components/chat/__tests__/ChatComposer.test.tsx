@@ -173,6 +173,23 @@ describe('ChatComposer attachments', () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith('', [attachment]));
   });
 
+  it('removes a batch missing an upload id and keeps the Home draft', async () => {
+    vi.mocked(uploadChatFiles).mockResolvedValueOnce([uploadedFile('', 'one.txt')]);
+    const onSend = vi.fn();
+    const { container } = render(<ChatComposer onSend={onSend} isStreaming={false} />);
+    const input = screen.getByPlaceholderText('Ask anything...');
+    fireEvent.change(input, { target: { value: 'Read this' } });
+    await act(async () => {
+      fireEvent.change(container.querySelector('input[type=file]')!, {
+        target: { files: [new File(['one'], 'one.txt', { type: 'text/plain' })] },
+      });
+    });
+    expect(screen.queryByText('TXT')).toBeNull();
+    expect(input).toHaveValue('Read this');
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Attach file' })).toBeEnabled();
+  });
+
   it('blocks Enter while an attachment upload is pending', async () => {
     const upload = deferred<MessageFile[]>();
     vi.mocked(uploadChatFiles).mockReturnValue(upload.promise);

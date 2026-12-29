@@ -19,6 +19,7 @@ import httpx
 import numpy as np
 import pytest
 from starlette.websockets import WebSocketState
+from utils.observability.recording_stt import RecordingSTT
 from tests.unit.fixtures.replay_clock import virtual_clock  # noqa: F401
 
 from tests.unit.test_live_cost_router import controls  # noqa: F401
@@ -218,6 +219,8 @@ async def test_directed_recovery_matrix(monkeypatch, source, successor, duration
     successor_family = (
         'soniox' if successor == 'soniox' else 'modulate' if successor.startswith('modulate') else 'parakeet'
     )
+    evidence = actual.host.recording_stt = RecordingSTT(actual.host)
+    evidence.connected(source_family)
     labels = dict(source=source_family, successor=successor_family)
     skipped_before = REPLAY_SKIPPED.labels(**labels)._value.get()
     audio_before = REPLAY_AUDIO.labels(**labels)._value.get()
@@ -236,6 +239,9 @@ async def test_directed_recovery_matrix(monkeypatch, source, successor, duration
         assert await failover
 
         successor_leg = actual.stt_socket
+        assert evidence.error and evidence.provider == successor_family
+        assert evidence.changed == (source_family != successor_family)
+        assert evidence.speech_samples <= 480  # Only the live tail, never the retained prefix.
         assert not successor_leg.is_connection_dead
         actual.host.request.websocket.close.assert_not_awaited()
 

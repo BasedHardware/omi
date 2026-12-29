@@ -171,7 +171,6 @@ def test_replay_v3_teardown_never_saves_vector_index(tmp_path, monkeypatch):
     monkeypatch.setattr(v3_run, 'ProductChainStore', lambda: object())
     monkeypatch.setattr(v3_run, 'ProductFinalizer', lambda fs: object())
     monkeypatch.setattr(v3_run, 'install_attribution', lambda stack: None)
-    monkeypatch.setattr(v3_run, 'install_emulator_size_errors', lambda stack: None)
     monkeypatch.setattr(v3_run, 'install_planner_trace', lambda stack, target: None)
     monkeypatch.setattr(v3_run, 'admit', lambda uid: {'admitted': True})
     monkeypatch.setattr(v3_run, 'clear_admission', lambda uid: None)

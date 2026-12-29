@@ -24,8 +24,10 @@ type ageCollector struct {
 	// gpuAttempts is the GPU attempt cap the claim applies.
 	gpuAttempts int
 	samples     *prometheus.CounterVec
+	unpublished *prometheus.GaugeVec
 
 	mu       sync.Mutex
+	playback playbackCollector
 	last     sessionstore.Ages
 	observed time.Time
 
@@ -33,7 +35,9 @@ type ageCollector struct {
 }
 
 func newAgeCollector(store *sessionstore.Store, l *leader, gpuAttempts int) *ageCollector {
-	return &ageCollector{store: store, leader: l, now: time.Now, gpuAttempts: gpuAttempts,
+	return &ageCollector{playback: newPlaybackCollector(), store: store, leader: l, now: time.Now, gpuAttempts: gpuAttempts,
+		unpublished: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "omi_go_batch_unpublished_sessions_over_1h",
+			Help: "Sessions whose finished text has waited over an hour to reach a conversation, by owed step."}, []string{"step"}),
 		samples: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_age_samples_total",
 			Help: "Leader age and held-audio sample attempts by outcome."}, []string{"outcome"}),
 		age: prometheus.NewDesc("omi_go_batch_oldest_age_seconds",
@@ -65,6 +69,11 @@ func (c *ageCollector) refresh(ctx context.Context) error {
 }
 
 func (c *ageCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- c.playback.age
+	ch <- c.playback.gaps
+	ch <- c.playback.expiry
+	ch <- c.playback.waiting
+	ch <- c.playback.notKept
 	ch <- c.age
 	ch <- c.held
 	ch <- c.truncated
@@ -75,9 +84,14 @@ func (c *ageCollector) Describe(ch chan<- *prometheus.Desc) {
 func (c *ageCollector) Collect(ch chan<- prometheus.Metric) {
 	c.samples.Collect(ch)
 	c.mu.Lock()
-	v, observed := c.last, c.observed
+	v, observed, playback := c.last, c.observed, c.playback
 	c.mu.Unlock()
-	if !c.leader.Leading() || observed.IsZero() || c.now().Sub(observed) > ageFresh {
+	if !c.leader.Leading() {
+		return
+	}
+	now := c.now()
+	playback.collect(ch, now)
+	if observed.IsZero() || now.Sub(observed) > ageFresh {
 		return
 	}
 	for stage, seconds := range map[string]float64{"unpublished_session": v.UnpublishedSession, "ready_chunk": v.ReadyChunk, "held_chunk": v.HeldChunk} {
@@ -90,4 +104,19 @@ func (c *ageCollector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(c.held, prometheus.GaugeValue, v.HeldAudioSeconds)
 	ch <- prometheus.MustNewConstMetric(c.truncated, prometheus.GaugeValue, truncated)
 	ch <- prometheus.MustNewConstMetric(c.observedAt, prometheus.GaugeValue, float64(observed.Unix()))
+}
+
+func (c *ageCollector) refreshUnpublished(ctx context.Context) error {
+	if !c.leader.Acquire(ctx) {
+		return nil
+	}
+	pass, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
+	create, update, err := c.store.UnpublishedSessions(pass, c.now())
+	if err != nil {
+		return err
+	}
+	c.unpublished.WithLabelValues("create").Set(float64(create))
+	c.unpublished.WithLabelValues("update").Set(float64(update))
+	return nil
 }

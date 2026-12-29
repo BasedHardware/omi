@@ -94,6 +94,8 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
           Text(
             conversation.structured.getEmoji(),
             key: const Key('conversation_tile_emoji'),
+            // The tile is a fixed size, and an emoji that grew with the text was cut by its edges.
+            textScaler: TextScaler.noScaling,
             style: OmiType.title3.copyWith(
               fontSize: ExperimentalDesign.of(context) ? 24 : null,
               fontWeight: FontWeight.w500,

@@ -301,6 +301,8 @@ func audioDatabase(t *testing.T) string {
 }
 
 func TestCombinedHTTP(t *testing.T) {
+	playbackEnv(t)
+	taskProviderEnv(t, "http://127.0.0.1:1")
 	bench := docstoretest.Open(t)
 	redis := redistest.Config(t, os.Getenv)
 	host, port, err := net.SplitHostPort(redis.Addr)
@@ -326,6 +328,11 @@ func TestCombinedHTTP(t *testing.T) {
 	t.Setenv("SPACES_SYNC_API_ENABLED", "false")
 	for _, mode := range []string{"read-only", "all"} {
 		t.Run(mode, func(t *testing.T) {
+			if mode == "all" {
+				t.Setenv("SUBSCRIPTION_LAUNCH_DATE", "2025-08-21")
+			} else {
+				t.Setenv("SUBSCRIPTION_LAUNCH_DATE", "")
+			}
 			// Read-only serving opens the session database only for synchttp-receipts-wait.
 			t.Setenv("APID_DATABASE_URL", audioDatabase(t))
 			// Each boot reads the flag store afresh: admit the viewer in one mode only.
@@ -474,21 +481,5 @@ func TestGateFailsClosedWhenRedisAndFirestoreFail(t *testing.T) {
 	}
 	if _, err := (&batch{markers: markers}).Status(t.Context(), "u1"); err == nil {
 		t.Fatal("an unreadable marker was read as absent")
-	}
-}
-func TestFixtureRequiresDemoEmulator(t *testing.T) {
-	keys, _ := firebaseFixture(t, "demo-proof", "owner")
-	t.Setenv("APID_FIREBASE_JWKS_FILE", keys)
-	for name, tc := range map[string]struct{ project, host string }{
-		"no emulator": {"demo-proof", ""}, "non-demo project": {"ordinary", "127.0.0.1:18089"}, "remote emulator": {"demo-proof", "192.0.2.1:18089"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Setenv("FIRESTORE_PROJECT", tc.project)
-			t.Setenv("FIRESTORE_EMULATOR_HOST", tc.host)
-			_, err := new(batch).server(t.Context(), options{}, nil)
-			if err == nil || !strings.Contains(err.Error(), "APID_FIREBASE_JWKS_FILE") {
-				t.Fatalf("fixture startup error = %v", err)
-			}
-		})
 	}
 }

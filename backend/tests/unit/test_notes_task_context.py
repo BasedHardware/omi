@@ -132,6 +132,7 @@ def flow(context, monkeypatch):
     hydrate = Mock(return_value=[{'id': 'task', 'created_at': datetime.now(timezone.utc)}])
     monkeypatch.setattr(context, 'find_similar_action_items', pinecone)
     monkeypatch.setattr(items, 'get_action_items_by_ids', hydrate)
+    monkeypatch.setattr('database.conversation_markers.deleted_ids', lambda *a, **k: set())
     return context, pinecone, hydrate
 
 
@@ -231,6 +232,9 @@ def test_throttle_uses_one_fresh_owner_batch_and_only_mentioned_open_tasks(flow,
         'status',
         'updated_at',
         'created_at',
+        'source_conversation_id',
+        'provenance',
+        'evidence_refs',
     } == set(kwargs['field_paths'])
     fallback.assert_called_once_with(
         component='conversation_notes',

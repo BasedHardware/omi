@@ -17,7 +17,9 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/conversations/home_rows.dart' show HomeStep, homeStepOf, isFailedConversation, isHomeNoise;
+import 'package:omi/utils/conversations/conversation_title.dart' show transcriptFallbackTitle;
+import 'package:omi/pages/conversations/home_rows.dart'
+    show HomeStep, homeStepOf, isFailedConversation, isHomeNoise, serverTranscribingTitle;
 
 /// The capture the live row stands for.
 enum HomeLiveKind {
@@ -233,23 +235,35 @@ ConversationTileState? homeTileState(ServerConversation c) {
   };
 }
 
+/// A recording still transcribing or being written up, with no name yet: its row and its page are
+/// titled `unfinishedRecordingTitle`. The server's "Transcribing…" stand-in is no name.
+bool isUnnamedUnfinishedRecording(ServerConversation c, {String? title}) {
+  final step = homeTileState(c);
+  if (step != ConversationTileState.transcribing && step != ConversationTileState.writing) return false;
+  final stored = (title ?? c.structured.title).trim();
+  return stored == serverTranscribingTitle || (stored.isEmpty && transcriptFallbackTitle(c) == null);
+}
+
 HomeModel buildHome(HomeInputs i) {
   final today = homeDay(i.now);
   // (start, row) per day, sorted at the end.
   final byDay = <DateTime, List<(DateTime, HomeRow)>>{};
   void add(DateTime day, DateTime at, HomeRow row) => (byDay[day] ??= []).add((at, row));
 
-  final liveId = i.defaultView && usableLiveConversation(i.live) ? i.live!.id : null;
+  // A list update can beat the next live poll, including when that poll fails offline.
+  // A closed window cannot reopen under the same id.
+  var liveId = i.defaultView && usableLiveConversation(i.live) ? i.live!.id : null;
   final lockedByDay = <DateTime, List<ServerConversation>>{};
   final olderByDay = <DateTime, List<DateTime>>{};
   var index = 0;
   final seen = <String>{};
   for (final c in i.listed) {
     final at = index++;
-    if (!seen.add(c.id) ||
-        c.id == liveId ||
-        i.hiddenIds.contains(c.id) ||
-        !listedOnHome(c, showFiltered: i.showFiltered)) {
+    if (c.id == liveId) {
+      if (c.v3?.tileState == null || c.v3?.tileState == ConversationTileState.live) continue;
+      liveId = null;
+    }
+    if (!seen.add(c.id) || i.hiddenIds.contains(c.id) || !listedOnHome(c, showFiltered: i.showFiltered)) {
       continue;
     }
     final day = homeDay(_startOf(c));
@@ -311,7 +325,7 @@ HomeModel buildHome(HomeInputs i) {
 
   if (i.defaultView) {
     final kind = homeLiveKind(
-      live: i.preferLocalCapture && i.streaming ? null : i.live,
+      live: liveId == null || (i.preferLocalCapture && i.streaming) ? null : i.live,
       streaming: i.streaming,
       callActive: i.callActive,
       listeningSuppressed: i.listeningSuppressed,

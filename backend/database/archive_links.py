@@ -3,16 +3,20 @@
 import hashlib
 import json
 import time
+from datetime import datetime, timezone
 
 from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, NotFound
 from google.api_core.retry import Retry
 
 from config.policy import kill_switch
-from database._client import get_firestore_client
+from database._client import get_firestore_client, run_in_transaction
+from database.legal_holds import external_write_fence
+from database.privacy_check_metrics import ORIGINAL_DECISIONS
 from database.sync_content_documents import LEDGER_RETENTION_DAYS
 from utils.sync.stage import collection_name, current_stage
 
+FIRST_CREATION = datetime(2026, 12, 25, 18, 51, tzinfo=timezone.utc)
 FINAL = 'final_conversation_ids'
 UNCERTAIN = 'final_conversation_ids_uncertain'
 INCOMPLETE = 'incomplete'
@@ -36,6 +40,48 @@ def pending(client, uid, content):
     return collection(client).document(key('upload', uid, content))
 
 
+LINK_LIMIT = 2000
+_CLOCKS = ('registered', 'since', 'ready_at', 'published_at')
+
+
+def open_paths(uid, *, firestore_client=None):
+    """The originals whose words are not all delivered yet, however long ago they were sent. None if that is not sure."""
+    work = collection(firestore_client if firestore_client is not None else get_firestore_client())
+    paths = set()
+    # Finished receipts last as long as their file, so they must not use up the limit.
+    query = (
+        work.where(filter=firestore.FieldFilter('owner', '==', uid))
+        .where(filter=firestore.FieldFilter('state', 'in', ['waiting', 'ready', 'unresolved']))
+        .limit(LINK_LIMIT)
+    )
+    for index, snapshot in enumerate(query.stream(timeout=2, retry=None), 1):
+        row = snapshot.to_dict()
+        if index == LINK_LIMIT:
+            ORIGINAL_DECISIONS.labels('lookup_limit').inc()
+            return None
+        if row['owner'] != uid:
+            return None
+        names = row['paths']
+        if (
+            not isinstance(names, list)
+            or not names
+            or not all(
+                isinstance(n, str) and n.startswith((f'raw-mobile-batch/{uid}/', f'raw-sync/{uid}/')) for n in names
+            )
+        ):
+            return None
+        if 'generation' in row and (type(row['generation']) is not int or row['generation'] <= 0):
+            return None
+        if not all(isinstance(row.get(clock, 0), (int, float)) for clock in _CLOCKS):
+            return None
+        paths.update(names)
+    return paths
+
+
+def cleanup_enabled():
+    return kill_switch('AUDIO_LINK_CLEANUP_ENABLED', log=False)
+
+
 def register(uid, content, path, hint, *, firestore_client=None):
     if not enabled():
         return
@@ -56,16 +102,61 @@ def register(uid, content, path, hint, *, firestore_client=None):
     now = time.time()
     expiry = now + LEDGER_RETENTION_DAYS * 86400
     initial = {**fields, 'since': now, 'waiting_since': now, 'expiry': expiry, 'waiting_expiry': expiry}
+    patch = {k: v for k, v in fields.items() if k != 'state'}
+    patch['due'] = firestore.Minimum(fields['due'])
+    if cleanup_enabled():
+
+        def write(tx):
+            with external_write_fence(uid, firestore_client=client, transaction=tx):
+                if ref.get(transaction=tx, timeout=5).exists:
+                    tx.update(ref, {**patch, 'wait_reason': firestore.DELETE_FIELD})
+                else:
+                    tx.create(ref, initial)
+
+        return run_in_transaction(client, write)
     try:
         ref.create(initial, timeout=5, retry=_REGISTER_RETRY)
     except AlreadyExists:
         # Replays cannot discard a terminal result or reset the oldest age.
         try:
-            ref.update({k: v for k, v in fields.items() if k != 'state'}, timeout=5, retry=_REGISTER_RETRY)
+            ref.update(patch, timeout=5, retry=_REGISTER_RETRY)
         except NotFound:
             # Delivery retired it between create and update. A concurrent
             # re-creation can safely make this upload retry before GCS.
             ref.create(initial, timeout=5, retry=_REGISTER_RETRY)
+
+
+WAIT_REASONS = (
+    'answered_success',
+    'deferred_open_record',
+    'audio_coverage_unproven',
+    'record_jobs_missing',
+    'record_capture_conflict',
+    'other',
+)
+
+
+def note_wait(uid, content, reason, archived_at, *, firestore_client=None):
+    # Repairs, clock rejections, legacy fences, Go refusals and exceptions can leave the prior reason or "other".
+    # A successful annotation can invalidate a worker snapshot, delaying delivery by one sweep.
+    try:
+        if not enabled():
+            return
+        client = firestore_client if firestore_client is not None else get_firestore_client()
+        ref = pending(client, uid, content)
+        snap = ref.get(field_paths=['state', 'wait_reason', 'registered'], timeout=0.4, retry=None)
+        row = snap.to_dict() or {}
+        if row.get('state') != 'waiting' or row.get('registered', 0) > archived_at:
+            return
+        if row.get('wait_reason', 'other') != reason:
+            ref.update(
+                {'wait_reason': reason},
+                option=client.write_option(last_update_time=snap.update_time),
+                timeout=0.4,
+                retry=None,
+            )
+    except Exception:
+        pass
 
 
 def destinations(result):
@@ -190,6 +281,7 @@ def publish(transaction, rows, result, previous=None, *, partial=False, complete
         fields: dict = {
             'due': time.time(),
             'state': 'ready',
+            'published_at': time.time(),
             'partial': partial,
             'offset': 0,
             'empty': proof == 'empty',
@@ -220,22 +312,25 @@ def transition(row, state):
     if row['state'] == state:
         return {}
     change = {'state': state, row['state'] + '_since': firestore.DELETE_FIELD, state + '_since': row['since']}
+    if state == 'ready' and 'ready_at' not in row:
+        change['ready_at'] = time.time()
     if row.get('expiry'):
         change[row['state'] + '_expiry'] = firestore.DELETE_FIELD
         change[state + '_expiry'] = row['expiry']
     return change
 
 
-def manual_target(client, uid, cid, tx):
+def manual_target(client, uid, cid, tx, *, sure=False, **limits):
     # Same indexed lookup as conversation_merge_jobs.merged_away. Bound the
     # negative proof too: never select a convenient target from a truncated set.
+    # ``sure``: raise then, so that None means that no such merge is known.
     query = (
         client.collection('conversation_finalization_jobs')
         .where(filter=firestore.FieldFilter('conversation_ids', 'array_contains', cid))
         .select(['uid', 'kind', 'phase', 'status', 'merge_target_id'])
         .limit(11)
     )
-    rows = [item.to_dict() for item in query.stream(transaction=tx, timeout=5)]
+    rows = [item.to_dict() for item in query.stream(transaction=tx, **{'timeout': 5, **limits})]
     targets = {
         job.get('merge_target_id')
         for job in rows
@@ -244,31 +339,46 @@ def manual_target(client, uid, cid, tx):
         and job.get('phase') != 'rolled_back'
         and (job.get('status') == 'completed' or job.get('phase') == 'source_cleanup')
     }
-    return targets.pop() if len(rows) <= 10 and len(targets) == 1 else None
+    if sure and any(
+        job.get('uid') == uid
+        and job.get('kind') == 'conversation_merge'
+        and (job.get('phase') in ('rolled_back', 'held') or job.get('status') == 'queued')
+        for job in rows
+    ):
+        raise UnresolvedRedirect('unsettled manual merge')
+    if len(rows) <= 10 and len(targets) == 1:
+        return targets.pop()
+    if sure and (len(rows) > 10 or targets):
+        raise UnresolvedRedirect('unresolved manual merge')
+    return None
 
 
 class UnresolvedRedirect(ValueError):
     pass
 
 
-def resolve(client, uid, cid, tx=None, edges=None):
-    """Resolve a server redirect or proven manual cleanup. Absence proves nothing."""
+def resolve(client, uid, cid, tx=None, edges=None, *, charge=None, manual=True, **limits):
+    """Resolve a server redirect or proven manual cleanup. Absence proves nothing. ``limits``: of each read."""
     owner = client.collection('users').document(uid)
     seen = set()
     while isinstance(cid, str) and cid and '/' not in cid and cid not in seen and len(seen) < 32:
+        if charge:
+            charge(2)
         seen.add(cid)
         snapshot = (
             owner.collection('conversations')
             .document(cid)
-            .get(field_paths=['discarded', 'deleted', 'sync_merged_into'], transaction=tx)
+            .get(field_paths=['discarded', 'deleted', 'sync_merged_into'], transaction=tx, **limits)
         )
         row = snapshot.to_dict() or {}
-        deleted = owner.collection('deleted_conversations').document(cid).get(transaction=tx).exists
+        deleted = owner.collection('deleted_conversations').document(cid).get(transaction=tx, **limits).exists
         target = (row or {}).get('sync_merged_into')
         if deleted and not target:
             return cid, 'deleted'
-        if not snapshot.exists and not deleted:
-            target = manual_target(client, uid, cid, tx) or (edges or {}).get(cid)
+        if manual and not snapshot.exists and not deleted:
+            if charge:
+                charge(11)
+            target = manual_target(client, uid, cid, tx, **limits) or (edges or {}).get(cid)
         if not target:
             return cid, 'live' if snapshot.exists and not row.get('deleted') else 'unknown'
         if edges is not None:

@@ -187,9 +187,7 @@ def test_conversation_lifecycle_actions():
 
     assert (
         decide_lifecycle_action(
-            conversation_exists=False,
-            status=None,
-            in_progress_status='in_progress',
+            conversation=None,
             seconds_since_last_update=None,
             conversation_creation_timeout=120,
         )
@@ -197,9 +195,7 @@ def test_conversation_lifecycle_actions():
     )
     assert (
         decide_lifecycle_action(
-            conversation_exists=True,
-            status='processing',
-            in_progress_status='in_progress',
+            conversation={'status': 'processing'},
             seconds_since_last_update=None,
             conversation_creation_timeout=120,
         )
@@ -207,9 +203,7 @@ def test_conversation_lifecycle_actions():
     )
     assert (
         decide_lifecycle_action(
-            conversation_exists=True,
-            status='in_progress',
-            in_progress_status='in_progress',
+            conversation={'status': 'in_progress'},
             seconds_since_last_update=120,
             conversation_creation_timeout=120,
         )
@@ -230,9 +224,7 @@ def test_desktop_meeting_timeout_outlasts_code_resume_but_still_expires():
     ]:
         assert (
             decide_lifecycle_action(
-                conversation_exists=True,
-                status='in_progress',
-                in_progress_status='in_progress',
+                conversation={'status': 'in_progress'},
                 seconds_since_last_update=gap,
                 conversation_creation_timeout=timeout,
             )

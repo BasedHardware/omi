@@ -31,7 +31,7 @@
     "@conversationDeleteCloudWarning": {
         "description": "Warn before deleting a conversation from the cloud, after the list of related items. Undo is temporary."
     },
-    "deleteConversationMessage": "This also deletes its memories, tasks, and audio files.",
+    "deleteConversationMessage": "Its tasks, audio and memories are deleted too, except memories you wrote or edited.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -1534,7 +1534,7 @@
     "enterLiveSttWebsocket": "Enter your live STT WebSocket endpoint",
     "apiKey": "API key",
     "enterApiKey": "Enter your API key",
-    "storedLocallyNeverShared": "Saved on this phone. Only sent to your transcription provider.",
+    "storedLocallyNeverShared": "Your API key is stored on this phone and sent to your transcription provider.",
     "host": "Host",
     "port": "Port",
     "advanced": "Advanced",
@@ -10959,6 +10959,10 @@
     "@applyCodeToCurrentPlan": {
         "description": "Apply a code only to the existing subscription, regardless of highlighted checkout plan; never changes plans."
     },
+    "monthlyProCodeOnly": "This code is for the monthly Omi Pro plan.",
+    "@monthlyProCodeOnly": {
+        "description": "A code for monthly Omi Pro was entered on another plan. The code is still unused."
+    },
     "subscriptionCodeResult": "{result, select, applied{Code applied to your current plan.} refused{This code cannot be applied. Check the code and its required plan.} conflict{Code already used, or your plan already has a discount.} rateLimited{Too many tries. Please wait and try again later.} other{Could not apply this code. Please try again.}}",
     "@subscriptionCodeResult": {
         "description": "Existing-subscription code application result; never promises payment or entitlement. result: applied, refused, conflict, rateLimited, other.",
@@ -11648,7 +11652,7 @@
     "@sendRawAudioToOmi": {
         "description": "Toggle label controlling whether Custom STT raw audio is also sent to Omi"
     },
-    "sendRawAudioToOmiDescription": "Turn off to prevent raw audio from being sent to Omi. Transcripts and data needed by cloud features may still be sent to Omi.",
+    "sendRawAudioToOmiDescription": "Turning this off stops the live audio copy sent alongside your provider's transcript. Voice questions and other features can still send audio to Omi.",
     "@sendRawAudioToOmiDescription": {
         "description": "Explains that disabling raw audio forwarding preserves transcript-based cloud features"
     },
@@ -11922,7 +11926,7 @@
             }
         }
     },
-    "deleteConversationsMessage": "This also deletes their memories, tasks, and audio files.",
+    "deleteConversationsMessage": "Their tasks, audio and memories are deleted too, except memories you wrote or edited.",
     "@deleteConversationsMessage": {
         "description": "Message of the confirm dialog for deleting several selected conversations"
     },
@@ -16579,17 +16583,13 @@
     "@connectChatGptTitle": {
         "description": "Title of the sheet that connects ChatGPT to Omi"
     },
-    "connectChatGptStepOpen": "We open Omi in ChatGPT",
-    "@connectChatGptStepOpen": {
-        "description": "Step 1 title in the Connect ChatGPT sheet"
-    },
     "connectChatGptStepApprove": "Tap Connect, then sign in to Omi",
     "@connectChatGptStepApprove": {
         "description": "Step 2 title in the Connect ChatGPT sheet"
     },
-    "connectChatGptStepReturn": "Come back to Omi",
-    "@connectChatGptStepReturn": {
-        "description": "Step 3 title in the Connect ChatGPT sheet"
+    "connectChatGptStepSend": "Send the message we typed for you",
+    "@connectChatGptStepSend": {
+        "description": "Second step of connecting ChatGPT: a chat opens with a message already typed."
     },
     "openChatGpt": "Open ChatGPT",
     "@openChatGpt": {
@@ -16657,15 +16657,6 @@
     "@copyPrompt": {
         "description": "Button that copies the setup prompt for an AI agent"
     },
-    "connectAgentActiveTitle": "{name} Is Connected",
-    "@connectAgentActiveTitle": {
-        "description": "Sheet title for an agent that holds an Omi key; name is the agent's product name",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
-    },
     "revokeAgentKeyQuestion": "Revoke {name}'s Key?",
     "@revokeAgentKeyQuestion": {
         "description": "Confirm dialog title before deleting an agent's Omi key",
@@ -16691,15 +16682,6 @@
     "chatGptNeedsReconnect": "Needs more access. Reconnect to fix.",
     "@chatGptNeedsReconnect": {
         "description": "Status under ChatGPT when it is connected but was approved without access to some Omi data"
-    },
-    "connectAgentWaitingTitle": "{name} Hasn't Connected Yet",
-    "@connectAgentWaitingTitle": {
-        "description": "Sheet title for an agent whose Omi key has never been used; name is the agent's product name such as Muse",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
     },
     "summaryNotSummarizedYet": "Not summarized yet",
     "@summaryNotSummarizedYet": {
@@ -17121,9 +17103,9 @@
     "@onDeviceWhySummaryOnPhone": {
         "description": "Explanation: summary made on the iPhone"
     },
-    "onDeviceWhyNoSummary": "You keep everything on this phone, so there's no summary.",
+    "onDeviceWhyNoSummary": "Summaries are off for on-device transcripts, so there’s no summary.",
     "@onDeviceWhyNoSummary": {
-        "description": "Explanation: no summary because the user keeps everything local"
+        "description": "Why an on-device transcript has no summary."
     },
     "onDeviceWhyCloudTitle": "Why Omi Cloud wrote this summary",
     "@onDeviceWhyCloudTitle": {
@@ -17145,13 +17127,13 @@
     "@onDeviceRedoHint": {
         "description": "Hint under the Redo with Omi Cloud button"
     },
-    "onDeviceKeepEverything": "Keep everything on this phone",
+    "onDeviceKeepEverything": "Skip summaries for on-device transcripts",
     "@onDeviceKeepEverything": {
-        "description": "Setting: never send anything to the cloud"
+        "description": "Switch to skip summaries for transcripts made on this device."
     },
-    "onDeviceKeepEverythingSubtitle": "Transcripts only, no summaries",
+    "onDeviceKeepEverythingSubtitle": "On-device transcripts get no automatic summary. Omi can still get audio from live transcription and cloud sync, and text when you chat, edit or turn this off.",
     "@onDeviceKeepEverythingSubtitle": {
-        "description": "Subtitle of the keep-everything setting"
+        "description": "What the setting does and when audio or text can still reach Omi. Turning the setting off can send text."
     },
     "onDeviceAfterLiveHours": "When you reach your limit",
     "@onDeviceAfterLiveHours": {
@@ -17334,9 +17316,9 @@
     },
     "heldAudioRecovering": "Transcribing your waiting recordings",
     "processingPaused": "Processing paused. You've reached this month's limit.",
-    "processingStored": "Your recordings and transcripts are saved. Waiting recordings stay waiting until you choose to process them.",
-    "processingWaiting": "{duration} waiting · Process now uses about {percent}% of this month",
-    "@processingWaiting": {
+    "processingStored": "Your recordings are saved for later.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
+    "@processingEstimate": {
         "placeholders": {
             "duration": {
                 "type": "String"
@@ -17344,21 +17326,10 @@
             "percent": {
                 "type": "String"
             }
-        }
-    },
-    "processingEstimate": "About {hours} hours of processing · {percent}% of this month's allowance.",
-    "@processingEstimate": {
-        "placeholders": {
-            "hours": {
-                "type": "String"
-            },
-            "percent": {
-                "type": "String"
-            }
-        }
+        },
+        "description": "Message of the dialog that asks whether to process the waiting recordings. {duration} is 'About 20 minutes', 'About 1.5 hours' or 'Less than a minute'; {percent} is the share of the plan's transcription time for this month that it uses."
     },
     "processingNewestFirst": "We'll process the newest recordings first, up to what fits. The rest will stay waiting.",
-    "processingAction": "Process waiting recordings",
     "processingProgress": "Processing your waiting recordings…",
     "waitingForTranscriptionAllowance": "Waiting for transcription allowance",
     "@waitingForTranscriptionAllowance": {
@@ -18744,6 +18715,15 @@
     "@trialChargeDeclinedMessage": {
         "description": "Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price."
     },
+    "paymentDeclinedKeepPlanMessage": "Update it to keep {plan}",
+    "@paymentDeclinedKeepPlanMessage": {
+        "description": "Home row under 'Your card was declined' while the user still has access. It refers to the card. The plan is a product name such as Omi Pro.",
+        "placeholders": {
+            "plan": {
+                "type": "String"
+            }
+        }
+    },
     "paymentDeclinedMessage": "Update it to get {plan} back",
     "@paymentDeclinedMessage": {
         "description": "Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro"
@@ -19892,6 +19872,15 @@
     "@activityOnThisPhone": {
         "description": "Section header in Activity listing recordings kept only on this phone: waiting to be transcribed, or ones that could not be sent. Shown in capitals like the other Activity headers."
     },
+    "activityUnlinkedRecordings": "{count, plural, one{We couldn't tell which account made {count} recording on this phone. It stays on this phone.} few{We couldn't tell which account made {count} recordings on this phone. They stay on this phone.} many{We couldn't tell which account made {count} recordings on this phone. They stay on this phone.} other{We couldn't tell which account made {count} recordings on this phone. They stay on this phone.}}",
+    "@activityUnlinkedRecordings": {
+        "description": "Count only. Older recordings without a verified account stay on the phone.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
     "activityOnThisPhoneSummary": "{count, plural, =1{1 recording, kept only on this phone} other{{count} recordings, kept only on this phone}}",
     "@activityOnThisPhoneSummary": {
         "description": "Line under the 'On this phone' header in Activity: how many recordings exist only on this phone (the audio has not reached Omi's servers yet). {count} is how many.",
@@ -20040,10 +20029,6 @@
     "@pairingHelpOtherDevices": {
         "description": "Link at the bottom of the Omi pairing help sheet that opens the list of every supported wearable (other brands)."
     },
-    "connectAgentChatApps": "Chat Apps",
-    "@connectAgentChatApps": {
-        "description": "Settings › Connect an Agent: section header over the ChatGPT and Claude rows."
-    },
     "connectClaudeTitle": "Connect Claude",
     "@connectClaudeTitle": {
         "description": "Title of the sheet that walks the user through adding Omi to Claude (the AI assistant)."
@@ -20060,6 +20045,26 @@
     "@connectClaudeStepApprove": {
         "description": "Claude setup sheet, step 3 title. 'Add' and 'Connect' are Claude's button labels."
     },
+    "connectClaudeStepRoutine": "Name it Omi and paste what we copied",
+    "@connectClaudeStepRoutine": {
+        "description": "First step of the Claude routine: the form's Name and Instructions fields."
+    },
+    "connectClaudeStepApi": "Tap API, then Create",
+    "@connectClaudeStepApi": {
+        "description": "Second step of the Claude routine: the trigger and the form's button."
+    },
+    "connectClaudeStepToken": "Copy the token, come back and paste it",
+    "@connectClaudeStepToken": {
+        "description": "Third step of the Claude routine."
+    },
+    "connectClaudePasteEmpty": "Nothing to paste yet. Copy it in Claude first.",
+    "connectClaudeTokenMissing": "That isn't the token. Copy it in Claude, then paste it here.",
+    "connectClaudeRejected": "Claude didn't accept that token. Make a new one in Claude and paste it.",
+    "connectClaudeStepLink": "Tap Done, copy the API link, come back and paste it",
+    "@connectClaudeStepLink": {
+        "description": "Last step of the Claude routine. \"Done\" closes Claude's token window. Its page then has a copy button next to \"API\"."
+    },
+    "connectClaudeLinkMissing": "That isn't the API link. Copy it in Claude, then paste it here.",
     "connectClaudeOpen": "Copy Link and Open Claude",
     "@connectClaudeOpen": {
         "description": "Primary button in the Claude setup sheet: copies the server link and opens Claude."
@@ -20783,10 +20788,6 @@
     "@connectAgentKeyWhat": {
         "description": "What was copied, shown in the copied confirmation (like 'Key copied'). One word."
     },
-    "connectAgentYourAgents": "Other Agents",
-    "@connectAgentYourAgents": {
-        "description": "Header of the Connect an Agent group for agents the person added by name."
-    },
     "disconnectAgentQuestion": "Disconnect {name}?",
     "@disconnectAgentQuestion": {
         "description": "Title of a confirmation before disconnecting an agent. {name} is the agent's name.",
@@ -20827,6 +20828,14 @@
     "onboardingAiToolsOther": "Other",
     "@onboardingAiToolsOther": {
         "description": "Onboarding 'Which AI do you use?': grid tile for any other AI tool or agent; opens the full list of ways to connect. Keep very short (one word)"
+    },
+    "moreAgents": "More Agents",
+    "@moreAgents": {
+        "description": "Integrations row that opens the rest of the agents."
+    },
+    "moreApps": "More Apps",
+    "@moreApps": {
+        "description": "Integrations row that opens the rest of the apps."
     },
     "connectAgentAgents": "Agents",
     "@connectAgentAgents": {
@@ -22363,22 +22372,6 @@
     "@leadAgentCopySetupPrompt": {
         "description": "Button that copies a prompt the person pastes to their AI agent so it can receive pendant voice messages. Title Case."
     },
-    "leadAgentStatusListening": "Lead · Listening",
-    "@leadAgentStatusListening": {
-        "description": "Status under an agent's name: it is the Lead Agent and is listening for pendant voice messages now. Keep the middle dot."
-    },
-    "leadAgentStatusWebhook": "Lead · Webhook",
-    "@leadAgentStatusWebhook": {
-        "description": "Status under an agent's name: it is the Lead Agent and receives pendant voice messages through a webhook. Keep the middle dot and the word Webhook."
-    },
-    "leadAgentStatusQueuing": "Lead · Queuing offline",
-    "@leadAgentStatusQueuing": {
-        "description": "Status under an agent's name: it is the Lead Agent but is offline, so voice messages wait for it. Keep the middle dot."
-    },
-    "leadAgentStatusVoiceReady": "Voice ready",
-    "@leadAgentStatusVoiceReady": {
-        "description": "Status under a connected agent's name: it can receive pendant voice messages but is not the Lead Agent."
-    },
     "leadAgentSentTo": "Sent to {name}",
     "@leadAgentSentTo": {
         "description": "Small label under a voice message in chat: which AI agent received it. {name} is the agent's product name, such as OpenClaw.",
@@ -22772,41 +22765,197 @@
     "@doubleTapAskOmi": {
         "description": "Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled."
     },
+    "memoryOnlyYouCanSee": "Only you can see this",
+    "@memoryOnlyYouCanSee": {
+        "description": "Shown with a small lock under a memory that is returned to its owner and to nobody else.",
+        "allowEnglishFallback": true
+    },
+    "summaryEditChanged": "The summary changed, so your edit wasn't saved. Double-tap the summary to see your text.",
+    "@summaryEditChanged": {
+        "description": "Snackbar on a conversation: the user's rewritten summary was not saved because the summary was changed by something else meanwhile. Their text is kept and comes back in the editor, which opens with a double tap on the summary."
+    },
+    "taskAppNotDefault": "Your choice is saved, but {appName} isn't getting your tasks yet.",
+    "@taskAppNotDefault": {
+        "description": "Error after choosing the list or workspace for a task app (ClickUp, Asana): the choice was saved, but making the app the one that receives tasks failed. Shown with a Try Again button.",
+        "placeholders": {
+            "appName": {
+                "type": "String"
+            }
+        }
+    },
+    "chooseAList": "Choose a list",
+    "@chooseAList": {
+        "description": "Button on a connected task app that cannot receive tasks until the person picks where they go"
+    },
+    "otaUnconfirmed": "{deviceName} didn't confirm that the update finished. Wait a moment, then try again to check its version.",
+    "@otaUnconfirmed": {
+        "description": "OmiGlass OTA went silent near the end; Try Again reads its state and firmware version"
+    },
+    "omiStillPaused": "Omi is still paused",
+    "@omiStillPaused": {
+        "description": "Title of the one phone notification sent when a connected pendant has been paused for 12 hours."
+    },
+    "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
+    "@phoneCallNumberInvalid": {
+        "description": "Error on the phone calls page when the number the person picked or typed cannot be a real phone number, so no call is placed."
+    },
+    "planChangedNowMessage": "Your new plan is active now.",
+    "@planChangedNowMessage": {
+        "description": "Success message after a plan change that took effect and was charged immediately."
+    },
+    "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",
+    "@planChangedAfterTrialMessage": {
+        "description": "Success message after changing the plan during a free trial: the trial keeps its end date."
+    },
+    "planChangeScheduledMonthlyMessage": "Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.",
+    "@planChangeScheduledMonthlyMessage": {
+        "description": "Success message when a change from the annual to the monthly price is scheduled for the end of the billing period. Sibling of planUpgradeScheduledMessage."
+    },
+    "transcriptLineChanged": "This line changed while you were editing. Open it again to correct it.",
+    "@transcriptLineChanged": {
+        "description": "Error when saving a corrected transcript line that no longer exists because the transcript was updated while the edit sheet was open."
+    },
+    "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
+    "@aiGenIconFailedSendAgain": {
+        "description": "Error on the AI app generator's prompt page when the app text was generated but its icon was not. Sending the unchanged prompt again retries only the icon."
+    },
+    "summaryTranscriptionFailedTitle": "Couldn't transcribe",
+    "@summaryTranscriptionFailedTitle": {
+        "description": "Status in place of a title or summary when Omi gave up on turning a recording into text. There is no transcript or summary to wait for. Sibling of summaryTranscriptionPendingTitle, which is for a recording that is only late."
+    },
+    "tasksLoadFailed": "Couldn't load your tasks.",
+    "@tasksLoadFailed": {
+        "description": "The one line in the middle of the Tasks page when the task list could not be loaded and there is nothing to show. A Try Again button is under it."
+    },
+    "couldNotLoadTask": "Couldn't load this task",
+    "@couldNotLoadTask": {
+        "description": "One quiet line on a task card inside a chat, shown when the task could not be read from the server. The whole card is a button that tries again. No trailing period."
+    },
+    "homeLockedProcess": "Tap to process",
+    "@homeLockedProcess": {
+        "description": "Second line of the Home row '2 recordings waiting' for a reader on a paid plan: tapping the row asks whether to process (transcribe and summarize) the waiting recordings now."
+    },
+    "processingLimitReached": "Monthly limit reached",
+    "@processingLimitReached": {
+        "description": "Second line of the Home row '2 recordings waiting', and title of the dialog it opens, when the plan's transcription time for this month is used up. Keep it short enough for one line."
+    },
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "@processingConfirmTitle": {
+        "description": "Title of the dialog that asks whether to process (transcribe and summarize) the waiting recordings now. {count} is how many wait.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "@processingAboutMinutes": {
+        "description": "Estimated amount of recorded time to process, under an hour. Shown on its own, or as {duration} in 'About 20 minutes, 5% of this month's time.'",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}",
+    "@processingAboutHours": {
+        "description": "Estimated amount of recorded time to process, an hour or more. {count} is the number and only picks singular or plural; {hours} is the same number formatted for the language, such as '1.5' or '2'.",
+        "placeholders": {
+            "count": {
+                "type": "num"
+            },
+            "hours": {
+                "type": "String"
+            }
+        }
+    },
+    "@processingStored": {
+        "description": "Message of the dialog titled 'Monthly limit reached': the waiting recordings are kept and can be processed later. Keep it short enough for one line."
+    },
+    "waitingForSound": "Waiting for sound",
+    "@waitingForSound": {
+        "description": "Title of the live row on Home when the pendant is connected again but has not sent any sound yet, as in a quiet room. The line under it says Connected. It must not say that Omi is listening. No full stop."
+    },
+    "agentHandoffNotDelivered": "Not delivered",
+    "@agentHandoffNotDelivered": {
+        "description": "Status on a chat card: the AI agent did not get the request. Try Again is beside it."
+    },
+    "agentHandoffUnconfirmedTitle": "Not confirmed",
+    "@agentHandoffUnconfirmedTitle": {
+        "description": "Title of the card of a request that the agent may have received, although no answer came back"
+    },
+    "agentHandoffUnconfirmed": "{name} may already have this. Check {name} before you ask again.",
+    "@agentHandoffUnconfirmed": {
+        "description": "Text on a chat card, under the title 'Not confirmed'. Omi sent the request to {name} (an AI agent such as Claude) but got no answer, so the agent may be working on it. Asking again could do it twice.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "agentHandoffAtLimit": "{name} is at its limit",
+    "@agentHandoffAtLimit": {
+        "description": "Status on a chat card: the AI agent {name} refused the request because its own usage limit is used up.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "agentHandoffNotConnected": "{name} is not connected",
+    "@agentHandoffNotConnected": {
+        "description": "Status on a chat card: the AI agent {name} did not get the request because its connection to Omi ended.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "agentHandoffDeclined": "Not sent. Omi can't do this itself.",
+    "@agentHandoffDeclined": {
+        "description": "On a chat card, after the person said no to passing the request on to an AI agent. Omi is the app; it has no way to do this request itself."
+    },
+    "agentHandoffEarlierMessages": "Recent chat messages are sent too.",
+    "@agentHandoffEarlierMessages": {
+        "description": "On a chat card with the buttons Not Now and Send, above the buttons. The request goes to another company's AI agent such as ChatGPT, and recent messages from this chat are sent with it."
+    },
+    "agentHandoffIncluded": "Included in a later request.",
+    "@agentHandoffIncluded": {
+        "description": "On a chat card without buttons. The person did not answer whether to send this request to an AI agent, and then its words went to the agent as part of a later request."
+    },
+    "agentHandoffAsksOnce": "Next time Omi sends right away, with recent messages if needed.",
+    "@agentHandoffAsksOnce": {
+        "description": "On the same chat card, above the buttons. After a tap on Send, Omi passes later requests on to this agent without asking again, together with recent chat messages when the request refers to them."
+    },
+    "agentHandoffTakesButton": "{name} will also answer your pendant button instead of Omi. You can change that in Integrations.",
+    "@agentHandoffTakesButton": {
+        "description": "On the same chat card, above the buttons, for a person who chose Omi to answer the button on their Omi pendant. After a tap on Send, {name} (an AI agent such as ChatGPT) answers that button from then on, not Omi. Integrations is the screen with that choice.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
     "pendantButtonTitle": "Pendant Button",
     "@pendantButtonTitle": {
         "description": "Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case."
-    },
-    "pendantButtonOmi": "Omi (Default)",
-    "@pendantButtonOmi": {
-        "description": "The default choice for who answers the pendant button. Omi is the product name; never translate it."
     },
     "pendantButtonOmiDetail": "Answers your pendant button",
     "@pendantButtonOmiDetail": {
         "description": "Line under 'Omi (Default)': Omi answers when the person presses the button on their pendant."
     },
-    "pendantButtonLiveWebhook": "Live · Webhook",
-    "@pendantButtonLiveWebhook": {
-        "description": "Short status under an agent's name: it receives pendant questions at once, through a webhook. Keep the word Webhook and the middle dot."
-    },
-    "pendantButtonLiveListening": "Live · Listening",
-    "@pendantButtonLiveListening": {
-        "description": "Short status under an agent's name: the agent is connected and listening for pendant questions right now. Keep the middle dot."
-    },
-    "pendantButtonQueuing": "Ready · Queuing offline",
-    "@pendantButtonQueuing": {
-        "description": "Short status under an agent's name: voice is set up but the agent is not listening now, so questions wait for it. Keep the middle dot."
+    "pendantButtonPressOnce": "Press once to talk to {name}",
+    "@pendantButtonPressOnce": {
+        "description": "What one press of the pendant button does. {name} is an agent.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
     },
     "pendantButtonNeedsSetup": "Needs voice setup",
     "@pendantButtonNeedsSetup": {
         "description": "Short warning status under an agent's name: it was chosen for the pendant button but cannot receive voice yet."
-    },
-    "pendantButtonSetUpAgent": "Set up an agent for voice…",
-    "@pendantButtonSetUpAgent": {
-        "description": "Last row of the sheet that chooses who answers the pendant button. Explains how to make another agent available. Ends with a single … character."
-    },
-    "pendantButtonSetUpHint": "Tap an agent in this list to connect it or copy its voice setup prompt.",
-    "@pendantButtonSetUpHint": {
-        "description": "Short message shown over the list of agents after tapping 'Set up an agent for voice…'."
     },
     "pendantButtonSendTest": "Send Test",
     "@pendantButtonSendTest": {
@@ -22861,5 +23010,45 @@
     "pendantButtonTestFailed": "Couldn't send the test. Try again.",
     "@pendantButtonTestFailed": {
         "description": "Result of Send Test: it failed for another reason."
+    },
+    "updatePaymentMethod": "Update payment method",
+    "@updatePaymentMethod": {
+        "description": "Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid."
+    },
+    "storageDeleteAllUnconfirmedNote": "Audio without a confirmed backup ({duration}) may be lost permanently.",
+    "@storageDeleteAllUnconfirmedNote": {
+        "description": "Warning before deleting all phone recordings. Duration is a compact time such as 2h.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "exportIncomplete": "Omi couldn’t include all your data. No file was shared.",
+    "@exportIncomplete": {
+        "description": "A data export was incomplete and cannot be shared."
+    },
+    "exportSaveFailed": "Couldn’t save the export on this device. Check available storage and try again.",
+    "@exportSaveFailed": {
+        "description": "Saving an exported file failed on the device."
+    },
+    "syncInvalidFile": "Omi couldn’t upload a file in this format. Contact support for help.",
+    "@syncInvalidFile": {
+        "description": "Offline recording sync encountered an invalid local file. Trying again cannot change the format."
+    },
+    "@storedLocallyNeverShared": {
+        "description": "Where the transcription API key is stored and sent."
+    },
+    "transcriptReadUnavailable": "We can't load this transcript right now.",
+    "@transcriptReadUnavailable": {
+        "description": "Shown with Try Again when the saved transcript cannot be read."
+    },
+    "connectDotStepPaste": "Paste the copied message into your Dot",
+    "@connectDotStepPaste": {
+        "description": "Second step of connecting OpenAI Dot: Omi copies the subscribe message and opens Dots so the user pastes it into their Dot."
+    },
+    "connectDotSetUp": "Set Up in Dot",
+    "@connectDotSetUp": {
+        "description": "Secondary button on the Dot page to open the Dot setup sheet again (for example, to move the pendant button from a ChatGPT chat to a Dot). Title Case."
     }
 }

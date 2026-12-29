@@ -35,7 +35,7 @@ func (f *fixturePort) Dismiss(context.Context, apix.Call, time.Time) error {
 	return f.err
 }
 
-func (f *fixturePort) IgnoredVoices(context.Context, apix.Call, time.Time) ([]IgnoredVoice, error) {
+func (f *fixturePort) IgnoredVoices(context.Context, apix.Call, time.Time, string, string) ([]IgnoredVoice, error) {
 	return []IgnoredVoice{}, f.err
 }
 

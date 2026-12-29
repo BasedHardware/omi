@@ -549,8 +549,10 @@ def test_run_the_scout_cannot_explain_keeps_full_document_refills(monkeypatch):
     assert counts['reads'] == info['storage_rows'] == 200
 
 
-def home_request(mode, *, compact=False):
+def home_request(mode, *, compact=False, resume=False):
     headers = [(b'x-omi-home-page-mode', mode.encode())]
+    if resume:
+        headers.append((b'x-omi-list-resume', b'1'))
     if compact:
         headers.append((b'x-omi-home-list-transcript', b'1'))
     return Request({'type': 'http', 'query_string': b'', 'headers': headers})
@@ -1954,7 +1956,8 @@ def test_large_page_rechecks_deadline_after_slow_probe(monkeypatch, timeout):
 @pytest.mark.parametrize('compact', [False, True])
 @pytest.mark.parametrize('use_cursor', [False, True])
 @pytest.mark.parametrize('failure', ['first', 'later', 'refill', 'documents', 'incomplete'])
-def test_large_history_page_retries_without_advancing(monkeypatch, routes, compact, use_cursor, failure):
+@pytest.mark.parametrize('resume', [False, True])
+def test_large_history_page_retry_or_resume(monkeypatch, routes, compact, use_cursor, failure, resume):
     data, visible = owner(before=205, hidden=0, after=0)
     if compact:
         stamp_compact_rows(monkeypatch, data)
@@ -1962,7 +1965,7 @@ def test_large_history_page_retries_without_advancing(monkeypatch, routes, compa
     query = CountingQuery(data)
     monkeypatch.setattr(db, 'db', query)
     params = dict(
-        request=home_request('legacy', compact=compact),
+        request=home_request('legacy', compact=compact, resume=resume),
         limit=100,
         statuses='completed',
         start_date=data[-1]['created_at'],
@@ -2014,6 +2017,14 @@ def test_large_history_page_retries_without_advancing(monkeypatch, routes, compa
         if failure == 'later':
             page, response = call_route(routes, **params)
             assert batches == [visible[130:200], visible[200:202]]
+        elif resume and failure == 'refill':
+            page, response = call_route(routes, **params)
+            assert batches == [visible[200:202]] * 2
+            assert [row['id'] for row in page] == [key for key in visible[100:200] if key not in query.markers]
+            assert response.headers['X-Omi-List-Truncated'] == 'true'
+            assert response.headers['X-Omi-Has-More'] == 'true'
+            assert response.headers['X-Omi-Conversation-Page-Size'] == '100'
+            params.update(cursor=response.headers['X-Omi-Next-Cursor'] if use_cursor else None, offset=200)
         else:
             with pytest.raises(HTTPException) as error:
                 call_route(routes, **params)
@@ -2030,6 +2041,12 @@ def test_large_history_page_retries_without_advancing(monkeypatch, routes, compa
             else:
                 assert not batches
 
+    if resume and failure == 'refill':
+        query.markers.add(visible[200])
+        tail, response = call_route(routes, **params)
+        assert [row['id'] for row in tail] == visible[201:]
+        assert response.headers['X-Omi-Has-More'] == 'false'
+        return
     if failure != 'later':
         page, response = call_route(routes, **params)
     assert [row['id'] for row in page] == [key for key in visible[100:202] if key not in query.markers]
@@ -2073,16 +2090,49 @@ def test_large_page_never_publishes_a_timed_out_prefix(monkeypatch, routes, size
 def test_large_page_requires_confirmed_end_for_short_success(monkeypatch, routes, limit, more):
     from fastapi import HTTPException
 
-    data, visible = owner(before=limit - 1, hidden=db._HIDDEN_ROW_PAGE_SKIP_CAP if more else 0, after=2 if more else 0)
+    cap = db._HIDDEN_ROW_PAGE_SKIP_CAP * (2 if limit > 50 else 1)
+    data, visible = owner(before=limit - 1, hidden=cap if more else 0, after=2 if more else 0)
     monkeypatch.setattr(db, 'db', CountingQuery(data))
     if more and limit > 50:
         with pytest.raises(HTTPException) as error:
             call_route(routes, limit=limit)
-        assert error.value.status_code == 503
+        assert error.value.status_code == 429
+        assert error.value.headers == {'Retry-After': '2'}
     else:
         result, response = call_route(routes, limit=limit)
         assert [r['id'] for r in result] == visible[: limit - 1]
         assert response.headers['X-Omi-Has-More'] == str(more).lower()
+
+
+@pytest.mark.parametrize('compact', [False, True])
+@pytest.mark.parametrize('use_cursor', [False, True])
+@pytest.mark.parametrize('before', [0, 3])
+def test_large_history_hidden_run_completes_or_resumes(monkeypatch, routes, compact, use_cursor, before):
+    cap = db._HIDDEN_ROW_PAGE_SKIP_CAP
+    data, visible = owner(before=before, hidden=cap + 1, after=105, reason='recording')
+    if compact:
+        stamp_compact_rows(monkeypatch, data)
+    if use_cursor:
+        monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
+    query = CountingQuery(data)
+    query.markers.add(visible[before])
+    monkeypatch.setattr(db, 'db', query)
+    params = dict(limit=100, statuses='completed', start_date=data[-1]['created_at'])
+    expected = [key for key in visible if key not in query.markers]
+    full, response = call_route(routes, request=home_request('legacy', compact=compact), **params)
+    assert [row['id'] for row in full] == expected[:100]
+    assert 'X-Omi-List-Truncated' not in response.headers
+
+    params['request'] = home_request('legacy', compact=compact, resume=True)
+    prefix, response = call_route(routes, **params)
+    assert [row['id'] for row in prefix] == visible[:before]
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert response.headers['X-Omi-Has-More'] == 'true'
+    advance = int(response.headers['X-Omi-Conversation-Page-Size'])
+    assert advance == before + cap
+    continuation = dict(cursor=response.headers['X-Omi-Next-Cursor']) if use_cursor else dict(offset=advance)
+    page, _ = call_route(routes, **params, **continuation)
+    assert [row['id'] for row in page] == expected[before : before + 100]
 
 
 def test_standard_page_retains_storage_advance_at_hidden_cap_near_deadline(monkeypatch, routes):

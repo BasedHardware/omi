@@ -44,7 +44,7 @@ from utils.sync.repeat_work_metrics import (
 
 import database._client as db_client_module
 from database import redis_db
-from database.action_item_refresh import record_replaced, replaceable
+from database import recording_writes
 from database.conversation_markers import deleted_ids
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
@@ -54,7 +54,7 @@ from database.conversation_effect_fence import (
     require_active_account,
 )
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
-from database.conversations_v3_fence import PersistenceDecline, record_persistence_outcome
+from database.conversations_v3_fence import PersistenceDecline, persisted_quietly, record_persistence_outcome
 from database.firestore_read_metrics import FirestoreReadSite
 from database.auth import get_user_name
 from utils.conversations.transcript_for_llm import (
@@ -70,7 +70,9 @@ import database.notifications as notification_db
 import database.users as users_db
 import database.goals as goals_db
 import database.action_items as action_items_db
+import database.action_item_refresh as action_item_refresh_db
 from database import finalization_tasks
+from database.action_item_refresh import Rewrite
 import database.folders as folders_db
 import database.calendar_meetings as calendar_db
 import database.screen_activity as screen_activity_db
@@ -109,7 +111,7 @@ from utils.llm.finalization_notes_operation import notes_input_revision, notes_o
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
 from utils.conversations.minimum_derived import is_server_minimum, no_side_calls, skip_goal_call
-from utils.llm.output_language import normalize_language, resolve_output_language
+from utils.llm.output_language import capture_output_language, normalize_language, resolve_output_language
 from utils.conversations.deterministic_minimum import (
     build_deterministic_minimum_structured,
     build_deferred_structured,
@@ -174,7 +176,7 @@ from utils.conversations.projection_payload import (
     omit_null_processing_state,
     strip_client_processing,
 )
-from utils.conversations import demand_processing
+from utils.conversations import demand_processing, task_dates
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.subjects import infer_subject_from_segments
 from utils.conversations.owner_attribution import (
@@ -283,10 +285,14 @@ from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.export_marker import deleted_after_wait, known_deleted, may_send_tasks
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
-from utils.conversations.action_item_refresh import count_left_alone, drop_known, found_no_record
+from utils.conversations.action_item_refresh import count_left_alone, drop_known
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
-from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
-from utils.conversations.action_item_identity import LINK_FIELDS, ReplacementPlan, plan_replacement
+from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items, keep_only
+from utils.conversations.action_item_identity import (
+    cancel_replaced_reminders,
+    follow_notes,
+    report as report_task_rewrite,
+)
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
 from utils.conversations.meeting_treatment import (
     MIN_MEETING_DURATION_SECONDS,
@@ -302,6 +308,7 @@ from utils.conversations.meeting_context import (
     select_overlapping_meeting,
 )
 from utils.conversations.meeting_context import (
+    drop_refused_stamp as _drop_refused_stamp,
     meeting_context_from_redis_mapping as _meeting_context_from_redis_mapping,
     meeting_context_from_time_overlap as _meeting_context_from_time_overlap,
     stored_meeting_context as _stored_meeting_context,
@@ -417,6 +424,7 @@ def _get_structured_steps(
     live_recap: bool = False,
     summary_app_selected: bool = False,
     relevance_observer: Optional[Callable[[RelevanceDecision], None]] = None,
+    output_language_observer: Callable[[str], None] | None = None,
     recovery_transcript_decoded: bool = True,
     recovery_minimum_fallback_observer: Optional[Callable[[], None]] = None,
     llm_hashes: dict[str, str] | None = None,
@@ -458,6 +466,8 @@ def _get_structured_steps(
         tz_str: str = tz or ''
         require_request_budget()
         user_language = resolve_output_language(uid, language_code, getattr(conversation, 'transcript_segments', None))
+        if output_language_observer is not None:
+            output_language_observer(user_language)
         yield
         require_request_budget()
         if not live_recap:
@@ -970,6 +980,7 @@ def trigger_conversation_apps(
     resumable_usage_commit: Optional[Callable[[str, UsageHistoryType], bool]] = None,
     resumable_effect_authorizer: Optional[Callable[[], None]] = None,
     first_party_only: bool = False,
+    output_language_code: str | None = None,
 ) -> bool:
     """Run the selected summary app for ``conversation``.
 
@@ -985,16 +996,9 @@ def trigger_conversation_apps(
             AppUsageAttribution.NON_USER_REPROCESS if is_reprocess else AppUsageAttribution.AUTOMATIC_PROCESSING
         )
 
-    # User's installed apps (only used for preferred app lookup and reprocessing)
-    apps: List[App] = get_available_apps(uid, enabled_only=True)
-    conversation_apps = [app for app in apps if app.works_with_memories() and app.enabled]
-
-    # Dict for looking up preferred apps or specific app_id requests
-    all_apps_dict = {app.id: app for app in conversation_apps}
-
+    apps = get_available_apps(uid, enabled_only=True)
+    all_apps_dict = {app.id: app for app in apps if app.works_with_memories() and app.enabled}
     app_to_run: Optional[App] = None
-
-    # If a specific app_id is provided (for reprocessing), find and use it.
     if app_id:
         if explicit_app is None or explicit_app.id != app_id:
             raise ValueError('explicit app selection must be validated before conversation processing')
@@ -1010,12 +1014,8 @@ def trigger_conversation_apps(
             app_to_run = cast(App, all_apps_dict.get(preferred_app_id))
             logger.info(f"Using user's preferred app: {app_to_run.name} (id: {preferred_app_id})")
         elif preferred_app_id:
-            # The set-preferred route admits any app `get_available_app_by_id`
-            # can see (routers/users.py); it never requires the enabled-installed
-            # slice this dict is built from. A default whose enablement never
-            # landed (e.g. the template create flow's enable call failed) was
-            # therefore accepted by the setter and silently ignored here (#10074).
-            # Resolve through the setter's own authority instead of re-deciding.
+            # The setter accepts visible apps outside the enabled slice (#10074).
+            # Use its authority even if template enablement failed.
             candidate = get_available_app_model_by_id(preferred_app_id, uid)
             if candidate and candidate.works_with_memories():
                 app_to_run = candidate
@@ -1036,14 +1036,9 @@ def trigger_conversation_apps(
     if not filtered_apps:
         logger.info(f"No summarization app selected for conversation {conversation.id} {uid}")
 
-    # ``replace_selected_result`` (every user reprocess): the run replaces
-    # only its own app's result and keeps every other app's
-    # result. Released clients display the first non-empty entry, so the fresh
-    # result is placed first. When no app runs (a plain "regenerate" with no
-    # preferred app) the user asked for the Omi summary; clearing keeps that
-    # summary on screen for released clients, exactly as before.
-    # An automatic refresh asked for nothing, so it never clears: it replaces its own
-    # app's result once there is new text and keeps everything else.
+    # Released clients display the first result. Put the selected app first and preserve other apps.
+    # Plain regenerate without a preferred app clears results to show Omi notes.
+    # Automatic refresh replaces its own result only after it has new text.
     automatic_refresh = is_reprocess and not replace_selected_result and not app_id
     replace_mode = (replace_selected_result or automatic_refresh) and not preserve_existing_results
     if not preserve_existing_results and not automatic_refresh and not (replace_mode and filtered_apps):
@@ -1083,7 +1078,7 @@ def trigger_conversation_apps(
                 transcript,
                 conversation.photos,
                 app,
-                language_code=language_code,
+                language_code=normalize_language(output_language_code) or language_code,
                 prompt_prefix=prompt_prefix,
             )
         if isinstance(app_result, EmptyAppResult):
@@ -1439,10 +1434,10 @@ def _l1_quote_matched_segments(evidence_quotes: List[str], segments: List[Any]) 
         segment
         for segment in segments
         if any(
-            f" {_normalized_l1_subject_label(quote)} "
-            in f" {_normalized_l1_subject_label(str(getattr(segment, 'text', '') or ''))} "
+            f" {normalized_evidence_quote(quote)} "
+            in f" {normalized_evidence_quote(str(getattr(segment, 'text', '') or ''))} "
             for quote in evidence_quotes
-            if _normalized_l1_subject_label(quote)
+            if normalized_evidence_quote(quote)
         )
     ]
 
@@ -1805,6 +1800,9 @@ def _extract_memories_canonical(
     before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source, before_model_call)
 
     language = users_db.get_user_language_preference(uid)
+    # With no preference, memories follow the notes' language. The fingerprint below keeps the preference alone: it
+    # already holds the capture language and segments, and a new key would buy every earlier extraction again.
+    memory_language = language or capture_output_language(conversation.language, conversation.transcript_segments)
     if dedupe_enabled():
         # Prevent the extractor's None fallback from resolving a second,
         # potentially different preference after we fingerprint the input.
@@ -1932,7 +1930,7 @@ def _extract_memories_canonical(
                 conversation.id,
                 conversation.transcript_segments,
                 user_name=user_name,
-                language=language,
+                language=memory_language,
                 strict=True,
                 prompt_prefix=prompt_prefix,
                 rejected_memory_examples=rejected_examples,
@@ -2342,93 +2340,55 @@ def _write_action_items(
         action_items_data = []
 
     if finalization_job_id is not None:
-        # A retry must never enter the delete-and-replace path. The transaction
-        # consumes the marker even when policy filtered every item.
-        ids = finalization_tasks.commit_capture(uid, conversation.id, finalization_job_id, action_items_data)
-        if ids:
-            identity = plan_replacement(conversation.id, action_items_data, [], trigger)
-            _deliver_written_action_items(uid, conversation, identity, ids)
+        # The transaction consumes the marker even when policy filtered every item.
+        result = finalization_tasks.commit_capture(uid, conversation.id, finalization_job_id, action_items_data)
+    elif preserve_refresh_tasks(uid, conversation, action_items_data, trigger, upsert_action_item_vectors_batch):
         return
+    elif not action_items_data:
+        return
+    else:
+        result = action_item_refresh_db.replace(uid, conversation.id, action_items_data)
 
-    if preserve_refresh_tasks(uid, conversation, action_items_data, trigger, upsert_action_item_vectors_batch):
-        return
-    if not action_items_data:
-        return
-
-    old_items = action_items_db.get_action_items_by_conversation(uid, conversation.id, extra_fields=LINK_FIELDS)
-    # A task that survives re-extraction keeps its id and export marker (no re-send).
-    identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
-    old_ids = [item['id'] for item in old_items]
-    # An unreadable marker raises here, before the old tasks go: the write below could not replace them.
-    if old_ids and deleted_after_wait(uid, conversation.id):
-        return
-    # So does an unreadable record. It counts without old tasks too: their owner may have removed them all.
-    again = trigger is not None and PROCESSING_MODES[trigger].reprocess and not found_no_record(trigger)
-    replaced = replaceable(uid, conversation.id) if old_ids or again else None
-    if old_ids:
-        delete_action_item_vectors_batch(uid, old_ids)
-    action_items_db.delete_action_items_for_conversation(uid, conversation.id)
-    if replaced:  # At once: until then they look removed by their owner, and nothing may write them again.
-        _record_replaced(uid, conversation.id, replaced)
-    try:
-        for item in old_items:
-            # Replaced rows may own client reminders, cancelled only by the deletion data
-            # message (#5085); a kept id is rescheduled in one message after the create.
-            if item.get('due_at') and not item.get('completed') and item['id'] not in identity.reused_ids:
-                sync_action_item_reminder(
-                    user_id=uid,
-                    action_item_id=item['id'],
-                    description='',
-                    completed=True,
-                    due_at=None,
-                )
-    except Exception as e:
-        # The old rows are already gone; a failed reminder send must never cost the
-        # conversation its new extraction.
-        logger.error(f"Error cancelling replaced task reminders for {conversation.id}: {e}")
-
-    try:
-        action_item_ids = action_items_db.create_action_items_batch(
-            uid, identity.items, source_conversation_id=conversation.id, **identity.create_kwargs()
+    report_task_rewrite(result, trigger)
+    follow_notes(uid, conversation, result.notes)
+    if result.removed:
+        cancel_replaced_reminders(uid, result.removed, sync_action_item_reminder)
+        delete_action_item_vectors_batch(uid, [row['id'] for row in result.removed])
+    if result.live:
+        # A retry of a rewrite delivers again what an interrupted attempt committed, so an attempt that
+        # fails at the vectors queues nothing. A retry of a capture finds its marker consumed.
+        rewritten = bool(result.removed or result.kept or len(result.live) > len(result.created))
+        ask = not rewritten and trigger not in (ProcessingTrigger.USER_REPROCESS, ProcessingTrigger.MERGE)
+        _deliver_written_action_items(
+            uid, conversation, result, after_vectors=rewritten and not finalization_job_id, ask=ask
         )
-    except ConversationEffectFenced:
-        return
-    if replaced is not None:
-        _record_replaced(uid, conversation.id, replaced, dict(zip(action_item_ids, identity.items)))
-    _deliver_written_action_items(uid, conversation, identity, action_item_ids)
-
-
-def _record_replaced(
-    uid: str, conversation_id: str, replaced: dict[str, list[str]], written: Optional[dict[str, dict]] = None
-) -> None:
-    try:
-        record_replaced(uid, conversation_id, replaced, written)
-    except Exception as e:
-        # The tasks themselves are right. The record of what their owner removed is off by these.
-        logger.error(f"Error recording replaced tasks for {conversation_id}: {type(e).__name__}")
 
 
 def _deliver_written_action_items(
-    uid: str, conversation: Conversation, identity: ReplacementPlan, action_item_ids: list[str]
+    uid: str, conversation: Conversation, result: Rewrite, *, after_vectors: bool, ask: bool = False
 ) -> None:
-    logger.info(f"Saved {len(action_item_ids)} action items for conversation {conversation.id}")
+    action_item_ids = [row['id'] for row in result.live]
+    logger.info(f"Saved {len(result.created)} action items for conversation {conversation.id}")
 
-    emit_product_event(
-        uid=uid,
-        event='Task Extracted',
-        properties={
-            'task_count': len(action_item_ids),
-            'conversation_id': conversation.id,
-            'task_source': 'transcript',
-            'source_platform': getattr(conversation, 'client_platform', None) or 'unknown',
-            'persistence_path': 'action_items',
-        },
-    )
+    if result.created:
+        emit_product_event(
+            uid=uid,
+            event='Task Extracted',
+            properties={
+                'task_count': len(result.created),
+                'conversation_id': conversation.id,
+                'task_source': 'transcript',
+                'source_platform': getattr(conversation, 'client_platform', None) or 'unknown',
+                'persistence_path': 'action_items',
+            },
+        )
 
+    asking = ask and bool(task_dates.undated(conversation, result.live))
+    already_due = {row['id'] for row in result.live if asking and row.get('due_at')}
     try:
         if deleted_after_wait(uid, conversation.id):
             return
-        saved_items = action_items_db.get_action_items_by_ids(uid, action_item_ids)
+        saved_items = [] if asking else action_items_db.get_action_items_by_ids(uid, action_item_ids)
     except Exception:
         # Tasks are already committed. Defer reminders rather than guessing from
         # extraction state or turning this derived read into a processing failure.
@@ -2441,9 +2401,8 @@ def _deliver_written_action_items(
             outcome='degraded',
         )
         saved_items = []
-    for action_item in saved_items:
-        if identity.reconcile_kept_reminder(uid, action_item['id'], action_item, sync_action_item_reminder):
-            continue
+
+    def remind(action_item):
         if action_item.get('due_at') and not late_reminder_passed(conversation.id, action_item['due_at']):
             send_action_item_data_message(
                 user_id=uid,
@@ -2455,23 +2414,35 @@ def _deliver_written_action_items(
                 deleted=bool(action_item.get('deleted')),
             )
 
-    created_items = [{"id": aid, **data} for aid, data in zip(action_item_ids, identity.items)]
+    for action_item in saved_items:
+        remind(action_item)
 
     @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
-    def _run_auto_sync():
-        items = identity.deliverable(created_items)  # an old conversation keeps its tasks in Omi only
-        if skip_old_export('process_conversation', conversation.id, conversation_ended_at(conversation), items):
+    def _run_auto_sync(items=None, dated=()):
+        items = result.live if items is None else items
+        export = not skip_old_export(
+            'process_conversation', conversation.id, conversation_ended_at(conversation), items
+        )
+        if not (export or dated or already_due) or not may_send_tasks(uid, conversation.id):
             return
-        if may_send_tasks(uid, conversation.id):
+        if export:
             asyncio.run(auto_sync_action_items_batch(uid, items))
+        for row in items:
+            if row['id'] in dated or row['id'] in already_due:
+                remind(row)
 
-    if not identity.deliver_after_persist:
-        submit_with_context(postprocess_executor, _run_auto_sync)
+    def _date_then_sync():
+        # The date transaction checks the deletion marker before asking. Delivery checks it again.
+        task_dates.ask_then(uid, conversation, result.live, _run_auto_sync)
+
+    job = _date_then_sync if asking else _run_auto_sync
+    if not after_vectors:
+        submit_with_context(postprocess_executor, job)
     upsert_action_item_vectors_batch(
-        uid, [{'action_item_id': item['id'], 'description': item['description']} for item in created_items]
+        uid, [{'action_item_id': item['id'], 'description': item['description']} for item in result.live]
     )
-    if identity.deliver_after_persist:  # a failed attempt above queues nothing for its retry to repeat
-        submit_with_context(postprocess_executor, _run_auto_sync)
+    if after_vectors:
+        submit_with_context(postprocess_executor, job)
 
 
 def _conversation_people(uid: str, conversation: Conversation) -> list[Person]:
@@ -2576,7 +2547,7 @@ def _save_action_items(
 def _propose_action_items(uid: str, conversation: Conversation, people: Sequence[Person], *, retryable: bool) -> None:
     if known_deleted(uid, conversation.id):  # Before the model call; each proposal's write looks again after it.
         return
-    conversation.structured.action_items = filter_extracted_items(uid, conversation.structured.action_items)
+    keep_only(conversation, filter_extracted_items(uid, conversation.structured.action_items))
 
     try:
         wake_word_gate = conversation_capture.prepare_wake_word_capture_gate(uid, conversation, people)
@@ -2910,6 +2881,7 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
     started_at = getattr(conversation, 'started_at', None)
     finished_at = getattr(conversation, 'finished_at', None)
     has_window = bool(started_at and finished_at)
+    _drop_refused_stamp(conversation)
 
     # This is a pre-finalization cost gate, not a treatment verdict: discard is
     # not known until summarization completes. Keep expensive provider reads off
@@ -2976,6 +2948,10 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
     stored_supplier = once('stored', _stored) if _stored_meeting_lookup_enabled() else None
     calendar_supplier = once('calendar', _calendar) if has_window else None
     screen_supplier = once('screen', _screen) if has_window else None
+
+    if stored_supplier is not None:
+        # Before the direct context is read: this read also clears a stamp the conversation is not specific to.
+        stored_supplier()
 
     def resolve_context():
         direct_context = _stored_meeting_context(conversation)
@@ -3086,7 +3062,7 @@ def _process_conversation_steps(
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
-    ``automatic_retry`` marks a USER_REPROCESS nobody asked for: only the task age rule reads it.
+    ``automatic_retry`` marks a USER_REPROCESS nobody asked for.
     ``first_party_only`` requests Omi notes; the derived-effects digest identifies
     the transcript last used for memories, tasks and goal progress.
     """
@@ -3330,6 +3306,14 @@ def _process_conversation_steps(
     require_request_budget()
     people = _conversation_people(uid, conversation)
 
+    # Reuse the notes decision for the selected template, including deferred effects.
+    # The prefix still describes the capture. Do not fetch the preference a second time.
+    notes_language: str | None = None
+
+    def remember_language(code: str) -> None:
+        nonlocal notes_language
+        notes_language = code
+
     decisions: list[RelevanceDecision] = []
     llm_hashes: dict[str, str] = {}
     # Empty on dedupe/minimum paths: preserve stored open-loop extractions.
@@ -3358,6 +3342,7 @@ def _process_conversation_steps(
         user_kept=user_kept,
         summary_app_selected=bool(app_id or first_party_only),
         relevance_observer=decisions.append,
+        output_language_observer=remember_language,
         recovery_transcript_decoded=recovery_transcript_decoded,
         recovery_minimum_fallback_observer=_mark_recovery_minimum_fallback,
         llm_hashes=None if v3_policy.explicit_retry(conversation, trigger) else llm_hashes,
@@ -3369,6 +3354,13 @@ def _process_conversation_steps(
     try:
         if not is_initial_creation and _deleted(uid, conversation):
             raise ConversationEffectSourceChanged('conversation deleted')
+        if recording_writes.admission.get() is not None:
+            fields = ['recording', 'deleted']
+            current = conversations_db.get_conversation_raw_snapshot(uid, conversation.id, field_paths=fields)
+            if current is None or current.get('deleted'):
+                raise recording_writes.SourceChanged
+            if recording_writes.recording_refused(current, 'before_model'):
+                raise recording_writes.SourceChanged
         structured, discarded = _get_structured(uid, language_code, conversation, **structure_inputs)
     except ConversationEffectSourceChanged:
         # Same outcome as a delete that lands before the save: nothing is stored and no effect runs. No row
@@ -3543,6 +3535,8 @@ def _process_conversation_steps(
         persisted = lifecycle_service.create_completed_conversation(uid, payload, idempotent=True)
     else:
         persisted = persist_with_fences(payload)
+        if persisted and persisted_quietly():
+            conversation.v3_quiet_repair = quiet = True
     if persisted and settle_manual_deferral:
         conversation.deferred = False
     if quiet or recovery_minimum_fallback or historical or content_excluded or empty_structure_minimum_applied:
@@ -3703,6 +3697,7 @@ def _process_conversation_steps(
                         explicit_app=explicit_app,
                         usage_attribution=app_usage_attribution,
                         language_code=language_code,
+                        output_language_code=notes_language,
                         people=people,
                         replace_selected_result=user_reprocess,
                         first_party_only=first_party_only and not app_id,

@@ -69,7 +69,7 @@ flushes an older projection, keeping its archived bytes. Raw capacity/upload fai
 opt-in pusher opcode 203) are audio receipts. On opted-in mono Listen sockets, `capture_committed.audio_custody` can carry the matching
 subset of a committed manifest's frames, with the original and manifest pins; `audio_custody.recording_session_id`, when available, names
 the recording bound to the pack's conversation. A bare transcript range releases no audio.
-`AUDIO_DURABLE_OUTBOX_ENABLED=false` is the emergency legacy rollback.
+`AUDIO_DURABLE_OUTBOX_ENABLED=false` is not an approved rollback. See `../runbooks/audio-durable-outbox.md`.
 
 `AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED` defaults to `true`; only literal `true` enables lossless FLAC for new mono PCM16 custody writes, and
 other values retain PCM. Both keep the same decoded samples and frame positions; media hashes pin stored plaintext, while `pcm_sha256` pins
@@ -79,7 +79,8 @@ and 4096-frame bounds. Raw/PCM discovery exposes frame spans with decoded sample
 both immutable generations and plaintext digests. Readers continue walking old framed objects at percent 0.
 See [custody, recovery and acceptance](../runbooks/audio-durable-outbox.md) and [regional rollback](changes/2026-12-23-regional-raw-live.md).
 See [how merges verify duplicate phone audio](changes/2026-12-23-merge-phone-capture-copies.md). Raw audio covered
-only by time [moves into the merged recording](changes/2026-12-26-merge-carries-hidden-raw.md).
+only by time [moves into the merged recording](changes/2026-12-26-merge-carries-hidden-raw.md); the copies of a merge that
+stopped [are removed](changes/2026-12-26-merge-leftovers.md).
 
 **Merging existing framed receipts at 0.** The framed percentage controls new capture windows.
 Even at 0, `backend-sync` [recommits framed audio](changes/2026-12-26-merged-framed-audio.md)
@@ -233,6 +234,12 @@ The repair CronJob declares it independently through `recordSealRepair.projectio
 enabled, unsuspended and runtime-enabled. Rollback sets the consumer option `false` first, then the Pusher runtime ConfigMap flag off.
 Re-enabling resumes retained markers.
 
+Python Listen remembers a positive, matching storage receipt until a marker write that started
+after that receipt succeeds. If the writer drains first, its settlement transaction can refresh
+the same marker while removing its own token. This requires explicit cloud sync on both records,
+current privacy and deletion checks, and a live writer token. A consumer can retire only the
+marker version it observed. The retry grants no phone receipt and cannot survive a process exit.
+
 Exhausted close retries, empty close discovery, socket cleanup, and terminal transient/InvalidArgument batch failures hand off one
 `record_projection_rebuild_due` marker per user/conversation into `record_projection_rebuild_jobs/{sha256(JSON([uid,cid]))}`. Fields are
 `kind`, `owner_id`, `conversation_id`, and UTC `requested_at`; no content or conversation status is stored. Handoffs coalesce and run in one
@@ -293,3 +300,23 @@ Run `python scripts/join_custody_mirrors.py listen.txt pushd.jsonl` from backend
 messages and pushd JSON). Invalid, duplicate, incomplete or unequal evidence fails closed; equal empty pairs are reported separately.
 Require 500 matched nonempty sockets, 50 with opcode 103 and 13 successful reconnects. A match compares accepted windows only and says
 nothing about persistence or playback.
+
+### Playback saver claims
+
+`GO_BATCH_AUDIO_SAVER_PARALLEL` (chart `audioSaver.parallel`, 1–8, default 1) limits active saves per pod.
+The pod leases eight sessions for 15 minutes, starts none after ten minutes or SIGTERM, and drains active saves.
+Sessions of one owner run serially within a pod. Across pods the existing create-only writes, generation checks,
+privacy fences and transactional publication still apply. No name, policy or deletion decision is shared across writes.
+
+`GO_BATCH_AUDIO_SAVER_STOP_SAVES` caps new files; `GO_BATCH_AUDIO_SAVER_CHECK_SHARE` samples read-backs. Pods recheck
+marked uploads on retry. Failed checks leave pieces owed and unlisted. See the [runbook](../runbooks/batch-runtime-ramp.md#standalone-saver-deployment).
+
+The signed empty-owner POST to `/internal/batch/session-audio-claim` accepts either `{"limit":8}` for leases
+or `{"reserve":true}` for one fleet credit. A version 1 reply with positive `grant_seconds` grants one
+milli-dollar until that many seconds after request start on the monotonic clock. Zero, an invalid response
+or an unavailable route grants nothing. See the [daily stop](../runbooks/batch-runtime-ramp.md#pull-playback-saves-on-spare-batch-cpu).
+
+Workerd leases `sessions` (`uid`, `session`) in order of their oldest unsaved published copy. The
+[claim order](changes/2026-12-28-playback-claim-order.md) note has the exceptions and limits. Owners with
+storage off, deletion in progress or a pending staging purge keep their marks and get no leases. A reply
+with `"more": true` means the walk is not finished: the saver asks again after one second, not 60–70.

@@ -3,8 +3,10 @@ package sessionstore
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -220,5 +222,21 @@ func TestRecordedQueriesAreBoundedPerCall(t *testing.T) {
 	}
 	if got := f.release("two", fullCover, false); got.Chunks != 1 || got.Recorded != 1 || got.OverLimit != 0 {
 		t.Fatalf("second = %+v", got)
+	}
+}
+
+func TestPackedRecordedCoverage(t *testing.T) {
+	look := recordingLook{limit: 2, audio: map[capture][]span{}, waiting: map[capture][]span{}}
+	row := docstore.ScanRow{Fields: recording(10)}
+	row.Fields["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{10.1249, 12.5}, "chunk_spans": "z1:eJxzUHFgAAEH9QMQWpMBQms3gGkAOpEDIA=="}}
+	if _, err := look.record(row); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(look.audio[recordedBy(row)], []span{{10.125, 11.875}, {12.5, 13.75}}) {
+		t.Fatal("incorrect held audio coverage")
+	}
+	row.Fields["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{10.1249}, "chunk_spans": "z1:bad"}}
+	if _, err := look.record(row); err == nil {
+		t.Fatal("accepted invalid recording")
 	}
 }

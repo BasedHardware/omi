@@ -42,6 +42,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/apps_wire.g.dart' as wire;
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/providers/app_provider.dart';
+import 'package:omi/providers/agent_handoff_state.dart';
 import 'package:omi/providers/chat_history_state.dart';
 import 'package:omi/backend/http/api/chat_sessions.dart';
 import 'package:omi/app_globals.dart';
@@ -92,7 +93,7 @@ class _FailedReply {
   bool get canRetry => text != null;
 }
 
-class MessageProvider extends ChangeNotifier with ChatHistoryState {
+class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoffState {
   MessageProvider({
     ChatFilesUploader? filesUploader,
     ChatSessionsApi? sessionsApi,
@@ -560,6 +561,8 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     _chatAtCap = null;
     _chatQuotaExceeded = false;
     _readAloud.revoke();
+    forgetSelectedSession();
+    _failedReplies.clear();
     messages = [];
     chatApps = [];
     selectedFiles = [];
@@ -874,8 +877,15 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         }
 
         if (chunk.type == MessageChunkType.routedToAgent) {
-          // The agent replies in its own chat: take back the row held for Omi's answer.
-          voiceMessages.remove(message);
+          // The agent replies in its own chat. The row held for Omi's answer becomes Omi's line about it.
+          final line = chunk.message;
+          if (line != null && !voiceMessages.any((shown) => shown.id == line.id)) {
+            voiceMessages[aiIndex] = line;
+          } else {
+            voiceMessages.remove(message);
+          }
+          recordDelivery(chunk.messageId, chunk.delivery);
+          if (line == null) followHandoff(chunk.messageId);
           stopPlayback(VoiceReplyPlaybackInterruptSource.none);
           // Complete it here: no answer will ever be laid out to do so.
           chatAttemptCompleted = true;
@@ -1215,6 +1225,12 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       }
     } catch (_) {}
     return false;
+  }
+
+  /// Greets in a chat that has no messages. A history that could not be read is not an empty one:
+  /// the server would add the greeting to a conversation that is already there.
+  Future<void> greetIfEmpty(App? app) async {
+    if (messages.isEmpty && historyProblem == null) await sendInitialAppMessage(app);
   }
 
   Future sendInitialAppMessage(App? app) async {

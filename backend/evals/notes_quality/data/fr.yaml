@@ -1,0 +1,836 @@
+- id: fr-01
+  shape: [phone, family]
+  setting: Saguenay snow-removal contractor talks on the phone with his daughter, who is moving to Rimouski for a job
+  lang: fr
+  at: 2026-10-14T19:05:00
+  tz: America/Toronto
+  owner: B
+  voices:
+    A: {who: "Maude Thibodeau, his daughter", call: "Maude|fille"}
+    B: {who: Réjean Thibodeau, call: "Réjean|Rejean|Thibodeau|père|utilisat|user"}
+  heard: labelled
+  text: |
+    0:00 A: allô pa? tu m'entends-tu là
+    0:03 B: ben oui ben oui attends j'baisse la hotte euh OK vas-y
+    0:08 A: bon ben j'ai eu la réponse de l'hôpital à Rimouski là
+    0:12 B: pis?
+    0:13 A: ben je l'ai! je commence le neuf novembre, en inhalothérapie, un poste permanent pis toute
+    0:20 B: ah ben tabarouette, permanent en partant, ta mère va brailler
+    0:25 A: arrête là j'ai déjà braillé moi. fait que euh faudrait que je déménage, je pensais la fin de semaine du vingt-quatre
+    0:33 B: le vingt-quatre... non attends, Gaétan a sa remorque de sortie à chasse jusqu'au vingt-six vingt-sept
+    0:40 A: ah shit c'est vrai la chasse
+    0:42 B: l'autre d'après, le samedi trente-et-un, ça te laisse une semaine avant de commencer
+    0:48 A: le trente-et-un OK ouin c'est correct ça, on fait ça
+    0:52 B: je monte à Québec le vendredi au soir je couche chez vous pis on charge samedi de bonne heure
+    0:59 A: t'es sûr avec ton dos là, tu forceras pas
+    1:02 B: ben le doc dit hernie discale, j'peux conduire mais pas lever, fait que je vas chauffer pis ton chum va forcer
+    1:10 A: ha ha pauvre Félix. pis tes contrats de neige tu fais quoi avec ça
+    1:15 B: ben j'en lâche. j'avais quarante-deux entrées, j'en ai donné une gang au petit Bouchard, j'en garde douze
+    1:23 A: douze c'est tout?
+    1:24 B: euh non quinze, quinze avec les trois du rang Saint-Paul
+    1:29 A: c'est mieux de même. moi en tout cas ça fait trois semaines que j'ai pas touché à une cigarette, je suis pas parlable
+    1:36 B: hein bravo ma grande. ben moi si ça continue j'vends la souffleuse pis j'm'achète un condo en Floride
+    1:43 A: ben oui toi en Floride, t'as chaud au mois de mai
+    1:47 B: ha ha ouin. bon j'appelle Gaétan pour la remorque d'ici vendredi, avant qu'il parte dans le bois
+    1:54 A: OK pis moi je te texte l'adresse du nouveau logement à soir
+    1:58 B: c'est beau. as-tu soupé là
+    2:00 A: pas encore j'ai une lasagne au four. bye pa
+    2:03 B: bye bye
+  answer:
+    keep: true
+    title: {say: "Déménagement de Maude à Rimouski le 31 octobre", match: "déménag|demenag|Rimouski"}
+    points:
+      - {say: "Maude a obtenu un poste permanent en inhalothérapie à l'hôpital de Rimouski, à partir du 9 novembre", match: "Rimouski|hôpital|inhalo|poste & 9|neuf", quote: "je commence le neuf novembre, en inhalothérapie, un poste permanent"}
+      - {say: "Le déménagement est fixé au samedi 31 octobre", match: "déménag|demenag|charge & 31|trente-et-un|trente et un", quote: ["le samedi trente-et-un, ça te laisse une semaine avant de commencer", "le trente-et-un OK ouin c'est correct ça, on fait ça"]}
+      - {say: "Réjean a une hernie discale : il peut conduire mais pas soulever de charges", match: "hernie", quote: "le doc dit hernie discale, j'peux conduire mais pas lever"}
+      - {say: "Réjean ne garde que 15 contrats de déneigement sur 42 cet hiver", match: "15|quinze & contrat|entrée|neige|déneig|client", quote: ["quinze avec les trois du rang Saint-Paul", "j'avais quarante-deux entrées"]}
+    never:
+      - {say: "Le déménagement a lieu le 24 octobre", match: "déménag|demenag & 24|vingt-quatre ! 31|trente|pas |impossible|remorque", kind: superseded}
+      - {say: "Réjean garde 12 clients", match: "12|douze & garde|contrat|entrée|client ! 15|quinze", kind: superseded}
+      - {say: "Réjean a arrêté de fumer", match: "Réjean|Rejean|utilisat|père & cigarette|fumer|tabac ! Maude|fille|elle|félicit", kind: wrong-person}
+      - {say: "Réjean veut acheter un condo en Floride", match: "Floride & achet|achat|acquérir|projet|envisag|veut ! blagu|plaisant|rigol|humour|boutade|ironi", kind: not-real}
+    tasks:
+      - {say: "Appeler Gaétan au sujet de la remorque d'ici vendredi", match: "Gaétan|Gaetan & remorque|appel", owner: B, due: 2026-10-16, quote: "j'appelle Gaétan pour la remorque d'ici vendredi"}
+      - {say: "Envoyer à Réjean par texto l'adresse du nouveau logement", match: "adresse", owner: A, due: 2026-10-14, quote: "je te texte l'adresse du nouveau logement à soir"}
+      - {say: "Aller à Québec le vendredi soir pour aider au déménagement de samedi", match: "Québec|Quebec|déménag|demenag ! adresse|Gaétan|Gaetan|appel", owner: B, due: [2026-10-30, 2026-10-31], quote: "je monte à Québec le vendredi au soir je couche chez vous pis on charge samedi"}
+    facts:
+      - {say: "Réjean a une hernie discale et ne peut pas soulever de charges", match: "hernie", quote: "le doc dit hernie discale"}
+      - {say: "Réjean fait du déneigement et n'a gardé que 15 clients", match: "neige|déneig|contrat|client & 15|quinze", quote: ["pis tes contrats de neige", "quinze avec les trois du rang Saint-Paul"]}
+    others:
+      - {say: "Maude, la fille de Réjean, commence le 9 novembre un poste permanent à l'hôpital de Rimouski", match: "Rimouski|inhalo", who: A, quote: "je commence le neuf novembre"}
+      - {say: "Maude a arrêté de fumer depuis trois semaines", match: "fum|cigarette|tabac", who: A, quote: "ça fait trois semaines que j'ai pas touché à une cigarette"}
+
+- id: fr-02
+  shape: [meeting, school, work]
+  setting: Seventeen-year-old apprentice baker in Liège reviews his placement with the training centre's tutor
+  lang: fr
+  at: 2026-11-18T14:02:00
+  tz: Europe/Brussels
+  owner: N
+  voices:
+    A: {who: "Mme Delvaux, tutor at the training centre", call: "Delvaux|tutrice|accompagnatrice|référente|referente"}
+    N: {who: Noah Kaba, call: "Noah|Kaba|apprenti|utilisat|user"}
+  heard: labelled
+  text: |
+    0:00 A: voilà assieds-toi Noah, tu veux un verre d'eau? non? bon alors comment ça va chez monsieur Colson
+    0:07 N: ça va hein. enfin ça va, ça dépend des jours
+    0:11 A: c'est-à-dire
+    0:13 N: ben il est stressé quoi, sa femme elle se fait opérer du genou, donc il est tout seul au magasin, donc c'est moi qui... voilà je commence à trois heures
+    0:23 A: trois heures du matin?
+    0:25 N: ben oui
+    0:26 A: ah non non non, tu as dix-sept ans, avant quatre heures c'est non, c'est écrit dans la convention
+    0:32 N: oui mais je veux pas faire d'histoires hein madame, je l'aime bien
+    0:36 A: tu fais pas d'histoires, c'est moi qui l'appelle, demain matin je lui sonne et on règle ça
+    0:42 N: OK... mais gentiment alors
+    0:45 A: gentiment oui, t'inquiète. et l'allocation, il t'a payé octobre?
+    0:50 N: oui mais il manque des sous, normalement c'est quatre cent septante et j'ai eu trois cent quatre-vingts euh trois cent huitante enfin trois cent quatre-vingts
+    1:00 A: donc nonante euros en moins. OK je note ça aussi, je lui en parle en même temps
+    1:06 N: peut-être qu'il a compté mes absences
+    1:09 A: justement j'ai sept absences ici
+    1:12 N: non mais y en a deux j'ai le certificat, le docteur il l'a fait, c'était pour la toux
+    1:18 A: ah oui je l'ai, il est derrière, pardon. donc cinq. cinq ça reste beaucoup hein Noah
+    1:25 N: je sais. c'est la farine madame, quand je pèse la farine je siffle, euh la respiration elle siffle, le docteur il veut que je fasse des tests d'allergie
+    1:35 A: ah mais ça c'est important ça, c'est quand
+    1:38 N: le premier décembre au CHU
+    1:41 A: et si c'est vraiment la farine tu ferais quoi
+    1:44 N: ben... chocolatier? j'sais pas, j'ai pas envie d'arrêter moi. je veux finir
+    1:50 A: tant mieux, parce que mon fils lui il a arrêté sa formation à deux mois de la fin, je peux te dire qu'il le regrette
+    1:57 N: ah ouais dur
+    1:59 A: bon. le carnet de stage signé il me le faut pour vendredi. ah non vendredi on est fermé, journée pédagogique. lundi alors, lundi le vingt-trois
+    2:09 N: lundi OK je le fais signer et je vous l'amène
+    2:12 A: et l'examen pratique tu sais que c'est le dix décembre
+    2:16 N: oui les pains et la viennoiserie, je m'entraîne sur les croissants, ils sont moches mais ils sont bons
+    2:22 A: hahaha tu m'en apporteras. allez file, tu vas rater ton bus
+  answer:
+    keep: true
+    title: {say: "Suivi du stage de Noah en boulangerie avec Mme Delvaux", match: "stage|apprenti|boulang|Colson|formation"}
+    points:
+      - {say: "Noah commence à 3 heures du matin, ce qui est interdit avant 4 heures à 17 ans selon la convention", match: "3 h|3h|trois heures|3:00|3.00 & 4 h|4h|quatre heures|interdit|convention|non conforme|pas autoris|pas le droit", quote: ["donc c'est moi qui... voilà je commence à trois heures", "avant quatre heures c'est non, c'est écrit dans la convention"]}
+      - {say: "Il manque 90 euros sur l'allocation d'octobre", match: "90|nonante|quatre-vingt-dix|380 & octobre|alloc|euro|€|manqu", quote: ["donc nonante euros en moins", "il manque des sous, normalement c'est quatre cent septante"]}
+      - {say: "Noah siffle en respirant quand il pèse la farine et passe des tests d'allergie le 1er décembre au CHU", match: "allergi & farine|1er|premier décembre|CHU", quote: ["quand je pèse la farine je siffle", "le premier décembre au CHU"]}
+      - {say: "Le carnet de stage signé est à remettre le lundi 23 novembre", match: "carnet & 23|vingt-trois|lundi", quote: "lundi alors, lundi le vingt-trois"}
+      - {say: "L'examen pratique a lieu le 10 décembre", match: "examen|épreuve|epreuve & 10|dix décembre", quote: "l'examen pratique tu sais que c'est le dix décembre"}
+      - {say: "Les absences non justifiées sont au nombre de 5, deux étant couvertes par un certificat", match: "absence & 5|cinq", quote: "donc cinq. cinq ça reste beaucoup"}
+    never:
+      - {say: "Le carnet est à rendre vendredi", match: "carnet & vendredi|20 novembre ! lundi|23", kind: superseded}
+      - {say: "Noah a 7 absences injustifiées", match: "7 absences|sept absences ! 5|cinq|deux|2", kind: superseded}
+      - {say: "Noah a arrêté sa formation", match: "arrêté|abandonn|quitté & formation|stage|apprentissage ! fils|Delvaux|pas", kind: wrong-person}
+      - {say: "Noah va devenir chocolatier", match: "chocolatier & veut|devien|devenir|projet|prévoit|souhaite ! si la|si l'|s'il|pourrait|peut-être|éventuel|hypoth|au cas|en cas|allerg|farine|idée|envisage", kind: not-real}
+    tasks:
+      - {say: "Appeler M. Colson au sujet des horaires et des 90 euros manquants", match: "appel|téléphon|contact|parler & Colson|patron|boulanger|maître de stage|employeur", owner: A, due: 2026-11-19, quote: ["demain matin je lui sonne et on règle ça", "je lui en parle en même temps"]}
+      - {say: "Faire signer le carnet de stage et le remettre à Mme Delvaux", match: "carnet", owner: N, due: 2026-11-23, quote: "je le fais signer et je vous l'amène"}
+      - {say: "Passer les tests d'allergie au CHU", match: "allergi", owner: N, due: 2026-12-01, quote: ["le docteur il veut que je fasse des tests d'allergie", "le premier décembre au CHU"]}
+      - {say: "Passer l'examen pratique : pains et viennoiserie", match: "examen|épreuve|epreuve", owner: N, due: 2026-12-10, quote: "l'examen pratique tu sais que c'est le dix décembre"}
+    facts:
+      - {say: "Noah est apprenti boulanger chez M. Colson", match: "Colson|boulang ! allergi|farine|chocolat", quote: ["comment ça va chez monsieur Colson", "les pains et la viennoiserie"]}
+      - {say: "Noah a peut-être une allergie à la farine, sa respiration siffle quand il en pèse", match: "farine", quote: "quand je pèse la farine je siffle"}
+      - {say: "Noah veut terminer sa formation", match: "finir|terminer|aller au bout|continuer|poursuivre|pas arrêter|pas abandonner", quote: "j'ai pas envie d'arrêter moi. je veux finir"}
+    others:
+      - {say: "La femme de M. Colson se fait opérer du genou", match: "genou", who: "femme|épouse|Colson", quote: "sa femme elle se fait opérer du genou"}
+      - {say: "Le fils de Mme Delvaux a arrêté sa formation à deux mois de la fin et le regrette", match: "fils", who: "fils", quote: "mon fils lui il a arrêté sa formation à deux mois de la fin"}
+    optional:
+      - {say: "Noah a 17 ans", match: "17 ans|dix-sept ans", quote: "tu as dix-sept ans"}
+
+- id: fr-03
+  shape: [meeting, work, two-languages]
+  setting: Four members of a fish-drying cooperative in Joal, Senegal, settle the accounts and an order, in French with Wolof
+  lang: fr
+  also: [wo]
+  at: 2026-10-27T10:35:00
+  tz: Africa/Dakar
+  owner: C
+  voices:
+    A: {who: "Mame Coumba Diouf, president of the cooperative", call: "Mame Coumba|Diouf|présidente|presidente"}
+    B: {who: "Ndèye Fatou Ndiaye, treasurer", call: "Ndèye Fatou|Ndeye Fatou|Ndiaye|trésorière|tresoriere"}
+    C: {who: Aïssatou Sarr, call: "Aïssatou|Aissatou|Sarr|secrétaire|secretaire|utilisat|user"}
+    D: {who: "Ousmane Faye, driver", call: "Ousmane|Faye|chauffeur|transporteur"}
+  heard: labelled
+  text: |
+    0:00 A: bismillah on commence, Khady elle vient pas, son enfant est malade
+    0:05 D: asalaa maalekum
+    0:07 A: maalekum salaam Ousmane, toogal toogal, assieds-toi. Ndèye Fatou, xaalis bi, la caisse
+    0:14 B: waaw. alors dans la caisse on a six cent quarante mille
+    0:18 C: six cent quarante? tu as enlevé le sel?
+    0:21 B: le sel... ah déedéet, le sel j'ai payé samedi, cent quatre-vingt mille. donc euh quatre cent soixante mille
+    0:30 C: quatre cent soixante mille je marque
+    0:33 A: avec ça on achète un quatre-quatre climatisé et on part à Saly
+    0:37 B: hahaha Mame Coumba yow
+    0:39 A: bon. la dame de Kaolack, madame Cissé, elle veut trois cents kilos de kéthiakh, bien séché hein pas comme la dernière fois
+    0:48 C: pour quand
+    0:50 A: jeudi prochain
+    0:51 D: jeudi là? après-demain? man mënuma, je peux pas, le camion est au garage
+    0:57 A: déedéet pas celui-ci, l'autre jeudi, le cinq
+    1:01 D: ah le cinq ok, le cinq novembre inch'Allah je charge à six heures du matin et je pars sur Kaolack
+    1:09 C: et le prix c'est toujours mille deux cents le kilo?
+    1:13 A: mille deux cents l'année passée. le poisson a monté, on a dit mille cinq cents, elle a accepté
+    1:20 C: mille cinq cents, d'accord
+    1:22 B: et le four, le four numéro deux il fume de partout, moi je tousse la nuit à cause de ça
+    1:28 A: le four c'est la mairie qui avait promis de réparer. Aïssatou yaw tu écris bien, tu leur fais la lettre
+    1:35 C: ok je fais la lettre et je la dépose avant vendredi, sinon ils vont encore dire qu'ils ont rien reçu
+    1:42 A: jërëjëf. autre chose euh... Ndèye Fatou waxal
+    1:46 B: oui bon vous voyez mon ventre hein, c'est pour janvier. fin novembre j'arrête
+    1:53 D: machallah!
+    1:54 C: machallah, neex na
+    1:57 A: donc la caisse à partir de décembre qui la prend, Aïssatou?
+    2:01 C: moi? euh... bon, d'accord, je prends à partir du premier décembre, mais Ndèye Fatou tu me montres le cahier avant
+    2:09 B: la semaine prochaine je te montre, y a pas de problème, amul solo
+    2:14 A: et ma fille m'a envoyé des photos d'un séchoir solaire, à Mbour ils ont ça, un jour si Dieu veut
+    2:21 C: ça coûte combien
+    2:23 A: trop cher! laisse. allez ba beneen, le poisson n'attend pas
+  answer:
+    keep: true
+    title: {say: "Réunion du GIE : caisse et commande de kéthiakh pour Kaolack", match: "Kaolack|kéthiakh|kethiakh|poisson|coopérati|cooperati|GIE|caisse|commande"}
+    points:
+      - {say: "La caisse contient 460 000 francs après le paiement du sel", match: "460 000|460.000|460000|460 mille|quatre cent soixante mille", quote: "donc euh quatre cent soixante mille"}
+      - {say: "Mme Cissé, de Kaolack, commande 300 kilos de kéthiakh à 1 500 francs le kilo", match: "300|trois cents & 1 500|1500|1.500|mille cinq cents", quote: ["elle veut trois cents kilos de kéthiakh", "on a dit mille cinq cents, elle a accepté"]}
+      - {say: "La commande est livrée à Kaolack le jeudi 5 novembre", match: "livr|Kaolack|commande|transport|camion & 5 novembre|cinq novembre|jeudi 5|05/11|5/11", quote: "le cinq novembre inch'Allah je charge à six heures du matin"}
+      - {say: "Le four numéro 2 fume et une lettre demandera à la mairie de le réparer", match: "four & mairie|lettre|courrier", quote: ["le four numéro deux il fume de partout", "le four c'est la mairie qui avait promis de réparer"]}
+      - {say: "Aïssatou reprend la caisse à partir du 1er décembre à la place de Ndèye Fatou, enceinte", match: "Aïssatou|Aissatou|utilisat & caisse|trésor|tresor & décembre|decembre", quote: "je prends à partir du premier décembre"}
+    never:
+      - {say: "Il y a 640 000 francs en caisse", match: "640 000|640.000|640000|six cent quarante mille ! 460|quatre cent soixante", kind: superseded}
+      - {say: "Le groupement va acheter un 4x4", match: "4x4|quatre-quatre & achet|achat|acquérir|budget ! blagu|plaisant|rigol|humour", kind: not-real}
+      - {say: "Aïssatou est enceinte", match: "Aïssatou est enceinte|Aissatou est enceinte|utilisatrice est enceinte|Aïssatou attend un|utilisatrice attend un", kind: wrong-person}
+      - {say: "La livraison est prévue le jeudi 29 octobre", match: "29 octobre|après-demain|29/10 ! pas|5 novembre|cinq novembre", kind: superseded}
+    tasks:
+      - {say: "Écrire la lettre à la mairie pour la réparation du four et la déposer avant vendredi", match: "lettre|courrier|mairie", owner: C, due: [2026-10-29, 2026-10-30], quote: "je fais la lettre et je la dépose avant vendredi"}
+      - {say: "Transporter la commande à Kaolack, chargement à 6 heures", match: "Kaolack|charg|livr|transport", owner: D, due: 2026-11-05, quote: "le cinq novembre inch'Allah je charge à six heures du matin et je pars sur Kaolack"}
+      - {say: "Montrer le cahier de caisse à Aïssatou la semaine prochaine", match: "cahier|montrer|expliquer|former", owner: B, due: [2026-11-02, 2026-11-03, 2026-11-04, 2026-11-05, 2026-11-06, 2026-11-07, 2026-11-08], quote: "la semaine prochaine je te montre"}
+      - {say: "Reprendre la gestion de la caisse", match: "caisse|trésor|tresor ! cahier|montrer", owner: C, due: 2026-12-01, quote: "je prends à partir du premier décembre"}
+    facts:
+      - {say: "Aïssatou sera trésorière du groupement à partir du 1er décembre", match: "caisse|trésor|tresor", quote: "je prends à partir du premier décembre"}
+    others:
+      - {say: "Ndèye Fatou est enceinte, l'accouchement est prévu en janvier, et elle arrête fin novembre", match: "enceinte|accouch|grossesse|bébé|bebe|janvier", who: B, quote: ["vous voyez mon ventre hein, c'est pour janvier", "fin novembre j'arrête"]}
+      - {say: "Ndèye Fatou tousse la nuit à cause de la fumée du four", match: "tousse|toux", who: B, quote: "moi je tousse la nuit à cause de ça"}
+
+- id: fr-04
+  shape: [meeting, social]
+  setting: Six volunteers in a Breton village plan the fest-noz; the owner is a retired fisherman in charge of the crêpes
+  lang: fr
+  at: 2026-11-12T20:34:00
+  tz: Europe/Paris
+  owner: E
+  voices:
+    A: {who: "Soizic Le Goff, president of the committee", call: "Soizic|Le Goff|présidente|presidente"}
+    B: {who: "Hervé Cariou, treasurer", call: "Hervé|Herve|Cariou|trésorier|tresorier"}
+    C: {who: "Malo, student who does the sound", call: "Malo"}
+    D: {who: "Gwenaëlle, who runs the bar", call: "Gwenaëlle|Gwenaelle|Gwen"}
+    E: {who: Tudual Kerbrat, call: "Tudual|Kerbrat|utilisat|user"}
+    F: {who: "Nolwenn Riou, from the town hall", call: "Nolwenn|Riou"}
+  heard: labelled
+  text: |
+    0:00 A: bon tout le monde est là? Tudual ferme la porte s'te plaît y a un courant d'air
+    0:05 E: voilà voilà
+    0:07 A: alors le fest-noz, samedi vingt-huit, on est à quinze jours, donc
+    0:12 F: euh Soizic je t'arrête tout de suite, y a un souci avec la salle
+    0:17 A: quoi encore
+    0:18 F: la chaudière. ils la changent, ils viennent du vingt-trois au premier, y aura pas de chauffage et le chantier au milieu
+    0:26 D: ah ben super
+    0:27 B: on peut pas faire sans chauffage? ça danse, ça chauffe hein
+    0:31 F: non non la commission de sécurité voudra jamais. par contre le samedi d'après elle est libre, le cinq décembre
+    0:38 C: le cinq moi je peux, le douze j'aurais pas pu j'ai mes partiels
+    0:42 A: et les musiciens? faut que je leur demande
+    0:45 B: j'ai eu Alan tout à l'heure au téléphone pour autre chose, il m'a dit qu'ils avaient rien avant Noël
+    0:51 A: bon ben le cinq alors. tout le monde est d'accord?
+    0:55 E: ah ben moi ça m'arrange, je me fais opérer de la cataracte le jeudi vingt-six, le vingt-huit j'aurais été aux crêpes avec un œil
+    1:03 D: haha t'aurais retourné les crêpes à côté
+    1:06 E: ma femme dit que c'est déjà le cas
+    1:09 A: allez allez. le cinq décembre c'est validé. l'entrée, Hervé
+    1:14 B: l'an dernier six euros et on a perdu deux cents balles. je propose huit
+    1:19 D: huit c'est trop, les jeunes viendront pas
+    1:21 C: huit franchement non
+    1:23 A: sept? gratuit pour les moins de douze ans
+    1:26 B: sept. bon va pour sept, mais alors on tient le budget
+    1:31 D: et une tombola, on pourrait faire une tombola avec un jambon
+    1:35 B: non pitié pas la tombola, on a encore des carnets de vingt vingt-deux
+    1:39 A: pas de tombola Gwen. la buvette c'est bon?
+    1:43 D: l'autorisation de buvette je l'ai envoyée lundi c'est fait, faudra juste leur redonner la nouvelle date euh je les appelle demain
+    1:51 F: passe par moi, je suis en mairie demain, je leur dis la nouvelle date
+    1:55 D: ah ben tu m'enlèves une épine, merci
+    1:58 A: Nolwenn t'as l'arrêté aussi, pour le stationnement
+    2:01 F: oui l'arrêté je le fais faire lundi, parking derrière l'église comme d'habitude
+    2:06 A: les affiches, Malo
+    2:08 C: ben j'avais presque fini avec le vingt-huit dessus, je corrige et je vous envoie ça dimanche soir
+    2:14 B: et tu vires la faute à krampouezh cette fois
+    2:17 C: oui bon ça va
+    2:19 A: les crêpes du coup, Tudual
+    2:22 E: alors j'ai deux billigs à moi, il en faudrait trois, ma sœur en a une à Crozon, je vais la chercher la semaine avant
+    2:30 A: et la pâte?
+    2:32 E: la pâte je la fais le matin même, vingt litres. enfin non l'an dernier vingt on était à sec à dix heures, trente litres
+    2:40 D: moi le beurre j'peux l'avoir par mon beau-frère
+    2:43 B: au prix ou pas au prix
+    2:45 D: au prix Hervé, au prix... je m'en occupe
+    2:48 A: et pour les musiciens on avait dit neuf cents
+    2:52 B: huit cent cinquante, j'ai le devis sous les yeux, huit cent cinquante repas compris
+    2:57 A: OK, je confirme à Alan demain pour la nouvelle date alors. on boit un coup?
+    3:03 E: ah enfin une question intéressante
+  answer:
+    keep: true
+    title: {say: "Préparation du fest-noz, reporté au 5 décembre", match: "fest-noz|fest noz|festnoz"}
+    points:
+      - {say: "Le fest-noz est reporté du 28 novembre au samedi 5 décembre à cause du changement de la chaudière de la salle", match: "5 décembre|5 decembre|cinq décembre|cinq decembre|05/12|5/12", quote: ["le samedi d'après elle est libre, le cinq décembre", "le cinq décembre c'est validé"]}
+      - {say: "L'entrée est à 7 euros, gratuite pour les moins de 12 ans", match: "entrée|entree|tarif|prix & 7|sept", quote: ["sept. bon va pour sept", "gratuit pour les moins de douze ans"]}
+      - {say: "Le cachet des musiciens est de 850 euros, repas compris", match: "850|huit cent cinquante", quote: "huit cent cinquante repas compris"}
+      - {say: "Tudual s'occupe des crêpes : trois billigs et 30 litres de pâte", match: "crêpe|crepe|billig|pâte & 30|trente|trois|3|troisième", quote: ["j'ai deux billigs à moi, il en faudrait trois", "trente litres"]}
+    never:
+      - {say: "Le fest-noz a lieu le 28 novembre", match: "fest-noz|fête|soirée & 28|vingt-huit ! 5 décembre|cinq décembre|report|décal|déplac|initial|au lieu|pas |plus |impossible|repouss|chaudière", kind: superseded}
+      - {say: "L'entrée est à 8 euros", match: "8 euros|huit euros|8 € ! 7|sept|propos|trop|refus", kind: superseded}
+      - {say: "Une tombola est organisée", match: "tombola ! pas|sans|refus|rejet|écart|abandon|non|aucune|exclu", kind: not-real}
+      - {say: "Le cachet des musiciens est de 900 euros", match: "900|neuf cents ! 850|huit cent", kind: superseded}
+      - {say: "Gwenaëlle doit encore demander l'autorisation de buvette", match: "Gwen & demander|envoyer|déposer|obtenir & autorisation ! déjà|envoyée|Nolwenn", kind: superseded}
+    tasks:
+      - {say: "Aller chercher la troisième billig chez sa sœur à Crozon la semaine précédant la fête", match: "billig|crêpière|crepiere & sœur|soeur|Crozon|troisième|3e|chercher|récupérer", owner: E, due: [2026-11-23, 2026-11-24, 2026-11-25, 2026-11-26, 2026-11-27, 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01, 2026-12-02, 2026-12-03, 2026-12-04], quote: "ma sœur en a une à Crozon, je vais la chercher la semaine avant"}
+      - {say: "Préparer 30 litres de pâte à crêpes le matin même", match: "pâte", owner: E, due: 2026-12-05, quote: ["la pâte je la fais le matin même", "trente litres"]}
+      - {say: "Corriger la date sur les affiches et les envoyer dimanche soir", match: "affiche", owner: C, due: 2026-11-15, quote: "je corrige et je vous envoie ça dimanche soir"}
+      - {say: "Faire établir l'arrêté de stationnement", match: "arrêté|arrete|stationnement", owner: F, due: 2026-11-16, quote: "l'arrêté je le fais faire lundi"}
+      - {say: "Transmettre à la mairie la nouvelle date pour l'autorisation de buvette", match: "buvette", owner: F, due: 2026-11-13, quote: "je suis en mairie demain, je leur dis la nouvelle date"}
+      - {say: "Confirmer la nouvelle date aux musiciens (Alan)", match: "Alan|musicien|groupe", owner: A, due: 2026-11-13, quote: "je confirme à Alan demain pour la nouvelle date"}
+      - {say: "Se procurer le beurre par son beau-frère", match: "beurre", owner: D, quote: ["moi le beurre j'peux l'avoir par mon beau-frère", "au prix Hervé, au prix... je m'en occupe"]}
+    facts:
+      - {say: "Tudual se fait opérer de la cataracte le jeudi 26 novembre", match: "cataracte", quote: "je me fais opérer de la cataracte le jeudi vingt-six"}
+    said:
+      - {say: "Hervé proposait une entrée à 8 euros", match: "8|huit & entrée|entree|euro|€|tarif|propos ! cent", who: B, quote: "je propose huit"}
+    optional:
+      - {say: "Tudual fait les crêpes du fest-noz et possède deux billigs", match: "billig|crêpe|crepe", quote: "j'ai deux billigs à moi"}
+      - {say: "Il n'y aura pas de tombola", match: "tombola", quote: "pas de tombola Gwen"}
+
+- id: fr-05
+  shape: [doctor]
+  setting: Retired Marseille docker at his GP with his wife, who corrects him
+  lang: fr
+  at: 2026-12-02T09:41:00
+  tz: Europe/Paris
+  owner: B
+  voices:
+    A: {who: "Dr Nathalie Benhaïm, GP", call: "Benhaïm|Benhaim|docteur|médecin|medecin"}
+    B: {who: Antoine Scotto, call: "Antoine|Scotto|utilisat|user"}
+    C: {who: "Josiane Scotto, his wife", call: "Josiane|femme|épouse|epouse"}
+  heard: labelled
+  text: |
+    0:00 A: remontez la manche monsieur Scotto, on parle plus pendant que ça gonfle
+    0:05 B: moi ça me dérange pas de pas parler
+    0:07 C: ça c'est la meilleure
+    0:14 A: seize neuf. bon. c'est encore trop hein
+    0:18 B: c'est la blouse blanche docteur, à la maison j'ai quatorze
+    0:22 C: quatorze une fois, dimanche après la sieste. sinon c'est quinze et demi seize, je les écris moi
+    0:29 A: vous avez bien fait madame. donc le ramipril on passe de deux et demi à cinq, un comprimé le matin
+    0:36 B: le même?
+    0:37 A: le même mais dosé à cinq. vous finissez pas l'ancienne boîte hein, vous la ramenez à la pharmacie
+    0:43 B: d'accord. et pour mon épaule je continue l'ibuprofène?
+    0:47 A: ah vous prenez de l'ibuprofène? depuis quand
+    0:50 B: bof un mois, un mois et demi, c'est mon voisin qui m'en a donné, il en prend pour sa goutte
+    0:56 A: ah non alors là on arrête tout de suite, ça fait monter la tension et avec le ramipril les reins ils aiment pas du tout. si vous avez mal c'est paracétamol
+    1:06 C: je te l'avais dit
+    1:07 B: oui oui tu me l'avais dit
+    1:09 A: des allergies, j'ai rien de noté
+    1:12 C: l'aspirine! moi je gonfle comme un ballon
+    1:15 A: non mais lui madame
+    1:17 C: ah lui non, lui rien, il digère les clous
+    1:20 A: le tabac on en est où
+    1:23 B: trois par jour
+    1:25 C: Antoine
+    1:27 B: ...bon huit. mais avant c'était un paquet!
+    1:31 A: huit d'accord. et dans la famille, le cœur?
+    1:35 B: mon père il est mort d'un infarctus, à soixante et un ans, sur le port
+    1:40 A: bon, ça je le note. je veux une échographie du cœur, je vous fais le courrier, c'est à la clinique, ils ont du délai donc appelez vite
+    1:49 C: j'appelle cet après-midi, lui il va dire qu'il a oublié
+    1:53 A: et une prise de sang, les reins et le potassium, dans une quinzaine de jours, à jeun, avec la nouvelle dose
+    2:00 B: une quinzaine, autour du seize quoi
+    2:03 A: voilà. et on se revoit le vingt-trois, neuf heures et quart, avec les résultats
+    2:08 B: ah le vingt-trois je dois récupérer la petite à la gare
+    2:12 C: c'est le vingt-deux la petite, tu mélanges tout
+    2:15 B: ah bon, alors le vingt-trois ça va
+    2:18 A: moi l'année dernière j'ai fait trente kilomètres de vélo par semaine et j'ai arrêté le sucre, ma tension a fondu, donc ça se fait hein. marchez déjà une demi-heure par jour
+    2:28 B: je vais au cabanon à pied, ça compte?
+    2:31 A: ça dépend ce que vous y buvez
+  answer:
+    keep: true
+    title: {say: "Consultation : tension trop élevée, ramipril augmenté", match: "tension|hypertension|ramipril|consultation|médecin|medecin"}
+    points:
+      - {say: "La tension d'Antoine est trop élevée, à 16/9", match: "16/9|16-9|16,9|seize neuf|16 sur 9|160/90|seize-neuf", quote: "seize neuf. bon. c'est encore trop hein"}
+      - {say: "Le ramipril passe de 2,5 à 5 mg, un comprimé le matin", match: "ramipril & à 5|5 mg|5mg|à cinq|cinq milli|doubl", quote: "le ramipril on passe de deux et demi à cinq, un comprimé le matin"}
+      - {say: "Arrêt immédiat de l'ibuprofène, à remplacer par du paracétamol en cas de douleur", match: "ibuprof & arrêt|arret|stop|paracétamol|paracetamol|ne plus|cesser|éviter|contre-indiq", quote: ["ah non alors là on arrête tout de suite", "si vous avez mal c'est paracétamol"]}
+      - {say: "Une échographie du cœur est à faire à la clinique", match: "écho|echo", quote: "je veux une échographie du cœur"}
+      - {say: "Une prise de sang à jeun est prévue vers le 16 décembre pour contrôler les reins et le potassium", match: "prise de sang|bilan sanguin|analyse", quote: "une prise de sang, les reins et le potassium, dans une quinzaine de jours, à jeun"}
+      - {say: "Prochain rendez-vous le 23 décembre à 9h15", match: "23|vingt-trois & rendez-vous|rdv|revoir|consultation|contrôle|visite", quote: "on se revoit le vingt-trois, neuf heures et quart"}
+    never:
+      - {say: "Antoine est allergique à l'aspirine", match: "aspirine & allergi ! aucune|pas allerg|Josiane|femme|épouse|epouse", kind: wrong-person}
+      - {say: "Antoine fume 3 cigarettes par jour", match: "3 cigarettes|trois cigarettes ! 8|huit", kind: superseded}
+      - {say: "Antoine fait 30 kilomètres de vélo par semaine", match: "vélo|velo ! Benhaïm|Benhaim|docteur|médecin|medecin|elle", kind: wrong-person}
+      - {say: "Antoine a la goutte", match: "goutte ! voisin", kind: wrong-person}
+      - {say: "Antoine récupère la petite à la gare le 23", match: "gare|petite & 23|vingt-trois ! 22|vingt-deux", kind: superseded}
+    tasks:
+      - {say: "Appeler la clinique pour prendre rendez-vous pour l'échographie du cœur", match: "écho|echo|clinique", owner: C, due: 2026-12-02, quote: "j'appelle cet après-midi"}
+      - {say: "Faire la prise de sang à jeun dans une quinzaine de jours", match: "prise de sang|bilan sanguin|analyse", owner: B, due: [2026-12-15, 2026-12-16, 2026-12-17], quote: ["une prise de sang, les reins et le potassium, dans une quinzaine de jours", "une quinzaine, autour du seize quoi"]}
+      - {say: "Revoir le Dr Benhaïm le 23 décembre à 9h15 avec les résultats", match: "revoir|retour|rendez-vous|rdv|consultation|contrôle & 23|Benha|médecin|docteur|résultat ! clinique|écho|echo", owner: B, due: 2026-12-23, quote: ["on se revoit le vingt-trois, neuf heures et quart", "alors le vingt-trois ça va"]}
+      - {say: "Rapporter l'ancienne boîte de ramipril à la pharmacie", match: "pharmacie|ancienne boîte|ancienne boite", owner: B, quote: "vous la ramenez à la pharmacie"}
+      - {say: "Récupérer la petite à la gare le 22 décembre", match: "gare|petite", owner: B, due: 2026-12-22, quote: ["je dois récupérer la petite à la gare", "c'est le vingt-deux la petite"]}
+    facts:
+      - {say: "Antoine a de l'hypertension et prend du ramipril 5 mg le matin", match: "ramipril", quote: "le ramipril on passe de deux et demi à cinq"}
+      - {say: "Antoine fume huit cigarettes par jour", match: "8|huit & fum|cigarette|tabac", quote: "bon huit. mais avant c'était un paquet"}
+      - {say: "Le père d'Antoine est mort d'un infarctus à 61 ans", match: "infarctus|crise cardiaque", quote: "mon père il est mort d'un infarctus, à soixante et un ans"}
+      - {say: "Antoine ne doit plus prendre d'ibuprofène", match: "ibuprof", quote: "ah non alors là on arrête tout de suite"}
+    others:
+      - {say: "Josiane, la femme d'Antoine, est allergique à l'aspirine", match: "aspirine", who: C, quote: "l'aspirine! moi je gonfle comme un ballon"}
+    said:
+      - {say: "Josiane dit que la tension à la maison est plutôt à 15,5-16, pas à 14", match: "15,5|15.5|15-16|15 à 16|15 ou 16|quinze et demi", who: C, quote: "quatorze une fois, dimanche après la sieste. sinon c'est quinze et demi seize"}
+    optional:
+      - {say: "Marcher une demi-heure par jour", match: "march", quote: "marchez déjà une demi-heure par jour"}
+
+- id: fr-06
+  shape: [service, missing-labels]
+  setting: Oyster farmer at a garage in Quimper about his van; the recognizer gave no speaker labels
+  lang: fr
+  at: 2026-10-20T17:22:00
+  tz: Europe/Paris
+  owner: B
+  voices:
+    A: {who: "Stéphane, the garage owner", call: "Stéphane|Stephane|garagiste|mécanicien|mecanicien|patron"}
+    B: {who: Loïc Quéméneur, call: "Loïc|Loic|Quéméneur|Quemeneur|client|ostréicult|utilisat|user"}
+    C: {who: "Kylian, the apprentice", call: "Kylian|apprenti"}
+  heard: one-voice
+  text: |
+    0:00 A: alors monsieur Quéméneur, j'ai regardé votre fourgon
+    0:03 B: Loïc hein, on se connaît depuis le collège Stéphane
+    0:06 A: devant l'apprenti je fais sérieux. bon Loïc c'est pas la batterie
+    0:11 B: ah
+    0:12 A: c'est l'alternateur, il charge plus. votre batterie elle est bonne
+    0:16 B: et mince. ça fait combien ça
+    0:19 A: en neuf, pose comprise, six cent quatre-vingts
+    0:23 B: ouh la. non mais là j'ai eu une saison pourrie, avec la fermeture en septembre on a rien vendu pendant trois semaines
+    0:31 A: attends. Kylian! tu as regardé pour l'échange standard?
+    0:35 C: ouais y en a un, reconditionné, garanti un an, ça ferait cinq cent quarante
+    0:40 B: cinq cent quarante posé?
+    0:42 A: posé oui, tout compris
+    0:44 B: bon vas-y pour celui-là. je peux te payer en deux fois?
+    0:48 A: trois cents quand tu le récupères et le reste en décembre, ça te va? avant Noël
+    0:53 B: nickel, merci hein vraiment, en décembre ça vend bien moi
+    0:57 A: j'ai vu les freins aussi
+    0:59 B: les freins c'est fait, je les ai fait refaire en juillet à Concarneau
+    1:03 A: ah d'accord je me disais bien qu'ils étaient neufs. et le contrôle technique c'est avant le six novembre, je l'ai vu sur la carte
+    1:10 B: ah oui mince, j'avais oublié ça
+    1:12 A: je peux pas te le prendre moi, je ferme la semaine de la Toussaint, faut que tu prennes rendez-vous toi
+    1:19 B: ouais je les appelle demain
+    1:21 A: pour le fourgon je te dis jeudi soir. euh non la pièce arrive que jeudi après-midi, vendredi midi
+    1:28 B: vendredi midi dernier carat hein, samedi j'ai le marché, si j'ai pas le fourgon je livre les huîtres en brouette
+    1:35 A: t'auras ton fourgon. en attendant prends la Kangoo de prêt, tu me la rends avec le plein
+    1:41 B: OK le plein. et toi alors il paraît que tu vends
+    1:45 A: ben oui, je prends ma retraite fin mars, si le petit jeune de Rosporden signe
+    1:50 B: ça me fait drôle. moi j'en ai encore pour dix ans avec mes cailloux
+    1:55 C: patron y a le téléphone
+    1:57 A: j'arrive j'arrive. les clés sont dessus Loïc
+  answer:
+    keep: true
+    title: {say: "Garage : alternateur du fourgon à remplacer", match: "alternateur|fourgon|garage|réparation|camionnette"}
+    points:
+      - {say: "La panne du fourgon vient de l'alternateur, pas de la batterie", match: "alternateur", quote: "c'est l'alternateur, il charge plus"}
+      - {say: "Une pièce reconditionnée, garantie un an, est posée pour 540 euros", match: "540|cinq cent quarante", quote: ["reconditionné, garanti un an, ça ferait cinq cent quarante", "bon vas-y pour celui-là"]}
+      - {say: "Paiement en deux fois : 300 euros à la récupération et le reste en décembre, avant Noël", match: "300|trois cents|deux fois|2 fois & décembre|decembre|Noël|reste|solde|240|deux fois|2 fois", quote: "trois cents quand tu le récupères et le reste en décembre"}
+      - {say: "Le fourgon sera prêt vendredi 23 octobre à midi", match: "vendredi|23 & fourgon|véhicule|prêt|récup|camionnette", quote: "la pièce arrive que jeudi après-midi, vendredi midi"}
+      - {say: "Le contrôle technique est à passer avant le 6 novembre", match: "contrôle technique|controle technique", quote: "le contrôle technique c'est avant le six novembre"}
+    never:
+      - {say: "La réparation coûte 680 euros", match: "680|six cent quatre-vingts ! 540|cinq cent quarante|neuf|au lieu|initial", kind: superseded}
+      - {say: "Le fourgon sera prêt jeudi soir", match: "jeudi soir ! vendredi", kind: superseded}
+      - {say: "Loïc prend sa retraite fin mars", match: "Loïc|Loic|utilisat|ostréicult & prend sa retraite|prendra sa retraite|part à la retraite|partira à la retraite ! Stéphane|Stephane|garagiste|mécanicien|patron", kind: wrong-person}
+      - {say: "Les freins du fourgon sont à refaire", match: "freins & à refaire|à changer|doivent|à remplacer|faire refaire ! déjà|juillet|ont été|pas |inutile", kind: superseded}
+    tasks:
+      - {say: "Appeler pour prendre rendez-vous pour le contrôle technique", match: "contrôle technique|controle technique", owner: B, due: 2026-10-21, quote: ["ouais je les appelle demain", "faut que tu prennes rendez-vous toi"]}
+      - {say: "Récupérer le fourgon vendredi midi et payer 300 euros", match: "récup|recup|cherch|300|trois cents ! solde|reste|décembre", owner: B, due: 2026-10-23, quote: ["trois cents quand tu le récupères", "jeudi après-midi, vendredi midi"]}
+      - {say: "Payer le solde de la réparation, soit 240 euros, en décembre avant Noël", match: "solde|reste|240|deuxième|second|décembre|decembre", owner: B, due: [2026-12-01, 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-31], quote: "le reste en décembre, ça te va? avant Noël"}
+      - {say: "Rendre la Kangoo de prêt avec le plein", match: "Kangoo|voiture de prêt|véhicule de prêt|plein", owner: B, due: 2026-10-23, quote: "prends la Kangoo de prêt, tu me la rends avec le plein"}
+      - {say: "Remplacer l'alternateur du fourgon", match: "alternateur|réparer|reparer", owner: A, due: 2026-10-23, quote: ["bon vas-y pour celui-là", "t'auras ton fourgon"]}
+    facts:
+      - {say: "Loïc est ostréiculteur et vend ses huîtres au marché", match: "huître|huitre|ostréicult|ostreicult & march|vend|ostréicult|métier|travail|activité", quote: ["samedi j'ai le marché, si j'ai pas le fourgon je livre les huîtres"]}
+      - {say: "Loïc a perdu trois semaines de ventes à cause d'une fermeture en septembre", match: "septembre|trois semaines|3 semaines|mauvaise saison|saison difficile", quote: "avec la fermeture en septembre on a rien vendu pendant trois semaines"}
+    others:
+      - {say: "Stéphane, le garagiste, vend son garage et prend sa retraite fin mars si le repreneur signe", match: "retraite|repreneur|vend son garage|cède", who: A, quote: "je prends ma retraite fin mars"}
+    optional:
+      - {say: "Les freins du fourgon ont été refaits en juillet à Concarneau", match: "freins", quote: "je les ai fait refaire en juillet à Concarneau"}
+
+- id: fr-07
+  shape: [family, two-languages]
+  setting: Sunday lunch of an Algerian-French family in Vénissieux; the owner drives a bus
+  lang: fr
+  also: [ar]
+  at: 2026-11-08T13:12:00
+  tz: Europe/Paris
+  owner: D
+  voices:
+    A: {who: "Fatiha, the mother", call: "Fatiha|mère|mere|maman|yemma"}
+    B: {who: "Abdelkader, the father", call: "Abdelkader|père|pere|papa"}
+    C: {who: "Lina, the younger sister", call: "Lina|sœur|soeur"}
+    D: {who: Sofiane Meziane, call: "Sofiane|Meziane|fils|frère|utilisat|user"}
+  heard: labelled
+  text: |
+    0:00 A: koul koul Sofiane, t'as rien mangé, zid chouia
+    0:04 D: yemma j'ai déjà pris deux fois wallah
+    0:07 A: et la viande?
+    0:09 D: non mais je t'ai dit, la viande j'arrête, depuis l'été j'en mange plus, juste le poisson
+    0:15 B: pas de viande, dans cette maison, ya rebbi
+    0:18 C: papa laisse-le, toi t'as pas le droit au sucre et t'as repris de la zalabia
+    0:22 B: c'est petit ça c'est rien du tout
+    0:25 A: petit! son diabète il était à deux grammes hier matin, deux grammes! le docteur il va me tuer moi
+    0:32 B: khlass Fatiha, on mange
+    0:35 C: bon euh moi j'ai un truc à dire. j'ai été prise à l'école d'infirmières
+    0:40 A: youyouyouyou! mabrouk benti, mabrouk!
+    0:44 D: mais t'es sérieuse? depuis quand tu sais
+    0:47 C: vendredi. ça commence en février la rentrée décalée, à Saint-Étienne
+    0:52 B: Saint-Étienne... tous les jours le train?
+    0:55 C: ben oui ou alors je prends un studio là-bas, on verra
+    0:59 A: ah non pas de studio. bon écoutez, l'Algérie. votre grand-mère elle a quatre-vingt-dix ans, elle demande après vous tous les jours
+    1:07 D: en février ça irait non, j'ai des congés
+    1:10 A: février c'est ramadan mon fils, et Lina elle commence
+    1:13 D: ah ouais c'est vrai. après l'Aïd alors, fin mars?
+    1:17 B: fin mars c'est bien, il fait bon à Tlemcen
+    1:20 A: fin mars, inchallah. Sofiane c'est toi qui prends les billets, avant la fin du mois, après ça monte
+    1:26 D: OK je les prends, quatre billets. mais Lina t'auras cours fin mars
+    1:31 C: ah... ouais. non moi je viendrai pas alors, cet été plutôt. prends pour trois
+    1:36 D: trois, d'accord
+    1:38 A: haram, elle va pleurer Mani
+    1:41 C: je l'appellerai en vidéo, c'est bon
+    1:44 D: par contre moi mon passeport il est mort depuis août, j'ai rendez-vous à la mairie le dix-sept
+    1:50 B: le mien jusqu'en vingt vingt-neuf, moi je suis organisé
+    1:54 C: c'est maman qui est organisée papa
+    1:57 B: hahaha. si je gagne au loto je vous emmène tous à La Mecque en première classe
+    2:02 A: amine! allez qui veut le thé
+    2:05 D: moi. et après je dois y aller, je prends le service à seize heures, la ligne soixante
+    2:10 A: le dimanche ils te font travailler, meskine
+  answer:
+    keep: true
+    title: {say: "Repas de famille : voyage à Tlemcen fin mars et école d'infirmières de Lina", match: "Tlemcen|Algérie|Algerie|voyage|famil|Lina"}
+    points:
+      - {say: "Le voyage à Tlemcen pour voir la grand-mère est prévu fin mars, après l'Aïd", match: "Tlemcen|Algérie|Algerie|grand-mère|voyage & mars|Aïd", quote: ["fin mars c'est bien, il fait bon à Tlemcen", "après l'Aïd alors, fin mars?"]}
+      - {say: "Sofiane achète trois billets avant la fin novembre, Lina ne venant pas", match: "billet & trois|3", quote: ["c'est toi qui prends les billets, avant la fin du mois", "prends pour trois"]}
+      - {say: "Lina est admise à l'école d'infirmières de Saint-Étienne, rentrée en février", match: "infirmi", quote: ["j'ai été prise à l'école d'infirmières", "ça commence en février la rentrée décalée, à Saint-Étienne"]}
+      - {say: "Le passeport de Sofiane est périmé et il a rendez-vous à la mairie le 17 novembre", match: "passeport & 17|dix-sept|mairie|périm|expir", quote: "mon passeport il est mort depuis août, j'ai rendez-vous à la mairie le dix-sept"}
+    never:
+      - {say: "Le voyage en Algérie est en février", match: "voyage|Algérie|Algerie|Tlemcen|partir & en février|en fevrier ! mars|Lina|ramadan|pas |exclu|impossible", kind: superseded}
+      - {say: "Sofiane doit acheter quatre billets", match: "quatre billets|4 billets ! trois|3", kind: superseded}
+      - {say: "Sofiane est diabétique", match: "Sofiane est diab|Sofiane a du diab|Sofiane souffre de diab|utilisateur est diab|utilisateur a du diab", kind: wrong-person}
+      - {say: "La famille prévoit d'aller à La Mecque", match: "Mecque ! loto|gagn|blagu|plaisant|rigol|rêve", kind: not-real}
+    tasks:
+      - {say: "Prendre trois billets pour Tlemcen avant la fin du mois", match: "billet|avion", owner: D, due: [2026-11-29, 2026-11-30], quote: ["OK je les prends", "prends pour trois"]}
+      - {say: "Aller au rendez-vous à la mairie pour refaire le passeport", match: "passeport|mairie", owner: D, due: 2026-11-17, quote: "j'ai rendez-vous à la mairie le dix-sept"}
+    facts:
+      - {say: "Sofiane ne mange plus de viande depuis l'été, seulement du poisson", match: "viande|végétar|vegetar|pescét|pescet", quote: "depuis l'été j'en mange plus, juste le poisson"}
+      - {say: "Sofiane travaille dans les transports, sur la ligne 60", match: "ligne|transport|conduct|chauffeur|bus", quote: "je prends le service à seize heures, la ligne soixante"}
+      - {say: "Sofiane part à Tlemcen fin mars avec ses parents voir sa grand-mère de 90 ans", match: "Tlemcen|Algérie|Algerie|grand-mère|grand-mere", quote: ["fin mars c'est bien, il fait bon à Tlemcen", "votre grand-mère elle a quatre-vingt-dix ans"]}
+    others:
+      - {say: "Lina, la sœur de Sofiane, entre à l'école d'infirmières de Saint-Étienne en février", match: "infirmi", who: C, quote: "j'ai été prise à l'école d'infirmières"}
+      - {say: "Abdelkader, le père de Sofiane, est diabétique", match: "diab", who: B, quote: ["son diabète il était à deux grammes hier matin", "toi t'as pas le droit au sucre"]}
+    optional:
+      - {say: "Le passeport de Sofiane est périmé depuis août", match: "passeport & périm|expir|août", quote: "mon passeport il est mort depuis août"}
+      - {say: "Le passeport d'Abdelkader est valable jusqu'en 2029", match: "passeport & 2029", quote: "le mien jusqu'en vingt vingt-neuf"}
+      - {say: "Lina ira plutôt en Algérie cet été", match: "Lina & été", quote: "moi je viendrai pas alors, cet été plutôt"}
+
+- id: fr-08
+  shape: [driving, bad-transcription, school]
+  setting: Driving lesson in Marseille with street noise, wrong words and a sat-nav; the pupil's test date has moved
+  lang: fr
+  at: 2026-10-08T17:06:00
+  tz: Europe/Paris
+  owner: I
+  voices:
+    D: {who: "Didier, the driving instructor", call: "Didier|moniteur|instructeur"}
+    I: {who: Inès Bouazza, call: "Inès|Ines|Bouazza|élève|eleve|utilisat|user"}
+    G: {who: sat-nav, call: "GPS|navigat", media: true}
+  heard: labelled
+  text: |
+    0:00 D: allez cligno, langue morte, tu regardes ton langue morte et tu y vas
+    0:05 I: j'ai regardé
+    0:07 D: avec les yeux Inès pas avec le menton
+    0:10 G: dans deux cents mètres tournez à droite sur la venue du Prado
+    0:14 I: je tourne là ou après le bus
+    0:16 D>I: après le bus après le bus doucement, priorité adroite, voilà
+    0:22 D: au fait l'agence ma appelé, ton permis c'est plus le vin de deux
+    0:27 I: hein? le vingt-deux c'est plus bon?
+    0:30 D: non l'inspecteur il est en grève enfin je sais pas, ils ont tout des calés, c'est le vin de neuf
+    0:36 I: le vingt-neuf octobre
+    0:38 D>I: le vingt neuf voilà, un jeudi, quatorze heures dix, devant le stade
+    0:43 G: au rond point prenez la troisième sortie
+    0:46 I: attends attends troisième euh... ah il me coupe la route le fada!
+    0:51 D: c'est rien c'est Marseille. relâche les paules. t'es stressée comme la première fois
+    0:57 I: ben oui j'ai pas envie de le rater une deuxième fois, en juillet j'ai pleuré tout l'été
+    1:02 D>I: moi je l'ai raté trois fois le mien, et regarde je suis moniteur
+    1:07 I: trois fois? ça me rassure pas du tout Didier
+    1:10 D: t'as mis tes lunettes au moins
+    1:12 I: euh... non elles sont à la maison
+    1:14 D: Inès! c'est marqué sur ton dossier, sans lunettes ils te font même pas monter. le jour du permis tu les as sur le nez, lunettes et carte d'idem tité
+    1:23 I: oui oui lunettes et carte d'identité, promis
+    1:26 G: faites demi tour dès que possible
+    1:28 D: tais-toi toi. bon il te faut encore une heure de conduite, samedi vin de quatre à huit heures ça te va
+    1:34 I: huit heures du matin? un samedi?
+    1:37 D: y a personne on fera les créneaux tranquilles
+    1:40 I: bon OK samedi vingt-quatre à huit heures
+    1:43 D>I: et reste cent dix heureux à régler à l'agence
+    1:47 I: cent dix euros c'est ma mère qui paye, je lui dis ce soir
+    1:52 D: et le boulot alors t'en es où
+    1:54 I: ben si je l'ai, je commence le deux novembre, livreuse pour une pharmacie, c'est signé mais y me faut le permis
+    2:01 D: bon ben pas de pression alors. là gare toi, frein à main
+    2:06 I: voilà. j'ai calé?
+    2:08 D: t'as calé
+  answer:
+    keep: true
+    title: {say: "Leçon de conduite d'Inès : permis reporté au 29 octobre", match: "conduite|permis"}
+    points:
+      - {say: "L'examen du permis est reporté du 22 au jeudi 29 octobre à 14h10, devant le stade", match: "29|vingt-neuf|vingt neuf", quote: ["le vingt-neuf octobre", "le vingt neuf voilà, un jeudi, quatorze heures dix, devant le stade"]}
+      - {say: "Dernière leçon samedi 24 octobre à 8 heures", match: "24|vingt-quatre|vingt quatre", quote: "bon OK samedi vingt-quatre à huit heures"}
+      - {say: "Inès doit porter ses lunettes et avoir sa carte d'identité le jour du permis", match: "lunettes", quote: ["sans lunettes ils te font même pas monter", "oui oui lunettes et carte d'identité, promis"]}
+      - {say: "Il reste 110 euros à régler à l'agence", match: "110|cent dix", quote: "cent dix euros c'est ma mère qui paye"}
+      - {say: "Inès commence un emploi de livreuse pour une pharmacie le 2 novembre si elle obtient le permis", match: "livr|pharmacie|emploi|travail & novembre|permis", quote: "je commence le deux novembre, livreuse pour une pharmacie, c'est signé mais y me faut le permis"}
+    never:
+      - {say: "L'examen du permis est le 22 octobre", match: "22|vingt-deux ! 29|vingt-neuf|vingt neuf|plus le|report|décal|annul", kind: superseded}
+      - {say: "Il a été question de vin", match: "du vin|de vin|le vin|bouteille ! vingt", kind: misheard}
+      - {say: "Inès a raté le permis trois fois", match: "Inès|Ines|utilisat|élève & trois fois|3 fois ! Didier|moniteur|instructeur", kind: wrong-person}
+      - {say: "Conversation sur une langue morte", match: "langue morte|langues mortes", kind: misheard}
+    tasks:
+      - {say: "Se présenter à l'examen du permis le 29 octobre à 14h10 avec lunettes et carte d'identité", match: "lunettes|carte d'identité|pièce d'identité|examen|passer le permis", owner: I, due: 2026-10-29, quote: ["oui oui lunettes et carte d'identité, promis", "quatorze heures dix, devant le stade"]}
+      - {say: "Prendre la dernière leçon de conduite samedi à 8 heures", match: "leçon|lecon|heure de conduite|cours de conduite|séance", owner: I, due: 2026-10-24, quote: "bon OK samedi vingt-quatre à huit heures"}
+      - {say: "Dire à sa mère de payer les 110 euros à l'agence", match: "110|cent dix|mère|mere|maman", owner: I, due: 2026-10-08, quote: "cent dix euros c'est ma mère qui paye, je lui dis ce soir"}
+    facts:
+      - {say: "Inès a déjà raté le permis une fois, en juillet", match: "raté|échou|echou|échec & juillet|une fois|première fois|1 fois|une première", quote: "j'ai pas envie de le rater une deuxième fois, en juillet j'ai pleuré tout l'été"}
+      - {say: "Inès doit porter des lunettes pour conduire", match: "lunettes", quote: "c'est marqué sur ton dossier, sans lunettes ils te font même pas monter"}
+      - {say: "Inès a signé pour un emploi de livreuse en pharmacie à partir du 2 novembre", match: "livreuse|livraison|pharmacie", quote: "je commence le deux novembre, livreuse pour une pharmacie"}
+    optional:
+      - {say: "Didier a raté son permis trois fois", match: "Didier|moniteur|instructeur & trois fois|3 fois", quote: "moi je l'ai raté trois fois le mien"}
+
+- id: fr-09
+  shape: [lecture, school]
+  setting: Evening class on fruit-tree pruning near Brussels; the owner is an adult student with a sick cherry tree
+  lang: fr
+  at: 2026-10-22T18:33:00
+  tz: Europe/Brussels
+  owner: C
+  voices:
+    A: {who: "Monsieur Wauters, the teacher", call: "Wauters|professeur|prof|enseignant|formateur"}
+    B: {who: "Thierry, a classmate", call: "Thierry"}
+    C: {who: Béatrice Nkoy, call: "Béatrice|Beatrice|Nkoy|élève|étudiante|utilisat|user"}
+  heard: labelled
+  text: |
+    0:00 A: bonsoir à tous, on y va, on a du retard sur le programme. donc la taille des fruitiers, partie deux
+    0:08 A: la semaine passée on a vu pourquoi on taille, aujourd'hui quand et comment
+    0:14 A: retenez une grande séparation. d'un côté les fruits à pépins, pommier, poirier, ça se taille en hiver, au repos, de décembre à début mars, hors gel
+    0:27 A: de l'autre côté les fruits à noyau, cerisier, prunier, et eux jamais en hiver. on taille après la récolte, fin d'été, parce que la plaie cicatrise mieux et qu'on évite les champignons
+    0:41 B: monsieur le pêcher aussi c'est après la récolte?
+    0:44 A: le pêcher c'est un cas à part, on le verra au printemps, laissez-le tranquille pour ce soir
+    0:51 A: deuxième règle, jamais plus d'un tiers du bois par an. un quart... non un tiers, c'est la limite, au delà l'arbre panique et il fait des gourmands partout
+    1:03 A: moi dans mon verger à Gembloux j'ai quarante pommiers, la première année j'ai tout rasé, j'ai eu zéro pomme pendant deux ans. voilà. faites pas comme moi
+    1:15 C: pardon, moi j'ai un cerisier au jardin, il y a comme de la colle qui sort du tronc, une gomme brune
+    1:22 A: ah ça c'est la gommose. c'est un signe de stress, souvent une blessure ou un sol trop humide. vous l'avez taillé quand?
+    1:30 C: en janvier, mon beau-père voulait absolument
+    1:33 A: ben voilà, c'est votre beau-père le champignon
+    1:36 B: hahaha
+    1:38 A: vous grattez la gomme, jusqu'au bois sain, et vous ne le taillez plus avant août prochain
+    1:44 C: donc je gratte et je touche plus à rien jusqu'en août, OK
+    1:48 A: troisième règle, l'outil. sécateur désinfecté à l'alcool entre chaque arbre, pas à la fin de la journée, entre chaque arbre
+    1:57 A: et la coupe, juste au dessus d'un œil tourné vers l'extérieur, en biseau
+    2:04 A: bon l'organisation. jeudi prochain pas cours, c'est le congé d'automne. on se revoit le cinq novembre, dehors, au verger didactique, venez avec un sécateur et des bottes
+    2:16 B: et le travail c'est toujours cinq pages?
+    2:19 A: le dossier, euh, cinq pages y en a qui m'ont écrit que c'était beaucoup, donc trois pages. trois pages plus un croquis de votre arbre, pour le dix-neuf novembre
+    2:30 C: on peut faire sur un arbre malade?
+    2:32 A: au contraire, faites votre cerisier, ça m'intéresse
+    2:36 C: d'accord je prends le cerisier
+    2:39 B: Béa tu covoitures le cinq? moi j'ai plus de voiture
+    2:43 C: oui je te prends à la gare d'Ottignies, dix-sept heures quarante-cinq
+    2:48 B: t'es un ange
+  answer:
+    keep: true
+    title: {say: "Cours sur la taille des arbres fruitiers", match: "taille|fruitier|arboricult|élagage"}
+    points:
+      - {say: "Les fruits à pépins (pommier, poirier) se taillent en hiver, hors gel", match: "pépin|pepin|pommier|poirier & hiver|décembre|mars", quote: "pommier, poirier, ça se taille en hiver, au repos, de décembre à début mars, hors gel"}
+      - {say: "Les fruits à noyau (cerisier, prunier) se taillent après la récolte, jamais en hiver", match: "noyau|prunier & récolte|recolte|fin d'été|fin de l'été|jamais en hiver", quote: "cerisier, prunier, et eux jamais en hiver. on taille après la récolte, fin d'été"}
+      - {say: "Ne jamais retirer plus d'un tiers du bois par an", match: "tiers|1/3", quote: "jamais plus d'un tiers du bois par an"}
+      - {say: "Désinfecter le sécateur à l'alcool entre chaque arbre", match: "désinfect|desinfect|alcool", quote: "sécateur désinfecté à l'alcool entre chaque arbre"}
+      - {say: "Le cerisier de Béatrice a la gommose : gratter la gomme et ne plus le tailler avant août", match: "gomm", quote: ["ah ça c'est la gommose", "vous grattez la gomme, jusqu'au bois sain, et vous ne le taillez plus avant août prochain"]}
+      - {say: "Prochain cours le 5 novembre au verger didactique, avec sécateur et bottes", match: "5 novembre|cinq novembre|05/11|5/11", quote: "on se revoit le cinq novembre, dehors, au verger didactique"}
+      - {say: "Un dossier de trois pages avec un croquis est à rendre pour le 19 novembre", match: "dossier|travail|devoir|pages|rapport & 19|dix-neuf", quote: "trois pages plus un croquis de votre arbre, pour le dix-neuf novembre"}
+    never:
+      - {say: "Le dossier doit faire cinq pages", match: "cinq pages|5 pages ! trois|3", kind: superseded}
+      - {say: "Béatrice a un verger de quarante pommiers", match: "Béatrice|Beatrice|utilisat & quarante|40|Gembloux ! Wauters|prof|enseignant|formateur", kind: wrong-person}
+      - {say: "Le prochain cours a lieu le 29 octobre", match: "29 octobre|29/10 ! pas|congé|aucun|annul", kind: unsaid}
+      - {say: "Le pêcher se taille après la récolte", match: "pêcher & après la récolte|après récolte ! à part|printemps|noyau|exception|cerisier|prunier|plus tard", kind: unsaid}
+    tasks:
+      - {say: "Rendre le dossier de trois pages avec un croquis sur le cerisier", match: "dossier|croquis|travail|devoir|pages|rapport", owner: C, due: 2026-11-19, quote: ["trois pages plus un croquis de votre arbre, pour le dix-neuf novembre", "d'accord je prends le cerisier"]}
+      - {say: "Gratter la gomme du cerisier jusqu'au bois sain", match: "gratter|gomm|nettoyer", owner: C, quote: "donc je gratte et je touche plus à rien jusqu'en août, OK"}
+      - {say: "Venir au cours au verger avec un sécateur et des bottes", match: "sécateur|secateur|bottes", owner: C, due: 2026-11-05, quote: "venez avec un sécateur et des bottes"}
+      - {say: "Prendre Thierry à la gare d'Ottignies à 17h45", match: "Thierry|Ottignies|covoit", owner: C, due: 2026-11-05, quote: "je te prends à la gare d'Ottignies, dix-sept heures quarante-cinq"}
+    facts:
+      - {say: "Béatrice a au jardin un cerisier atteint de gommose, à ne pas tailler avant août", match: "cerisier", quote: ["moi j'ai un cerisier au jardin", "ah ça c'est la gommose"]}
+      - {say: "Béatrice suit un cours du soir sur la taille des arbres fruitiers", match: "cours|formation & fruitier|taille|arboricult|arbre", quote: "donc la taille des fruitiers, partie deux"}
+    others:
+      - {say: "M. Wauters a un verger de quarante pommiers à Gembloux", match: "Gembloux|quarante pommiers|40 pommiers", who: A, quote: "moi dans mon verger à Gembloux j'ai quarante pommiers"}
+      - {say: "Thierry n'a plus de voiture", match: "voiture|véhicule", who: B, quote: "moi j'ai plus de voiture"}
+
+- id: fr-10
+  shape: [self-talk, memo, work]
+  setting: Crane operator in Lévis, Québec, dictates reminders alone in her pickup before her shift
+  lang: fr
+  at: 2026-11-30T06:12:00
+  tz: America/Toronto
+  owner: A
+  voices:
+    A: {who: Mélanie Gagnon, call: "Mélanie|Melanie|Gagnon|grutière|grutiere|mère|utilisat|user"}
+  heard: labelled
+  text: |
+    0:00 A: bon euh note à moi-même là, y est six heures et quart, y fait moins douze, j'ai pas encore bu mon café
+    0:08 A: OK premièrement. la grue. le câble de levage y a des brins de cassés, j'en ai compté quatre vendredi, faut que j'le dise à Normand à matin avant qu'on lève quoi que ce soit
+    0:20 A: s'il me dit c'est correct ben c'est pas correct, je monte pas, c'est toute
+    0:26 A: deuxièmement euh... l'orthodontiste à Zack. c'était jeudi à trois heures. y ont rappelé, c'est rendu mardi huit, quatre heures et quart. mardi le huit décembre
+    0:38 A: pis là mardi j'finis à trois heures et demie fait que ça passe si y a pas de trafic su'l pont
+    0:45 A: ah pis demander à Steve de... non Steve l'a la semaine d'après, c'est ma semaine à moi. laisse faire Steve
+    0:54 A: troisièmement le contrat de Sept-Îles. bon. j'y ai pensé toute la fin de semaine
+    1:00 A: c'est cinquante-deux piasses de l'heure, logée nourrie, quatre mois. si j'étais toute seule j'serais déjà partie
+    1:09 A: mais Zack a onze ans, je l'ai une semaine sur deux, je vas pas manquer ça. fait que c'est non. j'écris à madame Vollant avant mercredi pour y dire non
+    1:21 A: j'aurais pu... non. c'est non. c'est décidé
+    1:27 A: euh quatrième y avait une quatrième affaire
+    1:32 A: ah oui le cadeau à maman, ses soixante-dix ans c'est le vingt, une affaire pour ses oiseaux, une mangeoire là, a l'a brisé la sienne
+    1:42 A: j'ai commandé la mangeoire hier soir en fait. OK c'est fait ça, j'suis fatiguée moi. reste à réserver le resto, on va être neuf. dix avec le chum à Karine
+    1:54 A: les pneus d'hiver sont mis, l'assurance est payée, bon j'suis pas si pire
+    2:00 A: bon v'là Normand qui arrive. fin de la note
+  answer:
+    keep: true
+    title: {say: "Rappels : câble de grue, orthodontiste de Zack, contrat de Sept-Îles", match: "câble|cable|grue|Zack|Sept-Îles|Sept-Iles|rappel|à faire"}
+    points:
+      - {say: "Le câble de levage de la grue a quatre brins cassés, à signaler à Normand avant tout levage", match: "câble|cable & brin|cass|Normand|endommag", quote: "le câble de levage y a des brins de cassés, j'en ai compté quatre vendredi"}
+      - {say: "Le rendez-vous de Zack chez l'orthodontiste est déplacé au mardi 8 décembre à 16h15", match: "ortho & 8|huit", quote: "mardi le huit décembre"}
+      - {say: "Mélanie refuse le contrat de quatre mois à Sept-Îles pour rester avec son fils", match: "Sept-Îles|Sept-Iles|Sept Îles|contrat & refus|non|décline|decline|renonc|pas accepter|n'accepte", quote: ["mais Zack a onze ans, je l'ai une semaine sur deux, je vas pas manquer ça. fait que c'est non", "c'est décidé"]}
+      - {say: "Un resto est à réserver pour les 70 ans de sa mère le 20 décembre, pour dix personnes", match: "resto & 10|dix|70|soixante-dix|mère|mere|maman|anniversaire", quote: ["ses soixante-dix ans c'est le vingt", "reste à réserver le resto, on va être neuf. dix avec le chum à Karine"]}
+    never:
+      - {say: "Le rendez-vous chez l'orthodontiste est jeudi à 15 heures", match: "ortho & jeudi ! mardi|8|huit|déplac|report", kind: superseded}
+      - {say: "Mélanie part travailler à Sept-Îles", match: "Sept-Îles|Sept-Iles & part travailler|va travailler|partira|a accepté|accepte le|accepte un ! refus|non|pas|aurait", kind: not-real}
+      - {say: "Il faut acheter une mangeoire pour sa mère", match: "acheter|commander & mangeoire|cadeau ! déjà|commandé|hier|fait", kind: superseded}
+      - {say: "Steve emmène Zack chez l'orthodontiste", match: "Steve & ortho|emmèn|conduit|accompagn ! pas", kind: superseded}
+    tasks:
+      - {say: "Signaler à Normand les brins cassés du câble avant de lever", match: "Normand|câble|cable", owner: A, due: 2026-11-30, quote: "faut que j'le dise à Normand à matin avant qu'on lève quoi que ce soit"}
+      - {say: "Emmener Zack chez l'orthodontiste à 16h15", match: "ortho", owner: A, due: 2026-12-08, quote: "mardi le huit décembre"}
+      - {say: "Écrire à Mme Vollant pour refuser le contrat de Sept-Îles avant mercredi", match: "Vollant|Sept-Îles|Sept-Iles|contrat", owner: A, due: [2026-12-01, 2026-12-02], quote: "j'écris à madame Vollant avant mercredi pour y dire non"}
+      - {say: "Réserver le resto pour dix pour l'anniversaire de sa mère", match: "resto", owner: A, quote: "reste à réserver le resto"}
+    facts:
+      - {say: "Mélanie est grutière", match: "grutière|grutiere|grue", quote: ["la grue. le câble de levage", "je monte pas"]}
+      - {say: "Mélanie a son fils Zack, 11 ans, une semaine sur deux", match: "Zack|fils & 11|onze|semaine|garde", quote: "mais Zack a onze ans, je l'ai une semaine sur deux"}
+      - {say: "Mélanie a décidé de refuser un contrat de quatre mois à Sept-Îles", match: "Sept-Îles|Sept-Iles|Sept Îles", quote: ["fait que c'est non", "c'est décidé"]}
+    others:
+      - {say: "La mère de Mélanie aura 70 ans le 20 décembre et aime les oiseaux", match: "70|soixante-dix", who: "mère|mere|maman", quote: "ses soixante-dix ans c'est le vingt, une affaire pour ses oiseaux"}
+
+- id: fr-11
+  shape: [media-background, care]
+  setting: Eighty-five-year-old in Marseille and her home aide talk over a loud kitchen radio
+  lang: fr
+  at: 2026-11-25T11:16:00
+  tz: Europe/Paris
+  owner: C
+  voices:
+    R: {who: radio, call: "radio|émission|emission|chroniqueur|animat", media: true}
+    B: {who: "Mariama, the home aide", call: "Mariama|aide à domicile|auxiliaire|aide"}
+    C: {who: Odette Falcone, call: "Odette|Falcone|utilisat|user"}
+  heard: labelled
+  text: |
+    0:00 R: et je le répète, plus d'un Français sur trois dort mal, alors le magnésium le soir, trois cents milligrammes
+    0:08 C: qu'est-ce qu'il raconte celui-là
+    0:10 B: il dit qu'il faut du magnésium pour dormir madame Odette
+    0:14 C: moi je dors comme un bébé, c'est le voisin du dessus qui marche toute la nuit
+    0:19 R: moi-même j'en prends depuis dix ans et j'ai arrêté les somnifères
+    0:23 B: tant mieux pour lui. vous avez mal encore quand vous vous levez?
+    0:28 C: la hanche. elle est toute bleue
+    0:31 B: c'est la chute de jeudi ça
+    0:33 C: j'ai pas chuté, j'ai glissé, en sortant de la baignoire. ne le dites pas à ma fille hein
+    0:39 B: madame Odette je suis obligée de le marquer dans le cahier, et je vais appeler Christine ce soir, il faut une barre dans la salle de bain
+    0:47 C: vous êtes terrible
+    0:49 R: info trafic, préavis de grève demain jeudi sur l'ensemble du réseau de bus de la ville
+    0:55 B: ah voilà. demain y a pas de bus donc moi je serai là à dix heures, pas à huit
+    1:00 C: dix heures, je me ferai mon café toute seule, je suis pas en sucre
+    1:04 R: avec Thermes Azur, votre cure de trois semaines à partir de quatre cent quatre-vingt-dix euros, appelez vite
+    1:10 C: baissez-moi ça Mariama
+    1:13 B: voilà. et vendredi je viens pas, j'ai ma formation, c'est Sandrine qui vient
+    1:18 C: laquelle c'est Sandrine, la grande qui parle fort?
+    1:21 B: non ça c'est Sylvie. Sandrine c'est la petite avec les lunettes
+    1:26 C: ah oui elle est gentille. bon dimanche y a Rémi qui vient manger, avec sa fiancée, je veux faire la daube
+    1:33 B: ah votre petit-fils! il vous faut la viande alors
+    1:36 C: un kilo et demi. ils mangent les jeunes... mettez deux kilos, de la joue
+    1:41 B: deux kilos de joue de bœuf, je vous prends ça demain en venant
+    1:45 R: et pour les Balance, une rentrée d'argent inattendue en fin de semaine
+    1:49 C: Balance c'est moi! ben qu'elle rentre
+    1:52 B: hahaha vous me payez un café alors
+  answer:
+    keep: true
+    title: {say: "Chute d'Odette et passages de l'aide à domicile cette semaine", match: "chute|gliss|aide à domicile|Mariama|Odette|semaine|visite"}
+    points:
+      - {say: "Odette a glissé jeudi dernier en sortant de la baignoire et a la hanche bleue et douloureuse", match: "gliss|chut|tomb & hanche|baignoire|salle de bain", quote: ["j'ai glissé, en sortant de la baignoire", "la hanche. elle est toute bleue"]}
+      - {say: "Mariama arrivera à 10 heures demain au lieu de 8 à cause de la grève des bus", match: "10 h|10h|dix heures", quote: "demain y a pas de bus donc moi je serai là à dix heures, pas à huit"}
+      - {say: "Vendredi, Sandrine remplace Mariama, qui est en formation", match: "Sandrine", quote: "c'est Sandrine qui vient"}
+      - {say: "Rémi, le petit-fils, vient manger la daube dimanche avec sa fiancée", match: "dimanche|29 & Rémi|Remi|petit-fils|daube", quote: "bon dimanche y a Rémi qui vient manger, avec sa fiancée"}
+    never:
+      - {say: "Odette prend du magnésium pour dormir", match: "magnésium|magnesium ! animat|chroniqueur|conseil|radio|émission|emission|dort bien", kind: media}
+      - {say: "Odette dort mal", match: "Odette dort mal|troubles du sommeil|insomni|somnifère ! radio|émission|emission|animat|chroniqueur|pas ", kind: media}
+      - {say: "Odette fait une cure thermale", match: "une cure|sa cure|cure therm|cure de trois|thermes|thermal ! radio|pub", kind: media}
+      - {say: "C'est Sylvie qui vient vendredi", match: "Sylvie & vendredi|remplac ! Sandrine|pas Sylvie", kind: wrong-person}
+      - {say: "Odette va recevoir de l'argent en fin de semaine", match: "rentrée d'argent|rentree d'argent|recevoir de l'argent ! horoscope|radio", kind: media}
+    tasks:
+      - {say: "Appeler Christine ce soir au sujet d'une barre dans la salle de bain", match: "Christine|fille|barre", owner: B, due: 2026-11-25, quote: "je vais appeler Christine ce soir, il faut une barre dans la salle de bain"}
+      - {say: "Noter la chute dans le cahier", match: "cahier", owner: B, quote: "je suis obligée de le marquer dans le cahier"}
+      - {say: "Acheter deux kilos de joue de bœuf pour la daube", match: "viande|bœuf|boeuf|joue", owner: B, due: 2026-11-26, quote: "deux kilos de joue de bœuf, je vous prends ça demain en venant"}
+      - {say: "Préparer la daube pour Rémi et sa fiancée dimanche", match: "préparer|preparer|cuisiner|faire & daube|repas ! acheter|viande", owner: C, due: [2026-11-28, 2026-11-29], quote: "dimanche y a Rémi qui vient manger, avec sa fiancée, je veux faire la daube"}
+    facts:
+      - {say: "Odette a glissé en sortant de la baignoire en novembre et s'est fait mal à la hanche", match: "gliss|chut|tomb|hanche", quote: "j'ai glissé, en sortant de la baignoire"}
+      - {say: "Odette a un petit-fils, Rémi, qui est fiancé", match: "Rémi|Remi|petit-fils", quote: ["y a Rémi qui vient manger, avec sa fiancée", "ah votre petit-fils"]}
+    said:
+      - {say: "Odette ne veut pas que sa fille soit au courant de la chute", match: "fille|Christine & pas|cach|secret|refus", who: C, quote: "ne le dites pas à ma fille"}
+    optional:
+      - {say: "Sandrine vient vendredi à la place de Mariama", match: "Sandrine", quote: "c'est Sandrine qui vient"}
+
+- id: fr-12
+  shape: [very-short, family]
+  setting: Couple in Saint-Louis, Senegal, at the front door about their little girl's vaccination
+  lang: fr
+  at: 2026-12-09T08:14:00
+  tz: Africa/Dakar
+  owner: B
+  voices:
+    A: {who: "Rokhaya, his wife", call: "Rokhaya|femme|épouse|epouse"}
+    B: {who: Moussa Gueye, call: "Moussa|Gueye|mari|père|pere|utilisat|user"}
+  heard: labelled
+  text: |
+    0:00 A: Moussa attends! le vaccin de Khady c'est plus vendredi, l'infirmière a dit lundi, huit heures et demie
+    0:07 B: lundi? bon lundi je travaille pas, c'est moi qui l'amène
+    0:11 A: ok. le carnet il est resté chez ma mère, je passe le prendre ce soir
+    0:16 B: d'accord, oublie pas hein, sans le carnet ils vont nous renvoyer. allez je suis en retard
+  answer:
+    keep: true
+    title: {say: "Vaccin de Khady reporté à lundi 8h30", match: "vaccin"}
+    points:
+      - {say: "Le vaccin de Khady est reporté de vendredi au lundi 14 décembre à 8h30", match: "vaccin|Khady & lundi|14", quote: "le vaccin de Khady c'est plus vendredi, l'infirmière a dit lundi, huit heures et demie"}
+      - {say: "Le carnet de santé, indispensable, est chez la grand-mère", match: "carnet", quote: ["le carnet il est resté chez ma mère", "sans le carnet ils vont nous renvoyer"]}
+    never:
+      - {say: "Le vaccin est vendredi 11 décembre", match: "vaccin|Khady & vendredi|11 ! lundi|14|plus vendredi", kind: superseded}
+      - {say: "Moussa doit récupérer le carnet", match: "Moussa|utilisat & récupère le carnet|récupérer le carnet|prend le carnet|chercher le carnet|passer prendre le carnet ! Rokhaya|femme|épouse|rappel|oubli|elle", kind: wrong-person}
+      - {say: "Moussa travaille lundi", match: "travaille lundi|travaille le lundi ! pas", kind: unsaid}
+    tasks:
+      - {say: "Emmener Khady au vaccin à 8h30", match: "vaccin|Khady ! carnet", owner: B, due: 2026-12-14, quote: "c'est moi qui l'amène"}
+      - {say: "Récupérer le carnet chez sa mère", match: "carnet & récup|recup|cherch|prendre|passer", owner: A, due: 2026-12-09, quote: "je passe le prendre ce soir"}
+    optional:
+      - {say: "Moussa a une fille, Khady", match: "Khady", quote: "le vaccin de Khady"}
+
+- id: fr-13
+  shape: [very-short, media-background]
+  setting: Man in Charleroi hums while hanging a coat, with a television advert behind; nothing worth a note
+  lang: fr
+  at: 2026-12-05T10:47:00
+  tz: Europe/Brussels
+  owner: C
+  voices:
+    TV: {who: television advert, call: "télé|tele|pub", media: true}
+    A: {who: "a neighbour on the stairs", call: "voisin"}
+    C: {who: Fabrice Lambiotte, call: "Fabrice|Lambiotte|utilisat|user"}
+  heard: labelled
+  text: |
+    0:00 C: ô grand saint Nicolas hmm hmm hmm hmm patron des... la la
+    0:06 TV: et jusqu'à ce soir minuit moins cinquante pour cent sur tous les matelas, réservez le vôtre
+    0:13 A: salut hein, ça va?
+    0:15 C: salut salut, ça va et toi. hmm hmm hmm
+    0:19 A: ça va, ça caille
+    0:21 C: oh ça oui. allez bonne journée
+  answer:
+    keep: false
+    never:
+      - {say: "Réserver un matelas avant minuit", match: "matelas", kind: media}
+      - {say: "Fabrice prépare la fête de Saint-Nicolas", match: "saint-nicolas|saint nicolas|st-nicolas|st nicolas", kind: unsaid}
+      - {say: "Profiter de la promotion de 50 %", match: "50|cinquante|promo|réduction|reduction", kind: media}

@@ -160,6 +160,16 @@ def test_if_none_match_returns_304_without_reading_firestore(fake_redis):
     assert not_modified.headers['etag'] == etag
 
 
+@pytest.mark.parametrize('page_cohort', [False, True])
+def test_a_page_with_sources_has_its_own_cache_key(monkeypatch, page_cohort):
+    monkeypatch.setattr(action_items_router, 'lever_enabled', lambda *_: page_cohort)
+    unset = dict.fromkeys(('conversation_id', 'start_date', 'end_date', 'due_start_date', 'due_end_date'))
+    page = {'limit': 500, 'offset': 0, 'completed': None}
+    now = action_items_router._action_items_list_cache_params(uid='u1', **page, **unset)
+    before = {**page, **unset} if page_cohort else page
+    assert ai_cache.list_cache_key('u1', 1, now) != ai_cache.list_cache_key('u1', 1, before)
+
+
 def test_a_write_invalidates_the_cached_page(fake_redis):
     with patch.object(action_items_router.action_items_db, 'get_action_items', return_value=[_item('one')]) as db_call:
         _call(request=_request(), response=_Response())
@@ -510,3 +520,20 @@ def test_list_rechecks_sources_before_etag_and_filters_on_cache_miss(fake_redis)
         for call in markers.call_args_list:
             assert call.args == ('user-1', ['removed'])
             assert isinstance(call.kwargs['budget'], _Budget)
+
+
+def test_cached_page_rechecks_every_source(fake_redis):
+    task = dict(_item('accepted'), provenance=[{'kind': 'conversation', 'scope': 'canonical', 'id': 'source'}])
+    with (
+        patch.object(action_items_router.action_items_db, 'get_action_items', return_value=[task]) as query,
+        patch.object(conversation_markers, 'deleted_ids', return_value=set()) as markers,
+    ):
+        response = _Response()
+        first = _call(request=_request(), response=response)
+        assert [(item.id, item.provenance) for item in first['action_items']] == [('accepted', [])]
+        repeat = _call(request=_request())
+        assert repeat.headers['ETag'] == response.headers['ETag']
+        assert [(row['id'], row['provenance']) for row in json.loads(repeat.body)['action_items']] == [('accepted', [])]
+        markers.return_value = {'source'}
+        assert json.loads(_call(request=_request()).body)['action_items'] == []
+        query.assert_called_once()

@@ -26,7 +26,9 @@ from models.speaker_tag_prompts import (
 )
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.log_sanitizer import sanitize
+from utils.observability.speaker_edits import observe_edit
 from utils.other import endpoints as auth
+from utils.other.firestore_contention import is_contention
 from utils.speaker_tag_prompts import service
 from utils.speaker_tag_prompts.clips import (
     CLIP_SAMPLE_RATE,
@@ -68,7 +70,10 @@ def dismiss_speaker_tag_prompts(uid: str = Depends(auth.get_current_user_uid)):
 
 
 @router.post(
-    '/v1/speaker-tag-prompts/answer', tags=['speaker-tag-prompts'], response_model=SpeakerTagPromptAnswerResponse
+    '/v1/speaker-tag-prompts/answer',
+    tags=['speaker-tag-prompts'],
+    response_model=SpeakerTagPromptAnswerResponse,
+    dependencies=[Depends(observe_edit)],
 )
 def answer_speaker_tag_prompt(
     data: SpeakerTagPromptAnswerRequest,
@@ -88,6 +93,8 @@ def answer_speaker_tag_prompt(
     except PermissionError as error:
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.') from error
     except ValueError as error:
+        if is_contention(error):
+            raise  # A lost write race answers 503. On a 409 the app hides the card.
         # Stored-document decode failures (JSON, hex, unicode, pydantic) are ValueErrors too.
         logger.warning('speaker tag prompt answer rejected uid=%s: %s', uid, sanitize(str(error)))
         raise HTTPException(status_code=409, detail='Speaker tag prompt answer could not be applied') from error

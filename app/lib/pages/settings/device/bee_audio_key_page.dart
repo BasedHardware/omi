@@ -256,7 +256,8 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        isStep: true,
         leading: const OmiBackButton(),
         title: Text(l10n.beeAudioKeyTitle),
       ),

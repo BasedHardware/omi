@@ -99,6 +99,7 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
   Map<String, dynamic>? _confirmedCancellation;
   bool _cancellationUnconfirmed = false;
   int _subscriptionRead = 0;
+  bool _subscriptionFailed = false;
   bool _isCancelingSubscription = false;
   Timer? _paymentCheckTimer;
   Timer? _openHomeTimer;
@@ -158,7 +159,9 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
     if (widget.app.isPaid) {
       final read = ++_subscriptionRead;
       final subscriptionResponse = await widget.subscriptionLoader(widget.app.id);
-      if (mounted && read == _subscriptionRead && subscriptionResponse != null) {
+      if (!mounted || read != _subscriptionRead) return;
+      setState(() => _subscriptionFailed = subscriptionResponse == null);
+      if (subscriptionResponse != null) {
         setState(() {
           _subscriptionData = subscriptionResponse;
           if (subscriptionResponse['has_cancellable_subscription'] == true) {
@@ -438,7 +441,7 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
             isIntegration && app.externalIntegration?.setupInstructionsFilePath?.isNotEmpty == true;
         bool hasAuthSteps = isIntegration && app.externalIntegration?.authSteps.isNotEmpty == true;
         return Scaffold(
-          appBar: AppBar(
+          appBar: OmiPageBar(
             elevation: 0,
             automaticallyImplyLeading: false,
             leading: const Center(child: OmiBackButton.circled()),
@@ -458,11 +461,13 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
                   onPressed: _openAppHome,
                 ),
               if (!isLoading && !app.private)
-                Builder(
-                  builder: (context) => OmiIconButton.filled(
-                    icon: const FaIcon(FontAwesomeIcons.arrowUpFromBracket, size: 16),
-                    label: l10n.share,
-                    onPressed: () => _shareApp(context),
+                OmiSymbol(
+                  child: Builder(
+                    builder: (context) => OmiIconButton.filled(
+                      icon: const FaIcon(FontAwesomeIcons.arrowUpFromBracket, size: 16),
+                      label: l10n.share,
+                      onPressed: () => _shareApp(context),
+                    ),
                   ),
                 ),
               if (appProvider.isAppOwner && !isLoading)
@@ -556,14 +561,18 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
                       onReconnected: (fresh) => setState(() => app = fresh),
                     ),
                   const SizedBox(height: OmiSpacing.xl),
-                  if (_detailFailed) ...[
+                  // Without its subscription a paid app shows no way to cancel: say so instead.
+                  if (_detailFailed || (_subscriptionFailed && app.isUserPaid)) ...[
                     AppDetailNotice(icon: FontAwesomeIcons.circleInfo, text: l10n.connectionErrorDesc),
-                    OmiButton.secondary(
-                        key: const Key('app-detail-retry'),
-                        label: l10n.tryAgain,
-                        onPressed: () async {
-                          await _refreshAppDetails();
-                        }),
+                    const SizedBox(height: OmiSpacing.sm),
+                    Center(
+                      child: OmiButton.secondary(
+                          key: const Key('app-detail-retry'),
+                          label: l10n.tryAgain,
+                          onPressed: () async {
+                            await _refreshAppDetails();
+                          }),
+                    ),
                   ],
                   if (hasAuthSteps)
                     AppSetupSteps(
@@ -1049,9 +1058,7 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
       appProvider.setSelectedChatAppId(app.id);
       await messageProvider.refreshMessages();
       final selectedApp = await appProvider.getAppFromId(app.id);
-      if (messageProvider.messages.isEmpty) {
-        messageProvider.sendInitialAppMessage(selectedApp);
-      }
+      messageProvider.greetIfEmpty(selectedApp);
       PlatformManager.instance.analytics.appDetailChatClicked(appId: app.id, appName: app.name);
       if (mounted) await openChatSheet(context, const ChatPage(isPivotBottom: false));
     } finally {

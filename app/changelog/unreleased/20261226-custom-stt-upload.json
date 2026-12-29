@@ -1,0 +1,1 @@
+{"change": "Large recordings get more time to upload to a custom transcription service on a slow connection. Timed-out uploads stop before the next attempt."}

@@ -16,16 +16,18 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager, nullcontext
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import InvalidArgument
+from google.api_core.exceptions import InvalidArgument, ServiceUnavailable
 
 from database import speaker_auto_enroll
+from database.conversation_tombstones import DeleteScope
 from routers import conversations
 from database.legal_holds import DestructiveOperationInProgress
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
@@ -35,6 +37,14 @@ ROOT_DIR = Path(__file__).resolve().parents[3]
 APP_CLIENT_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'app-client-openapi.json'
 
 CONVERSATION_DELETE_PATH = '/v1/conversations/{conversation_id}'
+EXPECTED = 'X-Omi-Expected-Updated-At'
+STAMP = '2026-12-26T22:45:54.123456Z'
+CONDITIONAL_HEADERS = [
+    [(EXPECTED, STAMP)],
+    [(EXPECTED, '2000-01-01T00:00:00Z')],
+    [(EXPECTED, 'bad')],
+    [(EXPECTED, STAMP), (EXPECTED.lower(), STAMP)],
+]
 
 
 def _conversation_delete_route() -> APIRoute:
@@ -78,7 +88,7 @@ def _delete_client(monkeypatch) -> TestClient:
         'MemoryService',
     ):
         monkeypatch.setattr(conversations, name, MagicMock())
-    monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', lambda *args: False)
+    monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', lambda *args, **kwargs: False)
     monkeypatch.setattr(conversations.conversation_tombstones, 'record_deletion', MagicMock())
     monkeypatch.setattr(conversations, 'destructive_operation_gate', lambda *args, **kwargs: nullcontext())
     monkeypatch.setattr(conversations, '_legal_hold_defers_delete', lambda uid: False)
@@ -86,7 +96,9 @@ def _delete_client(monkeypatch) -> TestClient:
     monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *args, **kwargs: {})
     monkeypatch.setattr(conversations, 'retraction_can_be_skipped', lambda *args, **kwargs: True)
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items_by_conversation', lambda *args, **kwargs: [])
+    monkeypatch.setattr(conversations.action_items_db, 'get_action_items', lambda *a, **k: [])
     monkeypatch.setattr(conversations.action_items_db, 'delete_action_items_for_conversation', MagicMock())
+    monkeypatch.setattr(conversations.wider_delete, 'adds', lambda *args: False)
     app = FastAPI()
     register_account_gate_handlers(app)
     app.include_router(conversations.router)
@@ -177,6 +189,7 @@ def test_cascade_gate_precedes_intent_and_covers_retraction_and_cleanup(monkeypa
 
         def retraction_required(*args, **kwargs):
             assert events == ['gate', 'intent']
+            assert kwargs['cascade_sources'] == {'conversation-1', 'joined'}
             return False
 
         monkeypatch.setattr(conversations, 'retraction_can_be_skipped', retraction_required)
@@ -188,11 +201,16 @@ def test_cascade_gate_precedes_intent_and_covers_retraction_and_cleanup(monkeypa
             events.append('release')
 
         monkeypatch.setattr(conversations, 'destructive_operation_gate', gate)
-        conversations.conversation_tombstones.record_deletion.side_effect = lambda *args, **kwargs: events.append(
-            'intent'
-        )
+
+        def record(*args, **kwargs):
+            events.append('intent')
+            return frozenset({'conversation-1', 'joined'})
+
+        conversations.conversation_tombstones.record_deletion.side_effect = record
         conversations.MemoryService.return_value.retract_conversation_memories.side_effect = (
-            lambda *args: events.append('retract')
+            lambda *args, cascade_sources: events.append(
+                'retract' if cascade_sources == {'conversation-1', 'joined'} else 'merge'
+            )
         )
         conversations.delete_conversation_and_frame_evidence.side_effect = lambda *args: events.append('delete')
         response = client.delete('/v1/conversations/conversation-1?cascade=true')
@@ -304,7 +322,13 @@ def test_lake_failure_answers_retryable_503_with_intent_and_documents_intact(mon
     assert response.status_code == 503
     assert response.json()['detail'] == 'Conversation storage deletion is busy, please retry'
     conversations.conversation_tombstones.record_deletion.assert_called_once_with(
-        'uid-delete-contract', 'conversation-1', expected_exists=True
+        'uid-delete-contract',
+        'conversation-1',
+        expected_exists=True,
+        seen_open=False,
+        condition=None,
+        voice_samples_too=False,
+        owes=DeleteScope.EVERYTHING if cascade == 'true' else DeleteScope.CONVERSATION,
     )
     deleted.assert_not_called()
 
@@ -333,7 +357,11 @@ def test_cascade_retry_preserves_canonical_audio_donors_after_partial_lake_purge
 
     decoded.assert_not_called()
     conversations.delete_privacy_conversation_audio.assert_called_once_with(
-        'uid-delete-contract', 'conversation-1', source_ids=['donor-a', 'donor-b']
+        'uid-delete-contract',
+        'conversation-1',
+        source_ids=['donor-a', 'donor-b'],
+        owner_delete=True,
+        keep_shared_originals=True,
     )
 
 
@@ -346,7 +374,7 @@ def test_cascade_donor_inventory_read_failure_is_retryable_503(monkeypatch):
     assert response.status_code == 503
     assert response.json()['detail'] == 'Conversation storage deletion is busy, please retry'
     assert read.call_count == 2
-    assert read.call_args.kwargs == {'field_paths': ['sync_merged_from']}
+    assert read.call_args.kwargs == {'field_paths': ['sync_merged_from', 'unresolved_source_ids']}
     conversations.delete_privacy_conversation_audio.assert_not_called()
     conversations.delete_conversation_and_frame_evidence.assert_not_called()
 
@@ -369,7 +397,11 @@ def test_non_cascade_purges_primary_audio_with_canonical_donors_and_retries_read
         ok = client.delete('/v1/conversations/conversation-1?cascade=false')
     assert ok.status_code == 204 and ok.content == b''
     conversations.delete_privacy_conversation_audio.assert_called_once_with(
-        'uid-delete-contract', 'conversation-1', source_ids=['donor-a', 'donor-b']
+        'uid-delete-contract',
+        'conversation-1',
+        source_ids=['donor-a', 'donor-b'],
+        owner_delete=True,
+        keep_shared_originals=True,
     )
     conversations.delete_conversation_and_frame_evidence.assert_called_once_with(
         'uid-delete-contract', 'conversation-1'
@@ -502,3 +534,147 @@ def test_tombstone_with_remaining_live_row_still_runs_cleanup(monkeypatch):
     assert response.status_code == 204
     assert response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
     conversations.conversation_tombstones.record_deletion.assert_called_once()
+
+
+def _assert_no_delete():
+    conversations.conversation_tombstones.record_deletion.assert_not_called()
+    conversations.delete_owner_prompt_embedding_cache.assert_not_called()
+    conversations.delete_privacy_conversation_audio.assert_not_called()
+    conversations.delete_conversation_and_frame_evidence.assert_not_called()
+    conversations.record_product_event.assert_not_called()
+
+
+@pytest.mark.parametrize('headers', CONDITIONAL_HEADERS)
+@pytest.mark.parametrize('status', [401, 403])
+def test_access_denial_precedes_revision_parsing_and_comparison(monkeypatch, headers, status):
+    def denied():
+        raise HTTPException(status, 'access denied')
+
+    with _delete_client(monkeypatch) as client:
+        client.app.dependency_overrides[conversations.auth.get_current_user_uid] = denied
+        parse, compare, marker, row = (MagicMock() for _ in range(4))
+        monkeypatch.setattr(conversations, '_parse_delete_revision', parse)
+        monkeypatch.setattr(conversations.conversation_tombstones, '_check_delete_condition', compare)
+        monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', marker)
+        monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', row)
+        answer = client.delete('/v1/conversations/a', headers=headers)
+        assert (answer.status_code, answer.json()) == (status, {'detail': 'access denied'})
+        for call in (parse, compare, marker, row):
+            call.assert_not_called()
+        _assert_no_delete()
+
+
+@pytest.mark.parametrize('headers', CONDITIONAL_HEADERS)
+def test_public_conversation_owned_by_someone_else_is_indistinguishable_from_missing(monkeypatch, headers):
+    rows = {('other', 'shared'): {'visibility': 'public'}}
+    markers = {('other', 'shared'): {'conversation_id': 'shared'}}
+    row = MagicMock(side_effect=lambda uid, cid, **kw: rows.get((uid, cid)))
+    marker = MagicMock(side_effect=lambda uid, cid, **kw: (uid, cid) in markers)
+    with _delete_client(monkeypatch) as client:
+        parse, compare, accept, gate = (MagicMock() for _ in range(4))
+        monkeypatch.setattr(conversations, '_parse_delete_revision', parse)
+        monkeypatch.setattr(conversations.conversation_tombstones, '_check_delete_condition', compare)
+        monkeypatch.setattr(conversations.conversation_tombstones, 'accept_deletion', accept)
+        monkeypatch.setattr(conversations, 'destructive_operation_gate', gate)
+        monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', marker)
+        monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', row)
+        answers = [
+            client.delete(f'/v1/conversations/{cid}?cascade=true', headers=headers) for cid in ('shared', 'missing')
+        ]
+        assert [(r.status_code, r.json(), dict(r.headers)) for r in answers] == [
+            (412, {'detail': 'conversation_revision_changed'}, dict(answers[0].headers))
+        ] * 2
+        assert 'X-Omi-Delete-Outcome' not in answers[0].headers
+        assert [call.kwargs for call in marker.call_args_list] == [{'live_only': True}] * 2
+        for read in (row, marker):
+            assert [call.args for call in read.call_args_list] == [
+                ('uid-delete-contract', 'shared'),
+                ('uid-delete-contract', 'missing'),
+            ]
+        for call in (parse, compare, accept, gate):
+            call.assert_not_called()
+        _assert_no_delete()
+
+
+@pytest.mark.parametrize(
+    'headers',
+    [
+        [(EXPECTED, STAMP), (EXPECTED, STAMP)],
+        [(EXPECTED, STAMP), (EXPECTED, '2000-01-01T00:00:00Z')],
+        [(EXPECTED.upper(), STAMP), (EXPECTED.lower(), STAMP)],
+        *[
+            [(EXPECTED, value)]
+            for value in (
+                '',
+                ' ',
+                STAMP + ', ' + STAMP,
+                STAMP[:-1],
+                STAMP[:-1] + '0Z',
+                STAMP[:-1] + '7Z',
+                '2026-12-26T22:45:54.Z',
+                '2026-12-26T22:45:54+00:60',
+                '2026-12-26T22:45:54+24:00',
+                '2026-02-30T22:45:54Z',
+                '2026-12-26 22:45:54Z',
+                '0001-01-01T00:00:00+01:00',
+            )
+        ],
+    ],
+)
+def test_invalid_delete_revision_never_reaches_a_gate_or_a_write(monkeypatch, headers):
+    with _delete_client(monkeypatch) as client:
+        hold = MagicMock()
+        monkeypatch.setattr(conversations, '_legal_hold_defers_delete', hold)
+        answer = client.delete('/v1/conversations/a?cascade=true', headers=headers)
+        assert (answer.status_code, answer.json()) == (400, {'detail': 'invalid_conversation_revision'})
+        assert 'X-Omi-Delete-Outcome' not in answer.headers
+        hold.assert_not_called()
+        _assert_no_delete()
+
+
+@pytest.mark.parametrize(
+    'value, micros',
+    [
+        ('2026-12-26T22:45:54Z', 0),
+        ('2026-12-26T22:45:54.1Z', 100000),
+        (STAMP, 123456),
+        ('2026-12-27T04:15:54.123456+05:30', 123456),
+    ],
+)
+def test_delete_passes_one_exact_utc_instant_and_person_scope(monkeypatch, value, micros):
+    with _delete_client(monkeypatch) as client:
+        answer = client.delete(
+            '/v1/conversations/a?cascade=true', headers={EXPECTED.swapcase(): value, 'X-Delete-Intent': 'person'}
+        )
+        assert answer.status_code == 204
+        condition = conversations.conversation_tombstones.record_deletion.call_args.kwargs['condition']
+        assert condition.revision == datetime(2026, 12, 26, 22, 45, 54, micros, tzinfo=timezone.utc)
+        assert condition.revision.tzinfo is timezone.utc
+        assert condition.cascade and condition.voice_samples
+
+
+@pytest.mark.parametrize('failure', ['marker', 'row', 'transaction', 'gate'])
+def test_conditional_read_failures_and_contention_remain_retryable(monkeypatch, failure):
+    with _delete_client(monkeypatch) as client:
+        failing = MagicMock(side_effect=ServiceUnavailable('synthetic'))
+        if failure == 'marker':
+            monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', failing)
+        elif failure == 'row':
+            monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', failing)
+        elif failure == 'transaction':
+            conversations.conversation_tombstones.record_deletion.side_effect = failing
+        else:
+            monkeypatch.setattr(
+                conversations, 'destructive_operation_gate', MagicMock(side_effect=DestructiveOperationInProgress())
+            )
+        answer = client.delete('/v1/conversations/a?cascade=true', headers={EXPECTED: STAMP})
+        if failure == 'gate':
+            assert (answer.status_code, answer.json(), answer.headers['Retry-After']) == (
+                409,
+                {'detail': 'account_gate_busy'},
+                '2',
+            )
+        else:
+            assert answer.status_code == 503
+        conversations.delete_conversation_and_frame_evidence.assert_not_called()
+        conversations.record_product_event.assert_not_called()

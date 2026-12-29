@@ -30,10 +30,13 @@ from langchain_core.callbacks import BaseCallbackHandler
 # Context variable to store config for tools
 agent_config_context: contextvars.ContextVar[dict] = contextvars.ContextVar('agent_config', default=None)
 
+from config.agent_handoff import DECLINED, INCLUDED, UNCONFIRMED, tool_enabled as handoff_tool_enabled
 from models.app import App
+from utils.agent_handoff import TOOL_NAME as HANDOFF_TOOL_NAME, build_handoff_tools, is_handoff_line
 from utils.journey_metrics_contract import ClientKind
 from utils.observability.journeys import ClientJourneyAttempt
 from models.chat import Message, ChatSession, PageContext
+from utils.tool_outcome import watch_outcome
 from utils.retrieval.tools import (
     get_conversations_tool,
     search_conversations_tool,
@@ -284,7 +287,7 @@ CORE_TOOLS = [
 # Standard tool names (used to detect app tools by exclusion). Device tools are
 # included because they are named like core tools (propose_message), and
 # _extract_app_id would otherwise read "propose" as an app id.
-STANDARD_TOOL_NAMES = {t.name for t in CORE_TOOLS} | set(DEVICE_TOOL_NAMES)
+STANDARD_TOOL_NAMES = {t.name for t in CORE_TOOLS} | set(DEVICE_TOOL_NAMES) | {HANDOFF_TOOL_NAME}
 
 
 def get_tool_display_name(tool_name: str, tool_obj: Optional[Any] = None) -> str:
@@ -321,6 +324,7 @@ def get_tool_display_name(tool_name: str, tool_obj: Optional[Any] = None) -> str
         'search_screen_activity_tool': 'Searching screen activity',
         'save_user_preference_tool': 'Saving preference',
         'fetch_url_tool': 'Reading page',
+        HANDOFF_TOOL_NAME: 'Passing it on',
     }
 
     if tool_name in tool_display_map:
@@ -520,13 +524,15 @@ async def execute_independent_tool_calls(
 
     async def _run_one(call):
         tool_name = name_of(call)
+        outcomes = watch_outcome()
         try:
-            return await _execute_tool(tool_name, input_of(call), tool_registry, configurable)
+            text = await _execute_tool(tool_name, input_of(call), tool_registry, configurable)
         except Exception as error:
             logger.error('Tool execution error (%s): %s', tool_name, error)
-            return f'Error executing tool: {str(error)}'
+            return f'Error executing tool: {str(error)}', None
+        return text, outcomes[-1] if outcomes else None
 
-    results_text: list[str] = []
+    results: list[tuple[str, Optional[str]]] = []
     if validated:
         semaphore = asyncio.Semaphore(AGENT_TOOL_TURN_CONCURRENCY)
 
@@ -534,10 +540,10 @@ async def execute_independent_tool_calls(
             async with semaphore:
                 return await _run_one(call)
 
-        results_text = list(await asyncio.gather(*[_bounded(call) for call in validated]))
+        results = list(await asyncio.gather(*[_bounded(call) for call in validated]))
 
     tool_results = []
-    for call, result in zip(validated, results_text):
+    for call, (result, outcome) in zip(validated, results):
         tool_name = name_of(call)
         logger.info('Tool ended: %s', tool_name)
         if tool_name == 'save_user_preference_tool':
@@ -545,7 +551,7 @@ async def execute_independent_tool_calls(
                 await callback.put_memory_action('updated')
             elif result.startswith('Preference saved (memory_id='):
                 await callback.put_memory_action('saved')
-        await _emit_calendar_status(callback, tool_name, result)
+        await _emit_calendar_status(callback, tool_name, outcome)
         try:
             safety_guard.check_context_size(result)
         except SafetyGuardError as error:
@@ -625,37 +631,38 @@ def _extract_app_id(tool_name: str) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 
-async def _emit_calendar_status(callback: AsyncStreamingCallback, tool_name: str, output: str):
-    """Emit calendar-specific completion status messages."""
-    if 'calendar' not in tool_name.lower():
-        return
+# Outcome the tool reported -> line. None is a tool that reported nothing: it failed or was refused.
+_CALENDAR_LINES: dict[str, dict[Optional[str], str]] = {
+    'get_calendar_events_tool': {
+        'found': 'Found calendar events',
+        'empty': 'No events found',
+        'partly_read': 'Could not read the whole calendar',
+        None: 'Could not read the calendar',
+    },
+    'create_calendar_event_tool': {
+        'done': 'Event created successfully',
+        'unconfirmed': "Couldn't confirm the new event",
+        None: 'Failed to create event',
+    },
+    'update_calendar_event_tool': {
+        'done': 'Event updated successfully',
+        'unconfirmed': "Couldn't confirm the event change",
+        None: 'No event updated',
+    },
+    'delete_calendar_event_tool': {
+        'done': 'Event deleted successfully',
+        'partly_done': 'Some events could not be deleted',
+        'unconfirmed': "Couldn't confirm the event was deleted",
+        None: 'No event deleted',
+    },
+}
 
-    if 'create' in tool_name.lower():
-        if output and ('Successfully created' in output or '✅' in output):
-            await callback.put_thought('Event created successfully')
-        elif output and ('Error' in output or 'error' in output.lower()):
-            await callback.put_thought('Failed to create event')
-        else:
-            await callback.put_thought('Creating event...')
-    elif 'update' in tool_name.lower():
-        if output and ('Successfully updated' in output or '✅' in output):
-            await callback.put_thought('Event updated successfully')
-        elif output and ('Error' in output or 'error' in output.lower()):
-            await callback.put_thought('Failed to update event')
-        else:
-            await callback.put_thought('Updating event...')
-    elif 'delete' in tool_name.lower():
-        if output and ('Successfully deleted' in output or '✅' in output):
-            await callback.put_thought('Event deleted successfully')
-        elif output and ('Error' in output or 'error' in output.lower()):
-            await callback.put_thought('Failed to delete event')
-        else:
-            await callback.put_thought('Deleting event...')
-    elif 'get' in tool_name.lower() or 'search' in tool_name.lower():
-        if output and len(output) > 0:
-            await callback.put_thought('Found calendar events')
-        else:
-            await callback.put_thought('No events found')
+
+async def _emit_calendar_status(callback: AsyncStreamingCallback, tool_name: str, outcome: Optional[str]):
+    """Say what a calendar tool did, from the outcome it reported."""
+    lines = _CALENDAR_LINES.get(tool_name)
+    if lines:
+        await callback.put_thought(lines[outcome])
 
 
 # ---------------------------------------------------------------------------
@@ -735,8 +742,16 @@ def _messages_to_anthropic(messages: List[Message]) -> list:
     """Convert chat messages to Anthropic API format."""
     anthropic_messages = []
     for msg in messages:
+        if is_handoff_line(msg):
+            continue
         role = "assistant" if msg.sender == "ai" else "user"
         content = msg.text
+        if msg.sender != 'ai' and msg.routed_to_agent_name and msg.delivery_error in (None, UNCONFIRMED):
+            content += f"\n[Passed on to {msg.routed_to_agent_name}]"
+        if msg.sender != 'ai' and msg.delivery_error == DECLINED:
+            content += '\n[They did not want this passed on to an agent]'
+        if msg.sender != 'ai' and msg.delivery_error == INCLUDED:
+            content += '\n[Part of a later request to an agent]'
         if msg.sender != 'ai' and msg.files_id:
             content += f"\n[Files attached to this turn: {', '.join(msg.files_id)}]"
         anthropic_messages.append({"role": role, "content": content})
@@ -744,14 +759,7 @@ def _messages_to_anthropic(messages: List[Message]) -> list:
 
 
 def _inject_current_datetime(anthropic_messages: list, datetime_block: str) -> list:
-    """Prepend the current-datetime block to the latest user turn.
-
-    The datetime changes every request, so it is kept out of the cache_control system
-    prefix (which must stay byte-identical for prompt-cache hits) and delivered here in the
-    user turn instead. Handles both string content (prepended as text) and list/multimodal
-    content (prepended as a leading text block). Falls back to appending a new user message
-    only if there is no user turn to attach it to.
-    """
+    """Keep the changing clock in the latest user turn, after any separately mounted attachment."""
     if not datetime_block:
         return anthropic_messages
     for msg in reversed(anthropic_messages):
@@ -959,7 +967,7 @@ async def _run_openai_agent_stream(
     configurable: dict,
 ) -> Optional[str]:
     """Run the managed agent loop through the OpenAI chat-completions contract."""
-    messages = chat_request_messages(messages, configurable)
+    messages = chat_request_messages(messages, configurable, attachment=await hydrate_attachment(configurable))
     current_turn = len(messages)
     try:
         base_model = get_llm('chat_agent', streaming=True)
@@ -1119,7 +1127,11 @@ async def _run_openai_agent_stream(
     return await end_with_answer_guarantee(callback, full_response, 'openai')
 
 
-from utils.retrieval.shaped_chat import BUDGET_SYNTHESIS_INSTRUCTION, run_shaped_chat_stream as _run_shaped_chat_stream
+from utils.retrieval.shaped_chat import (
+    BUDGET_SYNTHESIS_INSTRUCTION,
+    hydrate_attachment,
+    run_shaped_chat_stream as _run_shaped_chat_stream,
+)
 
 
 class _ShadowCallback:
@@ -1147,6 +1159,7 @@ async def _run_routed_chat_stream(
     if route == 'new':
         return await _run_shaped_chat_stream(*args)
     if route == 'shadow':
+        fields = ('user_id', 'user_timezone', 'chat_scope', 'shaped_selected_app', 'public_shared_conversation_chat')
         start_background_task(
             _run_shaped_chat_stream(
                 system_prompt,
@@ -1156,7 +1169,7 @@ async def _run_routed_chat_stream(
                 _ShadowCallback(),
                 [],
                 AgentSafetyGuard(max_tool_calls=25, max_context_tokens=500000),
-                {key: configurable.get(key) for key in ('user_id', 'chat_scope', 'shaped_selected_app')},
+                {key: configurable.get(key) for key in fields},
                 shadow=True,
             ),
             name='shaped-chat-shadow',
@@ -1247,6 +1260,7 @@ async def execute_agentic_chat_stream(
     shaped_invocation: bool = False,
     voice_message_id: Optional[str] = None,
     typed_message_id: Optional[str] = None,
+    can_ask_agent: bool = False,
 ) -> AsyncGenerator[str, None]:
     """Execute an agentic chat interaction with streaming.
 
@@ -1449,16 +1463,30 @@ message as sent when the tool result says status=sent. If it says cancelled, the
 user chose not to send; acknowledge that rather than retrying.
 </device_tools>"""
 
-    tool_schemas, tool_registry = _convert_tools(core_tools + device_tools, app_tools)
+    runtime = surface_runtime.get()
+    # A selected app answers as itself, and a channel is not the Omi app: neither passes requests on.
+    agent_handoffs: List[dict] = []
+    origin_id = voice_message_id or typed_message_id
+    own_tools = device_tools
+    if (
+        origin_id
+        and app is None
+        and (runtime is None or runtime.surface == 'app')
+        and await run_blocking(db_executor, handoff_tool_enabled, uid)
+    ):
+        own_tools = device_tools + build_handoff_tools(
+            uid, messages, origin_id, device_tool_gate, agent_handoffs, can_ask=can_ask_agent
+        )
+
+    tool_schemas, tool_registry = _convert_tools(core_tools + own_tools, app_tools)
     tool_registry = dict(tool_registry)
     tool_registry[perplexity_web_search_tool.name] = perplexity_web_search_tool
     tool_schemas = [*tool_schemas, _langchain_tool_to_openai(perplexity_web_search_tool)]
 
-    runtime = surface_runtime.get()
     projection = None
     if runtime is not None:
         projection = project_runtime_tools(
-            runtime, core_tools, device_tools, (*app_tools, perplexity_web_search_tool), DEVICE_TOOL_NAMES
+            runtime, core_tools, own_tools, (*app_tools, perplexity_web_search_tool), DEVICE_TOOL_NAMES
         )
         tool_registry = dict(projection.registry)
         tool_schemas = [_langchain_tool_to_openai(t) for t in tool_registry.values()]
@@ -1488,7 +1516,7 @@ user chose not to send; acknowledge that rather than retrying.
         evidence_references=evidence_references,
         safety_guard=safety_guard,
         client_kind=client_kind,
-        tools=core_tools + device_tools + app_tools,
+        tools=core_tools + own_tools + app_tools,
         projection=projection,
         voice_message_id=voice_message_id,
         typed_message_id=typed_message_id,
@@ -1504,6 +1532,7 @@ user chose not to send; acknowledge that rather than retrying.
     if callback_data is not None:
         callback_data['action_receipts'] = write_receipts
         callback_data['channel_items'] = channel_items
+        callback_data['agent_handoffs'] = agent_handoffs
     write_context_token = None
     if surface_runtime.get() is None or surface_runtime.get().surface == 'app':
         write_context_token = chat_write_runtime.set(

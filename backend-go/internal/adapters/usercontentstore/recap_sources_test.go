@@ -7,6 +7,9 @@ import (
 	"slices"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
@@ -35,8 +38,10 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 	b.setDoc(t, owner+"conversations/kept", map[string]any{"sync_merged_from": []any{"redirected", "merged"}})
 	b.setDoc(t, owner+"conversations/gone", map[string]any{"id": "gone"})
 	b.setDoc(t, owner+"conversations/hidden", map[string]any{"deleted": true})
+	b.setDoc(t, owner+"conversations/early", map[string]any{"pre_pairing_quarantined": true})
+	b.setDoc(t, owner+"conversations/early-reason", map[string]any{"home_hidden_reason": "pre_account_untrusted_capture"})
 	b.setDoc(t, "users/other/conversations/erased", map[string]any{"id": "erased"})
-	for source, into := range map[string]string{"twice": "redirected", "to-gone": "gone", "to-erased": "erased"} {
+	for source, into := range map[string]string{"twice": "redirected", "to-gone": "gone", "to-early": "early", "to-erased": "erased"} {
 		b.setDoc(t, owner+"conversations/"+source, map[string]any{"deleted": true, "sync_merged_into": into})
 	}
 
@@ -75,6 +80,9 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 		"live sources":               {list("highlights", "conversation_ids", append(many, "kept", "kept")), 200},
 		"no longer stored":           {list("highlights", "conversation_ids", []any{"kept", "erased"}), 404},
 		"hidden without a marker":    {list("highlights", "conversation_ids", []any{"hidden"}), 404},
+		"an early recording":         {list("highlights", "conversation_ids", []any{"kept", "early"}), 404},
+		"an early one by its reason": {list("highlights", "conversation_ids", []any{"early-reason"}), 404},
+		"merged into an early one":   {list("highlights", "conversation_ids", []any{"to-early"}), 404},
 		"only in the carry list":     {map[string]any{"carry_conversation_ids": []any{"gone"}}, 200},
 		"malformed sections":         {map[string]any{"highlights": nil, "conversation_refs": "gone", "locations": map[string]any{"a": map[string]any{"conversation_id": "gone"}}}, 200},
 		"malformed rows":             {map[string]any{"conversation_refs": []any{"gone", 7, nil, map[string]any{"id": 7}}}, 200},
@@ -114,5 +122,38 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 		case tc.status == 404 && (refusal.Reason != missing.Reason || refusal.Detail != missing.Detail):
 			t.Errorf("%s: %+v differs from a missing recap", name, refusal)
 		}
+	}
+}
+
+func TestRecapMarkerFailureReturnsNoRows(t *testing.T) {
+	b := openSliceBBench(t)
+	ctx := t.Context()
+	owner := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: b.owner}})
+	public := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}})
+	b.setRedis(t, "daily-summary:"+b.owner, b.owner)
+	for _, n := range []int{1, 10} {
+		ids := make([]any, n)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("source-%d", i)
+		}
+		row := list("highlights", "conversation_ids", ids)
+		row["date"], row["headline"], row["visibility"] = "2026-01-02", "Rain", "shared"
+		b.setDoc(t, "users/"+b.owner+"/daily_summaries/"+b.owner, row)
+		t.Run(fmt.Sprintf("sources-%d", n), func(t *testing.T) {
+			docs := b.docs.Refusing(t, codes.PermissionDenied, "deleted_conversations")
+			store := usercontentstore.New(docs, b.cache, clock.Fixed{T: b.now}, nil)
+			for _, query := range []string{"", "rain"} {
+				rows, err := store.Recaps(ctx, owner, usercontent.Page{Limit: 1, Query: query})
+				if err == nil || len(rows) != 0 {
+					t.Errorf("unchecked recap page on marker failure: %v", err)
+				}
+			}
+			if got, err := store.Recap(ctx, owner, b.owner); err == nil || got != nil {
+				t.Errorf("unchecked detail on marker failure: %v", err)
+			}
+			if got, err := store.Shared(ctx, public, b.owner); !errors.Is(err, usercontent.ErrUnavailable) || got != nil {
+				t.Errorf("unchecked shared recap on marker failure: %v", err)
+			}
+		})
 	}
 }

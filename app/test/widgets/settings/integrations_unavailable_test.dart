@@ -16,6 +16,7 @@ import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/ui/ui.dart';
 
+import '../../pages/settings/connect_agent/connect_agent_fixture.dart' show FakeAgentBackend;
 import '../../support/surface_render.dart';
 import '../../support/test_browser.dart';
 
@@ -56,7 +57,7 @@ void main() {
         theme: buildOmiTheme(brightness: Brightness.light),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: const [Locale('en')],
-        home: const IntegrationsPage(),
+        home: IntegrationsPage(service: FakeAgentBackend().service()),
       ),
     ));
     for (var i = 0; i < 20; i++) {
@@ -84,6 +85,25 @@ void main() {
     expect(browser.launches, isEmpty);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
 
+  testWidgets('a phone keeps Google Calendar in view when its sign-in died, and Reconnect signs in', (tester) async {
+    final integrations = IntegrationProvider(
+      fetchStatus: (key) async => IntegrationResponse(
+        appKey: key,
+        connected: false,
+        needsReconnect: key == IntegrationApp.googleCalendar.key,
+      ),
+      persistPref: (_, __) async {},
+    );
+    await pumpIntegrations(tester, integrations);
+    expect(find.text('Google Calendar'), findsOneWidget);
+    expect(find.text('Needs attention'), findsOneWidget);
+    expect(find.text('Disconnect'), findsNothing);
+
+    await tester.tap(find.text('Reconnect'));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue'), findsOneWidget);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
+
   testWidgets('Apple Health is offered on iPhone only', (tester) async {
     await pumpIntegrations(
       tester,
@@ -93,7 +113,7 @@ void main() {
       ),
     );
     await writeSurfaceRender(tester, 'integrations-${defaultTargetPlatform.name}');
-    expect(find.text('Task Integrations'), findsOneWidget);
+    expect(find.byKey(const ValueKey('more_apps')), findsOneWidget);
     expect(find.text('Apple Health'), defaultTargetPlatform == TargetPlatform.iOS ? findsOneWidget : findsNothing);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
 

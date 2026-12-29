@@ -189,7 +189,7 @@ def test_proof_stage_drains_past_the_destructive_cap(monkeypatch):
         return (ready if execution else proofs)[:limit]
 
     monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
-    monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now: ran.append(event) or 'superseded')
+    monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now, **_: ran.append(event) or 'superseded')
     monkeypatch.setattr(late_sweeps, 'observe_post_window_pending', lambda *_args: None)
     counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client(), proof_limit=50)
     # The execution pass, then nine proofs; the proof-listed execute row is left to execution.
@@ -202,7 +202,7 @@ def test_proof_stage_stops_at_its_budget(monkeypatch):
     clock = iter([0.0, 0.0, 0.0, 1.0, 2.5])
     monkeypatch.setattr(late_sweeps, '_clock', lambda: next(clock))
     monkeypatch.setattr(late_sweeps, 'due_jobs', lambda **kwargs: [] if kwargs.get('execution') else proofs)
-    monkeypatch.setattr(late_sweeps, '_run', lambda *_args: 'superseded')
+    monkeypatch.setattr(late_sweeps, '_run', lambda *_args, **_: 'superseded')
     monkeypatch.setattr(late_sweeps, 'observe_post_window_pending', lambda *_args: None)
     counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client(), budget_seconds=2)
     assert counts == {'superseded': 2}
@@ -274,7 +274,7 @@ def test_execution_continues_an_intent_within_its_budget(monkeypatch):
     intent = _Live({'reason': 'account_deleted', 'execute_at': COMMIT})
     outcomes = iter(['progress', 'progress', 'completed'])
     monkeypatch.setattr(late_sweeps, 'due_jobs', lambda **kwargs: [intent] if kwargs.get('execution') else [])
-    monkeypatch.setattr(late_sweeps, '_run', lambda *_args: next(outcomes))
+    monkeypatch.setattr(late_sweeps, '_run', lambda *_args, **_: next(outcomes))
     counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
     assert counts == {'progress': 2, 'completed': 1}
 
@@ -284,7 +284,7 @@ def test_execution_stops_continuing_at_its_budget(monkeypatch):
     clock = iter([0.0, 0.0, 1.0, 30.0, 30.0, 30.0])
     monkeypatch.setattr(late_sweeps, '_clock', lambda: next(clock))
     monkeypatch.setattr(late_sweeps, 'due_jobs', lambda **kwargs: [intent] if kwargs.get('execution') else [])
-    monkeypatch.setattr(late_sweeps, '_run', lambda *_args: 'progress')
+    monkeypatch.setattr(late_sweeps, '_run', lambda *_args, **_: 'progress')
     counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client(), execute_budget_seconds=5)
     assert counts == {'progress': 2}
 
@@ -299,7 +299,7 @@ def test_execution_can_be_restricted_to_account_deletions(monkeypatch):
 
     monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted')
     monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
-    monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now: ran.append(event) or 'completed')
+    monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now, **_: ran.append(event) or 'completed')
     late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
     assert ran == [rows[1]]
     assert (True, late_sweeps.RESTRICTED_EXECUTE_SCAN) in limits
@@ -331,7 +331,7 @@ def test_filtered_execution_pages_past_a_skipped_head(monkeypatch):
         return remaining[:limit]
 
     monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
-    monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now: ran.append(event) or 'completed')
+    monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now, **_: ran.append(event) or 'completed')
     late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
     assert ran == [wanted]
 
@@ -347,7 +347,7 @@ def test_filtered_execution_scan_is_bounded(monkeypatch):
         return [_Intent({'uid': 'u', 'reason': 'recording_policy', 'execute_at': COMMIT}) for _ in range(limit)]
 
     monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
-    monkeypatch.setattr(late_sweeps, '_run', lambda *_args: pytest.fail('nothing is admitted'))
+    monkeypatch.setattr(late_sweeps, '_run', lambda *_args, **_: pytest.fail('nothing is admitted'))
     late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
     assert len(calls) == late_sweeps.RESTRICTED_EXECUTE_PAGES
 

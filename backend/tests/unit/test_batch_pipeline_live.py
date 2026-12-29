@@ -1124,8 +1124,11 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
     monkeypatch.setattr(live, 'create_storage_client', Client)
     listings = []
 
-    def authorize_with_snapshots(store, item, *, snapshots):
-        snapshots['user'] = user
+    def authorize_with_snapshots(store, item, *, snapshots=None, subscription_out=None):
+        if snapshots is not None:
+            snapshots['user'] = user
+        else:
+            assert subscription_out == {} and language == 'ca'
         return SimpleNamespace(level='standard')
 
     monkeypatch.setattr(record_language, 'batch_artifact_authorize', authorize_with_snapshots)

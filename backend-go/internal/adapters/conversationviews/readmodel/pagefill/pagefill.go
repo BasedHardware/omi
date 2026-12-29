@@ -238,6 +238,10 @@ func (f *filler) hybrid(limit int, cur *readmodel.Position, cutoff *time.Time) (
 	if err != nil {
 		return readmodel.Checkpoint{}, err
 	}
+	// If the budget stopped the tail before its first row, resume after the recent slice.
+	if recent.StorageRows > 0 && tail.StorageRows == 0 && f.reason != "" {
+		tail.HasMore, tail.NextCursor = true, recent.NextCursor
+	}
 	branch := branchTail
 	if recentRows > 0 || cur == nil {
 		branch = branchBoth

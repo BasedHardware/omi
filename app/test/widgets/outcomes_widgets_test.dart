@@ -175,47 +175,8 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('D1: a CV1 check that finds nothing newer says newest supported, without Try Again', (tester) async {
-    debugLatestFirmwareLookup = ({
-      required deviceModelNumber,
-      required firmwareRevision,
-      required hardwareRevision,
-      required manufacturerName,
-      serialNumber,
-    }) async =>
-        http.Response('{"detail": "No suitable firmware update found for your device version."}', 404);
-    addTearDown(() => debugLatestFirmwareLookup = null);
-    final device = BtDevice(
-      id: 'd',
-      name: 'Omi',
-      type: DeviceType.omi,
-      rssi: -40,
-      modelNumber: 'Omi CV 1',
-      firmwareRevision: '3.0.21',
-      hardwareRevision: '1',
-      manufacturerName: 'Based Hardware',
-    );
-    await tester.pumpWidget(_app(
-      FirmwareUpdate(device: device),
-      providers: [ChangeNotifierProvider<DeviceProvider>.value(value: _Device())],
-    ));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Your device is already on its newest supported firmware version'), findsOneWidget);
-    expect(
-      tester.widget<Text>(find.text('Your device is already on its newest supported firmware version')).style?.color,
-      OmiColors.textPrimary,
-      reason: 'the main result meets 4.5:1 contrast',
-    );
-    expect(find.text('Your device is up to date'), findsNothing);
-    expect(find.byKey(const Key('firmware_check_failed')), findsNothing);
-    expect(find.text('Try Again'), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump();
-  });
-
-  for (final model in ['Omi DevKit 2', 'Friend DevKit 1', 'OMI Glass']) {
-    testWidgets('D1: $model keeps the failed check with Try Again when nothing newer is found', (tester) async {
+  for (final model in ['Omi CV 1', 'Omi DevKit 2', 'Friend DevKit 1']) {
+    testWidgets('D1: a $model check that finds nothing newer says newest supported, without Try Again', (tester) async {
       debugLatestFirmwareLookup = ({
         required deviceModelNumber,
         required firmwareRevision,
@@ -224,6 +185,48 @@ void main() {
         serialNumber,
       }) async =>
           http.Response('{"detail": "No suitable firmware update found for your device version."}', 404);
+      addTearDown(() => debugLatestFirmwareLookup = null);
+      final device = BtDevice(
+        id: 'd',
+        name: 'Omi',
+        type: DeviceType.omi,
+        rssi: -40,
+        modelNumber: model,
+        firmwareRevision: '3.0.21',
+        hardwareRevision: '1',
+        manufacturerName: 'Based Hardware',
+      );
+      await tester.pumpWidget(_app(
+        FirmwareUpdate(device: device),
+        providers: [ChangeNotifierProvider<DeviceProvider>.value(value: _Device())],
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Your device is already on its newest supported firmware version'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.text('Your device is already on its newest supported firmware version')).style?.color,
+        OmiColors.textPrimary,
+        reason: 'the main result meets 4.5:1 contrast',
+      );
+      expect(find.text('Your device is up to date'), findsNothing);
+      expect(find.byKey(const Key('firmware_check_failed')), findsNothing);
+      expect(find.text('Try Again'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+  }
+
+  for (final model in ['Omi CV 1', 'Omi DevKit 2', 'Friend DevKit 1']) {
+    testWidgets('D1: $model keeps the failed check with Try Again when the server does not know the device',
+        (tester) async {
+      debugLatestFirmwareLookup = ({
+        required deviceModelNumber,
+        required firmwareRevision,
+        required hardwareRevision,
+        required manufacturerName,
+        serialNumber,
+      }) async =>
+          http.Response('{"detail": "Device not found"}', 404);
       addTearDown(() => debugLatestFirmwareLookup = null);
       final device = BtDevice(
         id: 'd',

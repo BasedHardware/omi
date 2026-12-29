@@ -68,7 +68,6 @@ test_chat_generate_reply_stateless.py
 test_chat_quota_counting_router.py
 test_chat_quota_offload.py
 test_chat_send_malformed_file_guard.py
-test_chat_stream_error_fallback.py
 test_chat_stream_persist_offload.py
 test_check_cloud_run_env_drift.py
 test_check_firestore_model_read_boundary.py
@@ -355,14 +354,12 @@ test_rag_visualization.py
 test_readiness_require_go.py
 test_realtime_integrations_usage_tracking.py
 test_rebuild_workstream_association_index.py
-test_recap_window.py
 test_reconcile_listen_neg_zones.py
 test_record_census_snapshot_incident.py
 test_record_seal_row_import_graph.py
 test_record_seal_sweeper_deploy.py
 test_record_seal_target_patch.py
 test_record_seal_worker_deploy.py
-test_record_token_lease_ci.py
 test_record_wal_handoff_prod_pin.py
 test_recovered_release_sim.py
 test_registry_cleanup_dry_run.py

@@ -161,7 +161,9 @@ def test_first_silent_unit_of_a_full_conversation_writes_only_its_receipt(silent
     silent.assign()
     after = silent.client.rows[silent.target_key]
     assert not awaiting_batch_transcript(after)
-    receipt = {key: after[key] for key in ('record_projection_revision', 'record_transcription_empty')}
+    receipt = {
+        key: after[key] for key in ('record_projection_revision', 'record_landed_units', 'record_transcription_empty')
+    }
     assert after == {**before, **receipt}
     assert receipt['record_projection_revision'] == receipt['record_transcription_empty']['projection_revision'] == 1
 

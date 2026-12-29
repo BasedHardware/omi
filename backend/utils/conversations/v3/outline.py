@@ -660,9 +660,14 @@ def stretches(
         row.pop(SETTLE_LANDING_UNREADABLE, None)
         row.pop(HELD_TRANSCRIPTS, None)
     held = _held_cuts(members, lines, now, silence_gap, continuity)
-    # Experiment end_open_conversation: the End behind an owner-level cut is applied now, not held for a
-    # pending transcript. Its late speech joins the ended conversation instead of delaying its notes.
-    held = {cut: wait for cut, wait in held.items() if cut not in answered}
+    # An exact owner cut can close only speech within the silence gap (see ends). Otherwise keep
+    # the hold so the earlier card cannot lock separately before the missing transcript lands.
+    held = {
+        cut: wait
+        for cut, wait in held.items()
+        if cut not in answered
+        and not (cut in owner_cuts and any(line['start'] < cut and ends(cut, line) for line in lines))
+    }
     hold = None
     marks = lines
     if held:

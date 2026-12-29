@@ -32,6 +32,7 @@ List<Wal> pendingSyncRows(Iterable<Wal> wals) {
   final hidden = <String>{};
   final pending = <Wal>[];
   for (final w in wals) {
+    if (w.isRingMarker) continue;
     if (!_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced)) hidden.add(w.id);
     if (_moving(w)) pending.add(w);
   }
@@ -41,7 +42,7 @@ List<Wal> pendingSyncRows(Iterable<Wal> wals) {
 /// One display inventory for every pending-work amount. A completed phone
 /// twin suppresses its device row even when its server handle has expired.
 List<Wal> pendingWorkRows(Iterable<Wal> wals, {int? nowSeconds}) {
-  final rows = wals.toList(growable: false);
+  final rows = wals.where((w) => !w.isRingMarker).toList(growable: false);
   final hidden = {
     for (final w in rows)
       if (!_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced)) w.id,
@@ -95,8 +96,10 @@ Object walRecordingKey(Wal w) => (
 class WalDerivedViews {
   WalDerivedViews(Iterable<Wal> wals, {this.onPendingWorkExpired, DateTime Function()? clock})
       : _clock = clock ?? DateTime.now {
+    // A marker shares the device row's id. It must neither hide that row nor appear as a recording.
     var order = 0;
     for (final w in wals) {
+      if (w.isRingMarker) continue;
       _order[w] = order++;
       w.addViewChangeListener(_changed);
       _apply(w);
@@ -136,6 +139,7 @@ class WalDerivedViews {
         // Append-only: retained rows keep their positions and order.
         for (var i = previous.length; i < rows.length; i++) {
           final w = rows[i];
+          if (w.isRingMarker) continue;
           if (_entries.containsKey(w)) {
             _syncAll(rows);
             return;
@@ -159,6 +163,7 @@ class WalDerivedViews {
     var reordered = false;
     var distinct = 0;
     for (final w in wals) {
+      if (w.isRingMarker) continue;
       final previous = _order[w];
       _order[w] = position++;
       if (_seen[w] == epoch) {

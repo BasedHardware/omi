@@ -1,0 +1,53 @@
+-- Readout of product/experiments/paused-pendant-reminder.md, one row per arm: of the accounts whose
+-- pause was enrolled, how many were notified, tapped, resumed and recorded again within 3 days.
+-- still_silent is the primary metric. An account counts once, from its first enrolled pause, and only
+-- after 4 days, so that a phone that was offline has had a day to send its events.
+-- Valid only while all five events are kept at 100% (contracts/analytics/posthog.json).
+WITH enrolled AS (
+  SELECT
+    person_id AS participant,
+    min(timestamp) AS enrolled_at,
+    argMin(toString(properties.arm), timestamp) AS arm,
+    argMin(toString(properties.notifications_allowed), timestamp) AS notifications_allowed
+  FROM events
+  WHERE event = 'Paused Omi Reminder Enrolled'
+    AND timestamp >= toDateTime('2026-12-25 00:00:00')
+  GROUP BY participant
+  HAVING uniqExact(toString(properties.arm)) = 1
+    AND enrolled_at <= now() - INTERVAL 4 DAY
+), steps AS (
+  SELECT person_id AS participant, event, timestamp AS happened_at
+  FROM events
+  WHERE event IN (
+      'Paused Omi Reminder Notified',
+      'Paused Omi Reminder Tapped',
+      'Paused Omi Reminder Resumed',
+      'Paused Omi Reminder Recorded'
+    )
+    AND timestamp >= toDateTime('2026-12-25 00:00:00')
+), accounts AS (
+  SELECT
+    e.participant AS participant,
+    e.arm AS arm,
+    e.notifications_allowed AS notifications_allowed,
+    countIf(s.event = 'Paused Omi Reminder Notified' AND s.happened_at >= e.enrolled_at AND s.happened_at < e.enrolled_at + INTERVAL 3 DAY) > 0 AS notified,
+    countIf(s.event = 'Paused Omi Reminder Tapped' AND s.happened_at >= e.enrolled_at AND s.happened_at < e.enrolled_at + INTERVAL 3 DAY) > 0 AS tapped,
+    countIf(s.event = 'Paused Omi Reminder Resumed' AND s.happened_at >= e.enrolled_at AND s.happened_at < e.enrolled_at + INTERVAL 3 DAY) > 0 AS resumed,
+    countIf(s.event = 'Paused Omi Reminder Recorded' AND s.happened_at >= e.enrolled_at AND s.happened_at < e.enrolled_at + INTERVAL 3 DAY) > 0 AS recorded
+  FROM enrolled e
+  LEFT JOIN steps s ON s.participant = e.participant
+  GROUP BY e.participant, e.arm, e.notifications_allowed
+)
+SELECT
+  arm,
+  count() AS accounts,
+  countIf(notifications_allowed = 'true') AS accounts_allowing_notifications,
+  countIf(notified) AS notified_accounts,
+  countIf(tapped) AS tapped_accounts,
+  countIf(resumed) AS resumed_accounts,
+  countIf(recorded) AS recorded_accounts,
+  countIf(NOT recorded) AS still_silent_accounts,
+  round(100 * countIf(NOT recorded) / count(), 1) AS still_silent_percent
+FROM accounts
+GROUP BY arm
+ORDER BY arm

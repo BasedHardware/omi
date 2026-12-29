@@ -1,5 +1,7 @@
 # A delete erases its audio again an hour and a day later (2026-12-23)
 
+Update — [source listings](2026-12-27-source-listings.md) supersedes the retry and final-pass rules below. Undecided sources stay owed separately and later passes continue for pending ids.
+
 An upload or a merge copy that was allowed before a delete can land after the delete erased its prefix. No
 check on the writer closes that gap, so the delete does. In the commit that authorizes the first erase it
 writes one row to `session_audio_purge_jobs` with every conversation it erases, merged sources first and the
@@ -13,6 +15,18 @@ deleted conversation last:
 - A manual merge: `delete_document`, in the commit that removes a source or leaves it as a redirect, and in the one
   that removes the target of a merge that was rolled back. It writes the row a delete of the same conversation
   would. A cleanup that is tried again after that commit does not start the runs again.
+
+A listed source whose pointers break off (no row and no mark, no pointer, a dead end or a loop) is not on the row until
+`database/merged_sources.py` has decided what becomes of it. In the same commit a delete adds its id to
+`unresolved_source_ids` on its own deletion mark and never clears it. A manual merge adds it to the same field of the
+merged conversation, in the commit that moves the words. If the merge is undone, only the first list names the source.
+Merges done before this change keep the lists they have.
+
+The source goes with the conversation that lists it, unless a conversation that lives on lists it too. One transaction
+reads the lists, writes the source's deletion mark and owes its later erasures, an hour and a day after that decision.
+While a merge of the source is queued or running, or a list cannot be read, nothing is decided and the delete is
+repeated: the app's cascade delete is accepted, and other routes answer 503. A held merge can resume and keeps its sources claimed. Cleanup waits until it completes or rolls back. A legal hold keeps the source. A later erasure passes over the source once a living conversation lists it.
+`omi_sync_merged_sources_total{outcome,reason}` counts the answers.
 
 A card's row is never skipped. A manual merge can store audio under a v3 card, and a save can follow a redirect
 to one, so the delete cannot tell that its prefix is empty.
@@ -80,7 +94,7 @@ land after the wipe. The retention registry and the Go deletion inventory (`reta
 **Accepted risk.** A write that lands after the 24-hour run stays until the account is deleted. How often a
 write takes that long has not been measured.
 
-**Metrics.** `omi_go_session_audio_purge_passes_total{result=clear|overdue|error}` counts dispatcher
-passes; `overdue` means a row got no answer within an hour of its due time.
+**Metrics.** `omi_go_session_audio_purge_passes_total{result=clear|incomplete|overdue|error}` counts dispatcher
+passes. `incomplete` tracks shared review progress outside the alert. `overdue` means a row got no answer within an hour of its due time.
 `omi_go_batch_session_audio_tasks_total{outcome="overdue"}` covers sessions left without saved audio
 for a day for any owed reason. Both have an alert in `go-batch.json`.

@@ -129,6 +129,7 @@ void main() {
   Color? textColor(WidgetTester tester, String text) => tester.widget<Text>(find.text(text)).style?.color;
 
   testWidgets('Day and Week anchor sparse readings and show a lone point', (tester) async {
+    // The page's clock. The real one is a few milliseconds ahead of it, which hides a reading from "now".
     final now = clock.now().millisecondsSinceEpoch;
     mockBleHostApi('getDeviceDiagnostics', diagnostics(const []));
     mockBleHostApi('getExtendedDeviceDiagnostics', '{}');
