@@ -17537,6 +17537,60 @@ class AppLocalizationsHu extends AppLocalizations {
   String get cancelTrialAccept45 => 'További 15 ingyenes nap igénylése';
 
   @override
+  String cancelPaidTitleMonth(String price) {
+    return 'A következő hónap $price-ért';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'A következő év felét mi fizetjük';
+
+  @override
+  String get cancelPaidSubtitle => 'Maradj az Omi Pro előfizetője, és tartsd meg minden előnyödet.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Kérek egy hónapot $price-ért';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Kérek 6 ingyenes hónapot';
+
+  @override
+  String get cancelPaidFreeYear => '6 hónap\ningyen';
+
+  @override
+  String get cancelPaidUnitYear => 'a következő előfizetési évben';
+
+  @override
+  String get cancelPaidUnitMonth => 'egy teljes hónapnyi Omi Próért';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Az előfizetésed $date napjáig érvényes.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'A kedvezményes hónap ára $price, kezdete $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Minden elérhető marad';
+
+  @override
+  String get cancelPaidFactBody => 'Tartsd meg az Omi Pro összes funkcióját.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return 'Az első díj $price, a terhelés napja $date. Utána havi $renewal, a kezdőnap $renewalDate. Bármikor lemondhatod.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'Az éves díj $price, a terhelés napja $date. Utána évi $renewal, a kezdőnap $renewalDate. Bármikor lemondhatod.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Eszköznaptár';
 
   @override

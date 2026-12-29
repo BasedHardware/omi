@@ -17494,6 +17494,60 @@ class AppLocalizationsLt extends AppLocalizations {
   String get cancelTrialAccept45 => 'Gauti dar 15 nemokamų dienų';
 
   @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Kitas mėnuo už $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Padengsime pusę kitų metų kainos';
+
+  @override
+  String get cancelPaidSubtitle => 'Likite su „Omi Pro“ ir išsaugokite visus turimus privalumus.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Gauti mėnesį už $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Gauti 6 mėnesius nemokamai';
+
+  @override
+  String get cancelPaidFreeYear => '6 mėnesiai\nnemokamai';
+
+  @override
+  String get cancelPaidUnitYear => 'kitais prenumeratos metais';
+
+  @override
+  String get cancelPaidUnitMonth => 'už visą „Omi Pro“ mėnesį';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Prenumerata apmokėta iki $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Jūsų mėnuo už $price prasidės $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Viskas lieka prieinama';
+
+  @override
+  String get cancelPaidFactBody => 'Išsaugokite visas „Omi Pro“ funkcijas.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price mokėsite $date, vėliau $renewal per mėnesį nuo $renewalDate. Galite bet kada atšaukti.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price už metus mokėsite $date, vėliau $renewal per metus nuo $renewalDate. Galite bet kada atšaukti.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Įrenginio kalendorius';
 
   @override

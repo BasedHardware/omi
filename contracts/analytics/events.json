@@ -7657,7 +7657,9 @@
             "first_year_199",
             "yearly_first_year_199",
             "trial_to_30",
-            "trial_to_45"
+            "trial_to_45",
+            "paid_month_1",
+            "paid_year_half"
           ]
         },
         "reason": {
@@ -7697,7 +7699,9 @@
             "first_year_199",
             "yearly_first_year_199",
             "trial_to_30",
-            "trial_to_45"
+            "trial_to_45",
+            "paid_month_1",
+            "paid_year_half"
           ]
         },
         "outcome": {
