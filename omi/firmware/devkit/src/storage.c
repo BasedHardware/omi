@@ -276,7 +276,8 @@ static void write_to_gatt(struct bt_conn *conn)
 
     if (read_audio_data(storage_write_buffer, packet_size, offset) != (int) packet_size) {
         LOG_ERR("Could not read the complete audio packet");
-        k_msleep(10);
+        // Let the worker save the last successful offset without signaling completion.
+        stop_started = 1;
         return;
     }
     int err = bt_gatt_notify(conn, &storage_service.attrs[1], &storage_write_buffer, packet_size);

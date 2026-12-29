@@ -31,7 +31,7 @@ STUBS = r"""
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define LOG_PRINTK(...)
 #define LOG_ERR(...)
-#define k_msleep(ms) ((void)0)
+static int stop_started;
 struct bt_conn { int unused; };
 static struct { int attrs[2]; } storage_service;
 static uint8_t storage_write_buffer[SD_BLE_SIZE];
@@ -54,7 +54,8 @@ EXERCISE = r"""
 int main(void) {
     struct bt_conn conn = {0};
     write_to_gatt(&conn);
-    assert(calls == 0 && offset == 0 && remaining_length == SD_BLE_SIZE + 17);
+    assert(stop_started && calls == 0 && offset == 0 && remaining_length == SD_BLE_SIZE + 17);
+    stop_started = 0;
     write_to_gatt(&conn);
     assert(offset == 0 && remaining_length == SD_BLE_SIZE + 17);
     write_to_gatt(&conn);
