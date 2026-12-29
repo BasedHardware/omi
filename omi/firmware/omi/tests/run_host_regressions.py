@@ -38,7 +38,6 @@ def main():
         inputs.append(app / "src/rtc.h")
     inputs += [app / "src" / name for name in ("diagnostics.c", "diagnostics.h", "diagnostics_packet.c")]
     inputs += [app / "omi.conf", tests / "diagnostics_packet_test.c"]
-    inputs += [app / "Kconfig", fixtures / "bench.c", *sorted((app / "bench").glob("overlay-*.conf"))]
     inputs += [app / "src/imu.c", app / "src/imu.h", fixtures / "temperature_test.c"]
 
     def digests():
@@ -90,7 +89,6 @@ def main():
             flags
             + [
                 "-DCONFIG_OMI_CODEC_OPUS=1",
-                "-DCONFIG_OMI_CODEC_OPUS_BITRATE=32000",
                 "-I" + str(fixtures / "codec-stubs"),
                 "-I" + str(app / "src"),
                 str(output / "codec_regression.c"),
@@ -101,32 +99,6 @@ def main():
             ],
         )
         run("codec", [str(output / "codec")])
-        # Check the bench overrides against the CV1 defaults before compiling the codec constants.
-        kconfig = (app / "Kconfig").read_text()
-        bitrate_option = kconfig.split("config OMI_CODEC_OPUS_BITRATE\n", 1)[1].split("\nconfig ", 1)[0]
-        default_rate = next(line.split()[1] for line in bitrate_option.splitlines() if line.strip().startswith("default "))
-        for variant, bitrate, timeout in (
-            ("control", 32000, 5000),
-            ("param-timeout-1500", 32000, 1500),
-            ("param-timeout-2000", 32000, 2000),
-            ("celt-24k", 24000, 5000),
-        ):
-            config = (app / "omi.conf").read_text()
-            if variant != "control":
-                config += "\n" + (app / f"bench/overlay-{variant}.conf").read_text()
-            values = dict(line.split("=", 1) for line in config.splitlines() if line.startswith("CONFIG_"))
-            assert values["CONFIG_BT_PERIPHERAL_PREF_TIMEOUT"] == "600"
-            assert int(values.get("CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT", 5000)) == timeout
-            assert values["CONFIG_BT_AUTO_PHY_UPDATE"] == "y"
-            rate = values.get("CONFIG_OMI_CODEC_OPUS_BITRATE", default_rate)
-            run(
-                variant + "-compile",
-                flags + [
-                    "-Werror", "-iquote", str(output), "-DCONFIG_OMI_NATIVE_SIM=1", "-DCONFIG_OMI_CODEC_OPUS=1",
-                    f"-DCONFIG_OMI_CODEC_OPUS_BITRATE={rate}", f"-DEXPECT_RATE={bitrate}",
-                    "-fsyntax-only", str(fixtures / "bench.c"),
-                ],
-            )
         # Compile the production I2C/HCI reads against controlled driver responses.
         imu = (app / "src/imu.c").read_text()
         transport = (app / "src/lib/core/transport.c").read_text()

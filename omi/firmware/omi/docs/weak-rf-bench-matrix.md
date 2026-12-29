@@ -15,7 +15,7 @@ app=$PWD
 out=$(mktemp -d "${TMPDIR:-/tmp}/cv1-rf.XXXXXX")
 cd "$NCS"
 export ZEPHYR_BASE="$NCS/zephyr"
-for v in control param-timeout-1500 param-timeout-2000 celt-24k; do
+for v in control param-timeout-1500 param-timeout-2000; do
     tag=${v#param-timeout-}
     extra="$out/$v.conf"
     printf 'CONFIG_BT_DIS_FW_REV_STR="3.0.28+%s"\n' "$tag" > "$extra"
@@ -25,7 +25,7 @@ for v in control param-timeout-1500 param-timeout-2000 celt-24k; do
     west build -b omi/nrf5340/cpuapp "$app" --sysbuild -d "$out/$v" -p always \
         -o="-j${OMI_HEAVY_CPUS:-2}" -- -DBOARD_ROOT="$(dirname "$app")" \
         -Domi_CONF_FILE="$app/omi.conf" -Domi_EXTRA_CONF_FILE="$extra"
-    grep -E 'BT_DIS_FW_REV_STR|IMGTOOL_SIGN_VERSION|PARAM_UPDATE_TIMEOUT|PREF_TIMEOUT|OPUS_BITRATE' \
+    grep -E 'BT_DIS_FW_REV_STR|IMGTOOL_SIGN_VERSION|PARAM_UPDATE_TIMEOUT|PREF_TIMEOUT' \
         "$out/$v/omi/zephyr/.config"
 done
 echo "$out"
@@ -58,9 +58,6 @@ older records alone does not establish that the card can store new audio.
   5000 ms. These early requests depart from the usual 5 s recommendation.
   Require phone acceptance, 45–60 ms interval, zero latency and 600 × 10 ms
   supervision in bytes 30–35. Record rejections, retries and early disconnects.
-* **Codec** — Compare restricted-low-delay CELT complexity 3 at 24 versus
-  32 kbps using identical speech and transcripts. Record encoded bytes, radio
-  airtime, current and word error rate. Hold any regression for review.
 
 Return to control between trials. Keep results and raw traces private. Hardware
 qualification and release approval are separate gates.
