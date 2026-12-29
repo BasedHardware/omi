@@ -205,6 +205,31 @@ def _is_needed_by(
     steps, seen = dict(recorded or {}), set()
     histories = dict(step_claimants or {})
     incomplete_history = False
+
+    def other_mark_needed(source, mark, following):
+        # Neither destination supersedes the other. A row redirect can also skip this mark.
+        if not mark or 'sync_merged_into' not in mark or conversation_tombstones.ERASED_WITH not in mark:
+            return False
+        if source in ancestry:
+            return True
+        for other in (mark['sync_merged_into'], mark[conversation_tombstones.ERASED_WITH]):
+            if not isinstance(other, str) or not other or '/' in other:
+                return True
+            if other != following and _is_needed_by(
+                uid,
+                None,
+                other,
+                charge=charge,
+                multiple=multiple,
+                ancestry=ancestry | {source},
+                recorded=steps,
+                step_claimants=histories,
+                tx=tx,
+                client=client,
+            ):
+                return True
+        return False
+
     redirects = {}
     try:
         for _ in range(8):
@@ -231,6 +256,8 @@ def _is_needed_by(
                     charge(3)  # Mark, current claims and the skipped record.
                 mark = marks.document(source).get(**lookup).to_dict()
                 if recording_needed(client, uid, source, mark, charge, multiple, ancestry, tx=tx, besides=besides):
+                    return True
+                if other_mark_needed(source, mark, target):
                     return True
                 skipped = jobs.originals_ref(client, uid, source).get(**lookup).to_dict() or {}
                 if skipped.get('original_conflict') or source in ancestry or len(ancestry) >= 8:
@@ -292,6 +319,8 @@ def _is_needed_by(
                 return True
             taker = mark.get(conversation_tombstones.ERASED_WITH)
             target = mark.get('sync_merged_into') or taker
+            if other_mark_needed(name, mark, target):
+                return True
             if not target:
                 had_card = not mark.get('kept_by_merge') and (mark.get('created_at') or mark.get('started_at'))
                 if not into and (

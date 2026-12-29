@@ -1184,3 +1184,28 @@ def test_link_delivery_after_merging_a_source(plane, bucket, tap, sent, state):
     due(job)
     assert _pass(sent)
     assert blob.exists() == (state == 'listed')
+
+
+@pytest.mark.parametrize(
+    'redirect, cascade',
+    [('x', 'live'), ('live', 'x'), ('x', 'via'), ('x', 'unknown'), ('x', ['bad']), ('', 'x'), ('x', 'y')],
+)
+@pytest.mark.parametrize('with_row', [False, True])
+def test_archive_review_checks_both_mark_destinations(plane, bucket, redirect, cascade, with_row):
+    whole(plane, 'live')
+    whole(plane, 'via', deleted=True, sync_merged_into='live')
+    if with_row:
+        whole(plane, 'd', deleted=True, sync_merged_into='x')
+    for dead in ('x', 'y'):
+        mark_of(plane, dead).set({'created_at': jobs._now(), 'recording_claimants': [], 'erases_voice_samples': True})
+    mark_of(plane, 'd').set(
+        {
+            'kept_by_merge': True,
+            'recording_claimants': [],
+            'sync_merged_into': redirect,
+            tombstones.ERASED_WITH: cascade,
+        }
+    )
+    blob = original(plane, bucket, cid='d')
+    sweep(plane, 'd')
+    assert blob.exists() == (cascade != 'y')

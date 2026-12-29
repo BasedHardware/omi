@@ -18,3 +18,4 @@ of a missing intermediate row. A one-day deferral increments
 Delayed cleanup checks both source redirects when a row and its mark disagree. A saved
 redirect back to the recording stays in its purge review. Link delivery schedules the
 usual version check for a merged source named by a later cascade.
+Archive review checks both destinations on a source mark, including marks crossed by a row redirect.
