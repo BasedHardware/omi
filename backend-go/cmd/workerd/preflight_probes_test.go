@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -103,8 +104,12 @@ func TestSessionSchemaErrorKeepsConnectionAndPrivilegeCauses(t *testing.T) {
 	}
 }
 
+// The two session audio folders of the staging probe's namespace.
+var probedRoots = [2]string{"batch-pipeline/ns/session-staging/owners/", "batch-pipeline/ns/session-waiting/owners/"}
+
 // fakeGCS serves the read-only calls the staging probe makes and refuses anything else.
-func fakeGCS(t *testing.T, listStatus int, granted []string, lifecycle string) *httptest.Server {
+// listStatus has one answer per folder.
+func fakeGCS(t *testing.T, listStatus [2]int, granted []string, lifecycle string) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -123,11 +128,13 @@ func fakeGCS(t *testing.T, listStatus int, granted []string, lifecycle string) *
 			}
 		case "/storage/v1/b/staging/o":
 			query := r.URL.Query()
-			if query.Get("prefix") != "batch-pipeline/ns/session-staging/owners/" || query.Get("maxResults") != "1" ||
-				query.Get("fields") != "nextPageToken" {
+			root := slices.Index(probedRoots[:], query.Get("prefix"))
+			if root < 0 || query.Get("maxResults") != "1" || query.Get("fields") != "nextPageToken" {
 				t.Errorf("unexpected list query %s", r.URL.RawQuery)
+				w.WriteHeader(http.StatusBadRequest)
+				return
 			}
-			w.WriteHeader(listStatus)
+			w.WriteHeader(listStatus[root])
 			if _, err := w.Write([]byte(`{}`)); err != nil {
 				t.Error(err)
 			}
@@ -142,6 +149,8 @@ func fakeGCS(t *testing.T, listStatus int, granted []string, lifecycle string) *
 	t.Cleanup(server.Close)
 	return server
 }
+
+var bothListed = [2]int{http.StatusOK, http.StatusOK}
 
 const stagingLifecycle = `{"lifecycle":{"rule":[{"action":{"type":"Delete"},"condition":{"age":7,"matchesPrefix":["batch-pipeline/ns/session-staging/"]}}]}}`
 
@@ -159,8 +168,8 @@ func TestStagingRetention(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			server := fakeGCS(t, http.StatusOK, stagingPermissions, "{"+tc.fields+","+stagingLifecycle[1:])
-			err := probeStaging(t.Context(), "staging", "batch-pipeline/ns/session-staging/owners/",
+			server := fakeGCS(t, bothListed, stagingPermissions, "{"+tc.fields+","+stagingLifecycle[1:])
+			err := probeStaging(t.Context(), "staging", probedRoots,
 				option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(server.Client()))
 			if (tc.valid && err != nil) || (!tc.valid && !errors.Is(err, errProbeInvalid)) {
 				t.Fatalf("valid=%v, got %v", tc.valid, err)
@@ -183,8 +192,8 @@ func TestStagingRequiresSevenDayDeleteForAllVersions(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			server := fakeGCS(t, http.StatusOK, stagingPermissions, policy)
-			err := probeStaging(t.Context(), "staging", "batch-pipeline/ns/session-staging/owners/",
+			server := fakeGCS(t, bothListed, stagingPermissions, policy)
+			err := probeStaging(t.Context(), "staging", probedRoots,
 				option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(server.Client()))
 			if status, cause := classifyProbe(err); status != statusFailed || cause != causeInvalid {
 				t.Fatalf("unexpected lifecycle result %s/%s (%v)", status, cause, err)
@@ -198,21 +207,22 @@ func TestStagingProbeIsReadOnlyAndNeedsObjectPermissions(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		bucket     string
-		listStatus int
+		listStatus [2]int
 		granted    []string
 		status     checkStatus
 		cause      checkCause
 	}{
-		{"granted", "staging", http.StatusOK, stagingPermissions, statusOK, causeNone},
-		{"list forbidden", "staging", http.StatusForbidden, stagingPermissions, statusFailed, causePermissionDenied},
-		{"no credentials", "staging", http.StatusUnauthorized, stagingPermissions, statusFailed, causeMissingCredentials},
-		{"cannot delete", "staging", http.StatusOK, []string{"storage.objects.list"}, statusFailed, causePermissionDenied},
-		{"bucket missing", "absent", http.StatusOK, stagingPermissions, statusFailed, causeNotFound},
+		{"granted", "staging", bothListed, stagingPermissions, statusOK, causeNone},
+		{"list forbidden", "staging", [2]int{http.StatusForbidden, http.StatusOK}, stagingPermissions, statusFailed, causePermissionDenied},
+		{"second folder's list forbidden", "staging", [2]int{http.StatusOK, http.StatusForbidden}, stagingPermissions, statusFailed, causePermissionDenied},
+		{"no credentials", "staging", [2]int{http.StatusUnauthorized, http.StatusOK}, stagingPermissions, statusFailed, causeMissingCredentials},
+		{"cannot delete", "staging", bothListed, []string{"storage.objects.list"}, statusFailed, causePermissionDenied},
+		{"bucket missing", "absent", bothListed, stagingPermissions, statusFailed, causeNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			server := fakeGCS(t, tc.listStatus, tc.granted, stagingLifecycle)
-			err := probeStaging(t.Context(), tc.bucket, "batch-pipeline/ns/session-staging/owners/",
+			err := probeStaging(t.Context(), tc.bucket, probedRoots,
 				option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(server.Client()))
 			if status, cause := classifyProbe(err); status != tc.status || cause != tc.cause {
 				t.Fatalf("%s/%s, want %s/%s (%v)", status, cause, tc.status, tc.cause, err)

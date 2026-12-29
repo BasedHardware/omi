@@ -71,7 +71,8 @@ deleters do not read Firestore holds. `hold place` therefore also sets `temporar
 `legal_hold_owner=support_legal_hold`, `legal_hold_uid`, `legal_hold_ticket`,
 `legal_hold_placed_at`, `legal_hold_prior_temporary_hold` via paginated listing
 (no 50,000-object cap) across the account's batch staging prefixes
-(`batch-pipeline/<ns>/session-staging/owners/<sha256(uid)>/` and
+(`batch-pipeline/<ns>/session-staging/owners/<sha256(uid)>/`,
+`batch-pipeline/<ns>/session-waiting/owners/<sha256(uid)>/` and
 `batch-pipeline/<ns>/owners/<sha256(uid)>/`, both namespaces) and temporal sync
 prefixes (`syncing/<uid>/`, `_incident-hold-1022/syncing/<uid>/`, `imports/<uid>/`
 and `/tmp/<uid>_` in `BUCKET_TEMPORAL_SYNC_LOCAL` / `syncing-local`, prioritizing

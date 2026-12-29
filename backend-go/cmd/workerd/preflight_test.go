@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/api/googleapi"
+	"google.golang.org/api/option"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -98,8 +99,8 @@ func (f *fakeProbes) probes() preflightProbes {
 		marker: func(ctx context.Context, project, database string) error {
 			return f.hit(ctx, "marker:"+project, project, database)
 		},
-		staging: func(ctx context.Context, bucket, prefix string) error {
-			return f.hit(ctx, "staging", bucket, prefix)
+		staging: func(ctx context.Context, bucket string, roots [2]string, _ ...option.ClientOption) error {
+			return f.hit(ctx, "staging", bucket, roots[0], roots[1])
 		},
 		summaryQueue: func(ctx context.Context, name string) error { return f.hit(ctx, "tasks", name) },
 		keyPair: func(cert, key string) error {
@@ -186,7 +187,7 @@ func TestPreflightProbesEveryConfiguredSurface(t *testing.T) {
 	expect := map[string][]string{
 		"marker:demo-marker-data": {"demo-marker-data", "(default)"},
 		"marker:demo-workerd":     {"demo-workerd", ""},
-		"staging":                 {"synthetic-staging", "batch-pipeline/batch_pipeline_dev/session-staging/owners/"},
+		"staging":                 {"synthetic-staging", "batch-pipeline/batch_pipeline_dev/session-staging/owners/", "batch-pipeline/batch_pipeline_dev/session-waiting/owners/"},
 		"tasks":                   {"projects/demo/locations/us-central1/queues/session-summary"},
 		"tls:/tls/erase.crt":      {"/tls/erase.crt", "/tls/erase.key"},
 		"tls:/tls/intake.crt":     {"/tls/intake.crt", "/tls/intake.key"},

@@ -17,21 +17,30 @@ var (
 	ErrStagingChunk  = errors.New("invalid session staging chunk")
 )
 
-// RemoveStaged addresses only the session staging subtree. A chunk key comes from the
-// owner's SQL rows and narrows a conversation purge to that chunk's versions.
-// It stops cleanly once spent says so, and reports whether everything is gone.
+// RemoveStaged addresses only the owner's part of the two session audio folders. A chunk key
+// comes from the owner's SQL rows and narrows a conversation purge to that chunk's versions.
+// It stops cleanly once spent says so, and reports whether everything is gone from both.
 func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string, spent func() bool) (bool, error) {
 	if uid == "" || s.Objects == nil || s.Bucket == "" || strings.Contains(s.Bucket, "/") ||
 		!strings.HasPrefix(s.Namespace, "batch_pipeline_") || strings.Contains(s.Namespace, "/") {
 		return false, errors.New("invalid session staging scope")
 	}
-	prefix := s.sessionOwnerRoot(uid)
+	owned := hashID(uid) + "/"
 	if chunk != "" {
 		if len(chunk) != 64 || strings.Trim(chunk, "0123456789abcdef") != "" {
 			return false, ErrStagingChunk
 		}
-		prefix += chunk + "/"
+		owned += chunk + "/"
 	}
+	for _, root := range SessionRoots(s.Namespace) {
+		if gone, err := s.removePrefix(ctx, root+owned, spent); err != nil || !gone {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func (s SessionObjects) removePrefix(ctx context.Context, prefix string, spent func() bool) (bool, error) {
 	for {
 		gone, err := s.deletePage(ctx, prefix, spent)
 		if err != nil || gone || spent() {

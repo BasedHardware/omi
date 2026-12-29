@@ -32,7 +32,17 @@ func (s SessionObjects) prefix(uid string, key session.IdempotencyKey) string {
 }
 
 func (s SessionObjects) sessionOwnerRoot(uid string) string {
-	return "batch-pipeline/" + s.Namespace + "/session-staging/owners/" + hashID(uid) + "/"
+	return SessionRoots(s.Namespace)[0] + hashID(uid) + "/"
+}
+
+// SessionRoots are the two folders that hold session audio, with the same layout below them.
+// The bucket deletes the first by age. The second is for audio that waits, and has no age rule.
+// Audio moves only from the first to the second, so list them in this order: a file that is copied
+// between the two lists is then seen twice, never missed. Python has the same names in
+// backend/config/batch_pipeline_retention.py.
+func SessionRoots(namespace string) [2]string {
+	root := "batch-pipeline/" + namespace + "/"
+	return [2]string{root + "session-staging/owners/", root + "session-waiting/owners/"}
 }
 
 // Stage stores audio under its owner and chunk key.

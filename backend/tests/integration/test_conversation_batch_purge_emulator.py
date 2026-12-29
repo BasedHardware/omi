@@ -1284,12 +1284,14 @@ def test_late_privacy_sweep_recovers_an_inflight_object(plane, monkeypatch, tmp_
     # The delayed provider write lands after the privacy mutation, while the
     # original create-only receipt still predates the new policy.
     stale.upload_from_string(b'in-flight object')
-    # workerd stages audio without a receipt; only an account wipe sweeps that prefix.
+    # workerd stages audio without a receipt; only an account wipe sweeps its two folders.
     staging = f'batch-pipeline/batch_pipeline_prod/session-staging/owners/{plane.key}/chunk/audio'
     staged = storage.bucket(name).blob(staging)
     other_staged = storage.bucket(name).blob(staging.replace(plane.key, 'another-owner-key'))
     staged.upload_from_string(b'staged by a leased worker')
     other_staged.upload_from_string(b'another owner')
+    waiting = storage.bucket(name).blob(staging.replace('/session-staging/', '/session-waiting/'))
+    waiting.upload_from_string(b'audio that waits')
     if reason != 'account_deleted':
         new, fresh = receipt('newer')
         fresh.upload_from_string(b'new-policy object')
@@ -1318,6 +1320,7 @@ def test_late_privacy_sweep_recovers_an_inflight_object(plane, monkeypatch, tmp_
     assert not old.get().exists and not stale.exists()
     assert other.get().exists and unrelated.exists()
     assert staged.exists() is (reason != 'account_deleted') and other_staged.exists()
+    assert waiting.exists() is (reason != 'account_deleted')
     if reason != 'account_deleted':
         assert new.get().exists and fresh.exists()
     if scoped:
