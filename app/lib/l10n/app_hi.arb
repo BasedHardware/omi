@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "बिना पुष्ट किए गए बैकअप ({duration}) वाला ऑडियो स्थायी रूप से खो सकता है।",
     "exportIncomplete": "Omi आपका सारा डेटा शामिल नहीं कर सका। कोई फ़ाइल साझा नहीं की गई।",
     "exportSaveFailed": "इस डिवाइस पर निर्यात सहेजा नहीं जा सका। उपलब्ध स्टोरेज जांचें और पुनः प्रयास करें।",
-    "syncInvalidFile": "Omi इस फ़ॉर्मैट की फ़ाइल अपलोड नहीं कर सका। मदद के लिए सपोर्ट से संपर्क करें।"
+    "syncInvalidFile": "Omi इस फ़ॉर्मैट की फ़ाइल अपलोड नहीं कर सका। मदद के लिए सपोर्ट से संपर्क करें।",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

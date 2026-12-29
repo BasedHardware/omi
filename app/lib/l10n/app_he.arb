@@ -12971,5 +12971,6 @@
     "storageDeleteAllUnconfirmedNote": "אודיו ללא גיבוי מאושר ({duration}) עלול ללכת לאיבוד לצמיתות.",
     "exportIncomplete": "Omi לא הצליח לכלול את כל הנתונים שלך. לא שותף אף קובץ.",
     "exportSaveFailed": "לא ניתן היה לשמור את הייצוא במכשיר הזה. בדוק את שטח האחסון הפנוי ונסה שוב.",
-    "syncInvalidFile": "Omi לא הצליח להעלות קובץ בפורמט הזה. פנה לתמיכה לקבלת עזרה."
+    "syncInvalidFile": "Omi לא הצליח להעלות קובץ בפורמט הזה. פנה לתמיכה לקבלת עזרה.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

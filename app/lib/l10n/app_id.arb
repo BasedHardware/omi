@@ -5532,5 +5532,6 @@
     "storageDeleteAllUnconfirmedNote": "Audio tanpa cadangan yang dikonfirmasi ({duration}) dapat hilang secara permanen.",
     "exportIncomplete": "Omi tidak dapat menyertakan semua data Anda. Tidak ada file yang dibagikan.",
     "exportSaveFailed": "Tidak dapat menyimpan ekspor di perangkat ini. Periksa ruang penyimpanan yang tersedia dan coba lagi.",
-    "syncInvalidFile": "Omi tidak dapat mengunggah file dalam format ini. Hubungi dukungan untuk bantuan."
+    "syncInvalidFile": "Omi tidak dapat mengunggah file dalam format ini. Hubungi dukungan untuk bantuan.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

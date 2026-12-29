@@ -530,7 +530,12 @@ class TranscriptProcessor:
             snapshot['data_protection_level'] = self.cache.protection_level
             try:
                 assigned = await self.host.persistence.call(
-                    ingest_late_transcript, self.host.request.uid, snapshot, fresh_segments
+                    ingest_late_transcript,
+                    self.host.request.uid,
+                    snapshot,
+                    fresh_segments,
+                    custom_stt=getattr(self.host, 'use_custom_stt', None),
+                    session_sync=getattr(self.host, 'private_cloud_sync_enabled', None),
                 )
             except SyncAssignmentSuperseded:
                 # The retry anchor is user-managed, so the chunk is already
