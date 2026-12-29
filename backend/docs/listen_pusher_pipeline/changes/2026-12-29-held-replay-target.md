@@ -27,6 +27,7 @@ Verify the refusal counter by reason, sample freshness and scan limit after roll
 increase in the scan limit or capped sample counter the same day. The warning uses a rolling day of
 refused requests including retries. For rollback, withdraw the writer first and keep readers through
 the remaining retry window.
+Go list metrics use `omi_held_replay_…` and Python uses `omi_sync_held_replay_…` for the same measures. Dashboards and checks must read both.
 
 [Emulator tests](../../../tests/integration/test_held_rejoin_emulator.py) exercise concurrent writes,
 receipt retries, the phone request sequence and complete sample publication.
