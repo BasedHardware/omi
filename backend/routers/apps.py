@@ -2676,7 +2676,7 @@ async def mcp_oauth_callback(code: str, state: str):
     await run_blocking(db_executor, invalidate_popular_apps_cache)
 
     # Auto-enable the app for the user
-    await run_blocking(db_executor, enable_app, uid, app_id)
+    await run_blocking(db_executor, enable_app, uid, app_id, access=requested_access(app_data))
 
     tool_count = len(tools)
     tool_names = ', '.join(escape(t.name) for t in tools)
