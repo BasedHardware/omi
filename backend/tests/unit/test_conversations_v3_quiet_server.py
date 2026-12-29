@@ -404,7 +404,7 @@ def test_go_chased_card_stays_quiet_even_when_the_words_are_new():
     assert card['v3_quiet_repair'] is True
 
 
-@pytest.mark.parametrize('key', ['paused', 'guarded', 'v3_blocked_head', 'v3_size_quarantine', 'v3_backoff_until'])
+@pytest.mark.parametrize('key', ['paused', 'guarded', 'v3_blocked_head', 'v3_size_quarantine', 'v3_set_aside_reason'])
 def test_go_chaser_does_not_release_parked_owners(key):
     from database.conversations_v3 import go_recovery_blocked
 

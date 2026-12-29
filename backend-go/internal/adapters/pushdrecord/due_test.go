@@ -126,3 +126,20 @@ func TestDueStreamSessionAndDeletionSpan(t *testing.T) {
 	write(t, b, "users/owner/deleted_conversations/another", row{"started_at": time.Unix(20, 0), "finished_at": time.Unix(40, 0)})
 	check()
 }
+
+func TestChaseRetryAfterPark(t *testing.T) {
+	now := time.Unix(200000, 0)
+	lease := row{"v3_blocked_count": int64(1), "v3_blocked_reason": "target_exists", "v3_blocked_since": now.Add(-time.Hour), "v3_backoff_until": now.Add(-time.Minute)}
+	if recoveryBlocked(lease, now) || !recoveryBlocked(lease, time.Time{}) {
+		t.Fatal("only existing chases can retry")
+	}
+	lease["guarded"] = true
+	if !recoveryBlocked(lease, now) {
+		t.Fatal("guarded")
+	}
+	delete(lease, "guarded")
+	lease["v3_backoff_until"] = now.Add(time.Minute)
+	if !recoveryBlocked(lease, now) {
+		t.Fatal("unexpired park")
+	}
+}

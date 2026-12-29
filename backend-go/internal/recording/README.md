@@ -23,8 +23,8 @@ pod snapshot leave the obligation outstanding. A later frame reopens the
 recording. Purge and claims remain responsible for any erasure.
 
 The event wake remains the fast path. A missed card gets a fresh task name
-per deadline until the source claims point to committed notes. An expired
-builder backoff alone does not release the account. Roll back the worker
+per deadline until the source claims point to committed notes. An existing chase may retry
+after builder backoff expires. Explicit holds still block it. Roll back the worker
 switch before removing RBAC. Python repair stays scheduled and respects
 explicit Go ownership throughout rollback.
 
@@ -44,8 +44,12 @@ of both recording switches for writes. Run a preview first.
   repairs only old, single-source transcription failures. The original
   dead letter remains history. A second apply finds the completed source
   ineligible. Production apply requires Chief of Staff approval and Go lead
-  coordination. Only after both, attest with
-  `SCA_10783_APPROVAL=chief-of-staff-and-go-lead` and pass `--apply`.
+  coordination. For `--apply`, supply `SCA_10783_APPROVAL_JSON` with
+  `scope` set to `repair-10783`, `environment` set to `prod`, an RFC3339
+  `expires_at`, and nonempty `chief_of_staff_ref` and `go_lead_ref`.
+  Set `SCA_10783_APPROVAL_HMAC` to the hex HMAC-SHA256 of the exact JSON
+  bytes. Operators provision `SCA_10783_APPROVAL_KEY` separately as a
+  dedicated random secret of at least 32 bytes.
 
 Keep both commands offline until deployment owners have reviewed the preview,
 the Firestore read budget and the serving readers of quiet cards.

@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -49,6 +52,53 @@ func recordingFlags(args []string) (recordingOptions, error) {
 	return opt, nil
 }
 
+// Verify the exact receipt bytes with a dedicated operator-provisioned key.
+func repairApproved(lookup lookupEnv, now time.Time) bool {
+	raw, _ := lookup("SCA_10783_APPROVAL_JSON")
+	signature, _ := lookup("SCA_10783_APPROVAL_HMAC")
+	key, _ := lookup("SCA_10783_APPROVAL_KEY")
+	sig, err := hex.DecodeString(signature)
+	if err != nil || len(key) < 32 {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte(raw))
+	if !hmac.Equal(sig, mac.Sum(nil)) {
+		return false
+	}
+	var receipt struct {
+		Scope       string    `json:"scope"`
+		Environment string    `json:"environment"`
+		Expires     time.Time `json:"expires_at"`
+		Chief       string    `json:"chief_of_staff_ref"`
+		Lead        string    `json:"go_lead_ref"`
+	}
+	return json.Unmarshal([]byte(raw), &receipt) == nil &&
+		receipt.Scope == "repair-10783" && receipt.Environment == "prod" &&
+		receipt.Expires.After(now) && strings.TrimSpace(receipt.Chief) != "" && strings.TrimSpace(receipt.Lead) != ""
+}
+
+// finalization_stale_in_progress_candidates covers each status equality
+// and the finished_at range, with the document path breaking timestamp ties.
+func recordingImportScan(start time.Time) docstore.GroupScan {
+	return docstore.GroupScan{
+		Collection: "conversations",
+		Fields:     []string{"finished_at", "started_at", "created_at", "record_seal_engine", "status"},
+		Filters: []docstore.Filter{
+			{Field: "status", Operator: "in", Value: []string{"in_progress", "completed"}},
+			{Field: "finished_at", Operator: ">=", Value: start},
+		},
+		Orders: []docstore.ScanOrder{{Field: "finished_at"}}, Limit: 100,
+	}
+}
+
+func inImportWindow(f map[string]any, since time.Time) bool {
+	start, _ := f["started_at"].(time.Time)
+	end, _ := f["finished_at"].(time.Time)
+	created, ok := f["created_at"].(time.Time)
+	return !start.Before(since) && !end.Before(since) && (f["created_at"] == nil || ok && !created.Before(since))
+}
+
 func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, out io.Writer) error {
 	repair := args[0] == "repair-10783"
 	opt, e := recordingFlags(args[1:])
@@ -67,11 +117,8 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 	if !projectID.MatchString(project) || (stage != "prod" && stage != "dev") {
 		return errors.New("invalid maintenance target")
 	}
-	if opt.apply && repair && stage == "prod" {
-		approval, _ := lookup("SCA_10783_APPROVAL")
-		if approval != "chief-of-staff-and-go-lead" {
-			return errors.New("production repair requires Chief of Staff go and Go lead coordination")
-		}
+	if opt.apply && repair && stage == "prod" && !repairApproved(lookup, time.Now()) {
+		return errors.New("production repair requires a signed Chief of Staff and Go lead receipt")
 	}
 	if opt.apply {
 		enabled, _ := lookup("GO_RECORD_SEAL")
@@ -100,7 +147,7 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 		defer closeConn(ctx, conn)
 	}
 	start := time.Now().UTC().Add(-time.Duration(opt.days) * 24 * time.Hour)
-	scan := docstore.GroupScan{Collection: "conversations", Fields: []string{"finished_at", "record_seal_engine", "status"}, Filters: []docstore.Filter{{Field: "finished_at", Operator: ">=", Value: start}}, Orders: []docstore.ScanOrder{{Field: "finished_at"}}, Limit: 100}
+	scan := recordingImportScan(start)
 	if repair {
 		scan = docstore.GroupScan{Collection: "conversation_finalization_jobs", Fields: []string{"uid", "conversation_id", "status"}, Filters: []docstore.Filter{{Field: "status", Operator: "==", Value: "dead_letter"}, {Field: "last_failure_code", Operator: "==", Value: "processing_failed"}}, Limit: 100}
 	}
@@ -128,7 +175,7 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 			} else {
 				scan.After = []any{candidate.Fields["finished_at"]}
 				parts := strings.Split(candidate.Path, "/")
-				if candidate.Fields["status"] != "in_progress" && candidate.Fields["status"] != "completed" || len(parts) != 4 || parts[0] != "users" || parts[2] != "conversations" || candidate.Fields["record_seal_engine"] != nil {
+				if !inImportWindow(candidate.Fields, start) || len(parts) != 4 || parts[0] != "users" || parts[2] != "conversations" || candidate.Fields["record_seal_engine"] != nil {
 					continue
 				}
 				changed, e = importOrphan(ctx, docs, parts[1], parts[3], start, opt)
@@ -186,7 +233,7 @@ func importOrphan(ctx context.Context, docs *docstore.Store, uid, cid string, si
 		start, _ := f["started_at"].(time.Time)
 		end, _ := f["finished_at"].(time.Time)
 		cost := importReserve(start, end)
-		if cost == 0 || start.Before(since) || end.After(time.Now().Add(-time.Hour)) {
+		if cost == 0 || !inImportWindow(f, since) || end.After(time.Now().Add(-time.Hour)) {
 			return nil
 		}
 		_, gone, e := maintenanceRead(tx, "users", uid, "deleted_conversations", cid)

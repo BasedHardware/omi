@@ -7,14 +7,19 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// RecoveryBlocked includes expired backoffs. Time alone doesn't release a parked head.
-func RecoveryBlocked(lease map[string]any) bool {
-	for _, k := range []string{"v3_blocked_count", "v3_blocked_reason", "v3_blocked_since", "v3_backoff_until", "v3_blocked_head", "v3_size_quarantine", "v3_set_aside_reason", "paused", "guarded"} {
+// Only a previously admitted chase can retire its own expired park.
+// A zero retry time keeps the stricter admission rule for maintenance.
+func recoveryBlocked(lease map[string]any, retryAt time.Time) bool {
+	for _, k := range []string{"v3_blocked_head", "v3_size_quarantine", "v3_set_aside_reason", "paused", "guarded"} {
 		if truthy(lease[k]) {
 			return true
 		}
 	}
-	return false
+	if retryAt.IsZero() {
+		return truthy(lease["v3_blocked_count"]) || truthy(lease["v3_blocked_reason"]) || truthy(lease["v3_blocked_since"]) || truthy(lease["v3_backoff_until"])
+	}
+	until, ok := lease["v3_backoff_until"].(time.Time)
+	return lease["v3_backoff_until"] != nil && (!ok || until.After(retryAt))
 }
 
 func protected(f row) bool {
@@ -24,6 +29,10 @@ func protected(f row) bool {
 // Guard reads the lease and every retained deletion marker in the write transaction.
 // An incomplete history, missing clocks or an overfull page cannot authorize recovery.
 func Guard(tx *docstore.Tx, uid string, f map[string]any) (bool, error) {
+	return guard(tx, uid, f, time.Time{})
+}
+
+func guard(tx *docstore.Tx, uid string, f map[string]any, retryAt time.Time) (bool, error) {
 	if protected(f) {
 		return false, nil
 	}
@@ -35,7 +44,7 @@ func Guard(tx *docstore.Tx, uid string, f map[string]any) (bool, error) {
 		return false, e
 	}
 	_, lease, e := readRow(tx, "users", uid, "conversation_v3_leases", "builder")
-	if e != nil || RecoveryBlocked(lease) {
+	if e != nil || recoveryBlocked(lease, retryAt) {
 		return false, e
 	}
 	user, e := docstore.Doc("users", uid)
@@ -164,7 +173,11 @@ func (s Store) RecoverDue(ctx context.Context, uid, cid string, bytes int64, p P
 			result = "missing"
 			return nil
 		}
-		ok, e := Guard(tx, uid, f)
+		var retryAt time.Time
+		if chase && f["go_record_chase"] == true {
+			retryAt = s.Clock.Now()
+		}
+		ok, e := guard(tx, uid, f, retryAt)
 		if !ok || e != nil {
 			return e
 		}

@@ -2598,20 +2598,14 @@ def go_chase_allowed(uid, cid):
 
 
 def go_recovery_blocked(lease):
-    # Expiry alone cannot release an older parked head (SCA-11246).
+    # A retry can retire its own park. Explicit SCA-11246 holds survive expiry.
+    until = lease.get('v3_backoff_until')
+    if until is not None and (
+        not isinstance(until, datetime) or until.tzinfo is None or until > datetime.now(timezone.utc)
+    ):
+        return True
     return any(
-        lease.get(key)
-        for key in (
-            'v3_blocked_count',
-            'v3_blocked_reason',
-            'v3_blocked_since',
-            'v3_backoff_until',
-            'v3_blocked_head',
-            'v3_size_quarantine',
-            'v3_set_aside_reason',
-            'paused',
-            'guarded',
-        )
+        lease.get(key) for key in ('v3_blocked_head', 'v3_size_quarantine', 'v3_set_aside_reason', 'paused', 'guarded')
     )
 
 
