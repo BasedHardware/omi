@@ -38,9 +38,9 @@ class FirstHourResponse(BaseModel):
 
 @router.post('/v1/users/me/first-hour', include_in_schema=False, response_model=FirstHourResponse)
 def first_hour_state(body: FirstHourRequest, uid: str = Depends(get_current_user_uid)):
-    mode = os.getenv('OMI_FIRST_HOUR_QA_MODE', 'baseline')
+    mode = os.getenv('OMI_FIRST_HOUR_QA_TRIAL_ENABLED', '0')
     allowed = (entry.strip() for entry in os.getenv('OMI_FIRST_HOUR_QA_UIDS', '').split(','))
-    if mode not in ('baseline', 'trial') or not uid or uid not in allowed:
+    if mode not in ('0', '1') or not uid or uid not in allowed:
         raise HTTPException(status_code=404)
     if body.action in ('assign', 'return') and not (body.device_id or '').strip():
         raise HTTPException(status_code=422, detail='Missing pendant')
@@ -48,4 +48,4 @@ def first_hour_state(body: FirstHourRequest, uid: str = Depends(get_current_user
         raise HTTPException(status_code=422, detail='Missing paywall stratum')
     if body.action == 'return' and body.session_started_at is None:
         raise HTTPException(status_code=422, detail='Missing session start')
-    return {'state': first_hour.apply(uid, baseline=mode == 'baseline', **body.model_dump())}
+    return {'state': first_hour.apply(uid, baseline=mode == '0', **body.model_dump())}

@@ -38,7 +38,7 @@ def test_internal_api_and_default_baseline(monkeypatch, store):
     endpoint = '/v1/users/me/first-hour'
     body = {'action': 'assign', 'paywall': 'none', 'device_id': PENDANT}
     monkeypatch.setattr(first_hour, 'get_firestore_client', lambda: store)
-    monkeypatch.delenv('OMI_FIRST_HOUR_QA_MODE', raising=False)
+    monkeypatch.delenv('OMI_FIRST_HOUR_QA_TRIAL_ENABLED', raising=False)
     monkeypatch.setenv('OMI_FIRST_HOUR_QA_UIDS', f'{UID}0,*')
     assert client.post(endpoint, json=body).status_code == 404
     assert not store.transactions
@@ -53,9 +53,9 @@ def test_internal_api_and_default_baseline(monkeypatch, store):
     assert state['baseline'] and state['decision'] == 'pending'
     assert PENDANT not in result.text and PENDANT not in str(store.rows)
     assert len(state['device_hash']) == 16
-    monkeypatch.setenv('OMI_FIRST_HOUR_QA_MODE', 'trial')
+    monkeypatch.setenv('OMI_FIRST_HOUR_QA_TRIAL_ENABLED', '1')
     assert client.post(endpoint, json={'action': 'start'}).json()['state'] == state
-    monkeypatch.setenv('OMI_FIRST_HOUR_QA_MODE', 'unrecognized')
+    monkeypatch.setenv('OMI_FIRST_HOUR_QA_TRIAL_ENABLED', 'unrecognized')
     assert client.post(endpoint, json=body).status_code == 404
 
 

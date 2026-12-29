@@ -124,6 +124,7 @@ entries are exempt: they are queued for removal, not running.
 | key | terminal | owner | prereg | review_by |
 | --- | --- | --- | --- | --- |
 | `LLM_GATEWAY_OUTLINE_SHARED_PREFIX` | undecided | Goal: Margin | [backend/docs/runbooks/conversation-flex-replay.md](../../backend/docs/runbooks/conversation-flex-replay.md) | 2026-12-26 |
+| `OMI_FIRST_HOUR_QA_TRIAL_ENABLED` | undecided | Mobile | [product/experiments/ios-first-hour.md](../../product/experiments/ios-first-hour.md) | 2027-01-05 |
 | `cancel-flow-offer` | undecided | Subscription | [product/experiments/cancel-flow-offer.md](../../product/experiments/cancel-flow-offer.md) | 2027-01-09 |
 | `cancel-paid-renewal` | undecided | Goal: Churn | [product/experiments/cancel-paid-renewal.md](../../product/experiments/cancel-paid-renewal.md) | 2027-01-28 |
 | `cancel-trial-extension` | undecided | Goal: Churn | [product/experiments/cancel-trial-extension.md](../../product/experiments/cancel-trial-extension.md) | 2027-01-25 |
@@ -167,6 +168,7 @@ and an explicit empty literal renders as `''`.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `DAY3_REENGAGEMENT_EMAIL_ENABLED` | Send randomized day-three re-engagement email | backend | env | closed | declared | false | true | — | kill | off | 2026-11-07 | auditfix |
 | `LLM_GATEWAY_OUTLINE_SHARED_PREFIX` | Default off. On shares only a pinned public outline instruction block when outline explicit caching is enabled. | llm-gateway | env | closed | — | — | — | — | pending | undecided | 2026-12-26 | Goal: Margin |
+| `OMI_FIRST_HOUR_QA_TRIAL_ENABLED` | Default off. Allow first-hour invitations on new iPhone QA assignments in the development project. | backend | env | closed | — | — | — | — | pending | undecided | 2027-01-05 | Mobile |
 | `cancel-flow-offer` | Server-assigned control/offer test on the last cancel step for Stripe trial cancellers and paid yearly cancellers, by reason: too_expensive gets the yearly plan at US$199 for the first or next year (coupon omi-yearly-switch-first-year-199; a monthly trial switches to yearly), any other reason in a trial gets 14 more free trial days; paid yearly with another reason and paid monthly are not in the test. Absent, inactive, 0% or a payload without exclusive_with enrolls nobody and keeps today's screen | backend | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-01-09 | Subscription |
 | `cancel-paid-renewal` | Paid USD Stripe Pro cancellation experiment. A stable 10% control keeps the current experience and 90% see one discounted renewal after requesting cancellation. Missing, disabled or zero rollout keeps the current experience. | backend | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-01-28 | Goal: Churn |
 | `cancel-trial-extension` | Server-assigned 10% control / 90% offer test after Cancel Subscription for Stripe trial cancellers, any reason: a 7-day trial becomes 30 days and a 30-day trial 45, both counted from the trial's start. Absent, inactive or 0% enrolls nobody and keeps today's cancel flow | backend | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-01-25 | Goal: Churn |
@@ -2021,6 +2023,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `OMI_EXTERNAL_LIST_CACHE_ENABLED` — Default on unless false; Encrypted authorized external list responses; ten seconds unless collection write coverage admits a versioned cache; expiry anchored before the origin query (fail: open)
 - `OMI_EXTERNAL_LIST_METRICS_ENABLED` — Default on unless false; Count four external list GETs and staged promote POST including auth rate-limit validation and server errors (fail: open)
 - `OMI_EXTERNAL_LIST_SINGLE_FLIGHT_ENABLED` — Default on; coalesce simultaneous identical external-list cache misses after each request passes authorization (fail: open)
+- `OMI_FIRST_HOUR_QA_TRIAL_ENABLED` — Default off. Allow first-hour invitations on new iPhone QA assignments in the development project. (fail: closed)
 - `OMI_GEMINI_OVERFLOW_ENABLED` — Enable overflow routing to Gemini (fail: open)
 - `OMI_GOALS_LLM_ENABLED` — Default off; set true to restore background goal-progress LLM extraction after conversation processing and after each chat message. Goal CRUD, /v1/goals/{id}/advice, /v1/goals/advice, /v1/goals/suggest and /v1/goals/extract-progress are unchanged. (fail: closed)
 - `OMI_GO_MCP_SEARCH_FORWARD` — Default on. Go apid sends hosted MCP search_conversations and search_memories to Python backend-integration, which ranks by relevance. false/off/0/no serves both from Go, which sorts newest first. (fail: open)
