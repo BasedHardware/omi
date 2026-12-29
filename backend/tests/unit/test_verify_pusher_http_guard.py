@@ -290,6 +290,87 @@ def test_continuous_scale_up_cannot_extend_startup_past_ten_minutes(guard, monke
     assert now == initial + 600 + guard.SETTLE_SECONDS
 
 
+def _startup_window(guard, monkeypatch, ready_at):
+    """Drive window_end: pusher-two reports at +360s and readiness is chosen per probe offset."""
+    state = {'now': int(NOW)}
+    initial = state['now'] + 1
+    created = {pod: datetime.fromtimestamp(state['now'], timezone.utc).isoformat() for pod in PODS}
+    reads = []
+
+    def serving_identity():
+        offset = state['now'] - guard.SETTLE_SECONDS - initial
+        reads.append(offset)
+        if not ready_at(offset):
+            raise guard.ReceiptNotReady('live Pusher Deployment is not fully ready and available')
+        return {'pods': [{'name': pod} for pod in created], 'pod_created_at': created.copy()}
+
+    def query(expression, start):
+        assert expression == _counter_query(guard, PODS)
+        return _http(pods=PODS if start >= initial + 360 else {'pusher-one'})
+
+    def sleep(seconds):
+        state['now'] += seconds
+
+    namespace = guard.window_end.__globals__
+    monkeypatch.setitem(namespace, 'time', SimpleNamespace(time=lambda: state['now'], sleep=sleep))
+    monkeypatch.setitem(namespace, 'Prometheus', lambda _project: SimpleNamespace(query=query))
+    receipt = {'recorded_at': created['pusher-one'], 'live_identity': {'pods': [], 'pod_created_at': created}}
+
+    def run():
+        return guard.window_end(int(NOW), receipt, guard.PROJECT, serving_identity)
+
+    return run, reads, state, initial
+
+
+def test_scale_down_after_the_startup_deadline_waits_for_the_replacement(guard, monkeypatch):
+    # The autoscaler deletes one pod at +300s, past the startup deadline; its
+    # replacement passes startup before the +360s probe.
+    run, reads, state, initial = _startup_window(guard, monkeypatch, lambda offset: offset != 300)
+
+    end = run()
+
+    assert reads == [0, 60, 120, 180, 240, 300, 360]
+    assert end == initial + 360 + guard.WINDOW_SECONDS
+    assert state['now'] == end + guard.SETTLE_SECONDS
+
+
+def test_readiness_wait_ends_five_minutes_after_the_last_ready_read(guard, monkeypatch):
+    # Ready at +0s, then short from +60s on: the stretch that began at +60s
+    # ends at +300s even though the first read was ready.
+    run, reads, state, initial = _startup_window(guard, monkeypatch, lambda offset: offset < 60)
+
+    with pytest.raises(guard.ReceiptNotReady, match='not fully ready'):
+        run()
+
+    assert reads == [0, 60, 120, 180, 240, 300]
+    assert state['now'] == initial + 300 + guard.SETTLE_SECONDS
+
+
+def test_settled_identity_waits_out_a_replacement_but_not_a_permanent_shortfall(guard, monkeypatch):
+    clock = {'slept': 0}
+
+    def sleep(seconds):
+        clock['slept'] += seconds
+
+    monkeypatch.setitem(guard.settled_identity.__globals__, 'time', SimpleNamespace(sleep=sleep))
+
+    def identity(short_reads):
+        def read():
+            nonlocal short_reads
+            if short_reads > 0:
+                short_reads -= 1
+                raise guard.ReceiptNotReady('live Pusher Deployment is not fully ready and available')
+            return 'identity'
+
+        return read
+
+    assert guard.settled_identity(identity(2)) == 'identity'
+    assert clock['slept'] == 2 * guard.SCRAPE_INTERVAL_SECONDS
+    with pytest.raises(guard.ReceiptNotReady, match='not fully ready'):
+        guard.settled_identity(identity(10**6))
+    assert clock['slept'] == 2 * guard.SCRAPE_INTERVAL_SECONDS + guard.MAX_COUNTER_WAIT_SECONDS
+
+
 @pytest.mark.parametrize(
     ('scenario', 'verdict', 'finding'),
     [
@@ -301,6 +382,7 @@ def test_continuous_scale_up_cannot_extend_startup_past_ten_minutes(guard, monke
         ('pods-lag-deployment', 'PASS', None),
         ('never-ready', 'UNAVAILABLE', 'not fully ready'),
         ('final-not-ready', 'UNAVAILABLE', 'not fully ready'),
+        ('final-scale-down', 'PASS', None),
         ('scale-down', 'PASS', None),
         ('zero-replicas', 'UNAVAILABLE', 'not fully ready'),
         ('changed-template', 'UNAVAILABLE', 'template changed'),
@@ -411,10 +493,16 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
         if args[6] == 'deployment':
             if first and scenario == 'late-scale-up':
                 return deployment(len(original_pods), 1)
+            # The autoscaler deleted one pod just before the final read; its
+            # replacement passes startup before the next probe.
+            scale_down = final and scenario == 'final-scale-down' and not state.get('scaled_down')
+            if scale_down:
+                state['scaled_down'] = True
             if (
                 (first and scenario == 'replica-pending')
                 or scenario == 'never-ready'
                 or (final and scenario == 'final-not-ready')
+                or scale_down
             ):
                 pending = deployment(len(live_pods), 2)
                 pending['status']['readyReplicas'] -= 1

@@ -186,6 +186,9 @@ def window_end(rollout_completed_at, receipt, project, serving_identity):
     earliest = int(max(rollout_completed_at, recorded)) + 1
     created = pod_creation_times(receipt['live_identity'])
     deadline = earliest + MAX_COUNTER_WAIT_SECONDS
+    # Each stretch of readiness failures gets its own wait: the cluster autoscaler
+    # replaces serving pods throughout the evidence window (SCA-10870, SCA-11671).
+    ready_deadline = earliest + MAX_COUNTER_WAIT_SECONDS
     for offset in range(0, MAX_STARTUP_SECONDS + 1, SCRAPE_INTERVAL_SECONDS):
         start = earliest + offset
         # Probe settled instants. GMP can report up before it exports the counters.
@@ -193,9 +196,10 @@ def window_end(rollout_completed_at, receipt, project, serving_identity):
         try:
             identity = serving_identity()
         except ReceiptNotReady:
-            if start >= deadline:
+            if start >= ready_deadline:
                 raise
             continue
+        ready_deadline = start + MAX_COUNTER_WAIT_SECONDS
         # Retain pods across scale-downs, including those too new for an earlier start.
         created.update(pod_creation_times(identity))
         pods = {pod for pod, timestamp in created.items() if timestamp <= start}
@@ -217,6 +221,26 @@ def window_end(rollout_completed_at, receipt, project, serving_identity):
         time.sleep(max(0, end + SETTLE_SECONDS - time.time()))
         return end
     raise PodCohortError('Pusher HTTP counters did not cover every serving pod within the startup deadline')
+
+
+def settled_identity(serving_identity):
+    """Read the serving identity once the Deployment is fully ready again.
+
+    Cluster-autoscaler scale-down deletes serving pods throughout the evidence
+    window. The deleted pod drains for minutes while its replacement takes about
+    a minute to pass startup, so one read can land on a Deployment that is one
+    replica short (SCA-10870, SCA-11671). Wait out that gap, but never longer
+    than the startup wait, so a Deployment that stays short still fails.
+    """
+    waited = 0
+    while True:
+        try:
+            return serving_identity()
+        except ReceiptNotReady:
+            if waited >= MAX_COUNTER_WAIT_SECONDS:
+                raise
+            time.sleep(SCRAPE_INTERVAL_SECONDS)
+            waited += SCRAPE_INTERVAL_SECONDS
 
 
 def main() -> int:
@@ -243,7 +267,7 @@ def main() -> int:
             return identity
 
         end = window_end(args.rollout_completed_at, receipt, args.project, serving_identity)
-        identity = serving_identity()
+        identity = settled_identity(serving_identity)
         pods = window_pods(identity, end - WINDOW_SECONDS)
         prometheus = Prometheus(args.project)
         result = run_guard(
