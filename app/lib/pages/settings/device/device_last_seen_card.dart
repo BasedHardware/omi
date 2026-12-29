@@ -117,6 +117,7 @@ class DeviceLastSeenLocationRow extends StatefulWidget {
 class _DeviceLastSeenLocationRowState extends State<DeviceLastSeenLocationRow> {
   late final AppLifecycleListener _lifecycle;
   LocationPermission? _permission;
+  bool _serviceEnabled = true;
 
   @override
   void initState() {
@@ -134,15 +135,21 @@ class _DeviceLastSeenLocationRowState extends State<DeviceLastSeenLocationRow> {
   Future<void> _update(Future<LocationPermission> Function() read) async {
     try {
       final permission = await read();
-      if (mounted) setState(() => _permission = permission);
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (mounted) {
+        setState(() {
+          _permission = permission;
+          _serviceEnabled = serviceEnabled;
+        });
+      }
     } catch (_) {} // omi-ux-allow: silent-catch -- the phone cannot say, so the row keeps what it last knew
   }
 
   Future<void> _allow() async {
-    if (_permission == LocationPermission.deniedForever) {
-      await Geolocator.openAppSettings();
-    } else if (!await Geolocator.isLocationServiceEnabled()) {
+    if (!await Geolocator.isLocationServiceEnabled()) {
       await Geolocator.openLocationSettings();
+    } else if (_permission == LocationPermission.deniedForever) {
+      await Geolocator.openAppSettings();
     } else {
       await _update(Geolocator.requestPermission);
     }
@@ -151,7 +158,8 @@ class _DeviceLastSeenLocationRowState extends State<DeviceLastSeenLocationRow> {
   @override
   Widget build(BuildContext context) {
     final blocked = _permission == LocationPermission.deniedForever;
-    if (!blocked && _permission != LocationPermission.denied) return const SizedBox.shrink();
+    final serviceOff = _permission != null && !_serviceEnabled;
+    if (!blocked && !serviceOff && _permission != LocationPermission.denied) return const SizedBox.shrink();
     return Column(
       children: [
         Divider(height: 1, thickness: 1, color: OmiColors.border),
@@ -159,7 +167,8 @@ class _DeviceLastSeenLocationRowState extends State<DeviceLastSeenLocationRow> {
           key: const Key('device_last_seen_allow_location'),
           leading: const FaIcon(FontAwesomeIcons.locationDot),
           title: context.l10n.deviceSaveLastLocation,
-          subtitle: blocked ? context.l10n.permissionBlockedHint : context.l10n.deviceSaveLastLocationDesc,
+          subtitle:
+              blocked && !serviceOff ? context.l10n.permissionBlockedHint : context.l10n.deviceSaveLastLocationDesc,
           onTap: _allow,
         ),
       ],

@@ -159,4 +159,20 @@ void main() {
     provider.onAppHidden();
     expect(location.prompts, isEmpty);
   });
+
+  test('leaving the app during the disconnect debounce does not overwrite the recorded drop time or battery', () {
+    connect(72);
+    now = now.add(const Duration(hours: 1));
+    provider.onDeviceConnectionStateChanged(_pendant.id, DeviceConnectionState.disconnected);
+    final dropAt = now;
+
+    // App backgrounds during the 500ms disconnect debounce while isConnected is still true.
+    now = now.add(const Duration(milliseconds: 200));
+    provider.onAppHidden();
+
+    final record = store.read(_pendant.id)!;
+    expect(record.disconnectedAt, dropAt);
+    expect(record.batteryLevel, 72);
+    expect(location.prompts, [false]);
+  });
 }

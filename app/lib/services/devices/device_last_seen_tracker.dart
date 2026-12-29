@@ -28,16 +28,25 @@ class DeviceLastSeenTracker {
   /// Set at Sign Out, whose link stays up: nothing is recorded for it until a device connects again.
   bool _retired = false;
 
-  void retire() => _retired = true;
+  /// Normalized IDs whose link already dropped while the disconnect debounce is still settling.
+  final Set<String> _downDevices = {};
+
+  static String _key(String deviceId) => deviceId.trim().toUpperCase();
+
+  void retire() {
+    _retired = true;
+    _downDevices.clear();
+  }
 
   void linkUp(String deviceId) {
     _retired = false;
+    _downDevices.remove(_key(deviceId));
     _store.recordConnected(deviceId, _clock());
   }
 
   /// Saves where the phone is while the link is up, so a record exists even if the app is closed before the drop.
   Future<void> refreshWhileConnected(String deviceId) async {
-    if (_retired) return;
+    if (_retired || _downDevices.contains(_key(deviceId))) return;
     final now = _clock();
     if (!_store.recordConnected(deviceId, now)) return;
     final savedAt = _store.read(deviceId)?.locationCapturedAt;
@@ -47,6 +56,7 @@ class DeviceLastSeenTracker {
 
   Future<void> linkLost(String deviceId, {required int batteryLevel}) async {
     if (_retired) return;
+    _downDevices.add(_key(deviceId));
     final now = _clock();
     if (!_store.recordDisconnected(deviceId, now, batteryLevel: batteryLevel)) return;
     await _attachLocation(deviceId, now);

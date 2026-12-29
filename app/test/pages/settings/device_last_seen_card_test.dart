@@ -65,6 +65,7 @@ void main() {
   final store = DeviceLastSeenStore();
   // What geolocator answers: 0 denied, 1 denied forever, 2 while in use.
   late int permission;
+  late bool serviceEnabled;
   late List<String> calls;
   late List<(double, double)> opened;
 
@@ -75,6 +76,7 @@ void main() {
     await SharedPreferencesUtil.init();
     await SharedPreferencesUtil().btDeviceSet(_pendant);
     permission = 2;
+    serviceEnabled = true;
     calls = [];
     opened = [];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_geolocator,
@@ -83,6 +85,7 @@ void main() {
       return switch (call.method) {
         'checkPermission' => permission,
         'requestPermission' => permission = 2,
+        'isLocationServiceEnabled' => serviceEnabled,
         _ => true,
       };
     });
@@ -196,6 +199,18 @@ void main() {
     await tester.tap(allow);
     await tester.pump();
     expect(calls, contains('openAppSettings'));
+    expect(calls, isNot(contains('requestPermission')));
+  });
+
+  testWidgets('location services off keeps the row visible and opens location settings', (tester) async {
+    permission = 2;
+    serviceEnabled = false;
+    save();
+    await pump(tester);
+    await tester.ensureVisible(allow);
+    await tester.tap(allow);
+    await tester.pump();
+    expect(calls, contains('openLocationSettings'));
     expect(calls, isNot(contains('requestPermission')));
   });
 
