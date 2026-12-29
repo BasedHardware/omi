@@ -114,6 +114,20 @@ def test_explicit_introduction_still_creates_a_person():
     assert [p['name'] for p in recorder.created] == ["Alice"]
 
 
+@pytest.mark.parametrize(
+    "text,created",
+    [
+        ("제 이름은 민수라고 해요.", ["민수"]),
+        ("제 이름은 민수고요, 개발자예요.", ["민수"]),
+        ("제 이름은 아직 안 정했어요.", []),
+    ],
+)
+def test_korean_introduction_creates_only_the_name(text, created):
+    recorder = _Recorder()
+    _run(_processor(recorder, language='ko'), text)
+    assert [p['name'] for p in recorder.created] == created
+
+
 def test_copula_still_resolves_a_person_the_user_already_has():
     """A loose hit is good enough to reuse an existing person — just not to create one."""
     recorder = _Recorder(existing_people={'Robin': {'id': 'person-robin', 'name': 'Robin'}})

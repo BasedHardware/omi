@@ -162,6 +162,24 @@ _LATIN_UPPERCASE = ''.join(
 )
 _LATIN_NAME = rf"[{_LATIN_UPPERCASE}][^\W\d_]*"
 
+_HANGUL = r"[\uac00-\ud7a3]"
+
+# What can follow a Korean name in an introduction.
+_KO_NAME_ENDING = (
+    r"(?:"
+    # "I am": 민수입니다, 서연이에요, 민수예요 (에요 / 이예요 are common spellings of the same ending)
+    r"\s*(?:입니다|이?[에예]요)"
+    # "I am called": 민수라고 해요, 서연이라고 합니다, 민수라고 불러 주세요
+    r"|\s*이?라[고구]\s*[해했합하한할불부말]"
+    # casual "I am" and "I am ..., (so / but)": 민수야, 민수인데요
+    r"|(?:이?야|인데요?)(?=[.,!?\s]|$)"
+    # "I am ..., and / you know": 민수고요, 서연이고, 민수거든요. Adjectives take these endings too
+    # (흔하고 "is common and"), so skip syllables that typically end an adjective or a quote.
+    # A bare 구 or 지요 is not an ending here: it would cut the names 김진구 and 김민지(요).
+    r"|(?<![하쁘렵럽다라])(?:이?(?:고요?|구요|죠|거든요?)|이지요)(?=[.,!?\s]|$)"
+    r")"
+)
+
 # Language-specific patterns for speaker identification from text
 # Each pattern should have a capture group for the name.
 # The name is expected to be the last capture group.
@@ -223,7 +241,11 @@ SPEAKER_IDENTIFICATION_PATTERNS = {
         r"(私は|わたしは)\s*([\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]{2,6}?)(?:です|だ|でーす|だよ|と申します|ともうします|と言います|といいます|[、。，．！？!?\s]|$)",
     ],
     'ko': [  # Korean
-        r"(저는|제\s*이름은)\s*([\uac00-\ud7a3]{2,5}?)(?:입니다|이에요|예요|이라고\s*합니다|라고\s*합니다|이야|야|[.,!?\s]|$)",
+        # Creates a person, so a space alone does not end the name ("제 이름은 아직 ..." = "my name is not
+        # yet ..."). The lookbehind keeps out 실제 이름은 ("the real name is"), often about someone else.
+        rf"(?<!{_HANGUL})(제\s*이름은)[\s,]*({_HANGUL}{{2,5}}?)(?:{_KO_NAME_ENDING}|(?<![요고죠데])[.,!])",
+        # Only looks up a person the user already has, so a space is enough.
+        rf"(저는)\s*({_HANGUL}{{2,5}}?)(?:{_KO_NAME_ENDING}|[.,!?\s]|$)",
     ],
     'lt': [  # Lithuanian
         rf"\b(Aš esu|aš esu|Mano vardas yra|mano vardas yra)\s+({_LATIN_NAME})\b",
@@ -548,6 +570,12 @@ KO_NAME_STOPWORDS = frozenset(
         '저희',
         '누구',
         '무엇',
+        '뭐라',
+        '아직',
+        '그냥',
+        '비밀',
+        '본명',
+        '가명',
         '생각',
         '진짜',
         '정말',
