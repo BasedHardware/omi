@@ -551,6 +551,10 @@ async def test_hidden_window_with_notes_owes_delivery_when_it_first_shows(builde
             {'merge_target_job_id': 'job', 'v3_recording_ids': ['a', 'b'], 'v3_speech_landed_at': AT},
         ),
         (ProcessingTrigger.USER_REPROCESS, {'v3_speech_landed_at': AT, 'v3_recording_ids': ['a']}),
+        (
+            ProcessingTrigger.FIRST_OPEN,
+            {'source': 'desktop', 'v3_recording_ids': ['a', 'b'], 'v3_speech_landed_at': AT},
+        ),
     ],
 )
 async def test_first_notes_by_request_on_old_speech_deliver_once(strict, delivery, monkeypatch, trigger, fields):
