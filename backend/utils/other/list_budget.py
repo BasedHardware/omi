@@ -378,6 +378,22 @@ class ListReadBudget:
         if self._exhaustion is None:
             self._exhaustion = reason
 
+    def resume_after_query_deadline(self, *, partial: bool, can_retry: bool) -> bool:
+        """Return whether the caller must replay a scan after an early SDK deadline.
+
+        Keep all charges and the original clock. Only a full replay can discard
+        the failed scan's truncation, never a page with a consumed checkpoint.
+        """
+        if self._exhaustion != 'deadline' or self.firestore_deadline_operation != 'query_stream':
+            return False
+        if self.remaining_seconds <= LIST_READ_MIN_RPC_SECONDS or not (partial or can_retry):
+            raise ListReadBudgetExhausted('deadline')
+        self._exhaustion = None
+        self.firestore_deadline_operation = None
+        if partial:
+            self.mark_partial()
+        return not partial
+
     def check(self) -> None:
         """Raise :class:`ListReadBudgetExhausted` if the budget is spent."""
         if self._exhaustion is not None:
