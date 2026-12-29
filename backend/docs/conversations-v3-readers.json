@@ -835,6 +835,10 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/utils/batch_pipeline/zero_span_sample.py:collection": {
+    "policy": "both",
+    "reason": "Owner-scoped sync measurement checks recording-layer live intervals and deletion markers. Only aggregate counts and durations leave the observer."
+  },
   "backend/utils/conversations/media_disclosure.py:collection": {
     "policy": "both",
     "reason": "Owner-scoped masked recording metadata and claim checks before disclosing derived conversation intervals."

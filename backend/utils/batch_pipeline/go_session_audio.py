@@ -737,13 +737,11 @@ class Save:
         """``saved``, or ``unlisted`` when the playback list stays unwritten: the audio is stored, and the recording
         plays once its next save lists it. ``handed_back`` when the saver may not list all of its audio."""
         quiet = go_session_audio_listing.old_recording(self.row)
-        if (
-            not quiet
-            and self.row.get(GO_SESSION_BINDING) == self.session
-            and self.row.get('private_cloud_sync_enabled') is None
-        ):
-            # Before the wake below rebuilds a v3 card from the row.
-            _mark_synced(self.client, self.uid, self.session, self.target)
+        if self.row.get(GO_SESSION_BINDING) == self.session and self.row.get('private_cloud_sync_enabled') is None:
+            # Before the wake below rebuilds a v3 card from the row. The quiet listing compares the row it is given.
+            left, _ = _mark_synced(self.client, self.uid, self.session, self.target)
+            if left is None:
+                self.row = {**self.row, 'private_cloud_sync_enabled': True}
         # Also when nothing is left to write: an earlier save may have died before it listed its audio.
         chunks_only = saver_chunks_only()
         if chunks_only and not _go_only(self.target, self.row):

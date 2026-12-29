@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -70,6 +72,7 @@ type ChangesStore struct {
 	codec      crypt.Codec
 	audience   DreamAudience
 	recordings RecordingReader
+	hidden     *prometheus.CounterVec
 }
 
 // NewChanges binds the review feed to its fenced store and Dream policy.
@@ -84,6 +87,7 @@ const maxRecordingReads = 500
 type journalRead struct {
 	documents int // what is left of maxRecordingReads
 	newest    func() ([]docstore.ScanRow, error)
+	hidden    []string // the cause of each change left out by the recording check
 }
 
 // Changes returns the first page with a change to show, without writing the journal. The app
@@ -91,6 +95,7 @@ type journalRead struct {
 func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor string) (review.ChangesPage, error) {
 	uid := call.Tenant()
 	var page review.ChangesPage
+	var hidden []string
 	since := s.clock.Now().Add(-journalAge)
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		showDream := sync.OnceValues(func() (bool, error) {
@@ -108,6 +113,7 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 			if readErr == nil {
 				page, readErr = s.journalPage(ctx, tx, uid, rows, showDream, read)
 			}
+			hidden = read.hidden
 			if readErr != nil || len(page.Changes) > 0 || page.NextCursor == nil {
 				return readErr
 			}
@@ -117,6 +123,9 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 	})
 	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, docstore.ErrDeletionsUnread) {
 		return review.ChangesPage{}, review.ChangesGateBusy()
+	}
+	if err == nil {
+		s.countHidden(hidden)
 	}
 	return page, err
 }
