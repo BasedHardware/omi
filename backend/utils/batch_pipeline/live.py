@@ -975,6 +975,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             None,
             None,
             retained_tail={
+                'inventory': go_native_record.inventory_digest(chunks, private_cloud_sync_bucket),
                 'strict_overlap': not overlap_trim_enabled(),
                 'snapshot': finishes[0].timestamp() if finishes[0] is not None else 0,
                 'current': finishes[1].timestamp() if finishes[1] is not None else 0,

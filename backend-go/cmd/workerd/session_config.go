@@ -10,6 +10,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
 )
 
+// One 30-minute unit holds ~58 MB of PCM plus WAV and upload buffers.
+const recordReadSlots = 2
+
 var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/([a-zA-Z0-9-]+)/queues/([a-zA-Z0-9_-]+)$`)
 
 type sessionConfig struct {

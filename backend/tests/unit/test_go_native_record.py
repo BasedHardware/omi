@@ -692,7 +692,7 @@ def _stub_record_audio(monkeypatch, live):
 
     monkeypatch.setattr(live, 'create_storage_client', MagicMock)
     monkeypatch.setattr(live, 'create_artifact_store', lambda *a: MagicMock())
-    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **k: [{'path': 'a'}])
+    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **k: [{'path': 'a', 'generation': 1, 'bucket': 'b'}])
     monkeypatch.setattr(
         live, 'authorize_record_language', AsyncMock(return_value=(SimpleNamespace(level='standard'), None))
     )
@@ -2198,7 +2198,7 @@ def declared_drains(external_record, monkeypatch):
     monkeypatch.setattr(usage, 'publish', publish_ledger)
     monkeypatch.setattr(live, 'create_storage_client', MagicMock)
     monkeypatch.setattr(live, 'create_artifact_store', lambda *a: MagicMock())
-    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **k: [{'path': 'a'}])
+    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **k: [{'path': 'a', 'generation': 1, 'bucket': 'b'}])
     monkeypatch.setattr(
         live, 'authorize_record_language', AsyncMock(return_value=(SimpleNamespace(level='standard'), None))
     )
@@ -2237,6 +2237,7 @@ def declared_drains(external_record, monkeypatch):
             revision = source['revision']
             if source.get('prepare'):
                 return {
+                    'source_digest': 'd' * 64,
                     'chunk_keys': [hashlib.sha256(f'{revision}-{run.audio}'.encode()).hexdigest()],
                     'record_ranges': [{'start': 100, 'end': 102, 'revision': revision}],
                 }
@@ -2677,10 +2678,12 @@ def test_retained_record_claim_orders(external_record, monkeypatch, language, wa
             if wal_first:
                 store.rows[TARGET].update(record_upload_revision=4, record_wal_handoff_present=True)
             return {
+                'source_digest': 'd' * 64,
                 'chunk_keys': keys,
                 'record_ranges': [{'start': n * 1800, 'end': (n + 1) * 1800, 'revision': 3} for n in range(4)],
             }
         assert not store.run(lambda tx: python_owns_recording(tx, uid, CONTENT))
+        assert source['source_digest'] == 'd' * 64
         assert wire['total_files'] == 4
         return {'version': 1, 'disposition': 'accepted', 'upload_id': go_session.upload_handle(sorted(keys))}
 
@@ -2722,3 +2725,58 @@ def test_retained_wal_bundle_inventory(monkeypatch, state, ready):
     monkeypatch.setattr(record_wal_handoff, 'intake_collection', lambda *args: Query())
     tx = SimpleNamespace(client=None, namespace='test', transaction=transaction)
     assert go_native_record._wal_ready(tx, OWNER, CID, 3, 4) is ready
+
+
+@pytest.mark.parametrize('phase', ['prepare', 'commit'])
+@pytest.mark.parametrize('reason', ['record_busy', 'record_timeout', 'lost_reply'])
+def test_retained_single_pass_fallback(external_record, monkeypatch, phase, reason):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    import httpx
+
+    row = external_record.rows[TARGET]
+    live, store, pending = _serving_off_admission(monkeypatch, row, external_record)
+    store.namespace = 'test'
+    _stub_record_audio(monkeypatch, live)
+    monkeypatch.setattr(go_native_record, 'declared_server_batch_native_record_enabled', lambda: True)
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://worker.invalid', 'worker'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 's' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda *a: 'test')
+    monkeypatch.setattr(live, 'load_job_policy', lambda *a: (None, None))
+    monkeypatch.setattr(live, 'attest', lambda *a: None)
+    admit = Mock(return_value={'outcome': 'batch'})
+    monkeypatch.setattr(live, 'admit_record_units', admit)
+    posts = []
+
+    def stream(method, url, *, content, **kwargs):
+        assert method == 'POST' and url.endswith(go_session.ADMISSION_PATH)
+        wire = json.loads(content if isinstance(content, bytes) else b''.join(content))
+        source = wire['record_source']
+        posts.append('prepare' if source.get('prepare') else 'commit')
+        assert source['tail']['inventory'] == hashlib.sha256(b'b\x00a\x001\x00').hexdigest()
+        if posts[-1] == phase:
+            if reason == 'lost_reply':
+                raise httpx.ReadTimeout('response lost')
+            return nullcontext(httpx.Response(503, headers={'X-Omi-Session-Rejection': reason}))
+        return nullcontext(
+            httpx.Response(
+                200,
+                json={
+                    'source_digest': 'd' * 64,
+                    'chunk_keys': ['a' * 64],
+                    'record_ranges': [{'start': 100, 'end': 102, 'revision': 3}],
+                },
+            )
+        )
+
+    monkeypatch.setattr(go_session.httpx, 'stream', stream)
+    result = asyncio.run(live.admit_recording(store, pending, now=SEALED.timestamp() + 1))
+    assert posts == (['prepare'] if phase == 'prepare' else ['prepare', 'commit'])
+    if phase == 'commit' and reason == 'lost_reply':
+        assert result['outcome'] == 'go_pending' and store.rows[FENCE]['submit_state'] == 'ambiguous'
+        admit.assert_not_called()
+    else:
+        assert result == {'outcome': 'batch'}
+        admit.assert_called_once()
+        assert not store.rows.get(FENCE) and go_native_record.MARKER not in store.rows[JOB]

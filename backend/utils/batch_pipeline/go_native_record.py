@@ -1166,6 +1166,16 @@ async def resume(store, pending, current, *, now=None, python_admission=False):
     return await _settle(store, uid, content, segment, fence, now, current, atomic_handback=atomic_handback)
 
 
+def inventory_digest(chunks, primary):
+    """Match recordaudio.Summary.InventoryDigest in capture order, including repeated pack fragments."""
+    digest = hashlib.sha256()
+    for chunk in chunks:
+        for field in (chunk.get('bucket') or primary, chunk['path'], str(int(chunk['generation']))):
+            digest.update(field.encode())
+            digest.update(b'\0')
+    return digest.hexdigest()
+
+
 async def route(
     store,
     pending,
