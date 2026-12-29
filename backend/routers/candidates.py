@@ -83,6 +83,9 @@ def create_candidate(
             idempotency_key=idempotency_key,
             account_generation=account_generation,
         )
+    except candidates_db.CandidateConflictError as exc:
+        # This key can never succeed. Released Mac apps retry a 409 without end and drop the row after three 422s.
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except candidates_db.CandidateStoreError as exc:
         _raise_store_error(exc)
 

@@ -338,6 +338,81 @@ def test_candidate_router_maps_store_errors_without_leaking_content(monkeypatch,
     assert error.value.status_code == expected_status
 
 
+@pytest.mark.parametrize(
+    ('exception', 'expected_status', 'expected_detail'),
+    [
+        (
+            candidates_db.CandidateConflictError('idempotency key was already used for a different proposal'),
+            422,
+            'idempotency key was already used for a different proposal',
+        ),
+        (candidates_db.CandidateGenerationMismatchError('x'), 409, 'Account generation mismatch'),
+    ],
+)
+def test_create_refuses_a_spent_key_for_good_but_not_a_stale_generation(
+    monkeypatch, exception, expected_status, expected_detail
+):
+    monkeypatch.setattr(
+        candidates_router.task_control_db,
+        'get_task_workflow_control',
+        lambda uid: TaskWorkflowControl(workflow_mode='read', account_generation=3),
+    )
+    monkeypatch.setattr(
+        candidates_router.candidate_service,
+        'create_candidate',
+        lambda *args, **kwargs: (_ for _ in ()).throw(exception),
+    )
+    app = FastAPI()
+    app.include_router(candidates_router.router)
+    app.dependency_overrides[candidates_router.auth.get_current_user_uid] = lambda: 'user-1'
+
+    response = TestClient(app).post(
+        '/v1/candidates',
+        json=_proposal().model_dump(mode='json'),
+        headers={'Idempotency-Key': 'screen:device-1:7', 'X-Account-Generation': '3'},
+    )
+
+    assert response.status_code == expected_status
+    assert response.json() == {'detail': expected_detail}
+
+
+@pytest.mark.parametrize(
+    ('path', 'body', 'service'),
+    [
+        ('/v1/candidates/candidate-1/accept', None, 'accept_candidate'),
+        ('/v1/candidates/candidate-1/reject', {'reason': 'not_mine'}, 'reject_candidate'),
+        ('/v1/candidates/candidate-1/expire', {'reason': 'old'}, 'expire_candidate'),
+        (
+            '/v1/candidates/from-conversation',
+            {'conversation_id': 'conversation-1', 'action_item_index': 0, 'expected_description': 'Send the budget'},
+            'prepare_summary_task',
+        ),
+    ],
+)
+def test_conflicts_on_the_other_candidate_routes_stay_409(monkeypatch, path, body, service):
+    monkeypatch.setattr(
+        candidates_router.task_control_db,
+        'get_task_workflow_control',
+        lambda uid: TaskWorkflowControl(workflow_mode='read', account_generation=3),
+    )
+    owner = candidates_router if service == 'prepare_summary_task' else candidates_router.candidate_service
+    monkeypatch.setattr(
+        owner,
+        service,
+        lambda *args, **kwargs: (_ for _ in ()).throw(candidates_db.CandidateConflictError('taken')),
+    )
+    app = FastAPI()
+    app.include_router(candidates_router.router)
+    app.dependency_overrides[candidates_router.auth.get_current_user_uid] = lambda: 'user-1'
+
+    response = TestClient(app).post(
+        path, json=body, headers={'Idempotency-Key': 'request-1', 'X-Account-Generation': '3'}
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'taken'}
+
+
 def test_accept_reject_and_expire_return_stable_receipts(monkeypatch):
     now = datetime(2026, 7, 9, tzinfo=timezone.utc)
     receipts = {
