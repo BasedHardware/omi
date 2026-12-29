@@ -98,6 +98,43 @@ def test_expiry_fences_old_worker_and_restores_only_exact_source_bindings(store,
     assert jobrow(store, job)['phase'] == 'rolled_back'
 
 
+def rolled_back(store, monkeypatch, *, hold=False, **changed):
+    """Roll back a merge after another writer has changed source ``a``."""
+    job = admit(store)
+    monkeypatch.setattr(jobs, '_now', lambda: NOW + jobs.LEASE + timedelta(seconds=1))
+    epoch = jobs.begin_recovery(job['job_id'], firestore_client=store[0])['lease_epoch']
+    row(store, 'a').update(changed)
+    before = dict(row(store, 'a'))
+    assert jobs.finish_recovery(job['job_id'], epoch, hold=hold, firestore_client=store[0])
+    return job, epoch, before
+
+
+@pytest.mark.parametrize('status', ['completed', 'processing', 'in_progress', 'failed'])
+def test_a_rollback_drops_its_claim_from_a_source_another_writer_settled(store, monkeypatch, status):
+    job, epoch, before = rolled_back(store, monkeypatch, status=status)
+    released = dict(row(store, 'a'))
+    assert before['merge_job_id'] == job['job_id']
+    assert released == before | {'merge_job_id': jobs.firestore.DELETE_FIELD}, 'only the claim goes'
+    assert row(store, 'b')['status'] == 'completed'
+    assert row(store, 'b')['merge_job_id'] is jobs.firestore.DELETE_FIELD
+    assert not jobs.finish_recovery(job['job_id'], epoch, firestore_client=store[0])
+    assert row(store, 'a') == released
+
+
+@pytest.mark.parametrize(
+    'hold, changed',
+    [
+        (False, {'status': 'completed', 'merge_job_id': 'another-merge'}),
+        (False, {'status': 'completed', 'deleted': True}),
+        (False, {'status': 'completed', 'transcript_corrections_moved_to': 'merged'}),
+        (True, {'status': 'completed'}),
+    ],
+)
+def test_a_rollback_keeps_a_claim_that_is_not_its_own_or_still_means_something(store, monkeypatch, hold, changed):
+    _, _, before = rolled_back(store, monkeypatch, hold=hold, **changed)
+    assert row(store, 'a') == before and before['merge_job_id']
+
+
 def test_the_owning_worker_can_hand_its_sources_back_before_the_lease_ends(store):
     job = admit(store)
     jobs.claim(job['job_id'], firestore_client=store[0])
