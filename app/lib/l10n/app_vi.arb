@@ -5498,5 +5498,7 @@
     "exportIncomplete": "Omi không thể bao gồm tất cả dữ liệu của bạn. Không có tệp nào được chia sẻ.",
     "exportSaveFailed": "Không thể lưu tệp đã xuất trên thiết bị này. Kiểm tra dung lượng khả dụng và thử lại.",
     "syncInvalidFile": "Omi không thể tải lên tệp ở định dạng này. Hãy liên hệ bộ phận hỗ trợ để được trợ giúp.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "Hiện tại chúng tôi không thể tải bản chép lời này.",
+    "connectDotStepPaste": "Dán tin nhắn đã sao chép vào Dot của bạn",
+    "connectDotSetUp": "Thiết lập trên Dot"
 }

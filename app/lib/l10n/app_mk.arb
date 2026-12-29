@@ -12972,5 +12972,7 @@
     "exportIncomplete": "Omi не можеше да ги вклучи сите ваши податоци. Ниедна датотека не беше споделена.",
     "exportSaveFailed": "Не можеше да се зачува извозот на овој уред. Проверете го достапниот простор за складирање и обидете се повторно.",
     "syncInvalidFile": "Omi не можеше да прикачи датотека во овој формат. Контактирајте со поддршката за помош.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "Во моментов не може да се вчита овој транскрипт.",
+    "connectDotStepPaste": "Залепете ја копираната порака во вашиот Dot",
+    "connectDotSetUp": "Постави во Dot"
 }

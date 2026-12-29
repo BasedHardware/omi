@@ -18316,5 +18316,11 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncInvalidFile => 'Omi לא הצליח להעלות קובץ בפורמט הזה. פנה לתמיכה לקבלת עזרה.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'אנחנו לא מצליחים לטעון את התמלול הזה כרגע.';
+
+  @override
+  String get connectDotStepPaste => 'הדבק את ההודעה שהועתקה ב-Dot שלך';
+
+  @override
+  String get connectDotSetUp => 'הגדר ב-Dot';
 }
