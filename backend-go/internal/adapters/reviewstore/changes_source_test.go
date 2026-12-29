@@ -2,6 +2,7 @@ package reviewstore_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -295,5 +296,55 @@ func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 	}
 	if stored() != before {
 		t.Error("the read changed the journal")
+	}
+}
+
+func TestJournalKeepsDerivedTextAfterMerges(t *testing.T) {
+	b := openJournal(t)
+	b.card(t, "card", "a", "b")
+	for _, kind := range []string{"title", "overview", "vocabulary"} {
+		row := b.correction(t, "card", kind, "", 0, "Before", "After")
+		delete(row, "transcript_overlay")
+		fixtureValue[map[string]any](t, row["change"])["edit_kind"] = kind
+		b.row(t, journalOwner, kind, b.now, seal(t, row))
+	}
+	// The latest marker is first.
+	merges := func(n int) []map[string]any {
+		var rows []map[string]any
+		for i := range n {
+			rows = append(rows, []map[string]any{{"kept_by_merge": true}, {"sync_merged_into": "card"}}[i%2])
+		}
+		return rows
+	}
+	deletion := []map[string]any{{}}
+	whole := b.answer(t)
+	for _, tc := range []struct {
+		name    string
+		markers []map[string]any
+		shown   bool
+	}{
+		{"merges only", merges(9), true},
+		{"a deletion after a merge", slices.Concat(deletion, merges(1)), false},
+		{"merges after a deletion", slices.Concat(merges(3), deletion), false},
+		{"a full page of merges", merges(10), false},
+		{"an unreadable mark", []map[string]any{{"kept_by_merge": "yes"}}, false},
+	} {
+		for i, marker := range tc.markers {
+			marker = maps.Clone(marker)
+			marker["deleted_at"] = b.now.Add(-time.Duration(i) * time.Minute)
+			b.seed(t, fmt.Sprintf("%sdeleted_conversations/other-%d", journalRoot, i), marker)
+		}
+		body := b.answer(t)
+		if tc.shown && body != whole || !tc.shown && strings.Contains(body, "After") {
+			t.Errorf("%s: %s", tc.name, body)
+		}
+		for i := range tc.markers {
+			if _, err := b.raw.Raw.Doc(fmt.Sprintf("%sdeleted_conversations/other-%d", journalRoot, i)).Delete(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !strings.Contains(whole, "After") || whole != b.answer(t) {
+		t.Error("the changes were not shown without a marker")
 	}
 }
