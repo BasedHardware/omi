@@ -21,11 +21,9 @@ from typing import Callable, Iterator, List, Optional
 
 import anyio
 import anyio.to_thread
-from fastapi import HTTPException
 from starlette.responses import StreamingResponse
 from starlette.types import Message, Receive, Scope, Send
 
-from database.conversation_markers import ConversationMarkersUnavailable
 from utils.other.portability_read import PortabilityReadContext, PortabilityReadCancelled
 
 _END = object()
@@ -45,14 +43,7 @@ class DataExportStreamingResponse(StreamingResponse):
     ) -> None:
         self._cancelled = threading.Event()
         self.read_context = PortabilityReadContext(cancelled=self._cancelled)
-        try:
-            self._source = iterator_factory(uid, read_context=self.read_context)
-        except ConversationMarkersUnavailable as exc:
-            raise HTTPException(
-                status_code=503,
-                detail={'code': 'conversation_markers_unavailable', 'retryable': True},
-                headers={'Retry-After': '5', 'Cache-Control': 'private, no-store'},
-            ) from exc
+        self._source = iterator_factory(uid, read_context=self.read_context)
         super().__init__(self._source, status_code=status_code, headers=headers, media_type=media_type)
 
     def _next_chunk(self):

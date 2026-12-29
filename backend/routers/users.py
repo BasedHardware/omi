@@ -2662,20 +2662,20 @@ def export_all_user_data(
     }
     if stream:
         headers['X-Accel-Buffering'] = 'no'
+    # Eager construction validates the full export before committing HTTP 200.
+    try:
         return DataExportStreamingResponse(
             uid,
-            iterator_factory=iter_user_data_export_streaming,
+            iterator_factory=iter_user_data_export_streaming if stream else iter_user_data_export,
             media_type='application/json',
             headers=headers,
         )
-    # Iterator construction eagerly validates and spools the complete export,
-    # including retained image bytes, before HTTP 200 and headers are committed.
-    return DataExportStreamingResponse(
-        uid,
-        iterator_factory=iter_user_data_export,
-        media_type='application/json',
-        headers=headers,
-    )
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={'code': 'conversation_markers_unavailable', 'retryable': True},
+            headers={'Retry-After': '5', 'Cache-Control': 'private, no-store'},
+        ) from exc
 
 
 # ============================================================================
