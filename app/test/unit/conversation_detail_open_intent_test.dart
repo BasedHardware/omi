@@ -72,11 +72,11 @@ void main() {
       assignSpeaker: (id, ids, {isUser, personId, speakerId}) async => true,
       fetchConversationResult: (id) async {
         marked.add(id);
-        return (item: _conversation(id), ok: true, inaccessible: false);
+        return (item: _conversation(id), ok: true, inaccessible: false, transcriptUnavailable: false);
       },
       backgroundFetchConversationResult: (id) async {
         unmarked.add(id);
-        return (item: null, ok: true, inaccessible: true);
+        return (item: null, ok: true, inaccessible: true, transcriptUnavailable: false);
       },
       reprocess: conversationReprocess((id, {appId, requireSpeakerReceipt = false, forceOmi = false}) async => null),
     );

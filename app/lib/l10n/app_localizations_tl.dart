@@ -18624,4 +18624,7 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Hindi ma-upload ng Omi ang file sa ganitong format. Makipag-ugnayan sa support para sa tulong.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

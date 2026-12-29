@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "Zvuk bez potvrzené zálohy ({duration}) může být trvale ztracen.",
     "exportIncomplete": "Omi nemohl zahrnout všechna vaše data. Nebyl sdílen žádný soubor.",
     "exportSaveFailed": "Export se na tomto zařízení nepodařilo uložit. Zkontrolujte dostupné úložiště a zkuste to prosím znovu.",
-    "syncInvalidFile": "Omi nemohl nahrát soubor v tomto formátu. Pro pomoc kontaktujte podporu."
+    "syncInvalidFile": "Omi nemohl nahrát soubor v tomto formátu. Pro pomoc kontaktujte podporu.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "確認済みのバックアップがない音声（{duration}）は永久に失われる可能性があります。",
     "exportIncomplete": "Omiですべてのデータを含めることができませんでした。ファイルは共有されませんでした。",
     "exportSaveFailed": "このデバイスにエクスポートを保存できませんでした。空き容量を確認して、もう一度お試しください。",
-    "syncInvalidFile": "Omiではこの形式のファイルをアップロードできませんでした。サポートにお問い合わせください。"
+    "syncInvalidFile": "Omiではこの形式のファイルをアップロードできませんでした。サポートにお問い合わせください。",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }
