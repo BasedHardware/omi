@@ -68,29 +68,42 @@ class ChatComposerSideButton extends StatelessWidget {
   }
 }
 
-/// Who answers: Omi or the chat app picked for this thread, as a small chip in the composer.
-/// Tapping it opens the chat apps drawer.
-class ChatAppChip extends StatelessWidget {
-  const ChatAppChip({super.key, required this.name, required this.avatar, required this.onPressed});
+/// A small chip in the composer, one tap wide: who answers in a chat with an app, or the connected agent.
+class ChatComposerChip extends StatelessWidget {
+  const ChatComposerChip({
+    super.key,
+    required this.leading,
+    required this.label,
+    required this.onPressed,
+    this.semanticsLabel,
+    this.opensList = false,
+  });
 
-  final String name;
-  final Widget avatar;
+  final Widget leading;
+  final String label;
   final VoidCallback onPressed;
+
+  /// Says what [label] is a value of, for a chip that only shows the value.
+  final String? semanticsLabel;
+
+  /// Shows the arrow of a chip that lists choices.
+  final bool opensList;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: context.l10n.chatAppsTitle,
-      value: name,
+      label: semanticsLabel ?? label,
+      value: semanticsLabel == null ? null : label,
       excludeSemantics: true,
+      onTap: onPressed,
       child: GestureDetector(
-        key: const ValueKey('chat_app_chip'),
         behavior: HitTestBehavior.opaque,
         onTap: onPressed,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
           child: Center(
+            widthFactor: 1,
             child: Container(
               padding: const EdgeInsets.fromLTRB(4, 4, 10, 4),
               decoration: BoxDecoration(
@@ -101,19 +114,20 @@ class ChatAppChip extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SizedBox.square(dimension: 20, child: FittedBox(child: avatar)),
+                  SizedBox(height: 20, child: Center(widthFactor: 1, child: leading)),
                   const SizedBox(width: 6),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 120),
+                  Flexible(
                     child: Text(
-                      name,
+                      label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: OmiType.footnote.copyWith(fontWeight: FontWeight.w500),
                     ),
                   ),
-                  const SizedBox(width: 2),
-                  Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: OmiColors.textTertiary),
+                  if (opensList) ...[
+                    const SizedBox(width: 2),
+                    Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: OmiColors.textTertiary),
+                  ],
                 ],
               ),
             ),
@@ -285,6 +299,99 @@ class _RemoveFileButton extends StatelessWidget {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A small chip above or inside the composer with a remove control (the conversation scope).
+class ChatScopeChip extends StatelessWidget {
+  const ChatScopeChip({super.key, required this.label, required this.onRemove});
+
+  final String label;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      hint: MaterialLocalizations.of(context).deleteButtonTooltip,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onRemove,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
+              decoration: BoxDecoration(
+                color: OmiColors.surface2,
+                borderRadius: OmiRadius.lgAll,
+                border: Border.all(color: OmiColors.textTertiary),
+              ),
+              child: ExcludeSemantics(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: OmiType.footnote.copyWith(fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(Icons.close, size: 14, color: OmiColors.textSecondary),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The quoted text the next message asks about ("Ask Omi" on a selection), with a remove control.
+class ChatSelectedTextChip extends StatelessWidget {
+  const ChatSelectedTextChip({super.key, required this.text, required this.onRemove});
+
+  final String text;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: OmiSpacing.xxs, left: 2),
+      child: Container(
+        decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.lgAll),
+        padding: const EdgeInsets.only(left: OmiSpacing.sm),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ExcludeSemantics(child: Icon(Icons.subdirectory_arrow_right, size: 14, color: OmiColors.textSecondary)),
+            const SizedBox(width: OmiSpacing.xs),
+            Flexible(
+              child: Text(
+                text,
+                style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            OmiIconButton(
+              icon: const Icon(Icons.close, size: 16),
+              label: context.l10n.chatRemoveSelectedText,
+              color: OmiColors.textSecondary,
+              onPressed: onRemove,
+            ),
+          ],
         ),
       ),
     );

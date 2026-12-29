@@ -17119,6 +17119,15 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Yapay zekanı bağla';
+
+  @override
+  String get chatAgentOfferTitle => 'ChatGPT veya Claude\'da gününü sor';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Omi\'ye bir kez bağla';
+
+  @override
   String get connectAgentIntroTitle => 'Omi’yi yapay zekâ ajanlarına bağla';
 
   @override

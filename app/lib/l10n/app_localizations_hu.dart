@@ -17174,6 +17174,15 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Kapcsold össze az AI-dat';
+
+  @override
+  String get chatAgentOfferTitle => 'Kérdezz a napodról a ChatGPT-ben vagy a Claude-ban';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Elég egyszer összekapcsolni az Omival';
+
+  @override
   String get connectAgentIntroTitle => 'Kapcsold össze az Omit az AI-ügynökeiddel';
 
   @override

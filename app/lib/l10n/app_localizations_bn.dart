@@ -17096,6 +17096,15 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'আপনার AI সংযুক্ত করুন';
+
+  @override
+  String get chatAgentOfferTitle => 'ChatGPT বা Claude-এ আপনার দিন সম্পর্কে জিজ্ঞাসা করুন';
+
+  @override
+  String get chatAgentOfferSubtitle => 'একবার Omi-এর সাথে সংযুক্ত করুন';
+
+  @override
   String get connectAgentIntroTitle => 'আপনার AI এজেন্টগুলোর সঙ্গে Omi যুক্ত করুন';
 
   @override

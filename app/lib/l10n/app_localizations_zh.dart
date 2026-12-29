@@ -16818,6 +16818,15 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => '连接你的 AI';
+
+  @override
+  String get chatAgentOfferTitle => '在 ChatGPT 或 Claude 中询问你的一天';
+
+  @override
+  String get chatAgentOfferSubtitle => '只需连接 Omi 一次';
+
+  @override
   String get connectAgentIntroTitle => '将 Omi 连接到你的 AI 智能体';
 
   @override

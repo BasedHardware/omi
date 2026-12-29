@@ -17101,6 +17101,15 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Ühenda oma tehisaru';
+
+  @override
+  String get chatAgentOfferTitle => 'Küsi oma päeva kohta ChatGPT-s või Claude\'is';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Ühenda see Omiga üks kord';
+
+  @override
   String get connectAgentIntroTitle => 'Ühenda Omi oma tehisintellektiagentidega';
 
   @override

@@ -1,8 +1,9 @@
-// Whether Home offers the Connect an Agent card, and the AI tools a person named in onboarding.
+// Whether Home and chat offer to connect an agent, and the AI tools a person named in onboarding.
 //
-// The card replaces the full-screen page that used to open once, 12 hours after onboarding. It sits
+// Home's card replaces the full-screen page that used to open once, 12 hours after onboarding. It sits
 // in Home's prompt slot until the person connects something, dismisses it, or said in onboarding
 // that they use no AI tools. It needs a conversation to exist, so there is something to ask about.
+// Chat offers the same under an answer, at most once a day.
 
 import 'package:flutter/foundation.dart';
 
@@ -23,12 +24,17 @@ class AgentCardGate {
 
   static String dismissedKey(String uid) => 'agentCard/v1/dismissed/$uid';
   static String dismissedAtKey(String uid) => 'agentCard/v1/dismissedAt/$uid';
-  static String connectedKey(String uid) => 'agentCard/v1/connected/$uid';
+
+  /// v1 also remembered a key that nobody had used yet.
+  static String connectedKey(String uid) => 'agentCard/v2/connected/$uid';
   static String shownDayKey(String uid) => 'agentCard/v1/shownDay/$uid';
   static String aiToolsKey(String uid) => 'onboarding/aiTools/v1/$uid';
 
-  /// Set by the full-screen page this card replaced, once it was shown or found a connection.
-  static String _legacyPromptDoneKey(String uid) => 'connectAiPrompt/v1/done/$uid';
+  static String chatOfferDayKey(String uid) => 'agentCard/v1/chatOfferDay/$uid';
+  static String chatOfferDismissedAtKey(String uid) => 'agentCard/v1/chatOfferDismissedAt/$uid';
+
+  /// How long chat stays quiet after its offer or Home's card was dismissed.
+  static const chatOfferQuiet = Duration(days: 14);
 
   final Future<bool> Function() _hasAnyConnection;
   final DateTime Function() _now;
@@ -70,16 +76,25 @@ class AgentCardGate {
     SharedPreferencesUtil().saveStringList(aiToolsKey(uid), [for (final tool in tools) tool.name]);
   }
 
-  /// Dismissed, connected, already shown the old page, or no AI tools: never offer the card again
-  /// to this account on this device.
+  /// The person said that they use no AI tools.
+  bool get usesNoAi => aiTools?.contains(AiTool.none) ?? false;
+
+  /// ChatGPT or Claude when the person named it in onboarding, so an offer can start its setup.
+  HostedAgent? get namedAgent {
+    final tools = aiTools ?? const {};
+    if (tools.contains(AiTool.chatgpt)) return HostedAgent.chatGpt;
+    return tools.contains(AiTool.claude) ? HostedAgent.claude : null;
+  }
+
+  /// Whether a connection was found on this phone. Unlike a failed check, this is a sure answer.
+  bool get foundConnection => SharedPreferencesUtil().getBool(connectedKey(_uid));
+
+  /// Dismissed, connected, or no AI tools: never offer the card again to this account on this device.
   bool get isDone {
     final uid = _uid;
     if (uid.isEmpty) return true;
     final prefs = SharedPreferencesUtil();
-    return _dismissed(uid) ||
-        prefs.getBool(connectedKey(uid)) ||
-        prefs.getBool(_legacyPromptDoneKey(uid)) ||
-        (aiTools?.contains(AiTool.none) ?? false);
+    return _dismissed(uid) || prefs.getBool(connectedKey(uid)) || usesNoAi;
   }
 
   void dismiss() {
@@ -133,15 +148,32 @@ class AgentCardGate {
   void refresh() => _connectionCheck = null;
 
   /// True the first time it is asked on a local day, so "shown" counts once per account a day.
-  bool takeShownToday() {
-    final uid = _uid;
-    if (uid.isEmpty) return false;
+  bool takeShownToday() => _uid.isNotEmpty && _takeToday(shownDayKey(_uid));
+
+  bool _takeToday(String key) {
     final now = _now();
     final today = '${now.year}-${now.month}-${now.day}';
     final prefs = SharedPreferencesUtil();
-    if (prefs.getString(shownDayKey(uid)) == today) return false;
-    prefs.saveString(shownDayKey(uid), today);
+    if (prefs.getString(key) == today) return false;
+    prefs.saveString(key, today);
     return true;
+  }
+
+  /// Whether chat may offer to connect an agent under the answer that just came. True once per local day.
+  Future<bool> takeChatOffer() async {
+    final uid = _uid;
+    if (uid.isEmpty || usesNoAi || timeUntilEligible > Duration.zero) return false;
+    final prefs = SharedPreferencesUtil();
+    final quietSince = _now().subtract(chatOfferQuiet).millisecondsSinceEpoch;
+    if (prefs.getInt(dismissedAtKey(uid)) > quietSince || prefs.getInt(chatOfferDismissedAtKey(uid)) > quietSince) {
+      return false;
+    }
+    return await nothingConnected() && uid == _uid && _takeToday(chatOfferDayKey(uid));
+  }
+
+  void dismissChatOffer() {
+    final uid = _uid;
+    if (uid.isNotEmpty) SharedPreferencesUtil().saveInt(chatOfferDismissedAtKey(uid), _now().millisecondsSinceEpoch);
   }
 
   @visibleForTesting

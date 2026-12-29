@@ -17111,6 +17111,15 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'तुमचे AI कनेक्ट करा';
+
+  @override
+  String get chatAgentOfferTitle => 'ChatGPT किंवा Claude मध्ये तुमच्या दिवसाबद्दल विचारा';
+
+  @override
+  String get chatAgentOfferSubtitle => 'ते Omi शी एकदा कनेक्ट करा';
+
+  @override
   String get connectAgentIntroTitle => 'Omi तुमच्या AI एजंटशी जोडा';
 
   @override

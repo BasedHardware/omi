@@ -16856,6 +16856,15 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => '내 AI 연결';
+
+  @override
+  String get chatAgentOfferTitle => 'ChatGPT나 Claude에서 내 하루에 대해 물어보세요';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Omi에 한 번만 연결하면 됩니다';
+
+  @override
   String get connectAgentIntroTitle => 'Omi를 내 AI 에이전트에 연결하기';
 
   @override

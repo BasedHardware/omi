@@ -1,7 +1,7 @@
 // Home's card that offers Connect an Agent. It replaces the full-screen page that opened once a day
 // after onboarding: it waits in Home's prompt slot, after every more urgent prompt, until the person
 // connects something or swipes it away. Dismissing points at the Settings gear, where Connect an
-// Agent stays.
+// Agent stays. For a person who named ChatGPT or Claude in onboarding it is about that one, and opens its setup.
 
 import 'dart:async';
 
@@ -68,7 +68,10 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
   Future<void> _open() async {
     const TypedEvents().emit(const HomeAgentCardTapped());
     final open = widget.openConnect ??
-        (context) => routeToPage(context, const IntegrationsPage(surface: AgentConnectOptionTappedSurface.homeCard));
+        (context) => routeToPage(
+              context,
+              IntegrationsPage(surface: AgentConnectOptionTappedSurface.homeCard, start: _gate.namedAgent),
+            );
     await open(context);
     // Whatever happened there, look again: a connection made there retires the card.
     _gate.refresh();
@@ -139,10 +142,12 @@ class _AgentCardState extends State<_AgentCard> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final named = widget.gate.namedAgent;
     return HomePromptCardRow(
       key: const ValueKey('home_agent_card'),
       icon: Icons.link,
-      label: widget.title ?? context.l10n.connectAgentIntroTitle,
+      label: widget.title ?? (named != null ? l10n.connectAgentNamed(named.displayName) : l10n.connectAgentIntroTitle),
       subtitle: widget.subtitle,
       onTap: widget.onOpen,
       onDismiss: widget.onDismiss,

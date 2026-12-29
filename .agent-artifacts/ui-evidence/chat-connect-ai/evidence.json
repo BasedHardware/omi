@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-chat-connect-chip.png",
+      "platform": "mobile-ios",
+      "description": "Chat with nothing connected: the chip says Connect Your AI",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-chat-agent-offer.png",
+      "platform": "mobile-ios",
+      "description": "The offer under an answer, light",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-chat-agent-offer-dark.png",
+      "platform": "mobile-ios",
+      "description": "The offer under an answer, dark",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-chat-press-chip.png",
+      "platform": "mobile-ios",
+      "description": "ChatGPT has the pendant button: the chip says what a press does",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-chat-clear-in-menu.png",
+      "platform": "mobile-ios",
+      "description": "Clear Chat at the end of the attach menu",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

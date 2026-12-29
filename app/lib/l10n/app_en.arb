@@ -21175,6 +21175,18 @@
             }
         }
     },
+    "connectYourAi": "Connect Your AI",
+    "@connectYourAi": {
+        "description": "Chip in the chat composer while no AI agent is connected; opens Integrations"
+    },
+    "chatAgentOfferTitle": "Ask about your day in ChatGPT or Claude",
+    "@chatAgentOfferTitle": {
+        "description": "Offer under an answer in chat, to connect ChatGPT or Claude to Omi"
+    },
+    "chatAgentOfferSubtitle": "Connect it to Omi once",
+    "@chatAgentOfferSubtitle": {
+        "description": "Second line of chatAgentOfferTitle; 'it' is ChatGPT or Claude"
+    },
     "connectAgentIntroTitle": "Connect Omi to your AI agents",
     "@connectAgentIntroTitle": {
         "description": "Onboarding heading introducing the option to connect Omi with a personal AI agent."

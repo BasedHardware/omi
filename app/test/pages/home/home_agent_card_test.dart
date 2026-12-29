@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -11,7 +12,9 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/home/widgets/home_agent_card.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
 import 'package:omi/pages/settings/integrations_page.dart';
+import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
+import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
 
 import '../settings/connect_agent/connect_agent_fixture.dart';
@@ -62,6 +65,21 @@ void main() {
       await tester.tap(find.text('Connect Omi to your AI agents'));
       await tester.pumpAndSettle();
       expect(opened, 1);
+    });
+
+    testWidgets('for a person who named ChatGPT it is about ChatGPT, and opens its setup', (tester) async {
+      final gate = AgentCardGate(hasAnyConnection: () async => false)..saveAiTools({AiTool.chatgpt});
+      await tester.pumpWidget(ChangeNotifierProvider<IntegrationProvider>.value(
+        value: unconnectedApps(),
+        child: _host(HomeAgentCard(fallback: fallback, gate: gate, hasConversation: true)),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Connect ChatGPT'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.widget<IntegrationsPage>(find.byType(IntegrationsPage)).start, HostedAgent.chatGpt);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
     });
 
     testWidgets('no conversation yet, or something connected: the fallback holds the slot', (tester) async {

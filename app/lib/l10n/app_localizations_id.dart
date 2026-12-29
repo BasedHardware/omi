@@ -17130,6 +17130,15 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Hubungkan AI Anda';
+
+  @override
+  String get chatAgentOfferTitle => 'Tanyakan hari Anda di ChatGPT atau Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Hubungkan ke Omi sekali saja';
+
+  @override
   String get connectAgentIntroTitle => 'Hubungkan Omi ke agen AI Anda';
 
   @override

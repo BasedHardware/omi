@@ -17100,6 +17100,15 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Tilslut din AI';
+
+  @override
+  String get chatAgentOfferTitle => 'Spørg om din dag i ChatGPT eller Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Tilslut det til Omi én gang';
+
+  @override
   String get connectAgentIntroTitle => 'Forbind Omi med dine AI-agenter';
 
   @override

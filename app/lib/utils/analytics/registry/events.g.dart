@@ -5122,7 +5122,8 @@ final class CaptureStallEpisode extends RegisteredEvent {
 enum AgentConnectOptionTappedSurface {
   settings("settings"),
   homeCard("home_card"),
-  onboarding("onboarding");
+  onboarding("onboarding"),
+  chat("chat");
   const AgentConnectOptionTappedSurface(this.wireName);
   final String wireName;
 }

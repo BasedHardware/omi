@@ -17147,6 +17147,15 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Падключыце свой ШІ';
+
+  @override
+  String get chatAgentOfferTitle => 'Пытайцеся пра свой дзень у ChatGPT або Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Падключыце да Omi адзін раз';
+
+  @override
   String get connectAgentIntroTitle => 'Падключыце Omi да сваіх ШІ-агентаў';
 
   @override

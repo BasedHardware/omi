@@ -17083,6 +17083,15 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Connect Your AI';
+
+  @override
+  String get chatAgentOfferTitle => 'Ask about your day in ChatGPT or Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Connect it to Omi once';
+
+  @override
   String get connectAgentIntroTitle => 'Connect Omi to your AI agents';
 
   @override

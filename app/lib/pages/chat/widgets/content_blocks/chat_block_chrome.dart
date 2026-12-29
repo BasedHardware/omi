@@ -73,7 +73,7 @@ class ChatBlockCard extends StatelessWidget {
   /// Keep inner controls (an Undo button) as their own accessibility nodes
   /// instead of folding them into the card's label.
   final bool explicitChildNodes;
-  final EdgeInsets padding;
+  final EdgeInsetsGeometry padding;
 
   static const BorderRadius radius = OmiRadius.mdAll;
 

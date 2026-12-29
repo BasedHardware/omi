@@ -808,7 +808,7 @@ void _registerPromptAndGrantTests() {
       expect(connections.without(HostedAgent.claude).claudeConnected, isFalse);
     });
 
-    test('hasAnyConnection: any live grant or any key counts; a failed list throws', () async {
+    test('hasAnyConnection: a live grant or a used key counts; a failed list throws', () async {
       AgentConnectService service({List<Map<String, dynamic>> grants = const [], List<McpApiKey> keys = const []}) =>
           AgentConnectService(
             loadGrants: () async => McpOauthGrants(grants: grants),
@@ -827,7 +827,9 @@ void _registerPromptAndGrantTests() {
         ]).hasAnyConnection(),
         isFalse,
       );
-      expect(await service(keys: [key('k', 'Made on the web')]).hasAnyConnection(), isTrue);
+      expect(await service(keys: [key('k', 'Made on the web')]).hasAnyConnection(), isFalse);
+      expect(await service(keys: [key('k', 'Made on the web', lastUsedAt: '2026-10-17T12:00:00Z')]).hasAnyConnection(),
+          isTrue);
       final failing = AgentConnectService(
         loadGrants: () async => throw Exception('offline'),
         loadKeys: () async => const [],

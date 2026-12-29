@@ -17183,6 +17183,15 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Conectează-ți AI-ul';
+
+  @override
+  String get chatAgentOfferTitle => 'Întreabă despre ziua ta în ChatGPT sau Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Conectează-l la Omi o singură dată';
+
+  @override
   String get connectAgentIntroTitle => 'Conectează Omi la agenții tăi AI';
 
   @override

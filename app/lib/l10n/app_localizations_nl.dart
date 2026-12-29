@@ -17158,6 +17158,15 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Verbind je AI';
+
+  @override
+  String get chatAgentOfferTitle => 'Vraag naar je dag in ChatGPT of Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Verbind het één keer met Omi';
+
+  @override
   String get connectAgentIntroTitle => 'Verbind Omi met je AI-agenten';
 
   @override

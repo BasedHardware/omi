@@ -17108,6 +17108,15 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get connectYourAi => 'Koble til din KI';
+
+  @override
+  String get chatAgentOfferTitle => 'Spør om dagen din i ChatGPT eller Claude';
+
+  @override
+  String get chatAgentOfferSubtitle => 'Koble det til Omi én gang';
+
+  @override
   String get connectAgentIntroTitle => 'Koble Omi til KI-agentene dine';
 
   @override
