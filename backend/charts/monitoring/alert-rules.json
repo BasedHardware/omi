@@ -45182,5 +45182,91 @@
       "mute_time_intervals": []
     },
     "record": null
+  },
+  {
+    "uid": "omi-held-replay-refusals",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Backend-sync",
+    "title": "Held audio replay repeatedly deferred",
+    "condition": "DailyRefusalLimit",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 86400,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_sync_held_replay_refusals_total{project_id=\"based-hardware\",cluster=\"__run__\"}[24h])) or vector(0)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "DailyRefusalLimit",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "DailyRefusalLimit",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  200
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "Held audio replays are waiting for a compatible target. Check the reason totals today.",
+      "threshold": "DailyRefusalLimit applies to the rolling 24h increase in deferred commits for 5m. A retry counts again.",
+      "user_impact": "Some recordings may wait longer for on-device transcription.",
+      "scope": "Cloud Run held replay commits across all target reasons. Each request counts once regardless of group size.",
+      "verification": "Split the counter by reason. Check the latest complete hourly held replay sample for unit count and oldest capture age. A capped or stale sample is unknown. Check the manifest scan limit for delayed pages.",
+      "safe_next_action": "Compare serving reader and writer versions. Inspect target eligibility and retry scheduling. Preserve held audio and receipts.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "sync",
+      "impact": "user-experience",
+      "severity": "warning",
+      "instatus_component": "api",
+      "alert_identity": "omi-held-replay-refusals",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    }
   }
 ]

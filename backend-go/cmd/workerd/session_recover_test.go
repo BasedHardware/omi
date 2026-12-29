@@ -431,6 +431,8 @@ func TestRecoveryMissingCopy(t *testing.T) {
 	f.failAsOldWorker(session.Modulate)
 	f.gpu.store.Copies = oneCopy(session.CopyHeld) // A lock on a copy is no reason to give its audio up.
 	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"sendable": 1.0})
+	f.gpu.store.Copies = oneCopy(session.CopyBarred)
+	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"refused": 1.0})
 	f.gpu.store.Copies = oneCopy(session.NoCopy)
 	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"copy_gone": 1.0})
 	wantOutcomes(t, f.rescue(chunkRecovery{limit: 1}), map[string]any{"copy_gone": 1.0})
