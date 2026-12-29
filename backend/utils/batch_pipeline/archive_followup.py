@@ -94,7 +94,9 @@ def _owe_delivered(client, tx, uid, deleted):
     pending = []
     for cid in deleted:
         mark = marks.document(cid).get(transaction=tx).to_dict() or {}
-        if tombstones.ERASES_VOICE_SAMPLES not in mark or mark.get('kept_by_merge'):
+        # A source removed with its conversation says so instead of answering for voice samples.
+        by_owner = tombstones.ERASES_VOICE_SAMPLES in mark or tombstones.ERASED_WITH in mark
+        if not by_owner or mark.get('kept_by_merge'):
             continue
         ref = jobs.originals_ref(client, uid, cid)
         pending.append((ref, cid, ref.get(transaction=tx).to_dict() or {}))

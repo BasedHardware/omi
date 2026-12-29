@@ -798,6 +798,27 @@ def test_the_route_takes_it_after_an_automatic_merge(plane, bucket, tap, order, 
     assert not blob.exists() and not records(plane)
 
 
+@pytest.mark.parametrize('how', [{}, {'headers': {}}, {'query': ''}], ids=['tapped', 'by a program', 'without cascade'])
+@pytest.mark.parametrize('target', ['d', 'n'])
+def test_a_link_that_settles_after_the_delete(plane, bucket, tap, sent, target, how):
+    """The upload names no conversation yet. Its link resolves to ``n`` or to its merged source ``d``."""
+    whole(plane, 'z')
+    whole(plane, 'n', sync_merged_from=['d'])
+    whole(plane, 'd', sync_merged_into='n', deleted=True)
+    blob = original(plane, bucket, cid='unknown')
+    alone = original(plane, bucket, cid='z', name='alone')
+    ref = register(plane, blob)
+    tap('n', **how)
+    assert blob.exists() and not records(plane)
+    ref.update({'state': 'ready', 'ids': [target]})
+    follow.deliver(plane.client, bucket, ref.get())
+    (job,) = records(plane)
+    assert job.get().get('original_id') == target and blob.exists()
+    due(job)
+    assert 'erased' in _pass(sent)[0][1]
+    assert not blob.exists() and not records(plane) and alone.exists()
+
+
 def test_the_merged_source_of_one_that_was_taken_over(plane, bucket, tap, sent, monkeypatch):
     whole(plane, 'c')
     whole(plane, 'm', sync_merged_from=['d'])
