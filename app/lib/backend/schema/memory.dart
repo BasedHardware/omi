@@ -179,6 +179,26 @@ class Memory {
   /// predates assessments entirely.
   bool get isUsefulNow => !deleted && !isHistoricalKnowledgeLedgerRow;
 
+  /// Keep the person's own words and memories with another or unreadable active source.
+  bool comesOnlyFromConversations(Set<String> ids) {
+    if (ids.isEmpty || ((manuallyAdded || edited) && userReview != false)) return false;
+    final direct = conversationId;
+    // The server also copies the last conversation evidence ID into conversation_id,
+    // even when that source is tombstoned. Only count a separate direct link once.
+    var directIsEvidence = false;
+    var matched = false;
+    for (final entry in evidence) {
+      final conversation = entry['source_type'] == 'conversation';
+      final source = entry['source_id'];
+      if (conversation && source == direct) directIsEvidence = true;
+      if ((entry['redaction_status'] ?? 'active') != 'active') continue;
+      if (!conversation || !ids.contains(source)) return false;
+      matched = true;
+    }
+    if (direct != null && !directIsEvidence) return ids.contains(direct);
+    return matched;
+  }
+
   static DateTime? _parseOptionalDateTime(Object? value) {
     if (value is DateTime) return value;
     if (value is String && value.isNotEmpty) return DateTime.tryParse(value);

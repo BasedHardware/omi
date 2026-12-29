@@ -8,7 +8,9 @@ import 'package:provider/provider.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 
 import 'package:omi/backend/http/api/knowledge_graph_api.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/memory.dart';
+import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -95,7 +97,7 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
     }).withPostFrameCallback();
   }
 
-  Widget _buildHeader(MemoriesProvider provider, {required bool loading}) {
+  Widget _buildHeader(MemoriesProvider provider, {required bool loading, required int resultCount}) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, 10),
       child: Row(
@@ -110,7 +112,7 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
                 onCleared: () => PlatformManager.instance.analytics.memorySearchCleared(provider.memories.length),
                 onSubmitted: (value) {
                   if (value.isNotEmpty) {
-                    PlatformManager.instance.analytics.memorySearched(value, provider.filteredMemories.length);
+                    PlatformManager.instance.analytics.memorySearched(value, resultCount);
                   }
                 },
               ),
@@ -129,17 +131,17 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
   }
 
   /// The account has no memories at all (not a search or filter with no matches).
-  bool _showsFirstMemoryAction(MemoriesProvider provider) =>
+  bool _showsFirstMemoryAction(MemoriesProvider provider, bool hasMemories) =>
       !(provider.loading && _isInitialLoad) &&
       !provider.showLoadError &&
-      provider.memories.isEmpty &&
+      !hasMemories &&
       provider.searchQuery.isEmpty &&
       !provider.filterThisDeviceOnly;
 
-  Widget _buildEmptyState(MemoriesProvider provider) {
+  Widget _buildEmptyState(MemoriesProvider provider, bool hasMemories) {
     final l10n = context.l10n;
     final searching = provider.searchQuery.isNotEmpty;
-    final filtered = provider.memories.isNotEmpty || provider.filterThisDeviceOnly;
+    final filtered = hasMemories || provider.filterThisDeviceOnly;
     return KeyedSubtree(
       key: const Key('memories_empty_state'),
       child: OmiEmptyState(
@@ -180,10 +182,19 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
     super.build(context);
     return Consumer<MemoriesProvider>(
       builder: (context, provider, _) {
+        // Keep the original rows for Undo and failed deletes. A confirmed delete must still
+        // hide its rows after the conversation provider retires the pending entry.
+        final pending = context.select<ConversationProvider?, Set<String>>(
+          (conversations) => conversations?.memoriesToDelete.keys.toSet() ?? const {},
+        );
+        final deleted = SharedPreferencesUtil().confirmedConversationDeletionIds..addAll(pending);
+        bool hidden(Memory memory) => memory.comesOnlyFromConversations(deleted);
         // filteredMemories filters (and, while searching, lowercases) every
         // memory. Take it once per build: reading it per row made each row
         // built during a scroll cost O(all memories).
         final visibleMemories = provider.filteredMemories;
+        if (deleted.isNotEmpty) visibleMemories.removeWhere(hidden);
+        final hasMemories = visibleMemories.isNotEmpty || provider.memories.any((memory) => !hidden(memory));
         return Scaffold(
           backgroundColor: OmiColors.surface0,
           appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.memories)),
@@ -198,7 +209,7 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
                     ? CustomScrollView(
                         physics: const AlwaysScrollableScrollPhysics(),
                         slivers: [
-                          SliverToBoxAdapter(child: _buildHeader(provider, loading: true)),
+                          SliverToBoxAdapter(child: _buildHeader(provider, loading: true, resultCount: 0)),
                           SliverFillRemaining(child: _buildShimmerMemoryList()),
                         ],
                       )
@@ -207,9 +218,11 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
                         physics: const AlwaysScrollableScrollPhysics(),
                         slivers: [
                           // The mind map leads the page (it moved here from Home); tap to expand.
-                          if (widget.showMindMap && provider.searchQuery.isEmpty && provider.memories.isNotEmpty)
+                          if (widget.showMindMap && provider.searchQuery.isEmpty && hasMemories)
                             SliverToBoxAdapter(child: MemoryMindMapPreview(loadGraph: widget.loadGraph)),
-                          SliverToBoxAdapter(child: _buildHeader(provider, loading: false)),
+                          SliverToBoxAdapter(
+                            child: _buildHeader(provider, loading: false, resultCount: visibleMemories.length),
+                          ),
                           if (provider.showPartialLoadError)
                             SliverToBoxAdapter(
                               child: MemoriesPartialLoadBanner(onRetry: () => provider.loadMemories()),
@@ -230,7 +243,7 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
                               child: MemoriesEmptyOrError(
                                 showLoadError: provider.showLoadError,
                                 onRetry: () => provider.loadMemories(),
-                                emptyState: _buildEmptyState(provider),
+                                emptyState: _buildEmptyState(provider, hasMemories),
                               ),
                             )
                           else
@@ -257,7 +270,7 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
               ),
               // The empty state's "Add your first memory" is how the page gets its first row (ux-contract
               // §13: one action), so the add button joins once there is a memory.
-              if (!_showsFirstMemoryAction(provider))
+              if (!_showsFirstMemoryAction(provider, hasMemories))
                 Positioned(
                   right: 20,
                   bottom: 100,

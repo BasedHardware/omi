@@ -1850,12 +1850,16 @@ class SharedPreferencesUtil {
     return saveStringList(key, {...getStringList(key), id}.toList());
   }
 
-  List<ServerConversation> _excludeConfirmedConversationDeletes(List<ServerConversation> rows) {
+  Set<String> get confirmedConversationDeletionIds {
     final ownerUid = uid;
-    final ids = {
+    return {
       ..._confirmedConversationDeletes,
       if (ownerUid.isNotEmpty) ...getStringList(_conversationCacheEvictionKey(ownerUid)),
     };
+  }
+
+  List<ServerConversation> _excludeConfirmedConversationDeletes(List<ServerConversation> rows) {
+    final ids = confirmedConversationDeletionIds;
     return ids.isEmpty ? rows : rows.where((row) => !ids.contains(row.id)).toList();
   }
 

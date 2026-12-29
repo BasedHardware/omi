@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-before-delete-result.png",
+      "platform": "mobile-ios",
+      "description": "Before the fix, Memories still shows all four cards after deletion.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-after-delete-result.png",
+      "platform": "mobile-ios",
+      "description": "After the fix, only the shared and unrelated memories remain after deletion.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-after-undo.png",
+      "platform": "mobile-ios",
+      "description": "Undo restores both hidden cards in the same list.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
