@@ -115,7 +115,7 @@ class _RingModel implements DeviceConnection {
   int readSeq;
   int writeSeq;
   final int caps;
-  final int ringId = 42;
+  int ringId = 42;
   int epoch = 7;
 
   final reads = <(int, int?)>[];
@@ -357,6 +357,22 @@ void main() {
     await sync.syncAll();
     expect(custody.liveGaps('pendant-1', ring.epoch), 1);
     expect(ring.reads, [(100, 120), (220, 120), (340, 120)]);
+  });
+
+  test('status discovery reuses observed packing only for the current ring', () async {
+    final ring = _RingModel(readSeq: 100, writeSeq: 110)..codec = BleAudioCodec.opusFS320;
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring));
+    await sync.syncAll();
+    expect(ring.readSeq, 110);
+    ring.writeSeq = 181;
+    await sync.refreshWalsFromDevice();
+    expect(await sync.getMissingWals(), isEmpty);
+    ring.writeSeq++;
+    await sync.refreshWalsFromDevice();
+    expect((await sync.getMissingWals()).single.totalFrames, 504);
+    ring.ringId++;
+    await sync.refreshWalsFromDevice();
+    expect(await sync.getMissingWals(), isEmpty);
   });
 
   test('observed CELT records move the 10 second discovery boundary from 250 to 72 records', () async {

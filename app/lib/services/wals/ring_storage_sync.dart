@@ -646,9 +646,9 @@ class RingStorageSyncImpl implements RingStorageSync {
       final deviceModel = pd.modelNumber.isNotEmpty ? pd.modelNumber : 'Omi';
 
       final fps = codec.getFramesPerSecond();
-      final estimatedFrames = _framing.estimateFrames(device.id, info?.ringId, codec, unread);
+      final ring = info ?? _lastRingInfoOf(connection);
+      final estimatedFrames = _framing.estimateFrames(device.id, ring?.ringId, codec, unread);
       final estimatedSecs = fps > 0 ? estimatedFrames ~/ fps : 0;
-
       // Skip very small rings (<10s of audio) — same threshold as the file-based path. Not when they lie
       // before the live run: nothing after them can be released until they are read.
       final liveFrom = _custody.liveProofStartSeq(device.id, epoch);

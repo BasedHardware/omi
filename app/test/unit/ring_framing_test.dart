@@ -25,6 +25,18 @@ void main() {
     expect(framing.estimateFrames('cv1', 42, BleAudioCodec.opus, 50), 250);
   });
 
+  test('quiet VBR frames and densely packed records count, partial tails do not', () {
+    final packed = [
+      for (var i = 0; i < 10; i++) ...[List.filled(2, 0xb8), List.filled(39, 0xb8)]
+    ];
+    framing.observe('cv1', 42, codec, packed);
+    expect(frames(50), 1000);
+    framing.observe('cv1', 42, codec, packed.take(8).toList());
+    expect(frames(50), 1000);
+    record(21, 19);
+    expect(frames(50), 1025);
+  });
+
   test('invalid lengths, impossible packing and short final records do not distort the estimate', () {
     record(7, 60);
     record(0, 0);

@@ -14,10 +14,10 @@ class RingFraming {
   void observe(String device, int? ring, BleAudioCodec codec, List<List<int>> frames) {
     // Ignore markers, implausible lengths and short tail records. A full
     // record has no space for another average frame and its size byte.
-    if (frames.length < 2 || frames.length > 14) return;
+    if (frames.length < 2) return;
     var used = 0;
     for (final frame in frames) {
-      if (frame.length < 30 || frame.length > LegacyRingFrames.maxFrameBytes) return;
+      if (frame.length < 2 || frame.length > LegacyRingFrames.maxFrameBytes) return;
       used += frame.length + 1;
     }
     const capacity = RingProtocol.audioPayloadBytes - 1;
