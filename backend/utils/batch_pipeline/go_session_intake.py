@@ -42,6 +42,7 @@ from utils.batch_pipeline import go_session, go_session_repeats
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionUnavailable
 from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+from utils.batch_pipeline.route_selection import vendor_tier
 from utils.batch_pipeline.intake_support import (
     next_unit,
     select_intake_route,
@@ -585,6 +586,7 @@ async def admit_session_upload(
         store=store,
         priority=int(seed.priority),
         sync_predecessor=False,
+        tier=vendor_tier(user.get('subscription')),
     )
     repeats = spare_directory = None
     spares: list[str] = []

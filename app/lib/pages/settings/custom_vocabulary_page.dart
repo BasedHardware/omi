@@ -292,7 +292,7 @@ class _CustomVocabularyPageState extends State<CustomVocabularyPage> {
     return GestureDetector(
       onTap: () => FocusScope.of(context).unfocus(),
       child: Scaffold(
-        appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.customVocabularyTitle)),
+        appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(context.l10n.customVocabularyTitle)),
         body: Consumer<UserProvider>(
           builder: (context, userProvider, _) {
             return SingleChildScrollView(

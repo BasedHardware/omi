@@ -1,7 +1,7 @@
 # Serve step of the pushd cutover (margin-50 row 22E), layered on values-prod.yaml:
 #   -f values-prod.yaml -f values-prod-serve.yaml --set-string image.digest=sha256:...
-# Dark by construction: it renders nothing until the approvals below are true, and Listen
-# stays on Python until the protected route is opened. Roll back with pushd-python.
+# The chart rejects this overlay until pushd supports per-POST delivery checks.
+# Keep Listen on Python. Roll back with pushd-python.
 # Never scale the writer to zero while latched sessions can reconnect.
 enabled: true
 mode: serve

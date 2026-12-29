@@ -631,6 +631,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'The transaction writes only manual_speaker_assignments on the row (database/voice_profiles.py:449) plus the voice-profile state doc.',
     ),
+    'backend/utils/batch_pipeline/archive_followup.py::settle': _writer(
+        NOT_LIVE,
+        'Writes archive delivery receipts and owner purge jobs only. Conversation and deletion evidence is read only.',
+    ),
     'backend/utils/batch_pipeline/backlog_release_checks.py::next_piece': _writer(
         NOT_LIVE,
         "Writes only the batch pipeline's owner row, never a conversation: FIELD is 'backlog_release' in this module, the release's progress, not the listen producer map.",

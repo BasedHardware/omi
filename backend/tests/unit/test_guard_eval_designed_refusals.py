@@ -49,7 +49,7 @@ def telemetry():
 ROUTE = guard_eval.policy_for('backend-sync')['routes']['sync-local-files']
 
 
-def read(telemetry, responses, records):
+def read(telemetry, responses, records, *, mixed=False):
     calls = []
 
     def respond(url, params, body):
@@ -58,7 +58,8 @@ def read(telemetry, responses, records):
         return {'entries': records if stdout else responses}
 
     with patch.object(telemetry, 'request', side_effect=respond):
-        counts = telemetry.refusal_counts('backend-sync', CANDIDATE, INVERSE, START, END, ROUTE)
+        counts, actual_mixed = telemetry.refusal_counts('backend-sync', CANDIDATE, INVERSE, START, END, ROUTE)
+    assert actual_mixed == mixed
     return counts, calls
 
 
@@ -72,9 +73,46 @@ def side(route, records):
     }
 
 
-def score(candidate_route, candidate_records, inverse_route, inverse_records):
+def score(candidate_route, candidate_records, inverse_route, inverse_records, *, mixed=False):
     policy = guard_eval.policy_for('backend-sync', ['sync-local-files'])
-    return guard_eval.evaluate(policy, side(candidate_route, candidate_records), side(inverse_route, inverse_records))
+    return guard_eval.evaluate(
+        policy,
+        side(candidate_route, candidate_records),
+        side(inverse_route, inverse_records),
+        raw_routes=["sync-local-files"] if mixed else [],
+    )
+
+
+def test_structured_and_sampled_pair(telemetry):
+    responses = [request_log(CANDIDATE, 503, 0), request_log(INVERSE, 503, 1)]
+    new = record(CANDIDATE, 0)
+    del new["textPayload"]
+    new["jsonPayload"] = {
+        "event": "sync_upload_refused",
+        "class": "designed",
+        "status": 503,
+        "reason": "backfill_day_cap",
+        "trace": trace(0),
+    }
+    other = record(INVERSE, 1)
+    del other["textPayload"]
+    other["jsonPayload"] = dict(new["jsonPayload"], trace=trace(1))
+    counts, calls = read(telemetry, responses, [new, other])
+    assert counts == {CANDIDATE: {503: 1}, INVERSE: {503: 1}}
+    assert 'jsonPayload.event="sync_upload_refused"' in calls[1][1]
+    for rows in ([new, record(INVERSE, 1)], [new], [record(CANDIDATE, 0), other]):
+        counts, _ = read(telemetry, responses, rows, mixed=True)
+        route = {"200": 400, "503": 1}
+        result = score(route, counts[CANDIDATE], route, counts[INVERSE], mixed=True)
+        for check in ("service", "sync-local-files"):
+            for side_name in ("candidate", "inverse"):
+                assert result["checks"][check][side_name]["5xx"] == 1
+                assert result["checks"][check][side_name]["excluded_5xx"] == 0
+    with pytest.raises(guard_eval.RefusalRecordsUnreconciled):
+        read(telemetry, responses, [new, record(CANDIDATE, 0)])
+    new["jsonPayload"]["class"] = "unknown"
+    with pytest.raises(guard_eval.RefusalRecordsUnreconciled):
+        read(telemetry, responses, [new])
 
 
 def test_mixed_designed_and_real_dispatch_503s_trip_when_real_503s_regress(telemetry):
@@ -192,7 +230,7 @@ def test_read_window_scores_matched_records(telemetry):
     ), patch.object(telemetry, 'log_counts', return_value=logs), patch.object(
         telemetry, 'route_counts', return_value=routes
     ), patch.object(
-        telemetry, 'refusal_counts', return_value={CANDIDATE: {503: 1}, INVERSE: {503: 1}}
+        telemetry, 'refusal_counts', return_value=({CANDIDATE: {503: 1}, INVERSE: {503: 1}}, False)
     ):
         result = guard_eval.read_window(
             'backend-sync', CANDIDATE, INVERSE, START, END, route_names=['sync-local-files']
@@ -215,7 +253,7 @@ def test_edge_records_are_ignored_and_filters_scope_route_revision_and_window(te
     assert 'run.googleapis.com%2Frequests' in request_filter
     assert 'httpRequest.requestUrl =~ "^https?://[^/?#]+/v2/sync-local-files/?(?:[?#]|$)"' in request_filter
     assert '(httpRequest.status=503)' in request_filter
-    assert record_fields == 'entries(resource/labels,textPayload,timestamp),nextPageToken'
+    assert record_fields == 'entries(resource/labels,textPayload,jsonPayload,timestamp),nextPageToken'
     assert 'logName="projects/based-hardware/logs/run.googleapis.com%2Fstdout"' in record_filter
     assert 'textPayload:"sync_upload_refused "' in record_filter
     assert f'timestamp>"{guard_eval.stamp(START - slack)}"' in record_filter
@@ -294,3 +332,13 @@ def test_http_refusal_names_the_endpoint_and_fails_closed(telemetry, failing, ur
     stream = io.StringIO()
     guard_eval.print_summary(result, stream)
     assert f'telemetry_http_403 from {endpoint}' in stream.getvalue()
+
+
+def test_both_historical_text_formats_reconcile(telemetry):
+    line = f'INFO sync: sync_upload_refused status=503 class=designed reason=backfill_day_cap trace={trace(0)}'
+    counts, _ = read(
+        telemetry,
+        [request_log(CANDIDATE, 503, 0), request_log(INVERSE, 503, 1)],
+        [record(CANDIDATE, 0, text=line), record(INVERSE, 1)],
+    )
+    assert counts == {CANDIDATE: {503: 1}, INVERSE: {503: 1}}

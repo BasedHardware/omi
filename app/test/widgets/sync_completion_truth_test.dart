@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -82,7 +83,20 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
 
   List<Wal>? shared;
   @override
-  Future<void> shareRecordingAsWav(List<Wal> wals) async => shared = wals;
+  bool canPlayOrShareWal(Wal wal) => wal.filePath != null;
+  bool? requireComplete;
+  bool failShare = false;
+  Completer<void>? pendingShare;
+  int shareAttempts = 0;
+  @override
+  Future<void> shareRecordingAsWav(List<Wal> wals, {bool requireAllParts = false}) async {
+    shareAttempts++;
+    if (failShare) throw StateError('Share failed');
+    if (pendingShare != null) await pendingShare!.future;
+    shared = wals;
+    requireComplete = requireAllParts;
+  }
+
   String? retainedPendingId;
   List<Wal>? discoveredWals;
 
@@ -317,6 +331,168 @@ void main() {
     expect(sync.allWals, hasLength(34));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets("a grouped recording's file list offers Share Recording for the audio on the phone", (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    Wal part(int i, {String? path}) => Wal(
+        timerStart: now - i * 10,
+        seconds: 10,
+        device: 'omi',
+        codec: BleAudioCodec.opus,
+        storage: WalStorage.disk,
+        status: WalStatus.miss,
+        filePath: path);
+    final files = [for (var i = 1; i <= 3; i++) part(i, path: 'audio_$i.bin')];
+    final sync = await _pump(tester, const SyncPage(), WalStatus.miss, recordings: files);
+    final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+    await tester.tap(find.textContaining('· 30s'));
+    await tester.pumpAndSettle();
+    expect(find.text(l.shareRecording), findsOneWidget);
+    await tester.tap(find.text(l.shareRecording));
+    await tester.pumpAndSettle();
+    expect(sync.shared, orderedEquals(files.reversed));
+    expect(sync.requireComplete, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Share Recording outlives the Pending row when it moves to Synced', (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    Wal part(int i) => Wal(
+        timerStart: now - i * 10,
+        seconds: 10,
+        device: 'omi',
+        codec: BleAudioCodec.opus,
+        storage: WalStorage.disk,
+        status: WalStatus.miss,
+        filePath: 'audio_$i.bin');
+    final files = [part(1), part(2), part(3)];
+    final sync = await _pump(tester, const SyncPage(), WalStatus.miss, recordings: [...files]);
+    final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+    final row = tester.element(find.byType(WalListItem));
+    await tester.tap(find.textContaining('· 30s'));
+    await tester.pumpAndSettle();
+
+    for (final file in files) {
+      file.status = WalStatus.synced;
+    }
+    sync.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(row.mounted, isFalse);
+    expect(find.text('${l.synced}  1'), findsOneWidget);
+
+    // A new file rebuilds the open sheet after the row that launched it is gone.
+    sync.wals.add(part(100));
+    sync.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    sync.failShare = true;
+    await tester.tap(find.text(l.shareRecording));
+    await tester.pumpAndSettle();
+    // A SnackBar in the page behind the modal is in the tree but invisible.
+    final feedback = find.text(l.wrappedFailedToShare);
+    expect(feedback, findsOneWidget);
+    expect(ModalRoute.of(tester.element(feedback))!.isCurrent, isTrue);
+
+    sync.failShare = false;
+    sync.pendingShare = Completer<void>();
+    await tester.tap(find.text(l.shareRecording));
+    await tester.pump();
+    expect(find.byType(OmiSpinner), findsOneWidget);
+    expect(feedback, findsNothing);
+    await tester.tap(find.text(l.shareRecording));
+    expect(sync.shareAttempts, 2);
+    sync.pendingShare!.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(OmiSpinner), findsNothing);
+    expect(feedback, findsNothing);
+    expect(sync.shared, orderedEquals(files.reversed));
+    expect(sync.requireComplete, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('closing the file sheet ignores a late share failure', (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final sync = await _pump(tester, const SyncPage(), WalStatus.miss, recordings: [
+      for (var i = 1; i <= 3; i++)
+        Wal(
+          timerStart: now - i * 10,
+          seconds: 10,
+          device: 'omi',
+          codec: BleAudioCodec.opus,
+          storage: WalStorage.disk,
+          status: WalStatus.miss,
+          filePath: 'audio_$i.bin',
+        ),
+    ]);
+    final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+    await tester.tap(find.textContaining('· 30s'));
+    await tester.pumpAndSettle();
+    sync.pendingShare = Completer<void>();
+    await tester.tap(find.text(l.shareRecording));
+    await tester.pump();
+    expect(find.byType(OmiSpinner), findsOneWidget);
+    expect(sync.shareAttempts, 1);
+    await tester.tap(find.byType(OmiCloseButton));
+    await tester.pumpAndSettle();
+    expect(find.text(l.shareRecording), findsNothing);
+    sync.pendingShare!.completeError(StateError('Late share failure'));
+    await tester.pumpAndSettle();
+    expect(find.text(l.wrappedFailedToShare), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a missing middle file never offers a shorter WAV as the entire recording', (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final files = [
+      for (var i = 1; i <= 3; i++)
+        Wal(
+          timerStart: now - i * 10,
+          seconds: 10,
+          device: 'omi',
+          codec: BleAudioCodec.opus,
+          storage: WalStorage.disk,
+          status: WalStatus.miss,
+          filePath: i == 2 ? null : 'audio_$i.bin',
+        ),
+    ];
+    final sync = await _pump(tester, const SyncPage(), WalStatus.miss, recordings: files);
+    final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+    await tester.tap(find.textContaining('· 30s'));
+    await tester.pumpAndSettle();
+    expect(find.text(l.shareRecording), findsNothing);
+    expect(sync.shared, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final change in ['missing file', 'replaced file', 'account switch']) {
+    testWidgets('a $change while the file sheet is open prevents sharing', (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final files = [
+        for (var i = 1; i <= 3; i++)
+          Wal(
+              timerStart: now - i * 10,
+              seconds: 10,
+              device: 'omi',
+              codec: BleAudioCodec.opus,
+              storage: WalStorage.disk,
+              status: WalStatus.miss,
+              filePath: 'audio_$i.bin'),
+      ];
+      final sync = await _pump(tester, const SyncPage(), WalStatus.miss, recordings: files);
+      final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+      await tester.tap(find.textContaining('· 30s'));
+      await tester.pumpAndSettle();
+      if (change == 'account switch') {
+        SharedPreferencesUtil().uid = 'another-user';
+      } else {
+        files[1].filePath = change == 'missing file' ? null : 'replacement.bin';
+      }
+      await tester.tap(find.text(l.shareRecording));
+      await tester.pumpAndSettle();
+      expect(sync.shared, isNull);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('server wait shows automatic retry without a deadline and clears after success', (tester) async {
     final previous = UploadHealth.instance;

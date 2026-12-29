@@ -1,6 +1,7 @@
 """Shared user-requested edits; domain services remain the mutation authority."""
 
 from utils.conversations import history_gate
+from utils.conversations.summary_selection import select_primary_summary
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, cast
@@ -37,18 +38,18 @@ def owner(config):
 @tool
 def update_conversation(
     conversation_id: Optional[str] = None,
-    correction: str = '',
+    correction: Optional[str] = None,
     title: Optional[str] = None,
     overview: Optional[str] = None,
+    summary: Optional[str] = None,
     *,
     config: RunnableConfig,
 ) -> str:
-    """Change a conversation title and/or overview only when the user asks or confirms a proposed correction.
+    """Apply an undoable conversation edit only when the user requests or confirms it.
 
-    Omit conversation_id to use the user-attached conversation; otherwise use an
-    owned ID attached or returned by search/read in this turn. correction is the user's confirmed
-    correction, stored as a durable note used on later reprocessing. Never rewrite
-    a transcript or delete a whole conversation. Returns a structured undo receipt.
+    Pass summary to rewrite the summary body (overview is an alias), title to rename it.
+    Omit conversation_id for the attachment, otherwise use an owned ref read this turn.
+    Optional correction records the user's note for reprocessing. Never edit transcripts or delete.
     """
     uid = owner(config)
     configurable = _configurable(config)
@@ -62,8 +63,14 @@ def update_conversation(
     if error:
         return error
     assert conversation_id is not None
-    if not correction.strip() or len(correction) > 2000 or (title is None and overview is None):
-        return tool_error('invalid_correction', 'Provide a confirmed correction and a title or overview.')
+    if 'verified_attachment' in configurable and not configurable['verified_attachment']:
+        return tool_error('conversation_unavailable', 'The attached conversation is unavailable.')
+    if summary is not None and overview is not None and summary.strip() != overview.strip():
+        return tool_error('conflicting_summary', 'Pass summary or overview, or give them the same value.')
+    overview = summary if summary is not None else overview
+    correction = (correction or '').strip() or 'User-requested edit'
+    if len(correction) > 2000 or (title is None and overview is None):
+        return tool_error('invalid_correction', 'Provide a title or summary and at most 2000 characters of correction.')
     if title is not None and (not title.strip() or len(title) > 300):
         return tool_error('invalid_title', 'Title must contain 1 to 300 characters.')
     if overview is not None and (not overview.strip() or len(overview) > 20000):
@@ -73,12 +80,19 @@ def update_conversation(
         return tool_error('conversation_not_found', 'Conversation not found for the authenticated owner.')
     if row.get('is_locked') or history_gate.hides(uid, row):
         return tool_error('conversation_locked', 'Conversation is locked and cannot be edited.')
+    # Undo snapshots cover first-party notes only. Editing the hidden overview would leave
+    # the displayed app summary unchanged while returning a misleading success receipt.
+    if overview is not None and select_primary_summary(row).kind == 'app':
+        return tool_error(
+            'app_summary_not_editable',
+            'Chat cannot edit this app-generated summary. Offer the rewritten text in the reply instead.',
+        )
     before = cast(Dict[str, Any], chat_edits.snapshot(uid, 'conversation', conversation_id))
     observed = conversations.prepare_conversation_for_read(cast(Dict[str, Any], chat_edits.decode(before)), uid) or {}
     structured = dict(observed.get('structured') or {})
     notes = list(observed.get('user_corrections') or [])
     corrected_at = datetime.now(timezone.utc).isoformat()  # not-model-facing: persisted edit metadata
-    notes.append({'note': correction.strip(), 'at': corrected_at})
+    notes.append({'note': correction, 'at': corrected_at})
     if len(notes) > 100:
         return tool_error('correction_limit_reached', 'Conversation correction note limit reached (100).')
     patch: Dict[str, Any] = {'user_corrections': notes}
@@ -93,9 +107,9 @@ def update_conversation(
         patch['summary_due_at'] = None
     patch['structured'] = structured
     after = conversations.update_conversation_chat(uid, conversation_id, before, patch)
-    summary = 'Title → ' + title.strip() if title is not None else 'Overview updated'
-    record_write(uid, 'conversation', conversation_id, envelope(before, 'Conversation'), envelope(after, summary))
-    return summary
+    receipt = 'Title → ' + title.strip() if title is not None else 'Summary updated'
+    record_write(uid, 'conversation', conversation_id, envelope(before, 'Conversation'), envelope(after, receipt))
+    return receipt
 
 
 @tool

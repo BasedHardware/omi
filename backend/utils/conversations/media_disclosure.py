@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, TypeGuard
 
-from google.api_core.exceptions import GoogleAPICallError, RetryError
+from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError, RetryError
 
 from database import conversation_tombstones
 from database._client import get_firestore_client
@@ -469,21 +469,31 @@ class SourceBatchReadUnavailable(ConversationMarkersUnavailable):
 
 
 def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None) -> dict[str, _Source]:
-    """A hundred ids at a time. Each batch has the time limit of a marker read and two attempts."""
+    """A hundred ids at a time. Charge both sources and markers on each attempt."""
     limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
     sources: dict[str, _Source] = {}
     for start in range(0, len(ids), 100):
         batch = ids[start : start + 100]
+        timeout = BATCH_READ_SECONDS
         for attempt in range(2):
             if budget is not None:
-                limits['timeout'] = min(BATCH_READ_SECONDS, budget.rpc_timeout())
+                limits['timeout'] = min(timeout, budget.rpc_timeout())
                 budget.charge(2 * len(batch))
             try:
                 sources.update(_load(client, user, batch, **limits))
                 break
-            except READ_ERRORS:
+            except READ_ERRORS as exc:
                 if attempt:
                     raise
+                if (
+                    isinstance(exc, DeadlineExceeded)
+                    and isinstance(budget, ListReadBudget)
+                    and budget.route == 'developer-conversations'
+                ):
+                    # A source pair reads more than a marker. Give the existing retry up to
+                    # two marker windows when there is still one left for disclosure.
+                    spare = budget.remaining_seconds - BATCH_READ_SECONDS
+                    timeout = max(BATCH_READ_SECONDS, min(2 * BATCH_READ_SECONDS, spare))
     return sources
 
 

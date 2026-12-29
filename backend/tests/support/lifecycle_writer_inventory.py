@@ -3574,6 +3574,10 @@ FIELD_SITES = {
             ('job_id', 'lane', 'poll_after_ms', 'reason_code', 'status', 'total_files', 'total_segments'),
         ),
     ],
+    # Stdout telemetry only. The status is the final HTTP response code.
+    'utils/sync/designed_refusal.py': [
+        ('_record', 'status', '503', ('class', 'event', 'reason', 'status', 'trace')),
+    ],
     'utils/sync/owner_cancel_legacy.py': [
         (
             '_fence',

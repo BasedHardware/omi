@@ -30,6 +30,8 @@ class _Request:
 
 @pytest.fixture
 def handled(monkeypatch):
+    # Isolate the monthly rule from the independent Stripe authentication lookup.
+    monkeypatch.setenv('STRIPE_PAYMENT_ACTION_RECOVERY_ENABLED', 'false')
     calls = []
     event = {'id': 'evt_1', 'type': 'invoice.payment_failed', 'data': {'object': dict(INVOICE)}}
     monkeypatch.setattr(payment.stripe_utils, 'parse_event', lambda payload, sig: event)

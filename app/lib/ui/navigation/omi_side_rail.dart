@@ -19,6 +19,10 @@ class OmiRailSpace {
   static const double unfoldedItemsEnd = 244;
   static const double _closedWidth = 466;
 
+  /// What a page beside the strip keeps clear at its foot. iOS asks for 34 pt, as on a tall phone,
+  /// where the corners need it too; the home bar itself ends 13 pt above the edge.
+  static const double homeBarInset = 20;
+
   /// Where the camera, clock and signal end, from the top of the window, as iOS reports it. It moves:
   /// a Live Activity makes the island taller. Null before iOS 27.1 and until the first report.
   static final ValueNotifier<double?> systemItemsEnd = ValueNotifier(null);
@@ -82,8 +86,9 @@ class _RailScope extends InheritedWidget {
 /// the thumb, where Ask Omi always is. Symbols only: a control that needs its words stays in the page.
 ///
 /// Without a strip this is only [child], and the page draws its usual header and footer: ask
-/// [shownIn] which. A page with a rail opts in through its route (`OmiPanePage.sideRail`) and must
-/// put one around everything it builds, since its content is no longer inset for it.
+/// [shownIn] which. Most pages never build one: their [OmiPageBar] fills it. A page that does opts in
+/// through its route (`OmiPanePage.sideRail`) and must put one around everything it builds, since its
+/// content is no longer inset for it.
 class OmiSideRail extends StatefulWidget {
   const OmiSideRail({
     super.key,
@@ -144,7 +149,7 @@ class _OmiSideRailState extends State<OmiSideRail> {
             width: space.width - _edge,
             top: (systemEnd ?? space.usualItemsEnd) + _systemGap,
             // Level with the bars at the foot of a page.
-            bottom: keyboard > 0 ? keyboard : math.max(32, media.viewPadding.bottom),
+            bottom: keyboard > 0 ? keyboard : media.viewPadding.bottom,
             child: child!,
           ),
           child: Semantics(
@@ -178,6 +183,267 @@ class _OmiSideRailState extends State<OmiSideRail> {
           spacing: OmiSideRail.gap,
           children: controls,
         ),
+      );
+}
+
+/// What a page's [OmiPageBar] has asked the page's rail to show.
+class _RailControls extends ChangeNotifier {
+  Object? _bar;
+  Widget? leave;
+  List<Widget> actions = const [];
+
+  /// Whether [OmiPanes.railFoot] stands at the foot. Not before the page has a bar: a page that keeps
+  /// its own controls has an empty strip, not half a rail.
+  bool foot = false;
+
+  void show(Object bar, {required Widget? leave, required List<Widget> actions, required bool foot}) {
+    _bar = bar;
+    this.leave = leave;
+    this.actions = actions;
+    this.foot = foot;
+    notifyListeners();
+  }
+
+  /// The page dropped [bar] and has no other yet (it went from its content to an error). Back stays.
+  void release(Object bar) {
+    if (_bar != bar) return;
+    _bar = null;
+    actions = const [];
+    notifyListeners();
+  }
+}
+
+class _AutoRailScope extends InheritedWidget {
+  const _AutoRailScope({required this.rail, required super.child});
+
+  final _AutoRailState rail;
+
+  @override
+  bool updateShouldNotify(_AutoRailScope oldWidget) => rail != oldWidget.rail;
+}
+
+/// Above a control drawn in the rail, so an icon button takes the rail's size and circle whatever it
+/// looks like in a top bar.
+class OmiInRail extends InheritedWidget {
+  const OmiInRail({super.key, required super.child});
+
+  static bool of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<OmiInRail>() != null;
+
+  @override
+  bool updateShouldNotify(OmiInRail oldWidget) => false;
+}
+
+/// The rail of a page that does not build its own [OmiSideRail]: its [OmiPageBar] fills it.
+class _AutoRail extends StatefulWidget {
+  const _AutoRail({required this.space, required this.content, required this.child});
+
+  final OmiRailSpace space;
+  final Rect content;
+  final Widget child;
+
+  @override
+  State<_AutoRail> createState() => _AutoRailState();
+}
+
+class _AutoRailState extends State<_AutoRail> {
+  final _RailControls _controls = _RailControls();
+
+  @override
+  void dispose() {
+    _controls.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _RailScope(
+        space: widget.space,
+        content: widget.content,
+        child: _AutoRailScope(
+          rail: this,
+          child: ListenableBuilder(
+            listenable: _controls,
+            child: widget.child,
+            builder: (context, child) => OmiSideRail(
+              leave: _controls.leave == null ? null : OmiInRail(child: _controls.leave!),
+              actions: [for (final action in _controls.actions) OmiInRail(child: action)],
+              foot: _controls.foot ? OmiPanes._railFootOf(context) : const [],
+              child: child!,
+            ),
+          ),
+        ),
+      );
+}
+
+/// A top bar action that is a symbol alone, so [OmiPageBar] can put it in the side rail.
+/// [OmiIconButton] is one. Wrap anything else that is drawn as one symbol (a menu around an icon
+/// button, a spinner in its place) in [OmiSymbol].
+abstract interface class OmiSymbolAction implements Widget {}
+
+/// See [OmiSymbolAction].
+class OmiSymbol extends StatelessWidget implements OmiSymbolAction {
+  const OmiSymbol({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+/// A symbol that belongs beside the title it acts on (the arrows of a day), so it stays in the page.
+class OmiStaysInPage extends StatelessWidget {
+  const OmiStaysInPage({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+/// The top bar of a pushed page (docs/ux-contract.md §1). Use it, never a bare [AppBar], in
+/// `lib/pages`: on an ordinary phone it is exactly that [AppBar].
+///
+/// Beside iPhone Duo's strip, [leading] and the actions that are symbols ([OmiSymbolAction]) stand in
+/// the side rail, with Home, Tasks and Ask Omi at its foot. The title, [bottom] and actions with words
+/// stay in the page. The rail is outside the page, so an action must not look up a provider the page
+/// itself creates; its callbacks may.
+class OmiPageBar extends StatefulWidget implements PreferredSizeWidget {
+  const OmiPageBar({
+    super.key,
+    this.leading,
+    this.title,
+    this.actions,
+    this.bottom,
+    this.backgroundColor,
+    this.elevation,
+    this.automaticallyImplyLeading = true,
+    this.centerTitle,
+    this.titleSpacing,
+    this.scrolledUnderElevation,
+    this.surfaceTintColor,
+    this.forceMaterialTransparency = false,
+    this.clipBehavior,
+    this.isStep = false,
+  });
+
+  final Widget? leading;
+  final Widget? title;
+  final List<Widget>? actions;
+  final PreferredSizeWidget? bottom;
+  final Color? backgroundColor;
+  final double? elevation;
+  final bool automaticallyImplyLeading;
+  final bool? centerTitle;
+  final double? titleSpacing;
+  final double? scrolledUnderElevation;
+  final Color? surfaceTintColor;
+  final bool forceMaterialTransparency;
+  final Clip? clipBehavior;
+
+  /// One step of something the reader is in the middle of (a setup, a form, leaving Omi). Its rail
+  /// has no Home, Tasks or Ask Omi, so a stray tap does not end it.
+  final bool isStep;
+
+  @override
+  Size get preferredSize => Size.fromHeight(kToolbarHeight + (bottom?.preferredSize.height ?? 0));
+
+  @override
+  State<OmiPageBar> createState() => _OmiPageBarState();
+}
+
+class _OmiPageBarState extends State<OmiPageBar> {
+  /// Above the content of a page with nothing left in its bar, as on the conversation page.
+  static const double _emptyHeight = 16;
+
+  _AutoRailState? _rail;
+
+  /// The control itself, without what placed it in a horizontal bar.
+  static Widget _bare(Widget control) => switch (control) {
+        Center(:final child?) => _bare(child),
+        Padding(:final child?) => _bare(child),
+        _ => control,
+      };
+
+  static bool _isSpacer(Widget action) => action is SizedBox && action.child == null;
+
+  void _fillRail() {
+    final rail = _rail;
+    if (rail == null) return;
+    final leave = widget.leading == null ? null : _bare(widget.leading!);
+    final actions = [
+      for (final action in widget.actions ?? const <Widget>[])
+        if (_bare(action) case final OmiSymbolAction symbol) symbol,
+    ];
+    final foot = !widget.isStep;
+    // The rail is an ancestor, already built in this frame.
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted && rail.mounted && identical(rail, _rail)) {
+        rail._controls.show(this, leave: leave, actions: actions, foot: foot);
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _rail = context.dependOnInheritedWidgetOfExactType<_AutoRailScope>()?.rail;
+    _fillRail();
+  }
+
+  @override
+  void didUpdateWidget(OmiPageBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _fillRail();
+  }
+
+  @override
+  void dispose() {
+    final rail = _rail;
+    if (rail != null) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (rail.mounted) rail._controls.release(this);
+      });
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_rail == null) return _bar(widget.leading, widget.title, widget.actions);
+    final words = [
+      for (final action in widget.actions ?? const <Widget>[])
+        if (_bare(action) is! OmiSymbolAction && !_isSpacer(action)) action,
+    ];
+    final title = widget.title;
+    if (title == null && words.isEmpty && widget.bottom == null) {
+      return SizedBox(height: _emptyHeight + MediaQuery.paddingOf(context).top);
+    }
+    return _bar(
+      null,
+      title == null
+          ? null
+          : DefaultTextStyle.merge(
+              style: TextStyle(fontSize: OmiType.title1.fontSize, fontWeight: OmiType.title1.fontWeight),
+              child: title,
+            ),
+      words,
+      rail: true,
+    );
+  }
+
+  Widget _bar(Widget? leading, Widget? title, List<Widget>? actions, {bool rail = false}) => AppBar(
+        leading: leading,
+        automaticallyImplyLeading: !rail && widget.automaticallyImplyLeading,
+        title: title,
+        actions: actions,
+        bottom: widget.bottom,
+        backgroundColor: widget.backgroundColor,
+        elevation: widget.elevation,
+        centerTitle: rail ? false : widget.centerTitle,
+        titleSpacing: rail ? OmiSpacing.md : widget.titleSpacing,
+        scrolledUnderElevation: widget.scrolledUnderElevation,
+        surfaceTintColor: widget.surfaceTintColor,
+        forceMaterialTransparency: widget.forceMaterialTransparency,
+        clipBehavior: widget.clipBehavior,
       );
 }
 

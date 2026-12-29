@@ -151,6 +151,13 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
       onPopInvokedWithResult: _offerProAfterRecap,
       child: Scaffold(
         backgroundColor: OmiColors.surface0,
+        // Elsewhere the recap's own header, which scrolls away, holds them.
+        appBar: OmiSideRail.shownIn(context)
+            ? OmiPageBar(
+                leading: const OmiBackButton(),
+                actions: _summary == null ? null : _actions(context),
+              )
+            : null,
         body: _isLoading
             ? const OmiLoadingState()
             : _summary == null
@@ -405,7 +412,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
           slivers: [
             _buildHeader(summary),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
+              padding: EdgeInsets.fromLTRB(20, 0, 20, OmiPanes.scrollEnd(context, 100)),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
                   _buildOverviewCard(summary),
@@ -459,27 +466,32 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
     );
   }
 
-  Widget _buildHeader(DailySummary summary) {
-    return SliverAppBar(
-      expandedHeight: 150,
-      pinned: true,
-      backgroundColor: OmiColors.surface0,
-      leading: Center(child: OmiBackButton.circled(fillColor: OmiColors.surface3)),
-      actions: [
+  /// Share and More: in the header, or in iPhone Duo's side rail.
+  List<Widget> _actions(BuildContext context, {Color? fill}) => [
         OmiIconButton.filled(
           icon: _isSharing ? const OmiSpinner(size: OmiSpinnerSize.small) : const Icon(Icons.share_outlined),
           label: context.l10n.share,
-          fillColor: OmiColors.surface3,
+          fillColor: fill,
           onPressed: _isSharing ? null : _shareSummary,
         ),
         OmiIconButton.filled(
           icon: _isDeleting ? const OmiSpinner(size: OmiSpinnerSize.small) : const Icon(Icons.more_horiz),
           label: context.l10n.moreOptions,
-          fillColor: OmiColors.surface3,
+          fillColor: fill,
           onPressed: _isDeleting ? null : _showActionsSheet,
         ),
-        const SizedBox(width: 8),
-      ],
+      ];
+
+  Widget _buildHeader(DailySummary summary) {
+    final rail = OmiSideRail.shownIn(context);
+    return SliverAppBar(
+      expandedHeight: rail ? 104 : 150,
+      toolbarHeight: rail ? 0 : kToolbarHeight,
+      automaticallyImplyLeading: false,
+      pinned: !rail,
+      backgroundColor: OmiColors.surface0,
+      leading: rail ? null : Center(child: OmiBackButton.circled(fillColor: OmiColors.surface3)),
+      actions: rail ? null : [..._actions(context, fill: OmiColors.surface3), const SizedBox(width: 8)],
       flexibleSpace: FlexibleSpaceBar(
         background: Container(
           decoration: BoxDecoration(
@@ -487,7 +499,8 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               // Neutral header wash (INV-UI-1: no purple).
-              colors: [OmiColors.surface2, OmiColors.surface0],
+              // Beside the side rail the header starts below the screen's edge, where a wash would show as a box.
+              colors: [rail ? OmiColors.surface0 : OmiColors.surface2, OmiColors.surface0],
             ),
           ),
           child: SafeArea(

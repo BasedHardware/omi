@@ -261,10 +261,10 @@ class _ConversationsWithTasksPageState extends State<ConversationsWithTasksPage>
     if (widget.filter != null) return _results(context);
     return Scaffold(
       key: const ValueKey('conversations_with_tasks_page'),
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.hasTasksFilter), actions: [
-        IconButton(
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.hasTasksFilter), actions: [
+        OmiIconButton(
             key: const ValueKey('tasks_filter_refresh'),
-            tooltip: l10n.refresh,
+            label: l10n.refresh,
             onPressed: () => _load(reset: true),
             icon: const Icon(Icons.refresh)),
       ]),
