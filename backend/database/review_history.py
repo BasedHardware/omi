@@ -20,7 +20,9 @@ def conversation_owner(uid: str, raw: dict) -> str | None:
     try:
         row = review_store.require_doc(uid, raw)
         if 'item' in row:
-            return review_store.question_owner(row['item'], row.get('source') or {})
+            return review_store.question_owner(
+                row['item'], row.get('source') or {}, pending=row.get('status') == 'pending'
+            )
         edits = row.get('edits') or []
         owners = {edit['document_id'] for edit in edits if edit['collection'] == 'conversations'}
         if 'transcript_overlay' in row:
