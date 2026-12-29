@@ -222,20 +222,27 @@ class CustomSttConfig {
     final modelRetired = OpenAiTranscribe.isRetiredModel(saved.model);
     final params = saved.params;
     final paramsRetired = params != null && OpenAiTranscribe.isRetiredModel(params['model']);
-    if (!modelRetired && !paramsRetired) return saved;
+    final legacyProvider = saved.provider == SttProvider.openaiDiarize;
+    final diarize = legacyProvider ||
+        OpenAiTranscribe.isDiarizeModel(saved.model) ||
+        OpenAiTranscribe.isDiarizeModel(params?['model']);
+    if (!legacyProvider && !modelRetired && !paramsRetired) return saved;
+    // A custom request may name the model only at the top level. Its provider
+    // doesn't add a model to the multipart fields, so supply it explicitly.
+    final fields = diarize ? {...?params, 'model': OpenAiTranscribe.model} : params;
     return CustomSttConfig(
-      provider: saved.provider,
+      provider: legacyProvider ? SttProvider.openai : saved.provider,
       apiKey: saved.apiKey,
       language: saved.language,
-      model: modelRetired ? OpenAiTranscribe.model : saved.model,
+      model: diarize || modelRetired ? OpenAiTranscribe.model : saved.model,
       url: saved.url,
       host: saved.host,
       port: saved.port,
       requestType: saved.requestType,
       headers: saved.headers,
-      params: params == null || params.isEmpty ? params : OpenAiTranscribe.migrateParams(params, forStorage: true),
+      params: fields == null ? null : OpenAiTranscribe.migrateParams(fields, forStorage: true),
       audioFieldName: saved.audioFieldName,
-      schemaJson: saved.schemaJson,
+      schemaJson: diarize ? null : saved.schemaJson,
       sendRawAudioToOmi: saved.sendRawAudioToOmi,
       identity: saved.identity,
     );
