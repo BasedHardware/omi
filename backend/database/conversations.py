@@ -1439,6 +1439,11 @@ class _PageFill:
         self.has_more = False
         self._unconsumed_row_pending = False
         self.cap = _HIDDEN_ROW_PAGE_SKIP_CAP if budget is not None else _UNBUDGETED_HIDDEN_ROW_SKIP_CAP
+        # A released large-page indexer cannot advance past a short page. Allow one
+        # more hidden window under the same document and wall deadlines, since a
+        # same-offset retry would otherwise hit exactly the same stopping point.
+        if budget is not None and budget.require_full_conversation_page:
+            self.cap *= 2
 
     def scanned(self) -> List[Any]:
         """``scan`` of the storage rows this page consumed, in query order; rewound rows are trimmed."""

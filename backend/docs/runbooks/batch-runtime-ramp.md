@@ -413,6 +413,25 @@ workerd, verify off and the digest again after rollback, and repeat all gates be
   `omi_go_audio_saver_claim_errors_total` and `omi_go_audio_saver_save_errors_total`.
 - `omi_go_session_audio_chunks_total{outcome="erased"}`, the unsaved share, node count and vendor spend, against the
   preceding comparable window.
+- In [Pipeline queues](https://monitor.omi.me/d/omi-batch-stuck-census), expand **Live conversations and playback**.
+  The hourly rate counts files written by the saver (`stored`) per second, alongside current Running and desired pods.
+  Running does not prove that saves are succeeding.
+- `omi-go-session-audio-slow` fires after an hour below 10 files/s (five-minute rates) while the Deployment requests
+  six replicas and workerd sees marked, eligible pieces in pull mode. Missing saver counters count as zero, so Pending
+  or lost pods cannot hide a stall. Keep the first review at one replica. For a deliberate stop, scale to zero
+  and switch off. The rule uses the desired replica count from kube-state-metrics, independent of saver readiness.
+- `omi-go-session-audio-unmarked` fires after one hour with a sampled gap in the last 14 days of publication.
+  `omi-go-session-audio-expiring` fires on any sampled unsettled file within 48 hours of expiry, marked or unmarked.
+  Check [the complete inventory](../../../backend-go/deploy/workerd/owe-audio.md) before taking action.
+  Every 15 minutes one workerd leader reads up to 16 raw age-index entries per UTC copy hour in the live window
+  (at most 337 hours, 5,392 entries). It checks eligibility after the limit and counts a session once for the gap.
+  Later entries in a busy hour can be missed, including waiting work for the speed rule. A zero is a lower bound.
+  Expiry uses the staging limit at both ends of the next 48 hours, including the planned return to seven days.
+  Pieces settled before 2026-12-23T04:29:00Z lost their copy at settlement despite the stored URI. They count
+  only in `copy_not_kept`. Check that the four `omi_go_batch_session_audio_` gauges
+  (`unmarked`, `expiring`, `pull_waiting`, `copy_not_kept`) are present.
+  A failed pass gets no new timestamp and the leader stops serving the sample after 30 minutes. The three alerts
+  above then read zero, so `omi-go-session-audio-unmeasured` fires when no sample completed for 45 minutes.
 - `omi-go-session-audio-overdue` uses `max(omi_go_batch_session_audio_oldest_owed_seconds)` above 86400 for 15 minutes in
   every mode. It measures the oldest outstanding session by its latest result (fallback last chunk). It fires while paused
   days are caught up.
