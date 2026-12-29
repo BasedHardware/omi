@@ -1398,6 +1398,23 @@ def test_an_event_that_fails_three_times_is_shown_to_the_agent(client, db, reade
     assert client.get('/v1/mcp/voice-inbox/config').json()['last_delivery_error'] == 'HTTP 500'
 
 
+def test_an_agent_that_rejects_conversations_still_gets_prompts(client, db, reader, webhook_server, monkeypatch):
+    monkeypatch.setattr(voice_inbox, 'RETRY_DELAYS_SECONDS', (0, 0, 0))
+    _configure_webhook(client)
+    _subscribe(client)
+    webhook_server.statuses = [404] * 6
+    for _ in range(3):
+        voice_inbox.announce_conversation_ready(UID, _conversation())
+    rejected = len(webhook_server.requests)
+    assert rejected == 5  # The event's own breaker is open now.
+    _add_prompt(db, 'm1')
+    webhook_server.statuses = []
+    agent = voice_inbox.resolve_agent(UID, KEY)
+    asyncio.run(voice_inbox.deliver_voice_prompt(UID, agent, 'm1', 'hello', STARTED))
+    assert len(webhook_server.requests) == rejected + 1
+    assert db.docs[f'users/{UID}/messages/m1']['delivery_status'] == 'delivered'
+
+
 def test_a_listener_gets_the_conversation_id_from_wait(client, db, reader, wakes, monkeypatch):
     _configure(client)
     _subscribe(client)

@@ -505,7 +505,9 @@ async def _post_with_retries(
     event_type: str = 'voice_prompt',
 ) -> _Outcome:
     """Try the webhook of an agent with a key three times."""
-    breaker = get_webhook_circuit_breaker(agent.webhook_url or '')
+    # One breaker for each event: an agent that rejects a conversation must still get prompts at the same address.
+    address = agent.webhook_url or ''
+    breaker = get_webhook_circuit_breaker(address if event == 'voice_prompt' else f'{event} {address}')
     error: Optional[str] = 'circuit_open'
     for delay in RETRY_DELAYS_SECONDS:
         if delay:
