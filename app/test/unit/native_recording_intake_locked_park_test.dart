@@ -95,6 +95,31 @@ void main() {
     });
   }
 
+  test('upgrading repairs an indexed park cut before retry while preserving receipts', () async {
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+    final cut = (await ledger.getAllWals()).single
+      ..recordingSessionId = 'old'
+      ..conversationId = 'old-conversation';
+    await ledger.persistRetryMetadata(cut);
+
+    final restored = await custodyLedger();
+    final pending = (await restored.getAllWals()).single;
+    expect(pending.recordingSessionId, isNull);
+    expect(pending.conversationId, isNull);
+    expect(pending.status, WalStatus.miss);
+    expect(pending.ownerUid, 'owner');
+    expect(await file.readAsBytes(), bytes);
+
+    cut
+      ..status = WalStatus.uploaded
+      ..jobId = 'bp_accepted';
+    final uploaded = Wal.fromJson(cut.toJson());
+    expect(uploaded.jobId, 'bp_accepted');
+    expect(uploaded.status, WalStatus.uploaded);
+    expect(uploaded.conversationId, 'old-conversation');
+  });
+
   test('a live finish cannot reclaim a parked cut by timestamp', () async {
     final ledger = await custodyLedger();
     await NativeRecordingIntake(ledger).scan();

@@ -47,6 +47,12 @@ extension WalProcessingPolicy on Wal {
   }
 
   void repairLoadedCustody() {
+    // Before native park uploads were independent, both entry and live finish
+    // could stamp a pending cut. Repair indexed rows before any uploader sees them.
+    if (device.startsWith('omibatchpark') && status == WalStatus.miss && jobId == null && recordingSessionId != null) {
+      recordingSessionId = null;
+      conversationId = null;
+    }
     // Older closes stamped unconfirmed ring receipts as live audio and reopened them for repair.
     // Restore the original local-only status without granting retention or audio proof.
     if (isRingMarker && syncedAt == 0 && (status == WalStatus.miss || status == WalStatus.synced)) {
