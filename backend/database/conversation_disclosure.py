@@ -75,7 +75,7 @@ def recorded_no_speech(row: Mapping[str, Any]) -> bool:
     )
 
 
-def cut_windows(row):
+def cut_windows(row, *, playback=False):
     """Both range lists use the absolute recording clock. Invalid input is never an empty selection."""
     result = []
     for name in ('deleted_spans', SEND_BLOCKED):
@@ -86,7 +86,7 @@ def cut_windows(row):
             if not isinstance(span, Mapping):
                 raise ValueError('Invalid recording interval')
             start, end = instant(span.get('start')), instant(span.get('end'))
-            if start > end:
+            if start > end or (playback and name == 'deleted_spans' and start == end):
                 raise ValueError('Invalid recording interval bounds')
             # A single-instant claim is one tick of the Firestore clock.
             result.append((start, end if end > start else start + timedelta(microseconds=1)))
@@ -106,13 +106,17 @@ def subtract(ranges, protected):
     return ranges
 
 
+def _bounded(claim):
+    return claim.get('start') is not None and claim.get('end') is not None
+
+
 def own_windows(row, cid):
     if not row.get('claims') or not (row.get('deleted_spans') or row.get(SEND_BLOCKED)):
         return cut_windows(row)
     protected = [
         (instant(c.get('start')), instant(c.get('end')))
         for c in row['claims']
-        if isinstance(c, Mapping) and c.get('conversation_id') == cid
+        if isinstance(c, Mapping) and c.get('conversation_id') == cid and _bounded(c)
     ]
     return protected_windows(row, protected, applied=True)
 
@@ -165,7 +169,7 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
                 if row.get('recording') or pending:
                     return Disclosure(None, True)
                 marked.append(claim)
-            elif spans and not row.get('recording') and not pending:
+            elif spans and not pending and _bounded(claim):
                 protected.append(claim)
         # A pending projection without stable ownership cannot certify a surviving interval.
         if pending and not claims:

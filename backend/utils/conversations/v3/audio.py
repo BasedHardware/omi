@@ -102,9 +102,14 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
             if origin is not None and stamps:
                 key = rid, recording.get('updated_at')
                 if key not in copies:
-                    copies[key] = recording_intervals.selection(
-                        recording, recording_intervals.evidence(uid, [recording]), card=owner
-                    )
+                    try:
+                        # Playback requires a positive duration for every applied cut.
+                        recording_intervals.cut_windows(recording, playback=True)
+                        copies[key] = recording_intervals.selection(
+                            recording, recording_intervals.evidence(uid, [recording]), card=owner
+                        )
+                    except (ValueError, OverflowError) as exc:
+                        raise HTTPException(404) from exc
                 own, matched = copies[key]
                 deleted = [
                     ((a - origin).total_seconds(), (b - origin).total_seconds()) for a, b in [*own, *matched.values()]
