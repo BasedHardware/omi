@@ -22,6 +22,7 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from database import recording_facts
 from database import home_visibility_index
 from database import capture_end as capture_end_store
 from database.conversations_v3_projection_budget import (
@@ -3059,6 +3060,7 @@ def commit_projection(
             guard_staged(row, f'users/{uid}/conversations/{cid}')
             stage_conversation_flow(tx, observed.get(cid) or {}, row)
             tx.set(coll.document(cid), row)
+            recording_facts.project(tx, coll.document(cid), row)
             written.add(cid)
         for cid, survivor in absorbed.items():
             stage_conversation_flow(tx, observed.get(cid) or {}, {'summary_due_at': None})
@@ -3261,7 +3263,7 @@ def commit_projection(
             prepared_rows,
             fixed=fixed,
             fixed_writes=fixed_writes,
-            max_writes=BATCH_MAX_WRITES,
+            max_writes=(BATCH_MAX_WRITES + fixed_writes) // 2 if recording_facts.enabled() else BATCH_MAX_WRITES,
             max_bytes=BATCH_WRITE_BYTES,
             row_bytes=BATCH_ROW_BYTES,
             max_pointers=MAX_PRELOAD_DOCUMENTS,

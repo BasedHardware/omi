@@ -14,6 +14,7 @@ from math import isfinite
 from time import time
 from typing import Any
 
+from database import recording_facts
 from database import archive_links, batch_pipeline_queue_flow as flow
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import track_queue_transaction
@@ -1609,6 +1610,10 @@ class ProjectionStore:
                 # written after this commit, is best-effort. Last in the transaction: the row was read above.
                 recording = self.client.collection('users').document(binding.owner_id).collection('conversations')
                 transaction.update(recording.document(cid), {capture_end.UNITS_LANDED_FIELD: sealed_at})
+                if notes_outputs or native_silent_finish:
+                    recording_facts.emit(
+                        transaction, recording.document(cid), 'words_saved' if notes_outputs else 'silent'
+                    )
                 landed = True
             return result, True, captured_seconds
 

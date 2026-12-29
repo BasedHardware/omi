@@ -15,7 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// A parked chunk has no wake time. Its only audio copy is staged under the
+// A parked chunk has no wake time. Until CopyHeld succeeds its audio is staged under the
 // session-staging prefix, which the bucket lifecycle deletes at object age 7
 // days, so parking stamps a deadline 6 days after the earlier of admission and
 // staging; an expired chunk fails and is no longer offered as processable. A
@@ -480,4 +480,10 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 func ownerLeftIntro(ctx context.Context, tx database, uid string, plan AudioPlan) (float64, bool, error) {
 	left, err := available(ctx, tx, uid, plan, false)
 	return left, true, err
+}
+
+// HeldCopier receives one authenticated chunk and its exact staged generation.
+// The upload original is never an input.
+type HeldCopier interface {
+	CopyHeld(context.Context, queue.Admitting, session.IdempotencyKey, session.ObjectRef) (session.ObjectRef, error)
 }

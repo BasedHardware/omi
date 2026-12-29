@@ -8491,6 +8491,12 @@
       "fieldPath": "structured.note_claims",
       "ttl": false,
       "indexes": []
+    },
+    {
+      "collectionGroup": "recording_facts",
+      "fieldPath": "expires_at",
+      "ttl": true,
+      "indexes": []
     }
   ]
 }

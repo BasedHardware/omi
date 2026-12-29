@@ -16,6 +16,7 @@ from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_merge_policy
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
+from database import recording_facts
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
@@ -2101,6 +2102,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 transaction.update(conversation_ref, privacy_neutral_update(stamped, existing))
             else:
                 transaction.set(conversation_ref, stamped, merge=True)
+            recording_facts.summary(transaction, conversation_ref, ledger_stages)
             return
 
         if idle_automatic:
@@ -2122,6 +2124,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         stamped = home_visibility_index.stamp(with_creation_scope_index(write_data))
         conversation_headroom.make_space(transaction, conversation_ref, uid, {}, stamped)
         transaction.set(conversation_ref, stamped)
+        recording_facts.summary(transaction, conversation_ref, ledger_stages)
 
     run_preloaded_transactional(db, _write_processing_result)
     summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
@@ -2626,6 +2629,7 @@ def persist_processing_result_with_lifecycle(
             transaction.update(conversation_ref, privacy_neutral_update(write_data, existing))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
+        recording_facts.summary(transaction, conversation_ref, ledger_stages)
         if notes_refresh_state_write is not None:
             state_document, state_update = notes_refresh_state_write
             transaction.set(state_document, state_update)
@@ -4429,6 +4433,7 @@ def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
     the caller's retry completes it.
     """
     db.collection('users').document(uid).collection('pipeline_ledger').document(conversation_id).delete()
+    recording_facts.delete_for_conversation(uid, conversation_id, firestore_client=db)
 
 
 def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=False, merge_claim=None):

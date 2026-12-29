@@ -32,7 +32,7 @@ from utils.conversations import merge_conversations_job
 
 from database import conversations as conversations_db
 from database import no_speech_terminal as no_speech_terminal_db
-from database import pipeline_ledger
+from database import pipeline_ledger, recording_facts
 from database._client import get_firestore_client
 from utils.conversations.no_speech_restore import restore_no_speech_capture as restore_no_speech_capture
 from database import oversized_conversation_terminal as oversized_terminal_db
@@ -520,6 +520,7 @@ def _finish_registered_capture(transaction, conversation_ref, current, retained_
         transaction.create(conversation_ref, {**current, **updates})
     else:
         transaction.update(conversation_ref, updates)
+    recording_facts.emit(transaction, conversation_ref, 'transcribing')
 
 
 def complete(uid: str, conversation_id: str) -> bool:

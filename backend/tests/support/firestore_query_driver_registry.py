@@ -5886,6 +5886,8 @@ _add(
     )
 )
 
+_add(DriverEntry('database.recording_facts.delete_for_conversation', base={'uid': UID, 'conversation_id': 'capture'}))
+
 _add(
     DriverEntry(
         'database.pipeline_ledger.iter_window',

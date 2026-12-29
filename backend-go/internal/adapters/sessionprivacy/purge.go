@@ -434,6 +434,15 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 }
 
 func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM recordings WHERE uid=$1 AND ($2='' OR conversation_id=$2 OR session_id=$2
+ OR session_id IN (SELECT session_id FROM sessions WHERE `+matchesPurge+`))`, uid, conversation); err != nil {
+		return err
+	}
+	if conversation == "" {
+		if _, err := tx.Exec(ctx, "DELETE FROM recording_facts_applied WHERE uid=$1", uid); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE "+matchesPurge, uid, conversation); err != nil {
 		return err
 	}

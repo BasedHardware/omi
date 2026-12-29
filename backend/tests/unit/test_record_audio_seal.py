@@ -762,3 +762,17 @@ async def test_close_capability_requires_opt_in_and_kill_switch(records, monkeyp
     ws.send_bytes = send
     await pusher._websocket_util_trigger(ws, 'uid-at', RATE, record_close_protocol=3)
     assert any(struct.unpack('<I', f[:4])[0] == PUSHER_RECORD_CLOSE_ACK_OPCODE for f in ws.sent) is (enabled == 'true')
+
+
+def test_dark_seal_emits_one_fact_and_respects_go_ownership(records, monkeypatch):
+    monkeypatch.setenv('GO_RECORDING_SHADOW', 'true')
+    records.rows[PATH]['record_seal_engine'] = 'go'
+    assert seal_record_audio('uid-at', 'record') == 'not_batch_owner'
+    assert not records.rows[PATH].get('record_audio_closed')
+    records.rows[PATH]['record_seal_engine'] = 'python'
+    assert seal_record_audio('uid-at', 'record') is None
+    assert seal_record_audio('uid-at', 'record') is None
+    facts = [v for k, v in records.rows.items() if k[:3] == ('users', 'uid-at', 'recording_facts')]
+    assert len(facts) == 1
+    assert facts[0]['state'] == 'sealed'
+    assert facts[0]['conversation_id'] == 'record'

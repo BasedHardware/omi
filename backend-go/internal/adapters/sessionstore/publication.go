@@ -425,6 +425,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 		return err
 	}
 	s.afterFlush(ctx, a, row, handles, offer, now)
+	s.observeFlush(ctx, a, row, now, chunks)
 	return nil
 }
 
@@ -479,7 +480,7 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return s.commitEmpty(ctx, tx, a, row)
 }
 
 func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {

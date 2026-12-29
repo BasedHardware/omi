@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import database.conversation_scan as conversation_scan_db
 import database.conversations as conversations_db
+from database import recording_facts
 import database.hidden_noise_counts as hidden_noise_counts_db
 import database._client as db_client_module
 import database.action_items as action_items_db
@@ -2818,6 +2819,8 @@ def delete_conversation(
         if (deleted and observed_row is None and not asked_again) or (
             observed_row and observed_row.get('sync_merged_into')
         ):
+            if deleted and observed_row is None:
+                recording_facts.delete_for_conversation(uid, conversation_id)
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
 
     try:

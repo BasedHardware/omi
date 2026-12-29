@@ -2331,4 +2331,7 @@ def firebase_index_manifest() -> dict[str, list[dict[str, Any]]]:
                 'indexes': [],
             }
         )
+    field_overrides.append(
+        {'collectionGroup': 'recording_facts', 'fieldPath': 'expires_at', 'ttl': True, 'indexes': []}
+    )
     return {'indexes': indexes, 'fieldOverrides': field_overrides}
