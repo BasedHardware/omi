@@ -41,7 +41,7 @@ from utils.other.playback_identity import playback_manifest_recovery_enabled
 from models.playback_spans import unpack_audio_file
 from config.repeat_work import playback_on_demand
 from utils.other.audio_archive_metrics import ARCHIVE_OBJECTS, ARCHIVE_BYTES
-from utils.other.audio_raw_read_metrics import log_failure
+from utils.other.audio_raw_read_metrics import log_failure, read_cause
 from utils.other.pcm_frames import align_pcm16_frames
 from utils.other.audio_framed_projection import upload_projection
 from utils.other.audio_frame_table import has_frame_receipt
@@ -1433,6 +1433,7 @@ def download_and_decode_chunk_blob(
     *,
     download_kwargs: Optional[Dict[str, Any]] = None,
     on_failure: Optional[Callable[[str], None]] = None,
+    on_cause: Optional[Callable[[str], None]] = None,
     raw_memo: ReadMemo | None = None,
     observed_generation: int | None = None,
     _metadata_fallback: bool = False,
@@ -1440,10 +1441,14 @@ def download_and_decode_chunk_blob(
     """Download one stored chunk blob (single or batch) and decode/decrypt it by extension to PCM16."""
     if path.startswith(f'raw-live/{uid}/'):
         if not audio_archive.admitted(uid, 'READ'):
+            if on_cause:
+                on_cause('switched_off')
             return None
         try:
             return read_pack(bucket, path, uid, download_kwargs, sample_rate, memo=raw_memo)
-        except Exception:
+        except Exception as error:
+            if on_cause:
+                on_cause(read_cause(error))
             if on_failure:
                 on_failure('decode_failed')
             return None
@@ -1529,6 +1534,7 @@ def download_and_decode_chunk_blob(
                     sample_rate,
                     download_kwargs=download_kwargs,
                     on_failure=on_failure,
+                    on_cause=on_cause,
                     raw_memo=raw_memo,
                     _metadata_fallback=True,
                 )
@@ -1548,10 +1554,13 @@ def download_and_decode_chunk_blob(
                 sample_rate,
                 download_kwargs=download_kwargs,
                 on_failure=on_failure,
+                on_cause=on_cause,
                 _metadata_fallback=_metadata_fallback,
             )
         if on_failure:
             on_failure('missing_blob')
+        if on_cause:
+            on_cause('not_found')
         return None
 
     failure_result = 'decrypt_error' if encrypted else 'decode_error'
@@ -1564,6 +1573,8 @@ def download_and_decode_chunk_blob(
     except Exception:
         if on_failure:
             on_failure('decode_failed')
+        if on_cause:
+            on_cause(failure_result)
         log_failure(failure_result, 'opus' if is_opus else 'pcm16')
         return None
 
@@ -1642,7 +1653,7 @@ def download_audio_chunks_and_merge(
                 if batch_start <= round(ts, 3) <= batch_end:
                     ts_to_batch_path[round(ts, 3)] = path
 
-    def _download_and_decode_blob(path: str) -> bytes | None:
+    def _download_and_decode_blob(path: str, causes: list[str]) -> bytes | None:
         if chunk_loader is not None:
             return chunk_loader(path)
         entry = next((item for item in actual_chunks if item['path'] == path), {})
@@ -1658,6 +1669,7 @@ def download_audio_chunks_and_merge(
                 else None
             ),
             raw_memo=raw_memo,
+            **({'on_cause': causes.append} if strict_sources else {}),
             **(
                 {'observed_generation': entry['generation']}
                 if entry.get('generation') and default_on('PRIVATE_SYNC_VERIFIED_METADATA_REUSE_ENABLED')
@@ -1665,11 +1677,11 @@ def download_audio_chunks_and_merge(
             ),
         )
 
-    def download_single_chunk(timestamp: float) -> tuple[float, bytes | None]:
+    def download_single_chunk(timestamp: float, causes: list[str]) -> tuple[float, bytes | None]:
         """Download a single-chunk blob by trying extensions in priority order."""
         raw = raw_by_timestamp.get(timestamp)
         if raw is not None:
-            pcm = _download_and_decode_blob(raw['path'])
+            pcm = _download_and_decode_blob(raw['path'], causes)
             return timestamp, select_raw_pcm(pcm, raw, sample_rate) if pcm is not None else None
         formatted_timestamp = f'{timestamp:.3f}'
 
@@ -1698,11 +1710,12 @@ def download_audio_chunks_and_merge(
             )
             if strict_sources and not entry:
                 continue
-            pcm_data = _download_and_decode_blob(entry.get('path', chunk_path))
+            pcm_data = _download_and_decode_blob(entry.get('path', chunk_path), causes)
             if pcm_data is not None:
                 return timestamp, pcm_data
 
-        logger.warning(f"Warning: Chunk not found for timestamp {formatted_timestamp}")
+        if not strict_sources:
+            logger.warning(f"Warning: Chunk not found for timestamp {formatted_timestamp}")
         return (timestamp, None)
 
     chunk_results: Dict[float, bytes] = {}
@@ -1718,33 +1731,39 @@ def download_audio_chunks_and_merge(
         + [('framed', p) for p in frame_groups]
     )
 
-    def download_stored_chunk(path):
+    def download_stored_chunk(path, causes):
         if path in frame_groups:
-            return read_frame_fragments(path, frame_groups[path], sample_rate, _download_and_decode_blob)
-        return _download_and_decode_blob(path)
+            return read_frame_fragments(
+                path, frame_groups[path], sample_rate, lambda p: _download_and_decode_blob(p, causes)
+            )
+        return _download_and_decode_blob(path, causes)
 
-    def _submit_job(job: Tuple[str, Any]) -> Tuple[Any, str, Any]:
+    def _submit_job(job: Tuple[str, Any]) -> Tuple[Any, str, Any, list[str]]:
         kind, key = job
+        # A failed format may be followed by a successful one. Keep attempts local to each job.
+        causes: list[str] = []
         # A supplied loader owns its shared download semaphore and invocation
         # budget. Do not acquire the same semaphore twice around its leaf I/O.
         if chunk_loader is None:
             _STORAGE_CHUNK_SEM.acquire()
         try:
-            if kind == 'individual':
-                f = storage_executor.submit(download_single_chunk, key)
-            else:
-                f = storage_executor.submit(download_stored_chunk, key)
+            worker = download_single_chunk if kind == 'individual' else download_stored_chunk
+            f = storage_executor.submit(worker, key, causes)
             if chunk_loader is None:
                 f.add_done_callback(lambda _: _STORAGE_CHUNK_SEM.release())
-            return (f, kind, key)
+            return (f, kind, key, causes)
         except Exception:
             if chunk_loader is None:
                 _STORAGE_CHUNK_SEM.release()
             raise
 
     # Sliding window: at most _CHUNK_WINDOW_SIZE in-flight per call
-    pending: Dict[Any, Tuple[Any, str, Any]] = {}
-    failed_download = False
+    pending: Dict[Any, Tuple[Any, str, Any, list[str]]] = {}
+    # Number and cause of each source that could not be read. The number is its place in time, whatever was read first.
+    failures: Dict[int, str] = {}
+    starts = {'batch': lambda p: batch_paths[p]['timestamp'], 'framed': lambda p: frame_groups[p][0]['timestamp']}
+    in_time = sorted(set(jobs), key=lambda job: starts.get(job[0], lambda ts: ts)(job[1]))
+    numbers = {job: number for number, job in enumerate(in_time, 1)}
     job_iter = iter(jobs)
     for job in job_iter:
         finfo = _submit_job(job)
@@ -1755,32 +1774,25 @@ def download_audio_chunks_and_merge(
     while pending:
         done, _ = wait(pending.keys(), return_when=FIRST_COMPLETED)
         for future in done:
-            _, kind, key = pending.pop(future)
+            _, kind, key, causes = pending.pop(future)
+            number = numbers[kind, key]
             try:
-                if kind == 'framed':
-                    fragments = future.result()
-                    if fragments is None:
-                        failed_download = True
-                    else:
-                        chunk_results.update(fragments)
+                result = future.result()
+                if kind == 'individual':
+                    key, result = result
+                if result is None:
+                    failures[number] = causes[-1] if causes else 'not_listed'
+                elif kind == 'framed':
+                    chunk_results.update(result)
                 elif kind == 'individual':
-                    timestamp, pcm_data = future.result()
-                    if pcm_data is not None:
-                        chunk_results[timestamp] = pcm_data
-                    else:
-                        failed_download = True
+                    chunk_results[key] = result
                 else:
-                    pcm_data = future.result()
-                    if pcm_data is not None:
-                        batch_info = batch_paths[key]
-                        chunk_results[batch_info['timestamp']] = pcm_data
-                    else:
-                        failed_download = True
+                    chunk_results[batch_paths[key]['timestamp']] = result
             except Exception as e:
-                failed_download = True
+                failures[number] = read_cause(e)
                 if kind == 'framed':
                     log_failure('other')
-                else:
+                elif not strict_sources:
                     logger.warning(f"Chunk download failed ({kind}={key}): {e}")
 
         for job in job_iter:
@@ -1789,7 +1801,13 @@ def download_audio_chunks_and_merge(
             if len(pending) >= _CHUNK_WINDOW_SIZE:
                 break
 
-    if strict_sources and failed_download:
+    if strict_sources and failures:
+        logger.warning(
+            'stamped playback source could not be read failed=%d of=%d pieces=%s',
+            len(failures),
+            len(numbers),
+            ','.join(f'{number}:{failures[number]}' for number in sorted(failures)[:20]),
+        )
         raise RuntimeError('stamped playback source could not be read')
 
     # Merge chunks

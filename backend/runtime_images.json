@@ -1605,6 +1605,7 @@
         "google.api_core.exceptions.DeadlineExceeded",
         "google.api_core.exceptions.FailedPrecondition",
         "google.api_core.exceptions.Forbidden",
+        "google.api_core.exceptions.GatewayTimeout",
         "google.api_core.exceptions.GoogleAPICallError",
         "google.api_core.exceptions.InternalServerError",
         "google.api_core.exceptions.InvalidArgument",

@@ -22,6 +22,13 @@
       "why": "Archived upload wait reason (#30901): adds a diagnostic label to this upload's waiting row after the answer is decided. Not awaited so a slow write cannot delay the answer. Losing it at SIGKILL is safe: the row stays queued and reports its previous reason or other; no audio, link or answer depends on it."
     },
     {
+      "path": "utils/sync/record_job_wait.py",
+      "function": "observe",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "Counts why an upload waits for its recording: one to three small reads after the 503 answer is decided, at most two at once in a process. Not awaited so a slow store cannot delay the answer. Nothing is written; losing it at SIGKILL misses one count."
+    },
+    {
       "path": "utils/hidden_paywall_signups.py",
       "function": "start_hidden_signup_check",
       "kind": "start_background_task",
@@ -298,7 +305,7 @@
       "path": "utils/other/storage.py",
       "function": "download_audio_chunks_and_merge._submit_job",
       "kind": "executor.submit",
-      "count": 2,
+      "count": 1,
       "why": "pre-existing; unreviewed"
     },
     {

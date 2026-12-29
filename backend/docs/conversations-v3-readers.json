@@ -1211,6 +1211,10 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/utils/sync/record_job_wait.py:collection": {
+    "policy": "storage",
+    "reason": "One bounded read of state fields for a counter, after the 503 answer. No title, notes or transcript."
+  },
   "backend/utils/sync/recording_session_target.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."

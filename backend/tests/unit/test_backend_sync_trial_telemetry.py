@@ -133,6 +133,13 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
+def test_conversation_wait_counter_is_kept_without_created_series(profile):
+    relabels = _relabels(profile)
+    assert _kept('omi_record_jobs_missing_conversation_total', relabels)
+    assert not _kept('omi_record_jobs_missing_conversation_created', relabels)
+
+
+@pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
 @pytest.mark.parametrize(
     'name',
     [
