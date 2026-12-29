@@ -5498,5 +5498,13 @@
     "exportIncomplete": "Το Omi δεν μπόρεσε να συμπεριλάβει όλα τα δεδομένα σας. Δεν κοινοποιήθηκε κανένα αρχείο.",
     "exportSaveFailed": "Δεν ήταν δυνατή η αποθήκευση της εξαγωγής σε αυτή τη συσκευή. Ελέγξτε τον διαθέσιμο χώρο αποθήκευσης και δοκιμάστε ξανά.",
     "syncInvalidFile": "Το Omi δεν μπόρεσε να ανεβάσει αρχείο σε αυτή τη μορφή. Επικοινωνήστε με την υποστήριξη για βοήθεια.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "We can't load this transcript right now.",
+    "deviceLastKnownLocation": "Last known location",
+    "deviceApproximateLocation": "Approximate last location",
+    "deviceLastSeenWhen": "Last seen {when}",
+    "deviceLastSeenJustNow": "Last seen just now",
+    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
+    "openInMaps": "Open in Maps",
+    "deviceSaveLastLocation": "Save Last Location",
+    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
 }

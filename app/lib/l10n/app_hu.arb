@@ -5591,5 +5591,13 @@
     "exportIncomplete": "Omi nem tudta belefoglalni az összes adatodat. Egy fájl sem lett megosztva.",
     "exportSaveFailed": "Az exportálást nem sikerült menteni ezen az eszközön. Ellenőrizd az elérhető tárhelyet, és próbáld újra.",
     "syncInvalidFile": "Omi nem tudott ilyen formátumú fájlt feltölteni. Segítségért fordulj a támogatáshoz.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "We can't load this transcript right now.",
+    "deviceLastKnownLocation": "Last known location",
+    "deviceApproximateLocation": "Approximate last location",
+    "deviceLastSeenWhen": "Last seen {when}",
+    "deviceLastSeenJustNow": "Last seen just now",
+    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
+    "openInMaps": "Open in Maps",
+    "deviceSaveLastLocation": "Save Last Location",
+    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
 }

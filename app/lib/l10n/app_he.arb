@@ -12972,5 +12972,13 @@
     "exportIncomplete": "Omi לא הצליח לכלול את כל הנתונים שלך. לא שותף אף קובץ.",
     "exportSaveFailed": "לא ניתן היה לשמור את הייצוא במכשיר הזה. בדוק את שטח האחסון הפנוי ונסה שוב.",
     "syncInvalidFile": "Omi לא הצליח להעלות קובץ בפורמט הזה. פנה לתמיכה לקבלת עזרה.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "We can't load this transcript right now.",
+    "deviceLastKnownLocation": "Last known location",
+    "deviceApproximateLocation": "Approximate last location",
+    "deviceLastSeenWhen": "Last seen {when}",
+    "deviceLastSeenJustNow": "Last seen just now",
+    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
+    "openInMaps": "Open in Maps",
+    "deviceSaveLastLocation": "Save Last Location",
+    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
 }

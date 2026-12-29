@@ -5498,5 +5498,13 @@
     "exportIncomplete": "Omi không thể bao gồm tất cả dữ liệu của bạn. Không có tệp nào được chia sẻ.",
     "exportSaveFailed": "Không thể lưu tệp đã xuất trên thiết bị này. Kiểm tra dung lượng khả dụng và thử lại.",
     "syncInvalidFile": "Omi không thể tải lên tệp ở định dạng này. Hãy liên hệ bộ phận hỗ trợ để được trợ giúp.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "We can't load this transcript right now.",
+    "deviceLastKnownLocation": "Last known location",
+    "deviceApproximateLocation": "Approximate last location",
+    "deviceLastSeenWhen": "Last seen {when}",
+    "deviceLastSeenJustNow": "Last seen just now",
+    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
+    "openInMaps": "Open in Maps",
+    "deviceSaveLastLocation": "Save Last Location",
+    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
 }

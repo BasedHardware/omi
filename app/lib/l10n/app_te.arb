@@ -12972,5 +12972,13 @@
     "exportIncomplete": "Omi మీ డేటా మొత్తాన్ని చేర్చలేకపోయింది. ఏ ఫైల్ కూడా భాగస్వామ్యం చేయబడలేదు.",
     "exportSaveFailed": "ఎగుమతిని ఈ డివైస్‌లో సేవ్ చేయడంలో విఫలమైంది. అందుబాటులో ఉన్న స్టోరేజ్‌ను చెక్ చేసి, మళ్లీ ప్రయత్నించండి.",
     "syncInvalidFile": "Omi ఈ ఫార్మాట్‌లో ఉన్న ఫైల్‌ను అప్‌లోడ్ చేయలేకపోయింది. సహాయం కోసం సపోర్ట్‌ను సంప్రదించండి.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "We can't load this transcript right now.",
+    "deviceLastKnownLocation": "Last known location",
+    "deviceApproximateLocation": "Approximate last location",
+    "deviceLastSeenWhen": "Last seen {when}",
+    "deviceLastSeenJustNow": "Last seen just now",
+    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
+    "openInMaps": "Open in Maps",
+    "deviceSaveLastLocation": "Save Last Location",
+    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
 }

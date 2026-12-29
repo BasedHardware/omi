@@ -4,6 +4,56 @@
       "key": "transcriptReadUnavailable",
       "en": "We can't load this transcript right now.",
       "description": "Shown with Try Again when the saved transcript cannot be read."
+    },
+    {
+      "key": "deviceLastKnownLocation",
+      "en": "Last known location",
+      "description": "Heading under a small map on the page of a disconnected Omi device: the place the phone was when it last had a link to the device. Helps find a misplaced device."
+    },
+    {
+      "key": "deviceApproximateLocation",
+      "en": "Approximate last location",
+      "description": "Replaces 'Last known location' when the phone only knew its position roughly (hundreds of metres or more)."
+    },
+    {
+      "key": "deviceLastSeenWhen",
+      "en": "Last seen {when}",
+      "description": "When the phone last had a link to the disconnected Omi device. {when} is an elapsed time such as '18m ago' or a date and time such as 'Dec 21, 2026 10:43 AM'.",
+      "placeholders": {
+        "when": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "deviceLastSeenJustNow",
+      "en": "Last seen just now",
+      "description": "The phone lost its link to the Omi device less than a minute ago."
+    },
+    {
+      "key": "deviceLocationSavedWhen",
+      "en": "Location saved {when}, before it disconnected",
+      "description": "Shown under the map only when the saved location is noticeably older than the moment the device disconnected, so the device may have moved since. {when} is an elapsed time such as '2h ago' or a date and time.",
+      "placeholders": {
+        "when": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "openInMaps",
+      "en": "Open in Maps",
+      "description": "Button under the last known location of a disconnected Omi device. Opens the phone's map app at that place."
+    },
+    {
+      "key": "deviceSaveLastLocation",
+      "en": "Save Last Location",
+      "description": "Row on the page of a disconnected Omi device, shown when Omi has no location access. Tapping it asks for location access."
+    },
+    {
+      "key": "deviceSaveLastLocationDesc",
+      "en": "Allow location access to see where your device disconnects next time.",
+      "description": "Explanation under the 'Save Last Location' row."
     }
   ]
 }

@@ -18529,4 +18529,32 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+
+  @override
+  String get deviceLastKnownLocation => 'Last known location';
+
+  @override
+  String get deviceApproximateLocation => 'Approximate last location';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Last seen $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Last seen just now';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Location saved $when, before it disconnected';
+  }
+
+  @override
+  String get openInMaps => 'Open in Maps';
+
+  @override
+  String get deviceSaveLastLocation => 'Save Last Location';
+
+  @override
+  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
 }

@@ -5498,5 +5498,13 @@
     "exportIncomplete": "Omi не вдалося включити всі ваші дані. Файл не було надіслано.",
     "exportSaveFailed": "Не вдалося зберегти експорт на цьому пристрої. Перевірте доступне сховище та спробуйте ще раз.",
     "syncInvalidFile": "Omi не вдалося надіслати файл у цьому форматі. Зверніться по допомогу до служби підтримки.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "We can't load this transcript right now.",
+    "deviceLastKnownLocation": "Last known location",
+    "deviceApproximateLocation": "Approximate last location",
+    "deviceLastSeenWhen": "Last seen {when}",
+    "deviceLastSeenJustNow": "Last seen just now",
+    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
+    "openInMaps": "Open in Maps",
+    "deviceSaveLastLocation": "Save Last Location",
+    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time."
 }
