@@ -109,9 +109,20 @@ def rolled_back(store, monkeypatch, *, hold=False, **changed):
     return job, epoch, before
 
 
-@pytest.mark.parametrize('status', ['completed', 'processing', 'in_progress', 'failed'])
-def test_a_rollback_drops_its_claim_from_a_source_another_writer_settled(store, monkeypatch, status):
-    job, epoch, before = rolled_back(store, monkeypatch, status=status)
+@pytest.mark.parametrize(
+    'changed',
+    [
+        {'status': 'completed', 'relevance_decision': {'verdict': 'discard'}},
+        {'status': 'processing'},
+        {'status': 'in_progress'},
+        {'status': 'failed'},
+        {'status': 'completed', 'deleted': True},
+        {'status': 'completed', 'transcript_corrections_moved_to': 'merged'},
+        {'finalization_engine': 'go', 'finalization_owner_epoch': 2},
+    ],
+)
+def test_a_rollback_drops_only_its_claim_after_another_writer_changed_the_source(store, monkeypatch, changed):
+    job, epoch, before = rolled_back(store, monkeypatch, **changed)
     released = dict(row(store, 'a'))
     assert before['merge_job_id'] == job['job_id']
     assert released == before | {'merge_job_id': jobs.firestore.DELETE_FIELD}, 'only the claim goes'
@@ -125,12 +136,10 @@ def test_a_rollback_drops_its_claim_from_a_source_another_writer_settled(store, 
     'hold, changed',
     [
         (False, {'status': 'completed', 'merge_job_id': 'another-merge'}),
-        (False, {'status': 'completed', 'deleted': True}),
-        (False, {'status': 'completed', 'transcript_corrections_moved_to': 'merged'}),
         (True, {'status': 'completed'}),
     ],
 )
-def test_a_rollback_keeps_a_claim_that_is_not_its_own_or_still_means_something(store, monkeypatch, hold, changed):
+def test_recovery_keeps_another_jobs_claim_and_claims_on_hold(store, monkeypatch, hold, changed):
     _, _, before = rolled_back(store, monkeypatch, hold=hold, **changed)
     assert row(store, 'a') == before and before['merge_job_id']
 

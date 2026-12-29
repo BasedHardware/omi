@@ -513,11 +513,10 @@ def finish_recovery(
         for source, data in zip(refs, sources):
             if hold or data.get('merge_job_id') != job_id:
                 continue
-            if data.get('status') != 'merging':
-                # Another writer has settled it. A claim left here blocks its audio and later merges for good.
-                if not data.get('deleted') and not data.get('transcript_corrections_moved_to'):
-                    transaction.update(source, {'merge_job_id': firestore.DELETE_FIELD})
-            elif python_owns_finalization(data):
+            # Another writer may have settled or taken over the source. Only our claim is ours to remove.
+            if data.get('status') != 'merging' or not python_owns_finalization(data):
+                transaction.update(source, {'merge_job_id': firestore.DELETE_FIELD})
+            else:
                 from utils.conversations.terminal_relevance import stamp_terminal_decision
 
                 terminal = {**data, 'status': 'completed'}
