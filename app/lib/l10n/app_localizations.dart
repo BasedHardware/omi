@@ -32180,6 +32180,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Omi couldn’t upload a file in this format. Contact support for help.'**
   String get syncInvalidFile;
+
+  /// Shown with Try Again when the saved transcript cannot be read.
+  ///
+  /// In en, this message translates to:
+  /// **'We can\'t load this transcript right now.'**
+  String get transcriptReadUnavailable;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

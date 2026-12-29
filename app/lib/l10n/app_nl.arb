@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "Audio zonder een bevestigde back-up ({duration}) kan definitief verloren gaan.",
     "exportIncomplete": "Omi kon niet al je gegevens meenemen. Er is geen bestand gedeeld.",
     "exportSaveFailed": "Kan de export niet opslaan op dit apparaat. Controleer de beschikbare opslag en probeer het opnieuw.",
-    "syncInvalidFile": "Omi kon een bestand in dit formaat niet uploaden. Neem voor hulp contact op met de ondersteuning."
+    "syncInvalidFile": "Omi kon een bestand in dit formaat niet uploaden. Neem voor hulp contact op met de ondersteuning.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

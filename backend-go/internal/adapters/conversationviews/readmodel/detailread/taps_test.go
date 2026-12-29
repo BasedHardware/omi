@@ -165,7 +165,7 @@ func checkResolve(t *testing.T, tap readmodeltest.Tap, got readmodel.Stored, err
 			return
 		}
 		readmodeltest.Equal(t, tap, refusalText(refusal), tap.Error)
-	case tap.Error == "TranscriptPointerFetchError":
+	case tap.Error == "MultipartTranscriptUnreadable":
 		// Python raises while preparing the row (a transcript part is missing), after it found the
 		// row. Resolve finds the same row; the raise is storedcodec's, replayed by its own tap
 		// decode_stored_transcript of this case.

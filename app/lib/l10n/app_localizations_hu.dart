@@ -18539,4 +18539,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi nem tudott ilyen formátumú fájlt feltölteni. Segítségért fordulj a támogatáshoz.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

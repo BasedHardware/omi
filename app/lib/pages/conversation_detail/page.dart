@@ -730,8 +730,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
             _recordResultViewed(provider, identityEpoch);
           }),
         );
-      } else if (provider.conversation.transcriptCarried) {
-        // The lines on screen were kept across a list refresh and may be stale: re-read quietly.
+      } else if (provider.conversation.transcriptCarried || provider.conversation.transcriptSegments.isEmpty) {
+        // Re-read carried lines and media-only rows quietly through the same detail handler.
         unawaited(provider.refreshConversation());
       } else if (provider.conversation.appResults.isEmpty) {
         final conversationId = provider.conversation.id;
@@ -756,7 +756,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       if (widget.openShareToContactsOnLoad && mounted) {
         // Small delay to ensure the page is fully rendered
         await _delay(const Duration(milliseconds: 500));
-        if (mounted) {
+        if (mounted && !provider.transcriptUnavailable) {
           _showShareToContactsBottomSheet();
         }
       }
@@ -1097,6 +1097,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   };
 
   void _handleMenuSelection(BuildContext context, String value, ConversationDetailProvider provider) async {
+    if (provider.transcriptUnavailable &&
+        const {'copy_transcript', 'export_transcript', 'test_prompt', 'reprocess'}.contains(value)) {
+      return;
+    }
     if (refuseWhileLive(context, provider.conversation, value)) return; // X11
     // Track the menu action selection
     PlatformManager.instance.analytics.conversationThreeDotsMenuActionSelected(
@@ -1162,7 +1166,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         await showConversationFolderSheet(context, provider.conversation, source: 'detail_page_menu');
         break;
       case 'visibility':
-        ConversationVisibilitySheet.show(context, provider.conversation);
+        if (!provider.transcriptUnavailable || provider.conversation.visibility == ConversationVisibility.shared) {
+          ConversationVisibilitySheet.show(context, provider.conversation);
+        }
         break;
       case 'recordings':
         final recordings = CaptureGroupPresentation.recordings(provider.conversation);
@@ -1338,7 +1344,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// agrees ("Anyone with the link can view"), and goes back to private if the share sheet reports
   /// that it was dismissed without sharing.
   Future<void> _shareConversation(ConversationDetailProvider provider) async {
-    if (refuseWhileLive(context, provider.conversation, 'share')) return; // X11
+    if (provider.transcriptUnavailable || refuseWhileLive(context, provider.conversation, 'share')) return; // X11
     HapticFeedback.mediumImpact();
     final conversation = provider.conversation;
     final end = await runConversationShare(
@@ -1387,7 +1393,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// Writes the full transcript to a text file, then opens the share sheet with it. The file is
   /// written first so a failure lands here, not as an unhandled error behind the sheet.
   Future<void> _exportTranscript(ConversationDetailProvider provider) async {
-    if (_isSharing) return; // one export or share at a time, Try Again included
+    if (_isSharing || provider.transcriptUnavailable) return; // Includes Try Again after an earlier export.
     final l10n = context.l10n;
     final dates = OmiDateFormat.of(context);
     final origin = shareSheetOrigin(_shareButtonKey);
@@ -1430,7 +1436,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     // Experimental design: glyphs drawn as an outline where the usual one is a filled shape.
     final outline = ExperimentalDesign.of(context);
     final summaryGroup = <PullDownMenuEntry>[
-      if (!conversation.discarded && !live) ...[
+      if (!conversation.discarded && !live && !provider.transcriptUnavailable) ...[
         PullDownMenuItem(
           title: l10n.summaryTemplate,
           subtitle: summarySelection.isApp ? (summaryApp?.name ?? l10n.unknownApp) : null,
@@ -1468,16 +1474,17 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           iconWidget: const FaIcon(FontAwesomeIcons.folder, size: 16),
           onTap: () => _handleMenuSelection(context, 'move_to_folder', provider),
         ),
-        PullDownMenuItem(
-          title: l10n.visibility,
-          iconWidget: FaIcon(
-            provider.conversation.visibility == ConversationVisibility.private_
-                ? (outline ? FontAwesomeIcons.eyeSlash : FontAwesomeIcons.lock)
-                : (outline ? FontAwesomeIcons.eye : FontAwesomeIcons.globe),
-            size: 16,
+        if (!provider.transcriptUnavailable || conversation.visibility == ConversationVisibility.shared)
+          PullDownMenuItem(
+            title: l10n.visibility,
+            iconWidget: FaIcon(
+              provider.conversation.visibility == ConversationVisibility.private_
+                  ? (outline ? FontAwesomeIcons.eyeSlash : FontAwesomeIcons.lock)
+                  : (outline ? FontAwesomeIcons.eye : FontAwesomeIcons.globe),
+              size: 16,
+            ),
+            onTap: () => _handleMenuSelection(context, 'visibility', provider),
           ),
-          onTap: () => _handleMenuSelection(context, 'visibility', provider),
-        ),
       ],
       if (provider.conversation.calendarEvent == null && !live)
         PullDownMenuItem(
@@ -1519,11 +1526,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         },
       ),
       const PullDownMenuDivider.large(),
-      PullDownMenuItem(
-        title: l10n.copyTranscript,
-        iconWidget: const FaIcon(FontAwesomeIcons.copy, size: 16),
-        onTap: () => _handleMenuSelection(context, 'copy_transcript', provider),
-      ),
+      if (!provider.transcriptUnavailable)
+        PullDownMenuItem(
+          title: l10n.copyTranscript,
+          iconWidget: const FaIcon(FontAwesomeIcons.copy, size: 16),
+          onTap: () => _handleMenuSelection(context, 'copy_transcript', provider),
+        ),
       if (provider.conversation.transcriptSegments.isNotEmpty)
         PullDownMenuItem(
           title: l10n.exportTranscript,
@@ -1550,11 +1558,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           iconWidget: const FaIcon(FontAwesomeIcons.clipboard, size: 16),
           onTap: () => _handleMenuSelection(context, 'copy_conversation_id', provider),
         ),
-        PullDownMenuItem(
-          title: l10n.testPrompt,
-          iconWidget: const FaIcon(FontAwesomeIcons.commentDots, size: 16),
-          onTap: () => _handleMenuSelection(context, 'test_prompt', provider),
-        ),
+        if (!provider.transcriptUnavailable)
+          PullDownMenuItem(
+            title: l10n.testPrompt,
+            iconWidget: const FaIcon(FontAwesomeIcons.commentDots, size: 16),
+            onTap: () => _handleMenuSelection(context, 'test_prompt', provider),
+          ),
       ],
     ];
     final deleteGroup = <PullDownMenuEntry>[
@@ -1576,7 +1585,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// Ask about this conversation (#4515), from the bottom bar's Ask button or Ask Omi bar. Chat is a
   /// pushed page (D1).
   void _openAskOmi(ConversationDetailProvider provider) {
-    if (OmiPanes.askOmiBeside(context)) return;
+    if (provider.transcriptUnavailable || OmiPanes.askOmiBeside(context)) return;
     trackConversationAction(ConversationActionAction.askOmi, ConversationActionSurface.detailBody);
     final convo = provider.conversation;
     trackConversationAskOpened(
@@ -1830,7 +1839,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
               },
       ),
       // Also the share sheet's anchor (iPad needs one).
-      if (!live)
+      if (!live && !provider.transcriptUnavailable)
         KeyedSubtree(
           key: _shareButtonKey,
           child: OmiIconButton.filled(
@@ -1980,7 +1989,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       foot: [
         if (_isLiveV3(conversation) && ExperimentalDesign.of(context) && !_endKeepsPage)
           LiveConversationPauseButton(conversation: conversation, trailingGap: 0),
-        if (_hasBar(context, conversation) && !OmiPanes.askOmiBeside(context))
+        if (_hasBar(context, conversation) && !_detailProvider.transcriptUnavailable && !OmiPanes.askOmiBeside(context))
           OmiRailPrimaryButton(
             key: const Key('conversation_rail_ask_omi'),
             icon: const FaIcon(kAskOmiGlyph, size: 21),
@@ -2328,8 +2337,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                       if (mounted && !_reviewInterrupted) setState(() => _reviewInterrupted = true);
                     },
                     mode: ConversationBottomBarMode.detail,
-                    onAskOmi: () => _openAskOmi(detailProvider),
-                    askOmiBeside: rail || OmiPanes.askOmiBeside(context),
+                    onAskOmi: detailProvider.transcriptUnavailable ? null : () => _openAskOmi(detailProvider),
+                    askOmiBeside: detailProvider.transcriptUnavailable || rail || OmiPanes.askOmiBeside(context),
                     pauseBeside: rail,
                     askDimmed: _arrivalDim,
                     selectedTab: selectedTab,

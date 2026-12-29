@@ -206,6 +206,10 @@ class ConversationDetailHeader extends StatelessWidget {
       }
       return tag(context, conversationDurationLabel(conversation, context.l10n));
     }
+    return dateChip(context, conversation);
+  }
+
+  static Widget dateChip(BuildContext context, ServerConversation conversation) {
     final dates = OmiDateFormat.of(context);
     final start = conversation.startedAt ?? conversation.createdAt;
     final duration = conversationDurationLabel(conversation, context.l10n);

@@ -12971,5 +12971,6 @@
     "storageDeleteAllUnconfirmedNote": "صدای بدون نسخه پشتیبان تأییدشده ({duration}) ممکن است برای همیشه از دست برود.",
     "exportIncomplete": "Omi نتوانست همه داده‌های شما را بگنجاند. هیچ فایلی به اشتراک گذاشته نشد.",
     "exportSaveFailed": "ذخیره خروجی در این دستگاه انجام نشد. فضای موجود را بررسی کنید و دوباره تلاش کنید.",
-    "syncInvalidFile": "Omi نتوانست فایلی با این قالب را بارگذاری کند. برای راهنمایی با پشتیبانی تماس بگیرید."
+    "syncInvalidFile": "Omi نتوانست فایلی با این قالب را بارگذاری کند. برای راهنمایی با پشتیبانی تماس بگیرید.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

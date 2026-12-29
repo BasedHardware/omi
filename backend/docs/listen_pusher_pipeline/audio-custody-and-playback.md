@@ -316,7 +316,7 @@ or `{"reserve":true}` for one fleet credit. A version 1 reply with positive `gra
 milli-dollar until that many seconds after request start on the monotonic clock. Zero, an invalid response
 or an unavailable route grants nothing. See the [daily stop](../runbooks/batch-runtime-ramp.md#pull-playback-saves-on-spare-batch-cpu).
 
-Claim the earliest outstanding staged generation per due session, falling back to receipt time for legacy
-generations. Prioritize copies due before January 7, 2027 UTC or within three days, whichever horizon is later.
-When the horizon reaches January 11 at 18:00 UTC, use seven days of retention instead of fourteen. Outside
-that window three of four slots favor recent publications and the rest favor long-owed work.
+Workerd leases `sessions` (`uid`, `session`) in order of their oldest unsaved published copy. The
+[claim order](changes/2026-12-28-playback-claim-order.md) note has the exceptions and limits. Owners with
+storage off, deletion in progress or a pending staging purge keep their marks and get no leases. A reply
+with `"more": true` means the walk is not finished: the saver asks again after one second, not 60–70.
