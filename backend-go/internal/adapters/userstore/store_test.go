@@ -50,6 +50,36 @@ func TestLanguageAndProfileReadThroughShell(t *testing.T) {
 	}
 }
 
+// Python's account_cloud_sync_setting: only an absent field or a stored true is enabled.
+func TestPrivateCloudSyncIsOnOnlyWhenAbsentOrTrue(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	u := users.Unit(users.Ports{Store: userstore.New(bench.Store, nil, "", nil), Clock: clock.System{}})
+	handler := apitest.Open(t, u, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
+	for name, check := range map[string]struct {
+		stored map[string]any
+		want   string
+	}{
+		"absent": {map[string]any{"name": "Sample Name"}, "true"},
+		"true":   {map[string]any{"private_cloud_sync_enabled": true}, "true"},
+		"false":  {map[string]any{"private_cloud_sync_enabled": false}, "false"},
+		"null":   {map[string]any{"private_cloud_sync_enabled": nil}, "false"},
+		"string": {map[string]any{"private_cloud_sync_enabled": "true"}, "false"},
+	} {
+		uid := "uid-test-sync-" + name
+		if _, err := bench.Raw.Doc("users/"+uid).Set(t.Context(), check.stored); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/users/private-cloud-sync", http.NoBody)
+		req.Header.Set("Authorization", apitest.Bearer(uid))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if want := `"private_cloud_sync_enabled":` + check.want; rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s, want %s", name, rec.Code, rec.Body.String(), want)
+		}
+	}
+}
+
 func TestDeletingOwnerCannotWrite(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)

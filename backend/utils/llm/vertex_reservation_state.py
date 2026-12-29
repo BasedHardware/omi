@@ -12,12 +12,13 @@ import logging
 import os
 import time
 from dataclasses import asdict
-from collections.abc import Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from typing import Any
 
 import httpx
 from prometheus_client import Counter
-from redis.exceptions import WatchError
+from redis import exceptions as redis_errors
 
 from config.vertex_reservations import (
     ACTIVE_FRESH_SECONDS,
@@ -46,6 +47,21 @@ UNKNOWN_SHARED_REQUESTS = Counter(
     'Shared requests while a declared reservation with shared unknown policy is unresolved',
     ['model'],
 )
+
+
+@asynccontextmanager
+async def _reservation_pipeline(client: Any) -> AsyncIterator[Any]:
+    async with client.pipeline(transaction=True) as pipe:
+        try:
+            yield pipe
+        finally:
+            # Normal exits have already run EXEC or UNWATCH. On interruption,
+            # redis-py 5.0.8 reset() can reconnect to UNWATCH and time out
+            # before releasing the pool slot. Closing the socket clears WATCH
+            # without another round trip and discards any unread response.
+            if pipe.watching and pipe.connection is not None:
+                await pipe.connection.disconnect(nowait=True)
+                pipe.watching = False
 
 
 class ReservationState:
@@ -297,6 +313,7 @@ class ReservationState:
             self._pending_success[model] = time.time()
         pending = dict(self._pending_success)
         failure_reason = 'timeout'
+        detail = 'watch_conflict'
         try:
             client = self.client()
             if client is None:
@@ -312,7 +329,7 @@ class ReservationState:
                 return {m: s for m, (s, _) in states.items()}, selected
             async with asyncio.timeout(0.3):
                 for _ in range(3):
-                    async with client.pipeline(transaction=True) as pipe:
+                    async with _reservation_pipeline(client) as pipe:
                         try:
                             await pipe.watch(self.key())
                             raw = await pipe.get(self.key())
@@ -332,14 +349,23 @@ class ReservationState:
                             if claim:
                                 self._log_probe_claim(new, now, selected, probe_model)
                             return {m: s for m, (s, _) in states.items()}, selected
-                        except WatchError:
+                        except redis_errors.WatchError:
                             continue
         except (ValueError, TypeError, AttributeError):
             failure_reason = 'malformed_doc'
+            detail = 'malformed_doc'
         except TimeoutError:
-            pass
+            detail = 'deadline'
+        except redis_errors.ConnectionError as exc:
+            failure_reason = 'connection_lost'
+            # BlockingConnectionPool chains the condition wait timeout.
+            detail = 'pool_timeout' if isinstance(exc.__cause__, TimeoutError) else 'transport'
+        except redis_errors.TimeoutError:
+            failure_reason = 'connection_lost'
+            detail = 'transport_timeout'
         except Exception:
             failure_reason = 'connection_lost'
+            detail = 'other'
         record_fallback(
             component='vertex_reservations',
             from_mode='redis',
@@ -347,7 +373,7 @@ class ReservationState:
             reason=failure_reason,
             outcome='degraded',
         )
-        logger.warning('vertex_reservation_store_unavailable state=unknown reason=%s', failure_reason)
+        logger.warning('vertex_reservation_store_unavailable state=unknown reason=%s detail=%s', failure_reason, detail)
         return {}, None
 
     async def refresh(

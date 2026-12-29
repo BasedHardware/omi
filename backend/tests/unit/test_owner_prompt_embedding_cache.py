@@ -102,7 +102,7 @@ def test_real_cache_is_bounded_and_account_purge_covers_each_conversation(privat
     assert len(cache.load('u', 'c')) == cache.MAX_CONSTITUENTS
     cache.save('u', 'second', entries())
     cache.save('other', 'c', entries())
-    assert storage.delete_all_user_storage_objects('u') == 2
+    assert storage.delete_all_user_storage_objects('u', before_page=lambda: None) == 2
     assert cache.load('u', 'c') == cache.load('u', 'second') == {}
     assert cache.load('other', 'c')
 

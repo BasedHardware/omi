@@ -24,7 +24,7 @@ Env stages, key env vars, chat SSE deadlines, gateway routing and the runtime en
 
 ## Services
 
-Directory layout, the inter-service call map and per-service detail: [service map](docs/service-map.md); subservice internals: `docs/subservice-internals.md`. `backend` (`main.py`) calls `pusher/`, `diarizer/`, `parakeet/`, managed Modulate/Soniox STT, `nllb_translation/` and `llm_gateway/`; `backend-sync` (same image) serves sync, audio merge, account deletion and conversation finalization through Cloud Tasks. Helm charts: `backend/charts/`. STT policy: `config/stt_provider_policy.py`.
+Directory layout, the inter-service call map and per-service detail: [service map](docs/service-map.md); subservice internals: `docs/subservice-internals.md`. `backend` (`main.py`) calls `pusher/`, `diarizer/`, `parakeet/`, managed Modulate/Soniox STT, and `llm_gateway/`; `backend-sync` (same image) serves sync, audio merge, account deletion and conversation finalization through Cloud Tasks. Helm charts: `backend/charts/`. STT policy: `config/stt_provider_policy.py`.
 
 - **Deepgram** is retired: do not route to it or add `DEEPGRAM_*` keys.
 - In production, account deletion requires `ACCOUNT_DELETION_DISPATCH_MODE=cloud_tasks`; the OIDC handler is the sole wipe executor ([runbook](docs/runbooks/account-deletion-grace-period.md)).

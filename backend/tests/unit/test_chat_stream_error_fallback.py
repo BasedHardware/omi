@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database import voice_chat_wake
 from tests.unit import _chat_router_test_harness as harness
 from tests.unit._chat_router_test_harness import BACKEND_DIR
 
@@ -84,6 +85,8 @@ def _make_client():
     vad.VADProcessingError = type('VADProcessingError', (Exception,), {})
     vad.linear16_pcm_is_silent = MagicMock(return_value=False)
     vad.vad_is_empty_strict = MagicMock(return_value=False)
+    vad.linear16_speech_seconds = MagicMock(return_value=1.0)
+    vad.strict_speech_seconds = MagicMock(return_value=1.0)
 
     pre_recorded = _install('utils.stt.pre_recorded')
     pre_recorded.get_deepgram_model_for_language = MagicMock(return_value=('en', 'nova-2'))
@@ -100,7 +103,6 @@ def _make_client():
     # utils.retrieval.graph is imported by both utils.chat and routers.chat -- stub it
     # so tests can install per-scenario streaming behaviour.
     graph = _install('utils.retrieval.graph')
-    graph.execute_graph_chat = MagicMock()
     graph.execute_graph_chat_stream = MagicMock()
     graph.execute_chat_stream = MagicMock()
 
@@ -327,6 +329,28 @@ def test_voice_stream_emits_fallback_done_frame_on_pipeline_error(chat_environme
         _cleanup(saved)
 
 
+def test_a_dead_redis_connection_does_not_fail_a_stored_voice_question(chat_environment, monkeypatch):
+    client, router_module, chat_utils, chat_db, saved = chat_environment
+    try:
+        closed = 'unable to perform operation on <TCPTransport closed=True 0x1>; the handler is closed'
+        redis = AsyncMock()
+        redis.xadd.side_effect = RuntimeError(closed)
+        monkeypatch.setattr(voice_chat_wake, 'get_async_redis_client', AsyncMock(return_value=redis))
+        monkeypatch.setattr(
+            sys.modules['database.voice_chat_wake'], 'publish_voice_message', voice_chat_wake.publish_voice_message
+        )
+
+        frames = _collect_voice_frames(chat_utils)
+
+        assert redis.xadd.await_count == 2
+        assert [frame.split(':')[0] for frame in frames if frame.startswith(('message:', 'done:'))] == [
+            'message',
+            'done',
+        ]
+    finally:
+        _cleanup(saved)
+
+
 def test_voice_stream_emits_fallback_when_pipeline_yields_no_answer(chat_environment):
     """Distinct from the error path: the pipeline completes cleanly but produces
     neither an answer nor an error (empty LLM output). Still a blank-bubble bug
@@ -475,7 +499,7 @@ def test_v2_messages_keeps_typed_answer_when_persistence_fails(chat_environment)
 
         sys.modules['utils.chat_turn'].execute_chat_stream = timeout_stream
 
-        def add_message(uid, message_data):
+        def add_message(uid, message_data, **_):
             if message_data.get('sender') == 'ai':
                 raise RuntimeError('firestore down')
             return message_data
@@ -665,7 +689,7 @@ def test_v2_messages_persists_ai_message_before_linking_it_to_the_session(chat_e
     client, _, _, chat_db, _ = chat_environment
     order = []
     _existing_session(chat_db, monkeypatch, order)
-    chat_db.add_message.side_effect = lambda uid, data: order.append(('persist', data['id'])) or data
+    chat_db.add_message.side_effect = lambda uid, data, **_: order.append(('persist', data['id'])) or data
     monkeypatch.setattr(sys.modules['utils.chat_turn'], 'execute_chat_stream', _answer_stream('Linked reply'))
 
     response = client.post(
@@ -681,7 +705,7 @@ def test_v2_messages_failed_ai_persist_leaves_no_dangling_session_id(chat_enviro
     order = []
     _existing_session(chat_db, monkeypatch, order)
 
-    def add_message(uid, data):
+    def add_message(uid, data, **_):
         if data.get('sender') == 'ai':
             raise RuntimeError('firestore down')
         order.append(('persist', data['id']))

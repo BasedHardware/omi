@@ -68,9 +68,17 @@ func Unit(p Ports) (apix.Unit, error) {
 		policy := routePolicy(r.method, r.path)
 		handle := apix.Typed(func(in apix.Input) (apix.Input, *apix.Error) { return in, nil },
 			func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-				return p.serve(ctx, c, in, r.method, r.path), nil
+				o := p.serve(ctx, c, in, r.method, r.path)
+				if r.method == probeMethod {
+					o = p.settleProbe(in, o)
+				}
+				return o, nil
 			}, func(o output) output { return o })
-		u.Routes = append(u.Routes, apix.Route{Method: r.method, Pattern: r.path, Policy: policy, Handle: handle})
+		route := apix.Route{Method: r.method, Pattern: r.path, Policy: policy, Handle: handle}
+		if r.method == "POST" && (r.path == local || r.path == sparse) {
+			route.Refused = p.settle
+		}
+		u.Routes = append(u.Routes, route)
 	}
 	return u, nil
 }

@@ -49,6 +49,29 @@ func Encode(s readmodel.Served) (json.RawMessage, error) {
 	return json.RawMessage(b.String()), nil
 }
 
+// EncodePreview applies the detail model and serializers before selecting the
+// display fields allowed on a transcript_unavailable failure.
+func EncodePreview(s readmodel.Served) (json.RawMessage, error) {
+	o, err := newEncoder().validateModel("Conversation", map[string]any(s))
+	if err != nil {
+		return nil, err
+	}
+	tree, err := serializeModel(o)
+	if err != nil {
+		return nil, err
+	}
+	preview := newJobj()
+	for _, key := range []string{"id", "created_at", "started_at", "finished_at", "source", "status", "discarded", "structured", "apps_results"} {
+		preview.put(key, tree.get(key))
+	}
+	preview.put("transcript_unavailable", true)
+	var b strings.Builder
+	if err := writeJSON(&b, preview); err != nil {
+		return nil, err
+	}
+	return json.RawMessage(b.String()), nil
+}
+
 // EncodeList writes rows as the response_model=List[Conversation] body. One bad row fails the
 // whole page, as it does in Python.
 func EncodeList(rows []readmodel.Served) (json.RawMessage, error) {

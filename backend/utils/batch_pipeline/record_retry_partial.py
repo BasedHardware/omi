@@ -6,7 +6,7 @@ import math
 from google.cloud import firestore
 
 from config.record_audio import record_identity
-from database import record_retry_partial as fence
+from database import mobile_late_metrics, record_retry_partial as fence
 from utils.batch_pipeline import record_retry_spans as spans
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -163,7 +163,10 @@ def commit(
             'server_batch_audio_start': audio_start,
             'server_batch_audio_end': audio_end,
         }
-        job = registration(RegistrationReads(tx, uid, cid), uid, cid, {**row, **patch}, server_flags=None)
+        # Only a verified empty close can lack a row. Its fresh privacy walk and
+        # absent-row read already participate in this registration transaction.
+        reads = tx if candidate.late_reason == 'empty_closed' else RegistrationReads(tx, uid, cid)
+        job = registration(reads, uid, cid, {**row, **patch}, server_flags=None)
         if (
             job['privacy_generation'] != generation
             or job.get('record_validated_byok')
@@ -177,15 +180,37 @@ def commit(
             partial_coordinator=True,
             partial_reason=mark['reason'],
         )
+        if candidate.late_reason:
+            from database.mobile_late_identity import reserve
+
+            if not reserve(tx, uid, cid, candidate.session_id, candidate.content_id, candidate.late_files):
+                return False
         tx.put('jobs', segment, job)
         tx.flush()
         ref = conversation_ref(store.client, job)
-        complete_retry_partial(raw, ref, row, patch, now=now)
-        raw.update(session_ref, {'lease_expires_at': now, 'updated_at': now})
+        session_patch: dict = {'lease_expires_at': now, 'updated_at': now}
+        if candidate.late_reason:
+            from config import mobile_late_upload
+
+            if not mobile_late_upload.enabled():
+                raise BatchPrivacyBlocked('late admission stopped')
+            patch.update(server_batch_audio_closed=False, closed_batch_lease_review_at=None)
+            session_patch.update(
+                lifecycle_phase='completed',
+                lifecycle_sequence=session['lifecycle_sequence'] + 1,
+                listen_producer_token=row['listen_batch_producer']['token'],
+                mobile_late_claim=None,
+                mobile_late_upload=None,
+            )
+        complete_retry_partial(raw, ref, row, patch, now=now, create=candidate.late_reason == 'empty_closed')
+        raw.update(session_ref, session_patch)
         return True
 
     try:
         with bump_conversation_epoch(uid, cid, writer=EpochWriter.TERMINAL_REPAIR):
-            return run_transactional(store.client, register, transient=True)
+            committed = run_transactional(store.client, register, transient=True)
+        if committed and candidate.late_reason:
+            mobile_late_metrics.observe('coordinator_registered')
+        return committed
     except BatchPrivacyBlocked:
         return False

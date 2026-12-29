@@ -38,6 +38,7 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
+import 'package:omi/services/on_device/complete_download.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/services.dart';
@@ -664,7 +665,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       }
 
       if (mounted) {
-        Navigator.of(context).pop();
+        omiPop(context);
       }
     } catch (e) {
       if (mounted) {
@@ -778,7 +779,9 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        // With a Save bar this is a form: no tab that would leave it and drop the edits.
+        isStep: _currentMode == TranscriptionMode.cloudProvider,
         leading: const OmiBackButton(),
         title: Text(context.l10n.transcription),
         actions: [
@@ -835,7 +838,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
                       context.l10n.omiTranscriptionOptimized,
                       style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.5),
                     ),
-                  const SizedBox(height: 100),
+                  SizedBox(height: OmiPanes.scrollEnd(context, 100)),
                 ],
               ),
             ),
@@ -1396,27 +1399,18 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       final contentLength = response.contentLength ?? (estimatedSizeMB * 1024 * 1024).toInt();
       int received = 0;
 
-      final file = File(filePath);
-      final sink = file.openWrite();
-
-      try {
-        await response.stream.listen((chunk) {
-          sink.add(chunk);
-          received += chunk.length;
-          if (mounted) {
-            setState(() {
-              _downloadProgress = received / contentLength;
-              _modelDownloadStatus = context.l10n.downloadingModelProgress(
-                modelName,
-                (received / 1024 / 1024).toStringAsFixed(1),
-                (contentLength / 1024 / 1024).toStringAsFixed(1),
-              );
-            });
-          }
-        }, cancelOnError: true).asFuture();
-      } finally {
-        await sink.close();
-      }
+      await saveCompleteDownload(response.stream, File(filePath), onChunk: (length) {
+        received += length;
+        if (!mounted) return;
+        setState(() {
+          _downloadProgress = received / contentLength;
+          _modelDownloadStatus = context.l10n.downloadingModelProgress(
+            modelName,
+            (received / 1024 / 1024).toStringAsFixed(1),
+            (contentLength / 1024 / 1024).toStringAsFixed(1),
+          );
+        });
+      });
 
       if (mounted) {
         setState(() {
@@ -1601,7 +1595,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
             if (parsed['url'] != null) _urlController.text = parsed['url'].toString();
             if (parsed['params'] is Map) {
               final params = parsed['params'] as Map;
-              if (params['language'] != null) newLanguage = params['language'].toString();
+              newLanguage = (params['languages[]'] ?? params['language'])?.toString() ?? newLanguage;
               if (params['model'] != null) newModel = params['model'].toString();
             }
           } catch (_) {}

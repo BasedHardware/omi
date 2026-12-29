@@ -18,6 +18,7 @@ import utils.other.silent_device_push as old_push
 import utils.other.skip_day_silence_push as push
 from database.notifications import DatedConversation, NewestConversation, SeenConversation
 from database.skip_day_silence_push import PendantRow
+from tests.unit.fixtures.deletion_marks import DeletionMarks
 from utils.notification_dispatch import NotificationDispatchOutcome, NotificationDispatchStatus, NotificationKind
 from utils.omi_flags import FlagRule, Resolved, Snapshot
 
@@ -213,6 +214,7 @@ class World:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.now = NOW
+        self.marks = DeletionMarks(monkeypatch)
         self.redis = FakeRedis(lambda: self.now.timestamp())
         self.users: Dict[str, Dict[str, Any]] = {}
         self.fresh: Dict[str, Optional[Dict[str, Any]]] = {}
@@ -565,6 +567,12 @@ def test_an_account_the_rule_does_not_enroll_is_left_alone(world: World):
     assert world.run()['not_enrolled'] == 1
     assert world.sent == [] and world.events == [] and world.claim_keys() == []
     assert push.arm(TEST_UID) is None
+
+
+def test_a_closed_tests_winner_goes_to_every_enrolled_account(monkeypatch):
+    for variant, wanted in ((push.TEST, push.TEST), (None, push.CONTROL), ('typo', push.CONTROL)):
+        monkeypatch.setattr(push.omi_flags, 'resolve', lambda key, uid, v=variant: Resolved(True, variant=v))
+        assert push.arm(CONTROL_UID) == wanted
 
 
 def test_test_arm_gets_the_first_week_push_word_for_word(world: World, caplog):
@@ -1216,3 +1224,30 @@ def test_a_payload_that_does_not_read_leaves_the_push_as_it_was(world: World, mo
     assert [(f['component'], f['from_mode'], f['to_mode'], f['outcome']) for f in fallbacks] == [
         ('feature_flags', 'skip_day_silence_push_payload', 'skip_day_silence_push_built_in', 'degraded')
     ]
+
+
+# ------------------------------------------------------------------ accounts that asked for deletion
+
+
+def test_a_marked_account_gets_no_push_until_the_mark_is_cleared(world: World) -> None:
+    other = next(uid for uid in (f'other-{n}' for n in range(50)) if push.arm_for(uid) == push.TEST)
+    world.add(other)
+    world.marks.uids = {TEST_UID}
+    outcomes = world.run()
+    assert [intent.user_id for intent in world.sent] == [other]
+    assert outcomes['mass_send_skipped'] == 1 and world.marks.loads == 1
+    # Not counted in the experiment either.
+    assert TEST_UID not in {uid for uid, *_ in world.events}
+    world.marks.uids = set()
+    world.run()
+    assert [intent.user_id for intent in world.sent] == [other, TEST_UID]
+
+
+def test_no_push_goes_out_while_the_marks_cannot_be_read(world: World) -> None:
+    world.marks.readable = False
+    assert world.run()['mass_send_skipped'] == 1 and world.sent == []
+    # It reached nobody, so the 24 to 72 h push must not leave these accounts to it.
+    assert world.redis.get('skip_day_silence_push:heartbeat') is None
+    world.marks.readable = True
+    world.run()
+    assert world.redis.get('skip_day_silence_push:heartbeat') is not None

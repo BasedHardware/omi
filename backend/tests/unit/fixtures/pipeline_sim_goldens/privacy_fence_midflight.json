@@ -57,6 +57,7 @@
    "final_job": {
     "admitted_priority": 1,
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -278,6 +279,7 @@
    "final_job": {
     "admitted_priority": 1,
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -386,6 +388,7 @@
    "duration_seconds": 328.42,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -494,6 +497,7 @@
    "duration_seconds": 547.49,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"

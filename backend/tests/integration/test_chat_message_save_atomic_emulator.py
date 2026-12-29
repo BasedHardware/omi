@@ -20,7 +20,7 @@ from google.cloud.firestore_v1.document import DocumentReference
 from google.cloud.firestore_v1.transaction import Transaction
 import pytest
 
-from database import _client
+from database import _client, chat as chat_db
 from routers import chat_sessions
 
 
@@ -93,7 +93,7 @@ def test_retry_after_rejected_session_write_saves_one_row_and_one_count(chat, mo
     assert len(list(messages.stream())) == 1
     stored_session = session.get().to_dict()
     assert stored_session['message_count'] == 1
-    assert stored_session['preview'] == 'synthetic message'
+    assert chat_db._session_preview(stored_session, session.parent.parent.id) == 'synthetic message'
 
 
 def test_concurrently_deleted_session_is_not_resurrected_or_a_save_error(chat, monkeypatch):
@@ -127,7 +127,7 @@ def test_normal_save_keeps_existing_wire_and_session_behavior(chat, client_id):
     assert response.json()['created'] is True
     assert response.json()['session_id'] == session.id
     assert session.get().to_dict()['message_count'] == 1
-    assert session.get().to_dict()['preview'] == 'synthetic message'
+    assert chat_db._session_preview(session.get().to_dict(), session.parent.parent.id) == 'synthetic message'
     saved = list(messages.stream())
     assert len(saved) == 1
     assert saved[0].to_dict()['chat_session_id'] == session.id
@@ -295,5 +295,7 @@ def test_newer_journal_revision_enriches_without_a_second_session_increment(chat
     response = client.post('/v2/desktop/messages', json={**payload(True), 'text': 'enriched', 'journal_revision': 2})
     assert response.status_code == 200, response.text
     assert response.json()['created'] is False and response.json()['updated'] is True
-    assert messages.document('synthetic-turn').get().to_dict()['text'] == 'enriched'
+    stored = messages.document('synthetic-turn').get().to_dict()
+    assert stored['text'] != 'enriched'
+    assert chat_db.decrypt_message_payload(stored, session.parent.parent.id)['text'] == 'enriched'
     assert session.get().to_dict() == before

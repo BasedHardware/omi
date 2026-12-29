@@ -18,13 +18,16 @@ import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/models/transcription_allowance.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/capture/free_tier_on_device_stt_flag.dart';
 import 'package:omi/services/capture/on_device_stt_preparer.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
+import 'package:omi/services/billing/checkout_failure.dart';
 import 'package:omi/services/billing/play_billing.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/utils/logger.dart';
 
 typedef SubscriptionCodeRequest = Future<ApiResult<bool>> Function(String code, {bool Function()? canSend});
@@ -54,11 +57,15 @@ bool freeOutOfCloudMinutes(UserSubscriptionResponse subscription) {
 /// What Restore Purchases found: a paid plan, the free plan, or no answer.
 enum RestoreOutcome { paid, free, failed }
 
+/// [UsageProvider.codeAccount]: the account session and the uid that signs the requests.
+typedef CodeAccount = (int, String?);
+
 class UsageProvider with ChangeNotifier {
   UsageProvider({
     Future<String?> Function()? deviceTimeZone,
     UsageRequest? usageRequest,
     Future<UserSubscriptionResponse?> Function()? subscriptionRequest,
+    Future<Map<String, String>?> Function()? portalRequest,
     Future<Map<String, dynamic>?> Function()? availablePlansRequest,
     ProcessingBacklogRequest? processBacklogRequest,
     CloudHeldProcessRequest? cloudHeldProcessRequest,
@@ -71,6 +78,7 @@ class UsageProvider with ChangeNotifier {
         _deviceTimeZone = deviceTimeZone ?? getUsageDeviceTimeZone,
         _usageRequest = usageRequest ?? getUserUsage,
         _subscriptionRequest = subscriptionRequest ?? getUserSubscription,
+        _portalRequest = portalRequest ?? createCustomerPortalSession,
         _availablePlansRequest = availablePlansRequest ?? getAvailablePlans,
         _processBacklogRequest = processBacklogRequest ?? processProcessingBacklog,
         _cloudHeldProcessRequest = cloudHeldProcessRequest ?? postCloudHeldAudioProcess,
@@ -80,6 +88,7 @@ class UsageProvider with ChangeNotifier {
   final Future<String?> Function() _deviceTimeZone;
   final UsageRequest _usageRequest;
   final Future<UserSubscriptionResponse?> Function() _subscriptionRequest;
+  final Future<Map<String, String>?> Function() _portalRequest;
   final Future<Map<String, dynamic>?> Function() _availablePlansRequest;
   final SubscriptionCodeRequest _redeemCodeRequest;
   final DateTime Function() _now;
@@ -135,6 +144,46 @@ class UsageProvider with ChangeNotifier {
     if (allowance.isBlocked) return false;
     final remaining = allowance.remainingSeconds;
     return remaining == null ? allowance.isManaged : remaining > 0;
+  }
+
+  /// Sends recordings the free allowance kept on the phone once a paid plan can take them. The
+  /// argument is what the plan has left in seconds, null when it has no monthly limit. A read that
+  /// came before the callback is delivered when it is set.
+  Future<void> Function(int? maxSeconds)? _onUpgradeMinutes;
+  ({int? maxSeconds})? _upgradeMinutes;
+  set onUpgradeMinutes(Future<void> Function(int? maxSeconds)? callback) {
+    _onUpgradeMinutes = callback;
+    _deliverUpgradeMinutes();
+  }
+
+  /// An unlimited plan always can. A limited paid plan (Plus) only on the first read after the
+  /// account was free and out: a new month never spends its minutes on old audio by itself.
+  void _noteUpgradeMinutes(UserSubscriptionResponse subscription) {
+    final plan = subscription.subscription.plan;
+    final allowance = subscription.transcriptionAllowance;
+    if (allowance == null || !allowance.isManaged) return;
+    final remaining = allowance.remainingSeconds;
+    final unlimited = plan.hasUnlimitedTranscription && remaining == null;
+    final upgraded = plan.isPaid && remaining != null && remaining > 0 && PhoneFirst.lastReadWasOut;
+    if (!unlimited && !upgraded) return;
+    _upgradeMinutes = (maxSeconds: remaining);
+  }
+
+  /// An upload refused for the plan paused every upload for a day. A read that says the plan can take
+  /// uploads (an upgrade, support credit) ends the pause now, without a restart.
+  void _releasePlanRefusal() {
+    if (_subscriptionStale) return;
+    final allowance = _subscription?.transcriptionAllowance;
+    final admitted = allowance == null ? _isPaidPlan : allowance.isManaged && allowance.uploadsUseCloudMinutes;
+    if (admitted) SyncRateLimiter.instance.clearPlanRefusal();
+  }
+
+  /// Only after the read released the free plan's phone choice, which would hold these uploads back.
+  void _deliverUpgradeMinutes() {
+    final callback = _onUpgradeMinutes, minutes = _upgradeMinutes;
+    if (callback == null || minutes == null) return;
+    _upgradeMinutes = null;
+    unawaited(callback(minutes.maxSeconds));
   }
 
   /// Process held cloud audio with this month's minutes, newest first (contract §4). Only after
@@ -199,6 +248,51 @@ class UsageProvider with ChangeNotifier {
 
   int get accountSessionGeneration => _sessionGeneration;
 
+  /// Whom a code belongs to. On an account switch the signing account changes first and the session, with
+  /// [clearUserData], a moment later or not at all.
+  CodeAccount get codeAccount => (_sessionGeneration, AuthService.instance.signingUid);
+
+  /// Codes [_codesOwner] sent whose answer has not come. The server may still be applying one, so nothing is offered
+  /// ([codePending]) until the plan is Pro, the server refuses the code or the app starts again: they are not stored.
+  final _pendingCodes = <String>{};
+  CodeAccount? _codesOwner;
+
+  List<String> get pendingCodes => _codesOwner == codeAccount ? List.of(_pendingCodes) : const [];
+
+  bool get codePending => _pendingCodes.isNotEmpty && _codesOwner == codeAccount && !hasActivePlan;
+
+  bool get hasActivePlan {
+    final plan = subscription?.subscription;
+    return plan != null && plan.plan.isPaid && plan.status == SubscriptionStatus.active;
+  }
+
+  /// False when an earlier try of [code] is still without an answer.
+  bool addPendingCode(String code) {
+    if (_codesOwner != codeAccount) _forgetCodes();
+    _codesOwner = codeAccount;
+    final added = _pendingCodes.add(code);
+    if (added) notifyListeners();
+    return added;
+  }
+
+  void removePendingCode(String code) {
+    if (_pendingCodes.remove(code)) notifyListeners();
+  }
+
+  /// The server said yes to one of them; the plan may show it a little later.
+  bool get codeAccepted => _codeAccepted && _codesOwner == codeAccount;
+  bool _codeAccepted = false;
+
+  void markCodeAccepted() {
+    _codeAccepted = true;
+    notifyListeners();
+  }
+
+  void _forgetCodes() {
+    _pendingCodes.clear();
+    _codeAccepted = false;
+  }
+
   /// A cancelled choice ends its retry identity. An in-flight request owns its
   /// identity until it answers, even if another surface is postponed.
   void cancelBacklogDecision() {
@@ -222,6 +316,7 @@ class UsageProvider with ChangeNotifier {
         ..._subscription!.toJson(),
         'processing_backlog': snapshot.toJson(),
       });
+      if (snapshot.isCapped) unawaited(fetchSubscription(fresh: true)); // A refusal carries no counts.
       _backlogIdempotencyKey = null; // A validated success definitively acknowledges this action.
       _scheduleBacklogRefresh();
       notifyListeners();
@@ -410,6 +505,7 @@ class UsageProvider with ChangeNotifier {
   bool _isUsageLoading = false;
   bool _isSubscriptionLoading = false;
   bool _isPaymentLoading = false;
+  bool get isPaymentLoading => _isPaymentLoading;
   bool get isLoading => _isUsageLoading || _isSubscriptionLoading || _isPaymentLoading;
 
   String? _error;
@@ -539,6 +635,7 @@ class UsageProvider with ChangeNotifier {
   /// The reader may be offered the new-owner price on this build at all.
   bool get mayOfferNewOwnerPrice =>
       showSubscriptionUI &&
+      !codePending &&
       !playBilledPurchaser &&
       !buysThroughPlay &&
       !billingProviderUnknown &&
@@ -626,10 +723,13 @@ class UsageProvider with ChangeNotifier {
     _playManageFollowUp = null;
     _openedPlayManage = false;
     _lastResumeRefreshAt = null;
+    _subscriptionFetch = null; // The next account's read must not join this one's.
     _freshFetch = null;
     _isProcessingBacklog = false;
     TranscriptionAllowanceCache.clear();
+    SyncRateLimiter.instance.clearPlanRefusal();
     _subscription = null;
+    _upgradeMinutes = null;
     _restoreElsewhere = false;
     _lastPlayRestoreRefusal = null;
     _todayUsage = null;
@@ -651,6 +751,7 @@ class UsageProvider with ChangeNotifier {
     _usageFetchInFlight = null;
     _availablePlans = null;
     _playOffers = null;
+    _newOwnerOffer = null;
     _playPendingSent = false;
     _error = null;
     _subscriptionReadFailed = false;
@@ -658,6 +759,7 @@ class UsageProvider with ChangeNotifier {
     _subscriptionReadAt = null;
     _subscriptionAge = null;
     _sessionGeneration++;
+    _forgetCodes();
     _cloudHeldKeys.clear();
     _cloudHeldInFlight.clear();
     _isSubscriptionLoading = false;
@@ -727,14 +829,15 @@ class UsageProvider with ChangeNotifier {
       if (!fresh) return inflight;
       final generation = _sessionGeneration;
       return _freshFetch ??= inflight.then((_) async {
+        if (generation != _sessionGeneration) return;
         _freshFetch = null;
-        if (generation == _sessionGeneration) await fetchSubscription();
+        await fetchSubscription();
       });
     }
     final completer = Completer<void>();
-    _subscriptionFetch = completer.future;
+    final fetch = _subscriptionFetch = completer.future;
     _fetchSubscription().whenComplete(() {
-      _subscriptionFetch = null;
+      if (identical(_subscriptionFetch, fetch)) _subscriptionFetch = null;
       completer.complete();
     });
     return completer.future;
@@ -797,6 +900,7 @@ class UsageProvider with ChangeNotifier {
         return;
       }
       _subscription = subscription;
+      if (hasActivePlan) _forgetCodes();
       if (subscription.subscription.plan.isPaid && subscription.subscription.billedByPlay) {
         PlayRestoreFlow.instance.restored();
       }
@@ -805,6 +909,7 @@ class UsageProvider with ChangeNotifier {
       _lastReadAskedCloudHeld = askedCloudHeld;
       _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);
+      _noteUpgradeMinutes(subscription);
       if (allowanceOwner != null) {
         unawaited(PhoneFirst.recordAllowance(
           owner: allowanceOwner,
@@ -828,6 +933,8 @@ class UsageProvider with ChangeNotifier {
           Logger.debug('Failed to release paywall STT pin: $e');
         }
         if (generation == _sessionGeneration) {
+          _releasePlanRefusal();
+          _deliverUpgradeMinutes();
           _isSubscriptionLoading = false;
           _scheduleBacklogRefresh();
           notifyListeners();
@@ -1162,7 +1269,10 @@ class UsageProvider with ChangeNotifier {
     String? currency,
     bool superwallPaywall = false,
   }) async {
-    if (_isPaymentLoading) return null;
+    if (_isPaymentLoading) {
+      CheckoutFailure(CheckoutFailureCode.busy, superwall: superwallPaywall).report();
+      return null;
+    }
 
     _isPaymentLoading = true;
     _error = null;
@@ -1176,9 +1286,9 @@ class UsageProvider with ChangeNotifier {
           currency: currency,
           superwallPaywall: superwallPaywall);
       return sessionData;
-    } catch (e) {
+    } catch (_) {
       _error = 'Failed to create checkout session. Please try again later.';
-      Logger.debug('Error creating checkout session: $e');
+      CheckoutFailure(CheckoutFailureCode.unexpected, superwall: superwallPaywall).report();
       return null;
     } finally {
       _isPaymentLoading = false;
@@ -1189,20 +1299,22 @@ class UsageProvider with ChangeNotifier {
   Future<Map<String, String>?> openCustomerPortal() async {
     if (_isPaymentLoading) return null;
 
+    final session = _sessionGeneration;
     _isPaymentLoading = true;
-    _error = null;
     notifyListeners();
 
     try {
-      final sessionData = await createCustomerPortalSession();
-      return sessionData;
+      final sessionData = await _portalRequest();
+      return session == _sessionGeneration ? sessionData : null;
     } catch (e) {
-      _error = 'Failed to open customer portal. Please try again.';
-      Logger.debug('Error opening customer portal: $e');
+      // Portal failures have their own retry. Keep usage errors and session URLs out of it.
+      Logger.debug('Error opening customer portal: ${e.runtimeType}');
       return null;
     } finally {
-      _isPaymentLoading = false;
-      notifyListeners();
+      if (session == _sessionGeneration) {
+        _isPaymentLoading = false;
+        notifyListeners();
+      }
     }
   }
 }

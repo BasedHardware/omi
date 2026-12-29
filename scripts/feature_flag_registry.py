@@ -25,15 +25,22 @@ LIFECYCLES = {"experiment", "rollout", "ops_kill", "config_switch"}
 SURFACES = {"backend", "macos", "windows", "web-app", "web-admin", "web-frontend", "mobile", "llm-gateway"}
 FAILS = {"open", "closed", "inverted"}
 DECISIONS = {"pending", "graduate", "ship", "kill", "kill_after_readout", "keep", "with_legacy"}
+SETTLED_DECISIONS = {"graduate", "ship", "kill"}
 TERMINALS = {"on", "off", "keep", "undecided"}
 REVIEW_GRACE_DAYS = 7
 RAMP_REQUIRED_FROM = date(2026, 10, 21)
-# Shadow rows (ruling: R-20261128-01, proposed; David 2026-11-28, anx card:prod-shadows-settled-retire-the-dead):
-# a shadow names its readout metric and a readout date at most 21 days after creation, and stops by itself
-# SHADOW_EXPIRY_GRACE_DAYS after that date through the generated backend/config/shadow_expiry.py table.
+# R-20261222-04: created is day zero. Review and ramp grace never extend a shadow or partial rollout.
 SHADOW_REQUIRED_FROM = date(2026, 11, 28)
-SHADOW_READOUT_MAX_DAYS = 21
-SHADOW_EXPIRY_GRACE_DAYS = 7
+EXPIRY_DAYS = 7
+# A reviewed ruling must explicitly name the key, reason and fixed end. No generic review extensions.
+EXPIRY_RULINGS: dict[str, tuple[str, str, date]] = {}
+PARTIAL_KEY = re.compile(
+    r"(?:^|[_-])(?:shadow|partial)(?:[_-]|$)|_(?:MODE|PERCENT|OWNERS|OWNER_KEYS?|UID_ALLOWLIST|UID_SHA256S|COHORT)$",
+    re.I,
+)
+# Existing nonstandard shadows predate explicit partial markers.
+LEGACY_SHADOW_KEYS = {"capture-stall-nudge-v1", "LADDER_V1_LANE_METERING_ENABLED"}
+SETTLEMENT_PATH = "config/feature-flag-settlements.json"
 # Only refactor_modes families (*_MODE) expire through the table; other shadow readers are
 # covered by the kill-still-serving watchdog (omi-workspace infra/rollout/bin/killed_flags_serving.py).
 SHADOW_KEY = re.compile(r"_MODE$")
@@ -234,7 +241,7 @@ def _validate_shadow(entry: dict[str, Any], label: str, errors: list[str]) -> No
             created >= SHADOW_REQUIRED_FROM
             and SHADOW_KEY.search(entry.get("key", ""))
             and entry.get("lifecycle") in {"rollout", "experiment"}
-            and entry.get("decision") != "kill"
+            and entry.get("decision") not in SETTLED_DECISIONS
         ):
             errors.append(
                 f"{label}: shadow is required for new _MODE rollout rows created on or after "
@@ -256,8 +263,40 @@ def _validate_shadow(entry: dict[str, Any], label: str, errors: list[str]) -> No
     except (KeyError, TypeError, ValueError):
         errors.append(f"{label}: shadow.readout_by must be an ISO date")
         return
-    if not 0 <= (readout_by - created).days <= SHADOW_READOUT_MAX_DAYS:
-        errors.append(f"{label}: shadow.readout_by must be 0 to {SHADOW_READOUT_MAX_DAYS} days after created")
+    if entry.get("decision") not in SETTLED_DECISIONS and not 0 <= (readout_by - created).days <= EXPIRY_DAYS:
+        errors.append(f"{label}: shadow.readout_by must be 0 to {EXPIRY_DAYS} days after created")
+
+
+def expiry_deadline(entry: dict[str, Any]) -> date:
+    default = date.fromisoformat(entry["created"]) + timedelta(days=EXPIRY_DAYS)
+    ruling = EXPIRY_RULINGS.get(entry["key"])
+    if not ruling:
+        return default
+    reference, reason, until = ruling
+    if not (re.fullmatch(r"R-\d{8}-\d+", reference) and reason.strip() and default < until <= default + timedelta(days=14)):
+        raise ValueError(f"{entry['key']}: require a reasoned ruling for at most 14 extra days")
+    return until
+
+
+def settlement_dates(registry: dict[str, Any]) -> dict[str, str]:
+    """Open shadows and partial rollouts. Use partial: true for nonstandard cohort keys."""
+    return {
+        row["key"]: expiry_deadline(row).isoformat()
+        for row in registry["flags"]
+        if row.get("decision") not in SETTLED_DECISIONS
+        and row.get("lifecycle") in {"rollout", "experiment"}
+        and (
+            row.get("shadow") or row.get("partial") or row.get("intent") == "cohort_feature"
+            or row["key"] in LEGACY_SHADOW_KEYS
+            or (_valid_initial_percent(percent := row.get("ramp", {}).get("initial_percent")) and percent < 100)
+            or any(PARTIAL_KEY.search(key) for key in [row["key"], *row.get("aliases", [])])
+        )
+    }
+
+
+def render_settlements(registry: dict[str, Any]) -> str:
+    """Data-only mirror for the workspace lane gate. Never execute product code there."""
+    return json.dumps(settlement_dates(registry), sort_keys=True, indent=2) + "\n"
 
 
 def shadow_expiry(registry: dict[str, list[dict[str, Any]]]) -> dict[str, str]:
@@ -267,7 +306,7 @@ def shadow_expiry(registry: dict[str, list[dict[str, Any]]]) -> dict[str, str]:
         shadow = entry.get("shadow")
         if not isinstance(shadow, dict) or "readout_by" not in shadow:
             continue
-        expires = date.fromisoformat(shadow["readout_by"]) + timedelta(days=SHADOW_EXPIRY_GRACE_DAYS)
+        expires = expiry_deadline(entry)
         for name in (entry["key"], *entry.get("aliases", [])):
             table[name] = expires.isoformat()
     return dict(sorted(table.items()))
@@ -279,7 +318,7 @@ def render_shadow_expiry(registry: dict[str, list[dict[str, Any]]]) -> str:
     return (
         '"""Generated from config/feature-flags.yaml by scripts/render_shadow_expiry.py; do not edit.\n\n'
         "A shadow row stops by itself: from the date here, config.refactor_modes.mode() reads a\n"
-        f"``shadow`` binding as ``off`` (readout_by + {SHADOW_EXPIRY_GRACE_DAYS} days; ruling: R-20261128-01, proposed).\n"
+        "``shadow`` binding as ``off`` (created + 7 days by default, R-20261222-04).\n"
         '"""\n\n'
         f"SHADOW_EXPIRES: dict[str, str] = {body}\n"
     )
@@ -652,6 +691,8 @@ def validate_registry(
                         except (TypeError, ValueError):
                             errors.append(f"{label}: {field} must be an ISO date")
                 _validate_ramp(entry, label, errors)
+                if "partial" in entry and entry["partial"] is not True:
+                    errors.append(f"{label}: partial must be true when present")
                 _validate_shadow(entry, label, errors)
                 _validate_extension(entry, key, errors, current_date)
                 if lifecycle == "ops_kill" and entry.get("fail") == "closed":
@@ -693,7 +734,7 @@ def validate_registry(
                             errors.append(f"{label}: prereg file does not exist: {prereg}")
                 elif "prereg" in entry:
                     errors.append(f"{label}: prereg must be a nonempty repo-relative path")
-                elif entry.get("lifecycle") == "experiment" and entry.get("decision") != "kill":
+                elif entry.get("lifecycle") == "experiment" and entry.get("decision") in {"pending", "undecided", "kill_after_readout"}:
                     errors.append(f"{label}: prereg is required for experiments")
                 ph = entry.get("posthog")
                 if entry.get("kind") == "posthog":

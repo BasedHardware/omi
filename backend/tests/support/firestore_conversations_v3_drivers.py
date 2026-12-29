@@ -5,6 +5,7 @@ from importlib import import_module
 from unittest.mock import patch
 
 from tests.support.firestore_query_drivers import (
+    CLIENT,
     CoveredByEntry,
     DriverEntry,
     SHAPE_UID,
@@ -47,6 +48,17 @@ def _pending_head(client, combo, trial):
     }
     client.documents[f'users/{SHAPE_UID}/conversations/source'] = head
     client.queue_results([client.snapshot(f'users/{SHAPE_UID}/conversations/source', head)])
+
+
+def _full_sweep_probe(client, combo, trial):
+    # A short probe alone never exercises the two indexed ranges or the expired count.
+    sweep = import_module('utils.conversations.v3.recovery_sweep')
+    client.queue_results(
+        [
+            client.snapshot(f'users/{SHAPE_UID}/conversations/{i}', {'v3_pending_since': FROZEN_NOW})
+            for i in range(sweep.PROBE_ROWS)
+        ]
+    )
 
 
 def _settlement_held(client, combo, trial):
@@ -210,7 +222,7 @@ def entries():
         DriverEntry(
             'database.conversations_v3._head_check',
             base={'uid': SHAPE_UID, 'head': 'source'},
-            domains={'strict': [False, True]},
+            domains={'strict': [False, True], 'extend': [False, True]},
             neutrals={
                 'revisions': (None, 'collects revision stamps from this same bounded query for a BatchGet fence')
             },
@@ -446,12 +458,17 @@ def entries():
             setup=_settlement_held,
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),
-        DriverEntry('utils.conversations.v3.service.sweep'),
-        DriverEntry('utils.conversations.v3.unopened.has_agent_credentials', base={'uid': SHAPE_UID}),
-        CoveredByEntry(
-            'utils.conversations.v3.memory.redrive_pending',
-            covered_by=('utils.conversations.v3.service.sweep',),
-            reason='The scheduled v3 sweep always reads the pending-memory collection group.',
+        *(
+            DriverEntry(
+                f'utils.conversations.v3.service.{phase}',
+                base={'client': CLIENT, 'now': FROZEN_NOW, 'users': set()},
+                neutrals={'attempted': (None, 'shared owner allowance only limits the number of pages')},
+                setup=_full_sweep_probe if phase == '_sweep_stale_owners' else None,
+            )
+            for phase in ('_sweep_stale_owners', '_sweep_processing')
         ),
+        DriverEntry('utils.conversations.v3.service._sweep_audio_purges', base={'client': CLIENT, 'now': FROZEN_NOW}),
+        DriverEntry('utils.conversations.v3.unopened.has_agent_credentials', base={'uid': SHAPE_UID}),
+        DriverEntry('utils.conversations.v3.memory.redrive_pending', base={'client': CLIENT, 'now': FROZEN_NOW}),
         DriverEntry('utils.conversations.v3.service.measure_legacy_users'),
     )

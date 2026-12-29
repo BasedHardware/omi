@@ -35,6 +35,9 @@ type ReleaseList struct {
 type Releases interface {
 	// Load returns a feed's releases; an error is the request's own end.
 	Load(ctx context.Context, call apix.Call, feed Feed) (ReleaseList, error)
+	// ByTag returns one desktop release the list no longer reaches; found is false when it
+	// could not be read.
+	ByTag(ctx context.Context, call apix.Call, tag string) (release rules.Release, found bool)
 }
 
 // PointerLookup is what is known about one macOS channel pointer.
@@ -99,11 +102,18 @@ type Ports struct {
 	Clock    clock.Clock
 	// Mode is typed configuration, read once by the binary.
 	Mode PointerMode
+	// Bridge is the Sparkle key-rotation bridge; the zero value is none.
+	Bridge rules.SparkleBridge
+	// BridgeMissed reports that the bridge was due but no servable release was found for its tag.
+	BridgeMissed func(tag string)
 }
 
 func (p Ports) validate() error {
 	if p.Registry == nil || p.Releases == nil || p.Pointers == nil || p.Previews == nil || p.Policies == nil || p.Notices == nil || p.Clock == nil {
 		return errors.New("updates: every port and a clock are required")
+	}
+	if p.Bridge != (rules.SparkleBridge{}) && p.BridgeMissed == nil {
+		return errors.New("updates: a Sparkle bridge needs a miss report")
 	}
 	if p.Mode != PointersPrimary && p.Mode != PointersLegacy {
 		return errors.New("updates: a pointer mode is required")

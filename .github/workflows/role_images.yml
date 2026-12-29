@@ -20,6 +20,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
+      - "backend/Dockerfile"
       - "backend/Dockerfile.roles"
       - "backend/pylock.runtime.toml"
       - "backend/pusher/pylock.toml"
@@ -28,12 +29,22 @@ on:
       - "backend/scripts/role_images.py"
       - "backend/edge/**"
       - "backend/utils/stt/assets/silero_vad.onnx"
+      - ".github/scripts/desktop_release_manifest.py"
       - ".dockerignore"
       - ".github/workflows/role_images.yml"
   push:
     branches: [main]
     paths:
-      - "backend/**"
+      - "backend/Dockerfile"
+      - "backend/Dockerfile.roles"
+      - "backend/pylock.runtime.toml"
+      - "backend/pusher/pylock.toml"
+      - "backend/runtime_images.json"
+      - "backend/scripts/runtime_image_contracts.py"
+      - "backend/scripts/role_images.py"
+      - "backend/edge/**"
+      - "backend/utils/stt/assets/silero_vad.onnx"
+      - ".github/scripts/desktop_release_manifest.py"
       - ".dockerignore"
       - ".github/workflows/role_images.yml"
   workflow_dispatch:
@@ -59,12 +70,69 @@ jobs:
       ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: python role images
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Admits the 10-minute checkout, its 10-minute recovery and the five image builds.
+    timeout-minutes: 80
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # Retried by the recovery step below: actions/checkout's own retries
+        # span only ~40s, shorter than a brief github.com outage.
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           persist-credentials: false
+
+      - name: Recover checkout after a truncated fetch
+        # A shallow checkout has no recovery inside actions/checkout, so a
+        # runner egress outage that outlasts its ~40s built-in retry reds a
+        # clean commit unless this step waits it out
+        # (FC-shallow-checkout-fetch-outage-terminal).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: |
+          # Ride out a transient github.com outage inside the step ceiling.
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            if git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --depth=1 origin "$TARGET_SHA" \
+               && git checkout --progress --force "$TARGET_SHA" \
+               && git diff --quiet HEAD --; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
+
       - name: Free runner disk for five image builds
         run: rm -rf /opt/hostedtoolcache
       - name: Build backend/Dockerfile.roles targets
@@ -91,12 +159,69 @@ jobs:
       ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: listen-edge image
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Admits the 10-minute checkout, its 10-minute recovery and the listen-edge build.
+    timeout-minutes: 65
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # Retried by the recovery step below: actions/checkout's own retries
+        # span only ~40s, shorter than a brief github.com outage.
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           persist-credentials: false
+
+      - name: Recover checkout after a truncated fetch
+        # A shallow checkout has no recovery inside actions/checkout, so a
+        # runner egress outage that outlasts its ~40s built-in retry reds a
+        # clean commit unless this step waits it out
+        # (FC-shallow-checkout-fetch-outage-terminal).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: |
+          # Ride out a transient github.com outage inside the step ceiling.
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            if git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --depth=1 origin "$TARGET_SHA" \
+               && git checkout --progress --force "$TARGET_SHA" \
+               && git diff --quiet HEAD --; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
+
       - name: Build backend/edge/Dockerfile
         run: python3 backend/scripts/role_images.py build --sha "${{ inputs.nightly_main_sha || github.sha }}" --images listen-edge --manifest "$MANIFEST"
       - name: Health, identity and drain probe

@@ -2,6 +2,8 @@
 
 import base64
 import hashlib
+import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -74,7 +76,12 @@ class WindowsPublishTests(unittest.TestCase):
         script = steps[-1]["run"]
         result = subprocess.run(
             ["bash", "-c", 'gh() { printf "%s\\n" "$@"; }\n' + script],
-            env={"VERSION": "1.0.1", "RELEASE_TAG": "v1.0.1-windows", "SIGNED": "false"},
+            env={
+                "RELEASE_MODE": "release_now",
+                "VERSION": "1.0.1",
+                "RELEASE_TAG": "v1.0.1-windows",
+                "SIGNED": "false",
+            },
             capture_output=True,
             text=True,
             check=True,
@@ -84,6 +91,65 @@ class WindowsPublishTests(unittest.TestCase):
         self.assertNotIn("--clobber", args)
         installer = "dist/Omi-for-Windows-Setup-1.0.1.exe"
         self.assertEqual(args[-4:], [installer, installer + ".blockmap", "dist/omi-setup.exe", "dist/latest.yml"])
+
+
+    def test_draft_build_pins_source_and_stops_before_tag_sync_or_publish(self):
+        workflow = Path(__file__).resolve().parents[1] / "workflows/desktop_windows_release.yml"
+        jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+        plan = next(step for step in jobs["plan-and-tag"]["steps"] if step.get("id") == "plan")
+        steps = jobs["build-and-publish"]["steps"]
+        self.assertIn("inputs.release_mode == 'draft_beta' && github.sha", steps[0]["with"]["ref"])
+        stamp = next(step for step in steps if step.get("name") == "Stamp draft version on the runner")
+        self.assertEqual(stamp["if"], "inputs.release_mode == 'draft_beta'")
+        self.assertIn("verify_windows_release.py", steps[-2]["run"])
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "outputs"
+            env = {
+                "RELEASE_MODE": "draft_beta",
+                "NEXT_VERSION": "",
+                "PATH": os.environ["PATH"],
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_SHA": "a" * 40,
+            }
+            git = """
+              git() {
+                case "$*" in
+                  "tag -l "*) echo v1.0.35-windows ;;
+                  "diff --quiet "*|"rev-parse -q --verify "*) return 1 ;;
+                  "rev-parse HEAD") echo "$GITHUB_SHA" ;;
+                  *) echo "unexpected git call $*" >&2; exit 99 ;;
+                esac
+              }
+              gh() { exit 98; }
+            """
+            subprocess.run(["bash", "-c", git + plan["run"]], cwd=root, env=env, check=True)
+            self.assertEqual(
+                output.read_text().splitlines(),
+                ["should_release=true", "version=1.0.36", "release_tag=v1.0.36-windows"],
+            )
+            env.update(VERSION="1.0.36", RELEASE_TAG="v1.0.36-windows", SIGNED="false")
+            package = root / "package.json"
+            package.write_text('{"version":"1.0.35"}')
+            subprocess.run(["bash", "-c", git + stamp["run"]], cwd=root, env=env, check=True)
+            self.assertEqual(json.loads(package.read_text()), {"version": "1.0.36"})
+            result = subprocess.run(
+                ["bash", "-c", 'gh() { printf "%s\\n" "$@"; }\n' + steps[-1]["run"]],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            args = result.stdout.splitlines()
+            self.assertEqual(
+                args[:7],
+                ["release", "create", "v1.0.36-windows", "--draft", "--target", env["GITHUB_SHA"], "--prerelease"],
+            )
+            self.assertNotIn("--clobber", args)
+            installer = "dist/Omi-for-Windows-Setup-1.0.36.exe"
+            self.assertEqual(args[-4:], [installer, installer + ".blockmap", "dist/omi-setup.exe", "dist/latest.yml"])
 
 
 if __name__ == "__main__":

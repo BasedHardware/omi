@@ -1,0 +1,4 @@
+{
+  "change": "If your Omi drops out while the app is in the background, it now keeps trying to reconnect on its own. Recordings saved on pendants with a test firmware build now sync too.",
+  "platforms": ["ios", "android"]
+}

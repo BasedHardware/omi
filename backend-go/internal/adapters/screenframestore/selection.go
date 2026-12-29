@@ -1,21 +1,19 @@
 package screenframestore
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 )
 
-func (s Store) selection(owner string, doc map[string]any) *string {
+func selection(segments []any, doc map[string]any) *string {
 	start := stamp(doc, "started_at")
 	if start.IsZero() {
 		return nil
 	}
-	segments := s.segments(owner, doc)
 	lo, hi := bounds(segments)
 	if lo >= hi {
 		return nil
@@ -43,31 +41,19 @@ func trustedOrigin(doc map[string]any, upper time.Time) bool {
 	return !finish.IsZero() && upper.Sub(finish).Abs() <= 30*time.Second
 }
 
-func (s Store) segments(owner string, doc map[string]any) []json.RawMessage {
-	compressed := boolField(doc, "transcript_segments_compressed", false)
-	raw, err := json.Marshal(doc["transcript_segments"])
-	if err != nil {
-		return nil
-	}
-	segments, err := s.Codec.Decode(owner, crypt.Transcript{Segments: raw, Compressed: compressed})
-	if err != nil {
-		return nil
-	}
-	return segments
-}
-
-func bounds(segments []json.RawMessage) (float64, float64) {
+func bounds(segments []any) (float64, float64) {
 	lo, hi := math.Inf(1), 0.0
 	for _, raw := range segments {
-		var item struct {
-			Text  string   `json:"text"`
-			Start *float64 `json:"start"`
-			End   *float64 `json:"end"`
-		}
-		if json.Unmarshal(raw, &item) != nil || strings.TrimSpace(item.Text) == "" || item.Start == nil || item.End == nil {
+		item, ok := raw.(map[string]any)
+		if !ok {
 			continue
 		}
-		if start, end := *item.Start, *item.End; start >= 0 && end > start && end < float64(math.MaxInt64)/float64(time.Second) {
+		start, startOK := transcriptparts.Number(item["start"])
+		end, endOK := transcriptparts.Number(item["end"])
+		if !startOK || !endOK || strings.TrimSpace(text(item, "text")) == "" {
+			continue
+		}
+		if start >= 0 && end > start && end < float64(math.MaxInt64)/float64(time.Second) {
 			lo, hi = min(lo, start), max(hi, end)
 		}
 	}

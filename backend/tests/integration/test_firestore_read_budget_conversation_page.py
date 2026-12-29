@@ -22,12 +22,12 @@ pytestmark = pytest.mark.integration
 _PAGE_LIMIT = 100
 
 
-def _seed_conversations(client, uid: str) -> None:
+def _seed_conversations(client, uid: str, count: int) -> None:
     user = client.collection('users').document(uid)
     conversations = user.collection('conversations')
     projection_rows = user.collection('conversation_list_rows')
     batch = client.batch()
-    for index in range(_PAGE_LIMIT):
+    for index in range(count):
         created_at = datetime(2026, 1, 1, tzinfo=timezone.utc) - timedelta(minutes=index)
         conversation = Conversation(
             id=f'conversation-{index:03}',
@@ -47,7 +47,9 @@ def _seed_conversations(client, uid: str) -> None:
     batch.commit(timeout=30)
 
 
-def test_conversation_list_page_read_budget(monkeypatch):
+@pytest.mark.parametrize('limit', [1, 50, _PAGE_LIMIT])
+@pytest.mark.parametrize('history', [None, 'other', 'conversation-000'])
+def test_conversation_list_page_read_budget(monkeypatch, limit, history):
     host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
     if not host:
         pytest.skip('requires a dedicated loopback Firestore emulator')
@@ -56,7 +58,10 @@ def test_conversation_list_page_read_budget(monkeypatch):
     client = firestore.Client(project=f'demo-read-budget-page-{uuid4().hex[:8]}', credentials=AnonymousCredentials())
     uid = f'synthetic-read-budget-{uuid4().hex}'
     monkeypatch.setattr(_client, '_firestore_client', client)
-    _seed_conversations(client, uid)
+    refill = history == 'conversation-000'
+    _seed_conversations(client, uid, _PAGE_LIMIT + int(refill))
+    if history:
+        client.document(f'users/{uid}/deleted_conversations/{history}').set({'deleted_at': datetime.now(timezone.utc)})
 
     app = FastAPI()
     app.include_router(conversations_router.router)
@@ -66,28 +71,33 @@ def test_conversation_list_page_read_budget(monkeypatch):
         with request_read_trace() as trace:
             response = http.get(
                 '/v1/conversations',
-                params={'limit': _PAGE_LIMIT},
+                params={'limit': limit},
                 headers={'If-None-Match': 'W/"lp1-retired-validator"'},
             )
         delta = delta_reads(before)
 
     assert response.status_code == 200, response.text
-    assert len(response.json()) == _PAGE_LIMIT
+    start = int(refill)
+    assert [row['id'] for row in response.json()] == [f'conversation-{i:03}' for i in range(start, start + limit)]
     assert 'etag' not in response.headers
     assert trace.reads > 0, 'read-budget harness bug: conversation request recorded zero Firestore reads'
     assert delta.reads > 0, 'read-budget harness bug: counter delta recorded zero Firestore reads'
 
     budget, _ = read_budget('conversation_list_page')
     fixed_overhead_budget = budget - _PAGE_LIMIT
-    # First-run measurement: 100 reads = 100 page documents + 0 fixed overhead;
-    # therefore K = ceil(0 * 1.20) = 0. Re-measure before adding overhead headroom.
+    # One empty deletion-marker query is billed even when it returns no rows.
+    # The page must still contain all 100 requested conversations.
+    # If that probe finds history, one query per 30 IDs checks the actual page.
+    probes = (limit + 29) // 30 if history and limit >= 10 else 0
+    # One extra row and its point check refill the slot left by the first item.
+    ceiling = limit + fixed_overhead_budget + probes + (2 if refill else 0)
     print(
         f'conversation_list_page: measured={trace.reads:g} reads/page '
-        f'(limit={_PAGE_LIMIT}, overhead={trace.reads - _PAGE_LIMIT:g}, budget={budget})'
+        f'(limit={limit}, history={history}, overhead={trace.reads - limit:g}, budget={ceiling})'
     )
-    assert fixed_overhead_budget >= 0
-    assert trace.reads <= _PAGE_LIMIT + fixed_overhead_budget, (
+    assert fixed_overhead_budget == 1
+    assert trace.reads <= ceiling, (
         f'conversation_list_page: measured {trace.reads:g} Firestore reads exceeds budget '
-        f'{_PAGE_LIMIT + fixed_overhead_budget} per page_at_limit_100; caller deltas={delta.by_caller}'
+        f'{ceiling} per page; caller deltas={delta.by_caller}'
     )
     client.close()

@@ -9,30 +9,24 @@ import os
 from pathlib import Path
 import sqlite3
 import time
+from uuid import uuid4
 
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from config.capture_retention import RETAINED_AT
+from config.go_batch import workerd_endpoint
 from database._client import get_firestore_client
 from database.batch_go_privacy import fence_record_retention
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from database.lifecycle_metrics_queries import RETAINED_LIMIT, in_progress_capture_stock
+from scripts.retention_control import RPC, Execution, checkpoint_state, revision
 
 CUTOFF = datetime(2026, 12, 18, 6, 22, 17, tzinfo=timezone.utc)
 TARGET = 'projects/based-hardware/databases/omi-uc1'
 FIELDS = ('status', 'record_audio_closed', 'finished_at', RETAINED_AT)
 PAGE = 50
-RPC = dict(retry=None, timeout=30)
-
-
-def revision(snapshot):
-    # RunQuery can return protobuf Timestamp, BatchGet/Commit use datetime.
-    stamp = snapshot.update_time
-    if isinstance(stamp, datetime):
-        stamp = stamp.timestamp_pb()
-    return stamp.ToJsonString()
 
 
 def cohort(row):
@@ -74,6 +68,9 @@ def checkpoint(path, create):
             db.execute('CREATE TABLE IF NOT EXISTS plan (path TEXT PRIMARY KEY, version TEXT, state TEXT)')
             db.execute('CREATE INDEX IF NOT EXISTS progress ON plan(state)')
             if not db.execute('SELECT 1 FROM run').fetchone():
+                # Never silently enroll an older or incomplete checkpoint.
+                db.execute('CREATE TABLE control (owner TEXT, last TEXT, pending TEXT)')
+                db.execute("INSERT INTO control VALUES (?, '', '')", (uuid4().hex,))
                 db.execute('INSERT INTO run VALUES (?, NULL, NULL, 0, 0, 0)', (datetime.now(timezone.utc).isoformat(),))
     return db
 
@@ -124,70 +121,70 @@ def fence(path, stamp, version, *, action):
     fence_record_retention(uid, conversation, stamp.isoformat(), version, action=action)
 
 
-def write_page(client, db, rollback):
+def write_page(client, db, rollback, execution):
     stamp = datetime.fromisoformat(db.execute('SELECT stamp FROM run').fetchone()[0])
+    _, _, pending = checkpoint_state(db)
     state = 'marked' if rollback else 'ready'
+    staging = 'undo_pending' if rollback else 'pending'
     plans = db.execute(
-        "SELECT path, version, state FROM plan WHERE state IN ('pending', 'undo_pending', ?) LIMIT ?", (state, PAGE)
+        "SELECT path, version FROM plan WHERE state=? LIMIT ?", (staging if pending else state, PAGE)
     ).fetchall()
     if not plans:
+        if pending:
+            raise ValueError
         return False
-    for path, _, _ in plans:
+    for path, _ in plans:
         check_path(path)
-    refs = [client.document(path) for path, _, _ in plans]
+    refs = [client.document(path) for path, _ in plans]
     snapshots = {s.reference.path: s for s in client.get_all(refs, field_paths=FIELDS, **RPC)}
-    batch = client.batch()
-    writes = []
-    drift = False
-    with db:
-        for path, version, prior in plans:
+    recovered = execution.recover_version
+    drift = []
+    for path, version in plans:
+        snap = snapshots[path]
+        row = snap.to_dict() or {}
+        expect_marker = not rollback if recovered else rollback
+        marker_ok = row.get(RETAINED_AT) == stamp if expect_marker else RETAINED_AT not in row
+        if not cohort(row) or not marker_ok or revision(snap) != (recovered or version):
+            drift.append((path,))
+    if drift:
+        # Never discard pending privacy work, even when the row has changed.
+        if not pending:
+            with db:
+                db.executemany("UPDATE plan SET state='changed' WHERE path=?", drift)
+        raise ValueError
+
+    if recovered:
+        results = [snapshots[path] for path, _ in plans]
+    else:
+        if not masked_writes_enabled():
+            raise ValueError
+        page = pending or uuid4().hex
+        if not pending:
+            with db:
+                db.execute('UPDATE control SET pending=?', (page,))
+                db.executemany("UPDATE plan SET state=? WHERE path=?", [(staging, p) for p, _ in plans])
+        execution.prepare(page)
+        batch = client.batch()
+        for path, version in plans:
             snap = snapshots[path]
-            row = snap.to_dict() or {}
-            owned = row.get(RETAINED_AT) == stamp
-            # A crash after Commit but before local acknowledgement leaves a
-            # pending page. Only that page can adopt the exact run timestamp.
-            if prior == 'undo_pending' and RETAINED_AT not in row and cohort(row) and revision(snap) != version:
-                fence(path, stamp, revision(snap), action='undo')
-                db.execute("UPDATE plan SET state='undone' WHERE path=?", (path,))
-                continue
-            if prior == 'pending' and owned and cohort(row):
-                db.execute("UPDATE plan SET state='marked', version=? WHERE path=?", (revision(snap), path))
-                continue
-            if rollback and prior == 'pending' and not owned and snap.exists and revision(snap) == version:
-                # A delayed apply can still commit at this version. Keep the
-                # fence closed until the operator reconciles the pending page.
-                raise ValueError
-            if not cohort(row) or revision(snap) != version or (not owned if rollback else RETAINED_AT in row):
-                db.execute("UPDATE plan SET state='changed' WHERE path=?", (path,))
-                drift = True
-                continue
             batch.update(
                 snap.reference,
                 {RETAINED_AT: firestore.DELETE_FIELD if rollback else stamp},
                 option=client.write_option(last_update_time=snap.update_time),
             )
-            writes.append(path)
-    if drift:
-        raise ValueError
-    if writes:
-        if not masked_writes_enabled():
-            raise ValueError  # A conservative token rotation would write a second document.
-        pending = 'undo_pending' if rollback else 'pending'
-        with db:
-            db.executemany("UPDATE plan SET state=? WHERE path=?", [(pending, p) for p in writes])
-        for path in writes:
-            fence(path, stamp, revision(snapshots[path]), action='check-undo' if rollback else 'block')
-        results = batch.commit(**RPC)
-        if rollback:
-            # Any lost ack leaves undo_pending durable. The recovery branch
-            # verifies the postimage before acknowledging this same operation.
-            for path, result in zip(writes, results, strict=True):
-                fence(path, stamp, revision(result), action='undo')
-        with db:
-            db.executemany(
-                'UPDATE plan SET state=?, version=? WHERE path=?',
-                [('undone' if rollback else 'marked', revision(r), p) for p, r in zip(writes, results, strict=True)],
-            )
+            fence(path, stamp, version, action='check-undo' if rollback else 'block')
+        results = execution.commit(batch)
+
+    if rollback:
+        for (path, _), result in zip(plans, results, strict=True):
+            fence(path, stamp, revision(result), action='undo')
+    with db:
+        db.executemany(
+            'UPDATE plan SET state=?, version=? WHERE path=?',
+            [('undone' if rollback else 'marked', revision(r), p) for (p, _), r in zip(plans, results, strict=True)],
+        )
+        db.execute("UPDATE control SET last=pending, pending=''")
+    execution.recover_version = ''
     return True
 
 
@@ -240,26 +237,42 @@ def readback(client):
     return result
 
 
-def run(client, db, args):
+def run(client, db, args, *, epoch=None):
     writing = args.apply or args.rollback
     if writing:
+        # Emulator exercises use a synthetic privacy authority exclusively.
+        if any(workerd_endpoint()):
+            raise PermissionError
         complete, undo = db.execute('SELECT complete, undo FROM run').fetchone()
-        if not complete or (undo and args.apply) or summary(db)['eligible'] != args.expected_eligible:
+        counts = summary(db)
+        if not complete or (undo and args.apply) or counts['eligible'] != args.expected_eligible:
+            raise ValueError
+        pending = counts['pending']
+        if bool(pending) != bool(checkpoint_state(db)[2]) or pending > PAGE:
+            raise ValueError
+        if not 1 <= args.pages <= 10000 or not 1 <= args.rate <= 200 or args.apply == args.rollback:
             raise ValueError
         if args.rollback:
             # Do not strand a partially prepared page by making rollback
             # irreversible before the apply acknowledgements are reconciled.
             if db.execute("SELECT 1 FROM plan WHERE state='pending'").fetchone():
                 raise ValueError
+        execution = Execution(client, db, args.rollback, epoch)
+        if args.rollback:
             with db:
                 db.execute('UPDATE run SET undo=1')
     for _ in range(args.pages):
         start = time.monotonic()
-        more = write_page(client, db, args.rollback) if writing else scan_page(client, db)
+        more = write_page(client, db, args.rollback, execution) if writing else scan_page(client, db)
         if not more:
             break
         time.sleep(max(0, PAGE / args.rate - (time.monotonic() - start)))
-    return summary(db)
+    report = summary(db)
+    if writing:
+        if report['pending']:
+            raise ValueError
+        execution.finish()
+    return report
 
 
 class Parser(argparse.ArgumentParser):
@@ -288,6 +301,11 @@ def main(argv=None):
         or (writing and args.expected_eligible is None)
     ):
         parser.error('invalid operation')
+    # No trusted production executor is provisioned. Even prod-operator
+    # must not obtain a direct write path through this CLI.
+    if writing:
+        print('{"paused":1}')
+        return 1
     logging.disable(logging.CRITICAL)
     try:
         client = get_firestore_client()

@@ -21,6 +21,7 @@ from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import go_native_record, go_session, go_session_intake
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
 from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
+from utils.transcription_allowance import TranscriptionAllowance
 
 OWNER = 'synthetic-owner'
 CID = 'synthetic-conversation'
@@ -110,6 +111,21 @@ def cohort(monkeypatch):
     monkeypatch.setattr(go_native_record, 'session_log_configured', lambda: True)
     monkeypatch.setattr(go_native_record, '_recording_allowed', lambda store, uid, *, external, byok: True)
     monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('go', 9))
+    allow(monkeypatch, 'unlimited')
+
+
+ALLOWANCES = {
+    'unlimited': TranscriptionAllowance('managed', None, 'plan_unlimited', limit_seconds=None),
+    'free minutes left': TranscriptionAllowance('managed', 600, 'plan_within_allowance', limit_seconds=18000),
+    'free minutes used up': TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted', limit_seconds=18000),
+    'unknown': TranscriptionAllowance('on_device', 0, 'allowance_unavailable', limit_seconds=0),
+}
+
+
+def allow(monkeypatch, name):
+    monkeypatch.setattr(
+        go_native_record, 'resolve_transcription_allowance', lambda uid, **kw: ALLOWANCES[name], raising=False
+    )
 
 
 def routed(outcome):
@@ -130,14 +146,16 @@ def store_with(pending=None, fence=None):
     return store
 
 
-def workerd(posts, *, admit=None, status=None):
-    def call(method, path, uid, body=None, *, byok=None, send_by=None):
+def workerd(posts, *, admit=None, status=None, grants=None):
+    def call(method, path, uid, body=None, *, byok=None, send_by=None, grant=None):
         assert uid == OWNER
         if method == 'POST' and path == go_session.ADMISSION_PATH:
             assert body is not None
             end = body.index(b',"chunks":[')
             envelope = json.loads(body[:end] + b'}')
             posts.append(envelope)
+            if grants is not None:
+                grants.append(grant)
             if admit is not None:
                 return admit(envelope)
             keys = envelope['chunk_keys']
@@ -273,6 +291,25 @@ def test_off_does_no_io(monkeypatch):
     assert skipped._value.get() == before + 1
 
 
+def test_paid_vendor_snapshot_stays_on_python_unless_go_already_owns_it(cohort, monkeypatch):
+    posts = []
+    monkeypatch.setattr(go_session, '_call', workerd(posts))
+    pending = pending_row(record_snapshot={'language': 'ja'})
+    store = store_with(pending)
+    assert (
+        asyncio.run(
+            go_native_record.route(store, pending, conversation(), units(), reader(), now=NOW, paid_vendor=True)
+        )
+        is None
+    )
+    assert FENCE not in store.rows
+    store.rows[FENCE] = go_fence(H1, T2, state='submitting', lease=NOW + go_native_record.SUBMIT_LEASE_SECONDS)
+    assert asyncio.run(
+        go_native_record.route(store, pending, conversation(), units(), reader(), now=NOW, paid_vendor=True)
+    ) == {'outcome': 'go_held'}
+    assert not posts
+
+
 def test_accepted_route_fences_python_before_one_record_request(cohort, monkeypatch):
     posts, fences_at_post = [], []
     store = store_with()
@@ -287,7 +324,8 @@ def test_accepted_route_fences_python_before_one_record_request(cohort, monkeypa
         }
 
     monkeypatch.setattr(go_session, '_call', workerd(posts, admit=admit))
-    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    current = conversation(transcript_segments=[])
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), current, units(), reader(), now=NOW))
 
     assert outcome is not None and outcome['outcome'] == 'go'
     assert len(posts) == 1
@@ -316,6 +354,29 @@ def test_accepted_route_fences_python_before_one_record_request(cohort, monkeypa
     assert job['state'] == 'record_pending'
     assert job[go_native_record.MARKER]['handle'] == outcome['job_id']
     assert job['available_at'] == NOW + go_native_record.POLL_SECONDS
+
+
+@pytest.mark.parametrize(
+    ('name', 'signed'), [('unlimited', True), ('free minutes left', True), ('free minutes used up', False)]
+)
+def test_a_recording_of_an_owner_with_minutes_left_is_not_held(cohort, monkeypatch, name, signed):
+    posts, grants = [], []
+    allow(monkeypatch, name)
+    monkeypatch.setattr(go_session, '_call', workerd(posts, grants=grants))
+    outcome = asyncio.run(
+        go_native_record.route(store_with(), pending_row(), conversation(), units(), reader(), now=NOW)
+    )
+    assert outcome and outcome['outcome'] == 'go'
+    # Seconds would be charged to the month twice: Python debits recordings itself.
+    assert [grant and grant[0] for grant in grants] == ['recording' if signed else None]
+
+
+def test_a_recording_stays_on_python_while_the_allowance_is_unknown(cohort, monkeypatch):
+    posts, store = [], store_with()
+    allow(monkeypatch, 'unknown')
+    monkeypatch.setattr(go_session, '_call', workerd(posts))
+    assert asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW)) is None
+    assert posts == [] and FENCE not in store.rows
 
 
 def test_python_admit_is_fenced_by_the_go_receipt(cohort, monkeypatch):
@@ -651,7 +712,7 @@ def test_serving_off_refuses_python_fallback_when_go_declines(cohort, monkeypatc
     live, store, pending = _serving_off_admission(monkeypatch, row)
     _stub_record_audio(monkeypatch, live)
     checks = iter([True, not skip])
-    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', lambda uid: next(checks))
+    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', lambda uid, **_: next(checks))
     skipped = go_native_record._SKIPPED.labels('caller')
     before = skipped._value.get()
     route = AsyncMock(return_value=None)
@@ -760,7 +821,7 @@ def test_route_hands_the_send_deadline_to_the_admission(cohort, monkeypatch):
     seen, fences = [], []
     store = store_with()
 
-    def call(method, path, uid, body=None, *, byok=None, send_by=None):
+    def call(method, path, uid, body=None, *, byok=None, send_by=None, grant=None):
         seen.append(send_by)
         fences.append(dict(store.rows[FENCE]))
         assert body is not None
@@ -1031,7 +1092,7 @@ def test_race_b_slow_preparation_mints_the_lease_after_it_and_binds_the_cutoff_t
     seen, fences = [], []
     store = store_with()
 
-    def call(method, path, uid, body=None, *, byok=None, send_by=None):
+    def call(method, path, uid, body=None, *, byok=None, send_by=None, grant=None):
         seen.append(send_by)
         fences.append(dict(store.rows[FENCE]))
         assert body is not None and send_by is not None and clock.now < send_by
@@ -1379,6 +1440,7 @@ def external_record(cohort, monkeypatch):
     monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     store = store_with(pending_row(record_snapshot={'language': 'en'}))
     store.rows[PIN]['go_batch_external'] = True
     store.rows[TARGET]['private_cloud_sync_enabled'] = True
@@ -1406,8 +1468,8 @@ def record_ramp(external_record, monkeypatch):
         return rollout_cohorts.normalize_ramp_document({'schema_version': 1, 'revision': 1, 'envs': {'prod': entry}})
 
     monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
-    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', raising=False)
     monkeypatch.setattr(go_batch, 'runtime_percent', rp.runtime_percent)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     monkeypatch.setattr(rp, '_cache', rp._RampCache(read))
     monkeypatch.setattr(rp, '_background_submitter', lambda fn: asyncio.get_running_loop().call_soon(fn))
     return rp, reads, control
@@ -1433,16 +1495,14 @@ def test_external_record_caller_awaits_fresh_grant_after_audio(
     assert store.rows[FENCE]['submit_state'] == 'submitted'
 
 
-@pytest.mark.parametrize('case', ['off', 'step0', 'route_off', 'timeout', 'error', 'rollback'])
+@pytest.mark.parametrize('case', ['step0', 'route_off', 'timeout', 'error', 'rollback'])
 def test_external_record_caller_remains_closed_without_grant(external_record, record_ramp, monkeypatch, case):
     from config.record_drain import PYTHON_SERVING_OFF
 
     rp, reads, control = record_ramp
     live, store, pending = _serving_off_admission(monkeypatch, external_record.rows[TARGET], external_record)
     monkeypatch.setattr(live, 'create_storage_client', lambda: pytest.fail('audio I/O reached'))
-    if case == 'off':
-        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', 'false')
-    elif case == 'step0':
+    if case == 'step0':
         monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
     elif case == 'route_off':
         monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'off')
@@ -1489,6 +1549,7 @@ def test_external_record_replays_after_rollback_without_another_post(external_re
     assert store.rows[PIN]['batch_engine'] == engine
     monkeypatch.delenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE')
     monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     store.rows[PIN]['batch_engine'] = 'to_python'
     assert asyncio.run(go_native_record.resume(store, store.rows[JOB], conversation(), now=NOW)) == {
         'outcome': 'go_completed',
@@ -1545,6 +1606,7 @@ def test_external_record_claim_rechecks_authority(external_record, monkeypatch, 
         store.rows[TARGET]['finished_at'] = datetime.fromtimestamp(1, timezone.utc)
     elif case == 'bucket':
         monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+        monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     elif case == 'prior':
         store.rows[FENCE] = {'job_id': 'prior'}
     monkeypatch.setattr(go_session, '_call', lambda *a, **kw: pytest.fail('no submission'))
@@ -1669,7 +1731,7 @@ def test_unready_record_handler_never_enrolls(live_only, monkeypatch, reply):
 
 
 @pytest.mark.parametrize(
-    'race', ['rollback', 'epoch', 'ledger', 'legacy', 'writer', 'byok', 'deletion', 'byok_receipt']
+    'race', ['rollback', 'epoch', 'ledger', 'legacy', 'writer', 'byok', 'deletion', 'byok_receipt', 'held_group']
 )
 def test_live_enrollment_claim_races_do_not_transfer_custody(live_only, monkeypatch, race):
     from database import batch_engine_pin
@@ -1680,10 +1742,13 @@ def test_live_enrollment_claim_races_do_not_transfer_custody(live_only, monkeypa
         assert method == 'GET'
         if race == 'rollback':
             monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+            monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
         elif race == 'epoch':
             store.rows[PIN].update(batch_engine='python', batch_engine_epoch=2)
         elif race == 'ledger':
             store.rows[FENCE] = {'job_id': 'python'}
+        elif race == 'held_group':
+            store.rows['coalesce_quota', 'global'] = {'owners': {PIN[1]: 1}}
         elif race == 'legacy':
             monkeypatch.setattr(batch_engine_pin, 'legacy_sync_mode', lambda uid: 'on')
         elif race == 'writer':
@@ -2504,3 +2569,80 @@ def test_lookup_retention_reads_and_timing(external_record, monkeypatch, reuse, 
     else:
         assert result == 'retained'
         assert FENCE not in store.rows
+
+
+class Decision:
+    """Stands in for the one routing answer: records what each caller asked, returns what it was told."""
+
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def cohort(self, uid, *, go_owns=False):
+        self.asked.append(('cohort', go_owns))
+        return self.answer
+
+    def external(self, uid, *, go_owns=False):
+        self.asked.append(('external', go_owns))
+        return self.answer
+
+
+@pytest.mark.parametrize('answer', [True, False])
+def test_resume_asks_with_go_owns_and_obeys_the_answer(cohort, monkeypatch, answer):
+    posts = []
+    monkeypatch.setattr(
+        go_session, '_call', workerd(posts, status=lambda handle: {'job_id': handle, 'status': 'completed'})
+    )
+    decision = Decision(answer)
+    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', decision.cohort)
+    store, _ = go_owned_store()
+    store.rows[TARGET]['record_upload_revision'] = 4
+    result = asyncio.run(
+        go_native_record.resume(store, store.rows[JOB], conversation(record_upload_revision=4), now=NOW)
+    )
+    assert decision.asked == [('cohort', True)]
+    assert (result['outcome'] == go_native_record.REROUTE) is answer
+    assert answer or result == {'outcome': 'go_held'}
+
+
+@pytest.mark.parametrize('answer', [True, False])
+def test_route_asks_with_go_owns_for_a_proven_reseal_and_obeys_the_answer(cohort, monkeypatch, answer):
+    posts = []
+    monkeypatch.setattr(
+        go_session, '_call', workerd(posts, status=lambda handle: {'job_id': handle, 'status': 'completed'})
+    )
+    store, _ = go_owned_store()
+    store.rows[TARGET]['record_upload_revision'] = 4
+    current = conversation(record_upload_revision=4)
+    proven = asyncio.run(go_native_record.resume(store, store.rows[JOB], current, now=NOW))
+    decision = Decision(answer)
+    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', decision.cohort)
+    monkeypatch.setattr(go_native_record, 'external_native_record_enabled', decision.external)
+    outcome = asyncio.run(
+        go_native_record.route(
+            store,
+            store.rows[JOB],
+            current,
+            units(),
+            reader(),
+            verified_terminal_handle=proven['verified_terminal_handle'],
+            verified_terminal_token=proven['verified_terminal_token'],
+            now=NOW,
+        )
+    )
+    assert decision.asked[0] == ('cohort', True)  # a proven reseal is a recording Go already owns
+    assert (outcome is not None and outcome['outcome'] == 'go') is answer
+
+
+def test_a_fresh_route_asks_as_a_new_claim(cohort, monkeypatch):
+    decision = Decision(False)
+    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', decision.cohort)
+    store, _ = go_owned_store()
+    asyncio.run(go_native_record.route(store, store.rows[JOB], conversation(), units(), reader(), now=NOW))
+    assert decision.asked == [('cohort', False)]
+
+
+def test_a_claim_on_an_existing_go_pin_asks_with_go_owns(external_record, monkeypatch):
+    decision = Decision(True)
+    monkeypatch.setattr(go_native_record, 'external_native_record_enabled', decision.external)
+    external_submit(external_record)
+    assert ('external', True) in decision.asked  # the non-enrolling claim of an owner already on Go

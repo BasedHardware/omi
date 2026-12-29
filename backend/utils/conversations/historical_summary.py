@@ -13,6 +13,8 @@ output, or a typed retryable 503.
 
 from __future__ import annotations
 
+from database.conversation_markers import ConversationMarkersUnavailable
+from utils.conversations.layer import read_live_product
 import logging
 import time
 from typing import Any
@@ -27,7 +29,7 @@ from database import redis_db
 from database import users as users_db
 from database.firestore_read_metrics import FirestoreReadSite
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
-from utils.conversations import transcribing_hold
+from utils.conversations import history_gate, transcribing_hold
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.process_conversation import process_conversation, save_structured_vector
@@ -231,11 +233,15 @@ def _generate(uid: str, row: dict[str, Any]) -> tuple[Any, bool]:
     return processed, all(persisted)
 
 
+def _read(uid: str, conversation_id: str) -> dict[str, Any] | None:
+    return read_live_product(
+        conversations_db.get_conversation, uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
+    )
+
+
 def _reread(uid: str, conversation_id: str, operation: dict, slots: list) -> dict[str, Any]:
     try:
-        current = conversations_db.get_conversation(
-            uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
-        )
+        current = _read(uid, conversation_id)
     except Exception as error:
         attention_db.finish(uid, operation, 'failed')
         release(slots)
@@ -252,10 +258,13 @@ def _reread(uid: str, conversation_id: str, operation: dict, slots: list) -> dic
 
 def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
     """Return ``(wire body, outcome)`` or raise the typed refusal."""
-    row = conversations_db.get_conversation(uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID)
+    try:
+        row = _read(uid, conversation_id)
+    except ConversationMarkersUnavailable as error:
+        raise _retry(error) from error
     if row is None or conversations_db.is_soft_deleted(row) or row.get('recording') or is_pre_pairing_quarantined(row):
         raise _refuse(Outcome.NOT_FOUND, 404, 'not_found', 'Conversation not found')
-    if row.get('is_locked'):
+    if row.get('is_locked') or history_gate.hides(uid, row):
         raise _refuse(Outcome.LOCKED, 409, 'conversation_locked', 'A paid plan is required to open this conversation')
     if row.get('discarded'):
         raise _refuse(Outcome.DISCARDED, 409, 'conversation_discarded', 'Restore this conversation first')

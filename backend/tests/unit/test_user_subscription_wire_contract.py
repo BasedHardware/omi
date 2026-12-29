@@ -115,6 +115,7 @@ def test_actual_subscription_http_serialization_preserves_other_nulls(monkeypatc
         managed=True,
         remaining_seconds=None,
         limit_seconds=None,
+        reason='available',
         as_dict=lambda: {'mode': 'managed', 'remaining_seconds': None, 'reason': 'available'},
     )
     monkeypatch.setattr(route, 'resolve_transcription_allowance', lambda *a, **kw: allowance)
@@ -170,6 +171,7 @@ def test_subscription_capability_uses_real_price_version_not_byok_display_plan(
         managed=False,
         remaining_seconds=0,
         limit_seconds=18000,
+        reason='allowance_unavailable',
         as_dict=lambda: {'mode': 'on_device', 'remaining_seconds': 0, 'reason': 'allowance_unavailable'},
     )
     monkeypatch.setattr(route, 'resolve_transcription_allowance', lambda *a, **kw: allowance)
@@ -205,6 +207,8 @@ def test_optional_screen_capability_outage_preserves_subscription_http(monkeypat
     allowance = SimpleNamespace(
         remaining_seconds=0,
         limit_seconds=18000,
+        managed=False,
+        reason='allowance_unavailable',
         as_dict=lambda: {'mode': 'on_device', 'remaining_seconds': 0, 'reason': 'allowance_unavailable'},
     )
     monkeypatch.setattr(route, 'resolve_transcription_allowance', lambda *a, **kw: allowance)

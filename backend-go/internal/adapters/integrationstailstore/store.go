@@ -13,14 +13,16 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Store is configured by the future composition root. ClientID and Callback
 // must only be supplied when the exchange provider is configured.
 type Store struct {
-	Docs                       *docstore.Store
-	Redis                      *redisx.Client
-	ClientID, Callback, Scopes string
+	Docs               *docstore.Store
+	Redis              *redisx.Client
+	ClientID, Callback string
+	Scopes             *string
 }
 type fields = map[string]any
 
@@ -41,15 +43,12 @@ func (s Store) integration(ctx context.Context, l docstore.Live, key string, dat
 		if !found {
 			data["created_at"] = now
 		}
-		if e = tx.Merge(ref, data); e != nil || key != "x" {
+		if e = tx.Merge(ref, data); e != nil || key != "x" || data["connected"] == false {
 			return e
 		}
 		reg, e := docstore.Doc("x_connector_users", uid)
 		if e != nil {
 			return e
-		}
-		if data["connected"] == false {
-			return tx.Delete(reg)
 		}
 		return tx.Merge(reg, fields{"uid": uid, "updated_at": now})
 	})
@@ -122,7 +121,7 @@ func window(collection, key string, start, end time.Time, projection ...string) 
 		{Field: key, Operator: ">=", Value: start}, {Field: key, Operator: "<=", Value: end}}}
 }
 
-// Coverage reads only the time bounds and discard flag.
+// Coverage reads only the time bounds and the flags that hide a conversation.
 func (s Store) Coverage(ctx context.Context, c apix.Call, start, end time.Time) ([]tail.Interval, error) {
 	root, err := docstore.Doc("users", c.Tenant())
 	if err != nil {
@@ -130,7 +129,7 @@ func (s Store) Coverage(ctx context.Context, c apix.Call, start, end time.Time) 
 	}
 	var out []tail.Interval
 	err = s.Docs.FencedRead(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
-		rows, e := tx.ScanChildren(root, window("conversations", "started_at", start, end, "started_at", "finished_at", "discarded"))
+		rows, e := tx.ScanChildren(root, window("conversations", "started_at", start, end, "started_at", "finished_at", "discarded", "deleted", "pre_pairing_quarantined", "home_hidden_reason"))
 		if e != nil {
 			return e
 		}
@@ -138,7 +137,7 @@ func (s Store) Coverage(ctx context.Context, c apix.Call, start, end time.Time) 
 		for _, row := range rows {
 			a, aok := row.Fields["started_at"].(time.Time)
 			b, bok := row.Fields["finished_at"].(time.Time)
-			if aok && bok && b.After(a) && row.Fields["discarded"] != true {
+			if aok && bok && b.After(a) && row.Fields["discarded"] != true && row.Fields["deleted"] != true && !playback.Quarantined(row.Fields) {
 				out = append(out, tail.Interval{Start: a, End: b})
 			}
 		}

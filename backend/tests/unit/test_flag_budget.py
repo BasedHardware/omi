@@ -14,9 +14,9 @@ Each allowlist entry is one of:
 - ``{"owner": ..., "review_by": "YYYY-MM-DD"}``: an explicit exception above the
   budget, due for review on that date: renew it with a reason or delete the flag.
 
-A passed ``review_by`` does not fail this suite: the date lapses at midnight UTC on
-every branch at once, whatever the change under test. ``problems`` judges it only
-for an explicit ``today``, and the daily Feature Flag Deadlines workflow
+The manifest check ``check_flag_budget_deadlines.py`` applies UTC expiry only to
+new or edited rows. The structural inventory stays clock-free so unrelated changes
+remain green. The daily Feature Flag Deadlines workflow
 (``scripts/check_feature_flag_registry.py``) puts lapsed and soon-due rows on the
 deadline tracking issue for their owners.
 
@@ -496,6 +496,23 @@ def test_a_lapsed_review_by_does_not_fail_the_suite_without_a_date():
     # Owner and a real date are still required without a clock.
     assert problems(read, _data(A=SEEDED, B={'owner': 'sync lane', 'review_by': 'soon'}))
     assert problems(read, _data(A=SEEDED, B={'review_by': '2000-01-01'}))
+
+
+def test_deadlines_apply_only_to_changed_exceptions(monkeypatch):
+    monkeypatch.syspath_prepend(str(BACKEND_DIR.parent / '.github/scripts'))
+    from check_flag_budget_deadlines import violations
+
+    old = {'owner': 'sync', 'review_by': '2000-01-01'}
+    before = {'untouched': old, 'edited': old, 'removed': old}
+    after = {
+        'untouched': dict(old),
+        'edited': {**old, 'owner': 'batch'},
+        'added': old,
+        'due': {**old, 'review_by': TODAY.isoformat()},
+    }
+    errors = list(violations(before, after, TODAY))
+    assert len(errors) == 2
+    assert 'edited' in errors[0] and 'added' in errors[1]
 
 
 def test_replacement_must_name_a_removed_name():

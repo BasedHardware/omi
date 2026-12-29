@@ -5,10 +5,12 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from google.cloud import firestore
 
-from utils.owner_voice_evidence import owner_base
+from utils.owner_voice_evidence import owner_base, pooled_model_version, retract_owner_contributions
 from utils.speaker_tag_prompts.keys import ignored_voice_key
+from utils.speakers.auto_enroll import MODEL as SPEAKER_EMBEDDING_MODEL
 
 from ._client import get_firestore_client, run_transactional
+from .conversation_tombstones import deletion_of
 from .speaker_profile_authority import owner_teaching_authorized
 from .speaker_auto_enroll import update_privacy
 
@@ -164,6 +166,7 @@ def add_owner_voice_confirmation(
     expected_receipt_generation: Optional[int] = None,
     segment_ids: Optional[List[str]] = None,
     card_generation: Optional[int] = None,
+    checked_recording=None,
     firestore_client: Any = None,
 ) -> int:
     """Pool a confirmed owner clip into the owner's voiceprint in one transaction."""
@@ -173,7 +176,20 @@ def add_owner_voice_confirmation(
     @firestore.transactional
     def pool_in(transaction: Any) -> int:
         if expected_receipt_generation is not None and not owner_teaching_authorized(
-            transaction, ref, uid, conversation_id, segment_ids, expected_receipt_generation, card_generation
+            transaction,
+            ref,
+            uid,
+            conversation_id,
+            segment_ids,
+            expected_receipt_generation,
+            card_generation,
+            publication_client=client,
+            checked_recording=checked_recording,
+        ):
+            return 0
+        if (
+            expected_receipt_generation is None
+            and deletion_of(client, uid, conversation_id, transaction=transaction) is not None
         ):
             return 0
         snapshot = ref.get(transaction=transaction)
@@ -187,6 +203,7 @@ def add_owner_voice_confirmation(
         confirmations.append(
             {
                 'embedding': list(embedding),
+                'model_version': SPEAKER_EMBEDDING_MODEL,
                 'conversation_id': conversation_id,
                 'segment_ids': list(segment_ids or []),
                 'generation': expected_receipt_generation,
@@ -197,6 +214,7 @@ def add_owner_voice_confirmation(
         vectors = ([list(base)] if base else []) + [list(item['embedding']) for item in confirmations]
         update: Dict[str, Any] = {
             'speaker_embedding': pool(vectors),
+            'speaker_embedding_model_version': pooled_model_version(data, base, confirmations),
             'speaker_embedding_updated_at': now,
             'owner_voice_pooled_at': now,
             'owner_voice_confirmations': confirmations,
@@ -210,6 +228,26 @@ def add_owner_voice_confirmation(
         return len(confirmations)
 
     return run_transactional(client, pool_in)
+
+
+def retract_owner_samples(client, uid: str, sources: set[str], *, retain: bool) -> None:
+    """Rebuild the active voiceprint and move held confirmations with it in one write."""
+    ref = client.collection('users').document(uid)
+
+    @firestore.transactional
+    def retract(transaction):
+        data = ref.get(transaction=transaction).to_dict() or {}
+        taken = [e for e in data.get('owner_voice_confirmations') or [] if e.get('conversation_id') in sources]
+        ids = [sid for entry in taken for sid in entry.get('segment_ids') or []]
+        update = retract_owner_contributions(data, list(sources), ids, datetime.now(timezone.utc))
+        held = data.get('held_owner_voice_confirmations') or []
+        remaining = held + taken if retain else [e for e in held if e.get('conversation_id') not in sources]
+        if remaining != held:
+            update['held_owner_voice_confirmations'] = remaining
+        if update:
+            transaction.update(ref, update)
+
+    run_transactional(client, retract)
 
 
 IGNORED_VOICES_LIMIT = 200

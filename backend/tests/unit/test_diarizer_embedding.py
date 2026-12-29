@@ -92,10 +92,10 @@ def test_get_audio_duration_from_file_wave_zero_framerate():
         assert duration == 0.0
 
 
-def test_get_audio_duration_from_file_fallback_to_torchaudio():
+def test_get_audio_duration_from_file_fallback_to_torchaudio(monkeypatch):
     mod = _load_module()
     # wave.open raises wave.Error
-    mod.wave.open = MagicMock(side_effect=wave.Error)
+    monkeypatch.setattr(mod.wave, "open", MagicMock(side_effect=wave.Error))
 
     mock_info = SimpleNamespace(sample_rate=16000, num_frames=48000)
     mod.torchaudio.info.return_value = mock_info
@@ -105,9 +105,9 @@ def test_get_audio_duration_from_file_fallback_to_torchaudio():
     mod.torchaudio.info.assert_called_once_with("dummy.mp3")
 
 
-def test_get_audio_duration_from_file_fallback_zero_sample_rate():
+def test_get_audio_duration_from_file_fallback_zero_sample_rate(monkeypatch):
     mod = _load_module()
-    mod.wave.open = MagicMock(side_effect=wave.Error)
+    monkeypatch.setattr(mod.wave, "open", MagicMock(side_effect=wave.Error))
 
     mock_info = SimpleNamespace(sample_rate=0, num_frames=48000)
     mod.torchaudio.info.return_value = mock_info
@@ -116,9 +116,9 @@ def test_get_audio_duration_from_file_fallback_zero_sample_rate():
     assert duration == 0.0
 
 
-def test_get_audio_duration_from_file_all_fail():
+def test_get_audio_duration_from_file_all_fail(monkeypatch):
     mod = _load_module()
-    mod.wave.open = MagicMock(side_effect=wave.Error)
+    monkeypatch.setattr(mod.wave, "open", MagicMock(side_effect=wave.Error))
     mod.torchaudio.info.side_effect = Exception("failed")
 
     duration = mod._get_audio_duration_from_file("dummy.mp3")

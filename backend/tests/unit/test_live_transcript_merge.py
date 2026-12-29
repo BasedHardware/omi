@@ -188,6 +188,7 @@ async def test_live_adapter_uses_transaction_result_for_client_ids(world):
     processor.host = host
     processor.cache = transcripts.ConversationCache(None)
     processor.cache.data = deepcopy(store.rows[path])
+    processor.cache.conversation_id = 'c'
     current = SimpleNamespace(id='c', transcript_segments=[TranscriptSegment(**speech('a', 'hi'))])
     result = await processor._update_live_conversation(
         current,
@@ -241,6 +242,7 @@ async def test_recognized_speaker_words_merge_into_one_live_utterance(world, per
     processor.host = host
     processor.cache = transcripts.ConversationCache(None)
     processor.cache.data = deepcopy(store.rows[path])
+    processor.cache.conversation_id = 'c'
     current = SimpleNamespace(id='c', transcript_segments=[TranscriptSegment(**first)])
     for sid, word, start, end in [('b', 'have', 0.2, 0.4), ('c', 'to', 0.4, 0.6)]:
         incoming = speech(sid, word, 0, start, end)
@@ -330,6 +332,7 @@ async def test_manually_labeled_owner_words_merge_despite_live_voice_status(worl
     processor.host = host
     processor.cache = transcripts.ConversationCache(None)
     processor.cache.data = deepcopy(store.rows[path])
+    processor.cache.conversation_id = 'c'
     current = SimpleNamespace(id='c', transcript_segments=[TranscriptSegment(**first)])
     for sid, word, start, end in [('b', 'have', 0.2, 0.4), ('c', 'to', 0.4, 0.6)]:
         result = await processor._update_live_conversation(

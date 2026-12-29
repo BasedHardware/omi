@@ -6,8 +6,9 @@ rule is off, so the notice ships dark. Runbook: ``backend/docs/runbooks/maintena
 - Mobile: ``GET /v1/announcements/pending`` adds the notice as an ``announcement`` for every uid
   the rule admits (allow lists work, so one account can see it first). Released iOS and Android
   builds show it as a dialog on launch. Its close X marks it seen per user.
-- macOS: ``GET /v2/desktop/update-policy`` returns it as a dismissible ``banner`` when the rule
-  admits everyone (the route has no uid). A stored ``required`` update policy keeps precedence.
+- macOS: Go ``apid`` serves ``GET /v2/desktop/update-policy`` and returns it as a dismissible
+  ``banner`` when the rule admits everyone (the route has no uid). A stored ``required`` update
+  policy keeps precedence.
 
 The rule lives in the flag store (``OMI_FLAGS_FIRESTORE_DATABASE``, ``omi-flags`` in prod), not in
 the customer ``(default)`` database, so a write freeze or a move of ``(default)`` does not change
@@ -139,14 +140,6 @@ def notice_for_uid(uid: str, *, now: datetime | None = None) -> MaintenanceNotic
     return _notice_from_payload(resolved.payload, now or datetime.now(timezone.utc))
 
 
-def notice_for_everyone(*, now: datetime | None = None) -> MaintenanceNotice | None:
-    """The notice when the rule admits every account (surfaces with no uid)."""
-    rule = omi_flags.snapshot().rules.get(MAINTENANCE_NOTICE_FLAG_KEY)
-    if rule is None or not omi_flags.admits_everyone(rule):
-        return None
-    return _notice_from_payload(rule.payload, now or datetime.now(timezone.utc))
-
-
 def notice_ids() -> set[str]:
     """Ids the dismiss route accepts without an ``announcements`` doc: the default and the current payload's."""
     ids = {DEFAULT_NOTICE.id}
@@ -168,28 +161,3 @@ def as_announcement(notice: MaintenanceNotice) -> Announcement:
         display=Display(priority=1000, expires_at=notice.show_until, dismissible=True, show_once=True),
         content={'title': notice.title, 'body': notice.body},
     )
-
-
-def as_desktop_policy(notice: MaintenanceNotice) -> dict[str, Any]:
-    """macOS shape: a dismissible update-policy ``banner``; dismissal is stored on the Mac by id."""
-    return {
-        'id': notice.id,
-        'active': True,
-        'severity': 'banner',
-        'maximum_build_number': None,
-        'latest_build_number': None,
-        'title': notice.title,
-        'message': notice.body,
-        'cta_text': notice.cta_text,
-        'download_url': notice.cta_url,
-        'can_dismiss': True,
-        'platforms': [],
-    }
-
-
-def overlay_desktop_policy(policy: dict[str, Any], platform: str) -> dict[str, Any]:
-    """macOS only. A required update prompt wins; otherwise an active notice replaces the stored banner or none."""
-    if platform != 'macos' or (policy.get('active') and policy.get('severity') == 'required'):
-        return policy
-    notice = notice_for_everyone()
-    return as_desktop_policy(notice) if notice is not None else policy

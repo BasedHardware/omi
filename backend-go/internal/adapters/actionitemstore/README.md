@@ -15,14 +15,19 @@ activated. `commit` in `write.go` is the only place that order is written.
 | --- | --- |
 | No write commits after the owner's deletion marker does; a writer already running is refused. | `TestNoWriteCommitsAfterTheDeletionMarkerDoes` |
 | Create, batch update, delete and read for a deleting owner are refused and write nothing. | `TestAWriteForADeletingOwnerIsRefusedByTheStoreAndWritesNothing`, `TestEveryWriteRouteRefusesADeletingOwnerAndWritesNothing` |
+| A hidden task is answered as one that does not exist, on the share routes and every single-task route; a reorder does not check. | `TestAHiddenTaskIsAnsweredAsOneThatDoesNotExist` |
+| A shared task whose source conversation is deleted is left out of the preview and the accept, as one that no longer exists; a preview with none left is answered as an expired link, and a marker that cannot be read shows nothing. | `TestASharedTaskWithADeletedSourceIsAnsweredAsOneThatDoesNotExist`, `TestASharedLinkStaysGoneWhileADeleteRemovesItsTasks` |
 | An update decides "exists, not deleted, not locked" inside its own transaction. | `TestAnUpdateRacingARetirementNeverWritesOntoTheRetiredItem`, `TestCompleteRacingDeleteLeavesNoDocumentAndNoError` |
 | A batch is one transaction: every write or none; a missing id is never created. | `TestMutateAppliesABatchAtomicallyOrNotAtAll`, `TestBatchReorderIsAllOrNothingAndReportsWhatItDidNotChange` |
+| Reorder applies repeated IDs in order and reports each entry, including no-ops. | `TestReorderKeepsEarlierEditsToTheSameTask` |
+| Reminders sync applies each edit in order and queues one description refresh per task. | `TestSyncBatchKeepsEarlierEditsToTheSameTask` |
 | A patch that changes nothing writes nothing. | `TestMutateDecidesAgainstTheStoredRowAndWritesOnlyWhatChanged` |
 | Create stamps the account generation it read in its transaction. | `TestCreateStampsTheAccountGenerationItReadInItsOwnTransaction` |
 | A create with an `Idempotency-Key` returns the first row; same title without a key is a second task. | `TestCreateWithAnIdempotencyKeyReturnsTheFirstRowAndWritesNoSecond`, `TestAKeyedCreateRetryAnswersWithTheFirstItemAndRecordsNoSecondJob` |
 | A task citing a missing, deleted or recording conversation is refused and nothing is written. | `TestCreateRefusesATaskWhoseSourceConversationIsNotVisible`, `TestBatchCreateWritesEveryItemOrNone` |
 | A delete screens and deletes a chunk atomically; over 499 ids are split into whole transactions. | `TestDeleteScreensAndDeletesAChunkInOneTransaction`, `TestDeleteSplitsALargeRequestIntoWholeTransactions`, `TestBatchDeleteRefusesALockedItemBeforeDeletingAnything` |
 | Rows are returned as stored; an id that cannot name a document is absent; another tenant sees nothing. | `TestGetAndGetManyReturnRowsAsStoredAndTreatAnUnnameableIDAsAbsent`, `TestAReadOrWriteForAnotherTenantIsRefused` |
+| Tasks with decimal integer strings for order and indentation stay on the list. | `TestListKeepsTasksWithDecimalStringOrder` |
 | The list ranks open before completed and dated before undated, finds rows with no `completed` field, drops soft-deleted rows. | `TestListRanksOpenBeforeCompletedAndDatedBeforeUndated`, `TestListReturnsNormalizedRows` |
 | Conversation and date filters; scans page past 500 documents. | `TestListFiltersByConversationAndByDateRange`, `TestListReadsABucketLargerThanOneScanPage` |
 | A list read stops at its document or time budget and says so. | `TestListStopsAtItsDocumentBudgetAndSaysSo` |

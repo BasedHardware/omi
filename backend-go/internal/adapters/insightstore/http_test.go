@@ -170,6 +170,14 @@ func TestCanonicalGraphHTTP(t *testing.T) {
 		}
 		f.put(t, "memory_items/"+id, item)
 	}
+	for _, label := range []string{"secret", "financial", "health", "intimate", "minors", "workplace_confidential", "identity_authentication"} {
+		f.put(t, "memory_items/z-"+label, record{"uid": testOwner, "memory_id": "z-" + label, "account_generation": 1, "status": "active",
+			"tier": "long_term", "processing_state": "processed", "source_state": "active",
+			"updated_at": f.now, "promotion": record{}, "content": "Restricted " + label, "sensitivity_labels": []string{label}})
+	}
+	if all := f.request(t, testOwner, http.MethodGet, path, "", 200).Body.String(); strings.Contains(all, "Restricted") {
+		t.Fatal(all)
+	}
 	first := f.request(t, testOwner, http.MethodGet, path+"?limit=1", "", 200)
 	assertBody(t, first, `"label":"Synthetic b"`)
 	assertBody(t, first, `"has_more":true`)

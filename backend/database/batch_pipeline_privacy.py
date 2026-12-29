@@ -7,7 +7,7 @@ hashed generation survives recursive account wipes and contains no content.
 from __future__ import annotations
 
 from collections import OrderedDict, deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 import hashlib
 import threading
@@ -81,8 +81,12 @@ STRUCTURAL_REASONS = frozenset(
 class BatchPrivacyBlocked(RuntimeError):
     """A deleted, migrating or E2EE owner/source cannot accept server results."""
 
-    def __init__(self, *args, conversation_id: str | None = None):
+    account_sync_disabled = False
+
+    def __init__(self, *args, conversation_id: str | None = None, passing: bool = False):
         super().__init__(*args)
+        # The state ends by itself (a protection change under way), so an upload may ask again later.
+        self.passing = passing
         # Internal re-planning hint only; never include identifiers in the message.
         self.conversation_id = conversation_id
 
@@ -99,6 +103,11 @@ def privacy_owner_key(uid: str) -> str:
     if not uid or '/' in uid or len(uid.encode()) > 256:
         raise ValueError('bounded owner document ID required')
     return hashlib.sha256(uid.encode()).hexdigest()
+
+
+def _owner_refused(privacy: dict) -> bool:
+    # A Go deletion sets ``purging`` too; only a protection purge reopens the account.
+    return any(privacy.get(field) for field in ('blocked', 'go_deleting', 'go_user_refused', 'go_deletion_refused'))
 
 
 def _assert_active_account(marker) -> None:
@@ -165,6 +174,7 @@ def assert_batch_write_allowed(
     verified_out: set | None = None,
     live_version_out: list | None = None,
     cert_site: str | None = None,
+    live: bool = False,
 ) -> int:
     """Measure the authorizing decision; shadow always runs after live authority.
 
@@ -183,6 +193,7 @@ def assert_batch_write_allowed(
     distinct-document budget across several checks without an export.
     ``live_version_out`` receives the token revision only after a successful
     live walk that issued its reads without the negative cache.
+    ``live`` keeps every memo out of the decision.
     """
     metrics.called('batch')
     # SCA-3508 (c'): the shared owner certificate (BPP_CERT_MODE off|shadow|on).
@@ -228,7 +239,8 @@ def assert_batch_write_allowed(
     # never serve a decision the comparison cohort has not validated.
     shadow = lever_enabled('privacy_checks_shadow', uid) and not negative_shadow
     enforce = (
-        (
+        not live
+        and (
             cert is not None
             or lever_enabled('bpp_generation_memo', uid)
             or (lever_enabled('bpp_owner_memo', uid) and lever_enabled('bpp_owner_memo_enforce', uid))
@@ -724,6 +736,13 @@ def _owner_decision(
         def live_read(reference):
             return metrics.read_snapshot('batch', reference, transaction=transaction, read_budget=read_budget)
 
+        def account_opted_out() -> bool:
+            # The certified default folds null and zero into False. Only a potentially
+            # reversible refusal needs the exact setting from this transaction.
+            owner = live_read(client.collection('users').document(uid))
+            data = owner.to_dict() or {}
+            return owner.exists and not data_protection_denies(data) and data.get('private_cloud_sync_enabled') is False
+
         lookup = (
             negative_cache.LookupWalk(client, uid, version, live_read, shadow=negative_shadow) if negative_on else None
         )
@@ -741,6 +760,7 @@ def _owner_decision(
                 user_sync_enabled,
                 snapshots,
                 read,
+                account_opted_out=account_opted_out,
                 verified_out=verified_out,
                 live_conversations_out=live_conversations_out,
             )
@@ -904,7 +924,8 @@ def live_walk(
     if live_user_out is not None:
         live_user_out.append(snapshot)
     if data_protection_denies(data):
-        raise BatchPrivacyBlocked('data_protection_changed')
+        level_only = {key: value for key, value in data.items() if key != 'migration_status'}
+        raise BatchPrivacyBlocked('data_protection_changed', passing=not data_protection_denies(level_only))
     if privacy_snapshot is None:
         privacy_snapshot = live_read(client.collection(PRIVACY_COLLECTION).document(key), token=True)
     observe_authority_read(privacy_snapshot)
@@ -915,7 +936,9 @@ def live_walk(
         or privacy.get('purging')
         or (expected_generation is not None and expected_generation != generation)
     ):
-        raise BatchPrivacyBlocked('privacy_generation_changed')
+        raise BatchPrivacyBlocked(
+            'privacy_generation_changed', passing=bool(privacy.get('purging')) and not _owner_refused(privacy)
+        )
     # Merge donors converge on shared redirect targets, so charge the budget per
     # distinct document. A walk that reaches a document an earlier walk already
     # passed stops there; cycle detection stays per source and every source is
@@ -932,6 +955,7 @@ def live_walk(
         walk_out=walk_out,
         verified_out=verified_out,
         live_conversations_out=live_conversations_out,
+        account_opted_out=lambda: data.get('private_cloud_sync_enabled') is False,
     )
     if walk_out is not None and lookup and lookup.used:
         # A hint must not become a memo that can outlive a guard trip.
@@ -951,6 +975,8 @@ def _verify_conversation_ids(
     user_sync_enabled: bool,
     snapshots: dict | None,
     read,
+    *,
+    account_opted_out: Callable[[], bool],
     walk_out: dict | None = None,
     verified_out: set | None = None,
     live_conversations_out: dict[str, DocumentSnapshot] | None = None,
@@ -1002,7 +1028,15 @@ def _verify_conversation_ids(
             if live_conversations_out is not None:
                 live_conversations_out[conversation_id] = conversation
             if recording_policy_denies(row, user_sync_enabled):
-                raise BatchPrivacyBlocked('recording_privacy_changed', conversation_id=conversation_id)
+                error = BatchPrivacyBlocked('recording_privacy_changed', conversation_id=conversation_id)
+                error.account_sync_disabled = (
+                    not user_sync_enabled
+                    and not redirected
+                    and row.get('private_cloud_sync_enabled') is True
+                    and not any(row.get(k) for k in ('deleted', 'discarded', 'uses_custom_stt', 'sync_merged_into'))
+                    and account_opted_out()
+                )
+                raise error
             if redirected and not conversation.exists:
                 raise BatchPrivacyBlocked('conversation_redirect_missing')
             if not row.get('deleted'):

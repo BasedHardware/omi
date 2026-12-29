@@ -91,8 +91,13 @@ class WalIndexInventory {
   /// [WalTrackedList.revision], it keys caches of pure filters over that list.
   int changes = 0;
 
+  /// Told each row that joins or leaves a tracked list or changes a persisted field, so a derived view
+  /// can reclassify those rows instead of reading the ledger again (see WalActiveSlices).
+  void Function(Wal)? onRowTouched;
+
   void _changed(Wal wal) {
     changes++;
+    onRowTouched?.call(wal);
     _dirty.add(wal);
     if (wal.status == WalStatus.uploaded) {
       _uploaded.add(wal);
@@ -212,6 +217,7 @@ class WalTrackedList extends ListBase<Wal> {
   void _register(Wal wal) {
     _identities.update(wal, (n) => n + 1, ifAbsent: () => 1);
     inventory.add(wal);
+    inventory.onRowTouched?.call(wal);
   }
 
   void _unregister(Wal wal) {
@@ -222,6 +228,7 @@ class WalTrackedList extends ListBase<Wal> {
       _identities[wal] = count - 1;
     }
     inventory.remove(wal);
+    inventory.onRowTouched?.call(wal);
   }
 
   @override
@@ -299,6 +306,7 @@ class WalTrackedList extends ListBase<Wal> {
         _identities[wal] = count - 1;
       }
       inventory._forget(wal);
+      inventory.onRowTouched?.call(wal);
       evicted++;
       return true;
     });

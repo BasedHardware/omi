@@ -15,6 +15,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/activity/needs_attention_section.dart';
+import 'package:omi/pages/conversation_capturing/capture_recovery_status.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
@@ -93,7 +94,7 @@ Widget _app(Widget child, {CaptureWedgeMonitor? monitor, NavigatorObserver? obse
         navigatorObservers: observer == null ? const [] : [observer],
         home: Scaffold(
           body: SingleChildScrollView(
-            child: NeedsAttentionSection(store: _emptyStore(), captureMonitor: monitor),
+            child: Column(children: [child, NeedsAttentionSection(store: _emptyStore(), captureMonitor: monitor)]),
           ),
         ),
       ),
@@ -124,6 +125,47 @@ void main() {
       );
 
   group('NeedsAttentionSection capture rows', () {
+    testWidgets('low space warns in Activity and live capture without pausing recording or retrying', (tester) async {
+      final monitor = _monitor();
+      addTearDown(monitor.dispose);
+      final pushes = _PushCounter();
+      final since = DateTime.now().subtract(const Duration(minutes: 1));
+      monitor.observeLowPhoneStorage(since);
+      expect(monitor.hasUnseenCaptureAttention.value, isTrue);
+      expect(monitor.visiblePrompt, isNull);
+      await tester.pumpWidget(_app(CaptureRecoveryStatus(monitor: monitor), monitor: monitor, observer: pushes));
+      expect(find.text('Storage almost full'), findsNWidgets(2));
+      expect(find.text('Phone Storage'), findsOneWidget);
+      expect(find.text('Recordings paused'), findsNothing);
+      expect(find.text('Phone storage full'), findsNothing);
+      monitor.markCaptureAttentionSeen();
+      monitor.observeLowPhoneStorage(since);
+      expect(monitor.hasUnseenCaptureAttention.value, isFalse);
+      final baseline = pushes.count;
+      await tester.tap(find.text('Offline Sync'));
+      expect(pushes.count, baseline + 1);
+    });
+
+    testWidgets('a real disk refusal takes precedence and the advisory clears on recovery', (tester) async {
+      final monitor = _monitor();
+      addTearDown(monitor.dispose);
+      monitor.observeLowPhoneStorage(DateTime.now().subtract(const Duration(hours: 1)));
+      await tester.pumpWidget(_app(const SizedBox(), monitor: monitor));
+      expect(find.text('Storage almost full'), findsOneWidget);
+      _seedStorage(monitor);
+      await tester.pump();
+      expect(find.text('Recordings paused'), findsOneWidget);
+      expect(find.text('Storage almost full'), findsNothing);
+      monitor.observeLowPhoneStorage(DateTime.now());
+      await tester.pump();
+      expect(find.text('Storage almost full'), findsOneWidget);
+      expect(find.text('Recordings paused'), findsNothing);
+      expect(monitor.visiblePrompt, isNull);
+      monitor.clearStorageAtRisk();
+      await tester.pump();
+      expect(find.byKey(const Key('activity_attention_storage')), findsNothing);
+    });
+
     testWidgets('storage at risk renders its row without an attempt count', (tester) async {
       final monitor = _monitor();
       addTearDown(monitor.dispose);
@@ -327,8 +369,11 @@ void main() {
       await tester.pumpWidget(_app(const SizedBox(), monitor: monitor));
       expect(find.byKey(const Key('activity_needs_attention')), findsOneWidget);
 
-      // Upload progress ends the stall row only; the storage row survives it.
+      // An unrelated completion cannot clear the warning before the inventory refresh.
       monitor.onUploadCompleted();
+      await tester.pump();
+      expect(find.byKey(const Key('activity_attention_upload_stalled')), findsOneWidget);
+      monitor.observeWalBacklog(pendingCount: 0, oldestPendingAt: null);
       await tester.pump();
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsNothing);
       expect(find.byKey(const Key('activity_attention_storage')), findsOneWidget);
@@ -379,12 +424,8 @@ void main() {
       storage.clearStorageAtRisk();
       expect(NeedsAttentionSection.hasContent(store, idle, storage), isFalse);
 
-      // A finished upload arms the silence threshold's freshness guard, so the
-      // stall case needs its own monitor.
-      final upload = _monitor();
-      addTearDown(upload.dispose);
-      _seedUploadStall(upload);
-      expect(NeedsAttentionSection.hasContent(store, idle, upload), isTrue);
+      _seedUploadStall(storage);
+      expect(NeedsAttentionSection.hasContent(store, idle, storage), isTrue);
     });
   });
 

@@ -1,19 +1,39 @@
 part of 'local_wal_sync.dart';
 
-/// Same switch for all SQLite mutation paths. The JSON store keeps its own
-/// deletion protocol. Never switch implementations partway through a pass.
-extension _WalCleanup on LocalWalSyncImpl {
-  static const killSwitchFlag = 'wal_worker_mutations_off';
-
-  bool get _workerCleanup {
-    if (!WalFileManager.sqliteIndexActive) return false;
-    try {
-      return !(_workerMutationsOff?.call() ?? AnalyticsManager().isBooleanFeatureEnabledCached(killSwitchFlag));
-    } catch (_) {
-      return true;
+// Non-worker stores verify at the last yield before their generation/lease checks.
+Future<FileStat?> _verifiedCopy(File file, Wal wal) async {
+  final expected = wal.custodyDigest;
+  if (wal.needsAudioProofForCleanup || expected == null) return null;
+  try {
+    final type = await FileSystemEntity.type(file.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) {
+      final stamp = await file.stat();
+      return stamp.type == type ? stamp : null;
     }
+    if (type != FileSystemEntityType.file) return null;
+    final before = await file.stat();
+    final reader = await file.open();
+    Digest? digest;
+    try {
+      final sink = sha256.startChunkedConversion(ChunkedConversionSink<Digest>.withCallback((d) => digest = d.single));
+      while (true) {
+        final chunk = await reader.read(65536);
+        if (chunk.isEmpty) break;
+        sink.add(chunk);
+      }
+      sink.close();
+    } finally {
+      await reader.close();
+    }
+    final after = await file.stat();
+    if (expected != wal.custodyDigest || wal.needsAudioProofForCleanup || digest.toString() != expected) return null;
+    return sameWalFile(before, after) ? after : null;
+  } on FileSystemException {
+    return null;
   }
+}
 
+extension _WalCleanup on LocalWalSyncImpl {
   /// Playback copies are never custody, so they age out (and rows whose file is gone are dropped)
   /// under every policy, including "Always" and the legacy sweep: a policy change never strands one.
   Future<int> _prunePlaybackCopies() async {
@@ -26,7 +46,7 @@ extension _WalCleanup on LocalWalSyncImpl {
     if (copies.isEmpty) return 0;
     final cutoff = _now().millisecondsSinceEpoch ~/ 1000 - LocalAudioRetention.defaultDays * Duration.secondsPerDay;
     final doomed = <Wal>[];
-    if (_workerCleanup && _playbackCopyPathOverride == null) {
+    if (_useSqliteWorker && _playbackCopyPathOverride == null) {
       final recent = copies.where((wal) => wal.timerStart + wal.seconds > cutoff).toList();
       final present = await _probeCopies(recent, generation, existenceOnly: true);
       if (!_isCurrent(generation)) return 0;
@@ -61,6 +81,15 @@ extension _WalCleanup on LocalWalSyncImpl {
   Future<Map<Wal, int>> _probeCopies(List<Wal> copies, int generation, {bool existenceOnly = false}) async {
     final sizes = HashMap<Wal, int>.identity();
     if (copies.isEmpty) return sizes;
+    if (!existenceOnly && (!_useSqliteWorker || _walFileLengthOverride != null)) {
+      for (var i = 0; i < copies.length && _isCurrent(generation); i++) {
+        if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
+        final wal = copies[i];
+        final length = await (_walFileLengthOverride ?? _walFileLength)(wal);
+        if (length != null) sizes[wal] = length;
+      }
+      return sizes;
+    }
     final documents = (await getApplicationDocumentsDirectory()).path;
     String? cache;
     for (var start = 0; start < copies.length && _isCurrent(generation); start += 100) {
@@ -167,7 +196,13 @@ extension _WalCleanup on LocalWalSyncImpl {
             }
             batch.add(wal);
             keys.add(walRowKey(wal));
-            rows.add([fullPath, fileKey, wal.liveFileWriteId, authorized]);
+            rows.add([
+              fullPath,
+              fileKey,
+              wal.liveFileWriteId,
+              authorized,
+              if (!purge && !wal.playbackCopy) ...[wal.custodyDigest, DateTime.now().microsecondsSinceEpoch]
+            ]);
             counts[fileKey] = refs;
           }
           // Path resolution and receipt checks can yield to a new writer or lease.

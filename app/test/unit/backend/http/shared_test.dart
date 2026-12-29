@@ -193,6 +193,7 @@ void main() {
 
       final response = await refreshAndReplayAfter401(
         firstResponse: http.StreamedResponse(_abortedResponseBody(), HttpStatus.unauthorized),
+        sentAuthorization: null,
         statusCode: (value) => value.statusCode,
         disposeUnauthorizedResponse: drainStreamedResponseForTesting,
         replay: () async {

@@ -15,6 +15,7 @@ from database.batch_pipeline_delivered_share import (
     delivered_share_page,
     delivery_stamp,
 )
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.batch_pipeline import delivered_share as module
 
 NOW = 2_000_000_000.0
@@ -37,7 +38,7 @@ class PageQuery:
         return PageQuery(self.client, self.filters, value, self.projection)
 
     def stream(self, *, timeout, retry):
-        assert timeout == 10 and retry is None
+        assert timeout == 10 and retry is FIRESTORE_NO_RETRY
         self.client.calls.append((self.filters, self.page, self.projection))
         if self.client.fail:
             raise RuntimeError('synthetic page failure')

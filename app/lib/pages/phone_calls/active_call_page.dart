@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -90,7 +92,8 @@ class _ActiveCallPageState extends State<ActiveCallPage> {
           // A pushed page: the leading back control minimizes the call by stepping back one page,
           // exactly like system back and the iOS edge swipe (the call keeps running and the call
           // banner returns here). Hidden once the call is over, when the page closes itself.
-          appBar: AppBar(
+          appBar: OmiPageBar(
+            isStep: true,
             automaticallyImplyLeading: false,
             leading: isCallInProgress
                 ? OmiBackButton(
@@ -103,37 +106,40 @@ class _ActiveCallPageState extends State<ActiveCallPage> {
           ),
           body: SafeArea(
             top: false,
-            child: Column(
-              children: [
-                _CallInfoHeader(
-                  contactName: provider.contactName,
-                  phoneNumber: provider.remoteNumber ?? '',
-                  duration: provider.callDuration,
-                  state: provider.callState,
-                ),
-                const SizedBox(height: 16),
-                // Transcription status indicator
-                if (provider.callState == PhoneCallState.active)
-                  _TranscriptionStatusIndicator(status: provider.transcriptionStatus),
-                Expanded(
-                  child: _LiveTranscriptView(
-                    segments: provider.transcriptSegments,
-                    getSpeakerLabel: provider.getSpeakerLabel,
-                    status: provider.transcriptionStatus,
+            child: OmiReadableWidth(
+              maxWidth: OmiPaneGeometry.readableWidth,
+              child: Column(
+                children: [
+                  _CallInfoHeader(
+                    contactName: provider.contactName,
+                    phoneNumber: provider.remoteNumber ?? '',
+                    duration: provider.callDuration,
+                    state: provider.callState,
                   ),
-                ),
-                _CallControls(
-                  state: provider.callState,
-                  isMuted: provider.isMuted,
-                  isSpeakerOn: provider.isSpeakerOn,
-                  onMuteToggle: provider.toggleMute,
-                  onSpeakerToggle: provider.toggleSpeaker,
-                  onEndCall: () => provider.endCall(),
-                  onKeypad: () => _showDtmfDialpad(context, provider),
-                  onAudioRoute: () => _showAudioRoutePicker(context, provider),
-                ),
-                const SizedBox(height: OmiSpacing.xxl),
-              ],
+                  const SizedBox(height: 16),
+                  // Transcription status indicator
+                  if (provider.callState == PhoneCallState.active)
+                    _TranscriptionStatusIndicator(status: provider.transcriptionStatus),
+                  Expanded(
+                    child: _LiveTranscriptView(
+                      segments: provider.transcriptSegments,
+                      getSpeakerLabel: provider.getSpeakerLabel,
+                      status: provider.transcriptionStatus,
+                    ),
+                  ),
+                  _CallControls(
+                    state: provider.callState,
+                    isMuted: provider.isMuted,
+                    isSpeakerOn: provider.isSpeakerOn,
+                    onMuteToggle: provider.toggleMute,
+                    onSpeakerToggle: provider.toggleSpeaker,
+                    onEndCall: () => provider.endCall(),
+                    onKeypad: () => _showDtmfDialpad(context, provider),
+                    onAudioRoute: () => _showAudioRoutePicker(context, provider),
+                  ),
+                  const SizedBox(height: OmiSpacing.xxl),
+                ],
+              ),
             ),
           ),
         );
@@ -279,7 +285,9 @@ class _TranscriptBubble extends StatelessWidget {
       child: Align(
         alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
+          constraints: BoxConstraints(
+            maxWidth: math.min(MediaQuery.sizeOf(context).width, OmiPaneGeometry.readableWidth) * 0.75,
+          ),
           child: Column(
             crossAxisAlignment: isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             children: [

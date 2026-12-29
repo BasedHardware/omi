@@ -1,6 +1,9 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from pydantic import ValidationError
 
 import database.daily_summaries as daily_summaries_db
 import database.memories as memories_db
@@ -235,3 +238,25 @@ def test_heartbeat_fills_a_missing_time_zone_once_and_then_trusts_the_flag():
     key, value = patches['set_generic_cache'].call_args.args[:2]
     assert key == 'desktop_usage_time_zone_known:u1'
     assert value == {'time_zone': 'UTC'}
+
+
+def test_unsent_day_retried_later_is_accepted_but_impossible_dates_are_not():
+    today = datetime.now(timezone.utc).date()
+
+    def request(day):
+        return users_router.DesktopDailyUsageRequest(
+            date=day,
+            timezone='UTC',
+            client_device_id='macos_abc123',
+            watching_seconds=10,
+            listening_seconds=0,
+            proactive_cards_shown=0,
+            proactive_cards_acted=0,
+            ptt_turns=0,
+        )
+
+    assert request((today - timedelta(days=9)).isoformat())
+    # Future days, and the year a non-Gregorian system calendar would produce.
+    for day in ((today + timedelta(days=4)).isoformat(), f'{today.year + 543}-01-01', '1448-07-12'):
+        with pytest.raises(ValidationError):
+            request(day)

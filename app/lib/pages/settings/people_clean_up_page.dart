@@ -34,7 +34,7 @@ class _PeopleCleanUpPageState extends State<PeopleCleanUpPage> {
     final targets = _candidates.where((p) => _ticked.contains(p.id)).toList();
     // No spinner: the confirmation is the wait, and the button must not spin behind it.
     final ok = await confirmAndDeletePeople(context, provider, targets);
-    if (ok && mounted) Navigator.of(context).pop();
+    if (ok && mounted) omiPop(context);
   }
 
   @override
@@ -45,7 +45,7 @@ class _PeopleCleanUpPageState extends State<PeopleCleanUpPage> {
     final allTicked = _candidates.isNotEmpty && tickedCount == _candidates.length;
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(l10n.cleanUpTitle),
         actions: [

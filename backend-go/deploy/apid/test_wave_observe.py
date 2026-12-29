@@ -85,6 +85,31 @@ def test_at_100_the_incumbent_classes_and_arm_come_from_the_baseline():
     assert observe('receipts-wait', [], weight=100, baseline=full)['baseline'] == full['baseline']
 
 
+def test_at_100_leftover_python_answers_add_to_the_baseline_classes():
+    path = '/v2/sync-local-files/receipts/wait'
+    before = observe('receipts-wait', [entry('POST', 200, path, BACKEND), entry('POST', 429, path, BACKEND)])
+    # The leftover's URL differs, so no URL pairs and the route is judged by status class.
+    full = observe('receipts-wait', [entry('POST', 429, path), entry('POST', 200, f'{path}?guarded', BACKEND)],
+                   weight=100, baseline=before)
+    route = full['parity']['routes'][f'POST {path}']
+    assert (route['level'], route['mismatches'], route['incumbent_classes']) == ('pattern', 0, ['2xx', '4xx'])
+
+
+def test_at_100_a_leftover_on_the_same_url_is_neither_a_pair_nor_the_next_baseline():
+    path = '/v2/sync-local-files/receipts/wait'
+    before = observe('receipts-wait', [entry('POST', 200, path, BACKEND), entry('POST', 429, path, BACKEND)])
+    entries = [entry('POST', 429, path), entry('POST', 200, path, BACKEND, '9.000s')]
+    full = observe('receipts-wait', entries, weight=100, baseline=before)
+    route = full['parity']['routes'][f'POST {path}']
+    assert (route['level'], route['mismatches']) == ('pattern', 0)
+    # A later 100% window keeps the last ramp stage as its reference, not this window's leftover.
+    again = observe('receipts-wait', entries, weight=100, baseline=full)
+    assert again['baseline'] == full['baseline'] and again['baseline']['requests'] == 2
+    # A class Python never answered still counts against Go.
+    broken = observe('receipts-wait', [entry('POST', 503, path), *entries], weight=100, baseline=before)
+    assert broken['parity']['routes'][f'POST {path}']['mismatches'] == 1
+
+
 def test_methods_no_wave_route_serves_count_as_foreign_on_the_canary_arm_only():
     obs = observe('receipts-wait', [
         entry('GET', 405, '/v2/sync-local-files/receipts/wait'),

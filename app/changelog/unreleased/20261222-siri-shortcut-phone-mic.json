@@ -1,0 +1,4 @@
+{
+  "change": "The \"Start listening with Omi\" shortcut records with your iPhone microphone when no Omi device is connected",
+  "platforms": ["ios"]
+}

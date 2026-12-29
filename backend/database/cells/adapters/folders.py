@@ -8,6 +8,7 @@ import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
 
+from database.folders import copy_ids, counts_in_folder, filed_by_source, with_copies
 from database.ports.base import MutationConflict, Page
 from database.ports.folders import FolderCreate, FolderEntity, FolderUpdate, SYSTEM_FOLDERS
 
@@ -178,6 +179,8 @@ class CellFolders(Repo):
     def conversations_in_folder(
         self, folder_id: str, *, limit: int = 100, offset: int = 0, include_discarded: bool = False
     ) -> list[dict]:
+        from database.conversations import is_visible_conversation
+
         where = "jsonb_typeof(doc->'folder_id')='string' AND doc->>'folder_id'=%s"
         if not include_discarded:
             where += " AND doc->'discarded'='false'::jsonb"
@@ -186,10 +189,14 @@ class CellFolders(Repo):
             where,
             [folder_id],
             order='q_created_at DESC, entity_id COLLATE "C"',
-            limit=limit,
-            offset=offset,
         )
-        return [{**row, 'id': eid} for eid, row in rows if not row.get('deleted')]
+        # Offsets count visible rows, as in the Firestore adapter.
+        visible = [
+            {**row, 'id': eid}
+            for eid, row in with_copies(rows, self.store.state['conversations'], folder_id, set())
+            if is_visible_conversation(row, include_discarded=include_discarded, presentation=True)
+        ]
+        return visible[offset : offset + limit]
 
     @atomic
     def refresh_conversation_count(
@@ -198,9 +205,17 @@ class CellFolders(Repo):
         digest, prior = self.receipt(mutation_id, 'folders.count', folder_id)
         if prior is not None:
             return prior
-        count = sum(
-            row.get('folder_id') == folder_id and row.get('discarded') is False
-            for row in self.store.state['conversations'].values()
+        conversations = self.store.state['conversations']
+        filed = [row for row in conversations.values() if row.get('folder_id') == folder_id]
+        copies = {
+            cid: conversations[cid]
+            for row in filed
+            if row.get('discarded') is False
+            for cid in copy_ids(row)
+            if cid in conversations
+        }
+        count = sum(counts_in_folder(row) for row in filed) + sum(
+            counts_in_folder(copy) and filed_by_source(copy, folder_id) for copy in copies.values()
         )
         row = self.store.state['folders'].get(folder_id)
         if row is not None:

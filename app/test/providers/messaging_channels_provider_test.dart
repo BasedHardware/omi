@@ -203,22 +203,18 @@ void main() {
       await provider.load();
       expect(provider.links, hasLength(1));
 
-      provider.clearUserData();
-      expect(provider.links, isEmpty);
-      expect(provider.linksLoaded, isFalse);
-      expect(provider.configLoaded, isFalse);
-
+      provider.dispose();
       backend.links = [];
-      await provider.load();
+      final next = backend.provider();
+      await next.load();
+      expect(next.links, isEmpty);
       expect(backend.count('GET', 'v1/messaging/links'), 2, reason: 'the cache belonged to the previous account');
 
       backend.links = [linkJson(id: linkIdTelegram, channel: 'telegram')];
-      provider.clearUserData();
-      final stale = provider.refreshLinks();
-      provider.clearUserData();
+      final stale = next.refreshLinks();
+      next.dispose();
       await stale;
-      expect(provider.links, isEmpty);
-      expect(provider.linksLoaded, isFalse);
+      expect(next.links, isEmpty);
     });
 
     test(

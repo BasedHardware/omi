@@ -10,26 +10,29 @@ import (
 
 func stage(state FairState) string {
 	if value, ok := state.Fields["stage"].(string); ok {
-		switch value {
-		case "none", "warning", "throttle", "restrict":
-			return value
-		}
+		return value
 	}
 	return "none"
 }
 
 func (s service) flagged(ctx context.Context, call apix.Call, req request) (apix.Output, error) {
-	users := make([]map[string]any, 0)
+	var rows []map[string]any
+	var err error
 	if req.attributes.Stage != "unknown" {
-		rows, err := s.ports.FairUse.Flagged(ctx, call, req.attributes.Stage, req.limit)
+		rows, err = s.ports.FairUse.Flagged(ctx, call, req.attributes.Stage, req.limit)
 		if err != nil {
 			return apix.Output{}, unavailable("Fair-use state unavailable")
 		}
-		for _, row := range rows {
-			projected := fairStateFields(row)
-			projected["uid"], projected["id"] = row["uid"], row["id"]
-			users = append(users, projected)
-		}
+	}
+	return s.flaggedOutput(rows)
+}
+
+func (s service) flaggedOutput(rows []map[string]any) (apix.Output, error) {
+	users := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		projected := fairStateFields(row)
+		projected["uid"], projected["id"] = row["uid"], row["id"]
+		users = append(users, projected)
 	}
 	return output(map[string]any{"users": users, "fair_use_enabled": s.cfg.FairUseEnabled})
 }
@@ -61,6 +64,16 @@ func (s service) caseDetail(ctx context.Context, call apix.Call, req request) (a
 	body := fairEventFields(event)
 	body["uid"], body["event_id"] = req.target.String(), req.locator.EventID
 	return output(body)
+}
+
+func invalidFairResponse() (apix.Output, error) {
+	return apix.Output{Status: 500, Reason: reasonUnavailable, Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}, Raw: []byte("Internal Server Error")}, nil
+}
+
+func invalidField(row map[string]any, key string) bool {
+	_, exists := row[key]
+	_, valid := row[key].(string)
+	return exists && !valid
 }
 
 func (s service) publicCase(ctx context.Context, call apix.Call, req request) (apix.Output, error) {
@@ -119,10 +132,10 @@ func (s service) statusBody(ctx context.Context, call apix.Call, uid TargetUID, 
 	}
 	return map[string]any{
 		"stage": stage(fair), "case_ref": ref, "message": fairMessage(stage(fair), ref),
-		"speech_hours_today": hours(speech.Daily), "speech_hours_3day": hours(speech.ThreeDay), "speech_hours_weekly": hours(speech.Weekly),
-		"limits": map[string]float64{"daily_hours": hours(cfg.DailyMS), "three_day_hours": hours(cfg.ThreeDayMS), "weekly_hours": hours(cfg.WeeklyMS)},
-		"usage_pct": map[string]float64{"daily": percent(speech.Daily, cfg.DailyMS),
-			"three_day": percent(speech.ThreeDay, cfg.ThreeDayMS), "weekly": percent(speech.Weekly, cfg.WeeklyMS)},
+		"speech_hours_today": apix.Float(hours(speech.Daily)), "speech_hours_3day": apix.Float(hours(speech.ThreeDay)), "speech_hours_weekly": apix.Float(hours(speech.Weekly)),
+		"limits": map[string]apix.Float{"daily_hours": apix.Float(hours(cfg.DailyMS)), "three_day_hours": apix.Float(hours(cfg.ThreeDayMS)), "weekly_hours": apix.Float(hours(cfg.WeeklyMS))},
+		"usage_pct": map[string]apix.Float{"daily": apix.Float(percent(speech.Daily, cfg.DailyMS)),
+			"three_day": apix.Float(percent(speech.ThreeDay, cfg.ThreeDayMS)), "weekly": apix.Float(percent(speech.Weekly, cfg.WeeklyMS))},
 		"dg_budget": dg,
 	}
 }
@@ -140,7 +153,7 @@ func rounded(value float64, places int) float64 {
 func hours(ms int64) float64 { return rounded(float64(ms)/3600000, 2) }
 
 func percent(used, limit int64) float64 {
-	if limit <= 0 {
+	if limit == 0 {
 		return 0
 	}
 	return rounded(float64(used)/float64(limit)*100, 1)
@@ -221,7 +234,7 @@ func fairMessage(current, ref string) string {
 	case "warning":
 		return "Your usage is higher than typical. Omi is designed for personal conversations. If non-personal content transcription continues, your service may be adjusted." + note
 	case "throttle":
-		return "Your transcription quality has been temporarily reduced due to high non-personal usage. This will reset automatically. Contact support at team@basedhardware.com if you believe this is an error. Please quote your case reference when contacting support." + note
+		return "Your account is flagged for high non-personal usage. Your transcription is not limited right now. If this continues, cloud transcription may be limited. Contact support at team@basedhardware.com if you believe this is an error. Please quote your case reference when contacting support." + note
 	case "restrict":
 		return "Your cloud transcription is temporarily limited. On-device transcription continues normally. Contact support at team@basedhardware.com to discuss your usage and resolve this. Please quote your case reference when contacting support." + note
 	default:

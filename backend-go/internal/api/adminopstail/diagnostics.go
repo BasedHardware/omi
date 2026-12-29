@@ -19,30 +19,35 @@ const (
 	retentionMS  = 30 * 86400000
 )
 
-func (q *request) device(body []byte) *apix.Error {
-	var wire struct {
-		Bundle *string `json:"bundle_base64"`
+func (q *request) device(in apix.Input) *apix.Error {
+	obj, err := apix.ModelObject(in)
+	if err != nil {
+		return bundleError(err)
 	}
-	if json.Unmarshal(body, &wire) != nil || wire.Bundle == nil || len(*wire.Bundle) > 5600000 {
-		return invalid()
+	value, present := obj["bundle_base64"]
+	loc := []any{"body", "bundle_base64"}
+	if !present {
+		return apix.Invalid(apix.Issue{Type: "missing", Loc: loc, Msg: "Field required", Input: obj})
 	}
-	if len(*wire.Bundle) > encodedLimit {
+	encoded, ok := value.(string)
+	if !ok {
+		return apix.Invalid(apix.Issue{Type: "string_type", Loc: loc, Msg: "Input should be a valid string", Input: value})
+	}
+	if utf8.RuneCountInString(encoded) > encodedLimit {
 		return fault(413, "Diagnostics bundle is too large")
 	}
-	data, err := base64.StdEncoding.DecodeString(*wire.Bundle)
-	if err != nil || strings.ContainsAny(*wire.Bundle, "\r\n") {
+	if len(encoded) != utf8.RuneCountInString(encoded) {
+		return errBundleInternal
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || strings.ContainsAny(encoded, "\r\n") {
 		return fault(400, "Invalid base64 diagnostics bundle")
 	}
 	if len(data) > bundleLimit {
 		return fault(413, "Diagnostics bundle is too large")
 	}
-	var doc any
-	if !utf8.Valid(data) || json.Unmarshal(data, &doc) != nil {
-		return fault(400, "Diagnostics bundle must be JSON")
-	}
-	version := object(doc)["schema_version"]
-	if version != float64(2) && version != float64(3) {
-		return fault(400, "Unsupported diagnostics schema")
+	if problem := validateBundle(data); problem != nil {
+		return problem
 	}
 	q.payload = data
 	return nil

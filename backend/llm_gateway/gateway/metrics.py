@@ -73,7 +73,13 @@ REQUEST_REJECTIONS_TOTAL = Counter(
 )
 
 # A zero must be scraped before the first rejection for increase() to see it.
-for _surface in ('openai_chat_completions', 'openai_embeddings', 'openrouter_systemone', 'anthropic_messages'):
+for _surface in (
+    'openai_chat_completions',
+    'openai_responses',
+    'openai_embeddings',
+    'openrouter_systemone',
+    'anthropic_messages',
+):
     REQUEST_REJECTIONS_TOTAL.labels(api_surface=_surface, error_class='invalid_request')
 
 LUNA_UNSUPPORTED_PARAMS_DROPPED_TOTAL = Counter(
@@ -147,6 +153,19 @@ ESTIMATED_COST_MICRO_USD_TOTAL = Counter(
     'llm_gateway_estimated_cost_micro_usd_total',
     'Rate-card estimated Omi cost on newly persisted attempts, never invoice-backed savings',
     [*_SPEND_LABELS, 'rate_card_id'],
+)
+
+SPOKEN_DATE_ATTEMPTS = Counter(
+    'llm_gateway_spoken_task_dates_attempts_total',
+    'Omi-paid spoken date provider attempts recorded in the ledger, by pricing coverage',
+    ['pricing'],
+)
+# Expose both zeroes before the first scrape so increase() sees the first attempt.
+SPOKEN_DATE_ATTEMPTS.labels(pricing='priced')
+SPOKEN_DATE_ATTEMPTS.labels(pricing='unpriced')
+SPOKEN_DATE_COST = Counter(
+    'llm_gateway_spoken_task_dates_cost_micro_usd_total',
+    'Estimated Omi spend on spoken task dates from priced ledger attempts, in micro USD',
 )
 
 MARGIN_ATTEMPTS_TOTAL = Counter(
@@ -523,6 +542,7 @@ def observe_accounted_spend(event: AccountingEvent) -> None:
             if event.api_surface
             in {
                 'openai_chat_completions',
+                'openai_responses',
                 'openai_embeddings',
                 'openai_images_generations',
                 'openrouter_systemone',
@@ -573,6 +593,10 @@ def observe_accounted_spend(event: AccountingEvent) -> None:
         ESTIMATED_COST_MICRO_USD_TOTAL.labels(**labels, rate_card_id=_bounded(event.rate_card_id or 'unknown')).inc(
             max(price, 0)
         )
+    if event.payer == 'omi' and event.feature == 'spoken_task_dates':
+        SPOKEN_DATE_ATTEMPTS.labels(pricing='priced' if price is not None else 'unpriced').inc()
+        if price is not None:
+            SPOKEN_DATE_COST.inc(max(price, 0))
     if event.payer == 'omi' and event.lane_id in margin_attribution.LANES:
         margin = {
             'lane_id': event.lane_id,

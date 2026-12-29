@@ -116,12 +116,19 @@ type Request struct {
 	// Modulate route uses the managed credential even for enrolled BYOK owners.
 	UseOwnerKey bool
 	OwnerKey    string
+	// Job resumes a Soniox job this chunk already paid for. ChunkKey and Reservation
+	// name the grant a new job is saved under, so that a lost worker's can be resumed.
+	Job, ChunkKey, Reservation string
+	// FinalTry forbids another create even after a rate limit.
+	FinalTry bool
 }
 
 // Transcript is the vendor-normalized result in memory.
 type Transcript struct {
-	Utterances []Utterance
-	Language   string
+	// AudioDurationMS comes only from the completed provider reply, never the request.
+	AudioDurationMS float64 `json:"-"`
+	Utterances      []Utterance
+	Language        string
 	// Release removes reserved vendor staging only after a durable receipt.
 	Release func() `json:"-"`
 }
@@ -134,6 +141,9 @@ type Utterance struct {
 	Speaker string
 	// SpeakerFallback identifies turns for which vendor diarization is incomplete.
 	SpeakerFallback bool
+	// Language is what the vendor reported, or "". Transcript.Language falls back
+	// to the requested language and cannot tell the two apart.
+	Language string
 }
 
 // Transcribe runs or reuses the stable operation for step. An unresolved

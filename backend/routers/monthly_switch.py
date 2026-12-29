@@ -22,7 +22,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 UNAVAILABLE = "Switching to monthly is not available for this subscription."
-LOCK_TTL_SECONDS = monthly_switch.LOCK_TTL_SECONDS
 
 
 class MonthlySwitchRequest(BaseModel):
@@ -37,7 +36,7 @@ def _lock_key(uid: str) -> str:
 
 def try_acquire_lock(uid: str, token: str) -> bool:
     """One switch per user at a time: two taps never charge twice. Redis errors propagate (no lock, no charge)."""
-    return redis_db.r.set(_lock_key(uid), token, ex=LOCK_TTL_SECONDS, nx=True) is not None
+    return monthly_switch.try_acquire_lock(uid, token)
 
 
 def release_lock(uid: str, token: str) -> None:

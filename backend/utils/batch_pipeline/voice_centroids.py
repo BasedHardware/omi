@@ -105,9 +105,14 @@ def extract(
         label, start, end = turn['speaker'], float(turn['start']), float(turn['end'])
         if not isinstance(label, str) or not re.fullmatch(r'SPEAKER_[0-9]{2,3}', label):
             raise ValueError('invalid original voice label')
-        if not math.isfinite(start) or not math.isfinite(end) or not 0 <= start < end <= frames / RATE + 0.001:
+        if not math.isfinite(start) or not math.isfinite(end) or not 0 <= start < end:
             raise ValueError('invalid diarization clocks')
-        by_label.setdefault(label, []).append((round(start * RATE), min(frames, round(end * RATE))))
+        if end > frames / RATE + 0.001 and (not exclude_labels or label not in exclude_labels):
+            raise ValueError('invalid diarization clocks')
+        # Excluded turns can veto overlapping samples only inside this recording.
+        spans = by_label.setdefault(label, [])
+        if start < frames / RATE:
+            spans.append((round(start * RATE), round(min(end, frames / RATE) * RATE)))
     if len(by_label) > MAX_LABELS:
         raise ValueError('voice evidence label budget')
     merged = {}

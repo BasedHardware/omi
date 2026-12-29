@@ -148,7 +148,9 @@ def user_snapshot(uid, client, fields=None):
                 _event('request_read_dedupe', 'snapshot_miss')
                 projection = ['subscription', 'byok', 'stripe_customer_id', 'stripe_renewal_state', PROMO_FIELD]
                 if observe:
-                    projection.extend(['cloud_admission_grace', 'support_transcription_credit'])
+                    projection.extend(
+                        ['cloud_admission_grace', 'support_transcription_credit', 'first_device_paired_at']
+                    )
                 holder.values[key] = client.collection('users').document(uid).get(projection)
                 if observe and observation is not None:
                     observation[1].append(holder.values[key])

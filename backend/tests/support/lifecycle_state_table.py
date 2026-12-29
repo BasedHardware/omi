@@ -103,6 +103,7 @@ def writers(machine, *fields):
 SUMMARY_REFUSAL_WRITERS = (
     Writer('utils/sync/assignment.py', '_donor_redirect_patch'),
     Writer('database/conversations.py', 'update_conversation_title'),
+    Writer('database/conversations.py', 'update_conversation_summary._update'),
     Writer('database/conversation_mutations.py', '_apply_operation'),
     Writer('database/chat_edits.py', 'apply_update.apply'),
     Writer('database/chat_edits.py', 'restore.apply'),

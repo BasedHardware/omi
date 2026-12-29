@@ -9,7 +9,7 @@
   The VAD close already runs every 20 s before first speech; this shortens the
   post-speech VAD wait from 45 s to 20 s (the trailing `vad` trigger was
   ~12–18k closes/24 h, about 100 h/day less connected Soniox time).
-- **Japanese batch routing:** the prod route table `ja-modulate-1218` removes
+- **Japanese batch routing:** the prod route table (then `ja-modulate-1218`) removes
   the explicit `ja` Soniox-first row, so Japanese uses the Modulate-first
   `gpu_unsupported` row (Soniox failover) like other languages Parakeet cannot
   serve. `BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED=false` still serves the previous

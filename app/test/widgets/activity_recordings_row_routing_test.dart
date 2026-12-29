@@ -119,6 +119,10 @@ class _User extends ChangeNotifier implements UserProvider {
   @override
   bool get privateCloudSyncEnabled => false;
   @override
+  bool get privateCloudSyncKnown => true;
+  @override
+  bool get privateCloudSyncSaving => false;
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -225,6 +229,21 @@ void main() {
     _auth.currentUser = const AuthUserSnapshot(uid: 'owner-a');
     AuthService.instance.markAuthenticatedUser('owner-a');
   });
+
+  for (final (count, title) in [(1, '1 recording needs attention'), (2, '2 recordings need attention')]) {
+    testWidgets('Activity wraps $title at accessibility sizes', (tester) async {
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 3.1;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _openActivity(tester, _Sync(List.generate(count, (_) => _phone())));
+      final text = tester.widget<Text>(find.descendant(of: find.byKey(_row), matching: find.text(title)));
+      expect(text.maxLines, isNull);
+      expect(text.overflow, isNot(TextOverflow.ellipsis));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final multi in [true, false]) {
     final layout = multi ? 'multi-file' : 'single-file';

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from database.batch_engine_pin import EnginePin
 from tests.unit.test_record_wal_handoff import ROW_PATH, UID, world  # noqa: F401
 from utils.batch_pipeline import live_upload as live
 
@@ -141,7 +142,7 @@ async def test_expired_go_replay_cannot_open_python_custody(world, monkeypatch):
     world.client.rows['users', UID, 'sync_content_ledger_dev', 'synthetic-upload'] = {'engine': 'go'}
     replay = AsyncMock(return_value=live._pending(live.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN))
     monkeypatch.setattr(live, '_external_replay', replay)
-    response = await world.upload(audio_end_seconds=time.time() - 3601, replay_pin=object())
+    response = await world.upload(audio_end_seconds=time.time() - 3601, replay_pin=EnginePin('go', 1))
     assert response.status_code == 409
     replay.assert_awaited_once()
     assert not world.bucket.rows and not world.rows('wal_handoffs')

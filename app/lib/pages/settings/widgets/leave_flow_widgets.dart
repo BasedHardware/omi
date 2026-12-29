@@ -109,7 +109,8 @@ class _LeaveFlowStepScaffoldState extends State<LeaveFlowStepScaffold> {
         onTap: () => FocusScope.of(context).unfocus(),
         child: Scaffold(
           backgroundColor: OmiColors.surface0,
-          appBar: AppBar(
+          appBar: OmiPageBar(
+            isStep: true,
             leading: OmiBackButton(onPressed: canPop ? null : () {}),
             title: _StepIndicator(step: step, count: stepCount),
           ),

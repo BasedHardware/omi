@@ -161,7 +161,11 @@ func scanCards(tx docstore.TenantReadTx, scan docstore.GroupScan, cursor cardCur
 		if err != nil {
 			return developer.Page{}, err
 		}
-		if w.consume(rows) {
+		cards, err := w.cards(tx, rows)
+		if err != nil {
+			return developer.Page{}, err
+		}
+		if w.consume(cards) {
 			break
 		}
 		if len(rows) < scan.Limit {
@@ -191,24 +195,54 @@ func cardStamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }
 
-func (w *cardWindow) consume(rows []docstore.ScanRow) bool {
-	for _, r := range rows {
+type card struct {
+	docstore.ScanRow
+	body    developer.Document
+	visible bool
+}
+
+// cards projects a window's rows and reads the deletion markers of the visible ones in the same
+// snapshot: a deleted conversation whose row still exists is hidden, not a taken slot.
+func (w *cardWindow) cards(tx docstore.TenantReadTx, rows []docstore.ScanRow) ([]card, error) {
+	cards := make([]card, len(rows))
+	var ids []string
+	var checked []int
+	for i, r := range rows {
+		body, visible := w.project(r, w.now)
+		cards[i] = card{r, body, visible}
+		if visible {
+			ids, checked = append(ids, rowID(r.Path)), append(checked, i)
+		}
+	}
+	markers, err := tx.GetMany("deleted_conversations", ids)
+	if err != nil {
+		return nil, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Conversations temporarily unavailable"}
+	}
+	for i, marker := range markers {
+		if marker.Exists {
+			cards[checked[i]].visible = false
+		}
+	}
+	return cards, nil
+}
+
+func (w *cardWindow) consume(cards []card) bool {
+	for _, r := range cards {
 		ts, ok := r.Fields["created_at"].(time.Time)
 		if !ok {
 			w.last = cardPosition{}
 			return true
 		}
-		body, visible := w.project(r, w.now)
-		if visible && w.seen == w.limit {
+		if r.visible && w.seen == w.limit {
 			w.last = w.visibleLast
 			return true
 		}
 		w.last = cardPosition{Stamp: cardStamp(ts), ID: rowID(r.Path)}
-		if visible {
+		if r.visible {
 			w.seen++
 			w.visibleLast = w.last
-			if body != nil {
-				w.page.Rows = append(w.page.Rows, body)
+			if r.body != nil {
+				w.page.Rows = append(w.page.Rows, r.body)
 			}
 		}
 	}

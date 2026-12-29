@@ -1,4 +1,4 @@
-"""One bounded record per final 503 on ``POST /v2/capture-receipts/upload``.
+"""Response markers and structured stdout for final sync upload refusals.
 
 SCA-7276. The receipt upload route answers two kinds of 503 under the same body:
 designed custody waits that ``designed_refusal`` already marks, and unmarked
@@ -18,8 +18,13 @@ recording ids, headers, bodies and audio are never emitted.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
+from collections.abc import Iterable
+from typing import Any
+
+from omi_logging import trace_context
 
 EVENT = 'capture_receipt_upload_503'
 ROUTE = '/v2/capture-receipts/upload'
@@ -51,19 +56,14 @@ def rebranch(answer: object, branch: object) -> None:
         setattr(answer, MARKER_ATTR, (marker[0], bounded(branch), marker[2]))
 
 
-def record_final_503(answer: object) -> None:
-    """Write the one event for the final answer, marked or not. Never raises."""
-    reason, branch, memo = getattr(answer, MARKER_ATTR, (UNKNOWN, '-', '-'))
-    event = {
-        'event': EVENT,
-        'message': EVENT,
-        'route': ROUTE,
-        'status_code': 503,
-        'reason': reason,
-        'branch': branch,
-        'memo': memo,
-        'severity': 'INFO',
-    }
+def emit(event: dict[str, Any], headers: Iterable[tuple[bytes, bytes]] = ()) -> None:
+    try:
+        trace = trace_context({k: v for k, v in headers if k in (b'traceparent', b'x-cloud-trace-context')})
+        project = os.getenv('GOOGLE_CLOUD_PROJECT', '')
+        if trace and re.fullmatch(r'[a-z][a-z0-9-]{4,28}[a-z0-9]', project):
+            event['logging.googleapis.com/trace'] = f'projects/{project}/traces/{trace[0]}'
+    except Exception:
+        pass  # Bad trace metadata must not suppress the decision.
     try:
         # Bypass the logging formatter: Cloud Logging parses a bare JSON stdout
         # line into jsonPayload, which keeps reason/branch/memo countable.

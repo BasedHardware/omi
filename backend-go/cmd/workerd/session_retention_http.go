@@ -19,7 +19,7 @@ type retentionWire struct {
 
 // Only the existing privacy writer may fence a recording. Never accept the
 // compute identity or supply the operator with a jobs database credential.
-func registerRecordRetention(mux *http.ServeMux, auth batchComputeEndpoint, store *sessionstore.Store) {
+func registerRecordRetention(mux intakeRoutes, auth batchComputeEndpoint, store *sessionstore.Store) {
 	mux.HandleFunc("POST "+sessionPrivacyPath+"/record-retention", auth.authenticate(batchRequest(func(w http.ResponseWriter, r *http.Request, body *retentionWire) {
 		if !sessionprivacy.ValidID(body.UID) || !sessionprivacy.ValidID(body.ConversationID) || body.Operation.IsZero() || body.VersionAt.IsZero() || (body.Action != "block" && body.Action != "check-undo" && body.Action != "undo") {
 			batchComputeError(w, http.StatusBadRequest)

@@ -7,13 +7,14 @@ import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/other/temp.dart';
 import 'package:omi/services/recap_events.dart';
 
 typedef DailyRecapCreator = Future<ApiResult<DailySummary>> Function(String date);
 
 /// One recovery flow shared by the recap list and the reachable notification
 /// settings, including accounts with no recaps and notifications switched off.
-class DailyRecapRecoveryAction extends StatefulWidget {
+class DailyRecapRecoveryAction extends StatefulWidget implements OmiSymbolAction {
   const DailyRecapRecoveryAction({super.key, this.create, this.onCreated, this.settingsRow = false, this.now});
 
   final DailyRecapCreator? create;
@@ -38,7 +39,7 @@ class _DailyRecapRecoveryActionState extends State<DailyRecapRecoveryAction> {
     try {
       date = await showDatePicker(
         context: context,
-        initialDate: today.subtract(const Duration(days: 1)),
+        initialDate: DateTime(today.year, today.month, today.day - 1),
         firstDate: DateTime(today.year - 1, today.month, today.day),
         lastDate: today,
         helpText: context.l10n.generateSummary,
@@ -64,9 +65,7 @@ class _DailyRecapRecoveryActionState extends State<DailyRecapRecoveryAction> {
           if (widget.onCreated != null) {
             await widget.onCreated!(data);
           } else {
-            await Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => DailySummaryDetailPage(summaryId: data.id, summary: data),
-            ));
+            await routeToPage(context, DailySummaryDetailPage(summaryId: data.id, summary: data));
           }
         case ApiFailure<DailySummary>(:final problem):
           final message = switch (problem.statusCode) {

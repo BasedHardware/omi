@@ -2,12 +2,17 @@ package docstore
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"slices"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 )
 
-// TenantReadTx is valid only inside ReadTenant. Paths are collection/id
+// TenantReadTx is valid only inside its read callback. Paths are collection/id
 // pairs below users/{tenant}. An empty path selects the tenant root.
 type TenantReadTx struct {
 	tx            *Tx
@@ -29,11 +34,44 @@ func (l tenantLive) AdmissionFenced() bool { return admittedAtGate(l.Live) }
 func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx) error) error {
 	owner := live.Tenant()
 	return s.FencedRead(ctx, tenantLive{Live: live, owner: owner}, owner, func(tx *Tx) error {
-		// Bind the aggregation to this read so callers cannot detach it from cancellation.
-		count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
-			return tx.countOrdered(ctx, parent, collection, orders, filters)
+		return fn(tx.tenantReader(ctx))
+	})
+}
+
+func (tx *Tx) tenantReader(ctx context.Context) TenantReadTx {
+	count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
+		return tx.countOrdered(ctx, parent, collection, orders, filters)
+	}
+	return TenantReadTx{tx: tx, countChildren: count}
+}
+
+// OfferWrite runs an independent owner-fenced transaction during ReadForOffer.
+type OfferWrite func(func(*Tx) error) error
+
+// ReadForOffer projects an admitted owner's page in a read-only snapshot.
+// The offer checks deletion in its own later write transaction. With no
+// offer, check the marker in the page snapshot before releasing the result.
+// Neither callback nor any page data may escape before a successful return.
+func (s *Store) ReadForOffer(ctx context.Context, live Live, project func(TenantReadTx, OfferWrite) error) error {
+	owner := live.Tenant()
+	marker, err := Doc(MarkerCollection, owner)
+	if err != nil {
+		return err
+	}
+	return s.admittedRead(ctx, live, owner, func(tx *Tx) error {
+		checked := false
+		write := func(offer func(*Tx) error) error {
+			writeErr := s.Fenced(ctx, live, owner, offer)
+			checked = writeErr == nil
+			return writeErr
 		}
-		return fn(TenantReadTx{tx: tx, countChildren: count})
+		if projectErr := project(tx.tenantReader(ctx), write); projectErr != nil {
+			return projectErr
+		}
+		if !checked {
+			return tx.checkOwner(marker)
+		}
+		return nil
 	})
 }
 
@@ -135,6 +173,25 @@ func (t TenantReadTx) StreamChildren(q Stream, fn func(ScanRow) (bool, error)) e
 	return t.tx.each(query, fn)
 }
 
+// GetPaths reads tenant documents of any collections in one batch of the fenced
+// snapshot, each path as Get takes it. Results follow paths; a missing document
+// is a zero Snapshot.
+func (t TenantReadTx) GetPaths(paths ...[]string) ([]Snapshot, error) {
+	docs := make([]*firestore.DocumentRef, len(paths))
+	for i, path := range paths {
+		ref, err := Doc("users", t.tx.owner, path...)
+		if err != nil {
+			return nil, err
+		}
+		docs[i] = t.tx.store.client.Doc(ref.path)
+	}
+	batch, err := t.tx.tx.GetAll(docs)
+	if err != nil {
+		return nil, classifyMarkerRead(err)
+	}
+	return decodeSnapshots(batch, len(paths))
+}
+
 // GetMany reads a direct subcollection in the fenced snapshot. Accounting
 // meters one read per distinct ID (including misses) in the single batch.
 // Results follow ids, including duplicates. Missing documents are zero Snapshots.
@@ -171,6 +228,125 @@ func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, erro
 		ordered[i] = batch[positions[id]]
 	}
 	return decodeSnapshots(ordered, len(ids))
+}
+
+const maxDeletedLookups = 5000
+
+// ErrDeletionsUnread marks a failed read of the deletion markers. A retry can succeed.
+var ErrDeletionsUnread = errors.New("docstore: deletion markers could not be read")
+
+// DeletedSet tells, for each conversation checked in one snapshot, whether it has a deletion
+// marker. An ID that Firestore cannot store is left out: it names no conversation.
+type DeletedSet map[string]bool
+
+// Names reports whether ids holds a conversation that was checked.
+func (d DeletedSet) Names(ids []string) bool {
+	return slices.ContainsFunc(ids, func(id string) bool { _, checked := d[id]; return checked })
+}
+
+// All reports whether ids holds a checked conversation and every one of them is deleted.
+func (d DeletedSet) All(ids []string) bool {
+	return d.Names(ids) && !slices.ContainsFunc(ids, func(id string) bool { gone, checked := d[id]; return checked && !gone })
+}
+
+// StorableID reports whether Firestore accepts id as a document ID.
+func StorableID(id string) bool {
+	reserved := len(id) >= 4 && strings.HasPrefix(id, "__") && strings.HasSuffix(id, "__")
+	return validSegment(id) && !reserved && len(id) <= 1500 && utf8.ValidString(id)
+}
+
+// DeletedConversations reports which of these conversations have a deletion marker in the
+// fenced snapshot, at one read per distinct ID. A marker left by a merge counts too. More
+// than 5,000 conversations is an error, because a partial answer would show deleted content.
+func (t TenantReadTx) DeletedConversations(ids []string) (DeletedSet, error) {
+	ids = slices.DeleteFunc(slices.Sorted(slices.Values(ids)), func(id string) bool { return !StorableID(id) })
+	ids = slices.Compact(ids)
+	if len(ids) > maxDeletedLookups {
+		return nil, errors.New("docstore: too many conversations to check for deletion")
+	}
+	deleted := make(DeletedSet, len(ids))
+	for chunk := range slices.Chunk(ids, 100) {
+		markers, err := t.GetMany("deleted_conversations", chunk)
+		if err != nil {
+			return nil, errors.Join(ErrDeletionsUnread, err)
+		}
+		for i, marker := range markers {
+			deleted[chunk[i]] = marker.Exists
+		}
+	}
+	return deleted, nil
+}
+
+// newestMarkers is how many of the latest markers NewestDeletion reads to look past merges.
+const newestMarkers = 10
+
+// NewestDeletion returns the latest deletion marker in the fenced snapshot that a merge alone did
+// not leave, or no row, at up to ten reads. A merge moves its words to another conversation, and
+// deleting that one writes a marker of its own. Ten merges in a row can hide an older deletion,
+// so the latest marker answers then. Every writer of a marker sets deleted_at.
+func (t TenantReadTx) NewestDeletion() ([]ScanRow, error) {
+	// The path order must follow the field's, or the query needs an index of its own.
+	rows, err := t.ScanChildren(nil, GroupScan{
+		Collection: "deleted_conversations", Fields: []string{"deleted_at", "kept_by_merge", "sync_merged_into"}, Limit: newestMarkers,
+		Orders: []ScanOrder{{Field: "deleted_at", Descending: true}}, DocumentIDDescending: true,
+	})
+	if err != nil {
+		return nil, errors.Join(ErrDeletionsUnread, err)
+	}
+	if i := slices.IndexFunc(rows, func(row ScanRow) bool { return !mergeMarker(row.Fields) }); i >= 0 {
+		return rows[i : i+1], nil
+	}
+	if len(rows) < newestMarkers {
+		return nil, nil
+	}
+	return rows[:1], nil
+}
+
+// mergeMarker is MERGE_FIELDS of backend/database/conversation_markers.py. A field of another
+// type is not read as a merge, and neither is a marker without a readable time.
+func mergeMarker(fields map[string]any) bool {
+	kept, keptOK := fields["kept_by_merge"].(bool)
+	into, intoOK := fields["sync_merged_into"].(string)
+	_, dated := fields["deleted_at"].(time.Time)
+	readable := (keptOK || fields["kept_by_merge"] == nil) && (intoOK || fields["sync_merged_into"] == nil)
+	return dated && readable && (kept || into != "")
+}
+
+// maxMasked is the largest set of ids Firestore takes in one "in" filter.
+const maxMasked = 30
+
+// GetMasked is GetMany with a field mask, for rows whose other fields are large. The
+// batch lookup takes no mask in a transaction, so each 30 distinct ids are one query.
+func (t TenantReadTx) GetMasked(collection string, ids, fields []string) ([]Snapshot, error) {
+	if !validSegment(collection) || len(fields) == 0 {
+		return nil, ErrPath
+	}
+	client := t.tx.store.client
+	var refs []*firestore.DocumentRef
+	positions := make(map[string][]int, len(ids))
+	for i, id := range ids {
+		ref, err := Doc("users", t.tx.owner, collection, id)
+		if err != nil {
+			return nil, err
+		}
+		if positions[id] = append(positions[id], i); len(positions[id]) == 1 {
+			refs = append(refs, client.Doc(ref.path))
+		}
+	}
+	out := make([]Snapshot, len(ids))
+	for batch := range slices.Chunk(refs, maxMasked) {
+		query := batch[0].Parent.Select(fields...).Where(firestore.DocumentID, "in", batch)
+		err := t.tx.each(query, func(row ScanRow) (bool, error) {
+			for _, i := range positions[row.Path[strings.LastIndex(row.Path, "/")+1:]] {
+				out[i] = Snapshot{Exists: true, Fields: maps.Clone(row.Fields), UpdateTime: row.UpdateTime}
+			}
+			return false, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // BatchAdmission is the projection used to distinguish a plan hold from active work.
@@ -224,4 +400,17 @@ func (t TenantReadTx) RecentPendingAudio(stage string, since float64, limit int)
 		return false, nil
 	})
 	return rows, err
+}
+
+// HoldClear reads the legal hold in this same deletion-fenced snapshot.
+func (t TenantReadTx) HoldClear() (bool, error) {
+	ref, err := Doc("legal_holds", t.tx.owner)
+	if err != nil {
+		return false, err
+	}
+	var state DeletionState
+	if _, err = t.tx.Get(ref, &state.Hold); err != nil {
+		return false, err
+	}
+	return state.HoldClear(), nil
 }

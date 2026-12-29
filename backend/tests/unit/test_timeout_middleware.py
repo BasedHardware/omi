@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import time
+from unittest.mock import patch
 
 import pytest
 from starlette.testclient import TestClient
@@ -205,6 +206,51 @@ async def test_timeout_returns_504():
     middleware = TimeoutMiddleware(Starlette(), methods_timeout={"GET": 0.001})
     response = await middleware.dispatch(_make_request(), _never_returns)
     assert response.status_code == 504
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'method, path, configured, expected',
+    [
+        ('GET', '/v2/sync-local-files/held-audio/seg-1/audio', 30, 90),
+        ('GET', '/v2/sync-local-files/held-audio/seg-2/audio', 120, 120),
+        ('GET', '/v2/sync-local-files/held-audio', 30, 30),
+        ('GET', '/v2/sync-local-files/held-audio/a/b/audio', 30, 30),
+        ('GET', '/v2/sync-local-files/held-audio/seg-1/audio/extra', 30, 30),
+        ('POST', '/v2/sync-local-files/held-audio/seg-1/audio', 15, 15),
+        ('POST', '/v2/sync-local-files/held-audio/commit', 15, 15),
+    ],
+)
+async def test_held_audio_download_timeout_scope(method, path, configured, expected):
+    async def immediate(request):
+        return Response()
+
+    middleware = TimeoutMiddleware(Starlette(), methods_timeout={method: configured})
+    with patch.object(asyncio, 'wait_for', wraps=asyncio.wait_for) as wait_for:
+        await middleware.dispatch(_make_request(method=method, path=path), immediate)
+    assert wait_for.await_args.kwargs['timeout'] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('elapsed, status', [(75, 200), (91, 504)])
+async def test_held_audio_waits_for_preparation_within_deadline(monkeypatch, elapsed, status):
+    loop = asyncio.get_running_loop()
+    clock = loop.time
+    request = _make_request(path='/v2/sync-local-files/held-audio/seg-1/audio')
+    middleware = TimeoutMiddleware(Starlette(), methods_timeout={'GET': 30})
+
+    async def prepare_wav(request):
+        # Advance the event loop past the former cutoff and let due timers run.
+        monkeypatch.setattr(loop, 'time', lambda: clock() + elapsed)
+        await asyncio.sleep(0.001)
+        return Response(b'RIFFdata', media_type='audio/wav')
+
+    response = await middleware.dispatch(request, prepare_wav)
+    assert response.status_code == status
+    assert response.body == (b'RIFFdata' if status == 200 else b'')
+    assert request.state.omi_request_deadline_monotonic - request.state.omi_request_started_monotonic == pytest.approx(
+        90
+    )
 
 
 @pytest.mark.asyncio

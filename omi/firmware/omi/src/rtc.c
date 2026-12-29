@@ -14,6 +14,7 @@ LOG_MODULE_REGISTER(rtc, CONFIG_LOG_DEFAULT_LEVEL);
 static uint64_t base_epoch_ms;
 static int64_t base_uptime_ms;
 static bool utc_valid;
+static bool utc_confirmed; /* a phone set the clock since this boot */
 static uint64_t pending_epoch_to_persist;
 static struct k_work rtc_persist_work;
 
@@ -158,6 +159,7 @@ int rtc_set_utc_time(uint64_t utc_epoch_s)
     }
 
     k_mutex_lock(&rtc_lock, K_FOREVER);
+    utc_confirmed = true;
     pending_epoch_to_persist = utc_epoch_s;
     k_mutex_unlock(&rtc_lock);
 
@@ -168,6 +170,15 @@ int rtc_set_utc_time(uint64_t utc_epoch_s)
     k_work_submit(&rtc_persist_work);
 
     return 0;
+}
+
+uint32_t rtc_confirmed_utc_at(int64_t uptime_ms)
+{
+    k_mutex_lock(&rtc_lock, K_FOREVER);
+    int64_t utc_s = utc_confirmed ? ((int64_t) base_epoch_ms + uptime_ms - base_uptime_ms) / 1000 : 0;
+    k_mutex_unlock(&rtc_lock);
+
+    return utc_s > 0 && omi_is_plausible_utc_s((uint64_t) utc_s) ? (uint32_t) utc_s : 0;
 }
 
 int rtc_set_utc_time_ms(uint64_t utc_epoch_ms)

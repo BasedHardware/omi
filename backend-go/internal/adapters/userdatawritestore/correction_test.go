@@ -15,7 +15,7 @@ func TestReviewCorrection(t *testing.T) {
 		}
 	}
 	many := doc{}
-	for i := 0; i < 17; i++ {
+	for i := range 17 {
 		many[string(rune('a'+i))] = true
 	}
 	s := strings.Repeat("é", 1024)

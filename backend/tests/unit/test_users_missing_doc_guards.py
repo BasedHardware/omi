@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from database.batch_account_authority_schema import account_recording_policy_denies
 from testing.import_isolation import load_module_fresh, stub_import_gaps, stub_modules
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
@@ -173,3 +174,18 @@ def test_completed_onboarding_admission_returns_none_not_false(users):
     result = users.get_backend_onboarding_admission("uid1", firestore_client=client)
 
     assert result is None
+
+
+@pytest.mark.parametrize(
+    'setting,enabled',
+    [
+        ({}, True),
+        ({'private_cloud_sync_enabled': True}, True),
+        ({'private_cloud_sync_enabled': False}, False),
+        ({'private_cloud_sync_enabled': None}, False),
+    ],
+)
+def test_sync_account_default_matches_recording_policy(users, setting, enabled):
+    with patch.object(users, "db", _db_for(setting)):
+        assert users.get_user_private_cloud_sync_enabled("uid") is enabled
+    assert account_recording_policy_denies(setting) is not enabled

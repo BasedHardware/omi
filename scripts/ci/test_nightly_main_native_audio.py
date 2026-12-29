@@ -22,7 +22,8 @@ class NativeAudioTests(unittest.TestCase):
     def run_setup(self, *, cached=False, replay_fails=False, download_failures=0, exhaust=False):
         text = WORKFLOW.read_text()
         step = text.split("      - name: Install native audio replay dependencies\n", 1)[1]
-        script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n      # Seed before tests", 1)[0])
+        script = textwrap.dedent(
+            step.split("        run: &native_audio_install |\n", 1)[1].split("\n      - id: inline-unit", 1)[0])
         # Supply the Linux distro fixture on macOS too. All privileged commands
         # go through the fake sudo; no system files or packages are touched.
         script = script.replace(". /etc/os-release", "VERSION_CODENAME=noble")

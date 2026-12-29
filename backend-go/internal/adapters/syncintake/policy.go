@@ -149,10 +149,7 @@ func (s *Store) checkLimits(tx *docstore.Tx, uid string, b api.Batch, user row, 
 			return api.ErrUnavailable
 		}
 		auth.restrictUntil = restriction(state)
-		switch sub.Plan {
-		case "unlimited", "unlimited_v2", "architect", "operator":
-			auth.unlimited = true
-		}
+		auth.unlimited = rules.UnlimitedTranscription(sub.Plan)
 	}
 	if b.Lane == "backfill" && plan == "unlimited_v2" && s.BackfillLimit > 0 {
 		if s.OrdinaryOnly {
@@ -231,15 +228,9 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string, ramp row) (authority, err
 	if engine == "to_python" && external {
 		return authority{epoch: epoch, handback: true}, nil
 	}
-	ramp, err = stageRamp(tx, ramp)
+	ramp, err = s.checkIntake(tx, uid, ramp, external && (engine == "go" || engine == "to_go"))
 	if err != nil {
 		return authority{}, err
-	}
-	if s.CheckRamp(ramp, uid, false) != nil {
-		if external && (engine == "go" || engine == "to_go") && s.CheckRamp(ramp, uid, true) == nil {
-			return authority{epoch: epoch, handback: true}, nil
-		}
-		return authority{}, api.ErrUnavailable
 	}
 	if !s.Enabled {
 		return authority{}, api.ErrUnavailable
@@ -258,13 +249,42 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string, ramp row) (authority, err
 	return auth, err
 }
 
+// checkIntake applies the operator pause (absent, malformed or unreadable means closed), then
+// the percentage to a first move only: an owner already in Go custody keeps its uploads on Go
+// and is never parked by a ramp change.
+func (s *Store) checkIntake(tx *docstore.Tx, uid string, ramp row, goOwner bool) (row, error) {
+	intake, err := read(tx, "rollout_cohorts", "go-batch-intake")
+	if err != nil {
+		return nil, err
+	}
+	if s.IntakeOpen == nil || !s.IntakeOpen(intake) {
+		return nil, api.ErrUnavailable
+	}
+	if goOwner {
+		return ramp, nil
+	}
+	ramp, err = stageRamp(tx, ramp)
+	if err != nil {
+		return nil, err
+	}
+	if s.CheckRamp(ramp, uid, false) != nil {
+		return nil, api.ErrUnavailable
+	}
+	return ramp, nil
+}
+
 func privacyAuthority(tx *docstore.Tx, hash string, epoch int64) (authority, error) {
 	privacy, err := read(tx, "batch_pipeline_privacy", hash)
 	if err != nil || epoch > 0 && privacy["go_batch_custody"] != true {
 		return authority{}, api.ErrUnavailable
 	}
-	if denied(privacy, "blocked", "purging", "go_user_refused", "go_deleting", "go_deletion_refused") {
+	if denied(privacy, "blocked", "go_user_refused", "go_deleting", "go_deletion_refused") {
 		return authority{}, api.ErrPrivacyBlocked
+	}
+	if denied(privacy, "purging") {
+		// A protection change is erasing old batch state and then reopens. The phone
+		// never sends a file again after a 409, so ask it to come back.
+		return authority{}, api.ErrUnavailable
 	}
 	generation, ok := privacy["generation"].(int64)
 	if _, present := privacy["generation"]; present && (!ok || generation < 0) {
@@ -279,9 +299,11 @@ func privacyAuthority(tx *docstore.Tx, hash string, epoch int64) (authority, err
 func targetPolicy(tx *docstore.Tx, user row, uid, conversation string) (string, string, error) {
 	syncEnabled, hasSync := user["private_cloud_sync_enabled"]
 	protection, hasProtection := user["data_protection_level"]
-	if user["migration_status"] != nil || hasSync && syncEnabled != true ||
-		hasProtection && protection != "enhanced" && protection != "standard" {
+	if hasSync && syncEnabled != true || hasProtection && protection != "enhanced" && protection != "standard" {
 		return "", "", api.ErrPrivacyBlocked
+	}
+	if user["migration_status"] != nil {
+		return "", "", api.ErrUnavailable // Ends with the migration, like purging above.
 	}
 	if keys, exists := user["byok"]; exists {
 		byok, valid := keys.(row)

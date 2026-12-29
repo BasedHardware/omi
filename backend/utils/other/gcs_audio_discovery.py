@@ -44,6 +44,8 @@ def list_chunk_inventory(
     playback_sources,
     list_raw,
     strict_raw=False,
+    skipped=None,
+    raw_gaps=None,
 ) -> list[dict[str, Any]]:
     bucket = client.bucket(primary_bucket)
     prefix = f'chunks/{uid}/{conversation_id}/'
@@ -89,14 +91,21 @@ def list_chunk_inventory(
             if deadline is not None and (time.monotonic() >= deadline or index >= 10000):
                 raise TimeoutError('speaker audio listing budget exhausted')
             entry = audio_chunk_entry(blob, source_identity=source_identity, primary_bucket=primary_bucket)
-            if entry is not None:
+            if entry is None:
+                if skipped is not None:
+                    skipped.append({'reason': 'name'})
+            else:
+                if skipped is not None:
+                    entry['record_sample_rate'] = (blob.metadata or {}).get('record_sample_rate')
                 if source_metadata and hasattr(blob, 'metadata'):
                     entry['metadata'] = dict(blob.metadata or {})
                     entry['metageneration'] = getattr(blob, 'metageneration', None)
                     if require_archive:
                         entry['source_metadata_reuse'] = True
                         entry['storage_class'] = getattr(blob, 'storage_class', None)
-                append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_count, include_raw, memo=memo)
+                append_projection_entries(
+                    chunks, bucket, blob, uid, entry, deadline, max_count, include_raw, memo=memo, skipped=skipped
+                )
                 if remember_metadata and 'bucket' not in entry and len(pending_metadata) < 1024:
                     pending_metadata.append((blob, expires))
 
@@ -114,6 +123,7 @@ def list_chunk_inventory(
             chunks,
             include_raw=include_raw,
             enabled=include_raw
+            or skipped is not None
             or (include_archive and audio_archive.admitted(uid, 'READ') and timeout is None and deadline is None),
             timeout=timeout,
             deadline=deadline,
@@ -124,6 +134,8 @@ def list_chunk_inventory(
             memo=None if strict_refresh else raw_memo,
             on_archive_error=archive_failed,
             strict_raw=strict_raw,
+            skipped=skipped,
+            raw_gaps=raw_gaps,
         )
 
     collect(blobs if probe_primary else chain(blobs, derived_blobs))

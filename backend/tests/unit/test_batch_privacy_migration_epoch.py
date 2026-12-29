@@ -91,23 +91,6 @@ def test_epoch_not_yet_reached_is_inert(monkeypatch):
     assert late_sweeps._run(MagicMock(), early, EPOCH - timedelta(minutes=1)) == 'scope_verified'
 
 
-def test_account_wipe_runs_without_metadata(monkeypatch):
-    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, EPOCH.isoformat())
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
-    event = _event('account_deleted', execute_at=COPIED)
-    assert late_sweeps._run(MagicMock(), event, COPIED) == 'paused'
-
-
-def test_operator_re_drive_stays_closed_below_full_share(monkeypatch):
-    # SCA-6348 review F1: a re-drive (origin) runs outside the reason restriction, so the owner
-    # share must not admit it; only 100 opens it, as before the ramp.
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_late_erasure_execute":99}')
-    origin = MagicMock(commit_time=COPIED - timedelta(days=1))
-    for n in range(50):
-        event = _event('recording_policy', execute_at=COPIED, scope_verified=True, uid=f'owner-{n}')
-        assert late_sweeps._run(MagicMock(), event, COPIED, origin) == 'paused'
-
-
 def test_migration_epoch_dead_letters_on_the_first_attempt(monkeypatch):
     metric = late_sweeps.POST_WINDOW_DEAD_LETTERS.labels('migration_epoch')
     before = metric._value.get()
@@ -129,7 +112,6 @@ def test_reconcile_dead_letters_a_copied_intent(monkeypatch):
     monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, EPOCH.isoformat())
     monkeypatch.setattr(late_sweeps, '_now', lambda: COPIED)
     monkeypatch.setattr(late_sweeps, 'observe_post_window_pending', lambda *args: None)
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_late_erasure_execute":100}')
     copied = _event(due_at=COPIED)
     monkeypatch.setattr(
         late_sweeps,
@@ -241,8 +223,24 @@ def _redrive(monkeypatch, store, driven):
 
     monkeypatch.setattr(redrive, 'pre_epoch_intents', lambda client, epoch, report: rows())
     monkeypatch.setattr(redrive, 'drive', drive)
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, EPOCH.isoformat())
     args = ['--project', 'p', '--target-database', 'omi-uc1', '--epoch', EPOCH.isoformat(), '--apply']
     return lambda: redrive.main(args)
+
+
+@pytest.mark.parametrize('tier,epoch', [('ro-prod', EPOCH.isoformat()), ('prod-operator', '')])
+def test_apply_refuses_without_the_operator_tier_and_runtime_epoch(monkeypatch, tier, epoch):
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    client = MagicMock(side_effect=AssertionError('no client before the preflight'))
+    monkeypatch.setattr(redrive.firestore, 'Client', client)
+    monkeypatch.setenv('GCP_AGENT_TIER', tier)
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, epoch)
+    args = ['--project', 'p', '--target-database', 'omi-uc1', '--epoch', EPOCH.isoformat(), '--apply']
+    with pytest.raises(SystemExit) as refused:
+        redrive.main(args)
+    assert refused.value.code == 2
 
 
 def _report(capsys):
@@ -386,6 +384,8 @@ def _redrive_with_ledger(monkeypatch, store, ledger_store, extra_args=()):
         ]
 
     monkeypatch.setattr(redrive, 'pre_epoch_intents', lambda c, epoch, report: rows())
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, EPOCH.isoformat())
     args = ['--project', 'p', '--target-database', 'omi-uc1', '--epoch', EPOCH.isoformat(), '--apply', *extra_args]
     return redrive, lambda: redrive.main(args)
 
@@ -510,6 +510,7 @@ def test_a4_verifies_custody_dispositions_and_reconciles_manifest(monkeypatch, c
         ledger_store,
         extra_args=['--custody-manifest', str(manifest_path), '--epoch', custody.EPOCH.isoformat()],
     )
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, custody.EPOCH.isoformat())
     assert run() == 0
     out = _report(capsys)
     assert out['unresolved'] == 0
@@ -823,7 +824,6 @@ def _unproven_lane_run(monkeypatch, origin):
         yield MagicMock()
 
     refused = []
-    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda *args, **kwargs: True)
     monkeypatch.setattr(late_sweeps, '_settle', lambda client, uid: None)
     monkeypatch.setattr(late_sweeps.legal_holds, 'bounded_destructive_unit', unit)
     monkeypatch.setattr(late_sweeps, '_authorize', lambda *args, **kwargs: 'ready')

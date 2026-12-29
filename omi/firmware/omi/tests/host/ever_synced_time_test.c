@@ -137,6 +137,7 @@ int settings_save_one(const char *name, const void *value, size_t len)
 
 static void boot_device(void)
 {
+    utc_confirmed = false; /* a reset clears RAM */
     assert(app_settings_init() == 0);
     init_rtc();
 }
@@ -199,7 +200,7 @@ static void test_post_pairing_dead_battery_cold_reboot(void)
     stub_uptime_ms = 65432;
     assert(omi_should_write_ring_record(rtc_is_valid(), get_utc_time(), app_settings_get_ever_synced_time()));
     uint32_t ts = omi_record_timestamp(rtc_is_valid(), get_utc_time(), stub_uptime_ms);
-    assert(ts == (OMI_TS_FLAG_UPTIME | 65U));
+    assert(ts == (OMI_TS_FLAG_UPTIME | OMI_TS_FLAG_UNCONFIRMED | 65U));
 
     /* Repeated Time Sync after reboot still causes zero NVS writes for ever_synced_time. */
     assert(rtc_set_utc_time(1750001000ULL) == 0);
@@ -304,6 +305,32 @@ static void test_implausible_utc_does_not_bypass_gate(void)
     assert(app_settings_get_ever_synced_time());
 }
 
+static void test_only_a_phone_sync_confirms_the_clock(void)
+{
+    nvs_reset();
+    nvs.has_ever_synced_time = true;
+    nvs.ever_synced_time = 1U;
+    nvs.has_rtc_epoch = true;
+    nvs.rtc_epoch = 1750000000ULL;
+    boot_device();
+
+    /* The restored clock runs, but dates no recording; nor does the IMU estimate. */
+    assert(rtc_is_valid());
+    assert(rtc_confirmed_utc_at(5000) == 0U);
+    assert(rtc_set_utc_time_ms(1750000500000ULL) == 0);
+    assert(rtc_confirmed_utc_at(5000) == 0U);
+
+    stub_uptime_ms = 100000;
+    assert(rtc_set_utc_time(1750100000ULL) == 0);
+    assert(rtc_confirmed_utc_at(100000) == 1750100000U);
+    assert(rtc_confirmed_utc_at(5000) == 1750099905U);
+    flush_pending_work();
+
+    /* A reboot takes the confirmation away again. */
+    boot_device();
+    assert(rtc_confirmed_utc_at(5000) == 0U);
+}
+
 int main(void)
 {
     test_factory_fresh_no_ring_writes();
@@ -311,7 +338,8 @@ int main(void)
     test_post_pairing_dead_battery_cold_reboot();
     test_ota_upgrade_migration_from_rtc_epoch();
     test_implausible_utc_does_not_bypass_gate();
+    test_only_a_phone_sync_confirms_the_clock();
 
-    puts("ever_synced_time host tests passed (5 scenarios)");
+    puts("ever_synced_time host tests passed (6 scenarios)");
     return 0;
 }

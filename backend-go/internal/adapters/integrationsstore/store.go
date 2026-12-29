@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
@@ -156,26 +157,7 @@ func pages(scan docstore.GroupScan, limit int, query func(docstore.GroupScan) ([
 	return rows, nil
 }
 
-func truth(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case []any:
-		return len(v) != 0
-	case map[string]any:
-		return len(v) != 0
-	default:
-		return true
-	}
-}
+func truth(value any) bool { return pyvalue.Truthy(value) }
 
 func text(value any) *string {
 	if v, ok := value.(string); ok {

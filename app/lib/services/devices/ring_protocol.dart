@@ -56,7 +56,15 @@ class RingProtocol {
   static const int capMaskV1 = 0x0F;
   static const int custodyContractVersion = 1;
 
-  static final _firmwarePattern = RegExp(r'^([0-9]+)\.([0-9]+)\.([0-9]+)$');
+  /// Branch and test builds report a SemVer suffix (`3.0.26+pr27714`, `3.0.20-name.22`). They speak
+  /// the protocol of their base version; refusing them leaves their recordings on the pendant.
+  static final _firmwarePattern = RegExp(r'^([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+][0-9A-Za-z.+-]+)?$');
+
+  /// `3.0.20` for `3.0.20-name.22`; null for a malformed revision. Compare firmware quirks with this.
+  static String? baseFirmwareVersion(String? version) {
+    final match = _firmwarePattern.firstMatch(version ?? '');
+    return match == null ? null : '${match[1]}.${match[2]}.${match[3]}';
+  }
 
   /// Choose a storage protocol only after the device reports a valid revision.
   static DeviceStorageProtocol? storageProtocolForFirmware(String? version) {

@@ -57,7 +57,7 @@ def test_regional_custody_retry_and_inventory_without_bucket_listing(remote, mon
 
     def inventory(owner, conversation, *, limit, timeout):
         assert (owner, conversation) == (uid, cid)
-        return (row['receipt'] for row in rows.values() if 'receipt' in row)
+        return [row['receipt'] for row in rows.values() if 'receipt' in row][:limit]
 
     monkeypatch.setattr(raw_live_route_writes, 'reserve', reserve)
     monkeypatch.setattr(raw_live_route_writes, 'publish', publish)
@@ -204,13 +204,12 @@ def test_prod_new_canonical_assignments_and_reader_discovery():
     def collect(node):
         if isinstance(node, dict):
             if 'AUDIO_CANONICAL_REGIONAL_WAL_PERCENT' in node:
-                configured.append(
-                    {
-                        key: row['value']
-                        for key, row in node.items()
-                        if key.startswith(('AUDIO_CANONICAL_', 'BUCKET_AUDIO_CANONICAL_', 'PUSHER_INVENTORY_'))
-                    }
-                )
+                env = {
+                    key: row['value']
+                    for key, row in node.items()
+                    if key.startswith(('AUDIO_CANONICAL_', 'BUCKET_AUDIO_CANONICAL_', 'PUSHER_INVENTORY_'))
+                }
+                configured.append(env)
             for item in node.values():
                 collect(item)
 

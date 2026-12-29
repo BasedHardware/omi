@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from config import listen_reconnect
+from config.capture_retention import RETAINED_AT
 from config.audio_outbox import enabled as audio_outbox_enabled
 from config.policy import cohort_bucket
 from config.policy.batch import parse_percent
@@ -100,26 +101,32 @@ def selected(owner_id: str, platform: str | None, source: str | None) -> bool:
     return platform in {'macos', 'windows', 'linux'} and platform in platforms and source == 'desktop'
 
 
-def eligible(capture: Mapping, owner_id: str, *, batch_admitted: bool = False) -> bool:
+def eligible(
+    capture: Mapping, owner_id: str, *, batch_admitted: bool = False, preview_continuation: bool = False
+) -> bool:
     """Desktop and web use their own admission; mobile stays nested in batch."""
     external = capture.get('external_data') or {}
-    return bool(
-        enabled()
-        and audio_outbox_enabled()
+    if not (
+        audio_outbox_enabled()
         and os.getenv('HOSTED_PUSHER_API_URL')
-        and selected(owner_id, capture.get('client_platform'), capture.get('source'))
-        and (capture.get('client_platform') not in {'ios', 'android'} or batch_admitted)
         and capture.get('private_cloud_sync_enabled')
         and not capture.get('uses_custom_stt')
         and not any(capture.get(key) for key in ('deleted', 'discarded', 'is_locked'))
         and not external.get('onboarding_session_id')
         and capture.get('data_protection_level', 'enhanced') in {'standard', 'enhanced'}
+    ):
+        return False
+    language = normalized_stt_language(capture.get('language'))
+    if preview_continuation:
+        # A promoted preview was admitted independently of batch rollout percentages.
+        return capture.get('source') != 'phone_call' and language in SUPPORTED | AUTO_LANGUAGES
+    return bool(
+        enabled()
+        and selected(owner_id, capture.get('client_platform'), capture.get('source'))
+        and (capture.get('client_platform') not in {'ios', 'android'} or batch_admitted)
         and (
-            normalized_stt_language(capture.get('language')) in SUPPORTED | unsupported_languages()
-            or (
-                normalized_stt_language(capture.get('language')) in AUTO_LANGUAGES
-                and auto_selected(owner_id, capture.get('client_platform'))
-            )
+            language in SUPPORTED | unsupported_languages()
+            or (language in AUTO_LANGUAGES and auto_selected(owner_id, capture.get('client_platform')))
         )
     )
 
@@ -142,6 +149,31 @@ def has_retained_audio(capture: Mapping) -> bool:
         and math.isfinite(start)
         and math.isfinite(end)
         and start < end
+    )
+
+
+def no_live_audio_evidence(row: Mapping) -> bool:
+    """A processing or completed server recording with no live or pusher audio evidence.
+
+    This alone cannot exempt a recording from registration. The producer or the
+    missing-window transaction must also fence a late first commit.
+    """
+    return bool(
+        owned(row)
+        and row.get('status') in {'processing', 'completed'}
+        and not row.get('server_batch_audio_received')
+        and not has_retained_audio(row)
+        and RETAINED_AT not in row
+        and not any(
+            row.get(key)
+            for key in (
+                'record_upload_revision',  # Opening an upload session alone can advance it.
+                'record_wal_handoff_present',
+                'record_upload_failed',
+                'record_upload_sessions',
+                'record_audio_partial',
+            )
+        )
     )
 
 
@@ -227,6 +259,12 @@ def first_run_live_words_build(platform: str | None, app_version: str | None) ->
     return bounds[0] <= version <= bounds[1]
 
 
+def server_text_refused(uid: str) -> bool:
+    from utils.stt import server_text
+
+    return server_text.refused(uid)
+
+
 def suppress_live(host) -> bool:
     from utils.metrics import OMI_LISTEN_SERVER_BATCH_SUPPRESSION_TOTAL
     from utils.observability.reasons import ReasonFamily, ServerBatchSuppressionReason, reason_label
@@ -264,6 +302,8 @@ def request_reason(host, *, existing_capture: bool = False, capture: Mapping | N
     # Cap-paused bootstrap has no request yet and cannot own batch custody.
     if getattr(host, 'request', None) is None:
         return 'not_enabled'
+    if server_text_refused(host.request.uid):
+        return 'not_enabled'  # Its live sound goes to the held store, never to the queue.
     language = request_language(host)
     profile = getattr(host, 'language_profile', None)
     primary = getattr(profile, 'primary', None)
@@ -338,3 +378,25 @@ def request_reason(host, *, existing_capture: bool = False, capture: Mapping | N
     ):
         return 'profile_mismatch'
     return None
+
+
+def generation_request(host, previous_id: str | None) -> tuple[str, dict[str, bool]]:
+    """Only the active recording can pass its preview admission to a new generation."""
+    prior = getattr(host, 'batch_record_capture', None) or {}
+    continuing = bool(getattr(host, 'server_batch_only', False) and owned(prior))
+    # Never use the marker-free local-preview lookup permission to request a write.
+    preview = bool(
+        continuing
+        and previous_id
+        and prior.get('id') == previous_id
+        and prior.get(PREVIEW_CUSTODY_MARKER) is True
+        and prior.get('private_cloud_sync_enabled')
+        and language_compatible(prior, request_language(host))
+    )
+    if request_reason(host, existing_capture=continuing, capture=prior if preview else {}) is not None:
+        return host.language, {}
+    options = {'server_batch_requested': True, 'server_batch_continuation': continuing}
+    if preview:
+        options['preview_continuation'] = True
+        return prior['language'], options
+    return capture_language(host), options

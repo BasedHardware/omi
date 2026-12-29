@@ -545,6 +545,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             "deletions listed by get_deleted_conversations. Conversations are listed only once complete, ordered by "
             "created_at, so a long or late-synced one can appear behind cards you hold: each pass, re-read a few days "
             "back from your newest card and dedupe by id. A page may hold fewer cards than limit. Follow next_cursor. "
+            "If partial=true, retry the same page before advancing. "
             "For new cards, pass ingested_since and follow next_cursor with the same ingested_since until "
             "next_ingested_since appears. Pass that UTC watermark as the next ingested_since, and dedupe by id "
             "because the feed overlaps. It lists new cards rather than edits (compare revision to catch rewrites). "
@@ -608,6 +609,8 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                 has_more={"type": "boolean"},
                 next_cursor=_NEXT_CURSOR_OUTPUT,
                 next_ingested_since={"type": "string", "format": "date-time"},
+                partial={"type": "boolean"},
+                warning={"type": "string"},
                 **search_views.LIST_BUDGET_OUTPUT,
             )
         ),
@@ -785,15 +788,15 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         name="search_memories",
         title="Search memories",
         description=(
-            "Semantic search across durable facts known about the user. This is not for recent conversations; "
-            "use search_conversations with start_date and end_date for a topic inside a time window."
+            "Search durable facts known about the user (people, preferences, work, health, home) by keyword and common "
+            "synonyms. Not for events: use search_conversations with start_date and end_date for a topic in a window."
         ),
         annotations=_read_annotations("Search memories"),
         input_schema={
             "type": "object",
             "properties": {
                 "timezone": _TIMEZONE_INPUT,
-                "query": {"type": "string", "description": "Natural language search query"},
+                "query": {"type": "string", "description": search_views.KEYWORD_QUERY},
                 "limit": {
                     "type": "integer",
                     "description": "Maximum number of results to return",
@@ -823,12 +826,12 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         name="search_conversations",
         title="Search conversations",
         description=(
-            "Search for a topic inside the user's conversations, preferably with start_date and end_date. "
-            "Searches summaries by meaning and titles/overviews by keyword; match_basis says which matched, and "
-            "only match_snippets quote the transcript. Returns small cards whose title and overview are Omi-written "
-            "summaries, not transcript; deep-read a few ids with "
-            "get_conversation_by_id, from a snippet's segment_index as offset. For a detail said in passing, use "
-            "search_transcripts. Empty results do not establish absence: use date-window listing for unindexed content."
+            "Search for a topic inside the user's conversations; put dates in start_date and end_date, not in query. "
+            "Ranks titles and overviews by query words and common synonyms, not by meaning; match_basis says what "
+            "matched, unmatched_query_words which words no result holds (named only when half or more are missing, or a "
+            "name is), and only match_snippets quote the transcript. If empty or off-topic, retry with synonyms, a name, or "
+            "the spoken language. Cards are Omi-written summaries; read a few ids with get_conversation_by_id, from a "
+            "snippet's segment_index as offset. For a detail said in passing, use search_transcripts. Empty results do not establish absence: list a date window for unindexed content."
         ),
         annotations=_read_annotations("Search conversations"),
         input_schema={
@@ -836,7 +839,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             "properties": {
                 "fields": _FIELDS_INPUT,
                 "timezone": _TIMEZONE_INPUT,
-                "query": {"type": "string", "description": "Natural language search query"},
+                "query": {"type": "string", "description": search_views.KEYWORD_QUERY},
                 **search_views.CREATED_WINDOW_INPUT,
                 "limit": {
                     "type": "integer",
@@ -879,7 +882,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                 search_coverage={"type": "string"},
                 unavailable_indexes=search_views.UNAVAILABLE_INDEXES_OUTPUT,
                 message={"type": "string"},
-                **search_views.SEARCH_BUDGET_OUTPUT,
+                **search_views.SEARCH_CONVERSATIONS_OUTPUT,
             )
         ),
         scope="conversations.read",
@@ -1512,8 +1515,6 @@ TOOL_REQUIRED_SCOPE: Dict[str, str] = {spec.name: spec.scope for spec in TOOL_SP
 # caching across requests).
 MCP_TOOLS: List[Dict[str, Any]] = [spec.list_entry() for spec in TOOL_SPECS]
 
-WRITE_OPERATION_NONE = _READ
-
 
 def spec_for_tool(tool_name: object) -> Optional[ToolSpec]:
     return TOOLS_BY_NAME.get(tool_name) if isinstance(tool_name, str) else None
@@ -1533,6 +1534,11 @@ def execute_tool(
         # REST pages this shared handler by offset and must keep whole pages;
         # only the hosted tool response is capped (its cursor resumes exactly).
         return other.get_daily_summaries(
+            user_id, arguments, auth_context, max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
+        )
+    if spec.name == "get_chat_messages":
+        # Same split: REST clients page chat by offset.
+        return other.get_chat_messages(
             user_id, arguments, auth_context, max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
         )
     return spec.handler(user_id, arguments, auth_context)

@@ -231,6 +231,12 @@ def _redis_patches(stack: ExitStack) -> None:
             module_name = type(value).__module__ or ''
             if module_name.startswith('redis'):
                 stack.enter_context(unittest.mock.patch.object(module, attr, _MissRedis()))
+        # A module-level ``_redis()`` may be cached (``lru_cache``) by an earlier test in the
+        # same process, and then keeps handing out that test's client. Replace the function.
+        cached = vars(module).get('_redis')
+        if callable(cached) and not isinstance(cached, type):
+            miss = _MissRedis()
+            stack.enter_context(unittest.mock.patch.object(module, '_redis', lambda *a, **k: miss))
 
 
 @contextmanager

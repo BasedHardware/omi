@@ -8,8 +8,7 @@ The wait is bounded at 1.25 seconds per check. It leaves the 30-second expiry
 and all route and transaction rechecks in place. Missing, failed or expired
 grants stay closed. Protected owners need no external read.
 
-The default-on ops kill switch `GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED`
-restores the immediate check when set to false. Existing claims still settle.
+The wait has no switch of its own since 2026-12-25; it was never turned off. Existing claims still settle.
 No server-batch marker, language, funding or privacy rule changes.
 [Native Record tests](../../../tests/unit/test_go_native_record.py) exercise
 the async cache, a sealed handoff and denial before audio I/O.

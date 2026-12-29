@@ -21,7 +21,7 @@ from database.batch_pipeline_indexes import (
     BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS,
 )
 from database.messaging_queries import MESSAGING_INDEX_REQUIREMENTS, MESSAGING_FIELD_REQUIREMENTS
-from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS
+from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS, RETAINED_AT
 from .firestore_query_types import (
     FieldIndexRequirement,
     FirestoreIndexField,
@@ -215,7 +215,7 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION_GROUP',
         (_asc('app_id'), _asc('created_at'), _asc('__name__')),
     ),
-    # database.advice.get_advice via GET /v1/advice, category + dismissed=true.
+    # GET /v1/advice, category + dismissed=true.
     # Reachability report 871737adf7e87104, suggestion I001.
     FirestoreIndexRequirement(
         'advice_category_created_at',
@@ -223,7 +223,7 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION',
         (_asc('category'), _desc('created_at'), _desc('__name__')),
     ),
-    # database.advice.get_advice via GET /v1/advice, category + dismissed=false.
+    # GET /v1/advice, category + dismissed=false.
     # Reachability report 871737adf7e87104, suggestion I002.
     FirestoreIndexRequirement(
         'advice_category_dismissed_created_at',
@@ -231,7 +231,7 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION',
         (_asc('category'), _asc('is_dismissed'), _desc('created_at'), _desc('__name__')),
     ),
-    # database.advice.get_advice via GET /v1/advice, no category + dismissed=false.
+    # GET /v1/advice, no category + dismissed=false.
     # Reachability report 871737adf7e87104, suggestion I003.
     FirestoreIndexRequirement(
         'advice_dismissed_created_at',
@@ -430,7 +430,7 @@ INDEX_ONLY_REQUIREMENTS = (
     ),
     # GET /v1/action-items?start_date=...&completed=... orders created_at
     # newest-first (``_apply_action_item_date_filters``). The ascending
-    # composite above serves the ``get_scores`` count but not that ordering;
+    # composite above serves unordered counts but not that ordering;
     # a database provisioned from this manifest alone (an isolated development database,
     # 2026-09-10) failed the read with FailedPrecondition until this existed.
     FirestoreIndexRequirement(
@@ -1380,6 +1380,16 @@ SYNC_RECORDING_LINEAGE_QUERY = FirestoreQuerySpec(
     ),
 )
 
+# Donors waiting on one live capture. The single equality rides the automatic
+# single-field index on the nested marker field.
+SYNC_BRIDGE_PENDING_WAITERS_QUERY = FirestoreQuerySpec(
+    identifier='conversations_sync_bridge_pending_target',
+    collection_group='conversations',
+    query_scope='COLLECTION',
+    filters=(FirestoreQueryFilter('sync_bridge_pending.target_id', '==', 'target_id'),),
+    index_fields=(_asc('sync_bridge_pending.target_id'),),
+)
+
 SCREEN_ACTIVITY_KEYWORD_RANGE_QUERY = FirestoreQuerySpec(
     identifier='screen_activity_keyword_timestamp_range',
     collection_group='screen_activity',
@@ -1467,7 +1477,7 @@ ACTION_ITEMS_COMPLETED_CREATED_RANGE_QUERY = FirestoreQuerySpec(
         FirestoreQueryFilter('created_at', '<', 'end'),
         FirestoreQueryFilter('completed', '==', 'completed'),
     ),
-    # ``build`` is the ``get_scores`` weekly count aggregation (no ordering),
+    # ``build`` is a count aggregation over a created range (no ordering),
     # which Firestore serves only from the ascending composite; the
     # newest-first list read in ``_apply_action_item_date_filters`` is a
     # different composite, declared as ``action_items_completed_created_newest_first``.
@@ -1890,6 +1900,17 @@ CONVERSATION_PHOTOS_NAME_RANGE_QUERY = FirestoreQuerySpec(
     index_fields=(_asc('__name__'),),
 )
 
+MARKETPLACE_REVIEWS_NAME_RANGE_QUERY = FirestoreQuerySpec(
+    identifier='marketplace_reviews_name_range',
+    collection_group='reviews',
+    query_scope='COLLECTION_GROUP',
+    filters=(
+        FirestoreQueryFilter('__name__', '>', 'lower'),
+        FirestoreQueryFilter('__name__', '<', 'upper'),
+    ),
+    index_fields=(_asc('__name__'),),
+)
+
 QUERY_SPECS = (
     HOME_FEED_CONVERSATIONS,
     MCP_DAILY_RECORDINGS_QUERY,
@@ -1897,6 +1918,7 @@ QUERY_SPECS = (
     *REVIEW_QUERY_SPECS,
     ACTION_ITEMS_CANONICAL_COMPLETION_COUNT_QUERY,
     CONVERSATION_PHOTOS_NAME_RANGE_QUERY,
+    MARKETPLACE_REVIEWS_NAME_RANGE_QUERY,
     ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY,
     ACTION_ITEMS_COMPLETED_DUE_RANGE_QUERY,
     ACTION_ITEMS_CREATED_RANGE_QUERY,
@@ -1955,6 +1977,7 @@ QUERY_SPECS = (
     *MCP_CONVERSATION_CARD_QUERY_SPECS.values(),
     MCP_CONVERSATION_INGEST_QUERY,
     SYNC_RECORDING_LINEAGE_QUERY,
+    SYNC_BRIDGE_PENDING_WAITERS_QUERY,
     FINALIZATION_OLDEST_NONTERMINAL_QUERY,
     FINALIZATION_DEAD_LETTER_STOCK_QUERY,
     FINALIZATION_OLDEST_DEAD_LETTER_QUERY,
@@ -2205,6 +2228,10 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
     FieldIndexRequirement('conversations_id_group_ascending', 'conversations', 'id', ('ASCENDING',)),
     FieldIndexRequirement('conversations_source_group_ascending', 'conversations', 'source', ('ASCENDING',)),
     FieldIndexRequirement('conversations_status_group_ascending', 'conversations', 'status', ('ASCENDING',)),
+    # Guard rollback counts every marker, including conversations with no status.
+    FieldIndexRequirement(
+        'conversations_retention_marker_group_ascending', 'conversations', RETAINED_AT, ('ASCENDING',)
+    ),
     FieldIndexRequirement(
         'fair_use_events_case_ref_group_both', 'fair_use_events', 'case_ref', ('ASCENDING', 'DESCENDING')
     ),
@@ -2242,7 +2269,7 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
         ('ASCENDING',),
     ),
     FieldIndexRequirement('memory_outbox_status_group_ascending', 'memory_outbox', 'status', ('ASCENDING',)),
-    # Legacy dark zero-lost census (scripts/legacy_dark/lost_recordings.py, soak check 5).
+    # Legacy dark zero-lost census (finished; the deployed index stays declared).
     FieldIndexRequirement(
         'sync_content_ledger_created_at_group_ascending', 'sync_content_ledger', 'created_at', ('ASCENDING',)
     ),

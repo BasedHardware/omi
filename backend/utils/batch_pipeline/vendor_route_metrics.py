@@ -22,6 +22,7 @@ from config.stt_provider_policy import (
 
 from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.observability.reasons import (
+    DispatchRefusalReason,
     ReasonFamily,
     VendorAttemptOutcome,
     VendorHealthReason,
@@ -106,6 +107,9 @@ OVERFLOW_DIVERTED = Counter(
 SLOT_WAITS = Counter(
     contracts.METRIC_SLOT_WAITS, 'Provider-stage deliveries that waited for a vendor in-flight slot', ['provider']
 )
+DISPATCH_BLOCKED = Counter(
+    contracts.METRIC_DISPATCH_BLOCKED, 'Units refused before a vendor request because of deleted audio', ['outcome']
+)
 COLLECTORS = (
     ROUTE_DECISIONS,
     TABLE_LOADS,
@@ -132,6 +136,7 @@ COLLECTORS = (
     SHORT_SPEECH_SKIPPED_AUDIO,
     OVERFLOW_DIVERTED,
     SLOT_WAITS,
+    DISPATCH_BLOCKED,
 )
 
 _EVAL_LANGUAGES = frozenset({'zh', 'ja', 'ko', 'hi', 'ar', 'he'})
@@ -226,6 +231,13 @@ def overflow_diverted(provider: str, priority: int) -> None:
 def slot_wait(provider: str) -> None:
     try:
         SLOT_WAITS.labels(provider=_vendor(provider)).inc()
+    except Exception:
+        pass
+
+
+def dispatch_blocked(outcome: DispatchRefusalReason) -> None:
+    try:
+        DISPATCH_BLOCKED.labels(outcome=reason_label(ReasonFamily.VENDOR_ROUTE, outcome, DispatchRefusalReason)).inc()
     except Exception:
         pass
 

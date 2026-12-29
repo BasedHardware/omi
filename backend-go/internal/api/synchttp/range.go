@@ -3,7 +3,7 @@ package synchttp
 import (
 	"context"
 	"fmt"
-	"strconv"
+	"math"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -19,8 +19,8 @@ func byteRange(spec string, size int) (int, int, bool) {
 	}
 	last := size - 1
 	if right != "" {
-		n, err := strconv.Atoi(strings.TrimSpace(right))
-		if err != nil {
+		n, valid := rangeNumber(right)
+		if !valid {
 			return 0, 0, false
 		}
 		if left == "" {
@@ -28,8 +28,34 @@ func byteRange(spec string, size int) (int, int, bool) {
 		}
 		last = min(n, last)
 	}
-	first, err := strconv.Atoi(strings.TrimSpace(left))
-	return first, last + 1, err == nil && first >= 0 && first <= last
+	first, valid := rangeNumber(left)
+	return first, last + 1, valid && first <= last
+}
+
+// Python int accepts underscores between decimal digits. Saturate only
+// after validating the entire number, since ends and suffixes clamp to size.
+func rangeNumber(raw string) (int, bool) {
+	text := strings.TrimPrefix(strings.TrimSpace(raw), "+")
+	n, digits := 0, 0
+	digit := false
+	for _, r := range text {
+		if r == '_' && digit {
+			digit = false
+			continue
+		}
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+		digit = true
+		digits++
+		d := int(r - '0')
+		if n > (math.MaxInt-d)/10 {
+			n = math.MaxInt
+		} else {
+			n = 10*n + d
+		}
+	}
+	return n, digit && digits <= 4300
 }
 
 func download(req PlaybackRequest, r Playback) output {
@@ -51,7 +77,7 @@ func download(req PlaybackRequest, r Playback) output {
 	}
 	size := len(r.Audio)
 	o := reply(200, nil)
-	o.Header = headers{"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=3600",
+	o.Header = headers{"Accept-Ranges": "bytes", "Cache-Control": "private, no-store",
 		"Content-Disposition": fmt.Sprintf("attachment; filename=conversation_%s_audio_%s.%s", req.Conversation, req.FileID, ext)}
 	data := r.Audio
 	if req.Range != "" {

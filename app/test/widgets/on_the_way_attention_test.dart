@@ -111,7 +111,7 @@ void main() {
   testWidgets('an exhausted transient failure is not a row and offers no action', (tester) async {
     final sync =
         await _pump(tester, [_wal(DateTime(2026, 10, 18, 8), 4 * 60, WalStatus.miss)..retryCount = walMaxAutoRetries]);
-    expect(find.text('Failed — tap Retry'), findsNothing);
+    expect(find.text('Upload failed'), findsNothing);
     await _expectNoActions(tester, sync, 1);
   });
 

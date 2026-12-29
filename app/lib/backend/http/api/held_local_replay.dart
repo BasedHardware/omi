@@ -163,6 +163,8 @@ class HeldLocalReplayApi {
         url: '${baseUrl}v2/sync-local-files/held-audio/${Uri.encodeComponent(segmentId)}/audio',
         method: 'GET',
       ),
+      // The pool shares one deadline across the server's 60s WAV preparation and the full body transfer.
+      timeout: const Duration(minutes: 2),
       send: send,
       canSend: canSend,
       now: _now,

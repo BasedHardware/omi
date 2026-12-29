@@ -62,7 +62,9 @@ def test_build_stamps_the_sha_and_overrides_only_the_python_base():
     api = role_images.build_command(entries['backend-api'], 'omi-role-backend-api:x', SHA, 'python:3.11-slim')
     assert api == [
         'docker',
+        'buildx',
         'build',
+        '--load',
         '--file',
         'backend/Dockerfile.roles',
         '--target',
@@ -90,12 +92,23 @@ def _build(tmp_path, *argv, run=None, sleep=None):
     return role_images.build(args, run=run or FakeRunner(), sleep=sleep or (lambda _seconds: None))
 
 
+def test_train_loads_images_and_only_imports_the_shared_python_cache(tmp_path):
+    runner = FakeRunner()
+    _build(tmp_path, '--registry', 'gcr.io/p/', '--images', 'backend-api,listen-edge', run=runner)
+    api, edge = runner.commands
+    for command in runner.commands:
+        assert command[:4] == ['docker', 'buildx', 'build', '--load']
+        assert '--cache-to' not in command and '--push' not in command
+    assert api[api.index('--cache-from') + 1] == 'type=registry,ref=gcr.io/p/backend:buildcache'
+    assert '--cache-from' not in edge
+
+
 def test_build_rejects_short_sha_unknown_images_and_failed_builds(tmp_path):
     with pytest.raises(role_images.RoleImageError):
         role_images.build(role_images.parse_args(['build', '--sha', 'abc', '--manifest', 'm']), run=FakeRunner())
     with pytest.raises(role_images.RoleImageError, match='unknown role images'):
         _build(tmp_path, '--images', 'backend-api,nope')
-    failing = FakeRunner([(lambda c: c[:2] == ['docker', 'build'], (1, '', ''))])
+    failing = FakeRunner([(lambda c: c[:3] == ['docker', 'buildx', 'build'], (1, '', ''))])
     with pytest.raises(role_images.RoleImageError, match='docker build failed'):
         _build(tmp_path, run=failing)
 

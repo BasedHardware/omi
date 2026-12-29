@@ -79,7 +79,7 @@ abstract class LocalWalSync implements IWalSync {
 
   /// Bump the session fence and stop publishing retired-account WALs.
   /// Durable bytes stay on disk; [getAllWals] returns the current session only.
-  void clearUserData();
+  void clearUserData({String? ownerUid});
   Future<void> deleteAllSyncedWals();
   Future<void> deleteAllPendingWals();
   Future<void> deleteAllCorruptedWals();
@@ -93,6 +93,10 @@ abstract class LocalWalSync implements IWalSync {
   /// from this phone. Returns the number of index rows and exact unindexed
   /// receipt files removed.
   Future<int> purgeAccountWals(String uid);
+
+  /// Ends [purgeAccountWals] for an account the server says is active again: its recordings are kept,
+  /// listed and uploaded from now on.
+  void accountRestored(String uid) {}
 
   /// Re-admits parked/retired WALs belonging to the currently signed-in account.
   Future<void> rehydrateForCurrentUser() async {}

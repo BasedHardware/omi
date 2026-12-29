@@ -118,7 +118,7 @@ void main() {
 
     expect(find.text('Uploads by itself. Conversations fill in as it lands.'), findsOneWidget);
     expect(_dayTexts(tester, '2026-10-18'), ['Today', '2 recordings · 6m', 'Uploading']);
-    expect(_dayTexts(tester, '2026-10-17'), ['Yesterday', '1 recording · 20m', 'Transcribing']);
+    expect(_dayTexts(tester, '2026-10-17'), ['Yesterday', '1 recording · 20m', 'Uploaded']);
     // Uploads go oldest first: the oldest waiting day is next, the rest wait their turn.
     expect(_dayTexts(tester, '2026-10-16').last, 'Queued');
     expect(_dayTexts(tester, '2026-10-14').last, 'Next');
@@ -171,7 +171,7 @@ void main() {
           rejectionReason: WalUploadRejection.invalidCaptureTime),
       _wal(DateTime(2026, 10, 15, 9), 60, WalStatus.unsupportedAudio),
     ]);
-    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Transcribing']);
+    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Uploaded']);
     expect(_day('2026-10-15'), findsNothing);
     expect(find.textContaining('need attention'), findsNothing);
     expect(find.text('Try Again'), findsNothing);
@@ -202,7 +202,7 @@ void main() {
     expect(_day('2050-03-05'), findsNothing);
     expect(_day('2029-11-06'), findsNothing);
     expect(_dayTexts(tester, 'undated'), ['No date', '2 recordings · 5m', 'Next']);
-    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Transcribing']);
+    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Uploaded']);
   });
 
   testWidgets('a wearable source outlives its exhausted phone copy and is still counted', (tester) async {
