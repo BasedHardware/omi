@@ -12,7 +12,11 @@ selection over the file the runtime overlay serves as BATCH_VENDOR_ROUTE_TABLE. 
 
 import functools
 import json
+import logging
+import time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -20,12 +24,21 @@ import yaml
 from config import batch_pipeline_vendor_health as health_config
 from config import batch_pipeline_vendor_overflow as overflow_config
 from config.policy import BatchUnitPolicy
-from utils.batch_pipeline import intake_support, record_provider
+from database.batch_engine_pin import EnginePin
+from utils.batch_pipeline import (
+    go_session,
+    go_session_intake,
+    intake,
+    intake_support,
+    record_provider,
+    recovery_disposition,
+)
+from utils.batch_pipeline.audio import audio_unit
 from utils.batch_pipeline import route_selection as rs
 from utils.batch_pipeline import vendor_route_contracts as c
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt import _default_failover_routes
-from utils.batch_pipeline.provider_stt_admission import resolve_route
+from utils.batch_pipeline.provider_stt_admission import SttRoute, resolve_route
 from utils.observability.reasons import VendorHealthReason, VendorRouteReason as Reason
 from utils.sync.legacy_dark import LegacySyncMode
 
@@ -269,6 +282,7 @@ def test_the_runtime_overlay_serves_this_file_on_every_sync_service(service):
     assert served == json.loads(TABLE_PATH.read_text())
     assert json.loads(env['BATCH_VENDOR_ROUTE_TABLE_PREVIOUS']['value']) == json.loads(PREVIOUS_PATH.read_text())
     assert env['BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED'] == {'value': 'true', 'category': 'ops_kill'}
+    assert env['BATCH_VENDOR_PAID_SONIOX_FIRST_ENABLED'] == {'value': 'true', 'category': 'ops_kill'}
 
 
 # --- overflow wait and vendor slots served in production (2026-12-01) -------------------------------
@@ -336,7 +350,7 @@ def _policy(provider_reason='none', batch_percent=100.0):
     return BatchUnitPolicy(batch_enabled=True, batch_percent=batch_percent, provider_reason=provider_reason)
 
 
-def _upload_service(language):
+def _upload_service(language, tier=rs.VendorTier.UNKNOWN):
     route, provider, _ = intake_support.select_intake_route(
         language,
         uid=UID,
@@ -347,12 +361,13 @@ def _upload_service(language):
         store=None,
         priority=int(Priority.FRESH),
         sync_predecessor=False,
+        tier=tier,
     )
     assert provider
     return route.provider_service
 
 
-def _record_route(monkeypatch, language, *, policy=None, partial=False):
+def _record_route(monkeypatch, language, *, policy=None, partial=False, tier=rs.VendorTier.UNKNOWN, finish_route=None):
     """Admit one native recording unit; the route its job row and its policy are stamped with."""
     stamped = {}
 
@@ -379,7 +394,14 @@ def _record_route(monkeypatch, language, *, policy=None, partial=False):
     )
     item = WorkItem('unit', UID, 1000, 'gs://synthetic/audio', 180, Priority.FRESH)
     record_provider.admit_record_units(
-        object(), [item], binding, 1200, policy=policy or _policy(), provider_outbox_factory=object
+        object(),
+        [item],
+        binding,
+        1200,
+        policy=policy or _policy(),
+        provider_outbox_factory=object,
+        tier=tier,
+        finish_route=finish_route,
     )
     route = stamped['route']
     assert stamped['policy'].provider_service == route.provider_service
@@ -428,3 +450,142 @@ def test_hebrew_native_recordings_keep_the_byok_funding_decision(monkeypatch, fu
 def test_other_native_recordings_keep_starting_on_modulate(monkeypatch, full_ramp, language):
     _serve(monkeypatch)
     assert _record_route(monkeypatch, language) == resolve_route(language, byok=False)
+
+
+@pytest.mark.parametrize('status', ['active', 'trialing', 'inactive'])
+@pytest.mark.parametrize(
+    'language', ['ja-JP', 'hi', 'ar', 'tr', 'ko', 'zh', 'yue', 'vi', 'th', 'he', 'id', 'ta', 'te', 'bn', 'ur', 'und']
+)
+def test_paid_period_routes_upload_and_full_and_partial_native(monkeypatch, full_ramp, language, status):
+    _serve(monkeypatch)
+    tier = rs.vendor_tier({'plan': 'unlimited_v2', 'status': status, 'current_period_end': time.time() + 3600})
+    assert tier is rs.VendorTier.PAID_TRIAL
+    assert _upload_service(language, tier) == 'soniox'
+    for partial in (False, True):
+        route = _record_route(monkeypatch, language, tier=tier, partial=partial, policy=_policy('byok'))
+        assert (route.provider_service, route.provider_reason) == ('soniox', 'byok')
+    assert rs.failover_vendors(language, {'soniox'}) == ('modulate',)
+
+
+@pytest.mark.parametrize(
+    'subscription',
+    [
+        None,
+        {},
+        {'plan': 'future', 'status': 'active', 'current_period_end': 4102444800},
+        {'plan': 'plus', 'status': 'trialing', 'current_period_end': 1},
+        {'plan': 'plus', 'status': 'active'},
+        {'plan': 'plus', 'current_period_end': 4102444800},
+        {'plan': 'plus', 'status': 'active', 'current_period_end': float('inf')},
+        {'plan': 'plus', 'status': 'active', 'current_period_end': 'bad'},
+        {'plan': 'plus', 'status': 'past_due', 'current_period_end': 4102444800},
+    ],
+)
+def test_unknown_or_lapsed_subscription_keeps_base_routes(monkeypatch, full_ramp, subscription):
+    _serve(monkeypatch)
+    tier = rs.vendor_tier(subscription)
+    assert tier is rs.VendorTier.UNKNOWN
+    assert _upload_service('ja', tier) == 'modulate'
+    assert _upload_service('ko', tier) == 'soniox'
+    assert _record_route(monkeypatch, 'ko', tier=tier).provider_service == 'modulate'
+
+
+def test_free_and_killed_routes_and_bounded_logs(monkeypatch, full_ramp, caplog):
+    _serve(monkeypatch)
+    caplog.set_level(logging.INFO, logger=rs.__name__)
+    tier = rs.vendor_tier({'plan': 'basic', 'status': 'active'})
+    assert tier is rs.VendorTier.FREE
+    assert _upload_service('ja', rs.VendorTier.PAID_TRIAL) == 'soniox'
+    for owner in [tier, rs.VendorTier.PAID_TRIAL]:
+        if owner is rs.VendorTier.PAID_TRIAL:
+            monkeypatch.setenv('BATCH_VENDOR_PAID_SONIOX_FIRST_ENABLED', 'false')
+        assert _upload_service('ja', owner) == 'modulate'
+        assert _upload_service('zh', owner) == 'soniox'
+        assert _record_route(monkeypatch, 'zh', tier=owner).provider_service == 'modulate'
+        assert _record_route(monkeypatch, 'he', tier=owner).provider_service == 'soniox'
+    assert 'source=upload tier=paid_trial language_class=gpu_unsupported provider=soniox' in caplog.text
+    assert 'source=native tier=free language_class=gpu_unsupported provider=modulate' in caplog.text
+    assert UID not in caplog.text
+
+
+def test_paid_preference_respects_health_finish_and_gpu(monkeypatch, full_ramp):
+    tier = rs.VendorTier.PAID_TRIAL
+    _serve(monkeypatch, down={'soniox'})
+    assert _upload_service('ja', tier) == 'modulate'
+    assert _record_route(monkeypatch, 'ko', tier=tier).provider_service == 'modulate'
+    fallback = Mock()
+    monkeypatch.setattr(record_provider, 'record_fallback', fallback)
+    finish = SttRoute('provider', 'none', 'soniox', 'ja')
+    assert _record_route(monkeypatch, 'ja', tier=tier, finish_route=finish).provider_service == 'modulate'
+    fallback.assert_called_once_with(
+        component='stt_selection', from_mode='soniox', to_mode='modulate', reason='unavailable', outcome='degraded'
+    )
+    _serve(monkeypatch)
+    assert _record_route(monkeypatch, 'ja', tier=tier, finish_route=finish).provider_service == 'soniox'
+    assert fallback.call_count == 1
+    for code in ['en', 'de', 'multi', 'auto', '']:
+        assert not record_provider.paid_vendor_language(code, tier)
+    assert (
+        rs.select_route('en', uid=UID, byok=False, batch_percent=100, vendor_eligible=True, tier=tier).selected == 'gpu'
+    )
+    assert _record_route(monkeypatch, 'ja', tier=tier, policy=_policy(batch_percent=0)).provider_service == 'modulate'
+    monkeypatch.setenv('BATCH_VENDOR_ROUTING_ENABLED', 'false')
+    assert _upload_service('ja', tier) == 'modulate'
+    assert _record_route(monkeypatch, 'ko', tier=tier).provider_service == 'modulate'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('plan,expected', [('plus', 'soniox'), ('basic', 'modulate')])
+async def test_go_upload_serializes_authorized_owner_route(monkeypatch, full_ramp, plan, expected):
+    _serve(monkeypatch)
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda *a, **kw: True)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(recovery_disposition, 'inspect_audio', lambda *args: (b'', 1.0, []))
+    routes = []
+
+    def workerd(method, path, uid, body, **kwargs):
+        envelope = json.loads(body)
+        routes.append(envelope['chunks'][0]['route'])
+        return {'version': 1, 'disposition': 'accepted', 'upload_id': 'bp_go_' + envelope['chunk_keys'][0]}
+
+    monkeypatch.setattr(go_session, '_call', workerd)
+    subscription = {'plan': plan, 'status': 'active', 'current_period_end': time.time() + 3600}
+    response = await go_session_intake.admit_session_upload(
+        UID,
+        ['one.bin'],
+        lambda max_seconds: iter([audio_unit(100, bytes(32000))]),
+        EnginePin('go', 1),
+        SimpleNamespace(generation=0),
+        WorkItem('unit', UID, 100, 'gs://synthetic/audio', 1, Priority.FRESH),
+        _policy(),
+        'ja',
+        'omi',
+        None,
+        False,
+        'fresh',
+        None,
+        intake_context=None,
+        store=None,
+        vendor_table=True,
+        unsupported=False,
+        record_owned=False,
+        user={'subscription': subscription},
+    )
+    assert response.status_code == 202
+    assert routes == [expected]
+    assert (
+        intake._guarded_unit_route('ja', UID, _policy(), True, rs.vendor_tier(subscription)).provider_service
+        == expected
+    )
+
+
+def test_paid_preference_never_promotes_failover_only_or_disabled_soniox(monkeypatch, full_ramp):
+    _serve(monkeypatch)
+    table = json.loads(TABLE_PATH.read_text())
+    table['routes']['soniox']['failover_only'] = True
+    monkeypatch.setenv('BATCH_VENDOR_ROUTE_TABLE', json.dumps(table))
+    assert _upload_service('ja', rs.VendorTier.PAID_TRIAL) == 'modulate'
+    _serve(monkeypatch)
+    monkeypatch.setattr(c, 'provider_is_enabled', lambda name, surface: name != 'soniox')
+    assert _record_route(monkeypatch, 'ja', tier=rs.VendorTier.PAID_TRIAL).provider_service == 'modulate'

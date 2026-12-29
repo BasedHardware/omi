@@ -377,6 +377,31 @@ def test_missing_or_malformed_server_revision_never_reuses_token(monkeypatch, re
     assert len(reads) == 10
 
 
+@pytest.mark.parametrize('on', [False, True])
+def test_native_subscription_export_uses_exactly_the_existing_protection_reads(monkeypatch, reads, on):
+    from utils.batch_pipeline import retention
+
+    enabled(monkeypatch, on)
+    monkeypatch.setattr(retention, 'lever_enabled', lambda *a: on)
+    item = SimpleNamespace(owner_id=UID, conversation_id='source', privacy_generation=7)
+    sequences = []
+    for export in (False, True):
+        db = database()
+        store = SimpleNamespace(client=db)
+        reads.clear()
+        with batch_privacy_attempt():
+            for plan in ('plus', 'basic'):
+                db.rows['users', UID]['subscription'] = {'plan': plan}
+                subscription = {} if export else None
+                retention.batch_artifact_authorize(store, item, subscription_out=subscription)
+                if export:
+                    assert subscription == {'plan': plan}
+        sequences.append(list(reads))
+    assert sequences[0] == sequences[1]
+    # A cold decision-only memo also reads the owner in the privacy walk before the protection read.
+    assert sequences[1].count(('users', UID)) == (3 if on else 2)
+
+
 @pytest.mark.parametrize('export_snapshots', [False, True])
 def test_actual_artifact_authorize_path_read_counts_and_exact_off_order(monkeypatch, reads, export_snapshots):
     from types import SimpleNamespace
