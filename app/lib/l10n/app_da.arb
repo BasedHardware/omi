@@ -5539,5 +5539,6 @@
     "storageDeleteAllUnconfirmedNote": "Lyd uden en bekræftet sikkerhedskopi ({duration}) kan gå permanent tabt.",
     "exportIncomplete": "Omi kunne ikke medtage alle dine data. Ingen fil blev delt.",
     "exportSaveFailed": "Kunne ikke gemme eksporten på denne enhed. Tjek den tilgængelige lagerplads, og prøv venligst igen.",
-    "syncInvalidFile": "Omi kunne ikke uploade en fil i dette format. Kontakt supporten for at få hjælp."
+    "syncInvalidFile": "Omi kunne ikke uploade en fil i dette format. Kontakt supporten for at få hjælp.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

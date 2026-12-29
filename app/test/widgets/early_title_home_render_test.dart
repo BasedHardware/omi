@@ -143,7 +143,7 @@ Future<ConversationsV3Provider> _home(WidgetTester tester, ServerConversation it
   final apps = AppProvider();
   final detail = ConversationDetailProvider(
       fetchEnabledSummaryApps: () async => [],
-      fetchConversationResult: (_) async => (item: item, ok: true, inaccessible: false))
+      fetchConversationResult: (_) async => (item: item, ok: true, inaccessible: false, transcriptUnavailable: false))
     ..setProviders(apps, list);
   addTearDown(() {
     detail.dispose();

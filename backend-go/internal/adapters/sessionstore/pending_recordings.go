@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -91,6 +92,9 @@ func compareWindow(tx docstore.TenantReadTx, w pendingWindow, budget int, out ma
 		if used == budget {
 			through, _ = epoch(row.Fields["started_at"])
 			return true, nil
+		}
+		if err := audiospans.Expand(row.Fields); err != nil {
+			return false, err
 		}
 		by, spans := conversationAudio(row)
 		if len(spans) > 0 && !unsettledRecording(row.Fields) {

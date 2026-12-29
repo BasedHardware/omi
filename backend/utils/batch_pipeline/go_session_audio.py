@@ -5,10 +5,14 @@ asks again until ``settle_audio`` finishes it. Every step is idempotent, so task
 out of order. A piece whose audio cannot be saved gets a state on its row, never a silent acknowledgement.
 """
 
+import io
 import logging
 import time
+import wave
 from collections import Counter as Tally
 from dataclasses import dataclass
+from random import random
+from threading import Condition
 from types import SimpleNamespace
 from typing import Any, Callable
 
@@ -29,12 +33,14 @@ from database import (
     transcript_pointer,
 )
 from database._client import get_firestore_client
+from database.audio_timeline import parse_span_blob_metadata
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.batch_pipeline_store import FirestoreStore
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database.record_projection_rebuild import go_only as _go_only
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils import encryption
 from utils.batch_pipeline import go_session, piece_audio
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.contracts import Priority, WorkItem
@@ -49,6 +55,8 @@ from utils.sync.stage import current_stage
 
 logger = logging.getLogger(__name__)
 
+REUSED = Counter('omi_go_session_audio_reused_prefix', 'Piece attempts that reused one or more shorter playback files.')
+CHECKED = Counter('omi_go_session_audio_checked', 'Playback file checks by the saver.', ['outcome'])
 PIECES = Counter(
     'omi_go_session_audio_chunks_total',
     'Transcribed Go Batch pieces by what a save did with their playable audio; stored is one object written',
@@ -296,8 +304,218 @@ def _parts(retained, segments: int) -> list[tuple[float, float]] | None:
     return [(s['start'], s['end']) for s in retained if s['end'] > s['start']]
 
 
-def _save_piece(save: 'Save', piece: dict) -> str:
-    """What happened to one piece: a member of ``SETTLED``, ``failed`` or a refusal by the owner."""
+def _expected_span(wav, start, parts, index, skipped, beside):
+    # Independently count frames in the staged WAV and clip each retained interval on the 16 kHz clock.
+    # Like ratecv, resampling ends at the last input sample, without extrapolating a partial frame.
+    with wave.open(io.BytesIO(wav)) as source:
+        frames = (source.getnframes() - 1) * 16000 // source.getframerate() + 1
+    at, samples = start, frames
+    if parts is not None:
+        spans = [(a, min(frames, int(b * 16000)) - int(a * 16000)) for a, b in parts]
+        offset, samples = [span for span in spans if span[1] > 0][index]
+        at += offset
+    return at + skipped / 16000 + beside / 1000, samples - skipped
+
+
+def _read_back(save, blob, opus, wav, start, parts, index, skipped, beside, prefix=None, created=True):
+    try:
+        if not blob.generation:
+            return 'unreadable'
+        # A fresh handle keeps the upload receipt intact for the existing owner-off cleanup.
+        stored = blob.bucket.blob(blob.name, generation=blob.generation)
+        stored.reload(timeout=10, retry=None)
+        payload = stored.download_as_bytes(if_generation_match=blob.generation, timeout=10, retry=None)
+    except NotFound:
+        return 'missing'
+    # The same decryptor and PCM decoder as download_and_decode_chunk_blob. No archive or regional fallback.
+    plain = encryption.decrypt_audio_file(payload, save.uid) if blob.name.endswith('.enc') else payload
+    pcm = storage.decode_opus_to_pcm(plain, sample_rate=16000)
+    span = parse_span_blob_metadata(stored.metadata)
+    at, samples = _expected_span(wav, start, parts, index, skipped, beside)
+    if prefix is not None:
+        if prefix >= samples:
+            return 'different'
+        samples = prefix
+    if (
+        plain != opus
+        or not span
+        or span['sample_rate'] != 16000
+        or abs(span['start'] - at) > (0 if created else piece_audio.TOLERANCE)
+        or span['start'] != float(stored.metadata.get('saver_check_start', span['start']))
+        or span['samples'] != samples
+        or len(pcm) != 2 * samples
+    ):
+        return 'different'
+    return 'equal'
+
+
+# One look costs six document reads. The files of one recording that follow within this time share it.
+ALLOWED_SECONDS = 5
+
+
+def _allow_upload(save):
+    """Check the live authorities again after staging, encoding and any wait for a slot."""
+    snapshots = {}
+    assert_batch_write_allowed(
+        save.client, None, save.uid, conversation_ids=(save.origin, save.target), snapshots=snapshots, live=True
+    )
+    rows = snapshots['conversations']
+    row = rows[save.target]
+    if (
+        rows[save.origin].get(GO_SESSION_BINDING) != save.session
+        or not row
+        or row.get('deleted')
+        or row.get('private_cloud_sync_enabled') is False
+        or account_recording_policy_denies(snapshots['user'])
+        or (
+            save.level == 'standard'
+            and any(source.get('data_protection_level') != 'standard' for source in (snapshots['user'], row))
+        )
+        or (legal_holds.read_legal_hold(save.uid, firestore_client=save.client) or {}).get('active')
+    ):
+        raise BatchPrivacyBlocked('recording_privacy_changed')
+
+
+class SaverGuard:
+    """One pod. Reserve at the file boundary: a single session can write many pieces and cuts."""
+
+    def __init__(
+        self,
+        stop_saves: int,
+        check_share: float,
+        retry_credit: Callable[[], bool] | None = None,
+        before_check: Callable[[], None] = lambda: None,
+    ):
+        if stop_saves < 0 or not 0 <= check_share <= 1:
+            raise ValueError('invalid playback saver stop or check share')
+        self.limit, self.share = stop_saves, check_share
+        self.retry_credit, self.before_check = retry_credit, before_check
+        self.stored = self.active = 0
+        self.reason = ''
+        self.slots = Condition()
+
+    def allow(self, save):
+        """The live authorities, at most ALLOWED_SECONDS old. ``check_owner`` looks again after the last write."""
+        if time.monotonic() >= save.allowed_until:
+            asked = time.monotonic()
+            self.before_check()
+            _allow_upload(save)
+            save.allowed_until = asked + ALLOWED_SECONDS
+
+    def store(self, save, at, pcm, created, wav, start, parts, index):
+        with self.slots:
+            while self.limit and self.stored + self.active >= self.limit and not self.reason:
+                self.slots.wait()
+            if self.reason:
+                return None
+            self.active += 1
+
+        written = None
+        gone = False
+
+        def remember(blob):
+            nonlocal written
+            written = blob
+            created(blob)
+
+        def fail_check():
+            save.check_failed = True
+            with self.slots:
+                self.reason = 'check'
+
+        def discard():
+            if written is None or not written.generation or not written.metageneration:
+                return
+            try:
+                with storage.audio_purge_gate(save.uid):
+                    audio_purge.delete_generation(written)
+            except NotFound:
+                pass
+            except Exception as error:
+                # The upload marker still requires a read on every saver pod.
+                logger.error('event=go_session_audio outcome=cleanup_failed exception_type=%s', type(error).__name__)
+
+        sampled = random() < self.share
+
+        def check(blob, opus, skipped, beside, prefix):
+            nonlocal gone
+            if prefix is not None and not save.reused_prefix:
+                save.reused_prefix = True
+                REUSED.inc()
+            if written is None:
+                if 'saver_check_start' not in blob.metadata and not (
+                    self.limit and (sampled if prefix is None else random() < self.share)
+                ):
+                    return True
+            elif not sampled:
+                return True
+            try:
+                if prefix is not None:
+                    opus = storage.encode_pcm_to_opus(
+                        pcm[2 * skipped : 2 * (skipped + prefix)], complexity=piece_audio.OPUS_COMPLEXITY
+                    )
+                # Older matches without a PCM hash were proven with the default encoder effort.
+                if written is None and not blob.metadata.get('pcm_sha256'):
+                    opus = storage.encode_pcm_to_opus(pcm[2 * skipped :])
+                args = (save, blob, opus, wav, start, parts, index, skipped, beside, prefix, written is not None)
+                try:
+                    outcome = _read_back(*args)
+                except GoAdmissionUnavailable:
+                    # A credit request to workerd failed before the GET. Retry the read, never the upload.
+                    if not self.retry_credit or not self.retry_credit():
+                        raise
+                    outcome = _read_back(*args)
+            except GoAdmissionUnavailable:
+                discard()
+                if not self.limit:
+                    raise
+                # No check ran. Stop now, even if the owner's settings changed during the credit wait.
+                CHECKED.labels('unreadable').inc()
+                fail_check()
+                return False
+            except Exception:
+                outcome = 'unreadable'
+            try:
+                state, target, row = save.target_now()
+                if (
+                    state == 'gone'
+                    or save.policy()[0] == 'sync_off'
+                    or (target == save.target and row and row.get('private_cloud_sync_enabled') is False)
+                ):
+                    outcome = 'gone'
+                    gone = True
+            except Exception:
+                outcome = 'unreadable'
+            CHECKED.labels(outcome).inc()
+            if outcome not in ('equal', 'gone'):
+                fail_check()
+                discard()
+            return outcome == 'equal'
+
+        try:
+            result = piece_audio.store(
+                save.uid,
+                save.target,
+                at,
+                pcm,
+                save.level,
+                remember,
+                on_match=check,
+                check_upload=sampled,
+                before_write=lambda: self.allow(save),
+            )
+            return None if gone or save.check_failed else result
+        finally:
+            with self.slots:
+                self.active -= 1
+                self.stored += int(written is not None)
+                if self.limit and self.stored == self.limit and not self.reason:
+                    self.reason = 'saves'
+                self.slots.notify_all()
+
+
+def _save_piece(save: 'Save', piece: dict) -> str | None:
+    """Return the piece state, or None if interrupted before all cuts could be saved."""
     start, end, key = piece['capture_start'], piece['capture_end'], piece['key']
     if not piece['segments']:
         return 'no_words'
@@ -330,7 +548,20 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         save.level = level
         save.owe()
         created = lambda blob: save.unchecked.append((key, blob))
-        results = [save.store(at, pcm, created) for at, pcm in cuts]
+        results = []
+        save.reused_prefix = False
+        for index, (at, pcm) in enumerate(cuts):
+            if save.guard:
+                result = save.guard.store(save, at, pcm, created, wav, start, parts, index)
+                if result is None:
+                    return None  # A partial piece stays owed. A retry will recognize the cuts already stored.
+            else:
+                result = save.store(at, pcm, created)
+                if result in REFUSED:
+                    return result
+            results.append(result)
+    except BatchPrivacyBlocked:
+        raise
     except Exception as error:
         if transient(error):
             raise
@@ -356,6 +587,11 @@ def _would_store(save, item, parts, duration) -> str:
 
 class Save:
     """One save of one session into the live conversation that holds its words."""
+
+    guard: SaverGuard | None = None
+    allowed_until = 0.0
+    check_failed = False
+    reused_prefix = False
 
     def __init__(self, client, uid, session, origin, target, row, level, dry_run, deadline, last_try=False):
         self.last_try = last_try
@@ -456,7 +692,11 @@ class Save:
         advanced = False
         # The shorter of two pieces with one start goes first: the longer then adds only the rest, if it is the same sound.
         for piece in sorted(pieces, key=lambda p: (p['capture_start'], p['capture_end'])):
+            if self.guard and self.guard.reason:
+                break
             result = _save_piece(self, piece)
+            if result is None:
+                break
             if result in REFUSED:
                 return self._moved() or result
             self.counts[result] += 1
@@ -481,6 +721,8 @@ class Save:
             return moved
         if refusal:
             return refusal
+        if self.check_failed:
+            return 'failed'  # Keep the piece owed and leave the unchecked generation off the playback list.
         if self.obligation is not None and not self.counts['failed']:
             session_audio_purge_jobs.retire(self.obligation)
         published = self._publish()
@@ -545,6 +787,7 @@ def attempt(
     dry_run: bool = False,
     last_try: bool = False,
     make: Callable[..., Save] = Save,
+    guard: SaverGuard | None = None,
 ) -> Attempt:
     """Store these pieces where the session's words are now. Settling the outcome with workerd is the caller's.
 
@@ -573,6 +816,7 @@ def attempt(
                     outcome = 'row_sync_off'
                 else:
                     work = make(client, uid, session, origin, target, row, level, dry_run, deadline, last_try)
+                    work.guard = guard
                     counts = work.counts
                     outcome, states = work.run(pieces)
             except legal_holds.DestructiveOperationInProgress:
@@ -593,6 +837,7 @@ def save(
     dry_run: bool = False,
     last_try: bool = False,
     before_hand_back: Callable[[], None] | None = None,
+    guard: SaverGuard | None = None,
 ) -> dict[str, int]:
     """Save what is missing and settle it with workerd. Raises when the request must be retried.
 
@@ -604,7 +849,7 @@ def save(
         SESSIONS.labels('gone').inc()
         return {'gone': 1}
     origin, pieces = listed
-    tried = attempt(uid, session, origin, pieces, deadline, dry_run=dry_run, last_try=last_try)
+    tried = attempt(uid, session, origin, pieces, deadline, dry_run=dry_run, last_try=last_try, guard=guard)
     outcome, counts, states, kept, corrected = tried.outcome, tried.counts, tried.states, tried.kept, tried.corrected
     notes = {f'row_sync_off_{kept}': 1} if kept else {name: count for name, count in corrected.items() if count}
     if dry_run:

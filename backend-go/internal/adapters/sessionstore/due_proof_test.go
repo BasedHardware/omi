@@ -58,6 +58,25 @@ func TestDueScanWaitsForAnInconclusiveRecording(t *testing.T) {
 	}
 }
 
+func TestDueScanPackedRecording(t *testing.T) {
+	f := newCoverFixture(t)
+	settlePhone(t, f, freshPhone)
+	f.exec(age24)
+	store := func(packed string) {
+		file := map[string]any{"chunk_timestamps": []any{900.0}, "chunk_spans": packed}
+		f.conversation("live", with(recording(900), "audio_files", []any{file}))
+	}
+	store("z1:bad")
+	f.wantDeferred()
+
+	// The repaired span [900, 1100] covers the whole upload [1000, 1040].
+	store("z1:eJxz6FFgAAGHiQZgGgAVGwHu")
+	f.exec(nextMinute)
+	if s, d, r := speechOf(t, f.Store, "owner"), f.one(dueCount), f.one(monthlyReserved); s != 0 || d != 0 || r != 0 {
+		t.Errorf("repeat published %v, due %v, reserved %v; want all zero", s, d, r)
+	}
+}
+
 // D2: the matching recording began more than twelve hours before the file.
 func TestDueScanFindsOvernightRecording(t *testing.T) {
 	f := newCoverFixture(t)

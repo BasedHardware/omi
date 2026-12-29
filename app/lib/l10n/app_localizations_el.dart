@@ -18614,4 +18614,7 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Το Omi δεν μπόρεσε να ανεβάσει αρχείο σε αυτή τη μορφή. Επικοινωνήστε με την υποστήριξη για βοήθεια.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

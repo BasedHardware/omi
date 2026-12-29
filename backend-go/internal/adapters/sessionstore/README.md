@@ -50,6 +50,33 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
+In pull mode, `ClaimAudio` walks `session_audio_age` from the oldest write the bucket can still hold.
+Settlement deleted most staged copies until December 23, 2026 at 04:29 UTC but left their names. Some
+still exist and the row cannot tell which, so they keep their place in write order. The saver checks
+each object once and settles a missing one for good.
+
+The first page takes 256 pieces. After a page without waiting copies the next takes 8,192. Equal write
+times stay together. The walk filters after the page limit, groups pieces by recording
+and looks up each session by primary key. Owners with storage off, deletion in progress or a pending
+staging purge are skipped without changing their retry marks. See the [claim order](../../../../backend/docs/listen_pusher_pipeline/audio-custody-and-playback.md#playback-saver-claims).
+
+Each store remembers times only. It resumes at the first waiting copy, including a locked one, and
+rewinds for a retry as soon as it is due. A refresh starts after 59 minutes so a mark added to an old
+recording is seen within an hour. Concurrent claims can use the prior position until then.
+
+The walk checks its five-second budget between pages. If it stops after advancing or taking leases,
+workerd returns those leases and `"more": true`. A caller waiting on another cold walk can also get
+that hint. The saver waits one second before checking its budget and asking again. A locked row alone
+cannot trigger repeated short waits.
+
+`TestAudioClaimPlan` covers a 4,000-piece recording behind 40,000 settled or deleted sessions.
+`TestAudioClaimResumesAtPageBoundary` and `TestAudioClaimRefreshDoesNotBlockOrLoseItsPlace` check the
+checkpoint and refresh. Workerd tests cover concurrent claims, retries, new marks and the retention change.
+
+While its owner has storage off, a session is not claimed, asked for or counted as overdue, and a save that was still out
+leaves it owed. It is claimed again once storage is on, if the staged copy has not expired
+(`TestAudioFromBeforeStorageWentOffIsSavedOnceItIsOnAgain` in workerd).
+
 A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
 owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
 still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
@@ -64,7 +91,8 @@ workerd).
 | `row_sync_off` | The conversation's own row has cloud sync off, so it could not be played there. A save corrects an off that only an old summary wrote. Also a conversation that is hidden as from before pairing | With the session's next save |
 | `unlisted_card` | The conversation is a manually merged v3 card, which lists no audio saved under itself | With the session's next save |
 | `staged_missing` | The staged copy is gone | No: nothing is left to save from |
-| `gone`, `sync_off`, `unsupported_protection` | The conversation was deleted, or the owner's current settings refuse a copy | No |
+| `gone`, `unsupported_protection` | The conversation was deleted, or the owner's current settings refuse a copy | No |
+| `sync_off` | Storage was off when the piece arrived, or when its staged copy expired | No |
 
 ```sql
 SELECT audio_state, count(*) FROM session_chunks WHERE audio_state NOT IN ('saved', 'no_words') GROUP BY 1;

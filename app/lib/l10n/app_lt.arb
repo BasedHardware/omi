@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "Garso įrašas be patvirtintos atsarginės kopijos ({duration}) gali būti prarastas visam laikui.",
     "exportIncomplete": "Omi nepavyko įtraukti visų jūsų duomenų. Joks failas nebuvo bendrintas.",
     "exportSaveFailed": "Nepavyko išsaugoti eksporto šiame įrenginyje. Patikrinkite laisvą saugyklos vietą ir bandykite dar kartą.",
-    "syncInvalidFile": "Omi nepavyko įkelti šio formato failo. Jei reikia pagalbos, susisiekite su pagalbos centru."
+    "syncInvalidFile": "Omi nepavyko įkelti šio formato failo. Jei reikia pagalbos, susisiekite su pagalbos centru.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

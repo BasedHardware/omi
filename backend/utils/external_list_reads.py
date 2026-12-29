@@ -25,6 +25,7 @@ from utils.encryption import derive_key
 from utils.executors import db_executor, submit_with_context
 from utils.mcp_server.cursors import decode_cursor
 from utils.mcp_server.errors import ToolExecutionError
+from utils.observability.conversation_list_failures import record_developer_list_failure
 from utils.observability.external_lists import EXTERNAL_LIST_CACHE_TOTAL, observe_action_items_rows
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, list_read_budget_for_request
 from utils.observability.fallback import record_fallback
@@ -342,6 +343,8 @@ class ExternalListCacheRoute(APIRoute):
             except HTTPException as exc:
                 if exc.status_code == 503:
                     request.state.list_failure_reason = _list_failure_reason(exc)
+                    if self.path == '/v1/dev/user/conversations' and request.method == 'GET':
+                        record_developer_list_failure(request, exc)
                 raise
             finally:
                 entry = getattr(request.state, 'external_list_cache_entry', None)

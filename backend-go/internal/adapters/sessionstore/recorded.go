@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -179,15 +180,7 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 			windows = windows[:recordedWindows]
 		}
 		for _, w := range windows {
-			if err := tx.StreamChildren(recordingStream(w), func(row docstore.ScanRow) (bool, error) {
-				if look.reads++; look.reads > look.limit {
-					look.through = as[time.Time](row.Fields["started_at"]).Sub(time.Unix(0, 0)).Seconds()
-					return true, nil
-				}
-				by, spans := conversationAudio(row)
-				look.audio[by] = append(look.audio[by], spans...)
-				return false, nil
-			}); err != nil || look.reads > look.limit {
+			if err := tx.StreamChildren(recordingStream(w), look.record); err != nil || look.reads > look.limit {
 				return err
 			}
 		}
@@ -197,6 +190,19 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 		look.audio[by] = disjoint(spans)
 	}
 	return err
+}
+
+func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
+	if look.reads++; look.reads > look.limit {
+		look.through = as[time.Time](row.Fields["started_at"]).Sub(time.Unix(0, 0)).Seconds()
+		return true, nil
+	}
+	if err := audiospans.Expand(row.Fields); err != nil {
+		return false, err
+	}
+	by, spans := conversationAudio(row)
+	look.audio[by] = append(look.audio[by], spans...)
+	return false, nil
 }
 
 func recordedBy(row docstore.ScanRow) capture {
