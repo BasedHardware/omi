@@ -780,6 +780,8 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: OmiPageBar(
+        // With a Save bar this is a form: no tab that would leave it and drop the edits.
+        isStep: _currentMode == TranscriptionMode.cloudProvider,
         leading: const OmiBackButton(),
         title: Text(context.l10n.transcription),
         actions: [
