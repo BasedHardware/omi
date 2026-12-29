@@ -4,6 +4,9 @@
 A second open PR for one issue splits review and deadlocks the ship stage, which refuses to merge while an
 issue has more than one open linked PR (SCA-5294: four open PRs since 2026-11-28; SCA-8351: 29 PRs opened
 on 2026-12-11). Push to the existing PR's branch instead, or say why the split is deliberate.
+
+Replacing an older PR needs a second step: closing that PR sends no event to this one, so after closing it,
+push to this PR or edit its body to re-run this check (PR Metadata / Duplicate PR check).
 """
 
 import argparse
@@ -86,9 +89,10 @@ def main():
         return 0
     for key, number, branch in found:
         print(f"{key} already has open PR #{number} (branch {branch}).", file=sys.stderr)
-    print("Push this change to that PR's branch. If this PR replaces it, close #N. If the split is deliberate "
-          "(a D5 or risk boundary), add a body line `ISSUE_PR_SPLIT: <why>`: editing the PR body re-runs this "
-          "check (PR Metadata / Duplicate PR check), and so does a new push.", file=sys.stderr)
+    print("Push this change to that PR's branch. If this PR replaces it, close #N, then push to this PR or "
+          "edit its body: closing #N sends no event to this PR, and this check only re-runs on an event on "
+          "this PR (PR Metadata / Duplicate PR check). If the split is deliberate (a D5 or risk boundary), "
+          "add a body line `ISSUE_PR_SPLIT: <why>`: that body edit also re-runs this check.", file=sys.stderr)
     return 1
 
 
