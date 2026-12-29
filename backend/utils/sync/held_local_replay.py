@@ -90,13 +90,13 @@ class HeldUnitConflict(HeldReplayError):
 
 
 _DEFERRED = Counter(
-    'omi_held_replay_deferred_units_total', 'Held units skipped across manifest requests, including repeats'
+    'omi_sync_held_replay_deferred_units_total', 'Held units skipped across manifest requests, including repeats'
 )
 _OLDEST = Gauge(
-    'omi_held_replay_deferred_oldest_age_seconds',
+    'omi_sync_held_replay_deferred_oldest_age_seconds',
     'Oldest capture age among deferred units in the last manifest request',
 )
-_SCAN_LIMIT = Counter('omi_held_replay_scan_limit_total', 'Manifest requests reaching the deferred page limit')
+_SCAN_LIMIT = Counter('omi_sync_held_replay_scan_limit_total', 'Manifest requests reaching the deferred page limit')
 _REFUSALS = Counter('omi_sync_held_replay_refusals_total', 'Held replay commits deferred by target state', ['reason'])
 _REFUSAL_COUNTERS = {reason: _REFUSALS.labels(reason=reason) for reason in ('claim', 'cut', 'transferred', 'erasure')}
 

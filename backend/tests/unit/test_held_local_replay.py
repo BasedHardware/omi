@@ -921,3 +921,28 @@ def test_rejoin_accepts_only_well_formed_self_claims():
     assert replay._refusal_reason('target', {'claims': [own]}) is None
     assert replay._refusal_reason('target', {'claims': [own, {**own, 'conversation_id': 'another'}]}) == 'claim'
     assert replay._refusal_reason('target', {'claims': [{**own, 'end': start - timedelta(seconds=1)}]}) == 'claim'
+
+
+def test_replay_metrics_survive_every_sync_scrape_profile():
+    from prometheus_client import CollectorRegistry
+    from scripts.check_prometheus_gmp_keep import REPO_ROOT, kept, load_profiles
+    from utils.batch_pipeline.metrics import QueueMetrics
+
+    queue = QueueMetrics(CollectorRegistry())
+    metrics = (
+        replay._DEFERRED,
+        replay._OLDEST,
+        replay._SCAN_LIMIT,
+        replay._REFUSALS,
+        queue.replay_units,
+        queue.replay_age,
+        queue.replay_observed,
+        queue.replay_capped,
+    )
+    profiles = load_profiles(REPO_ROOT)
+    assert len(profiles) == 3
+    for metric in metrics:
+        (family,) = metric.describe()
+        name = family.name + ('_total' if family.type == 'counter' else '')
+        for profile, rules in profiles.items():
+            assert kept(rules, name), (profile, name)
