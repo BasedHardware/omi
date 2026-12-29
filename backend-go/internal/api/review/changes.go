@@ -16,8 +16,10 @@ import (
 
 // Capture describes the original lines still visible on one journal source.
 type Capture struct {
-	Cut   bool
-	Keeps func([]map[string]any) bool
+	Cut bool
+	// Keeps reports whether every correction still has its line. moved says that lines may have
+	// changed places since.
+	Keeps func(corrections []map[string]any, moved bool) bool
 }
 
 // ChangesReader pages the owner journal in a deletion-fenced snapshot.

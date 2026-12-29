@@ -77,6 +77,15 @@ func NewChanges(docs *docstore.Store, clk clock.Clock, secret string, audience D
 	return &ChangesStore{docs: docs, clock: clk, codec: crypt.New(secret), audience: audience, recordings: recordings}
 }
 
+// maxRecordingReads bounds the recording, marker and part documents of one request, over all its pages.
+const maxRecordingReads = 500
+
+// journalRead is what the pages of one request share.
+type journalRead struct {
+	documents int // what is left of maxRecordingReads
+	newest    func() ([]docstore.ScanRow, error)
+}
+
 // Changes returns the first page with a change to show, without writing the journal. The app
 // offers no next page below an empty one, so a page whose rows are all hidden is read past.
 func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor string) (review.ChangesPage, error) {
@@ -89,6 +98,7 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 			_, readErr := tx.Get(nil, &user)
 			return readErr == nil && s.audience.eligible(uid, user), readErr
 		})
+		read := &journalRead{documents: maxRecordingReads, newest: sync.OnceValues(tx.NewestDeletion)}
 		scan, scanErr := journalScan(tx, uid, cursor, since)
 		for range journalPages {
 			if scanErr != nil {
@@ -96,7 +106,7 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 			}
 			rows, readErr := tx.ScanChildren(nil, scan)
 			if readErr == nil {
-				page, readErr = s.journalPage(ctx, tx, uid, rows, showDream)
+				page, readErr = s.journalPage(ctx, tx, uid, rows, showDream, read)
 			}
 			if readErr != nil || len(page.Changes) > 0 || page.NextCursor == nil {
 				return readErr
@@ -111,7 +121,7 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 	return page, err
 }
 
-func (s *ChangesStore) journalPage(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []docstore.ScanRow, showDream func() (bool, error)) (review.ChangesPage, error) {
+func (s *ChangesStore) journalPage(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []docstore.ScanRow, showDream func() (bool, error), read *journalRead) (review.ChangesPage, error) {
 	decoded := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		fields, err := s.decodeJournal(uid, row.Fields)
@@ -127,7 +137,7 @@ func (s *ChangesStore) journalPage(ctx context.Context, tx docstore.TenantReadTx
 			return review.ChangesPage{}, err
 		}
 	}
-	return s.projectChanges(ctx, tx, uid, decoded, show)
+	return s.projectChanges(ctx, tx, uid, decoded, show, read)
 }
 
 func journalScan(tx docstore.TenantReadTx, uid, cursor string, since time.Time) (docstore.GroupScan, error) {
@@ -375,7 +385,7 @@ func changeSources(rows []map[string]any, showDream bool) ([]map[string]any, []s
 }
 
 // visibleChanges keeps the applied changes that this reader may see and that show nothing of a deleted or marked conversation.
-func (s *ChangesStore) visibleChanges(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []map[string]any, showDream bool) ([]review.Change, error) {
+func (s *ChangesStore) visibleChanges(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []map[string]any, showDream bool, read *journalRead) ([]review.Change, error) {
 	shown, sources, named := changeSources(rows, showDream)
 	p := recordingPage{cards: map[string]docstore.Snapshot{}, live: map[string]bool{}}
 	tasks, err := taskConversations(tx, shown, p.live)
@@ -390,12 +400,11 @@ func (s *ChangesStore) visibleChanges(ctx context.Context, tx docstore.TenantRea
 	if shown, err = withoutWithheld(tx, shown, p.live); err != nil {
 		return nil, err
 	}
-	newest := sync.OnceValues(tx.NewestDeletion)
 	var eligible []map[string]any
 	for _, row := range shown {
 		hidden := sourceDeleted(row, deleted)
 		if !hidden {
-			if hidden, err = taskDeleted(row, tasks, deleted, newest); err != nil {
+			if hidden, err = taskDeleted(row, tasks, deleted, read.newest); err != nil {
 				return nil, err
 			}
 		}
@@ -404,11 +413,11 @@ func (s *ChangesStore) visibleChanges(ctx context.Context, tx docstore.TenantRea
 		}
 		eligible = append(eligible, row)
 	}
-	return s.projectRows(ctx, tx, uid, p, eligible, newest)
+	return s.projectRows(ctx, tx, uid, p, eligible, read)
 }
 
-func (s *ChangesStore) projectChanges(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []map[string]any, showDream bool) (review.ChangesPage, error) {
-	visible, err := s.visibleChanges(ctx, tx, uid, rows[:min(journalSize, len(rows))], showDream)
+func (s *ChangesStore) projectChanges(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []map[string]any, showDream bool, read *journalRead) (review.ChangesPage, error) {
+	visible, err := s.visibleChanges(ctx, tx, uid, rows[:min(journalSize, len(rows))], showDream, read)
 	if err != nil {
 		return review.ChangesPage{}, err
 	}
