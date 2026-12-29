@@ -3897,9 +3897,8 @@ def _get_conversation_to_share(uid: str, conversation_id: str, *, allow_hidden_h
     Stored note text can still hold transcript ids in parentheses. They are taken out for a shared
     page, its Markdown and JSON copies and the summary email.
     """
-    return present_shared_note(
-        _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=allow_hidden_history)
-    )
+    raw = _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=allow_hidden_history)
+    return conversations_db.SnapshotRow.projected(raw, present_shared_note(raw))
 
 
 def _require_shareable_conversation(uid: str, conversation_id: str) -> None:

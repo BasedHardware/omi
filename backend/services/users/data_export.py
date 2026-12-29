@@ -4,11 +4,12 @@ import json
 import base64
 import tempfile
 from datetime import datetime
-from itertools import chain
+from itertools import chain, islice
 from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
 
 from database import chat as chat_db
-from database.conversation_disclosure import Disclosure, disclose
+from database.conversation_disclosure import Disclosure, disclose, project_intervals
+from utils.conversations import recording_intervals as copies
 from utils.conversations.list_rows import readable_list_transcript
 from utils.conversations.media_disclosure import outside_ranges, pairing_allows, project_card, retain_content
 from database import conversations as conversations_db
@@ -358,8 +359,14 @@ def _iter_user_data_export_from_spool(
     def _untrusted_conv_predates_anchor(conv_row: Mapping[str, Any]) -> bool:
         return should_quarantine_untrusted_conversation(conv_row, _anchor_for_row(conv_row))
 
+    def pages():
+        while batch := list(islice(raw_conversations, 32)):
+            sources = copies.evidence(uid, [r for r in batch if r], client=conversations_db.db)
+            for item in batch:
+                yield item, sources
+
     try:
-        for conv in raw_conversations:
+        for conv, copy_sources in pages():
             if conv is None:
                 continue
             conv_id = conv.get('id')
@@ -416,6 +423,17 @@ def _iter_user_data_export_from_spool(
             else:
                 visible = Disclosure(None, True)
             ranges = list(visible.ranges)
+            if visible.row and not conv.get('v3_recording_ids') and copies.has_sync(conv):
+                _, matched = copies.selection(conv, copy_sources)
+                if matched:
+                    ranges.extend(matched.values())
+                    kept = [s for s in conv['transcript_segments'] if copies.line_key(s) not in matched]
+                    visible = project_intervals(
+                        dict(conv, transcript_segments=kept),
+                        [dict(start=a, end=b) for a, b in visible.ranges],
+                        claims=conv.get('claims') if conv.get('v3_pending') else None,
+                    )
+
             if visible.row is not conv:
                 restricted = True
             if visible.row is not None and conv.get('v3_recording_ids') not in (None, []) and not conv.get('recording'):
@@ -432,6 +450,7 @@ def _iter_user_data_export_from_spool(
                         firestore_client=conversations_db.db,
                         resolved_merges=redirects,
                         exporting=True,
+                        copy_sources=copy_sources,
                     )
                     if isinstance(conv_id, str) and conv_id
                     else None

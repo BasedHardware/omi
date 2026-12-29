@@ -33,6 +33,7 @@ from uuid import NAMESPACE_URL, uuid5
 from google.cloud.firestore_v1 import FieldFilter
 
 from utils.conversations.v3 import recovery_sweep, sweep_delivery, unopened
+from utils.conversations import recording_intervals
 from utils.conversations import end_checkpoint, media_disclosure, pre_pairing_quarantine, speaker_budget
 from config import historical_tier, reliability_experiments
 from utils.conversations.historical_batch import stamp_batch
@@ -924,11 +925,11 @@ async def _outlines_by_lines(
             evidence.visited(False)
             continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
-        previous = outlines[-1][-1] if outlines else None
+        previous = outlines[-1][-1] if outlines and not group.get('_restricted') else None
         preceding = (
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
         )
-        preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
+        preview_key = f"{preview_prefix}{group['key']}" if custom_timing and not group.get('_restricted') else None
         said = messages, [] if policy_name == 'key_np' else preceding
         lines_key = context.lines_key(group, *said)
         prompt_key = outline_reuse.prompt_key(said[1]) if reuse else None
@@ -1132,12 +1133,12 @@ async def _reconcile_outlines(
             evidence.visited(False)
             continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
-        previous = outlines[-1][-1] if outlines else None
+        previous = outlines[-1][-1] if outlines and not group.get('_restricted') else None
         # Resume evidence is part of the cache key too.
         preceding = (
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
         )
-        preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
+        preview_key = f"{preview_prefix}{group['key']}" if custom_timing and not group.get('_restricted') else None
         said, lines_key = (messages, preceding), context.lines_key(group, messages, preceding) if on_demand else None
         hit = by_lines.get(lines_key) if on_demand else None
         fingerprint = hit['fingerprint'] if hit else None
@@ -2277,11 +2278,23 @@ async def reconcile(
         for group in groups:
             if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
                 group['_v3_historical'] = True
+        selected = groups
+        if any(recording_intervals.has_sync(r) or recording_intervals.cut_windows(r) for r in eligible):
+            copies = await run_blocking(db_executor, recording_intervals.evidence, uid, eligible)
+            selected = await run_blocking(
+                db_executor,
+                outline.selected_groups,
+                groups,
+                recordings,
+                copies,
+                existing,
+                existing.get(conversation_id),
+            )
         outlines, cache = await _reconcile_outlines(
             uid,
             key,
             token,
-            groups,
+            selected,
             cached,
             report,
             silence_seconds=silence_seconds,

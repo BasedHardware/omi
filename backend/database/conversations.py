@@ -137,7 +137,7 @@ from .firestore_index_registry import (
 )
 from .firestore_read_metrics import FirestoreReadOutcome, FirestoreReadSite, record_document_read
 from .firestore_read_origin import read_origin
-from .conversation_revisions import firestore_revision_datetime
+from .conversation_revisions import SnapshotRow, firestore_revision_datetime
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read, with_photos
 from .people_stats_cache import invalidate_people_stats_cache
 from .read_boundary import parse_payload_strict
@@ -909,13 +909,15 @@ def prepare_conversation_for_read(
         decrypted = _decrypt_conversation_data(data, uid, firestore_client=firestore_client, **budget_kwargs)
         if decrypted is None:
             return None
-        return project_home(
+        projected = project_home(
             uid,
             conversation_recorded_time.hydrate(decrypted),
             firestore_client=firestore_client,
             read_budget=read_budget,
             defer_home_title=defer_home_title,
         )
+
+        return SnapshotRow.projected(conversation_data, projected)
 
     # Handle standard level with potential compression
     if data.get('transcript_segments_compressed'):
@@ -945,13 +947,14 @@ def prepare_conversation_for_read(
     _reveal_manual_speaker_assignments_for_read(data, uid)
     _reveal_match_scores_for_read(data, uid)
 
-    return project_home(
+    projected = project_home(
         uid,
         conversation_recorded_time.hydrate(data),
         firestore_client=firestore_client,
         read_budget=read_budget,
         defer_home_title=defer_home_title,
     )
+    return SnapshotRow.projected(conversation_data, projected)
 
 
 def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]]:
@@ -982,7 +985,7 @@ def document_data_with_revision(document) -> Optional[Dict[str, Any]]:
     revision = firestore_revision_datetime(getattr(document, 'update_time', None))
     if revision is not None:
         data['updated_at'] = revision
-    return data
+    return SnapshotRow(data, document) if getattr(document, 'create_time', None) else data
 
 
 def prepare_photo_for_write(data: Dict[str, Any], uid: str, level: str) -> Dict[str, Any]:
@@ -3325,6 +3328,7 @@ def get_conversations_without_photos(
                 'claims',
                 'deleted_spans',
                 'send_blocked_spans',
+                'sync_live_target',
                 'home_hidden',
                 'home_hidden_reason',
                 'pre_pairing_quarantined',
@@ -3874,7 +3878,11 @@ def get_mcp_conversations_by_id(
 
 
 def _read_export_conversation(doc, uid, deadline):
-    raw = doc.to_dict()
+    def read(snapshot):
+        data = snapshot.to_dict()
+        return SnapshotRow(data, snapshot) if data and getattr(snapshot, 'create_time', None) else data
+
+    raw = read(doc)
     if not transcript_multipart.is_multipart((raw or {}).get('transcript_segments')):
         return prepare_conversation_for_read(raw, uid)
 
@@ -3891,7 +3899,7 @@ def _read_export_conversation(doc, uid, deadline):
         transcript_pointer.clear_memo()
         deadline = transcript_multipart.ReadDeadline.start()
         with transcript_multipart.use_read_deadline(deadline):
-            latest = doc.reference.get(timeout=deadline.remaining(), retry=None).to_dict()
+            latest = read(doc.reference.get(timeout=deadline.remaining(), retry=None))
             prepared = prepare_conversation_for_read(latest, uid)
             deadline.remaining()
             return prepared

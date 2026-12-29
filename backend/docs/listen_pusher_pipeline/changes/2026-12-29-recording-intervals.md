@@ -7,3 +7,9 @@ The in-progress list keeps the capture identity and typed title when timing is u
 keep their existing access rules. No flag, migration or new document field is required.
 
 See `backend/tests/integration/test_recording_intervals_emulator.py` for the synthetic route cases.
+
+For a phone copy on another source, require a matching timed phrase, an explicit person record and a
+later card creation time. The first outline uses the current time. A page checks each range field
+separately. Above 64 matches on either field it also checks the page window with a day of lead time.
+An earlier, longer recording outside both samples may be missed. A failed or capped lookup withholds
+uncertain copies. Offsets are compared as stored.

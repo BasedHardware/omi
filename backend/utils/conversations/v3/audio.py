@@ -11,7 +11,7 @@ from database import conversations as conversations_db
 from utils.conversations.media_disclosure import audio_allowed
 from utils.conversations.v3.outline import utc, playback_origin
 from models.playback_spans import unpack_audio_file
-from database.conversation_disclosure import own_windows
+from utils.conversations import recording_intervals
 from utils.other.gcs_read_reuse import ReadMemo
 
 # The merge joins two chunks up to 1 ms apart without that gap, so a file can come out this much shorter per join
@@ -71,9 +71,10 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
     an absent marker to the fingerprint, so their arrival self-heals the cache.
     """
     owner = conversations_db.get_conversation(uid, conversation['id'])
-    if not owner or owner.get('is_locked') or not audio_allowed(uid, conversation['id'], owner):
+    if not owner or owner.get('is_locked') or not audio_allowed(uid, conversation['id'], owner, pieces=True):
         raise HTTPException(404, 'Conversation not found')
     parts = []
+    copies = {}
     for piece in owner.get('recording_pieces') or []:
         alias = next(
             (
@@ -94,8 +95,15 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
             stamps = original.get('chunk_timestamps') or []
             origin = playback_origin(original, recording)
             if origin is not None and stamps:
-                own = own_windows(recording, owner['id'])
-                deleted = [((a - origin).total_seconds(), (b - origin).total_seconds()) for a, b in own]
+                key = rid, recording.get('updated_at')
+                if key not in copies:
+                    copies[key] = recording_intervals.selection(
+                        recording, recording_intervals.evidence(uid, [recording]), card=owner
+                    )
+                own, matched = copies[key]
+                deleted = [
+                    ((a - origin).total_seconds(), (b - origin).total_seconds()) for a, b in [*own, *matched.values()]
+                ]
                 part.update(
                     recording_id=rid,
                     source=original,
