@@ -18516,5 +18516,11 @@ class AppLocalizationsMs extends AppLocalizations {
       'Omi tidak dapat memuat naik fail dalam format ini. Sila hubungi sokongan untuk bantuan.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Kami tidak dapat memuatkan transkrip ini buat masa ini.';
+
+  @override
+  String get connectDotStepPaste => 'Tampal mesej yang disalin ke dalam Dot anda';
+
+  @override
+  String get connectDotSetUp => 'Sediakan dalam Dot';
 }

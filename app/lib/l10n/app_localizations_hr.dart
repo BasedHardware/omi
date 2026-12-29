@@ -18515,5 +18515,11 @@ class AppLocalizationsHr extends AppLocalizations {
   String get syncInvalidFile => 'Omi nije mogao učitati datoteku u ovom formatu. Za pomoć kontaktiraj podršku.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Trenutačno ne možemo učitati ovu transkripciju.';
+
+  @override
+  String get connectDotStepPaste => 'Zalijepi kopiranu poruku u svoj Dot';
+
+  @override
+  String get connectDotSetUp => 'Postavi u Dotu';
 }

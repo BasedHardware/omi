@@ -18541,5 +18541,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncInvalidFile => 'Omi nem tudott ilyen formátumú fájlt feltölteni. Segítségért fordulj a támogatáshoz.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Az átiratot most nem tudjuk betölteni.';
+
+  @override
+  String get connectDotStepPaste => 'Illeszd be a másolt üzenetet a Dotodba';
+
+  @override
+  String get connectDotSetUp => 'Beállítás a Dotban';
 }

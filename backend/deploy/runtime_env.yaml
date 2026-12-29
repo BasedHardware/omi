@@ -3459,6 +3459,9 @@ environments:
           BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
           BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: {value: '', category: rollout}
+          LISTEN_DRAIN_JITTER_SECONDS:
+            value: '80'
+            category: reliability
           LIVE_AUDIO_HOLD_ENABLED:
             config_map:
               name: prod-omi-backend-config

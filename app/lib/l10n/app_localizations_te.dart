@@ -18534,5 +18534,11 @@ class AppLocalizationsTe extends AppLocalizations {
       'Omi ఈ ఫార్మాట్‌లో ఉన్న ఫైల్‌ను అప్‌లోడ్ చేయలేకపోయింది. సహాయం కోసం సపోర్ట్‌ను సంప్రదించండి.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'మేము ప్రస్తుతం ఈ ట్రాన్‌స్క్రిప్ట్‌ను లోడ్ చేయలేకపోతున్నాము.';
+
+  @override
+  String get connectDotStepPaste => 'కాపీ చేసిన సందేశాన్ని మీ Dot లో పేస్ట్ చేయండి';
+
+  @override
+  String get connectDotSetUp => 'Dot లో సెటప్ చేయండి';
 }

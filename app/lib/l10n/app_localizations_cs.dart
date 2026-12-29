@@ -18456,5 +18456,11 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncInvalidFile => 'Omi nemohl nahrát soubor v tomto formátu. Pro pomoc kontaktujte podporu.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Tento přepis momentálně nemůžeme načíst.';
+
+  @override
+  String get connectDotStepPaste => 'Vložte zkopírovanou zprávu do svého Dotu.';
+
+  @override
+  String get connectDotSetUp => 'Nastavit v Dotu';
 }

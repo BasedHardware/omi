@@ -18509,5 +18509,11 @@ class AppLocalizationsUk extends AppLocalizations {
       'Omi не вдалося надіслати файл у цьому форматі. Зверніться по допомогу до служби підтримки.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Наразі не вдається завантажити цю транскрипцію.';
+
+  @override
+  String get connectDotStepPaste => 'Вставте скопійоване повідомлення у свій Dot';
+
+  @override
+  String get connectDotSetUp => 'Налаштувати в Dot';
 }

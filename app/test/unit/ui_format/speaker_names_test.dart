@@ -260,6 +260,33 @@ void main() {
     expect(DiarizationLabel.fromRaw(379).rawForTransport, 379);
   });
 
+  test('voices grouped under Others do not spend the next visible speaker number', () {
+    final rows = [for (var id = 400; id < 724; id++) seg(id), seg(725)..end = 30];
+    final names = SpeakerNames.forSegments(rows, l10n: en);
+    expect(rows.take(324).map(names.forSegment).toSet(), {'Others'});
+    expect(names.forSegment(rows.last), 'Speaker 1');
+    expect(TranscriptSegment.getDisplaySpeakerId(725, rows), 1);
+    expect(
+      TranscriptSegment.segmentsAsString(
+        [rows.last],
+        numberingSegments: rows,
+        people: const [],
+        l10n: en,
+        ownerName: 'Test',
+      ),
+      'Speaker 1: hi',
+    );
+    expect(rows.last.speakerId, 725);
+  });
+
+  test('live numbering skips collapsed voices but keeps unqualified turns plain', () {
+    final rows = [seg(1), for (var id = 200; id < 210; id++) seg(id)..end = 5, seg(300)..end = 30];
+    final names = SpeakerNames.forSegments(rows, l10n: en, deferShortVoices: true);
+    expect(names.forSegment(rows.first), 'Speaker');
+    expect(names.forSegment(rows.last), 'Speaker 7');
+    expect(rows.map(names.forSegment).where((label) => label == 'Others'), hasLength(4));
+  });
+
   test('over-split tiny voices collapse, substantial and named voices stay', () {
     final rows = [seg(378)..end = 30, for (var id = 400; id < 417; id++) seg(id), seg(379, personId: 'ada')];
     final names = SpeakerNames.forSegments(rows, people: [person('ada', 'Ada')], l10n: en);

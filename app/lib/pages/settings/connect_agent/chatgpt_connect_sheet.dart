@@ -13,31 +13,48 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 
-/// Connects ChatGPT in two steps: Omi's approved listing, where the person signs in, then one message that makes
-/// that chat answer the pendant button. One button opens whichever comes next, and the sheet closes with `true`
-/// once ChatGPT takes the button.
+/// Connects ChatGPT (or [GuestAgent.dot], which shares ChatGPT's connection) in two steps: Omi's approved listing,
+/// where the person signs in, then one message that makes that chat or Dot answer the pendant button. One button
+/// opens whichever comes next, and the sheet closes with `true` once ChatGPT takes the button.
 ///
 /// A grant that is missing access ([AgentLink.needsReconnect]) is still live, so the sheet offers Disconnect for it.
-Future<bool?> showChatGptConnectSheet(BuildContext context, AgentsController agents) {
-  return showOmiSheet<bool>(context: context, builder: (context) => ChatGptConnectSheet(agents: agents));
+Future<bool?> showChatGptConnectSheet(BuildContext context, AgentsController agents, {GuestAgent? guest}) {
+  return showOmiSheet<bool>(
+    context: context,
+    builder: (context) => ChatGptConnectSheet(agents: agents, guest: guest),
+  );
 }
 
 class ChatGptConnectSheet extends StatefulWidget {
-  const ChatGptConnectSheet({super.key, required this.agents});
+  const ChatGptConnectSheet({super.key, required this.agents, this.guest});
 
   final AgentsController agents;
+  final GuestAgent? guest;
 
   @override
   State<ChatGptConnectSheet> createState() => _ChatGptConnectSheetState();
 }
 
 class _ChatGptConnectSheetState extends State<ChatGptConnectSheet> with ClosesWhenSetUp {
+  /// True when ChatGPT already had a button subscription before this sheet opened (e.g. a person moving from a
+  /// Work chat to their Dot), so polling does not dismiss the sheet before they paste into Dot.
+  late final bool _alreadySetUp;
+
+  @override
+  void initState() {
+    _alreadySetUp =
+        (widget.agents.connections?.takesButton(HostedAgent.chatGpt) ?? false) && _link == AgentLink.connected;
+    super.initState();
+  }
+
   @override
   AgentsController get agents => widget.agents;
 
+  bool get _isDot => widget.guest == GuestAgent.dot;
+
   @override
   bool isSetUp(AgentConnections connections) =>
-      connections.takesButton(HostedAgent.chatGpt) && _link == AgentLink.connected;
+      !_alreadySetUp && connections.takesButton(HostedAgent.chatGpt) && _link == AgentLink.connected;
 
   AgentLink? get _link => agents.connections?.linkOf(HostedAgent.chatGpt);
 
@@ -50,13 +67,18 @@ class _ChatGptConnectSheetState extends State<ChatGptConnectSheet> with ClosesWh
       try {
         final setup = await agents.service.buttonSetup(HostedAgent.chatGpt);
         if (!mounted) return;
-        // The page opens with the message typed in; the copy is for a page that did not keep it.
+        // Dot has no pre-filled prompt URL: copy the subscribe message and open Dots so the person pastes it into
+        // their own Dot instead of opening a blank Work chat.
         await OmiClipboard.copy(context, setup.message, what: l10n.chatAppsMessage);
-        url = setup.page;
-        if (defaultTargetPlatform == TargetPlatform.android) {
-          opened = await _openInApp(setup.appPage);
-          // Without the app, a tab over Omi: closing it leads back to this sheet.
-          mode = LaunchMode.inAppBrowserView;
+        if (_isDot) {
+          url = chatGptDotsUrl;
+        } else {
+          url = setup.page;
+          if (defaultTargetPlatform == TargetPlatform.android) {
+            opened = await _openInApp(setup.appPage);
+            // Without the app, a tab over Omi: closing it leads back to this sheet.
+            mode = LaunchMode.inAppBrowserView;
+          }
         }
       } catch (error) {
         Logger.debug('Loading the ChatGPT setup failed: ${error.runtimeType}');
@@ -70,7 +92,7 @@ class _ChatGptConnectSheetState extends State<ChatGptConnectSheet> with ClosesWh
     if (opened) {
       agents.expectChange();
     } else {
-      OmiFeedback.error(context, l10n.chatAppsCouldNotOpen(chatGptBrandName));
+      OmiFeedback.error(context, l10n.chatAppsCouldNotOpen(_isDot ? widget.guest!.displayName : chatGptBrandName));
     }
   }
 
@@ -90,23 +112,32 @@ class _ChatGptConnectSheetState extends State<ChatGptConnectSheet> with ClosesWh
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final buttonLabel =
+        _isDot && _link == AgentLink.connected ? l10n.chatAppsOpenApp(widget.guest!.displayName) : l10n.openChatGpt;
     return SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          AgentSetupHeader(agent: HostedAgent.chatGpt, title: l10n.connectChatGptTitle),
+          AgentSetupHeader(
+            agent: HostedAgent.chatGpt,
+            guest: widget.guest,
+            title: _isDot ? l10n.connectAgentNamed(widget.guest!.displayName) : l10n.connectChatGptTitle,
+          ),
           AgentSetupStep(
             number: 1,
             title: l10n.connectChatGptStepApprove,
             done: _link == AgentLink.connected,
           ),
           const SizedBox(height: OmiSpacing.md),
-          AgentSetupStep(number: 2, title: l10n.connectChatGptStepSend),
+          AgentSetupStep(
+            number: 2,
+            title: _isDot ? l10n.connectDotStepPaste : l10n.connectChatGptStepSend,
+          ),
           const SizedBox(height: OmiSpacing.xl),
           OmiButton(
             key: const ValueKey('connect_chatgpt_open'),
-            label: l10n.openChatGpt,
+            label: buttonLabel,
             expand: true,
             onPressed: _open,
           ),
