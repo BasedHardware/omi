@@ -573,7 +573,12 @@ def _card(recording, existing=None):
 def test_a_v3_card_plays_the_audio_saved_on_its_hidden_recording(world, monkeypatch):
     from utils.conversations.v3 import audio, triggers
 
-    world.row.update(recording=True, source='omi', finished_at=world.row['started_at'] + timedelta(seconds=20))
+    world.row.update(
+        recording=True,
+        source='omi',
+        v3_speech_landed_at=datetime.now(timezone.utc),
+        finished_at=world.row['started_at'] + timedelta(seconds=20),
+    )
     world.row.pop('private_cloud_sync_enabled')
     card = _card(world.row)  # Built when the text landed, before its audio was saved.
     assert card['recording_pieces'] == [] and 'private_cloud_sync_enabled' not in card

@@ -272,6 +272,9 @@ def affects_home(write):
     fields = {p.split('.', 1)[0].strip('`') for p in paths}
     fields.update(t.field_path.split('.', 1)[0] for t in write.update_transforms)
     if parts[7] == 'conversations':
+        # A saver lists only the player. Neither field contributes Home content.
+        if fields == {'audio_files', 'recording_pieces'}:
+            return False
         # Queue-only parking cannot change Home. A version stamp could overflow a full recording.
         if (
             fields <= {'v3_owner_deleted', 'v3_pending', 'v3_pending_since'}
