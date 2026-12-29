@@ -63,12 +63,6 @@ def publish_conversation_ready(uid: str, key_id: str, conversation_id: str) -> N
         logger.warning('conversation wake unavailable exception=%s', type(exc).__name__)
 
 
-def split_wakes(ids: list[str]) -> tuple[list[str], list[str]]:
-    """Message ids and conversation ids of one agent's wakes, each in order."""
-    messages = [wake for wake in ids if not wake.startswith(CONVERSATION_PREFIX)]
-    return messages, [wake.removeprefix(CONVERSATION_PREFIX) for wake in ids if wake.startswith(CONVERSATION_PREFIX)]
-
-
 async def _publish(stream: str, message_id: str) -> bool:
     try:
         async with asyncio.timeout(0.25):

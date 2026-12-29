@@ -24,9 +24,9 @@ from config.mcp_agents import (
     key_supports_voice_inbox,
 )
 from database.voice_chat_wake import (
+    CONVERSATION_PREFIX,
     WaitUnavailable,
     publish_voice_inbox_message,
-    split_wakes,
     wait_for_voice_inbox,
 )
 from dependencies import ApiKeyAuth, api_key_header, get_mcp_api_key_auth, require_mcp_scope_auth
@@ -582,6 +582,12 @@ def set_voice_inbox_events(
     return VoiceInboxEvents(events=events)
 
 
+def _split_wakes(ids: List[str]) -> Tuple[List[str], List[str]]:
+    """Message ids and conversation ids of one agent's wakes, each in order."""
+    messages = [wake for wake in ids if not wake.startswith(CONVERSATION_PREFIX)]
+    return messages, [wake.removeprefix(CONVERSATION_PREFIX) for wake in ids if wake.startswith(CONVERSATION_PREFIX)]
+
+
 async def _ready_conversations(auth: VoiceInboxOwner, after: str) -> Optional[List[str]]:
     """Look once, because the cursor of a new prompt passes any earlier conversation. Never holds up the prompt."""
     if not auth.can_read_conversations:
@@ -590,7 +596,7 @@ async def _ready_conversations(auth: VoiceInboxOwner, after: str) -> Optional[Li
         _cursor_seen, ids = await wait_for_voice_inbox(auth.uid, auth.key_id, after, 0)
     except WaitUnavailable:
         return None
-    return split_wakes(ids)[1] or None
+    return _split_wakes(ids)[1] or None
 
 
 def _cursor(moment: datetime) -> str:
@@ -630,7 +636,7 @@ async def wait_for_voice_prompts(
     except WaitUnavailable as exc:
         exc.log_refusal('voice-inbox')
         raise HTTPException(503, 'Voice wake temporarily unavailable', headers={'Retry-After': '5'}) from None
-    ids, conversation_ids = split_wakes(ids)
+    ids, conversation_ids = _split_wakes(ids)
     if ids or conversation_ids:
         # Scope, key revocation, and deletion may change during the wait.
         current = await get_mcp_api_key_auth(request.headers.get('Authorization', ''), request, response)
