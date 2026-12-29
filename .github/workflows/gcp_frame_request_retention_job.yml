@@ -1,0 +1,14 @@
+name: Retired Frame Request Retention Job
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  retired:
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retired job
+        run: echo "The frame request retention job has been retired."

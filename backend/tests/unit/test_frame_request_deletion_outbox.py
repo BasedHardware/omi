@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from unittest.mock import MagicMock
 
 from google.api_core.exceptions import NotFound
 
@@ -86,3 +87,34 @@ def test_conversation_frame_inventory_includes_uncommitted_promotion_destination
         'permanent-abc',
     ]
     assert frame_requests.list_all_frame_request_storage_ids('u', firestore_client=client) == ['temporary-abc']
+
+
+def test_delete_frame_request_metadata_keeps_row_while_promotion_receipt_is_pending(monkeypatch):
+    monkeypatch.setattr(frame_requests.firestore, 'transactional', lambda function: function)
+    client = MagicMock()
+    transaction = MagicMock()
+    client.transaction.return_value = transaction
+
+    snapshot = MagicMock()
+    snapshot.id = 'frame-abc'
+    snapshot.exists = True
+    snapshot.to_dict.return_value = {'state': 'uploaded', 'storage_id': 'temporary-abc'}
+    snapshot.reference.get.return_value = snapshot
+
+    query = MagicMock()
+    query.where.return_value = query
+    query.order_by.return_value = query
+    query.limit.return_value = query
+    query.stream.return_value = [snapshot]
+    monkeypatch.setattr(frame_requests, '_collection', lambda *_args, **_kwargs: query)
+
+    receipt = MagicMock()
+    receipt.exists = True
+    orphan_collection = MagicMock()
+    orphan_collection.document.return_value.get.return_value = receipt
+    monkeypatch.setattr(frame_requests, '_orphan_collection', lambda *_args, **_kwargs: orphan_collection)
+
+    deleted = frame_requests.delete_frame_requests_for_conversation('u', 'c', firestore_client=client)
+
+    assert deleted == 0
+    transaction.delete.assert_not_called()

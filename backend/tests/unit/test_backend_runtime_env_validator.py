@@ -3142,6 +3142,26 @@ def test_x_connector_sync_job_workflow_is_listed_and_targets_job():
         assert x_sync.get('env', {}).get('OMI_LLM_GATEWAY_URL', {}).get('env_var') == 'OMI_LLM_GATEWAY_URL'
 
 
+def test_retired_frame_request_workflow_is_manual_inert_and_unprivileged():
+    workflow_path = ROOT.parent / '.github/workflows/gcp_frame_request_retention_job.yml'
+    text = workflow_path.read_text(encoding='utf-8')
+    workflow = yaml.safe_load(text)
+    triggers = workflow.get(True, workflow.get('on', {}))
+
+    assert set(triggers) == {'workflow_dispatch'}
+    assert workflow['permissions'] == {}
+    assert set(workflow['jobs']) == {'retired'}
+    retired = workflow['jobs']['retired']
+    assert retired['if'] == '${{ false }}'
+    assert retired['steps'] == [
+        {'name': 'Retired job', 'run': 'echo "The frame request retention job has been retired."'}
+    ]
+    assert 'id-token' not in text
+    assert 'secrets' not in text
+    assert 'deploy-cloudrun' not in text
+    assert 'gcloud ' not in text
+
+
 def test_sync_backfill_co_deploy_is_required_per_workflow(tmp_path):
     validator = load_validator()
     values_file = tmp_path / 'backend_listen.yaml'

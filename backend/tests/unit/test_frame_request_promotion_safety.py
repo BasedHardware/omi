@@ -7,6 +7,7 @@ from fastapi import HTTPException, UploadFile
 from PIL import Image
 
 from database.frame_requests import attach_frame_request_to_conversation
+from database import frame_requests as frame_requests_db
 from models.frame_request import FrameRequest, FrameRequestCleanupState, FrameRequestPromotion, FrameRequestState
 from routers import frame_requests
 from utils.retrieval import frame_request_authority
@@ -106,7 +107,7 @@ async def test_ambiguous_state_commit_leaves_object_retryable(monkeypatch):
         "attach_frame_request_to_conversation",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("commit outcome unknown")),
     )
-    monkeypatch.setattr(frame_requests, "reserve_frame_promotion_copy", lambda *args: None)
+    monkeypatch.setattr(frame_requests, "reserve_frame_promotion_copy", lambda *args: True)
     monkeypatch.setattr(frame_requests, "reserve_frame_storage_cleanup", lambda *args: None)
     monkeypatch.setattr(frame_requests, "copy_frame_request_pixels_to_permanent", lambda *args: None)
     monkeypatch.setattr(
@@ -226,7 +227,7 @@ def test_attach_frame_request_rejects_a_hidden_conversation(hidden, deletion_tom
     device_id = "desktop-1"
     account_generation = 3
     conversation_id = "conversation-1"
-    permanent_storage_id = "permanent-1"
+    permanent_storage_id = f"{frame_requests.PERMANENT_STORAGE_PREFIX}1"
     now = datetime(2026, 8, 24, tzinfo=timezone.utc)
 
     client = MagicMock()
@@ -303,17 +304,86 @@ def test_attach_frame_request_rejects_a_hidden_conversation(hidden, deletion_tom
         )
 
 
+@pytest.mark.parametrize("deletion_tombstone_exists", [False, True])
+def test_promotion_reservation_is_fenced_by_conversation_tombstone(monkeypatch, deletion_tombstone_exists):
+    monkeypatch.setattr(frame_requests_db.firestore, "transactional", lambda function: function)
+    client = MagicMock()
+    transaction = MagicMock()
+    client.transaction.return_value = transaction
+    user_document = MagicMock()
+    frame_requests_collection = MagicMock()
+    tombstones_collection = MagicMock()
+    orphans_collection = MagicMock()
+    user_document.collection.side_effect = lambda name: {
+        "frame_requests": frame_requests_collection,
+        "deleted_conversations": tombstones_collection,
+        "frame_upload_orphans": orphans_collection,
+    }[name]
+    users_collection = MagicMock()
+    users_collection.document.return_value = user_document
+    client.collection.return_value = users_collection
+
+    request_id = "frame-1"
+    permanent_storage_id = f"{frame_requests.PERMANENT_STORAGE_PREFIX}1"
+    request_snapshot = _FakeSnapshot(
+        {
+            "uid": "user-1",
+            "request_id": request_id,
+            "device_id": "desktop-1",
+            "account_generation": 3,
+            "dedupe_key": "opaque",
+            "conversation_id": "conversation-1",
+            "screenshot_id": "42",
+            "state": FrameRequestState.uploaded.value,
+            "created_at": datetime(2026, 8, 24, tzinfo=timezone.utc),
+            "expires_at": datetime(2026, 8, 25, tzinfo=timezone.utc),
+            "storage_id": "storage-1",
+            "byte_count": 1024,
+            "content_type": "image/jpeg",
+            "cleanup_state": FrameRequestCleanupState.pending.value,
+        },
+        doc_id=request_id,
+        path="users/user-1/frame_requests/frame-1",
+    )
+    request_ref = frame_requests_collection.document.return_value
+    request_ref.get.return_value = request_snapshot
+    tombstone_snapshot = MagicMock(exists=deletion_tombstone_exists)
+    tombstones_collection.document.return_value.get.return_value = tombstone_snapshot
+    receipt_ref = orphans_collection.document.return_value
+
+    reserved = frame_requests_db.reserve_frame_promotion_copy(
+        "user-1",
+        request_id,
+        permanent_storage_id,
+        firestore_client=client,
+    )
+
+    assert reserved is (not deletion_tombstone_exists)
+    if deletion_tombstone_exists:
+        transaction.set.assert_not_called()
+    else:
+        transaction.set.assert_called_once()
+        assert transaction.set.call_args.args[0] is receipt_ref
+        assert transaction.set.call_args.args[1]["conversation_id"] == "conversation-1"
+
+
 @pytest.mark.asyncio
 async def test_promote_frame_request_maps_tombstone_rejection_to_404(monkeypatch):
     request = _request(FrameRequestState.uploaded)
     deleted = []
     acknowledged = []
+    removed_requests = []
     monkeypatch.setattr(frame_requests, "_authorize", _allow)
     monkeypatch.setattr(frame_requests, "get_frame_request", lambda uid, request_id: request)
-    monkeypatch.setattr(frame_requests, "reserve_frame_promotion_copy", lambda *args: None)
+    monkeypatch.setattr(frame_requests, "reserve_frame_promotion_copy", lambda *args: True)
     monkeypatch.setattr(frame_requests, "reserve_frame_storage_cleanup", lambda *args: None)
     monkeypatch.setattr(frame_requests, "copy_frame_request_pixels_to_permanent", lambda *args: None)
     monkeypatch.setattr(frame_requests, "delete_frame_request_pixels", lambda uid, sid: deleted.append((uid, sid)))
+    monkeypatch.setattr(
+        frame_requests,
+        "delete_frame_requests_for_conversation",
+        lambda uid, cid: removed_requests.append((uid, cid)),
+    )
     monkeypatch.setattr(
         frame_requests,
         "acknowledge_frame_storage_cleanup",
@@ -333,5 +403,111 @@ async def test_promote_frame_request_maps_tombstone_rejection_to_404(monkeypatch
         )
     assert exc.value.status_code == 404
     assert exc.value.detail == "frame_request_not_found"
-    assert deleted == [("user-1", "permanent-1")]
-    assert acknowledged == [("user-1", "permanent-1")]
+    assert deleted == [("user-1", "permanent-1"), ("user-1", "storage-1")]
+    assert acknowledged == [("user-1", "permanent-1"), ("user-1", "storage-1")]
+    assert removed_requests == [("user-1", "conversation-1")]
+
+
+@pytest.mark.asyncio
+async def test_failed_rejection_cleanup_retries_on_promotion_request_without_account_delete(monkeypatch):
+    request = _request(FrameRequestState.uploaded)
+    state = {
+        "tombstoned": False,
+        "promotion_receipt": False,
+        "temporary_receipt": False,
+        "request_row": True,
+        "permanent_object": False,
+        "temporary_object": True,
+        "permanent_delete_attempts": 0,
+    }
+    events = []
+
+    async def immediate_run_blocking(_executor, function, *args, **kwargs):
+        return function(*args, **kwargs)
+
+    def reserve_copy(_uid, _request_id, _permanent_storage_id):
+        if state["tombstoned"]:
+            return False
+        state["promotion_receipt"] = True
+        return True
+
+    def delete_request_rows(_uid, _conversation_id):
+        if state["promotion_receipt"] or state["temporary_receipt"]:
+            events.append("request-row-retained-for-retry")
+            return 0
+        state["request_row"] = False
+        events.append("request-row-removed")
+        return 1
+
+    def copy_after_delete_drains(_uid, _source, _destination):
+        events.append("copy-started")
+        # Conversation deletion drains the deterministic destination while the
+        # copy is in flight, then writes its tombstone and preserves the row
+        # because the promotion receipt already exists.
+        events.append("delete-drained-destination-before-copy-finished")
+        state["tombstoned"] = True
+        delete_request_rows("user-1", "conversation-1")
+        state["permanent_object"] = True
+        events.append("copy-finished-after-delete-drain")
+
+    def delete_pixels(_uid, storage_id):
+        if storage_id == "permanent-1":
+            state["permanent_delete_attempts"] += 1
+            if state["permanent_delete_attempts"] == 1:
+                events.append("permanent-cleanup-failed")
+                raise RuntimeError("transient storage failure")
+            state["permanent_object"] = False
+        elif storage_id == "storage-1":
+            state["temporary_object"] = False
+
+    def acknowledge(_uid, storage_id):
+        if storage_id == "permanent-1":
+            state["promotion_receipt"] = False
+        elif storage_id == "storage-1":
+            state["temporary_receipt"] = False
+        events.append(f"acknowledged:{storage_id}")
+
+    def attach(*_args, **_kwargs):
+        if state["tombstoned"]:
+            raise KeyError("conversation not found")
+        raise AssertionError("attachment should not be attempted after deletion")
+
+    monkeypatch.setattr(frame_requests, "_authorize", _allow)
+    monkeypatch.setattr(frame_requests, "run_blocking", immediate_run_blocking)
+    monkeypatch.setattr(frame_requests, "get_frame_request", lambda *_args: request)
+    monkeypatch.setattr(frame_requests, "reserve_frame_promotion_copy", reserve_copy)
+    monkeypatch.setattr(
+        frame_requests,
+        "reserve_frame_storage_cleanup",
+        lambda *_args: state.__setitem__("temporary_receipt", True),
+    )
+    monkeypatch.setattr(frame_requests, "copy_frame_request_pixels_to_permanent", copy_after_delete_drains)
+    monkeypatch.setattr(frame_requests, "attach_frame_request_to_conversation", attach)
+    monkeypatch.setattr(frame_requests, "delete_frame_request_pixels", delete_pixels)
+    monkeypatch.setattr(frame_requests, "acknowledge_frame_storage_cleanup", acknowledge)
+    monkeypatch.setattr(frame_requests, "delete_frame_requests_for_conversation", delete_request_rows)
+
+    promotion = FrameRequestPromotion(device_id="desktop-1", account_generation=3, conversation_id="conversation-1")
+    with pytest.raises(HTTPException) as first_attempt:
+        await frame_requests.promote_frame_request("frame-1", promotion, uid="user-1")
+
+    assert first_attempt.value.status_code == 503
+    assert first_attempt.value.detail == "frame_request_cleanup_unavailable"
+    assert state["permanent_object"] is True
+    assert state["promotion_receipt"] is True
+    assert state["request_row"] is True
+    assert "acknowledged:permanent-1" not in events
+
+    with pytest.raises(HTTPException) as retry:
+        await frame_requests.promote_frame_request("frame-1", promotion, uid="user-1")
+
+    assert retry.value.status_code == 404
+    assert retry.value.detail == "frame_request_not_found"
+    assert state["permanent_object"] is False
+    assert state["temporary_object"] is False
+    assert state["promotion_receipt"] is False
+    assert state["temporary_receipt"] is False
+    assert state["request_row"] is False
+    assert state["permanent_delete_attempts"] == 2
+    assert events[-3:] == ["acknowledged:permanent-1", "acknowledged:storage-1", "request-row-removed"]
+    assert not any("account deletion" in event for event in events)

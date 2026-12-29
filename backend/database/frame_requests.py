@@ -334,34 +334,66 @@ def reserve_frame_promotion_copy(
     *,
     now: datetime | None = None,
     firestore_client: Any | None = None,
-) -> None:
+) -> bool:
     """Persist a cleanup receipt before copying into the no-expiry bucket.
 
     Successful attachment deletes the receipt in the same transaction as the
-    permanent reference. A failed/ambiguous promotion therefore leaves either
-    a referenced permanent object or a discoverable object due for cleanup.
+    permanent reference. Reservation also fences conversation deletion: either
+    the deletion tombstone wins and copying is refused, or the receipt wins and
+    conversation cleanup keeps the request row for a promotion retry.
     """
 
     current = _utc(now or datetime.now(timezone.utc))
     if not request_id.strip() or not permanent_storage_id.strip():
         raise ValueError("promotion receipt identities are required")
-    receipt = _orphan_collection(uid, firestore_client=firestore_client).document(
+    expected_storage_id = f"{PERMANENT_STORAGE_PREFIX}{request_id.removeprefix('frame-')}"
+    if permanent_storage_id != expected_storage_id:
+        raise ValueError("promotion receipt destination does not match the request")
+
+    client = _get_client(firestore_client)
+    owner_uid = uid.strip()
+    request_ref = _collection(owner_uid, firestore_client=client).document(request_id)
+    tombstones = (
+        client.collection(USERS_COLLECTION).document(owner_uid).collection(CONVERSATION_DELETION_TOMBSTONES_COLLECTION)
+    )
+    receipt_ref = _orphan_collection(owner_uid, firestore_client=client).document(
         hashlib.sha256(permanent_storage_id.encode("utf-8")).hexdigest()
     )
-    receipt.set(
-        {
-            "storage_id": permanent_storage_id,
-            "request_id": request_id,
-            "cleanup_state": FrameRequestCleanupState.pending.value,
-            "cleanup_attempts": 0,
-            # Leave ample time for copy + Firestore transaction retries while
-            # remaining far inside the temporary retention deadline.
-            "cleanup_next_attempt_at": current + timedelta(hours=1),
-            "created_at": current,
-            "kind": "promotion_copy",
-        },
-        merge=False,
-    )
+    transaction = client.transaction()
+
+    @firestore.transactional
+    def _reserve(transaction: Any) -> bool:
+        request_snapshot = request_ref.get(transaction=transaction)
+        if not request_snapshot.exists:
+            raise KeyError("frame request not found")
+        request = _request_from_snapshot(request_snapshot)
+        if request.state != FrameRequestState.uploaded or not request.storage_id:
+            raise ValueError("only uploaded frame requests may be promoted")
+        if request.conversation_id is None:
+            raise ValueError("uploaded frame request has no conversation")
+
+        if tombstones.document(request.conversation_id).get(transaction=transaction).exists:
+            return False
+
+        transaction.set(
+            receipt_ref,
+            {
+                "storage_id": permanent_storage_id,
+                "request_id": request_id,
+                "conversation_id": request.conversation_id,
+                "cleanup_state": FrameRequestCleanupState.pending.value,
+                "cleanup_attempts": 0,
+                # Leave ample time for copy + Firestore transaction retries while
+                # remaining far inside the temporary retention deadline.
+                "cleanup_next_attempt_at": current + timedelta(hours=1),
+                "created_at": current,
+                "kind": "promotion_copy",
+            },
+            merge=False,
+        )
+        return True
+
+    return _reserve(transaction)
 
 
 def reserve_frame_storage_cleanup(
@@ -558,8 +590,8 @@ def list_pending_frame_requests(
     if not 1 <= limit <= FRAME_REQUEST_MAX_BATCH:
         raise ValueError("limit is outside the bounded frame-request window")
     current = _utc(now or datetime.now(timezone.utc))
-    # Keep stale rows from occupying the bounded delivery window.  This is a
-    # caller-side bounded worker; a scheduled worker can call the same helper.
+    # Keep stale rows from occupying the bounded delivery window. Expiry is
+    # pruned inline by this existing device request path.
     prune_expired_frame_requests(
         uid,
         account_generation=account_generation,
@@ -739,7 +771,8 @@ def transition_frame_request(
             update["cleanup_state"] = FrameRequestCleanupState.permanent.value
         elif request.storage_id and next_state in TERMINAL_FRAME_REQUEST_STATES:
             # Terminal metadata must not imply that the external object was
-            # deleted. A scheduled worker retries this independently.
+            # deleted; cleanup remains pending until an existing request path
+            # confirms deletion.
             update["cleanup_state"] = FrameRequestCleanupState.pending.value
             update["cleanup_next_attempt_at"] = current_time
         elif next_state == FrameRequestState.uploaded:
@@ -908,27 +941,68 @@ def delete_frame_requests_for_conversation(
         raise ValueError("conversation_id is required")
     client = _get_client(firestore_client)
     deleted = 0
-    # Page by repeatedly reading a bounded batch and deleting only that page.
-    # A hard page fence turns a silent truncation into an error instead of a
-    # privacy claim that was only partially fulfilled.
+    cursor: Any | None = None
+    collection = _collection(uid, firestore_client=client)
+    # Page by document name so rows retained for an in-flight promotion do not
+    # prevent later rows from being cleaned in the same bounded pass.
     for _page in range(1000):
-        rows = list(
-            _collection(uid, firestore_client=client)
-            .where(filter=firestore.FieldFilter("conversation_id", "==", conversation_id))
+        query = (
+            collection.where(filter=firestore.FieldFilter("conversation_id", "==", conversation_id))
+            .order_by("__name__", direction=firestore.Query.ASCENDING)
             .limit(batch_size)
-            .stream()
         )
+        if cursor is not None:
+            query = query.start_after(cursor)
+        rows = list(query.stream())
         if not rows:
-            client.collection(USERS_COLLECTION).document(uid).collection("conversation_keyframe_jobs").document(
-                conversation_id
-            ).delete()
-            return deleted
-        batch = client.batch()
-        for snapshot in rows:
-            batch.delete(snapshot.reference)
-            deleted += 1
-        batch.commit()
-    raise RuntimeError("frame request conversation cleanup exceeded page bound")
+            break
+
+        transaction = client.transaction()
+
+        @firestore.transactional
+        def _delete_page(transaction: Any) -> int:
+            delete_refs = []
+            for snapshot in rows:
+                fresh = snapshot.reference.get(transaction=transaction)
+                if not fresh.exists:
+                    continue
+                data = fresh.to_dict() or {}
+                if data.get("state") == FrameRequestState.uploaded.value:
+                    request_id = str(getattr(fresh, "id", "") or "").strip()
+                    if request_id:
+                        pending_storage_ids = [f"{PERMANENT_STORAGE_PREFIX}{request_id.removeprefix('frame-')}"]
+                        temporary_storage_id = data.get("storage_id")
+                        if isinstance(temporary_storage_id, str) and temporary_storage_id:
+                            pending_storage_ids.append(temporary_storage_id)
+                        orphan_collection = _orphan_collection(uid, firestore_client=client)
+                        # The reservation and this deletion read the same row
+                        # and receipts transactionally. If either promotion or
+                        # temporary cleanup is pending, retain the row as the
+                        # request-path retry handle.
+                        if any(
+                            orphan_collection.document(hashlib.sha256(storage_id.encode("utf-8")).hexdigest())
+                            .get(transaction=transaction)
+                            .exists
+                            for storage_id in pending_storage_ids
+                        ):
+                            continue
+                delete_refs.append(fresh.reference)
+
+            for reference in delete_refs:
+                transaction.delete(reference)
+            return len(delete_refs)
+
+        deleted += _delete_page(transaction)
+        cursor = rows[-1]
+        if len(rows) < batch_size:
+            break
+    else:
+        raise RuntimeError("frame request conversation cleanup exceeded page bound")
+
+    client.collection(USERS_COLLECTION).document(uid).collection("conversation_keyframe_jobs").document(
+        conversation_id
+    ).delete()
+    return deleted
 
 
 def list_all_frame_request_storage_ids(

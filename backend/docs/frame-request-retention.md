@@ -34,14 +34,25 @@ maintenance service that drove deletion retries were removed on 2026-12-10
 (SCA-7990) because prod never provisioned the bucket or job and the projected
 full-scan cost exceeded the Firestore read budget. Promotion retries use the
 request ID's deterministic permanent object name and clear a copied object on
-definitive attach rejection. Conversation deletion includes that destination
-for uploaded rows, persists its deletion outbox, and drains the objects before
-removing conversation metadata. A storage failure returns a retryable error
-while the conversation and its request rows remain available for the same
-delete request to resume. Account deletion remains the exhaustive fallback: it
-enumerates all queue pages, deletion outbox entries, and photo subcollections
-before deleting opaque objects. An attached permanent object is never selected
-by temporary-request cleanup.
+definitive attach rejection. The promotion reservation transaction reads the
+request row and conversation-deletion tombstone before it permits a copy. If a
+copy reservation wins that race, conversation cleanup preserves the uploaded
+request row while either its permanent-copy or temporary-cleanup receipt is
+pending. This keeps the existing promotion endpoint available as the retry
+consumer even after conversation metadata is deleted.
+
+Conversation deletion includes the deterministic permanent destination for
+uploaded rows, persists its deletion outbox, and drains objects before removing
+conversation metadata. If a copy finishes after that drain, attachment rejects
+the deleted conversation. The promotion request deletes both objects and only
+then acknowledges their receipts. A delete failure returns 503 with the
+receipts and request row intact. Retrying that same promotion request sees the
+tombstone, idempotently deletes and acknowledges the pending objects, and
+removes the retained request row; account deletion is not needed for this
+interleaving. No per-user scan or scheduled consumer is added. Account deletion
+remains the exhaustive fallback: it enumerates all queue pages, deletion
+outbox entries, and photo subcollections before deleting opaque objects. An
+attached permanent object is never selected by temporary-request cleanup.
 
 Deployment evidence must include both exact bucket names, the permanent
 bucket's absence of an object-expiration lifecycle rule, the temporary bucket's
