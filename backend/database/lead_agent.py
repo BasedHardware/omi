@@ -167,8 +167,8 @@ def get_listening_key(uid: str, key_id: str, *, firestore_client: Any = None) ->
     return {**key_data, 'id': key_id}
 
 
-def find_listening_key(uid: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
-    """The newest key whose agent has a webhook or asked for prompts just now."""
+def find_listening_keys(uid: str, *, firestore_client: Any = None) -> List[Dict[str, Any]]:
+    """The keys whose agent has a webhook or asked for prompts just now, newest first."""
     client = firestore_client or get_firestore_client()
     rows = client.collection('mcp_api_keys').where(filter=FieldFilter('user_id', '==', uid)).stream()
     keys = [{**(row.to_dict() or {}), 'id': row.id} for row in rows]
@@ -177,7 +177,7 @@ def find_listening_key(uid: str, *, firestore_client: Any = None) -> Optional[Di
         for key in keys
         if key_supports_voice_inbox(key.get('name')) and (voice_inbox_summary(key) or {}).get('listening')
     ]
-    return max(listening, key=lambda key: key['created_at'], default=None)
+    return sorted(listening, key=lambda key: key['created_at'], reverse=True)
 
 
 def set_lead_agent_key_id(
