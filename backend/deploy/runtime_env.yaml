@@ -21,6 +21,12 @@ environments:
         - conversation.finalize.persisted
         - memory.canonical.mutate
         env:
+          GO_RECORDING_STATE_READS:
+            value: 'false'
+            category: ops_kill
+          GO_OWNER_RETRY:
+            value: 'false'
+            category: ops_kill
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
@@ -500,6 +506,12 @@ environments:
         - memory.canonical.mutate
         values_file: backend/charts/pusher/dev_omi_pusher_values.yaml
         env:
+          GO_RECORDING_STATE_READS:
+            value: 'false'
+            category: ops_kill
+          GO_OWNER_RETRY:
+            value: 'false'
+            category: ops_kill
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
@@ -887,6 +899,12 @@ environments:
     region: us-central1
     desktop_backend:
       env:
+        GO_RECORDING_STATE_READS:
+          value: 'false'
+          category: ops_kill
+        GO_OWNER_RETRY:
+          value: 'false'
+          category: ops_kill
         GO_RECORDING_SHADOW:
           value: 'false'
           category: ops_kill
@@ -1037,6 +1055,12 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -1486,6 +1510,12 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -1928,6 +1958,12 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2349,6 +2385,12 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2765,6 +2807,12 @@ environments:
               secret: PINECONE_API_KEY
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2856,6 +2904,12 @@ environments:
               secret: REDIS_DB_PASSWORD
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2923,6 +2977,12 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2993,6 +3053,12 @@ environments:
               secret: LIFECYCLE_EMAIL_SIGNING_SECRET
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -3103,6 +3169,12 @@ environments:
         - conversation.finalize.persisted
         - memory.canonical.mutate
         env:
+          GO_RECORDING_STATE_READS:
+            value: 'false'
+            category: ops_kill
+          GO_OWNER_RETRY:
+            value: 'false'
+            category: ops_kill
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
@@ -3740,6 +3812,12 @@ environments:
         - memory.canonical.mutate
         values_file: backend/charts/pusher/prod_omi_pusher_values.yaml
         env:
+          GO_RECORDING_STATE_READS:
+            value: 'false'
+            category: ops_kill
+          GO_OWNER_RETRY:
+            value: 'false'
+            category: ops_kill
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
@@ -4143,6 +4221,12 @@ environments:
     region: us-central1
     desktop_backend:
       env:
+        GO_RECORDING_STATE_READS:
+          value: 'false'
+          category: ops_kill
+        GO_OWNER_RETRY:
+          value: 'false'
+          category: ops_kill
         GO_RECORDING_SHADOW:
           value: 'false'
           category: ops_kill
@@ -4410,6 +4494,12 @@ environments:
               secret: PLAY_ACCOUNT_ID_HMAC_KEY
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -5200,6 +5290,12 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -5983,6 +6079,12 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -6708,6 +6810,12 @@ environments:
               secret: BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS
               version: '1'
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -7429,6 +7537,12 @@ environments:
               secret: REDIS_DB_PASSWORD
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -7546,6 +7660,12 @@ environments:
               secret: REDIS_DB_PASSWORD
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -7620,6 +7740,12 @@ environments:
               secret: SERVICE_ACCOUNT_JSON
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -7695,6 +7821,12 @@ environments:
               secret: LIFECYCLE_EMAIL_SIGNING_SECRET
               version: latest
           env:
+            GO_RECORDING_STATE_READS:
+              value: 'false'
+              category: ops_kill
+            GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill

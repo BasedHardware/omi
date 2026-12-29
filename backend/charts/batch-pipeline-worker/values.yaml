@@ -1,3 +1,5 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
 GO_RECORDING_SHADOW: "false"
 # Rendering defaults creates no resources. Enabling this release only drains
 # durable admitted work; the lead separately controls backend admission cohorts.

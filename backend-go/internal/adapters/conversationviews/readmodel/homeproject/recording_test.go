@@ -1,0 +1,28 @@
+package homeproject
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestRecordingProjection(t *testing.T) {
+	b, err := os.ReadFile("../../../../recording/states.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases map[string]string
+	if err = json.Unmarshal(b, &cases); err != nil || len(cases) != 10 {
+		t.Fatal(err)
+	}
+	for state, step := range cases {
+		row := map[string]any{"go_recording_state": state}
+		p := newProjector(nil, time.Time{})
+		p.homeStep(row, false)
+		got, _ := row[keyHomeStep].(string)
+		if got != step || (row["allowance_held"] == true) != (state == "held") || state == "failed" && (row[keyStatus] != "completed" || row["tile_state"] != "failed") {
+			t.Error(state, row)
+		}
+	}
+}

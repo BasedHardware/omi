@@ -374,6 +374,8 @@ def _call(
             follow_redirects=False,
         ) as response:
             status = response.status_code
+            if status == 409 and path == RETRY_PATH:
+                return {'version': 1, 'refused': True}
             if status == 409 and (replay or path == '/internal/batch/session-receipt'):
                 raise AdmissionPrivacyBlocked('deleted session receipt')
             # A paid release must not read a workerd without the route as done: only 410 is final there.
@@ -411,6 +413,20 @@ def _call(
         if status in {401, 403, 422}:
             raise GoAdmissionRefused('session workerd refused the request', reason=failure) from None
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
+
+
+RETRY_PATH = '/internal/batch/session-retry'
+
+
+def owner_retry(uid, conversation_id):
+    reply = _call('POST', RETRY_PATH, uid, _json_bytes({'conversation_id': conversation_id}), timeout=15)
+    if reply is None:
+        return 404
+    if reply.get('refused') is True:
+        return 409
+    if reply.get('version') != 1 or reply.get('home_step') != 'transcribing':
+        raise GoAdmissionUnavailable('invalid retry receipt')
+    return 200
 
 
 def record_summary_delivery(uid, session_id, conversation_id, committed_at):

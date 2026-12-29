@@ -138,6 +138,7 @@ type Chunk struct {
 
 // Session tracks the publication state of a group of captured chunks.
 type Session struct {
+	AllowanceHeld       bool
 	UID                 string
 	ID                  string
 	ConversationID      string

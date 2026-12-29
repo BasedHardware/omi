@@ -175,7 +175,7 @@ func manualOnly(name string) bool {
 		"025_upload_lookup_fastupdate.sql",
 		"026_audio_saver.sql",
 		"027_cover_due.sql",
-		"028_recording.sql":
+		"028_recording.sql", "029_owner_retry.sql":
 		return true
 	}
 	return false

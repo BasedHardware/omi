@@ -16,7 +16,7 @@ const deletedBinding = `( s.deleted_at IS NOT NULL OR EXISTS(SELECT FROM session
  AND p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))))`
 
 const vendorBinding = ` SELECT DISTINCT s.session_id,COALESCE(s.conversation_id,''),COALESCE(s.target_conversation_id,''),
- c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + deletedBinding + "," + finalTry
+ c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + deletedBinding + "," + finalTry + ",COALESCE(c.metadata->>'vendor_resend'='owner',false)"
 
 const chunkBindingSQL = vendorBinding + ` FROM session_chunks c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`
 
@@ -44,12 +44,12 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 	}
 	defer rows.Close()
 	var ids []docstore.DeletionBinding
-	var fenced, extra bool
+	var fenced, extra, ownerRetry bool
 	for rows.Next() {
 		var sid, cid, target string
 		var deleted bool
 		var binding docstore.DeletionBinding
-		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted, &extra); err != nil {
+		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted, &extra, &ownerRetry); err != nil {
 			return err
 		}
 		if deleted {
@@ -75,6 +75,12 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 	}
 	if err := s.checkDeletionBindings(ctx, a, ids, handle); err != nil {
 		return err
+	}
+	if ownerRetry && handle == "" {
+		if fenced || len(ids) != 1 || ids[0].IDs[1] == "" {
+			return session.ErrDeleted
+		}
+		return s.retryAllowed(caller, a, ids[0].IDs[1], ids[0].IDs[0])
 	}
 	if extra && handle == "" {
 		finalCtx, stop := context.WithTimeout(caller, 2*time.Second)

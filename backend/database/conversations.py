@@ -2087,6 +2087,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
             stage_conversation_flow(transaction, existing, write_data)
             ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
+            if existing.get('go_recording_state') and ledger_stages:
+                write_data['go_recording_state'] = 'visible' if 'done' in ledger_stages else 'silent'
             delivery_outcome = summary_terminal_outcome(existing, write_data)
             summary_changed = processing_backlog.stage_transition(
                 transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
@@ -2601,6 +2603,8 @@ def persist_processing_result_with_lifecycle(
             first_v3_summary = existing
         ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
         delivery_outcome = summary_terminal_outcome(existing, write_data)
+        if existing.get("go_recording_state") and ledger_stages:
+            write_data["go_recording_state"] = "visible" if "done" in ledger_stages else "silent"
         summary_changed = processing_backlog.stage_transition(
             transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
         )

@@ -28,6 +28,13 @@ func stageSyncSummary(fields, row map[string]any, patch Finalization) {
 	rich := rules.HasSummary(field[string](fields, "structured.overview"), bodies)
 	discarded := field[bool](fields, "discarded")
 	stageSyncHoldCompletion(fields, row, rich, discarded)
+	if row["go_recording_state"] == "words_saved" {
+		if rich {
+			fields["go_recording_state"] = "visible"
+		} else if discarded {
+			fields["go_recording_state"] = "silent"
+		}
+	}
 	if field[float64](row, "summary_completed_at") > 0 || field[int64](row, "summary_completed_at") > 0 ||
 		field[bool](row, "summary_output_present") {
 		fields["summary_due_at"] = nil

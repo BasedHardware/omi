@@ -79,12 +79,13 @@ const interrupted = ` FROM session_chunks c JOIN sessions s USING(uid,session_id
  ELSE NOT COALESCE(c.metadata ?| ARRAY['failure_reason','vendor_job'],false)
  AND (c.route='gpu' AND NOT ` + resent + ` OR ` + mayResend + `) END`
 
-const recoveryFences = `c.object_uri IS NOT NULL AND c.object_uri<>''
+const recoveryFences = commonRecoveryFences + " AND " + expiredFence
+const commonRecoveryFences = `c.object_uri IS NOT NULL AND c.object_uri<>''
  AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
  AND NOT ` + parkedChunk + ` AND t.entitlement_check_at IS NULL
  AND s.journal_generation IS NULL AND c.backfill_revision IS NULL
  AND NOT COALESCE(c.metadata ?| ARRAY['journal_generation','journal_content','hold_content'],false)
- AND ` + visibleSession + ` AND ` + expiredFence + `
+ AND ` + visibleSession + `
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.deleting)
  AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid AND e.sealed_through>=COALESCE((c.metadata->>'engine_epoch')::bigint,1))
  AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked

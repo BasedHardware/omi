@@ -72,6 +72,7 @@ from database.firestore_index_registry import (
 from database.people_stats_cache import invalidate_people_stats_cache
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from database.conversation_idle_policy import deferred_reacquirable, idle_open_available, idle_open_claim_at
+from utils.conversations import recording_state
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.conversation_continuity import continuation_timeout
 from config.finalization_notes import admit_v2_notes
@@ -3192,7 +3193,11 @@ def get_stale_processing_orphan_candidates(
             if uid is None:
                 continue
             data = snapshot.to_dict() or {}
-            if not python_owns_finalization(data) or any(data.get(key) for key in ('deleted', 'discarded', 'deferred')):
+            if (
+                recording_state.owns_audio(data)
+                or not python_owns_finalization(data)
+                or any(data.get(key) for key in ('deleted', 'discarded', 'deferred'))
+            ):
                 continue
             admitted_at = parse_timestamp(data.get('processing_admitted_at'))
             if admitted_at is not None and admitted_at > cutoff:

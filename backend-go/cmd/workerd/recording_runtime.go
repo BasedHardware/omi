@@ -12,6 +12,7 @@ import (
 )
 
 func configureRecording(ctx context.Context, cfg config, store *sessionstore.Store, logger *slog.Logger) {
+	store.RecordingReads = cfg.recordingReads && store.RecordingInstalled(ctx)
 	if !cfg.recordingShadow {
 		return
 	}

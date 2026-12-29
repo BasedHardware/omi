@@ -10,11 +10,12 @@ import (
 // Only the final replacement may consume the request. Earlier replacements
 // have committed and the session lock keeps the admitted seal stable.
 type recordCompletion struct {
-	revision    int64
-	stop        *session.Finish
-	silent      bool
-	promoted    bool
-	wholeSpeech bool
+	recordingSession string
+	revision         int64
+	stop             *session.Finish
+	silent           bool
+	promoted         bool
+	wholeSpeech      bool
 }
 
 func completion(row session.Session) recordCompletion {
@@ -138,6 +139,23 @@ func (req RecordRequest) targetWrite(plan *rules.AssignmentPlan, stored rules.As
 	if err := req.completion.apply(planned, req.Plan.Binding.TargetID, req.Plan.Now, window); err != nil {
 		return rules.AssignmentWrite{}, err
 	}
+	req.completion.publishLanded(planned)
 	req.completion.promoted = stored["v3_manual_end"] != true && planned["v3_manual_end"] == true
 	return write, nil
+}
+
+func (c recordCompletion) publishLanded(planned rules.AssignmentRow) {
+	r := finishSource(planned)
+	if c.revision <= 0 || !r.UploadRevision.Is(c.revision) || !r.AudioClosed || r.UploadSessions || r.SealedAt <= 0 ||
+		r.AudioPartial || r.UploadFailed || r.Deleted || r.Retained || r.Discarded || r.MergedInto != "" {
+		return
+	}
+	planned["record_units_landed_seal_at"] = planned["record_sealed_at"]
+	if sid := c.recordingSession; sid != "" {
+		state := "words_saved"
+		if c.silent {
+			state = "silent"
+		}
+		stampRecording(planned, state, sid)
+	}
 }

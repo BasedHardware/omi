@@ -1461,6 +1461,36 @@ def _prepare_reprocess(
     # on the raw doc because the Conversation model does not carry `deleted`.
     if conversations_db.is_soft_deleted(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
+    if conversation.get('go_recording_state') in ('failed', 'transcribing') and conversation.get(
+        'go_recording_session'
+    ):
+        from config.refactor_modes import default_on
+
+        if default_on('GO_OWNER_RETRY'):
+            from utils.batch_pipeline import go_session
+
+            if conversation.get('legal_hold') or 'retained_without_transcription_at' in conversation:
+                raise HTTPException(status_code=409, detail='Recording unavailable')
+            try:
+                status = go_session.owner_retry(uid, conversation_id)
+            except go_session.GoAdmissionUnavailable as error:
+                _release_reprocess_slot(uid, rate_limit_expiry)
+                raise HTTPException(status_code=503, detail='Recording retry unavailable') from error
+            if status != 200:
+                raise HTTPException(status_code=status, detail='Recording unavailable or retry limit reached')
+            _release_reprocess_slot(uid, rate_limit_expiry)
+            return {
+                **conversation,
+                'status': 'processing',
+                'home_step': 'transcribing',
+                'tile_state': 'live',
+                'go_recording_state': 'transcribing',
+                'summary_retryable': False,
+                'structured': {
+                    **(conversation.get('structured') or {}),
+                    'title': conversation.get('user_title') or 'Transcribing…',
+                },
+            }
     if not python_owns_finalization(conversation):
         raise HTTPException(status_code=409, detail='Conversation finalization is in progress')
     if app_id and historical_tier.is_historical(conversation):
