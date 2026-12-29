@@ -10,6 +10,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/widgets/cancel_flow_offer.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
+import 'package:omi/pages/settings/widgets/paid_cancel_offer.dart';
 import 'package:omi/pages/settings/widgets/superwall_cancel_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -17,6 +18,7 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 import '../spine/c7_registry_test.dart' show RecordingAdapter;
+import 'paid_cancel_fixture.dart';
 
 // The cancel flow drawn by Superwall. Superwall only draws: the offer's terms come from our endpoints as text,
 // and take-the-offer, keep and cancel run the same calls and events as the app's own flow. Whenever Superwall
@@ -142,6 +144,7 @@ void main() {
     WidgetTester tester,
     Subscription sub, {
     bool shows = true,
+    PaidCancelOffer? paid,
     bool present = true,
     Duration loadTimeout = const Duration(seconds: 5),
   }) async {
@@ -151,6 +154,7 @@ void main() {
     final harness = _Harness()..usage = (_Usage()..debugSetSubscription(_response(sub)));
     SuperwallCancelPage.showsForTesting = (_) async => shows;
     SuperwallCancelPage.pageForTesting = () => SuperwallCancelPage(
+          paidOffer: paid,
           loadTimeout: loadTimeout,
           loadOffer: () async => harness.live,
           loadTestOffer: (reason) async {
@@ -332,6 +336,31 @@ void main() {
     expect(await ask(tester, harness, SuperwallCancelPage.acceptCallback), isNull, reason: 'nothing to take');
     expect(harness.asked, ['offer:other']);
   });
+
+  for (final accept in [false, true]) {
+    testWidgets('paid step owns the only offer, ignores duplicate callbacks (accept=$accept)', (tester) async {
+      var claims = 0;
+      final paid = PaidCancelOffer.parse(paidQuote(yearly: true), (_) async {
+        claims++;
+        return true;
+      });
+      final harness = await open(tester, _paid(), paid: paid)
+        ..live = _halfOff;
+      expect(await ask(tester, harness, SuperwallCancelPage.offerCallback, {'reason': 'other'}), {'offer': 'none'});
+      final answer = harness.callbacks.onCallback(SuperwallCancelPage.confirmCallback, {'reason': 'other'});
+      expect(await harness.callbacks.onCallback(SuperwallCancelPage.confirmCallback, {'reason': 'other'}), isNull);
+      await tester.pumpAndSettle();
+      expect(harness.asked, isEmpty);
+      expect(exposures, isEmpty);
+      expect(harness.usage.cancels, isEmpty);
+      await tester.tap(find.byKey(ValueKey(accept ? 'cancel_paid_offer_accept' : 'cancel_paid_offer_cancel')));
+      await tester.pumpAndSettle();
+      expect(await answer, isEmpty);
+      expect(harness.result, !accept);
+      expect(claims, accept ? 1 : 0);
+      expect(harness.usage.cancels.length, accept ? 0 : 1);
+    });
+  }
 
   group('longer trial', () {
     final end = _at(const Duration(days: 28));

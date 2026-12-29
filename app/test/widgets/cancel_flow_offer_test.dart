@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -10,12 +12,14 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/widgets/cancel_flow_offer.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
+import 'package:omi/pages/settings/widgets/paid_cancel_offer.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 import '../spine/c7_registry_test.dart' show RecordingAdapter;
+import 'paid_cancel_fixture.dart';
 
 // The cancel-flow test (product/experiments/cancel-flow-offer.md): the server's arm decides the last step. The
 // offer arm shows the reason's offer, a yearly price per month with the yearly charge under it; control and
@@ -25,6 +29,7 @@ class _Usage extends UsageProvider {
   _Usage() : super(deviceTimeZone: () async => 'UTC');
 
   int cancels = 0;
+  Completer<bool>? pendingCancel;
   int refreshes = 0;
   int catalogLoads = 0;
 
@@ -37,7 +42,7 @@ class _Usage extends UsageProvider {
   @override
   Future<bool> cancelUserSubscription({String? reason, String? reasonDetails}) async {
     cancels++;
-    return true;
+    return pendingCancel == null || await pendingCancel!.future;
   }
 }
 
@@ -130,6 +135,7 @@ void main() {
     wire.GeneratedCancelFlowOfferResponse? answer, {
     String Function(AppLocalizations l10n)? reasonLabel,
     bool acceptOk = true,
+    PaidCancelOffer? paid,
   }) async {
     tester.view.physicalSize = const Size(402, 874);
     tester.view.devicePixelRatio = 1;
@@ -151,6 +157,7 @@ void main() {
     ));
     final result = Navigator.of(home).push<bool>(MaterialPageRoute(
       builder: (_) => CancelSubscriptionFlow(
+        paidOffer: paid,
         loadOffer: () async => null,
         loadTestOffer: (reason) async {
           asked.add(reason);
@@ -176,6 +183,119 @@ void main() {
 
   String date(WidgetTester tester, int seconds) => OmiDateFormat.of(tester.element(find.byType(Navigator)))
       .date(DateTime.fromMillisecondsSinceEpoch(seconds * 1000));
+
+  group('paid cancellation', () {
+    const claim = ValueKey('cancel_paid_offer_accept');
+    const decline = ValueKey('cancel_paid_offer_cancel');
+
+    test('rejects nonzero charges today, invalid terms, currency and stale quotes', () {
+      for (final patch in <String, dynamic>{
+        'quoteId': '',
+        'plan': 'week',
+        'amount': 101,
+        'regular': 99,
+        'today': 1,
+        'currency': 'eur',
+        'due': 123,
+        'renews': 456,
+      }.entries) {
+        expect(PaidCancelOffer.parse(paidQuote()..[patch.key] = patch.value, (_) async => true), isNull);
+      }
+      expect(PaidCancelOffer.parse(paidQuote(yearly: true)..['amount'] = 13500, (_) async => true), isNull);
+      final annual = paidQuote(yearly: true)..['renews'] = paidQuote()['renews'];
+      expect(PaidCancelOffer.parse(annual, (_) async => true), isNull);
+    });
+
+    for (final yearly in [false, true]) {
+      testWidgets('uses the verified price and both dates, accepts just once (yearly=$yearly)', (tester) async {
+        final quote = paidQuote(yearly: yearly);
+        final actions = <String>[];
+        final gate = Completer<bool>();
+        final paid = PaidCancelOffer.parse(quote, (id) {
+          actions.add(id);
+          return gate.future;
+        });
+        final (l10n, usage, result, asked) = await toLastStep(tester, _yearly(), null, paid: paid);
+        expect(asked, isEmpty);
+        final next = tester.getCenter(_button(l10n.cancelSubscription));
+        await tester.tapAt(next);
+        await tester.tapAt(next);
+        await tester.pumpAndSettle();
+        expect(usage.cancels, 0);
+        final text = tester.widget<Text>(find.byKey(const ValueKey('cancel_paid_offer_price'))).data!;
+        expect(text, contains(yearly ? r'$134.95' : r'$1 on'));
+        expect(text, contains(yearly ? r'$269.91/year' : r'$29.99/month'));
+        for (final key in ['due', 'renews']) {
+          expect(text, contains(date(tester, quote[key] as int)));
+        }
+        await tester.tap(find.byKey(claim));
+        await tester.tap(find.byKey(claim));
+        await tester.tap(find.byKey(decline));
+        await tester.pump();
+        expect(actions, ['sandbox_quote']);
+        expect(usage.cancels, 0);
+        gate.complete(true);
+        await tester.pumpAndSettle();
+        expect(await result, isFalse);
+        expect(find.text('home'), findsOneWidget);
+      });
+
+      testWidgets('small screen keeps the terms and both actions, including a failed cancellation (yearly=$yearly)',
+          (tester) async {
+        final paid = PaidCancelOffer.parse(paidQuote(yearly: yearly), (_) async => fail('unexpected claim'));
+        final (l10n, usage, result, _) = await toLastStep(tester, _yearly(), null, paid: paid);
+        await tester.tap(_button(l10n.cancelSubscription));
+        await tester.pumpAndSettle();
+        tester.view.physicalSize = const Size(320, 568);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('cancel_paid_offer_price')).hitTestable(), findsOneWidget);
+        expect(find.byKey(claim).hitTestable(), findsOneWidget);
+        usage.pendingCancel = Completer<bool>();
+        final position = tester.getCenter(find.byKey(decline));
+        await tester.tapAt(position);
+        await tester.tapAt(position);
+        await tester.tap(find.byKey(claim));
+        await tester.pump();
+        expect(usage.cancels, 1);
+        usage.pendingCancel!.complete(false);
+        await tester.pumpAndSettle();
+        expect(find.text(l10n.failedToCancelSubscription), findsOneWidget);
+        expect(find.byKey(decline).hitTestable(), findsOneWidget);
+        usage.pendingCancel = null;
+        await tester.tap(find.byKey(decline));
+        await tester.pumpAndSettle();
+        expect(await result, isTrue);
+        expect(usage.cancels, 2);
+      });
+
+      testWidgets('back is safe and cancellation remains direct after a failed claim (yearly=$yearly)', (tester) async {
+        final paid = PaidCancelOffer.parse(paidQuote(yearly: yearly), (id) async {
+          if (yearly) throw StateError('Changed invoice');
+          return false;
+        });
+        final (l10n, usage, result, _) = await toLastStep(tester, _yearly(), null, paid: paid);
+        await tester.tap(_button(l10n.cancelSubscription));
+        await tester.pumpAndSettle();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(usage.cancels, 0);
+        expect(find.text(l10n.justAMoment), findsOneWidget);
+        await tester.tap(_button(l10n.cancelSubscription));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(claim));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('cancel_paid_offer_error')), findsOneWidget);
+        final cancel = tester.getCenter(find.byKey(decline));
+        await tester.tapAt(cancel);
+        await tester.tapAt(cancel);
+        await tester.pumpAndSettle();
+        expect(usage.cancels, 1);
+        expect(await result, isTrue);
+      });
+    }
+  });
 
   testWidgets('trial, too expensive: the yearly plan per month, the yearly charge, date and renewal under it',
       (tester) async {

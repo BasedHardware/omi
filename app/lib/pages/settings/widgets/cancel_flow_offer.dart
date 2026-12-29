@@ -219,9 +219,6 @@ class CancelTrialOfferBody extends StatelessWidget {
 
   final CancelFlowTestOffer offer;
 
-  static const _banner = OmiFresh.blue;
-  static const _onBanner = Colors.white;
-
   static String title(BuildContext context, CancelFlowTestOffer offer) =>
       offer.kind == CancelFlowTestOffer.trialTo30 ? context.l10n.cancelTrialTitle30 : context.l10n.cancelTrialTitle45;
 
@@ -235,6 +232,42 @@ class CancelTrialOfferBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final to30 = offer.kind == CancelFlowTestOffer.trialTo30;
+    return CancelOfferCard(
+      previous: to30 ? l10n.cancelTrialWas7 : l10n.cancelTrialWas30,
+      headline: to30 ? l10n.cancelTrialFree30 : l10n.cancelTrialFree45,
+      unit: l10n.cancelTrialUnit,
+      todayBody: l10n.cancelTrialTodayBody,
+      icon: FontAwesomeIcons.bell,
+      fact: l10n.cancelTrialReminder,
+      factBody: l10n.cancelTrialReminderBody,
+    );
+  }
+}
+
+/// The fourth step's offer and two facts. Price terms stay next to the action.
+class CancelOfferCard extends StatelessWidget {
+  const CancelOfferCard({
+    super.key,
+    required this.previous,
+    required this.headline,
+    required this.unit,
+    required this.todayBody,
+    required this.icon,
+    required this.fact,
+    required this.factBody,
+    this.gradient,
+  });
+
+  final String previous, headline, unit, todayBody, fact, factBody;
+  final FaIconData icon;
+  final Gradient? gradient;
+
+  static const _banner = OmiFresh.blue;
+  static const _onBanner = Colors.white;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl),
       child: Column(
@@ -242,7 +275,7 @@ class CancelTrialOfferBody extends StatelessWidget {
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xl),
-            decoration: const BoxDecoration(color: _banner, borderRadius: OmiRadius.lgAll),
+            decoration: BoxDecoration(color: _banner, gradient: gradient, borderRadius: OmiRadius.lgAll),
             child: Column(
               children: [
                 Container(
@@ -256,7 +289,7 @@ class CancelTrialOfferBody extends StatelessWidget {
                 ),
                 const SizedBox(height: OmiSpacing.md),
                 Text(
-                  to30 ? l10n.cancelTrialWas7 : l10n.cancelTrialWas30,
+                  previous,
                   style: OmiType.title3.copyWith(
                     color: _onBanner,
                     decoration: TextDecoration.lineThrough,
@@ -268,7 +301,7 @@ class CancelTrialOfferBody extends StatelessWidget {
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
-                      to30 ? l10n.cancelTrialFree30 : l10n.cancelTrialFree45,
+                      headline,
                       textAlign: TextAlign.center,
                       style: OmiType.title1.copyWith(
                         color: _onBanner,
@@ -281,7 +314,7 @@ class CancelTrialOfferBody extends StatelessWidget {
                 ),
                 const SizedBox(height: OmiSpacing.xs),
                 Text(
-                  l10n.cancelTrialUnit,
+                  unit,
                   textAlign: TextAlign.center,
                   style: OmiType.headline.copyWith(color: _onBanner),
                 ),
@@ -298,8 +331,8 @@ class CancelTrialOfferBody extends StatelessWidget {
             ),
             child: Column(
               children: [
-                _fact(FontAwesomeIcons.gift, l10n.cancelTrialToday, l10n.cancelTrialTodayBody),
-                _fact(FontAwesomeIcons.bell, l10n.cancelTrialReminder, l10n.cancelTrialReminderBody),
+                _fact(FontAwesomeIcons.gift, l10n.cancelTrialToday, todayBody),
+                _fact(icon, fact, factBody),
               ],
             ),
           ),

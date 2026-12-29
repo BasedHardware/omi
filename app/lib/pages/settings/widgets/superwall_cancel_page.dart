@@ -11,6 +11,7 @@ import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/pages/settings/widgets/cancel_flow_offer.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
+import 'package:omi/pages/settings/widgets/paid_cancel_offer.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/superwall_service.dart';
@@ -68,6 +69,7 @@ class SuperwallCancelPage extends StatefulWidget {
     this.acceptOffer,
     this.acceptTestOffer,
     this.devicePage,
+    this.paidOffer,
     this.loadTimeout = const Duration(seconds: 5),
   });
 
@@ -100,6 +102,7 @@ class SuperwallCancelPage extends StatefulWidget {
   final Future<bool> Function()? acceptOffer;
   final Future<bool> Function(String? reason)? acceptTestOffer;
   final Widget Function()? devicePage;
+  final PaidCancelOffer? paidOffer;
 
   /// How long the screen may load before the app's own cancel flow replaces it.
   final Duration loadTimeout;
@@ -139,6 +142,7 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
   bool _presented = false;
   bool _closed = false;
   bool _busy = false;
+  bool _presentingPaid = false;
   Timer? _loadTimer;
 
   String? _reason;
@@ -217,7 +221,7 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
   }
 
   Future<Map<String, Object>?> _onCallback(String name, Map<String, Object>? variables) async {
-    if (!mounted || _closed) return null;
+    if (!mounted || _closed || _presentingPaid) return null;
     final reason = _reasonOf(variables);
     if (reason != null) _reason = reason;
     switch (name) {
@@ -243,6 +247,24 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
       case SuperwallCancelPage.confirmCallback:
         final text = variables?['details'];
         final details = text is String && text.trim().isNotEmpty ? text.trim() : null;
+        final paid = widget.paidOffer;
+        if (paid != null) {
+          if (_busy || _reason == null) return null;
+          final failure = context.l10n.failedToCancelSubscription;
+          _presentingPaid = true;
+          try {
+            await routeToPage(
+                context,
+                CancelOfferStep.paid(
+                  offer: paid,
+                  onAccepted: () => _pop(false),
+                  onCancel: () async => await _cancel(details) == null ? failure : null,
+                ));
+          } finally {
+            _presentingPaid = false;
+          }
+          return _closed ? const {} : const {'dismissed': true};
+        }
         final test = _offer == null ? _testOffer : null;
         return test != null && test.isLongerTrial ? _offerLongerTrial(test, details) : _cancel(details);
       default:
@@ -258,6 +280,7 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
     final reason = _reason;
     _offer = null;
     _testOffer = null;
+    if (widget.paidOffer != null) return const {'offer': 'none'};
     final answers = await Future.wait<Object?>([
       (widget.loadOffer ?? payment_api.getRetentionOffer)(),
       (widget.loadTestOffer ?? payment_api.getCancelFlowOffer)(reason),

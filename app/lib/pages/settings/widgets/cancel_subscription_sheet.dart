@@ -15,6 +15,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/pages/settings/widgets/cancel_flow_offer.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
+import 'package:omi/pages/settings/widgets/paid_cancel_offer.dart';
 import 'package:omi/pages/settings/widgets/superwall_cancel_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -39,6 +40,7 @@ class CancelSubscriptionFlow extends StatefulWidget {
     this.loadTestOffer,
     this.acceptTestOffer,
     this.devicePage,
+    this.paidOffer,
   });
 
   /// Hermetic preview/test seam; production reads the retention endpoint.
@@ -50,6 +52,7 @@ class CancelSubscriptionFlow extends StatefulWidget {
 
   /// The page Check My Omi opens; tests swap in a plain page. Defaults to [DeviceSettings].
   final Widget Function()? devicePage;
+  final PaidCancelOffer? paidOffer;
 
   /// The Superwall-drawn flow for the readers it has a screen for ([SuperwallCancelPage]); this flow for
   /// everyone else, and whenever Superwall shows nothing.
@@ -65,11 +68,12 @@ class CancelSubscriptionFlow extends StatefulWidget {
 
 /// What the reader has entered so far, shared by the three steps.
 class _CancelFlow {
-  _CancelFlow({this.loadOffer, this.loadTestOffer, this.acceptTestOffer, this.devicePage});
+  _CancelFlow({this.loadOffer, this.loadTestOffer, this.acceptTestOffer, this.devicePage, this.paidOffer});
   final Future<wire.GeneratedRetentionOfferResponse?> Function()? loadOffer;
   final Future<wire.GeneratedCancelFlowOfferResponse?> Function(String? reason)? loadTestOffer;
   final Future<bool> Function(String? reason)? acceptTestOffer;
   final Widget Function()? devicePage;
+  final PaidCancelOffer? paidOffer;
   final exit = LeaveFlowExit();
   final details = TextEditingController();
   String? reason;
@@ -86,6 +90,7 @@ class _CancelSubscriptionFlowState extends State<CancelSubscriptionFlow> {
     loadTestOffer: widget.loadTestOffer,
     acceptTestOffer: widget.acceptTestOffer,
     devicePage: widget.devicePage,
+    paidOffer: widget.paidOffer,
   );
 
   static const _reasons = [
@@ -132,7 +137,7 @@ class _CancelSubscriptionFlowState extends State<CancelSubscriptionFlow> {
     final reason = _flow.reason;
     return LeaveFlowStepScaffold(
       step: 0,
-      stepCount: _stepCount,
+      stepCount: _flow.paidOffer == null ? _stepCount : _stepCount + 1,
       title: context.l10n.whyAreYouCanceling,
       subtitle: context.l10n.cancelReasonSubtitle,
       onPopInvoked: (didPop) {
@@ -220,7 +225,7 @@ class _CancelFeedbackStep extends StatelessWidget {
 
     return LeaveFlowStepScaffold(
       step: 1,
-      stepCount: _stepCount,
+      stepCount: flow.paidOffer == null ? _stepCount : _stepCount + 1,
       title: title,
       subtitle: subtitle,
       scrollActionsWhenCramped: true,
@@ -312,6 +317,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     final sub = context.read<UsageProvider>().subscription?.subscription;
     _trialEnd = cancelFlowTrialEnd(sub, DateTime.now());
     if (_trialEnd != null) _flow.trialNotice = true;
+    if (_flow.paidOffer != null) return;
     _loadOffer();
     _loadTestOffer();
   }
@@ -390,8 +396,29 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     }
   }
 
-  /// Cancel Subscription on this step: a trial with a longer one on offer sees that first, everyone else cancels.
-  void _onCancelTapped() {
+  bool _presenting = false;
+
+  Future<void> _onCancelTapped() async {
+    if (_busy || _presenting) return;
+    final paid = _flow.paidOffer;
+    if (paid != null) {
+      _presenting = true;
+      try {
+        await routeToPage(
+            context,
+            CancelOfferStep.paid(
+              offer: paid,
+              onAccepted: () => _flow.exit.close(context, false),
+              onCancel: () async {
+                await _confirmCancel();
+                return _error;
+              },
+            ));
+      } finally {
+        _presenting = false;
+      }
+      return;
+    }
     final offer = _testOffer;
     if (offer == null || !offer.isLongerTrial) {
       unawaited(_confirmCancel());
@@ -460,7 +487,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
 
     return LeaveFlowStepScaffold(
       step: 2,
-      stepCount: longerTrial ? _stepCount + 1 : _stepCount,
+      stepCount: longerTrial || _flow.paidOffer != null ? _stepCount + 1 : _stepCount,
       title: context.l10n.justAMoment,
       subtitle: context.l10n.cancelConsequencesSubtitle,
       canPop: !_busy,
@@ -572,7 +599,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
 
 /// The longer trial, after Cancel Subscription. The step below it owns both writes; each callback returns the
 /// failure to show here, and on success the whole flow closes.
-class CancelTrialOfferStep extends StatefulWidget {
+class CancelTrialOfferStep extends StatelessWidget {
   const CancelTrialOfferStep({super.key, required this.offer, required this.onAccept, required this.onCancel});
 
   final CancelFlowTestOffer offer;
@@ -580,10 +607,62 @@ class CancelTrialOfferStep extends StatefulWidget {
   final Future<String?> Function() onCancel;
 
   @override
-  State<CancelTrialOfferStep> createState() => _CancelTrialOfferStepState();
+  Widget build(BuildContext context) => CancelOfferStep._(
+        prefix: 'cancel_trial_offer',
+        title: CancelTrialOfferBody.title(context, offer),
+        subtitle: CancelTrialOfferBody.subtitle(context, offer),
+        body: CancelTrialOfferBody(offer: offer),
+        terms: CancelTrialOfferPrice(key: const ValueKey('cancel_trial_offer_price'), offer: offer),
+        acceptLabel: CancelTrialOfferBody.acceptLabel(context, offer),
+        onAccept: onAccept,
+        onCancel: onCancel,
+      );
 }
 
-class _CancelTrialOfferStepState extends State<CancelTrialOfferStep> {
+class CancelOfferStep extends StatefulWidget {
+  const CancelOfferStep._(
+      {required this.prefix,
+      required this.title,
+      required this.subtitle,
+      required this.body,
+      required this.terms,
+      required this.acceptLabel,
+      required this.onAccept,
+      required this.onCancel});
+
+  static Widget paid(
+          {required PaidCancelOffer offer,
+          required VoidCallback onAccepted,
+          required Future<String?> Function() onCancel}) =>
+      Builder(
+          builder: (context) => CancelOfferStep._(
+                prefix: 'cancel_paid_offer',
+                title: offer.title,
+                subtitle: 'Stay with Omi Pro and keep everything you have.',
+                body: offer.card(context),
+                terms: Text(offer.terms(context),
+                    key: const ValueKey('cancel_paid_offer_price'),
+                    textAlign: TextAlign.center,
+                    style: OmiType.subhead.copyWith(color: OmiColors.textPrimary)),
+                acceptLabel: offer.label,
+                onAccept: () async {
+                  final failure = context.l10n.anErrorOccurredTryAgain;
+                  if (!await offer.accept()) return failure;
+                  if (context.mounted) onAccepted();
+                  return null;
+                },
+                onCancel: onCancel,
+              ));
+
+  final String prefix, title, subtitle, acceptLabel;
+  final Widget body, terms;
+  final Future<String?> Function() onAccept, onCancel;
+
+  @override
+  State<CancelOfferStep> createState() => _CancelOfferStepState();
+}
+
+class _CancelOfferStepState extends State<CancelOfferStep> {
   bool _accepting = false;
   bool _cancelling = false;
   String? _error;
@@ -597,7 +676,13 @@ class _CancelTrialOfferStepState extends State<CancelTrialOfferStep> {
       _cancelling = cancelling;
       _error = null;
     });
-    final error = await action();
+    String? error;
+    try {
+      error = await action();
+    } catch (_) {
+      if (!mounted) return;
+      error = context.l10n.anErrorOccurredTryAgain;
+    }
     if (!mounted || error == null) return;
     setState(() {
       _accepting = _cancelling = false;
@@ -607,26 +692,25 @@ class _CancelTrialOfferStepState extends State<CancelTrialOfferStep> {
 
   @override
   Widget build(BuildContext context) {
-    final offer = widget.offer;
     return LeaveFlowStepScaffold(
       step: _stepCount,
       stepCount: _stepCount + 1,
-      title: CancelTrialOfferBody.title(context, offer),
-      subtitle: CancelTrialOfferBody.subtitle(context, offer),
+      title: widget.title,
+      subtitle: widget.subtitle,
       canPop: !_busy,
-      body: CancelTrialOfferBody(offer: offer),
+      body: widget.body,
       actions: _BoundedActions(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CancelTrialOfferPrice(key: const ValueKey('cancel_trial_offer_price'), offer: offer),
+            widget.terms,
             const SizedBox(height: OmiSpacing.sm),
             if (_error != null) ...[
               Semantics(
                 liveRegion: true,
                 child: Text(
                   _error!,
-                  key: const ValueKey('cancel_trial_offer_error'),
+                  key: ValueKey('${widget.prefix}_error'),
                   textAlign: TextAlign.center,
                   style: OmiType.subhead.copyWith(color: OmiColors.danger),
                 ),
@@ -634,8 +718,8 @@ class _CancelTrialOfferStepState extends State<CancelTrialOfferStep> {
               const SizedBox(height: OmiSpacing.sm),
             ],
             OmiButton(
-              key: const ValueKey('cancel_trial_offer_accept'),
-              label: CancelTrialOfferBody.acceptLabel(context, offer),
+              key: ValueKey('${widget.prefix}_accept'),
+              label: widget.acceptLabel,
               expand: true,
               maxLines: null,
               isLoading: _accepting,
@@ -643,7 +727,7 @@ class _CancelTrialOfferStepState extends State<CancelTrialOfferStep> {
             ),
             const SizedBox(height: OmiSpacing.xs),
             OmiButton.destructive(
-              key: const ValueKey('cancel_trial_offer_cancel'),
+              key: ValueKey('${widget.prefix}_cancel'),
               label: context.l10n.cancelSubscription,
               expand: true,
               maxLines: null,
