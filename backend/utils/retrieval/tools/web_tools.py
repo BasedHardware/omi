@@ -16,6 +16,8 @@ from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]
 from utils.executors import page_dns_executor, run_blocking
 from utils.http_client import UnsafeWebhookURLError, get_page_reader_client, pinned_stream, safe_request_targets
 from utils.log_sanitizer import sanitize
+from utils.retrieval.tools.integration_base import resolve_config_uid
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, delivery_check_for_attempt
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 
 logger = logging.getLogger(__name__)
@@ -197,6 +199,9 @@ async def _fetch_page(url: str, headers: Dict[str, str]) -> Tuple[int, str, str]
     Returns (status_code, content_type, body_text).
     Raises ValueError on SSRF/redirect violations.
     """
+    uid, _ = resolve_config_uid(None)
+    if not uid:
+        raise DeliveryCheckUnavailable()
     client = get_page_reader_client()
     for _ in range(_MAX_REDIRECTS + 1):
         if not url.startswith(('http://', 'https://')):
@@ -213,7 +218,9 @@ async def _fetch_page(url: str, headers: Dict[str, str]) -> Tuple[int, str, str]
         try:
             page = str(httpx.URL(url))  # Puts an accented hostname in the ASCII form the Host header needs.
             targets = await run_blocking(page_dns_executor, safe_request_targets, page)
-            async with pinned_stream(client, page, headers, targets) as response:
+            async with pinned_stream(
+                client, page, headers, targets, before_attempt=delivery_check_for_attempt(uid, 'page_read')
+            ) as response:
                 status = response.status_code
                 content_type = response.headers.get('content-type', '')
 
@@ -278,6 +285,8 @@ async def fetch_url_tool(url: str) -> str:
     try:
         async with asyncio.timeout(_MAX_FETCH_SECONDS):
             status, content_type, body = await _fetch_page(url, headers)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        return 'The page reader is temporarily unavailable. Please try again shortly.'
     except ValueError as e:
         logger.warning(f"fetch_url_tool blocked - {sanitize(str(e))}")
         return f'Error: {sanitize(str(e))}'

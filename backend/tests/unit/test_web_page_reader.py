@@ -13,8 +13,9 @@ import threading
 import httpcore
 import pytest
 
+from utils import webhook_delivery
 from utils.http_client import get_page_reader_client
-from utils.retrieval.tools import web_tools
+from utils.retrieval.tools import integration_base, web_tools
 
 PUBLIC_IP = '8.8.8.8'
 OTHER_PUBLIC_IP = '1.1.1.1'
@@ -81,7 +82,11 @@ def network(monkeypatch):
 
 
 async def _read(url: str) -> str:
-    return await web_tools.fetch_url_tool.coroutine(url)
+    token = integration_base.agent_config_context.set({'configurable': {'user_id': 'uid-1'}})
+    try:
+        return await web_tools.fetch_url_tool.coroutine(url)
+    finally:
+        integration_base.agent_config_context.reset(token)
 
 
 async def test_a_name_that_changes_its_answer_still_goes_to_the_checked_address(network):
@@ -188,3 +193,16 @@ async def test_page_reads_share_one_bounded_client_and_look_names_up_off_the_dat
     assert threads and all(name.startswith('page-dns') for name in threads)
     pool = get_page_reader_client()._transport._pool
     assert (pool._max_connections, pool._max_keepalive_connections) == (16, 0)
+
+
+async def test_page_delivery_between_redirects(network, monkeypatch):
+    network.dns['start.example'] = [[PUBLIC_IP]]
+    network.dns['next.example'] = [[OTHER_PUBLIC_IP]]
+    network.replies = {
+        PUBLIC_IP: _response('302 Found', 'Location: https://next.example/page'),
+        OTHER_PUBLIC_IP: PAGE,
+    }
+    decisions = iter([False, True])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', lambda uid, *, fresh: next(decisions))
+    assert 'temporarily unavailable' in await _read('https://start.example/')
+    assert network.connected == [(PUBLIC_IP, 443)]
