@@ -99,6 +99,7 @@ from models.conversation import (
     DeleteActionItemRequest,
     MergeConversationsRequest,
     MergeConversationsResponse,
+    MergeJobStatusResponse,
     SearchRequest,
     SetConversationActionItemsStateRequest,
     SetConversationEventsStateRequest,
@@ -4802,12 +4803,22 @@ def merge_conversations(
         raise HTTPException(status_code=409, detail='Conversation changed during merge admission')
     background_tasks.add_task(lifecycle_service.merge_jobs.run, job['job_id'], job['dispatch_generation'])
     return MergeConversationsResponse(
+        job_id=job['job_id'],
         status='merging',
         message='Merge started',
         warning=warning_message,
         conversation_ids=request.conversation_ids,
         merged_conversation_id=job['merge_target_id'],
     )
+
+
+@router.get('/v1/conversations/merge/{job_id}', response_model=MergeJobStatusResponse, tags=['conversations'])
+def get_merge_job_status(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
+    """Poll a manual merge independently of the visibility of its sources or target."""
+    status = lifecycle_service.merge_jobs.get_status(uid, job_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail='Merge job not found')
+    return status
 
 
 @router.post(

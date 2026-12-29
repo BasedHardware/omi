@@ -872,6 +872,7 @@ def visible_cards(
     rows: list[dict[str, Any]],
     *,
     owner: bool = False,
+    allow_claimed_sources: bool = False,
     load: Callable[[list[str]], list[dict[str, Any]]] | None = None,
     budget: ListReadBudget | None = None,
 ) -> list[dict[str, Any]]:
@@ -887,6 +888,8 @@ def visible_cards(
     When a removed or withheld interval may reach a listed row, ``load`` reads it with its lines and the same
     visibility check runs once more on that snapshot. Only a partial cut with visible lines keeps a blank title.
     """
+    if allow_claimed_sources and not owner:
+        raise ValueError('Only owner pages may accept claimed sources')
     if not rows:
         return []
     client = get_firestore_client()
@@ -903,7 +906,16 @@ def visible_cards(
         if locked and not owner:
             return row
         try:
-            card = read_card(uid, cid, row, firestore_client=client, owner=owner, page=page, listed=cid in listed)
+            card = read_card(
+                uid,
+                cid,
+                row,
+                firestore_client=client,
+                owner=owner,
+                page=page,
+                listed=cid in listed,
+                allow_claimed_sources=allow_claimed_sources and not locked,
+            )
             view = card.view
             if card.needs_lines:
                 needs_lines.add(cid)
@@ -945,10 +957,12 @@ def visible_cards(
             except (*READ_ERRORS, KeyError) as exc:
                 raise SourceBatchReadUnavailable('Conversation visibility unavailable') from exc
             if owner:
-                # The plan is asked on the card. A locked recording under an open card takes nothing from its owner.
-                loaded = {
-                    rid: (source and {**source, 'is_locked': False}, mark) for rid, (source, mark) in loaded.items()
-                }
+                # The card covers hidden recordings and merge donors. A listed survivor keeps its own lock.
+                for rid, (source, mark) in loaded.items():
+                    if source and (
+                        not allow_claimed_sources or source.get('recording') is True or source.get('sync_merged_into')
+                    ):
+                        loaded[rid] = ({**source, 'is_locked': False}, mark)
             sources.update(loaded)
             # The claims of a merged recording are on the one it was merged into.
             wanted = _ids([source for source, _ in sources.values()], 'sync_merged_into')
@@ -976,7 +990,9 @@ def visible_cards(
         if near and load:
             # A reload can change both the card and its sources. Verify that snapshot in its own batch.
             full = load([row['id'] for row in near])
-            for view in visible_cards(uid, full, owner=owner, budget=budget):
+            for view in visible_cards(
+                uid, full, owner=owner, budget=budget, allow_claimed_sources=allow_claimed_sources
+            ):
                 cards[view['id']] = view
         else:
             for row in near:
