@@ -352,4 +352,63 @@ func TestCaptureListPointAndReversedSpans(t *testing.T) {
 			t.Errorf("malformed counter = %v, want 1", got)
 		}
 	})
+
+	t.Run("numeric span bounds fail closed as malformed", func(t *testing.T) {
+		t.Parallel()
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		row := maps.Clone(data.Base)
+		row["deleted_spans"] = []any{map[string]any{"conversation_id": "num", "start": 2.0, "end": 4.0}}
+		f.capture("capture", listNow, row)
+		rows, _ := f.capturePage(false, "1")
+		if len(rows) != 1 {
+			t.Fatalf("got %d rows", len(rows))
+		}
+		checkCapture(t, rows[0], rangeAnswer{})
+		if got := f.counted("omi_apid_conversation_capture_ranges_total", map[string]string{"outcome": "malformed"}); got != 1 {
+			t.Errorf("malformed counter = %v, want 1", got)
+		}
+	})
+
+	t.Run("numeric claim bounds cannot protect a waiting span", func(t *testing.T) {
+		t.Parallel()
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		row := maps.Clone(data.Base)
+		row["send_blocked_spans"] = []any{map[string]any{"conversation_id": "wait", "start": at(2), "end": at(4)}}
+		row["claims"] = []any{map[string]any{"conversation_id": "other", "start": 1.0, "end": 99999999999.0}}
+		f.capture("capture", listNow, row)
+		rows, _ := f.capturePage(false, "1")
+		if len(rows) != 1 {
+			t.Fatalf("got %d rows", len(rows))
+		}
+		checkCapture(t, rows[0], rangeAnswer{IDs: []string{"0", "2", "3"}, Translations: []string{"Rouge", "Vert", "Jaune"}})
+		if got := f.counted("omi_apid_conversation_capture_ranges_total", map[string]string{"outcome": "claim_kept"}); got != 0 {
+			t.Errorf("claim_kept counter = %v, want 0", got)
+		}
+	})
+
+	t.Run("unplaced audio alignment line dropped even with positive offsets", func(t *testing.T) {
+		t.Parallel()
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		row := maps.Clone(data.Base)
+		baseLines, ok := data.Base["transcript_segments"].([]any)
+		if !ok {
+			t.Fatal("missing lines")
+		}
+		lines := slices.Clone(baseLines)
+		orig, ok := baseLines[2].(map[string]any)
+		if !ok {
+			t.Fatal("missing line 2")
+		}
+		line2 := maps.Clone(orig)
+		line2["audio_alignment"] = "unplaced"
+		lines[2] = line2
+		row["transcript_segments"] = lines
+		row["deleted_spans"] = []any{map[string]any{"conversation_id": "gone", "start": at(2), "end": at(4)}}
+		f.capture("capture", listNow, row)
+		rows, _ := f.capturePage(false, "1")
+		if len(rows) != 1 {
+			t.Fatalf("got %d rows", len(rows))
+		}
+		checkCapture(t, rows[0], rangeAnswer{IDs: []string{"0", "3"}, Translations: []string{"Rouge", "Jaune"}})
+	})
 }

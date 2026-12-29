@@ -30,7 +30,7 @@ func CaptureList(row map[string]any, decode func() readmodel.Transcript) (map[st
 		out["user_title"] = title // rowprep.ApplyUserTitle fills structured.title.
 	}
 	result := CaptureResult{Ranged: true}
-	origin, ok := captureOrigin(row["started_at"])
+	origin, ok := captureInstant(row["started_at"])
 	if !valid || !ok {
 		result.Malformed, result.Changed = true, true
 		if !ok {
@@ -47,8 +47,8 @@ func CaptureList(row map[string]any, decode func() readmodel.Transcript) (map[st
 	return out, t, result
 }
 
-// Like cut, place lines only against the recording's stored datetime.
-func captureOrigin(value any) (time.Time, bool) {
+// Like cut, place lines and bounds only against stored datetimes or RFC3339 strings, never bare numbers.
+func captureInstant(value any) (time.Time, bool) {
 	switch value.(type) {
 	case time.Time, string:
 		return instant(value)
@@ -93,14 +93,14 @@ type captureRanges struct {
 
 func (r *captureRanges) empty() bool { return len(r.applied) == 0 && len(r.waiting) == 0 }
 
-// Point spans (start == end) cover [start, start+1µs); reversed or missing bounds fail closed.
+// Point spans (start == end) cover [start, start+1µs); reversed, numeric, or missing bounds fail closed.
 func captureSpan(item any) (window, string, bool) {
 	span, ok := item.(map[string]any)
 	if !ok {
 		return window{}, "", false
 	}
-	a, okA := instant(span["start"])
-	b, okB := instant(span["end"])
+	a, okA := captureInstant(span["start"])
+	b, okB := captureInstant(span["end"])
 	if !okA || !okB || b.Before(a) {
 		return window{}, "", false
 	}
@@ -141,8 +141,10 @@ func captureCuts(row map[string]any) (captureRanges, bool) {
 	for _, item := range as[[]any](row["claims"]) {
 		claim := as[map[string]any](item)
 		id, ok := validID(claim["conversation_id"])
-		if w, err := claimWindow(claim); ok && !removed[id] && err == nil {
-			r.allowed.allowed = append(r.allowed.allowed, w)
+		a, okA := captureInstant(claim["start"])
+		b, okB := captureInstant(claim["end"])
+		if ok && !removed[id] && okA && okB && !b.Before(a) {
+			r.allowed.allowed = append(r.allowed.allowed, window{a, b})
 		}
 	}
 	return r, true
@@ -158,6 +160,10 @@ func (r *captureRanges) captureLines(origin time.Time, lines []any) ([]any, bool
 	out := make([]any, 0, len(lines))
 	claimed := false
 	for _, line := range lines {
+		seg := as[map[string]any](line)
+		if as[string](seg["audio_alignment"]) == "unplaced" {
+			continue
+		}
 		at, ok := lineOffsets(line)
 		if !ok || at.start < 0 || at.start >= at.end {
 			continue
@@ -165,7 +171,7 @@ func (r *captureRanges) captureLines(origin time.Time, lines []any) ([]any, bool
 		keep, held := r.captureLine(origin, at, owned)
 		if keep {
 			claimed = claimed || held
-			out = append(out, map[string]any(pick(as[map[string]any](line),
+			out = append(out, map[string]any(pick(seg,
 				"id", "start", "end", "text", "speaker", "is_user", "translations")))
 		}
 	}
