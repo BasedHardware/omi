@@ -56,8 +56,9 @@ func NewReservedSoniox(key string, clk clock.Clock, logger *slog.Logger, staging
 }
 
 type sonioxState struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
+	Duration json.RawMessage `json:"audio_duration_ms"`
+	ID       string          `json:"id"`
+	Status   string          `json:"status"`
 }
 
 type sonioxReply struct {
@@ -254,6 +255,8 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 		case <-s.clock.After(delay):
 			delay = min(2*delay, 2*time.Second)
 		}
+		// An earlier poll cannot vouch for the length of the completed job.
+		transcription.Duration = nil
 		if err := s.call(call, http.MethodGet, path, "", nil, &transcription); err != nil {
 			if pollAgain(err) {
 				continue
@@ -265,7 +268,9 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 	for {
 		err := s.call(call, http.MethodGet, path+"/transcript", "", nil, &result)
 		if err == nil {
-			return sonioxTranscript(result, language)
+			out, parseErr := sonioxTranscript(result, language)
+			out.AudioDurationMS = reportedDuration(transcription.Duration)
+			return out, parseErr
 		}
 		if !pollAgain(err) {
 			return Transcript{}, err

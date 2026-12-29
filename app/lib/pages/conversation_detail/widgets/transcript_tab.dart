@@ -18,6 +18,7 @@ import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/conversation_detail/widgets/transcript_line_menu.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/pages/conversation_detail/transcript_unavailable.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_meta.dart';
 import 'package:omi/pages/conversation_detail/widgets.dart'
     show ProcessingSurface, conversationProgressLabel, transcriptProcessingSurface, transcriptStillProcessing;
@@ -618,7 +619,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
             final photos = conversation.photos;
 
             Widget? empty;
-            if (segments.isEmpty && photos.isEmpty) {
+            if (provider.transcriptUnavailable) {
+              empty = TranscriptReadError(onRetry: () => provider.refreshConversation(trackLoad: true));
+            } else if (segments.isEmpty && photos.isEmpty) {
               empty = _pendingTranscriptState(context, provider, conversation) ??
                   Padding(
                     padding: const EdgeInsets.only(top: OmiSpacing.xxl),

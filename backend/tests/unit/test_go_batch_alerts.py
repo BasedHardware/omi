@@ -107,3 +107,61 @@ def test_an_age_that_is_not_measured_opens_a_ticket_too():
     assert rule['for'] == sibling['for'] == '15m' and not rule['isPaused']
     assert rule['labels'] == sibling['labels'] | {'alert_identity': 'omi-go-session-staging-erase-unmeasured'}
     assert rule['notification_settings'] == sibling['notification_settings']
+
+
+def test_a_playback_sample_that_stops_opens_a_ticket():
+    """The leader drops a stale sample and the alerts below read a missing one as zero."""
+    rule = RULES['omi-go-session-audio-unmeasured']
+    assert rule['for'] == '15m' and not rule['isPaused']
+    assert expr(rule) == 'max(omi_go_batch_session_audio_sample_age_seconds{job="prod-omi-workerd"}) or vector(0)'
+    condition = next(n for n in rule['data'] if n['refId'] == 'C')['model']['expression']
+    assert not math_expression(condition, {'A': 2700}) and math_expression(condition, {'A': 2701})
+    assert rule['labels'] == RULES['omi-go-session-audio-unmarked']['labels'] | {'alert_identity': rule['uid']}
+
+
+@pytest.mark.parametrize('suffix,seconds', [('unmarked', '1h'), ('expiring', '0s')])
+def test_playback_sample_alerts(suffix, seconds):
+    rule = RULES[f'omi-go-session-audio-{suffix}']
+    assert rule['for'] == seconds and not rule['isPaused']
+    assert expr(rule) == f'max(omi_go_batch_session_audio_{suffix}{{job="prod-omi-workerd"}}) or vector(0)'
+    condition = next(n for n in rule['data'] if n['refId'] == 'C')['model']['expression']
+    assert not math_expression(condition, {'A': 0})
+    assert math_expression(condition, {'A': 1})
+
+
+@pytest.mark.parametrize(
+    'rate,waiting,desired,firing',
+    [
+        (0, 0, 6, False),  # off or no eligible work
+        (0, 1, 0, False),  # deliberately scaled to zero
+        (0, 200, 1, False),  # review hold
+        (0, 1, 6, True),  # all Pending or missing
+        (9.99, 1, 6, True),
+        (10, 1, 6, False),
+    ],
+)
+def test_playback_speed_uses_desired_capacity_even_without_a_saver_sample(rate, waiting, desired, firing):
+    rule = RULES['omi-go-session-audio-slow']
+    assert rule['for'] == '1h' and not rule['isPaused']
+    nodes = {n['refId']: n for n in rule['data']}
+    assert nodes['A']['datasourceUid'] == nodes['B']['datasourceUid'] == 'gmp-cloud-run'
+    assert expr(rule) == (
+        'sum(rate(omi_go_session_audio_chunks_total{namespace="prod-omi-backend",job="go-playback-saver",'
+        'outcome="stored"}[5m])) or vector(0)'
+    )
+    assert 'omi_go_batch_session_audio_pull_waiting' in nodes['B']['model']['expr']
+    assert nodes['E']['datasourceUid'] == 'prometheus'
+    assert nodes['E']['model']['expr'] == (
+        'max(kube_deployment_spec_replicas{namespace="prod-omi-backend",deployment="go-playback-saver"}) or vector(0)'
+    )
+    assert bool(math_expression(nodes['C']['model']['expression'], {'A': rate, 'B': waiting, 'E': desired})) == firing
+
+
+def test_playback_hourly_rate_shows_actual_and_declared_pods():
+    dashboard = json.loads((MONITORING / 'dashboards/general/batch-stuck-census.json').read_text())
+    panel = next(p for row in dashboard['panels'] for p in row.get('panels', []) if p['id'] == 123)
+    rate, running, desired = panel['targets']
+    assert rate['expr'] == expr(RULES['omi-go-session-audio-slow']).replace('[5m]', '[1h]')
+    assert 'kube_pod_status_phase' in running['expr'] and 'phase="Running"' in running['expr']
+    assert 'kube_deployment_spec_replicas' in desired['expr']
+    assert all(t['expr'].endswith('or vector(0)') for t in panel['targets'])

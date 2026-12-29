@@ -165,7 +165,7 @@ func (r *replay) check(t *testing.T, tap readmodeltest.Tap) {
 				photos = mustPhotos(t, s, id)
 			}
 		})
-		// A raise (TranscriptPointerFetchError) is Python's decode of a row it found: storedcodec's.
+		// A raise (MultipartTranscriptUnreadable) is Python's decode of a row it found: storedcodec's.
 		if wantFound := ret != nil || tap.Error != ""; found != wantFound {
 			t.Fatalf("%s get %s: Go found %v, Python %v (%s)", tap.Case, id, found, wantFound, tap.Error)
 		}

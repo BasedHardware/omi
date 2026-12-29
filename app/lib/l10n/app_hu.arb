@@ -5590,5 +5590,6 @@
     "storageDeleteAllUnconfirmedNote": "A megerősített biztonsági mentés nélküli hang ({duration}) véglegesen elveszhet.",
     "exportIncomplete": "Omi nem tudta belefoglalni az összes adatodat. Egy fájl sem lett megosztva.",
     "exportSaveFailed": "Az exportálást nem sikerült menteni ezen az eszközön. Ellenőrizd az elérhető tárhelyet, és próbáld újra.",
-    "syncInvalidFile": "Omi nem tudott ilyen formátumú fájlt feltölteni. Segítségért fordulj a támogatáshoz."
+    "syncInvalidFile": "Omi nem tudott ilyen formátumú fájlt feltölteni. Segítségért fordulj a támogatáshoz.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

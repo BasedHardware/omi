@@ -12971,5 +12971,6 @@
     "storageDeleteAllUnconfirmedNote": "Ang audio na walang nakumpirmang backup ({duration}) ay maaaring tuluyang mawala.",
     "exportIncomplete": "Hindi nailakip ng Omi ang lahat ng iyong data. Walang na-share na file.",
     "exportSaveFailed": "Hindi ma-save ang export sa device na ito. Tingnan ang available na storage at subukan ulit.",
-    "syncInvalidFile": "Hindi ma-upload ng Omi ang file sa ganitong format. Makipag-ugnayan sa support para sa tulong."
+    "syncInvalidFile": "Hindi ma-upload ng Omi ang file sa ganitong format. Makipag-ugnayan sa support para sa tulong.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }
