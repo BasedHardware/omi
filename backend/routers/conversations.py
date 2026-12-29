@@ -2771,13 +2771,14 @@ def delete_conversation(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     # Only the authenticated owner's collection and marker confer delete authority.
-    # A public/shared read or a redirect lookup cannot supply it.
     headers = http_request.headers if http_request is not None else Headers()
     conditional = 'X-Omi-Expected-Updated-At' in headers
     try:
         deleted = not conditional and conversation_tombstones.is_deleted(uid, conversation_id)
         observed_row = conversations_db.get_conversation_raw_snapshot(
-            uid, conversation_id, field_paths=['id', 'status', 'sync_merged_into', 'transcript_corrections_moved_to']
+            uid,
+            conversation_id,
+            field_paths=['id', 'deleted', 'status', 'sync_merged_into', 'transcript_corrections_moved_to'],
         )
         if conditional:
             # A concurrent DELETE may have removed the row since a previous negative marker read.
@@ -2818,8 +2819,14 @@ def delete_conversation(
     try:
         if deleted and condition is not None:
             conversation_tombstones.check_delete_replay(uid, conversation_id, condition)
-        elif deleted and observed_row is None and not asked_again:
-            raise conversation_tombstones.DeleteAlreadyAccepted
+        elif deleted and not asked_again:
+            if observed_row is None or (
+                cascade
+                and not wider
+                and observed_row.get('deleted')
+                and wider_delete.scheduled(uid, conversation_id, everything, voice_samples_too)
+            ):
+                raise conversation_tombstones.DeleteAlreadyAccepted
         response = _delete_observed_conversation(
             uid,
             conversation_id,
@@ -2848,9 +2855,7 @@ def delete_conversation(
     except conversation_tombstones.ConversationRevisionChanged as error:
         raise HTTPException(status_code=412, detail='conversation_revision_changed') from error
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
-        raise HTTPException(
-            status_code=409, detail='Conversation changed during deletion; refresh and retry'
-        ) from error
+        raise HTTPException(409, 'Conversation changed during deletion; refresh and retry') from error
     except (LegalHoldActive, LegalHoldAuthorityUnavailable) as error:
         if not wider:
             raise
@@ -3134,12 +3139,7 @@ class _DeferredCleanup:
 
 
 def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids: List[str]) -> None:
-    """The obligation runner's cascade erasure of an accepted delete; raises while the gate is busy.
-
-    It is the request's own cascade, serialized behind same-account erasures and
-    re-run whole on retry (every step is idempotent). Merge donors recorded at
-    acceptance keep their canonical audio owed even after the row is gone.
-    """
+    """Retry the accepted cascade under the account gate, including donor audio recorded at acceptance."""
     db_client = getattr(db_client_module, 'db', None)
     memory_service = MemoryService(db_client=db_client)
     cleanup = _DeferredCleanup()
@@ -3149,7 +3149,7 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
         firestore_client=db_client,
         wait_seconds=ACCEPTED_ERASURE_GATE_WAIT_SECONDS,
     )
-    with gate, deferred_batch_purges(uid), wider_delete.history_runner():
+    with gate, deferred_batch_purges(uid):
         _delete_conversation_under_gate(
             conversation_id,
             cleanup,
@@ -3230,7 +3230,7 @@ def _delete_privacy_audio_after_response(
             conversation_tombstones.defer_audio_erasure(uid, conversation_id, source_ids=source_ids)
         logger.info('event=conversation_audio_purge outcome=gate_busy')
         return
-    if owed_revision is not None:
+    if wider_delete.history_complete(uid, conversation_id) and owed_revision is not None:
         conversation_tombstones.settle_audio_purge(uid, conversation_id, revision=owed_revision, source_ids=source_ids)
 
 
@@ -3306,9 +3306,7 @@ def _delete_conversation_under_gate(
                 sync_action_item_reminder(
                     user_id=uid, action_item_id=item['id'], description='', completed=True, due_at=None
                 )
-        # The rows are gone from Firestore but their Pinecone vectors would survive as ghosts:
-        # find_similar_action_items feeds the extraction prompt so the LLM can suppress duplicate
-        # tasks, and a deleted task's vector makes a real new task look like a duplicate.
+        # Remove task vectors so extraction can recognize a new task with the same wording.
         if armed:
             try:
                 delete_action_item_vectors_batch(uid, [item['id'] for item in armed])
@@ -3419,8 +3417,11 @@ def _delete_conversation_under_gate(
             ):
                 memory_service.retract_inactive_conversation_memories(uid, conversation_id, cascade_sources)
                 delete_conversation_and_frame_evidence(uid, conversation_id)
+                wider_delete.run_history(uid, conversation_id, conversation_tombstones.DeleteScope.WITH_MEMORIES)
         else:
             delete_conversation_and_frame_evidence(uid, conversation_id)
+            if cascade and not record_event:
+                wider_delete.run_history(uid, conversation_id, conversation_tombstones.DeleteScope.EVERYTHING)
     except object_lake.LakeFetchError as error:
         raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
 
@@ -3437,13 +3438,9 @@ def _delete_conversation_under_gate(
 def erase_interrupted_delete(
     uid: str, conversation_id: str, audio_source_ids: List[str], *, retract_memories: bool = False
 ) -> None:
-    """The obligation runner's erasure of a delete that keeps the tasks; raises while a gate is busy.
-
-    The same steps as the request that did not finish, each of them idempotent. Memories go only
-    where that request asked for it.
-    """
+    """Retry a delete that keeps tasks. Retract memories only when the original request included them."""
     db_client = getattr(db_client_module, 'db', None)
-    with deferred_batch_purges(uid), wider_delete.history_runner():
+    with deferred_batch_purges(uid):
         memory_service = None
         if retract_memories:
             memory_service = MemoryService(db_client=db_client)

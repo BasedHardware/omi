@@ -30,12 +30,23 @@ def _project_dependencies(client):
     return stack
 
 
+def _history_budget(client):
+    from database import review_history_budget
+
+    return patch.object(review_history_budget.Allowance, 'take', return_value=None)
+
+
 def entries():
     return (
         DriverEntry(
             'database.review_history.clear',
-            base={'uid': UID, 'owners': {'card'}},
-            domains={'cursor': [None, {'collection': 0, 'after': 'example'}], 'runner': [False, True]},
+            base={'uid': UID, 'owners': {'card'}, 'job': None, 'transfers': ()},
+            patchers=(_history_budget,),
+            domains={
+                'cursor': [None, {'collection': 0, 'after': 'example'}],
+                'runner': [False, True],
+                'replay': [False, True],
+            },
         ),
         DriverEntry('database.review_store.list_proposals', base={'uid': UID}),
         DriverEntry(

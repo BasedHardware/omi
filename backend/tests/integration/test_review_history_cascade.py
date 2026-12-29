@@ -23,7 +23,7 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.mark.parametrize('shared', [False, True])
-def test_manual_merge_without_redirect(cards, route, history, shared, caplog):
+def test_merged_question_owner(cards, route, history, shared, caplog):
     rows = _rows(cards)
     line = rows.document('gone').get().to_dict()['transcript_segments'][0]
     rows.document('merged').set({'id': 'merged', 'status': 'completed', 'transcript_segments': [line]})
@@ -106,9 +106,12 @@ def test_busy_on_replay(cards, route, history, monkeypatch):
     def busy(*args, **kwargs):
         raise legal_holds.DestructiveOperationInProgress('busy')
 
-    monkeypatch.setattr(legal_holds, 'destructive_operation_gate', busy)
-    assert _delete(route).status_code == 503
-    assert ref.get().exists
+    with monkeypatch.context() as contention:
+        contention.setattr(legal_holds, 'destructive_operation_gate', busy)
+        assert _delete(route).status_code == 204
+        assert ref.get().exists
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    assert not ref.get().exists
 
 
 @pytest.mark.parametrize('moved', [False, True])

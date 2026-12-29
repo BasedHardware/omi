@@ -3,23 +3,15 @@
 from __future__ import annotations
 
 import logging
-from contextlib import contextmanager
-from contextvars import ContextVar
 
-from fastapi import HTTPException
-from google.cloud import firestore
-
-from database import conversation_batch_purge_jobs as jobs, rpc_deadline
-from database import conversation_tombstones as tombstones, review_history, review_store
+from config.conversation_purge_switches import review_history_enabled
+from database import conversation_batch_purge_jobs as jobs, legal_holds, review_history, review_store, rpc_deadline
+from database import conversation_tombstones as tombstones
 from database.conversation_tombstones import DeleteScope
-from database.legal_holds import (
-    DestructiveGateTakeover,
-    DestructiveOperationInProgress,
-    LegalHoldActive,
-    LegalHoldAuthorityUnavailable,
-    destructive_gate_active,
-)
+from database.legal_holds import LegalHoldActive
 from database.merged_sources import erased_with, merged_from
+from utils.conversations.deletion_batch_purge import accepts_conversation_deletes, settle_interrupted_delete
+from utils.other.account_gate_http import account_gate_busy_http_exception
 
 
 def _went_with(uid: str, conversation_id: str) -> list[str]:
@@ -60,63 +52,116 @@ def accept_sources(uid: str, conversation_id: str, scope: DeleteScope) -> None:
 
 
 logger = logging.getLogger(__name__)
-_runner = ContextVar('review_history_runner', default=False)
 
 
-@contextmanager
-def history_runner():
-    token = _runner.set(True)
-    try:
-        yield
-    finally:
-        _runner.reset(token)
-
-
-def clear_history_and_get_scope(uid: str, conversation_id: str, sources: list[str]) -> DeleteScope | None:
-    """The caller already holds the memory gate for a cascade."""
-    cascade = destructive_gate_active(uid, kind='explicit_memory_deletion')
-    if not sources and not cascade:
-        return None
-    scope = tombstones.owner_scope(uid, conversation_id, firestore_client=tombstones.db)
-    if cascade and scope in (DeleteScope.EVERYTHING, DeleteScope.WITH_MEMORIES):
-        _advance_history(uid, conversation_id, scope)
-    return scope
-
-
-def _advance_history(uid, conversation_id, scope):
+def _advance_history(uid: str, conversation_id: str, scope: DeleteScope, *, runner=False, replay=False) -> bool:
+    """True when the erasure still owes a pass. Keep each scope's cursor on its own job."""
+    if not review_history_enabled():
+        return False
+    rpc_deadline.bind_firestore_client(review_store.client())
     job = jobs.erasure_job_ref(tombstones.db, uid, conversation_id, collection=scope.collection)
-    cursor = {}
+    with rpc_deadline.rpc_deadline(rpc_deadline.now() + 0.25):
+        mark = tombstones.deletion_of(tombstones.db, uid, conversation_id)
+        observed = job.get().to_dict() or {}
+        if not tombstones.covers_history(mark, conversation_id, scope, observed):
+            if replay or (mark is None and not observed) or (mark or {}).get('review_history_excluded'):
+                # Excluded sources follow a verified claim on the surviving conversation.
+                return False
+            logger.warning('event=review_history_cleanup outcome=undecided_scope')
+            raise tombstones.SourcesUndecided(conversation_id)
+    if replay and observed and (scope is DeleteScope.EVERYTHING or observed.get('retract_memories') is True):
+        # A concurrent request or worker owns this job and its settlement.
+        return bool(observed.get('review_history_cursor'))
+    prior = observed.get('review_history_cursor')
+    cursor = dict(prior or {})
     try:
-        rpc_deadline.bind_firestore_client(review_store.client())
-        with rpc_deadline.rpc_deadline(rpc_deadline.now() + 0.25):
-            prior = (job.get(field_paths=['review_history_cursor']).to_dict() or {}).get('review_history_cursor')
-        cursor = dict(prior or {})
-        cleared = review_history.clear(uid, {conversation_id}, cursor=cursor, runner=_runner.get())
-        if prior:
-            job.update({'review_history_cursor': firestore.DELETE_FIELD})
-        return bool(cleared)
-    except (LegalHoldActive, DestructiveOperationInProgress, DestructiveGateTakeover, LegalHoldAuthorityUnavailable):
-        raise
+        review_history.clear(
+            uid,
+            {conversation_id},
+            cursor=cursor,
+            runner=runner,
+            replay=replay,
+            job=job if observed else None,
+            transfers=observed.get('review_history_transfers', ()),
+        )
     except review_history.ContinueHistory:
         logger.info('event=review_history_cleanup outcome=continued')
+    except (
+        legal_holds.LegalHoldActive,
+        legal_holds.DestructiveGateTakeover,
+        legal_holds.LegalHoldAuthorityUnavailable,
+    ):
+        raise
     except Exception as error:
         logger.warning('event=review_history_cleanup outcome=retry error=%s', type(error).__name__)
+    else:
+        if not prior:
+            return False
+        cursor = None
     try:
-        tombstones.save_history_cursor(uid, conversation_id, scope, cursor)
+        tombstones.save_history_cursor(uid, conversation_id, scope, cursor, observed=observed)
     except Exception as error:
-        logger.warning('event=review_history_cleanup outcome=rearm error=%s', type(error).__name__)
-        accept(uid, conversation_id, scope)
-    return True
+        raise tombstones.SourcesUndecided(conversation_id) from error
+    return cursor is not None
+
+
+def scheduled(uid: str, conversation_id: str, scope: DeleteScope, voices=False) -> bool:
+    """An accepted cascade may still have a hidden parent. Its job owns the cleanup."""
+    if not review_history_enabled():
+        return False
+    try:
+        mark = tombstones.deletion_of(tombstones.db, uid, conversation_id)
+        job = jobs.erasure_job_ref(tombstones.db, uid, conversation_id, collection=scope.collection)
+        owed = job.get().to_dict() or {}
+        return bool(
+            owed
+            and (scope is DeleteScope.EVERYTHING or owed.get('retract_memories') is True)
+            and tombstones.covers_history(mark, conversation_id, scope, owed)
+            and (not voices or (mark or {}).get(tombstones.ERASES_VOICE_SAMPLES) is True)
+        )
+    except Exception as error:
+        raise account_gate_busy_http_exception() from error
 
 
 def finish_history(uid: str, conversation_id: str, scope: DeleteScope) -> bool:
-    """A replay with no parent may still cover Review receipts. Merge redirects are never deletes."""
-    if tombstones.deletion_of(tombstones.db, uid, conversation_id) is None:
-        return False
+    """Continue Review history for a repeated delete."""
     try:
-        return _advance_history(uid, conversation_id, scope)
-    except LegalHoldActive:
-        accept(uid, conversation_id, scope)
+        return _advance_history(uid, conversation_id, scope, replay=True)
+    except Exception as error:
+        if scheduled(uid, conversation_id, scope):
+            return True
+        logger.warning('event=review_history_cleanup outcome=retry_replay error=%s', type(error).__name__)
+        raise account_gate_busy_http_exception() from error
+
+
+def run_history(uid: str, conversation_id: str, scope: DeleteScope) -> None:
+    """An erasure runner already holds the memory deletion gate."""
+    with rpc_deadline.rpc_deadline(rpc_deadline.now() + 5.0):
+        _advance_history(uid, conversation_id, scope, runner=True)
+
+
+def history_complete(uid: str, conversation_id: str, scope: DeleteScope = DeleteScope.EVERYTHING) -> bool:
+    """Only settle the original obligation after a complete, gated pass."""
+    if not review_history_enabled():
         return True
-    except (DestructiveOperationInProgress, DestructiveGateTakeover, LegalHoldAuthorityUnavailable) as error:
-        raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
+    try:
+        return not _advance_history(uid, conversation_id, scope)
+    except Exception as error:
+        logger.warning('event=review_history_cleanup outcome=deferred error=%s', type(error).__name__)
+        return False
+
+
+def _settle_developer(uid: str, conversation_id: str) -> None:
+    scope = DeleteScope.WITH_MEMORIES
+    if history_complete(uid, conversation_id, scope):
+        settle_interrupted_delete(uid, conversation_id, scope)
+
+
+def finish_developer_history(uid: str, conversation_id: str, background_tasks) -> None:
+    """Keep the with-memories job until both the primary delete and Review pass finish."""
+    if background_tasks is not None and accepts_conversation_deletes():
+        background_tasks.add_task(_settle_developer, uid, conversation_id)
+    elif accepts_conversation_deletes():
+        _settle_developer(uid, conversation_id)
+    elif not history_complete(uid, conversation_id, DeleteScope.WITH_MEMORIES):
+        raise account_gate_busy_http_exception()

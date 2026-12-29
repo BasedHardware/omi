@@ -3,12 +3,14 @@
 import logging
 import time
 from contextlib import ExitStack
+from datetime import datetime, timezone
 
 from google.api_core.exceptions import Aborted, FailedPrecondition, NotFound
+from google.cloud import firestore
 
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.go_conversation_purge import ERASED_WITH, MAX_MERGE_HOPS, UNLISTED
-from database import legal_holds, review_store, rpc_deadline
+from database import legal_holds, review_history_budget, review_store, rpc_deadline
 from database.conversation_markers import valid_marker_id
 from database.conversation_sources import names_a_document
 
@@ -31,12 +33,14 @@ def conversation_owner(uid: str, raw: dict) -> str | None:
             owners.add(receipt['conversation_id'])
             owners.update(c['conversation_id'] for c in receipt['corrections'] if 'conversation_id' in c)
         elif not owners:
-            if (row.get('change') or {}).get('context') is not None:
+            if 'memory_edit' in row or (row.get('change') or {}).get('context') is not None:
                 return None
             return ''
-        if any(edit['collection'] != 'conversations' for edit in edits):
+        if 'memory_edit' in row or any(edit['collection'] != 'conversations' for edit in edits):
             return None
         owners.update(ref['id'] for ref in row['change']['refs'] if ref['type'] == 'conversation')
+        if context_owner := (row['change'].get('context') or {}).get('conversation_id'):
+            owners.add(context_owner)
         owner = owners.pop() if len(owners) == 1 else None
         return owner if valid_marker_id(owner) else None
     except (ValueError, TypeError, KeyError, AttributeError):
@@ -48,14 +52,14 @@ PAGE_SIZE = 16
 REQUEST_PAGES = 8
 REQUEST_SECONDS = 0.5
 RUNNER_PAGES = 512
-RUNNER_SECONDS = 45.0
+RUNNER_SECONDS = 4.0
 
 
 class ContinueHistory(Exception):
     """The next pass starts after the last complete page."""
 
 
-def _page_owners(client, user, owners, keys, remaining):
+def _page_owners(client, user, owners, keys, remaining, take):
     """A source claim proves that the delete checked the redirects and all living listings.
 
     The merge list alone never supplies an owner. Check for a live row even when a marker exists.
@@ -71,6 +75,7 @@ def _page_owners(client, user, owners, keys, remaining):
             for name in ('conversations', 'deleted_conversations')
             for key in set(pending.values())
         ]
+        take(len(refs))
         snapshots = client.get_all(
             refs,
             field_paths=['deleted', 'sync_merged_into', 'kept_by_merge', ERASED_WITH, UNLISTED],
@@ -106,14 +111,33 @@ def _page_owners(client, user, owners, keys, remaining):
     return claimed, undecided.union(pending)
 
 
-def clear(uid: str, owners: set[str], *, cursor=None, runner=False) -> int:
+@firestore.transactional
+def _clear_page(transaction, client, uid, pending, job, transfers):
+    kind = 'explicit_memory_deletion'
+    token = legal_holds.current_destructive_operation_token(uid, kind=kind)
+    legal_holds.assert_destructive_operation_transaction(transaction, client, uid=uid, kind=kind, token=token)
+    if transfers and job is not None:
+        # Keep provenance with the job through reply loss and page boundaries. It can only defer a question.
+        transaction.update(job, {'review_history_transfers': firestore.ArrayUnion(sorted(transfers))})
+    for snap in pending:
+        transaction.delete(snap.reference, option=client.write_option(last_update_time=snap.update_time))
+
+
+def clear(uid: str, owners: set[str], *, cursor=None, runner=False, replay=False, job=None, transfers=()) -> int:
     """Advance only past committed pages. Re-read and classify a contended page once."""
     client = review_store.client()
     user = review_store.user(uid)
     progress = cursor if cursor is not None else {}
+    if progress.get('resume_at') and progress['resume_at'] > datetime.now(timezone.utc):
+        raise ContinueHistory
+    progress.pop('resume_at', None)
+    budget = review_history_budget.Allowance(client)
     deadline = time.monotonic() + (RUNNER_SECONDS if runner else REQUEST_SECONDS)
     pages = RUNNER_PAGES if runner else REQUEST_PAGES
-    cleared = undecided = 0
+    cleared = 0
+    if not progress.get('collection') and not progress.get('after'):
+        progress.pop('undecided', None)
+    undecided = progress.get('undecided', 0)
 
     def remaining():
         seconds = deadline - time.monotonic()
@@ -121,12 +145,27 @@ def clear(uid: str, owners: set[str], *, cursor=None, runner=False) -> int:
             raise ContinueHistory
         return seconds
 
+    def take(reads):
+        remaining()
+        try:
+            budget.take(reads)
+        except review_history_budget.Exhausted as limit:
+            progress['resume_at'] = limit.tomorrow
+            logger.warning('event=review_history_cleanup outcome=daily_limit')
+            raise ContinueHistory from None
+
     def report():
         if undecided:
             logger.warning('event=review_history_cleanup undecided=%d', undecided)
 
-    with ExitStack() as stack, rpc_deadline.rpc_deadline(deadline, allow_rollback_grace=False):
+    with rpc_deadline.rpc_deadline(deadline, allow_rollback_grace=False), ExitStack() as stack:
         stack.callback(report)
+        # Only a source claim can extend this delete to another anchor. Probe once, including merge redirects.
+        take(1)
+        marks = user.collection('deleted_conversations')
+        probe = marks.where(filter=firestore.FieldFilter(ERASED_WITH, '==', next(iter(owners)))).select([]).limit(1)
+        has_claims = bool(list(probe.stream(timeout=remaining(), retry=FIRESTORE_NO_RETRY)))
+        transferred = set(transfers)
         for name in COLLECTIONS[progress.get('collection', 0) :]:
             collection = user.collection(name)
             query = collection.order_by('__name__')
@@ -137,38 +176,49 @@ def clear(uid: str, owners: set[str], *, cursor=None, runner=False) -> int:
                 if not pages:
                     raise ContinueHistory
                 pages -= 1
+                take(PAGE_SIZE)
                 page = list(query.limit(PAGE_SIZE).stream(timeout=remaining(), retry=FIRESTORE_NO_RETRY))
                 rows = [(snap, conversation_owner(uid, snap.to_dict() or {})) for snap in page]
                 keys = {key for _, key in rows if key and key not in owners and names_a_document(key)}
-                claimed, uncertain = _page_owners(client, user, owners, keys, remaining)
+                moved = set()
+                if has_claims:
+                    claimed, uncertain = _page_owners(client, user, owners, keys, remaining, take)
+                else:
+                    for snap, key in rows:
+                        source = (snap.to_dict() or {}).get('overlay_merged_from')
+                        if key in owners and valid_marker_id(source) and source not in transferred:
+                            moved.add(source)
+                    claimed, uncertain = set(), keys & transferred
                 pending = [snap for snap, key in rows if key in owners or key in claimed]
                 if pending:
                     remaining()
+                    if replay:
+                        raise ContinueHistory
                     if not legal_holds.destructive_gate_active(uid, kind='explicit_memory_deletion'):
-                        stack.enter_context(
-                            legal_holds.destructive_operation_gate(uid, firestore_client=client, max_attempts=1)
-                        )
-                    legal_holds.assert_destructive_gate_still_ours(
-                        uid, 'explicit_memory_deletion', firestore_client=client
-                    )
-                    batch = client.batch()
-                    for snap in pending:
-                        batch.delete(snap.reference, option=client.write_option(last_update_time=snap.update_time))
+                        stack.enter_context(legal_holds.bounded_destructive_unit(uid, firestore_client=client))
+                    take(2)
                     try:
-                        batch.commit(timeout=remaining(), retry=None)
+                        _clear_page(client.transaction(max_attempts=1), client, uid, pending, job, moved)
                     except (FailedPrecondition, NotFound, Aborted):
                         if conflict:
                             raise ContinueHistory from None
                         conflict = True
                         continue
+                    transferred.update(moved)
                     cleared += len(pending)
                 undecided += sum(
                     key is None or key in uncertain or bool(key and not names_a_document(key)) for _, key in rows
                 )
+                if undecided:
+                    progress['undecided'] = undecided
                 conflict = False
                 if len(page) < PAGE_SIZE:
                     progress.update(collection=COLLECTIONS.index(name) + 1, after=None)
                     break
                 progress.update(collection=COLLECTIONS.index(name), after=page[-1].id)
                 query = query.start_after(page[-1])
+    if undecided:
+        # Recheck the evidence on a later pass. A new pass counts each receipt afresh.
+        progress.update(collection=0, after=None, undecided=undecided)
+        raise ContinueHistory
     return cleared

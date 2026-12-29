@@ -13,6 +13,7 @@ from tests.integration.test_card_delete_atomic_firestore import (  # noqa: F401
     plane,
     route,
 )
+from tests.integration.test_merge_sources_follow_the_delete_firestore import _run_erasures
 from utils import review
 
 pytestmark = pytest.mark.integration
@@ -57,7 +58,7 @@ def history(cards, monkeypatch):
 
 
 @pytest.mark.parametrize('retry', [False, True])
-def test_clear_correction_history(cards, route, history, retry):
+def test_clear_correction_history(cards, route, history, retry, monkeypatch):
     snapshots = [ref.get().to_dict() for ref in history['gone']]
     assert _delete(route).status_code == 204
     assert not _rows(cards).document('gone').get().exists
@@ -65,6 +66,7 @@ def test_clear_correction_history(cards, route, history, retry):
         for ref, row in zip(history['gone'], snapshots):
             ref.set(row)
         assert _delete(route).status_code == 204
+        assert 'erased' in _drain_erasures(monkeypatch, route)
     assert [ref.get().exists for ref in history['gone']] == [False, False]
     assert all(ref.get().exists for ref in history['kept'])
     key = review_store.require_doc(cards.uid, history['kept'][0].get().to_dict())['change']['change_id']
@@ -91,12 +93,13 @@ def test_account_history(cards, history):
     assert not any(ref.get().exists for refs in history.values() for ref in refs)
 
 
-def test_conditional_repeat(cards, route, history):
+def test_conditional_repeat(cards, route, history, monkeypatch):
     version = _rows(cards).document('gone').get().update_time
     saved = history['gone'][0].get().to_dict()
     assert _delete(route, revision=version).status_code == 204
     history['gone'][0].set(saved)
     assert _delete(route, revision=version).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+    assert 'erased' in _drain_erasures(monkeypatch, route)
     assert not history['gone'][0].get().exists
 
 
@@ -149,7 +152,7 @@ def test_owner_agreement(cards, route, history, caplog):
     assert 'undecided=1' in caplog.text
 
 
-def test_developer_cascade(cards, history, monkeypatch):
+def test_developer_cascade(cards, route, history, monkeypatch):
     from types import SimpleNamespace
     from routers import developer
     from utils.other import storage
@@ -171,6 +174,7 @@ def test_developer_cascade(cards, history, monkeypatch):
     assert not any(ref.get().exists for ref in history['gone'])
     ref.set(saved)
     assert developer.delete_conversation_endpoint('gone', cascade=True, uid=auth) == {'success': True}
+    assert 'erased' in _run_erasures(monkeypatch, route)
     assert not any(ref.get().exists for ref in history['gone'])
 
 
