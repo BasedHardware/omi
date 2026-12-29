@@ -72,6 +72,8 @@ def complete(arm, rid):
         'mixed',
         'overflow_race',
         'pending_write',
+        'inside_edit',
+        'outside_edit',
         'modified_cut',
         'blocked_cut',
         'removed_cut',
@@ -107,7 +109,7 @@ async def test_new_recording(pair, monkeypatch, case):
         sync_live_target=False,
         sync_content_revision=1,
     )
-    cut_changes = ('modified_cut', 'blocked_cut', 'removed_cut')
+    cut_changes = ('modified_cut', 'blocked_cut', 'removed_cut', 'inside_edit')
     for i, line in enumerate(b['transcript_segments']):
         line['speaker_id_scope'] = 'sync:device'
         if case.startswith('unplaced'):
@@ -115,7 +117,8 @@ async def test_new_recording(pair, monkeypatch, case):
         index = i - 12 if middle else i
         line['text'] = (
             a['transcript_segments'][index]['text']
-            if 0 <= index < 12 and case not in ('unrelated', 'unplaced_other', 'pending_write', *cut_changes)
+            if 0 <= index < 12
+            and case not in ('unrelated', 'unplaced_other', 'pending_write', 'outside_edit', *cut_changes)
             else f'This orchard has {i} green apple trees growing next to our house by the river bank'
         )
     ref = arm.coll.document('b')
@@ -185,8 +188,14 @@ async def test_new_recording(pair, monkeypatch, case):
             arm.coll.document(f'extra{i}').set({'started_at': DAY, 'deleted_spans': spans})
     elif case in ('race', 'overflow_race'):
         original.update({'deleted_spans': []})
-    elif case == 'pending_write':
+    elif case in ('pending_write', 'inside_edit', 'outside_edit'):
         original.update({'v3_pending': False})
+        if case in ('inside_edit', 'outside_edit'):
+            # Only the interval queries observe this recording, outside the builder's source closure.
+            detached = arm.coll.document('detached')
+            detached.set(dict(original.get().to_dict(), id='detached', claims=[]))
+            original.update({'deleted_spans': []})
+            original = detached
 
     pending_writes = []
 
@@ -196,6 +205,13 @@ async def test_new_recording(pair, monkeypatch, case):
         elif case == 'pending_write':
             store.mark_pending(uid, 'a', firestore_client=arm.client)
             pending_writes.append(original.get().get('v3_pending'))
+        elif case in ('inside_edit', 'outside_edit'):
+            lines = list(a['transcript_segments'])
+            if case == 'inside_edit':
+                lines[0] = dict(lines[0], text=b['transcript_segments'][0]['text'])
+            else:
+                lines.append(segment('a', 15))
+            original.update({'transcript_segments': lines})
         elif case == 'modified_cut':
             original.update({'deleted_spans': [dict(spans[0], end=spans[0]['end'] + timedelta(seconds=1))]})
         elif case == 'blocked_cut':
@@ -223,6 +239,9 @@ async def test_new_recording(pair, monkeypatch, case):
     race = case in ('race', 'overflow_race', *cut_changes)
     outcome = await service.reconcile(uid, background=True)
     assert outcome == ('raced' if race else 'committed')
+    if case == 'outside_edit':
+        assert model.called and len(original.get().get('transcript_segments')) == 13
+        races.labels.assert_not_called()
     if case == 'pending_write':
         assert pending_writes and all(pending_writes)
         races.labels.assert_not_called()

@@ -1,8 +1,9 @@
 """Read-only selection on the recording clock. Evidence lasts for one page or builder pass."""
 
+import hashlib
+import json
 from datetime import datetime, timedelta, timezone
 from math import isfinite
-
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 from google.cloud.firestore_v1 import FieldFilter
@@ -17,6 +18,7 @@ from utils.other.list_budget import ListReadBudgetExhausted
 
 _FIELDS = ('deleted_spans', SEND_BLOCKED)
 _MASK = (*_FIELDS, 'started_at', 'finished_at', 'owner_uid', 'recording', 'claims', 'data_protection_level')
+_TRANSCRIPT = ('transcript_segments', 'transcript_segments_compressed')
 _LIMIT = 129
 _MARK = [
     'delete_scope',
@@ -115,6 +117,16 @@ def _window(targets):
     return left, max(ends) + sync_repeats.WINDOW
 
 
+def _cut_lines(row):
+    cuts = cut_windows(row)
+    spans = [*row.get('deleted_spans', []), *row.get(SEND_BLOCKED, [])]
+    for segment, a, b in _timed(row):
+        if a is not None and b is not None:
+            for (start, end), span in zip(cuts, spans, strict=True):
+                if a < end and b > start:
+                    yield span.get('conversation_id'), a, b, segment['text']
+
+
 def _interval_state(raw, cuts):
     """Only the selected ranges and their source metadata participate in the commit fence."""
     spans = ((field, span['conversation_id']) for field in _FIELDS for span in raw.get(field, ()))
@@ -137,9 +149,17 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
         decode_stored_transcript,
     )
 
-    def read(query, limit):
+    # Only project speech on queries that returned a nearby cut. A newly appearing cut races by ID or range.
+    recheck = versions if transaction is not None else None
+    fields = set()
+    if recheck:
+        for state in recheck['near'].values():
+            fields.update(kind for (kind, _), _ in state['cuts'])
+
+    def read(query, limit, field=None):
+        mask = (*_MASK, *_TRANSCRIPT) if fields and (field is None or field in fields) else _MASK
         timeout = min(2.0, budget.rpc_timeout()) if budget else 2.0
-        docs = list(query.select(_MASK).limit(limit).stream(transaction=transaction, timeout=timeout, retry=None))
+        docs = list(query.select(mask).limit(limit).stream(transaction=transaction, timeout=timeout, retry=None))
         if budget:
             budget.charge(max(1, len(docs)))
         return docs
@@ -149,11 +169,10 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
         coll = client.collection('users').document(uid).collection('conversations')
         found = {}
         # Repeat the chosen query and clock bounds even when selection emptied the input.
-        recheck = versions if transaction is not None else None
         bounded = recheck is not None and recheck['bounded']
         if not bounded:
             for field in _FIELDS:
-                docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65)
+                docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65, field)
                 bounded |= len(docs) == 65
                 found.update((doc.id, doc) for doc in docs)
         if not found and versions is None:
@@ -193,22 +212,34 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 near[rid] = doc
                 if versions is not None:
                     states[rid] = _interval_state(raw, cuts)
+        if recheck is not None and states.keys() != recheck['near'].keys():
+            return None
         if versions is not None:
             versions.update(window=(left, right), bounded=bounded, near=states)
-        if transaction is not None or not near:
+        if not near:
             return {}
-        if budget:
-            budget.charge(len(near))
+        if transaction is None:
+            if budget:
+                budget.charge(len(near))
+            docs = client.get_all(
+                [d.reference for d in near.values()],
+                field_paths=list(_TRANSCRIPT),
+                timeout=min(2.0, budget.rpc_timeout()) if budget else 2.0,
+                retry=None,
+            )
+        else:
+            docs = near.values()
         loaded = Sources(coll.parent, budget)
-        for doc in client.get_all(
-            [d.reference for d in near.values()],
-            field_paths=['transcript_segments', 'transcript_segments_compressed'],
-            timeout=min(2.0, budget.rpc_timeout()) if budget else 2.0,
-            retry=None,
-        ):
+        for doc in docs:
             if not doc.exists or doc.update_time != near[doc.id].update_time:
                 return None
             raw = doc.to_dict()
+            # Immutable object references fence their content without resolving a blob inside the transaction.
+            pointer = isinstance(raw['transcript_segments'], dict)
+            if versions is not None and pointer:
+                states[doc.id]['pointer'] = raw['transcript_segments']
+                if transaction is not None:
+                    continue
             lines = decode_stored_transcript(
                 uid,
                 raw['transcript_segments'],
@@ -220,7 +251,14 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 and any(not isinstance(s, dict) or not isinstance(s.get('text'), str) for s in lines)
             ):
                 return None
-            loaded[doc.id] = dict(near[doc.id].to_dict(), transcript_segments=lines, updated_at=doc.update_time)
+            source = dict(near[doc.id].to_dict(), transcript_segments=lines, updated_at=doc.update_time)
+            if versions is not None and not pointer:
+                # Match the exact input to Cover without retaining transcript text in the commit probe.
+                inputs = sorted((cid, a.isoformat(), b.isoformat(), text) for cid, a, b, text in _cut_lines(source))
+                states[doc.id]['lines'] = hashlib.sha256(json.dumps(inputs).encode()).digest()
+            loaded[doc.id] = source
+        if transaction is not None:
+            return {}
         return loaded if loaded.keys() == near.keys() else None
     except (GoogleAPICallError, RetryError, TimeoutError):
         if transaction is not None:
@@ -287,14 +325,8 @@ def matching_lines(row, sources, *, builder=False):
     for rid, other in (sources or {}).items():
         if rid == row['id'] or rid in (row.get('v3_recording_ids') or ()):
             continue
-        cuts = cut_windows(other)
-        spans = [*other.get('deleted_spans', []), *other.get(SEND_BLOCKED, [])]
-        for segment, a, b in _timed(other):
-            if a is None or b is None:
-                continue
-            for (start, end), span in zip(cuts, spans, strict=True):
-                if a < end and b > start:
-                    covers.setdefault(span.get('conversation_id'), []).append(sync_repeats.Cover(a, b, segment['text']))
+        for cid, a, b, text in _cut_lines(other):
+            covers.setdefault(cid, []).append(sync_repeats.Cover(a, b, text))
     if sources is None:
         covers[None] = []
     for cid, candidates in covers.items():
