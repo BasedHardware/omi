@@ -4,7 +4,7 @@ import json
 import base64
 import tempfile
 from datetime import datetime
-from itertools import chain, islice
+from itertools import chain
 from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
 
 from database import chat as chat_db
@@ -370,10 +370,24 @@ def _iter_user_data_export_from_spool(
         return should_quarantine_untrusted_conversation(conv_row, _anchor_for_row(conv_row))
 
     def pages():
-        while batch := list(islice(raw_conversations, 32)):
-            sources = copies.evidence(uid, [r for r in batch if r], client=conversations_db.db)
-            for item in batch:
-                yield item, sources
+        while True:
+            batch = []
+            error = None
+            try:
+                for _ in range(32):
+                    batch.append(next(raw_conversations))
+            except StopIteration:
+                pass
+            except Exception as exc:
+                error = exc
+            if batch:
+                sources = copies.evidence(uid, [r for r in batch if r], client=conversations_db.db)
+                for item in batch:
+                    yield item, sources
+            if error is not None:
+                raise error
+            if len(batch) < 32:
+                break
 
     try:
         for conv, copy_sources in pages():
