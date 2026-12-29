@@ -2417,6 +2417,14 @@ def get_conversation_by_id(
             },
         )
         preview['transcript_unavailable'] = True
+        record_fallback(
+            component='conversations_v3',
+            from_mode='detail_transcript',
+            to_mode='detail_summary_only',
+            reason='transcript_unreadable',
+            outcome='degraded',
+            log=logger,
+        )
         return JSONResponse(
             status_code=503,
             headers={'Cache-Control': 'no-store'},

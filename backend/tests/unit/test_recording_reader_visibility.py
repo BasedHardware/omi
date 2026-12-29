@@ -23,6 +23,7 @@ from routers import conversations as routes, integration, screen_frames, sync
 from tests.unit.test_mcp_conversation_cards_dream_duplicates import UID, _Client, _Snapshot
 from utils.conversations import media_disclosure, pre_pairing_quarantine as policy, retry_unreadable, shared_chat
 from utils.llm.gateway_error_contract import RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
+from utils.metrics import OMI_FALLBACK_TOTAL
 from utils.mcp_server.handlers import conversations as mcp
 from utils.retrieval.tool_services import conversations as ask
 
@@ -765,10 +766,20 @@ def test_detail_preview_disclosure(store, case):
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID
+    shown = OMI_FALLBACK_TOTAL.labels(
+        component='conversations_v3',
+        from_mode='detail_transcript',
+        to_mode='detail_summary_only',
+        reason='transcript_unreadable',
+        outcome='degraded',
+    )
+    before = shown._value.get()
     with TestClient(app) as http:
         url = '/v1/conversations/visible'
         answer = http.get(url, headers={'X-Omi-Transcript-Preview': '1'})
         legacy = http.get(url)
+    # Only an answer that shows the summary without its transcript counts.
+    assert shown._value.get() - before == (1 if case['preview'] else 0)
     assert answer.status_code == 503
     assert answer.json()['detail'] == 'transcript_unavailable'
     if case['preview']:
