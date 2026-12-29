@@ -55,6 +55,7 @@ func repair10783(ctx context.Context, docs *docstore.Store, conn *pgx.Conn, c do
 	var rev int64
 	e = sql.QueryRow(ctx, `SELECT session_id,revision FROM sessions s WHERE uid=$1 AND conversation_id=$2
  AND deleted_at IS NULL AND revision=flushed AND revision>0 AND dirty_since IS NULL
+ AND EXISTS(SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.state='complete')
  AND NOT EXISTS(SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.state<>'complete')
  FOR UPDATE`, uid, cid).Scan(&sid, &rev)
 	if e == pgx.ErrNoRows {

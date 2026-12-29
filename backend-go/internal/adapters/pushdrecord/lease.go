@@ -122,7 +122,13 @@ func (p PodProof) stopped(f row, now time.Time) bool {
 		return false
 	}
 	nested, _ := f["listen_batch_producer"].(row)
+	if f["listen_batch_producer"] != nil && nested == nil {
+		return false
+	}
 	for _, m := range []row{f, nested} {
+		if name, ok := m["pod"].(string); ok && p.Present[name] {
+			return false
+		}
 		for _, k := range []string{"lease_expires_at", "deadline_at", "last_heartbeat_at", "heartbeat_at", "last_signal_at"} {
 			if raw := m[k]; raw != nil && (timestamp(raw) <= 0 || timestamp(raw) >= epoch(p.At)-300) {
 				return false
@@ -135,10 +141,13 @@ func (p PodProof) stopped(f row, now time.Time) bool {
 	}
 	if len(tokens) == 0 {
 		// Streaming producers have no upload token. Require their own identity.
-		if f["record_audio_closed"] == true && f["status"] == "completed" {
+		if f["record_audio_closed"] == true && f["status"] == "completed" && f["pod"] == nil && nested["pod"] == nil {
 			return true
 		}
 		tokens = row{"stream": f}
+		if nested["pod"] != nil {
+			tokens["stream"] = nested
+		}
 	}
 	for _, v := range tokens {
 		t, ok := v.(map[string]any)

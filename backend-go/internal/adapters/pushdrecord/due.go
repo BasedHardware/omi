@@ -77,7 +77,7 @@ func tailEnd(f row, uid, cid string) float64 {
 		spans, _ := file["chunk_spans"].([]any)
 		for _, raw := range spans {
 			span, _ := raw.(row)
-			if start, stop := timestamp(span["start"]), timestamp(span["end"]); start > 0 && stop > start {
+			if start, stop := timestamp(span["start"]), timestamp(span["end"]); start > 0 && stop > start && start < timestamp(f["finished_at"]) && stop > timestamp(f["started_at"]) {
 				end = max(end, stop)
 			}
 		}
@@ -89,12 +89,15 @@ func decideDue(f row, uid, cid string, p PodProof, now time.Time, bytes int64) s
 	if f == nil {
 		return "missing"
 	}
-	if f["record_seal_engine"] != "go" || protected(f) || truthy(f[partialField]) || truthy(f["record_upload_failed"]) {
+	if f["record_seal_engine"] != "go" || protected(f) || truthy(f["uses_custom_stt"]) || truthy(f[partialField]) || truthy(f["record_upload_failed"]) {
 		return "held"
 	}
 	end := timestamp(f["finished_at"])
 	if end <= 0 || end > epoch(p.At)-300 || !p.stopped(f, now) {
 		return "live"
+	}
+	if f["status"] != "in_progress" && f["status"] != "completed" {
+		return "held"
 	}
 	if f["record_lane_owner"] == "batch_live_v1" {
 		tail := tailEnd(f, uid, cid)
@@ -108,6 +111,14 @@ func decideDue(f row, uid, cid string, p PodProof, now time.Time, bytes int64) s
 			return "waiting"
 		}
 		return "sealed"
+	}
+	if f["status"] == "completed" && f["go_record_chase"] == true && f[closedField] == true {
+		if f["record_transcription_empty"] == true && bytes == 0 {
+			return "no_audio"
+		}
+		if f["has_content"] == true {
+			return "words_saved"
+		}
 	}
 	if f["status"] != "in_progress" || f["record_lane_owner"] == "batch_sync_v1" {
 		return "held"
@@ -173,6 +184,9 @@ func (s Store) RecoverDue(ctx context.Context, uid, cid string, bytes int64, p P
 			}
 		}
 		result = decideDue(f, uid, cid, p, now, bytes)
+		if (result == "no_audio" || result == "words_saved") && f["status"] == "completed" {
+			return nil
+		}
 		patch := row{}
 		switch result {
 		case "partial":
@@ -200,7 +214,7 @@ func (s Store) RecoverDue(ctx context.Context, uid, cid string, bytes int64, p P
 				if e = s.registerDue(tx, uid, cid, f, gen, epoch(now)); e != nil {
 					return e
 				}
-				if truthy(f[closedField]) && !truthy(f[sessionsField]) {
+				if truthy(f[closedField]) && !truthy(f[sessionsField]) && f["go_record_chase"] == true && (!quiet(f, now) || f["v3_quiet_repair"] == true) {
 					return nil
 				}
 			} else if result == "words_saved" {
@@ -228,13 +242,14 @@ func (s Store) RecoverDue(ctx context.Context, uid, cid string, bytes int64, p P
 func quiet(f row, now time.Time) bool { return epoch(now)-timestamp(f["finished_at"]) > 86400 }
 
 func chaseCard(tx *docstore.Tx, ref docstore.Ref, uid string, f row, now time.Time, result *string) error {
-	if f["recording"] != true || f["status"] != "completed" || truthy(f[sessionsField]) || f["record_seal_engine"] == "python" {
+	if f["recording"] != true || f["status"] != "completed" || f[closedField] == false || truthy(f[sessionsField]) || f["record_seal_engine"] == "python" {
 		return nil
 	}
 	claims, _ := f["claims"].([]any)
 	if len(claims) > 100 {
 		return nil
 	}
+	var quietCards []docstore.Ref
 	complete := len(claims) > 0 && !truthy(f["v3_pending"])
 	for _, v := range claims {
 		claim, _ := v.(row)
@@ -246,15 +261,31 @@ func chaseCard(tx *docstore.Tx, ref docstore.Ref, uid string, f row, now time.Ti
 		if e != nil || gone != nil {
 			return e
 		}
-		_, card, e := readRow(tx, "users", uid, "conversations", id)
+		cardRef, card, e := readRow(tx, "users", uid, "conversations", id)
 		if e != nil || protected(card) {
 			return e
 		}
-		complete = complete && card["v3_notes_written"] == true && timestamp(card["summary_covers_through"]) >= timestamp(f["finished_at"])
+		if card["v3_derived"] != true || timestamp(card["finished_at"]) <= 0 {
+			return nil
+		}
+		covered := card["v3_notes_written"] == true && timestamp(card["summary_covers_through"]) >= timestamp(card["finished_at"])
+		if !covered && quiet(f, now) && card["v3_quiet_repair"] != true {
+			sources, _ := card["v3_recording_ids"].([]any)
+			if len(sources) != 1 || !quiet(card, now) {
+				return nil
+			}
+			quietCards = append(quietCards, cardRef)
+		}
+		complete = complete && covered
 	}
 	if complete {
 		*result = "visible"
 		return nil
+	}
+	for _, card := range quietCards {
+		if e := tx.Update(card, row{"v3_quiet_repair": true}); e != nil {
+			return e
+		}
 	}
 	*result = "chase"
 	patch := row{"go_record_chase": true}
@@ -263,6 +294,9 @@ func chaseCard(tx *docstore.Tx, ref docstore.Ref, uid string, f row, now time.Ti
 	}
 	if len(claims) == 0 {
 		patch["v3_pending"] = true
+	}
+	if f["go_record_chase"] == true && (!quiet(f, now) || f["v3_quiet_repair"] == true) && (len(claims) > 0 || f["v3_pending"] == true) {
+		return nil
 	}
 	return tx.Update(ref, patch)
 }

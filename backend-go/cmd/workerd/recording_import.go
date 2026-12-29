@@ -11,9 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/jackc/pgx/v5"
 )
 
 type maintenanceOwner string
@@ -25,6 +26,7 @@ type recordingOptions struct {
 	apply    bool
 	days     int
 	capCents int64
+	preview  *int64
 }
 
 func recordingFlags(args []string) (recordingOptions, error) {
@@ -55,7 +57,13 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 	}
 	stage, _ := lookup("OMI_ENV_STAGE")
 	project, _ := lookup("FIRESTORE_PROJECT")
-	db, _ := lookup("FIRESTORE_DATABASE_ID")
+	db, e := readFirestoreDatabase(lookup, project)
+	if e != nil {
+		return e
+	}
+	if (stage == "prod") != (project == prodFirestoreProject) {
+		return errors.New("recording stage and project disagree")
+	}
 	if !projectID.MatchString(project) || (stage != "prod" && stage != "dev") {
 		return errors.New("invalid maintenance target")
 	}
@@ -97,6 +105,10 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 		scan = docstore.GroupScan{Collection: "conversation_finalization_jobs", Fields: []string{"uid", "conversation_id", "status"}, Filters: []docstore.Filter{{Field: "status", Operator: "==", Value: "dead_letter"}, {Field: "last_failure_code", Operator: "==", Value: "processing_failed"}}, Limit: 100}
 	}
 	totals := map[string]int{}
+	var preview int64
+	if !opt.apply {
+		opt.preview = &preview
+	}
 	for page := 0; page < 20; page++ {
 		var rows []docstore.ScanRow
 		if repair {
@@ -116,7 +128,7 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 			} else {
 				scan.After = []any{candidate.Fields["finished_at"]}
 				parts := strings.Split(candidate.Path, "/")
-				if len(parts) != 4 || parts[0] != "users" || parts[2] != "conversations" || candidate.Fields["record_seal_engine"] != nil {
+				if candidate.Fields["status"] != "in_progress" && candidate.Fields["status"] != "completed" || len(parts) != 4 || parts[0] != "users" || parts[2] != "conversations" || candidate.Fields["record_seal_engine"] != nil {
 					continue
 				}
 				changed, e = importOrphan(ctx, docs, parts[1], parts[3], start, opt)
@@ -158,11 +170,15 @@ func importReserve(start, end time.Time) int64 {
 
 func importOrphan(ctx context.Context, docs *docstore.Store, uid, cid string, since time.Time, opt recordingOptions) (bool, error) {
 	changed := false
+	var reserved int64
 	e := docs.Fenced(ctx, maintenanceOwner(uid), uid, func(tx *docstore.Tx) error {
 		changed = false
 		ref, f, e := maintenanceRead(tx, "users", uid, "conversations", cid)
 		if e != nil || f == nil || f["record_seal_engine"] != nil || f["private_cloud_sync_enabled"] != true || f["recording"] != true || f["v3_derived"] == true {
 			return e
+		}
+		if f["record_lane_owner"] == "batch_sync_v1" || f["record_upload_failed"] == true || f["has_content"] == true && f["status"] == "completed" {
+			return nil
 		}
 		if f["status"] != "in_progress" && !(f["status"] == "completed" && f["record_lane_owner"] == "batch_live_v1" && f["record_audio_closed"] == true) {
 			return nil
@@ -189,6 +205,10 @@ func importOrphan(ctx context.Context, docs *docstore.Store, uid, cid string, si
 		if ledger != nil && !valid || spent < 0 || spent > opt.capCents-cost {
 			return nil
 		}
+		if opt.preview != nil && spent+*opt.preview > opt.capCents-cost {
+			return nil
+		}
+		reserved = cost
 		changed = true
 		if !opt.apply {
 			return nil
@@ -205,5 +225,8 @@ func importOrphan(ctx context.Context, docs *docstore.Store, uid, cid string, si
 		}
 		return tx.Create(fact, map[string]any{"conversation_id": cid, "state": "open", "engine": "go", "expires_at": time.Now().Add(7 * 24 * time.Hour)})
 	})
+	if e == nil && changed && opt.preview != nil {
+		*opt.preview += reserved
+	}
 	return changed, e
 }

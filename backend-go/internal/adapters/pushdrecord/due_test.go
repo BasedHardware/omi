@@ -1,9 +1,10 @@
 package pushdrecord
 
 import (
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 func TestDueProof(t *testing.T) {
@@ -74,4 +75,54 @@ func TestDueRecoveryTransaction(t *testing.T) {
 	if !b.Exists(t, conversation) {
 		t.Fatal("direct erase")
 	}
+}
+
+func TestDueBatchRegistrationAndLateFrame(t *testing.T) {
+	b, s := recordBench(t)
+	write(t, b, "users/owner", row{"private_cloud_sync_enabled": true})
+	p := PodProof{s.Clock.Now(), map[string]bool{"worker": true}}
+	file := row{"id": "audio", "uid": "owner", "conversation_id": "capture", "chunk_spans": []any{row{"start": int64(10), "end": int64(100)}}}
+	write(t, b, conversation, row{"status": "completed", "record_seal_engine": "go", "record_lane_owner": "batch_live_v1", "private_cloud_sync_enabled": true, "started_at": time.Unix(10, 0), "finished_at": time.Unix(100, 0), "audio_files": []any{file}, closedField: true})
+	for range 2 {
+		got, e := s.RecoverDue(t.Context(), "owner", "capture", 1, p, false)
+		if got != "sealed" || e != nil {
+			t.Fatalf("registration %q %v", got, e)
+		}
+	}
+	_, id := recordIdentity("owner", "capture")
+	if job := read(t, b, s.jobs()+"/"+id); job["state"] != "record_pending" || job["owner_id"] != "owner" {
+		t.Fatal("missing registration")
+	}
+	s.Config.WorkerSeal = true
+	s.Config.RecordingShadow = true
+	if _, _, e := s.Begin(t.Context(), "owner", "capture", "late"); e != nil {
+		t.Fatal(e)
+	}
+	if read(t, b, conversation)[closedField] != false {
+		t.Fatal("late frame did not reopen")
+	}
+	seal(t, s, ProducerPending)
+	if read(t, b, conversation)[closedField] != false {
+		t.Fatal("producer took worker ownership")
+	}
+}
+
+func TestDueStreamSessionAndDeletionSpan(t *testing.T) {
+	b, s := recordBench(t)
+	write(t, b, "users/owner", row{"private_cloud_sync_enabled": true})
+	p := PodProof{s.Clock.Now(), map[string]bool{"worker": true}}
+	write(t, b, conversation, row{"status": "in_progress", "record_seal_engine": "go", "started_at": time.Unix(10, 0), "finished_at": time.Unix(100, 0), "external_data": row{"recording_session_id": "session"}, "pod": "gone", "process_started_at": int64(1)})
+	const session = "users/owner/recording_sessions/session"
+	check := func() {
+		t.Helper()
+		got, e := s.RecoverDue(t.Context(), "owner", "capture", 0, p, false)
+		if e != nil || got != "held" || read(t, b, conversation)["status"] != "in_progress" {
+			t.Fatalf("unsafe seal %q %v", got, e)
+		}
+	}
+	write(t, b, session, row{"conversation_id": "capture", "lease_expires_at": time.Unix(11000, 0)})
+	check()
+	write(t, b, session, row{"conversation_id": "capture", "lease_expires_at": time.Unix(110, 0)})
+	write(t, b, "users/owner/deleted_conversations/another", row{"started_at": time.Unix(20, 0), "finished_at": time.Unix(40, 0)})
+	check()
 }

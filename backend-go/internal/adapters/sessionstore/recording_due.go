@@ -51,3 +51,13 @@ func (s *Store) FinishRecording(ctx context.Context, a queue.Admitting, r DueRec
 		state, a.Tenant(), r.Span, r.State, r.Observed, r.Deadline, r.Words)
 	return e
 }
+
+// WakeRecording is a hint, never an acknowledgement of a newer revision.
+func (s *Store) WakeRecording(ctx context.Context, a queue.Admitting, id, cid string, committed time.Time) error {
+	if err := a.Err(); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE recordings SET deadline_at=least(deadline_at,now())
+ WHERE uid=$1 AND span_id=$2 AND session_id=$3 AND observed_at<=$4 AND state='words_saved' AND engine='go'`, a.Tenant(), cid, id, committed)
+	return err
+}

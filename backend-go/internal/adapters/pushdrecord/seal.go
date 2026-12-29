@@ -79,6 +79,9 @@ func (s Store) Seal(ctx context.Context, uid, cid string) (SealOutcome, Projecti
 			outcome = NotBatchOwner
 		case s.Config.Held.contains(uid, cid):
 			outcome = RepairHold
+		case s.Config.WorkerSeal && s.Config.RecordingShadow && fields["record_seal_engine"] == "go":
+			outcome = ProducerPending
+			return s.observeState(tx, uid, cid, "open")
 		case truthy(fields["record_upload_failed"]):
 			outcome = UploadFailed
 			failedAt := now
