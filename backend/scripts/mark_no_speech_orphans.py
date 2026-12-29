@@ -16,6 +16,7 @@ import logging
 import os
 from pathlib import Path
 import secrets
+import tempfile
 import stat
 import sys
 from types import SimpleNamespace
@@ -104,6 +105,24 @@ class Refused(ValueError):
     pass
 
 
+def write_cursor(path, after):
+    path = Path(path)
+    parent = path.parent.resolve()
+    scratch = Path('/Volumes/Ephemeral/scratch').resolve()
+    if not parent.is_relative_to(scratch) or parent.stat().st_mode & 0o077:
+        raise ValueError('cursor directory must be private scratch (0700)')
+    # Atomic replace avoids following a target symlink; tempfile is mode 0600.
+    with tempfile.NamedTemporaryFile(mode='w', dir=parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump({'after': after}, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def _plan_dependencies():
     # Dynamic loading keeps secret-validating audio imports off the undo path.
     # All imports are defined here through the stdlib loader at this boundary.
@@ -111,7 +130,7 @@ def _plan_dependencies():
         planner=importlib.import_module('utils.batch_pipeline.no_speech'),
         store=importlib.import_module('database.batch_pipeline_store').FirestoreStore,
         storage=importlib.import_module('utils.other.local_storage').create_storage_client,
-        write_cursor=importlib.import_module('scripts.backfill_record_seal_nojob').write_cursor,
+        write_cursor=write_cursor,
     )
 
 

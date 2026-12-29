@@ -259,9 +259,8 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
     pod = deployment['spec']['template']['spec']
     if environment == 'prod':
         # Borrowing stays off in prod so Parakeet's freed L4s go back to GCE; the
-        # T4 sibling ships at zero replicas next to the CPU record-seal worker.
+        # T4 sibling ships at zero replicas.
         assert sorted(d['metadata']['name'] for d in deployments) == [
-            'record-seal-worker',
             'synthetic-worker',
             'synthetic-worker-t4',
         ]
@@ -491,7 +490,7 @@ def test_chart_source_commit_only_adds_workload_and_pod_annotations():
             assert metadata['annotations'].pop(key) == source
             if not metadata['annotations']:
                 del metadata['annotations']
-    assert {'synthetic-worker', 'synthetic-worker-t4', 'record-seal-worker', 'record-seal-repair'} <= names
+    assert {'synthetic-worker', 'synthetic-worker-t4'} <= names
     assert docs == list(yaml.safe_load_all(original.stdout))
 
 
@@ -523,7 +522,7 @@ def test_every_batch_container_names_the_private_archive_bucket():
         '--set-string',
         'image.digest=sha256:' + 'b' * 64,
     )
-    for result, expected in ((render_prod(*projection), 7), (render(*dev), 1)):
+    for result, expected in ((render_prod(*projection), 5), (render(*dev), 1)):
         assert result.returncode == 0, result.stderr
         checked = 0
         for doc in yaml.safe_load_all(result.stdout):
@@ -629,7 +628,7 @@ def test_production_cutover_preserves_single_od_hpa_min3_max12():
 
 
 def worker_envs(result):
-    """Env of every GPU pump deployment (primary, T4 fallback, borrower); the record-seal worker is another program."""
+    """Env of every GPU pump deployment (primary, T4 fallback, borrower)."""
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     envs = {}
     for name, doc in by_name(docs, 'Deployment').items():
@@ -697,7 +696,7 @@ def test_worker_without_a_flag_store_renders_no_flag_store_binding():
 
 
 def firestore_database_by_workload(result):
-    """FIRESTORE_DATABASE_ID of every container that binds the data plane: workers, record-seal Deployment and CronJobs."""
+    """FIRESTORE_DATABASE_ID of every container that binds the data plane: workers and maintenance CronJobs."""
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     found = {}
     for doc in docs:
@@ -744,8 +743,9 @@ def test_rollback_value_returns_every_workload_to_the_default_database():
 
 
 def test_cutover_moves_every_data_plane_workload_to_the_regional_database():
-    # One value moves the pump workers, the record-seal worker and both record-seal CronJobs together.
-    result = render_prod('--set-string', 'firestoreDatabaseId=omi-uc1')
+    # One value moves the pump workers and the projection CronJobs together.
+    projection = ('-f', str(CHART / 'prod_projection_jobs_values.yaml'))
+    result = render_prod(*projection, '--set-string', 'firestoreDatabaseId=omi-uc1')
     assert result.returncode == 0, result.stderr
     found = firestore_database_by_workload(result)
     assert {kind for kind, _ in found} == {'Deployment', 'CronJob'}
@@ -830,8 +830,8 @@ def test_borrowing_off_renders_exactly_the_od_worker():
     assert result.returncode == 0, result.stderr
     off = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     assert not [d for d in off if d['kind'] == 'PriorityClass']
-    assert set(by_name(off, 'Deployment')) == {'synthetic-worker', 'synthetic-worker-t4', 'record-seal-worker'}
-    assert set(by_name(off, 'HorizontalPodAutoscaler')) == {'synthetic-worker', 'record-seal-worker'}
+    assert set(by_name(off, 'Deployment')) == {'synthetic-worker', 'synthetic-worker-t4'}
+    assert set(by_name(off, 'HorizontalPodAutoscaler')) == {'synthetic-worker'}
     assert by_name(off, 'Deployment')['synthetic-worker'] == by_name(on, 'Deployment')['synthetic-worker']
 
 
@@ -969,9 +969,7 @@ def test_production_worker_policy_binding_matches_accepted_identity():
     docs = {
         doc['kind']: doc
         for doc in yaml.safe_load_all(result.stdout)
-        if doc
-        and not doc['metadata']['name'].endswith(('-borrow', '-t4'))
-        and doc['metadata']['name'] != 'record-seal-worker'
+        if doc and not doc['metadata']['name'].endswith(('-borrow', '-t4'))
     }
     env = {e['name']: e.get('value') for e in docs['Deployment']['spec']['template']['spec']['containers'][0]['env']}
     assert env['BATCH_PIPELINE_WORKER_ENABLED'] == 'true'

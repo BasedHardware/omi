@@ -93,26 +93,8 @@ FIELD_SITES = {
             ('engine', 'engine_epoch', 'expires_at', 'job_id', 'status'),
         ),
     ],
-    # Go Batch Phase 2a: a native recording's ledger fence, written before workerd sees its
-    # audio, and the Python record obligation closed once workerd reports it published.
+    # Go Batch Phase 2a: the Python record obligation closed once workerd reports it published.
     'utils/batch_pipeline/go_native_record.py': [
-        (
-            '_claim.body',
-            'status',
-            "'go_session_receipt'",
-            (
-                'claim_token',
-                'engine',
-                'engine_epoch',
-                'job_id',
-                'kind',
-                'routed_at',
-                'status',
-                'submit_lease_until',
-                'submit_state',
-                'upload_revision',
-            ),
-        ),
         ('_close.body', 'state', "'committed'", ('completed_at', 'merge_pending', 'state')),
     ],
     # Go admission returns the released sync receipt after the workerd accepts the upload.
@@ -2981,9 +2963,7 @@ FIELD_SITES = {
             ('content', 'redaction_status', 'soft_pruned_at', 'status'),
         ),
     ],
-    'database/stale_conversation_recovery.py': [
-        ('get_stale_recovery_page', 'status', "'in_progress'", ('cutoff', 'status'))
-    ],
+    'database/listen_reconnect_page.py': [('get_stale_recovery_page', 'status', "'in_progress'", ('cutoff', 'status'))],
     'database/pipeline_ledger_census.py': [
         # Read-only aggregate: the coverage status is a response field, not a write.
         (
@@ -3679,17 +3659,6 @@ FIELD_SITES = {
                 'vendor_overflow',
             ),
         )
-    ],
-    'utils/batch_pipeline/record_seal_nojob.py': [
-        ('apply_backfill.commit', 'record_audio_closed', 'True', ('record_audio_closed', 'record_upload_sessions')),
-        ('apply_backfill.commit', 'record_upload_failed', 'False', ('record_upload_failed',)),
-        ('apply_backfill.commit', 'record_upload_sessions', '{}', ('record_audio_closed', 'record_upload_sessions')),
-        ('refusal', 'state', "'record_pending'", ('owner_id', 'record_content_id', 'state')),
-    ],
-    'utils/batch_pipeline/record_seal_repair.py': [
-        ('apply_seals.commit', 'record_audio_closed', 'True', ('record_audio_closed',)),
-        ('apply_seals.commit', 'record_upload_failed', 'False', ('record_upload_failed',)),
-        ('apply_seals.commit', 'record_upload_sessions', '{}', ('record_upload_sessions',)),
     ],
     # Original custody states only. No processing job or conversation status changes.
     'utils/batch_pipeline/record_wal_cleanup.py': [

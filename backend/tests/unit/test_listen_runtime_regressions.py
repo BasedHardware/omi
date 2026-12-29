@@ -243,7 +243,6 @@ async def test_negotiated_disconnect_uses_socket_end_proof_without_stranding_pre
             assert row['record_upload_sessions'] and not row['record_audio_closed']
             assert 'event=record_close_uncommitted_disconnect records=1' in caplog.text
             assert 'to=proof_based_repair reason=client_disconnect outcome=degraded' in caplog.text
-            _assert_prepared_disconnect_selected_by_repair(row)
         else:
             assert not close_controls and not session.pending_record_closes
             assert row['record_audio_closed'] and row['record_upload_sessions'] == {}
@@ -255,29 +254,6 @@ async def test_negotiated_disconnect_uses_socket_end_proof_without_stranding_pre
         if not handler.done():
             incoming.put_nowait(None)
         await asyncio.wait_for(handler, 5)
-
-
-def _assert_prepared_disconnect_selected_by_repair(row):
-    from config.record_audio import record_identity
-    from utils.batch_pipeline import record_seal_cluster_repair as repair
-    from utils.batch_pipeline.record_seal_budget import SweepBudget
-    from tests.unit.test_record_seal_cluster_repair import OrderedJobsClient
-    import time
-
-    content, segment = record_identity('owner', 'conversation')
-    job = dict(
-        state='record_pending',
-        owner_id='owner',
-        conversation_id='conversation',
-        record_content_id=content,
-        enqueued_at=time.time() - 120,
-    )
-    document = SimpleNamespace(
-        id=segment, reference=SimpleNamespace(path=f'batch_pipeline_prod_jobs/{segment}'), to_dict=lambda: job
-    )
-    selected, _, _ = repair.discover_jobs(OrderedJobsClient([document]), budget=SweepBudget(10), fresh=True)
-    assert [path for path, _ in selected] == ['users/owner/conversations/conversation']
-    assert repair.pending_blocker(row) == 'producer_pending_tokens'
 
 
 @pytest.mark.anyio

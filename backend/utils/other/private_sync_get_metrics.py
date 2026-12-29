@@ -51,8 +51,6 @@ _REGIONAL_PURPOSES = {
     'utils.batch_pipeline.live': 'admission',
     'utils.batch_pipeline.record_partial': 'admission',
     'utils.batch_pipeline.record_retry_audio': 'retry',
-    'utils.batch_pipeline.record_seal_repair': 'repair',
-    'utils.batch_pipeline.record_orphan_repair': 'repair',
     'utils.batch_pipeline.record_projection_rebuild': 'repair',
     'utils.batch_pipeline.record_gap_fill': 'repair',
     'utils.batch_pipeline.record_lease_append': 'repair',

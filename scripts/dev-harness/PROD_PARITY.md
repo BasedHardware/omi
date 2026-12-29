@@ -24,7 +24,6 @@ emulators. Nothing connects to production, and no production credential is used.
 | Cloud Run `backend`, `backend-sync`, `backend-sync-backfill`, `backend-integration`; GKE `backend-listen` | One process each (`svc-backend`, `svc-sync`, `svc-sync-backfill`, `svc-integration`, `svc-listen`) running this checkout's `backend/main.py` with that service's production settings |
 | GKE `pusher` | `pusher` process, production settings |
 | Batch speech workers (GPU) | `batch-worker` processes: production's `diarizer.batch_pipeline_runtime` with the same pinned models on CPU (`dev_harness/batch_worker.py`) |
-| Record seal worker | `record-seal-worker`, when a production snapshot describes it |
 | Cloud Tasks | `task-queue`: a persistent local queue with production's queue names, attempts, backoff and rate (`dev_harness/local_task_queue.py`) |
 | Cloud Scheduler | `scheduler`: production's recording-path jobs on their cron schedule (`dev_harness/local_scheduler.py`) |
 | LLM gateway | `llm-gateway`, as in the default stack |
@@ -215,7 +214,7 @@ deployed today, base your branch on the commit the report names.
 | `OMI_HARNESS_TASK_QUEUE_CONCURRENCY` | Cap on deliveries in flight per queue (default 4; production's own limit when lower). |
 | `OMI_HARNESS_SCHEDULER_JOBS=all` | Run every backend-service scheduler job, not only the recording-path ones. That includes agent sweeps that call LLMs. |
 | `OMI_HARNESS_LOG_TIMESTAMPS=1` | Prefix the service, gateway, edge router, task queue and scheduler log lines with UTC time to the millisecond, to time a step. The backend's own log format has no time. |
-| `OMI_HARNESS_PUSHER_PORT` | Pusher port (default 8090). Service ports are the backend port plus 10 to 14, batch workers from plus 15. The record seal worker's metrics port is 8080, fixed in backend code. |
+| `OMI_HARNESS_PUSHER_PORT` | Pusher port (default 8090). Service ports are the backend port plus 10 to 14, batch workers from plus 15. |
 
 The rollout document (`rollout_cohorts/_ramp` in the Firestore emulator) is
 written on first start from the snapshot, or from what the tracked files say
@@ -268,10 +267,6 @@ harness leaves a document it did not write alone.
   running for Typesense.
 - **`ERROR ... Stripe price validation failed` at start-up.** Expected: the
   services run production's start-up checks and payments are off here.
-- **`warning: record-seal-worker: exited after start`.** The seal worker
-  serves its metrics on port 8080, fixed in backend code. If something else
-  holds that port it exits and the stack runs without it; in production its
-  repair switch is off, so it idles there too.
 - **Emulator data is gone after `make dev-down`.** The emulator exports its
   data when it stops, and it finds itself through a file named after the
   Firebase project in the system temp folder. If that file is missing when the

@@ -6,4 +6,4 @@ On a non-poll detail open, precache, or playback URL demand, the server lists th
 
 Detail waits up to one second; URL and precache wait up to eight. Status polls are excluded. Admission uses a pool separate from legacy on-open repair. Successful checks cool down for 15 minutes in-process; transient failures and empty listings cool down for 30 seconds.
 
-A serve-mode check that does not publish leaves a repair marker so a rollback to `off` still has a recovery path. Serve stops ordinary marker production. The record-seal-repair CronJob receives the flag and skips the projection prepass only in `serve`.
+A serve-mode check that does not publish leaves a repair marker so a rollback to `off` still has a recovery path. Serve stops ordinary marker production. The record-seal-repair CronJob that also read the flag was retired by SCA-11601 PR-8b.

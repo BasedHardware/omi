@@ -107,7 +107,7 @@ fi
 runtime=pushd-runtime@based-hardware.iam.gserviceaccount.com
 serve=(--set enabled=true --set-string "image.digest=$digest" --set mode=serve --set settings=live
   --set redisSecret=prod-omi-backend-secrets --set custody=live --set privateCloudBucket=omi-private-cloud-sync
-  --set encryptionSecret=prod-omi-backend-secrets --set-string 'recordProducerProofCoverage=pusher\,pushd')
+  --set encryptionSecret=prod-omi-backend-secrets)
 fails "512Mi fits 13 sessions" "${serve[@]}"
 fails "512Mi fits 13 sessions" "${serve[@]}" --set maxSessions=14
 fails "positive integer maxSessions" "${serve[@]}" --set maxSessions=0
@@ -135,9 +135,6 @@ fails "custodyServiceAccount" "${serve[@]}" --set custodyServiceAccount= --set f
 fails "custody must be off or live" "${serve[@]}" --set custody=other
 fails "privateCloudBucket and encryptionSecret" "${serve[@]}" --set privateCloudBucket=
 fails "privateCloudBucket and encryptionSecret" "${serve[@]}" --set encryptionSecret=
-fails "recordProducerProofCoverage=pusher,pushd" "${serve[@]}" --set-string recordProducerProofCoverage=pusher
-fails "recordProducerProofCoverage must be" "${serve[@]}" --set-string recordProducerProofCoverage=pushd
-grep -qF '{name: RECORD_PRODUCER_PROOF_COVERAGE, value: "pusher,pushd"}' <<<"$custody"
 grep -qF '{name: OMI_ENV_STAGE, value: "prod"}' <<<"$custody"
 grep -qF '{name: BUCKET_PRIVATE_CLOUD_SYNC, value: "omi-private-cloud-sync"}' <<<"$custody"
 grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: ENCRYPTION_SECRET}' <<<"$custody"
@@ -149,7 +146,7 @@ fails "regionalRawLive: expected a boolean" "${serve[@]}" --set-string regionalR
 grep -qF '{name: PUSHD_DEV_WEBHOOKS, value: "shadow"}' <<<"$custody"
 grep -qF '{name: PUSHD_FCM, value: "shadow"}' <<<"$custody"
 grep -qF '{name: PUSHD_SPEAKER_LEARNING, value: "shadow"}' <<<"$custody"
-if grep -qE 'RECORD_PRODUCER_PROOF_COVERAGE|RECORD_TOKEN_LEASE|AUDIO_CANONICAL|ENCRYPTION_SECRET|BUCKET_PRIVATE_CLOUD_SYNC|OMI_ENV_STAGE|PUSHD_FCM|PUSHD_SPEAKER_LEARNING' <<<"$shadow$live"; then
+if grep -qE 'RECORD_TOKEN_LEASE|AUDIO_CANONICAL|ENCRYPTION_SECRET|BUCKET_PRIVATE_CLOUD_SYNC|OMI_ENV_STAGE|PUSHD_FCM|PUSHD_SPEAKER_LEARNING' <<<"$shadow$live"; then
   echo "custody and serve adapter settings render only for live custody and serve mode" >&2
   exit 1
 fi
@@ -221,8 +218,6 @@ overlay=(-f "$chart/values-prod-serve.yaml" --set-string "image.digest=$digest")
 fails "live app integrations need authorization approval" "${overlay[@]}"
 fails "backend-sync headroom approval" "${overlay[@]}" --set appIntegrations.authorizationApproved=true
 approved=("${overlay[@]}" --set appIntegrations.authorizationApproved=true --set appIntegrations.headroomApproved=true)
-fails "recordProducerProofCoverage=pusher,pushd" "${approved[@]}"
-approved+=(--set-string 'recordProducerProofCoverage=pusher\,pushd')
 fails "live speaker learning needs" "${approved[@]}"
 bindings=(--set speakerLearning.readback=approved --set speakerLearning.handlerUrl=https://sync.example/learn
   --set speakerLearning.invokerServiceAccount=learn@example.com)

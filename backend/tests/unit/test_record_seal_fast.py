@@ -7,15 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from utils.batch_pipeline import live, record_seal_repair as repair
-from utils.batch_pipeline.record_barrier import validate_record_tail
-from utils.batch_pipeline.record_seal_reasons import (
-    PROOF_REASONS,
-    TAIL_GAP_BUCKETS,
-    proof_reason,
-    proof_diagnostics,
-    tail_gap_bucket,
-)
+from utils.batch_pipeline import live
+from utils.batch_pipeline.record_seal_reasons import PROOF_REASONS, TAIL_GAP_BUCKETS, proof_reason, tail_gap_bucket
 
 
 def audio_client(pcm, metadata=None):
@@ -44,80 +37,6 @@ def chunks_for(starts, samples):
         {'path': f'chunks/synthetic/capture/{i}.pcm', 'generation': 1, 'timestamp': start, 'samples': size}
         for i, (start, size) in enumerate(zip(starts, samples))
     ]
-
-
-@pytest.mark.parametrize(
-    'starts,samples,finish',
-    [
-        ([100, 101], [16000, 16000], 103),  # short tail
-        ([100, 101], [16000, 16000], 102),  # eligible still fully proven
-        ([100, 100.5], [16000, 16000], 102),  # trimmed overlap, still short
-        ([100, 100.5], [16000, 16000], 101.5),  # trimmed eligible
-        ([100, 100.5], [16000, 8000], 101),  # fully trimmed final chunk
-        ([100, 100.5], [16000, 4000], 101),  # contained short chunk conflicts
-        ([100, 100.50002], [16000, 8000], 101.100021),  # rounding boundary: keep walk
-        ([100, 100.49998], [16000, 8000], 101.1),
-        ([100, 100.5, 100.75], [16000, 8000, 4000], 101),
-        ([100, 140], [16000, 16000], 142),  # split unit
-    ],
-)
-def test_precheck_never_refuses_a_full_walk_success(monkeypatch, starts, samples, finish):
-    chunks = chunks_for(starts, samples)
-    reads = []
-
-    def read(_client, ref, *args, **kwargs):
-        i = int(ref['path'].rsplit('/', 1)[1].split('.')[0])
-        reads.append(i)
-        return b'\x01\x00' * samples[i]
-
-    monkeypatch.setattr(live, 'read_reference', read)
-    row = {'finished_at': datetime.fromtimestamp(finish, timezone.utc)}
-    job = {'record_snapshot': row}
-    precheck_refused = False
-    try:
-        repair.precheck_record_tail('synthetic', 'capture', chunks, None, b'x' * 32, row, job)
-    except ValueError:
-        precheck_refused = True
-    assert set(reads) == {len(chunks) - 1}
-    try:
-        units = list(live.retained_record_units('synthetic', 'capture', chunks, None, b'x' * 32))
-        validate_record_tail(units, row['finished_at'], require_finish=True)
-    except ValueError:
-        full_refused = True
-    else:
-        full_refused = False
-    assert not precheck_refused or full_refused
-    if starts[-1] == 100.49998:
-        assert not full_refused and not precheck_refused
-        with pytest.raises(ValueError, match='tail not durable'):
-            validate_record_tail([(starts[-1], samples[-1] / 16000, [])], row['finished_at'], require_finish=True)
-    if finish == 103 or finish == 102 and starts[-1] == 100.5:
-        # Singleton refusal is no longer sound for contained final objects.
-        assert not precheck_refused
-
-
-def test_precheck_short_tail_avoids_prefix_but_eligible_keeps_full_proof(monkeypatch):
-    chunks = chunks_for([100, 101], [16000, 16000])
-    monkeypatch.setattr(repair, 'list_audio_chunks', lambda *a, **k: chunks)
-    reads = []
-
-    def read(_client, ref, *args, **kwargs):
-        reads.append(ref['path'].rsplit('/', 1)[1])
-        return b'\x01\x00' * 16000
-
-    monkeypatch.setattr(live, 'read_reference', read)
-    artifacts = SimpleNamespace(authorize=lambda _: None, key_for_owner=lambda _: b'x' * 32)
-    job = {'owner_id': 'synthetic', 'conversation_id': 'capture', 'segment_id': 'pending', 'privacy_generation': 0}
-    row = {'finished_at': datetime.fromtimestamp(103, timezone.utc)}
-    job['record_snapshot'] = row
-    with pytest.raises(ValueError, match='tail not durable') as refusal:
-        repair.retained_tail_proof(job, row, None, artifacts)
-    assert proof_diagnostics(refusal.value) == {'proof_reason': 'tail_lagging', 'tail_gap_bucket': '1_to_5s'}
-    assert reads == ['1.pcm', '0.pcm']
-    reads.clear()
-    row['finished_at'] = datetime.fromtimestamp(102, timezone.utc)
-    assert repair.retained_tail_proof(job, row, None, artifacts)
-    assert reads == ['1.pcm', '0.pcm']
 
 
 @pytest.mark.parametrize(
@@ -164,16 +83,3 @@ def test_tail_gap_boundaries(gap, bucket):
 def test_unknown_gap_stays_closed(end):
     assert tail_gap_bucket(datetime.fromtimestamp(200, timezone.utc), end) == 'negative_or_unknown'
     assert tail_gap_bucket(None, 200) == 'negative_or_unknown'
-
-
-def test_full_walk_tail_diagnostic_uses_validated_finish():
-    units = [(100, 2, [])]
-    for finish, bucket in ((102.5, 'under_1s'), (107, '5_to_30s'), (300, 'over_120s')):
-        with pytest.raises(ValueError, match='tail not durable') as refusal:
-            repair.validate_repair_tail(units, datetime.fromtimestamp(finish, timezone.utc))
-        assert proof_diagnostics(refusal.value) == {'proof_reason': 'tail_lagging', 'tail_gap_bucket': bucket}
-    # Existing tolerance and missing-finish refusal remain unchanged.
-    repair.validate_repair_tail(units, datetime.fromtimestamp(102.1, timezone.utc))
-    with pytest.raises(ValueError, match='finish missing') as refusal:
-        repair.validate_repair_tail(units, None)
-    assert proof_diagnostics(refusal.value) == {'proof_reason': 'finish_missing'}

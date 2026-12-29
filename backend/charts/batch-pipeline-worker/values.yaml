@@ -35,11 +35,6 @@ phraseBoostCanary:
 # Part A only. All repair children inherit a stable release epoch; 0 is
 # dormant while off. The release owner pins the epoch with the shadow flip,
 # then retains it across restarts and later ramp steps.
-# Record seal repair and sweeper default to pusher. The production override requires
-# C0 serving, two clean hours, the permanent contract-2 floor and Release confirmation.
-# Retain dual coverage through pushd drain and the rollback inventory window.
-recordProducerProof:
-  coverage: "pusher"
 recordTokenLease:
   mode: "off"
   servePercent: 0
@@ -388,28 +383,8 @@ liveEmbedding:
 podMonitoring:
   enabled: true
 recordSealRepair:
-  playbackIndexReadDerive: "off"
-  shards: 1
-  # Independently pin the repair artifact; never change the GPU image for a repair-only patch.
-  imageRepository: ""
-  imageDigest: ""
-  # Independent CPU CronJob: never extends or consumes the sweeper's 240s loop.
-  enabled: true
-  # Retained for evening overlap and rollback; lead overrides false for the first peak.
-  suspend: true
-  runtimeEnabled: true
-  jobsDiscovery: "on"
-  # Used by the repair CronJob and by the CPU seal worker and GPU variants
-  # when their live fresh-repair binding is not being preserved.
-  # The production depth-only overlay preserves that binding or its absence.
-  # Serving hosts also need the matching runtime-env/listen overlay switch.
   freshEnabled: true
-  # Forbid still prevents overlap; minute ticks bound restart gaps after a 25m run.
-  schedule: "* * * * *"
   projectionDebtDurableEnabled: true
-  mode: apply
-  workers: 8
-  rowSeconds: 270
   # CPU-only repair pod placement. The old affinity excluded the batch-pipeline
   # pool, so repair landed on the monitoring pool at 101% CPU and received ~2 of
   # its 4-core limit; the batch-pipeline pool sits at 8-19% CPU. Empty nodePool
@@ -426,28 +401,6 @@ recordSealRepair:
       operator: Equal
       value: present
       effect: NoSchedule
-  # 2 -> 4 (== the unchanged limit) so 16 row workers are not starved to ~2 cores.
-  cpuRequest: "4"
-  # Lead supplies current serving-role policy flags; absent/invalid refuses IO.
-  # Refresh this map per ramp rung with --reuse-values; no worker restart.
-  serverFlags: {}
-recordSealWorker:
-  enabled: true
-  # Ship-on kill switch: false idles slots without removing the rollback cron.
-  runtimeEnabled: true
-  # Same policy map as repair; refresh both during an overlap ramp.
-  serverFlags: {}
-  # One sixteenth of repair's 16-slot CPU/memory ceiling, per pod.
-  # At max 16: requests 1CPU/2Gi, limits 4CPU/8Gi, as repair today.
-  maxReplicas: 16
-  targetBacklogPerWorker: 4
-recordSealSweeper:
-  # Ship on with the worker release; false removes the CronJob and its pods-list RBAC.
-  enabled: true
-  # Runtime kill switch affects new Jobs; terminate an active Job for an immediate stop.
-  runtimeEnabled: true
-  # Lead can observe one in-cluster plan cycle before the apply train.
-  mode: apply
 recordRepairHold:
   # Incident membership is supplied through a dedicated Secret only after an
   # authorized operator provides and verifies the exact paths.

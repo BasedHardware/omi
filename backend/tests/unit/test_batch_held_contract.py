@@ -75,7 +75,6 @@ def test_documented_metrics_exist_and_expiry_alert_uses_them():
         'utils/metrics.py',
         'utils/batch_pipeline/metrics.py',
         'utils/batch_pipeline/vendor_route_contracts.py',
-        'utils/batch_pipeline/record_seal_sweeper.py',
         'services/conversation_finalization.py',
     ]
     trees = [ast.parse((BACKEND / path).read_text()) for path in paths]

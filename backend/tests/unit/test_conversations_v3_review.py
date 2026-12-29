@@ -613,31 +613,6 @@ def test_backlog_over_128_advances_pages_and_extends_prior_window(monkeypatch):
     assert len(rows['/users/u/conversations/' + existing_id]['transcript_segments']) == 129
 
 
-@pytest.mark.asyncio
-async def test_sweeper_filters_age_in_query_and_cursors_past_1000(monkeypatch):
-    monkeypatch.setattr(service.recovery_sweep, 'STALE_OWNER_LIMIT', 1100)
-    monkeypatch.setattr(service.recovery_sweep, 'STALE_ROWS', 2048)
-    since = datetime.now(timezone.utc) - timedelta(days=2)
-    rows = {
-        '/users/young/conversations/' + str(i): source(str(i), v3_pending_since=datetime.now(timezone.utc))
-        for i in range(1000)
-    }
-    rows.update({'/users/old' + str(i) + '/conversations/r': source(v3_pending_since=since) for i in range(1001)})
-    client = MemoryQuery(rows)
-
-    async def blocking(pool, fn, *args, **kwargs):
-        return fn(*args, **kwargs)
-
-    enqueued = []
-    monkeypatch.setattr(service, 'run_blocking', blocking)
-    monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(service, 'enqueue', lambda uid, **_: enqueued.append(uid))
-    assert await service.sweep() == 1001
-    assert 'young' not in enqueued
-    pending = [call for call in client.calls if call[1] and any(f[0] == 'v3_pending_since' for f in call[0])]
-    assert len(pending) == 4 and pending[3][2] is not None
-
-
 @pytest.mark.parametrize('surface', ['mcp_list', 'developer_list', 'mcp_by_id', 'entity_page'])
 def test_projected_product_surfaces_exclude_recordings(monkeypatch, surface):
     monkeypatch.setattr(conversations_db.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())

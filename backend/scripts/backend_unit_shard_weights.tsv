@@ -133,7 +133,6 @@ tests/unit/test_payment_currency_changes.py	18.5
 tests/unit/test_sync_finalization_field_mask.py	18.2
 tests/unit/test_legacy_dark_router.py	18.0
 tests/unit/test_memory_mutation_contract.py	18.0
-tests/unit/test_record_seal_target_patch.py	17.9
 tests/unit/test_neo_desktop_grandfather.py	17.8
 tests/unit/test_stt_failover_recovery_flag.py	17.7
 tests/unit/test_grafana_soniox_workflow.py	17.4
@@ -165,7 +164,6 @@ tests/unit/test_user_speaker_embedding.py	15.0
 tests/unit/test_record_token_lease_deploy.py	15.0
 tests/unit/test_batch_final_pass_runtime.py	14.9
 tests/unit/test_user_subscription_wire_contract.py	14.6
-tests/unit/test_record_seal_cluster_repair.py	14.5
 tests/unit/test_cutover_desktop_proxy_gateway.py	14.5
 tests/unit/test_soniox_batch.py	14.3
 tests/unit/test_integration_canary_workflow.py	14.2
@@ -458,7 +456,6 @@ tests/unit/test_storage_fanout_limits.py	4.9
 tests/unit/test_mcp_list_route_bulkhead.py	4.9
 tests/unit/test_cloud_run_rightsizing_pins.py	4.9
 tests/unit/test_verify_pusher_promotion_evidence.py	4.9
-tests/unit/test_record_seal_worker_deploy.py	4.9
 tests/unit/test_dream_report.py	4.9
 tests/unit/test_task_integration_due_date_validation.py	4.9
 tests/unit/test_stt_router.py	4.9
@@ -671,7 +668,6 @@ tests/unit/test_translation_config.py	3.6
 tests/unit/test_candidate_accept_expiry.py	3.6
 tests/unit/test_verify_llm_gateway_serving.py	3.6
 tests/unit/test_llm_gateway_coverage_guardrails.py	3.6
-tests/unit/test_record_seal_shards.py	3.6
 tests/unit/test_conversations_v3_size_retry.py	3.6
 tests/unit/external_oauth/test_admission.py	3.5
 tests/unit/test_live_stt_restart_burst_sim.py	3.5
@@ -692,7 +688,6 @@ tests/unit/test_billing_recovery.py	3.5
 tests/unit/test_pipeline_lab_speakers_peer.py	3.5
 tests/unit/test_realtime_quota_counter.py	3.5
 tests/unit/test_speaker_receipt_storage.py	3.5
-tests/unit/test_record_orphan_repair.py	3.5
 tests/unit/test_live_transcript_replay.py	3.5
 tests/unit/test_sync_live_overlap.py	3.4
 tests/unit/test_batch_upload_coalescing.py	3.4
@@ -702,7 +697,6 @@ tests/unit/test_listen_batch_reconnect_grace.py	3.4
 tests/unit/test_skip_day_silence_push.py	3.4
 tests/unit/test_conversations_v3_outline_language.py	3.4
 tests/unit/test_modulate_bench_escalation.py	3.4
-tests/unit/test_record_seal_row_import_graph.py	3.4
 tests/unit/test_pendant_stop_feedback.py	3.4
 tests/unit/test_speaker_targeted_fairness.py	3.4
 tests/unit/test_batch_dispatch_admission_wait.py	3.4
@@ -820,7 +814,6 @@ tests/unit/test_messaging_live_qa.py	3.0
 tests/unit/test_dead_letter_visible_row_title.py	3.0
 tests/unit/test_call_tile_identity.py	3.0
 tests/unit/test_pipeline_sim_poison_head.py	3.0
-tests/unit/test_record_pending_repair.py	3.0
 tests/unit/test_firestore_attribution_export.py	3.0
 tests/unit/test_sync_absorption_metrics.py	3.0
 tests/unit/test_monitoring_alert_backtest.py	3.0
@@ -1037,7 +1030,6 @@ tests/unit/test_backlog_release_prod_config.py	2.6
 tests/unit/test_conversation_notes_v2.py	2.6
 tests/unit/test_batch_realtime_webhooks.py	2.6
 tests/unit/test_wal_audio_coverage.py	2.6
-tests/unit/test_record_seal_sweeper.py	2.6
 tests/unit/test_batch_cleanup_drain.py	2.6
 tests/unit/test_live_privacy_lease.py	2.6
 tests/unit/test_chat_addressable_refs.py	2.5
@@ -1091,14 +1083,12 @@ tests/unit/test_speaker_tag_prompts_service.py	2.4
 tests/unit/test_conversation_erasure_queue_deploy.py	2.4
 tests/unit/test_timeout_middleware.py	2.4
 tests/unit/test_recovery_discard_pipeline.py	2.4
-tests/unit/test_record_seal_nojob.py	2.4
 tests/unit/test_pusher_webhook_lookup_offload.py	2.4
 tests/unit/test_notes_speaker_identity_contract.py	2.4
 tests/unit/test_bpp_negative_lookup_cache.py	2.4
 tests/unit/test_rollout_cohort_deploy.py	2.4
 tests/unit/test_paywall_decline_offer.py	2.4
 tests/unit/test_action_item_port_fence.py	2.4
-tests/unit/test_record_seal_repair.py	2.4
 tests/unit/test_sync_lineage_s1_tiebreak.py	2.4
 tests/unit/test_messaging_threads.py	2.4
 tests/unit/test_home_feed_writer.py	2.4
@@ -1170,7 +1160,6 @@ tests/unit/test_batch_provider_merge_membership.py	2.3
 tests/unit/test_batch_projection_recording_privacy_target.py	2.3
 tests/unit/test_action_item_refresh.py	2.3
 tests/unit/test_fallback_observability.py	2.3
-tests/unit/test_record_seal_worker.py	2.3
 tests/unit/test_batch_pipeline_fresh_guard.py	2.3
 tests/unit/test_deploy_workflow_input_hardening.py	2.3
 tests/unit/test_batch_pipeline_sweep_owner_chain.py	2.3

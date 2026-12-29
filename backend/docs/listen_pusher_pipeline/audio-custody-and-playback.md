@@ -318,6 +318,6 @@ storage-off, deleting, or staging-purge owners get no leases. `"more": true` pol
 
 `PLAYBACK_INDEX_READ_DERIVE` (`off`/`shadow`/`serve`; default `off`, prod `shadow`) moves `audio_files` rebuilding to
 read-time discovery (`playback_index_demand.py`). `shadow` observes asynchronously without mutating or blocking;
-`serve` warms on unguarded writes without markers and skips `record-seal-repair`'s prepass; `off` restores markers
+`serve` warms on unguarded writes without markers; `off` restores markers
 ([2026-12-30 note](changes/2026-12-30-playback-index-read-derive.md)).
 See the [shadow readback](changes/2026-12-31-playback-index-shadow.md) for discovery limits and metric scopes.

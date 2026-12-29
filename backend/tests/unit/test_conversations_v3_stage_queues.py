@@ -670,7 +670,6 @@ async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(
 
     owed = [doc('staged', 'a', v3_derived=True), doc('staged', 'b', v3_derived=True), doc('plain', 'c')]
     monkeypatch.setattr(store, 'get_firestore_client', lambda: SweepQuery(owed))
-    monkeypatch.setattr(service, 'size_quarantine_filters', lambda: False)
     off(monkeypatch)
     monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', writes)
     monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', 'all' if writes == 'on' else '')

@@ -82,7 +82,7 @@ func TestServeRequiresLiveAdaptersAndSufficientMemory(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "PUSHD_DEV_WEBHOOKS=live requires delivery checks") {
 		t.Fatalf("serve with live developer webhooks: %v", err)
 	}
-	for _, key := range []string{"BUCKET_PRIVATE_CLOUD_SYNC", "ENCRYPTION_SECRET", producerProofCoverageKey, "FIRESTORE_DATABASE_ID"} {
+	for _, key := range []string{"BUCKET_PRIVATE_CLOUD_SYNC", "ENCRYPTION_SECRET", "FIRESTORE_DATABASE_ID"} {
 		missing := maps.Clone(base)
 		delete(missing, key)
 		if _, err := readConfig(liveEnv(missing)); err == nil || !strings.Contains(err.Error(), key) {
@@ -160,9 +160,8 @@ func TestServeMemoryBudgetReadsThePodLimitAndNeverRefusesShadow(t *testing.T) {
 func custodyEnv(extra map[string]string) map[string]string {
 	values := map[string]string{
 		"PUSHD_CUSTODY": "live", "BUCKET_PRIVATE_CLOUD_SYNC": "private",
-		"ENCRYPTION_SECRET":      "0123456789abcdef0123456789abcdef",
-		producerProofCoverageKey: "pusher,pushd",
-		"HOSTNAME":               "prod-omi-pushd-0", "OMI_ENV_STAGE": "prod",
+		"ENCRYPTION_SECRET": "0123456789abcdef0123456789abcdef",
+		"HOSTNAME":          "prod-omi-pushd-0", "OMI_ENV_STAGE": "prod",
 	}
 	maps.Copy(values, extra)
 	return values

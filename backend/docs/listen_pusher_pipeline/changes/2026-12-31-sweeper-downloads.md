@@ -1,5 +1,7 @@
 ## Hourly record seal downloads (SCA-11858)
 
+Retired with the record seal sweeper by SCA-11601 PR-8b. The text below is historical.
+
 The [record seal sweeper](../record-seal-and-scheduling.md) can spend its planning budget
 waiting for serial object reads, even with only four candidates. The worker image enables
 up to four concurrent version-pinned downloads per authorized walk, each at most 12 MiB

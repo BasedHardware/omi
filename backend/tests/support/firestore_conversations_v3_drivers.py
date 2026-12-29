@@ -51,17 +51,6 @@ def _pending_head(client, combo, trial):
     client.queue_results([client.snapshot(f'users/{SHAPE_UID}/conversations/source', head)])
 
 
-def _full_sweep_probe(client, combo, trial):
-    # A short probe alone never exercises the two indexed ranges or the expired count.
-    sweep = import_module('utils.conversations.v3.recovery_sweep')
-    client.queue_results(
-        [
-            client.snapshot(f'users/{SHAPE_UID}/conversations/{i}', {'v3_pending_since': FROZEN_NOW})
-            for i in range(sweep.PROBE_ROWS)
-        ]
-    )
-
-
 def _settlement_held(client, combo, trial):
     # A source held until a future settlement deadline: has_pending then looks for owed work in pending order.
     client.queue_results(
@@ -478,9 +467,8 @@ def entries():
                 base={'client': CLIENT, 'now': FROZEN_NOW, 'users': set()},
                 neutrals={'attempted': (None, 'shared owner allowance only limits the number of pages')},
                 patchers=(_empty_sweep_position,),
-                setup=_full_sweep_probe if phase == '_sweep_stale_owners' else None,
             )
-            for phase in ('_sweep_stale_owners', '_sweep_processing')
+            for phase in ('_sweep_processing',)
         ),
         DriverEntry(
             'utils.conversations.v3.service._sweep_audio_purges',

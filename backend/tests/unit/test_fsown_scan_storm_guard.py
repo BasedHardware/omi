@@ -30,22 +30,6 @@ def test_real_sampler_wave_reads_with_empty_lever_literal(fleet, monkeypatch):
     assert counts == [1100, 220]
 
 
-@pytest.mark.parametrize('literal', ['{}', '{"singleton_loops":0}', 'malformed', '{"singleton_loops":5}'])
-def test_production_scan_waves_keep_one_admission_per_tick(fleet, monkeypatch, literal):
-    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
-    monkeypatch.delenv('FSR_MAINTENANCE_COORDINATION_ENABLED', raising=False)
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', literal)
-    replicas = [fleet.replica('reconcile_stale_in_progress_conversations') for _ in range(20)]
-    calls = []
-    for _ in range(3):
-        for replica in replicas:
-            replica.run(lambda: calls.append(fleet.redis.now), 300)
-        fleet.redis.advance(300)
-    assert calls == [0, 300, 600]
-    assert fleet.outcomes.count(('reconcile_stale_in_progress_conversations', 'acquired')) == 3
-
-
 @pytest.mark.parametrize('override', ['false', '0', 'off', 'no', ' FALSE '])
 def test_explicit_kill_switch_restores_per_replica_path_without_redis(fleet, monkeypatch, override):
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')

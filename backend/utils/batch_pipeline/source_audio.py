@@ -249,7 +249,6 @@ def read_reference(
     retry_stale_metadata=False,
     memo=None,
     fragment_memo: ReadMemo | None = None,
-    pending_download=None,
 ) -> bytes:
     validate_reference(ref, uid, conversation_id, allowed_buckets)
     generation = int(ref['generation'])
@@ -311,7 +310,7 @@ def read_reference(
         raw = fragment_memo.get(fragment_key) if fragment_memo is not None and fragment_key is not None else None
         try:
             if raw is None:
-                raw = pending_download.result() if pending_download is not None else download(size, metageneration)
+                raw = download(size, metageneration)
             else:
                 avoided('coldline_fragment', 'payload', payload_bytes=len(raw))
                 fragment_hit = True

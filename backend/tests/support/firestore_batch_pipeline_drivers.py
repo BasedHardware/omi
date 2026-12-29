@@ -1,7 +1,6 @@
 """Executable query coverage for the dormant batch pipeline's stage namespaces."""
 
 from datetime import datetime, timezone
-from itertools import cycle
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -12,12 +11,6 @@ def _projection_debt_on(client):
     from utils import record_projection_rebuild
 
     return patch.object(record_projection_rebuild, 'durable_debt_enabled', lambda: True)
-
-
-def _repair_age_orders(client):
-    from config import refactor_modes
-
-    return patch.object(refactor_modes, 'record_seal_repair_age_order', side_effect=cycle((False, True)))
 
 
 def _fixed_random_row(client):
@@ -60,12 +53,6 @@ def entries():
             'database.missing_target_placement_reads.committed_between',
             domains={'namespace': namespaces},
             base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},
-        ),
-        DriverEntry(
-            'utils.batch_pipeline.go_native_record._wal_bundles',
-            domains={'namespace': namespaces},
-            base={'uid': 'synthetic-owner', 'cid': 'conv-1'},
-            neutrals={'transaction': (None, 'transaction binding only')},
         ),
         DriverEntry(
             'utils.batch_pipeline.record_wal_cleanup._due',
@@ -135,69 +122,6 @@ def entries():
                 'report': ({}, 'aggregate output accumulator only'),
             },
         ),
-        DriverEntry(
-            'database.record_seal_worker.pending_page',
-            domains={'namespace': namespaces, 'after': [None, (datetime(2026, 10, 1, tzinfo=timezone.utc), 'pending')]},
-            neutrals={
-                'horizon': (datetime(2026, 11, 1, tzinfo=timezone.utc), 'finite pass cutoff only'),
-                'limit': (64, 'bounded page size only'),
-            },
-        ),
-        DriverEntry(
-            'utils.batch_pipeline.record_seal_cluster_repair.discover',
-            domains={
-                'after': [
-                    None,
-                    {
-                        'path': 'users/synthetic/conversations/old',
-                        'finished_at': datetime(2026, 10, 1, tzinfo=timezone.utc),
-                    },
-                ]
-            },
-            neutrals={
-                'budget': (SimpleNamespace(check=lambda: None, timeout=lambda: 10), 'RPC deadline only'),
-                'max_rows': (1024, 'in-memory candidate cap only'),
-                'max_scan': (10000, 'aggregate scan bound only'),
-                'shard': (0, 'local canonical hash partition; no query shape change'),
-                'shards': (1, 'local canonical hash partition; no query shape change'),
-                'advance_rows': (1024, 'resume checkpoint only; no filter or ordering change'),
-                'selected_cursors': (None, 'output-only selected metadata; no filter or ordering change'),
-            },
-        ),
-        DriverEntry(
-            'utils.batch_pipeline.record_seal_cluster_repair.discover_jobs',
-            trials=2,
-            patchers=(_repair_age_orders,),
-            domains={
-                'urgent': [False, True],
-                'fresh': [False, True],
-                'newest': [False, True],
-                'after': [
-                    None,
-                    {
-                        'path': 'batch_pipeline_prod_jobs/old',
-                        'finished_at': datetime(2026, 10, 1, tzinfo=timezone.utc),
-                    },
-                    {
-                        'path': 'batch_pipeline_prod_jobs/old',
-                        'enqueued_at': 1.0,
-                        'horizon': datetime(2026, 10, 1, tzinfo=timezone.utc),
-                    },
-                ],
-            },
-            neutrals={
-                'shard': (0, 'local canonical hash partition; no query shape change'),
-                'shards': (1, 'local canonical hash partition; no query shape change'),
-                'budget': (SimpleNamespace(check=lambda: None, timeout=lambda: 10), 'RPC deadline only'),
-                'max_rows': (8, 'in-memory candidate cap only'),
-                'max_scan': (128, 'aggregate scan bound only'),
-                'selected_cursors': (None, 'output-only selected metadata; no filter or ordering change'),
-                'invalid_clock_counts': (None, 'content-free aggregate output only; no query shape change'),
-                'progress': (lambda _: None, 'content-free fallback diagnostic only'),
-                'metric_ages': (None, 'output-only validated gauge samples; no filter or ordering change'),
-                'exclude': (frozenset(), 'in-memory deduplication only; no query shape change'),
-            },
-        ),
         CoveredByEntry(
             'database.record_pushd_inventory.marked_conversations',
             covered_by=(
@@ -219,16 +143,6 @@ def entries():
         DriverEntry(
             'database.record_pushd_inventory.marked_paths',
             neutrals={'timeout': (10, 'RPC deadline only')},
-        ),
-        DriverEntry(
-            'utils.batch_pipeline.record_seal_sweeper.discover_pending',
-            # SCA-7909: the run pages past parked rows; the cursor is the implicit (available_at, __name__) order.
-            domains={'namespace': namespaces, 'after': [None, (0.0, 'synthetic-cursor')]},
-            neutrals={
-                'budget': (None, 'RPC timeout and retry only; no filter or ordering change'),
-                'limit': (32, 'bounded discovery page size only'),
-                'keyed': (False, 'result projection only; no filter or ordering change'),
-            },
         ),
         DriverEntry(
             'database.batch_pipeline_store.ready_for_capacity',

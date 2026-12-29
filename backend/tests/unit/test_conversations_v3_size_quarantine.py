@@ -355,17 +355,6 @@ def three_seeds():
     return rows
 
 
-def set_sweep_clock(monkeypatch):
-    """Keep the fixture's pending markers inside the recovery window."""
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return AT + timedelta(days=1)
-
-    monkeypatch.setattr(service, 'datetime', Clock)
-
-
 @pytest.fixture
 def owner(monkeypatch):
     rows = three_seeds()
@@ -472,42 +461,15 @@ async def test_a_shared_closure_stays_blocked_with_its_claims_while_an_independe
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'quarantine,bounded', [('on', 'on'), ('off', 'on'), ('on', 'off')], ids=['skips', 'switch-off', 'bounded-off']
-)
-async def test_the_sweep_does_not_wake_an_owner_whose_only_stale_work_is_set_aside(
-    owner, monkeypatch, quarantine, bounded
-):
-    rows = owner.rows
-    rows[C + 'c']['v3_pending'] = False
-    rows[LEASE].update(hold('a', 'b'))
-    monkeypatch.setenv('CONVERSATIONS_V3_SIZE_QUARANTINE', quarantine)
-    # With bounded pending off, load seeds held ids again, so the sweep must keep waking the owner (F6).
-    monkeypatch.setenv('CONVERSATIONS_V3_BOUNDED_PENDING', bounded)
-    enabled = quarantine == bounded == 'on'
-    monkeypatch.setattr(service, 'python_owns_finalization', lambda row: True)
-    set_sweep_clock(monkeypatch)
-    assert await service.sweep() == (0 if enabled else 1)
-    assert len(owner.wakes) == (0 if enabled else 1)
-    # Any other stale pending recording still wakes the owner.
-    rows[C + 'c']['v3_pending'] = True
-    owner.wakes.clear()
-    assert await service.sweep() == 1 and len(owner.wakes) == 1
-
-
-@pytest.mark.asyncio
 async def test_a_repaired_recording_commits_once_its_hold_lapses(owner, monkeypatch):
     rows = owner.rows
     monkeypatch.setattr(service, 'python_owns_finalization', lambda row: True)
     assert await service.reconcile('u') == 'blocked'
     assert await service.reconcile('u') == 'committed'  # The independent seed.
-    set_sweep_clock(monkeypatch)
-    assert await service.sweep() == 0  # Only held work is left.
     owner.state.oversized = None  # The oversize row is repaired.
     for rid in ('a', 'b'):
         rows[LEASE][store.SIZE_QUARANTINE_AT_FIELD][rid] -= store.SIZE_QUARANTINE_HOLD
-    # Once the hold lapses the sweep wakes the owner, the oldest held recording is seeded again, and commits.
-    assert await service.sweep() == 1
+    # Once the hold lapses the oldest held recording is seeded again on the owner's next pass, and commits.
     assert await service.reconcile('u') == 'committed'
     assert owner.passes[-1] == (['a', 'b'], ['da'])
     assert rows[C + 'a']['v3_pending'] is False and rows[C + 'b']['v3_pending'] is False
@@ -565,32 +527,6 @@ async def test_an_unnamed_size_rejection_parks_even_without_an_open_window(owner
     assert await service.reconcile('u') == 'blocked'
     assert store.SIZE_QUARANTINE_FIELD not in owner.rows[LEASE]
     assert store.backoff_state('u')[0] is not None
-
-
-@pytest.mark.asyncio
-async def test_one_unreadable_lease_does_not_stop_the_sweep(owner, monkeypatch, caplog):
-    owner.rows[C + 'c']['v3_pending'] = False
-    owner.rows[LEASE].update(hold('a', 'b'))
-    monkeypatch.setattr(service, 'python_owns_finalization', lambda row: True)
-
-    def unreadable(uid, **kw):
-        raise RuntimeError('transient')
-
-    monkeypatch.setattr(store, 'size_quarantined', unreadable)
-    labels = dict(
-        component='conversations_v3',
-        from_mode='size_quarantine_filter',
-        to_mode='unfiltered_wake',
-        reason='unavailable',
-        outcome='recovered',
-    )
-    before = _fallbacks(**labels)
-    set_sweep_clock(monkeypatch)
-    with caplog.at_level('WARNING'):
-        assert await service.sweep() == 1  # Treated as not quarantined: the owner is still woken.
-    assert 'event=v3_size_quarantine_read outcome=error exception_type=RuntimeError' in caplog.messages
-    # The fail-open wake is on the shared fallback counter under its own labels, none bucketed to "other".
-    assert _fallbacks(**labels) == before + 1
 
 
 def _fallbacks(**labels):
@@ -776,11 +712,6 @@ async def test_size_quarantine_keeps_owner_attention_until_the_recording_lands(o
     monkeypatch.setattr(service, 'python_owns_finalization', lambda row: True)
     assert await service.reconcile('u') == 'blocked'
     assert await service.reconcile('u') == 'committed'
-    counter = service.metrics.QUARANTINED_PENDING
-    before = counter._value.get()
-    set_sweep_clock(monkeypatch)
-    assert await service.sweep() == 0
-    assert counter._value.get() == before + 2
     owner.rows[C + 'a']['structured'] = {'overview': 'Earlier summary', 'title': 'Private recording'}
     items = processing_attention.list_items('u', firestore_client=owner.client)
     assert {item['conversation_id'] for item in items} == {'a', 'b'}

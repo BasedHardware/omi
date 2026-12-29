@@ -309,7 +309,7 @@ BATCH = Exit('sweeper', 'utils/batch_pipeline/serving.py:start_serving_from_env.
 LEASE = Exit('lease', 'utils/batch_pipeline/scheduler.py:Scheduler.recover')
 DECAY = Exit('decay', 'utils/fair_use.py:normalize_expired_restriction_state')
 SUMMARY = Exit('sweeper', 'services/summary_debt_repair.py:tick')
-RECORD_REPAIR = Exit('sweeper', 'utils/batch_pipeline/record_seal_worker.py:Worker.tick')
+RECORD_REPAIR = Exit('callback-only', 'database/record_partial.py:finish_partial')
 ABANDON_RECORD_PRODUCER = Writer('database/record_audio.py', 'abandon_record_upload_session.commit')
 PHASE_FIELDS = (
     'status',
@@ -450,20 +450,12 @@ STATES = (
                 Writer('database/record_audio.py', 'set_record_upload_pending.commit'),
                 Writer('database/record_audio.py', 'renew_record_token_lease.commit'),
             ),
-            exit=Exit(
-                'sweeper',
-                'utils/batch_pipeline/record_seal_repair.py:apply_seals',
-                (
-                    Writer('utils/batch_pipeline/record_seal_repair.py', 'apply_seals.commit'),
-                    Writer('database/record_partial.py', 'finish_partial.commit'),
-                    Writer('database/record_audio.py', 'renew_record_token_lease.commit'),
-                ),
-            ),
+            exit=Exit('callback-only', 'database/record_audio.py:renew_record_token_lease'),
             derived=True,
             metric='omi_record_token_lease_active',
             alert=Alert('omi-record-token-lease-late-append', 'page'),
             deadline_exemption='Computed from nested lease clocks; never persisted as expiry state',
-            note='Named exits: seal via apply_seals after retained-tail proof; partial finish via finish_partial '
+            note='Named exits: partial finish via finish_partial '
             'clears token map and re-arms hourly inventory; late frames re-activate via renew_record_token_lease. '
             'Custody uploads first fence via record_custody_append.begin, then bump record_upload_revision '
             'only after durable acceptance in finish, including after rollback. A lost accepted fence recovers via '
@@ -479,20 +471,16 @@ STATES = (
             ('record_seal_refused_at',),
             entry_writers=(Writer('database/record_audio.py', 'seal_record_audio.commit'),),
             exit=Exit('callback-only', 'database/record_audio.py:seal_record_audio'),
-            metric='omi_record_seal_refused_age_seconds',
-            alert=Alert('omi-record-seal-refused-age', 'agent'),
             note='First producer-pending refusal clock, meaningful only while record_audio_closed is false. '
             'Normal successful seal after exact-token finish clears it; repair/nojob seals may retain a stale stamp. '
-            'Closed stamped rows are excluded from sweeper classification and refusal count/age gauges. '
-            'Age is not a deadline or seal authority. Metrics cover the existing bounded record_pending job page; '
-            'the alert is a declaration, not a deployed rule. No-job visibility remains outside phase 1.',
+            'Age is not a deadline or seal authority. The age gauge retired with the Python sweeper.',
         ),
         row(
             'record_audio',
             'abandoned',
             ('record_upload_sessions',),
             entry_writers=(ABANDON_RECORD_PRODUCER,),
-            exit=Exit('sweeper', 'utils/batch_pipeline/record_seal_sweeper.py:sweep'),
+            exit=RECORD_REPAIR,
             note='Conditional per-token view: a conversation can also have live reconnect tokens. '
             'Producer token gains abandoned_at, not a successful-drain clear. '
             'record_producer_proof.producer_tokens_dead accepts finite abandoned_at >= process_started_at; '
@@ -506,7 +494,7 @@ STATES = (
             'record_audio_orphan',
             'capturing',
             ('record_upload_sessions',),
-            exit=Exit('sweeper', 'utils/batch_pipeline/record_seal_sweeper.py:sweep'),
+            exit=RECORD_REPAIR,
             deadline_exemption='No producer TTL: proven-dead repair needs scoped producer and retained-tail evidence; lead2 9d457c / 4bf62d',
             note='Conditional orphan view, not a new persisted phase: producer proven dead, complete retained-tail evidence, job-backed repair',
         ),
@@ -524,7 +512,7 @@ STATES = (
             'record_upload_failed',
             ('record_upload_failed',),
             exit=RECORD_REPAIR,
-            note='Worker proof repair can clear the bit; reconnect-only retry remains a freshtitles fix, no PR yet',
+            note='Recheck automatic recovery against the Go owner before retiring the Python repair worker.',
         ),
         row(
             'record_audio',

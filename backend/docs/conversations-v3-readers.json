@@ -424,11 +424,6 @@
     "disclosure": "storage_metadata_only",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
-  "backend/database/record_pending_repair.py:collection": {
-    "policy": "storage",
-    "disclosure": "storage_metadata_only",
-    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
-  },
   "backend/database/record_projection_rebuild.py:collection": {
     "policy": "storage",
     "disclosure": "storage_metadata_only",
@@ -443,11 +438,6 @@
     "policy": "storage",
     "disclosure": "storage_metadata_only",
     "reason": "Check only the retention marker on the owner-scoped capture in the transaction that promotes a waiting recovery or wakes a partial coordinator."
-  },
-  "backend/database/record_seal_worker.py:collection": {
-    "policy": "storage",
-    "disclosure": "storage_metadata_only",
-    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
   "backend/database/record_wal_duplicate.py:collection": {
     "policy": "storage",
@@ -535,11 +525,6 @@
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
   "backend/database/speaker_profile_authority.py:collection": {
-    "policy": "storage",
-    "disclosure": "storage_metadata_only",
-    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
-  },
-  "backend/database/stale_conversation_recovery.py:collection": {
     "policy": "storage",
     "disclosure": "storage_metadata_only",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -1029,11 +1014,6 @@
     "disclosure": "storage_metadata_only",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
-  "backend/utils/batch_pipeline/record_orphan_repair.py:collection": {
-    "policy": "both",
-    "disclosure": "storage_metadata_only",
-    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
-  },
   "backend/utils/batch_pipeline/record_projection_rebuild.py:collection": {
     "policy": "both",
     "disclosure": "shared_read_rule",
@@ -1042,31 +1022,6 @@
   "backend/utils/batch_pipeline/record_projection_rebuild.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "disclosure": "shared_read_rule",
-    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
-  },
-  "backend/utils/batch_pipeline/record_seal_cluster_repair.py:collection_group": {
-    "policy": "both",
-    "disclosure": "storage_metadata_only",
-    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
-  },
-  "backend/utils/batch_pipeline/record_seal_nojob.py:collection": {
-    "policy": "both",
-    "disclosure": "storage_metadata_only",
-    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
-  },
-  "backend/utils/batch_pipeline/record_seal_nojob.py:collection_group": {
-    "policy": "both",
-    "disclosure": "storage_metadata_only",
-    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
-  },
-  "backend/utils/batch_pipeline/record_seal_repair.py:collection": {
-    "policy": "both",
-    "disclosure": "storage_metadata_only",
-    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
-  },
-  "backend/utils/batch_pipeline/record_seal_sweeper.py:collection": {
-    "policy": "both",
-    "disclosure": "storage_metadata_only",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
   "backend/utils/batch_pipeline/record_wal_cleanup.py:collection": {
@@ -2283,5 +2238,20 @@
     "policy": "conversations",
     "disclosure": "shared_read_rule",
     "reason": "Check the matched prior meeting with whole generation disclosure before rendering its notes."
+  },
+  "backend/database/listen_reconnect_page.py:collection": {
+    "policy": "storage",
+    "disclosure": "storage_metadata_only",
+    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
+  "backend/database/record_job.py:collection": {
+    "policy": "storage",
+    "disclosure": "storage_metadata_only",
+    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
+  "backend/utils/batch_pipeline/record_registration.py:collection": {
+    "policy": "both",
+    "disclosure": "storage_metadata_only",
+    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   }
 }

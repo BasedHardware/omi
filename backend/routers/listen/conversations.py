@@ -30,7 +30,7 @@ from config.server_batch import generation_request as server_batch_generation_re
 from config.server_batch import continuation_language as server_batch_continuation_language
 from config.sync_lineage import sync_lineage_resolve_enabled
 from database.firestore_read_metrics import FirestoreReadSite
-from database.stale_conversation_recovery import get_stale_recovery_page
+from database.listen_reconnect_page import get_stale_recovery_page
 from utils.observability.demand_cohort import telemetry_call
 from utils.observability.stale_recovery import record_stale_recovery_outcome
 from models.conversation import Conversation

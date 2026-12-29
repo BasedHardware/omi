@@ -50,7 +50,6 @@ COLLECTION_PREFIXES = ('batch_pipeline_', 'sync_', 'stt_cap_holds')
 CALLER_PREFIXES = (
     'database.batch_pipeline_',
     'database.lifecycle_metrics_queries.',
-    'database.record_seal_worker.',
     'database.outbox_provider_stt.',
     'utils.batch_pipeline.',
     'utils.processing_backlog_worker.',
@@ -508,34 +507,6 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'every two minutes on the provider wake backstop',
         'Index vendor_hold.redrive_at and bound the page by the overdue redrive',
         '2791fa0bbef3485a289928868f3e718305a193a3f6794eec04804dd72ea4a4ca',
-    ),
-    'database.record_seal_worker.pending_page': _legacy(
-        'Legacy seal readiness depends on capture barrier checks after page',
-        64,
-        'record seal worker tick',
-        'Use native due record intake wake',
-        '36efb44fd6219aa259981a2f04ef8fd8c8977eb6342f79b946f7f48b7df66698',
-    ),
-    'utils.batch_pipeline.record_seal_cluster_repair.discover': _legacy(
-        'Bounded no-job scan examines recorded custody',
-        128,
-        'seal repair discovery pass',
-        'Use native seal-snapshot obligation',
-        'e13094fa201c06e0a40655dc31bdf9199b14d727cf6898fc9e9d0ec31575c845',
-    ),
-    'utils.batch_pipeline.record_seal_cluster_repair.discover_jobs.<locals>.page_for': _legacy(
-        'Legacy capture and enqueue branches remain while newer deadline qualifies',
-        128,
-        'seal repair discovery pass',
-        'Retire age-only repair queries after deadline coverage',
-        'fdf4526b74d1915d15d7afdd80e114a460759ecdce7bdd022626b2405a0c99a5',
-    ),
-    'utils.batch_pipeline.record_seal_sweeper.discover_pending': _legacy(
-        'Compatibility pending-state pass rechecks own deadline after selection',
-        32,
-        'serving recovery tick',
-        'Use native due seal repair clock',
-        'a47997770fc19dd5b18b8ee00855874ce558bc426cfed565097269115b95a08b',
     ),
     'utils.processing_backlog_worker._page': _legacy(
         'Hold cursor advances under a bounded recovery budget',

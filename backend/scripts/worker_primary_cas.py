@@ -13,7 +13,7 @@ import yaml
 
 PRIMARY = 'prod-omi-batch-pipeline-worker'
 NAMESPACE = 'prod-omi-backend'
-TARGETS = {PRIMARY: 'worker', PRIMARY + '-t4': 'worker', 'record-seal-worker': 'seal'}
+TARGETS = {PRIMARY: 'worker', PRIMARY + '-t4': 'worker'}
 ALLOWLIST = 'BATCH_PIPELINE_UID_ALLOWLIST'
 DEPTH = 'BATCH_PIPELINE_WORKER_PIPELINE_DEPTH'
 PINNED_IMAGE = re.compile(r'[^@\s]+@sha256:[0-9a-f]{64}')
@@ -28,7 +28,7 @@ def deployments(capture):
             raise ValueError('unexpected Deployment in capture')
         result[name] = item
     if result.keys() != TARGETS.keys():
-        raise ValueError('all three Deployment captures are required')
+        raise ValueError('both Deployment captures are required')
     return result
 
 
@@ -42,7 +42,7 @@ def preview(document):
         raise ValueError('expected the redacted primary-only preview')
     summary = json.loads(document['data']['comparison.json'])
     if summary.keys() != TARGETS.keys():
-        raise ValueError('preview must cover all three Deployments')
+        raise ValueError('preview must cover both Deployments')
     return summary
 
 

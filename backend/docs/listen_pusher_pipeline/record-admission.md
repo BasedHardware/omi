@@ -548,9 +548,7 @@ Keep the exact-ID file private (0600); do not publish it or exception text.
 
 **Producer engines and proof coverage (contract 2, pushd custody C0).** A token's `producer_engine` names its writer: absent means the
 Python pusher, `pushd` means the Go pushd, and any other value is never dead. A proof releases a token by pod absence or restart only when
-the reader that built its single LIST recorded that the query covered that engine. `read_producer_pod_proof` (the sweeper and cluster
-repair) queries `app.kubernetes.io/name=pusher` by default and `app.kubernetes.io/name in (pusher,pushd)` only under
-`RECORD_PRODUCER_PROOF_COVERAGE=pusher,pushd` (chart value `recordProducerProof.coverage`; any other value refuses). File proofs, including
+the reader that built its single LIST recorded that the query covered that engine. The partial-record path retains the producer proof predicate. File proofs, including
 the operator file above, cover `pusher` only and always hold a pushd token; run the operator scripts only from a checkout whose probe passes
 (`.github/scripts/admit_producer_proof.py contract --source backend --probe .github/scripts/producer_proof_contract_probe.py`).
 
@@ -561,7 +559,7 @@ image job checks both pins. If a target fails, use an attested compatible digest
 
 Keep worker coverage at `pusher` through floor enforcement. On a subsequent worker train, Release can enable dual coverage after checking
 the index and producer labels. Confirm the running repair and sweeper settings, a successful repair and a complete LIST covering both
-populations before considering pushd's separate `recordProducerProofCoverage` serve gate. Narrowing coverage holds pushd tokens on
+ Narrowing coverage holds pushd tokens on
 contract 2. Follow the inventory gate below before retiring dual coverage.
 
 **Pushd rollback inventory (custody C2).** Release first routes capture back to Python, confirms that the pushd Deployment has zero desired

@@ -336,7 +336,7 @@ def test_retained_reads_report_the_consumer_not_the_shared_generator(monkeypatch
         ('utils.sync.playback', 'playback'),
         ('utils.batch_pipeline.live', 'admission'),
         ('utils.batch_pipeline.record_retry_audio', 'retry'),
-        ('utils.batch_pipeline.record_orphan_repair', 'repair'),
+        ('utils.batch_pipeline.record_gap_fill', 'repair'),
         ('utils.batch_pipeline.no_speech', 'close'),
         ('utils.batch_pipeline.recording_coverage', 'late_upload'),
         ('utils.batch_pipeline.record_retained_ack', 'ack'),
@@ -369,7 +369,6 @@ def test_regional_metadata_attempts_have_fixed_purposes(monkeypatch, module, pur
     'consumer,purpose',
     [
         ('utils.batch_pipeline.live', 'admission'),
-        ('utils.batch_pipeline.record_seal_repair', 'repair'),
         ('utils.batch_pipeline.record_lease_append', 'repair'),
     ],
 )

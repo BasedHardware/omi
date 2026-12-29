@@ -26,7 +26,11 @@ from config.capture_retention import RETAINED_AT
 from database import record_repair_hold as repair_hold
 from database import record_pause_custody as custody
 from config.record_wal_storage import canonical_regional_bucket
-from config.go_batch import external_native_record_candidate, protected_native_record_enabled
+from config.go_batch import (
+    external_native_record_candidate,
+    external_native_record_enabled,
+    protected_native_record_enabled,
+)
 from config.refactor_modes import default_on
 from utils.other.audio_frame_table import admission_frames
 from utils.other.raw_audio import WAL_FORMAT
@@ -82,7 +86,7 @@ from config.batch_pipeline import (
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
 from utils.batch_pipeline import go_native_record, live_receipt_overlap
-from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route, paid_vendor_language
+from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
 from utils.batch_pipeline.route_selection import vendor_tier
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
@@ -381,9 +385,7 @@ def register_recording(
     # copy a BYOK claim from the conversation or persist any key material.
     from utils.byok import get_byok_uid, has_validated_byok_keys
 
-    validated_byok = (
-        has_validated_byok_keys() and get_byok_uid() == uid and go_native_record.external_native_record_enabled(uid)
-    )
+    validated_byok = has_validated_byok_keys() and get_byok_uid() == uid and external_native_record_enabled(uid)
 
     def commit(tx):
         previous = tx.get('jobs', segment)
@@ -460,7 +462,6 @@ def retained_record_units(
     diagnostics=None,
     partial=False,
     decoded_tail=None,
-    sweep_downloads=None,
     record_source_proof=False,
     unit_seconds=3600,
 ) -> Generator[tuple[float, float, list[dict[str, Any]]], None, None]:
@@ -538,8 +539,6 @@ def retained_record_units(
                 ):
                     fragment_memo = ReadMemo(max_bytes=4 * 1024 * 1024)
                 options = {'frames': frames_table} if frames_table is not None else {}
-                if sweep_downloads is not None:
-                    options['pending_download'] = sweep_downloads.take(index, private_cloud_sync_bucket, allowed)
                 pcm = read_reference(
                     client,
                     ref,
@@ -874,27 +873,15 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # before any listing or download. No I/O unless the row or owner is marked.
     _admission_stage.set('resume')
     go_outcome = await go_native_record.resume(store, pending, current, now=now, python_admission=python_admission)
-    # Only a fence resume() proved terminal may be replaced by route(); never one read later.
-    go_terminal = {}
     handback = None
     handback_state = None
     if go_outcome and go_outcome.get('outcome') == 'go_handback':
         handback = go_outcome['fence']
         handback_state = go_outcome['observed']
     elif go_outcome is not None:
-        if go_outcome.get('outcome') != go_native_record.REROUTE:
-            return go_outcome
-        go_terminal = {
-            'verified_terminal_handle': go_outcome['verified_terminal_handle'],
-            'verified_terminal_token': go_outcome['verified_terminal_token'],
-        }
-    # Python admission without serving's supervise() would strand; skip all audio I/O for rows Go cannot take.
+        return go_outcome
     if not python_admission:
-        if current.get('record_audio_partial'):
-            raise ValueError(PYTHON_SERVING_OFF)
-        if not await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
-            go_native_record.observe_caller_skip()
-            raise ValueError(PYTHON_SERVING_OFF)
+        raise ValueError(PYTHON_SERVING_OFF)
     client = await run_blocking(storage_executor, create_storage_client)
     bucket = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
     artifacts = create_artifact_store(store, client, bucket, os.getenv('ENCRYPTION_SECRET', '').encode())
@@ -931,7 +918,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     chunks = await run_blocking(storage_executor, list_admission_chunks)
     if raw_gaps:
         # Only Python continues a partial recording, and only one that Go never took.
-        if not python_admission or handback is not None or go_terminal or not partial_records_enabled():
+        if not python_admission or handback is not None or not partial_records_enabled():
             raise record_raw_gaps.refusal(raw_gaps)
         finishes = (row.get('finished_at'), current.get('finished_at'))
         record_raw_gaps.require_settled(pending, finishes, chunks, raw_gaps, now=now)
@@ -958,34 +945,6 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
     finishes = row.get('finished_at'), current.get('finished_at')
-    direct = (
-        not raw_gaps
-        and handback is None
-        and go_native_record.declared_server_batch_native_record_enabled()
-        and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal))
-    )
-    if direct:
-        _admission_stage.set('native')
-        go_outcome = await go_native_record.route(
-            store,
-            pending,
-            current,
-            None,
-            None,
-            retained_tail={
-                'inventory': go_native_record.inventory_digest(chunks, private_cloud_sync_bucket),
-                'strict_overlap': not overlap_trim_enabled(),
-                'snapshot': finishes[0].timestamp() if finishes[0] is not None else 0,
-                'current': finishes[1].timestamp() if finishes[1] is not None else 0,
-            },
-            untrusted_pin=untrusted_pin,
-            now=now,
-            provider_finish=finish_route is not None,
-            paid_vendor=paid_vendor_language(row.get('language'), tier),
-            **go_terminal,
-        )
-        if go_outcome is not None:
-            return go_outcome
     tail_fingerprint = _tail_refusal_fingerprint(chunks, *finishes, *raw_gaps)
     if default_on('RECORD_READ_CUT_ENABLED') and not raw_gaps:
         _admission_stage.set('tail')
@@ -1051,30 +1010,6 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             raise record_raw_gaps.refusal(raw_gaps, code=refused)
         record_raw_gaps.admitted(raw_gaps)
         return {'outcome': 'partial'}
-    if not direct and handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
-        allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
-        owner_key_bytes = artifacts.key_for_owner(uid)
-        _admission_stage.set('native')
-        go_outcome = await go_native_record.route(
-            store,
-            pending,
-            current,
-            units,
-            lambda ref: read_reference(
-                client, ref, uid, conversation_id, allowed, owner_key_bytes, source_metadata=True
-            ),
-            untrusted_pin=untrusted_pin,
-            now=now,
-            provider_finish=finish_route is not None,
-            paid_vendor=paid_vendor_language(row.get('language'), tier),
-            **go_terminal,
-        )
-        if go_outcome is not None:
-            return go_outcome
-    else:
-        go_native_record.observe_caller_skip()
-    if not python_admission:
-        raise ValueError(PYTHON_SERVING_OFF)
     from utils.batch_pipeline.language_receipt import auto_language_cohort
 
     receipt_enabled = untrusted_pin or auto_language_cohort(

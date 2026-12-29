@@ -16,7 +16,7 @@ from google.cloud import firestore
 import pytest
 
 from database import _client, conversation_finalization_jobs as jobs
-from database import stale_conversation_recovery as recovery
+from database import listen_reconnect_page as recovery
 from utils.conversations import lifecycle
 from routers.listen import conversations as live
 

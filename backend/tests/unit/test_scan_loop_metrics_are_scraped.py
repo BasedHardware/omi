@@ -60,5 +60,3 @@ def test_a_private_registry_can_carry_every_scan_loop_collector():
 def test_private_registry_workloads_register_the_scan_loop_collectors():
     worker = (BACKEND / 'diarizer' / 'batch_pipeline_runtime.py').read_text(encoding='utf-8')
     assert 'SCAN_LOOP_COLLECTORS' in worker.split('def health_server', 1)[1]
-    seal = (BACKEND / 'utils' / 'batch_pipeline' / 'record_seal_worker.py').read_text(encoding='utf-8')
-    assert 'SCAN_LOOP_COLLECTORS' in seal.split('class Metrics', 1)[1]

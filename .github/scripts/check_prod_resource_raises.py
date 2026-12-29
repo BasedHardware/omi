@@ -311,6 +311,7 @@ def render(chart):
             args += [
                 '--set',
                 'appIntegrations.authorizationApproved=true,appIntegrations.headroomApproved=true',
+                # Base charts before SCA-11601 PR-8b refuse live custody without it; newer charts ignore it.
                 '--set-string',
                 r'recordProducerProofCoverage=pusher\,pushd',
                 '--set',

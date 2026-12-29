@@ -52,22 +52,21 @@ class Fixture(unittest.TestCase):
 
 class Contract(Fixture):
     def test_workflows(self):
-        for seal in (True, False):
-            roll = gate.parse(inputs(seal))
-            workflow = yaml.safe_load((ROOT / roll.workflow).read_text())
-            mode = gate.SEAL if seal else gate.MESSAGING
-            self.assertIn(mode, workflow[True]["workflow_dispatch"]["inputs"]["mode"]["options"])
-            job = workflow["jobs"][mode]
-            self.assertEqual(job["environment"], "prod")
-            self.assertEqual(job["steps"][0]["with"]["ref"], "${{ github.workflow_sha }}")
-            self.assertEqual(job["steps"][1]["uses"], "./.github/actions/side-service-image")
-            self.assertEqual(job["steps"][1]["with"]["project_id"], "${{ vars.RUNTIME_GCP_PROJECT_ID }}")
-            self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
-            if seal:
-                for other in ("batch-worker-provenance", "deploy"):
-                    self.assertIn(f"inputs.mode != '{mode}'", workflow["jobs"][other]["if"])
-            else:
-                self.assertIn("deploy-backend-cloud-run-prod", workflow["concurrency"]["group"])
+        # The record-seal mode retired with its Deployment; only the messaging lane is dispatchable.
+        roll = gate.parse(inputs(False))
+        workflow = yaml.safe_load((ROOT / roll.workflow).read_text())
+        mode = gate.MESSAGING
+        self.assertIn(mode, workflow[True]["workflow_dispatch"]["inputs"]["mode"]["options"])
+        job = workflow["jobs"][mode]
+        self.assertEqual(job["environment"], "prod")
+        self.assertEqual(job["steps"][0]["with"]["ref"], "${{ github.workflow_sha }}")
+        self.assertEqual(job["steps"][1]["uses"], "./.github/actions/side-service-image")
+        self.assertEqual(job["steps"][1]["with"]["project_id"], "${{ vars.RUNTIME_GCP_PROJECT_ID }}")
+        self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
+        self.assertIn("deploy-backend-cloud-run-prod", workflow["concurrency"]["group"])
+        seal = yaml.safe_load((ROOT / gate.parse(inputs(True)).workflow).read_text())
+        self.assertNotIn(gate.SEAL, seal["jobs"])
+        self.assertNotIn(gate.SEAL, seal[True]["workflow_dispatch"]["inputs"]["mode"]["options"])
 
     def test_reject_mixed_or_unpinned_inputs(self):
         for seal in (True, False):

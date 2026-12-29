@@ -1,12 +1,13 @@
 # Image-only production dispatches
 
-Both modes start disabled. Before enabling either lane, verify the existing production deployer has
+The record-seal lane was retired by SCA-11601 PR-8b; the seal steps below are historical.
+
+The messaging mode starts disabled. Before enabling it, verify the existing production deployer has
 registry read access and the resource-specific access below. Keep the caller's service switch off
 until the relevant Actions mode has landed on main. Never fall back to a local writer.
 
 | Target | Existing workflow and required inputs | Production variable | Required resource access |
 | --- | --- | --- | --- |
-| Record seal | `gcp_diarizer.yml`, `mode=record-seal-image-only`, `service=batch-pipeline-worker`, `branch=<target_sha>` | `RECORD_SEAL_IMAGE_ENABLED` | Read the primary and seal Deployments, pods and HPAs, watch rollout and patch only the seal Deployment |
 | Messaging maintenance | `gcp_backend.yml`, `mode=messaging-image-only`, `requested_by=deployer`, `release_sha=<target_sha>` | `MESSAGING_IMAGE_ENABLED` | Get and update the existing Job, validate both documents, read the operation and act as its runtime identity |
 
 Use `ref=main`, `environment=prod`, and the workflow defaults for all other inputs except

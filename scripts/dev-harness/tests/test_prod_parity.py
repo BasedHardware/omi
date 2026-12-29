@@ -347,11 +347,11 @@ def test_report_without_a_snapshot_says_what_the_source_is(monkeypatch, tmp_path
 
 def test_a_worker_that_exited_is_reported_not_counted_as_running(monkeypatch, tmp_path):
     cfg = _cfg(monkeypatch, tmp_path)
-    # The manifest holds live processes only: the seal worker's record is already gone.
+    # The manifest holds live processes only: the batch worker's record is already gone.
     records = [{"service": "scheduler", "pid": os.getpid()}, {"service": "task-queue", "pid": 2_000_000_000}]
     planned = [
         parity_stack.Process(name, ["python"], tmp_path, 0)
-        for name in ("svc-sync", "task-queue", "scheduler", "record-seal-worker")
+        for name in ("svc-sync", "task-queue", "scheduler", "batch-worker-1")
     ]
     monkeypatch.setattr(cli, "_process_records", lambda _cfg: records)
     monkeypatch.setattr(
@@ -360,9 +360,9 @@ def test_a_worker_that_exited_is_reported_not_counted_as_running(monkeypatch, tm
     monkeypatch.setattr(parity_stack, "processes", lambda _cfg: planned)
 
     exited = cli._exited_prod_parity_processes(cfg)
-    assert [item.split(":")[0] for item in exited] == ["task-queue", "record-seal-worker"]
-    assert "record-seal-worker.log" in exited[1]
-    assert cli._service_health(cfg, "record-seal-worker") == (False, "not running")
+    assert [item.split(":")[0] for item in exited] == ["task-queue", "batch-worker-1"]
+    assert "batch-worker-1.log" in exited[1]
+    assert cli._service_health(cfg, "batch-worker-1") == (False, "not running")
     assert cli._service_health(cfg, "task-queue") == (False, "not running")
     assert cli._service_health(cfg, "scheduler") == (True, "running")
 

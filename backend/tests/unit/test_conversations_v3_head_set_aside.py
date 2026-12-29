@@ -21,7 +21,6 @@ from tests.unit.test_conversations_v3_size_quarantine import (
     lease,
     owner,
     pending,
-    set_sweep_clock,
 )  # noqa: F401
 from tests.unit.test_conversations_v3_sync_repeats import LIVE_LINE, NOW, T0, seg, shown
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
@@ -799,23 +798,6 @@ async def test_a_recording_that_turns_up_over_a_set_aside_heads_time_is_never_pl
         before[2],
     )
     assert rows[C + 'b']['v3_pending'] is True and rows[C + 'c']['v3_pending'] is True
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('switch', ['on', 'off'])
-async def test_the_sweep_wakes_an_owner_for_a_set_aside_head_only_with_the_switch_off(frozen, monkeypatch, switch):
-    rows = frozen.rows
-    monkeypatch.setenv('CONVERSATIONS_V3_HEAD_SET_ASIDE', switch)
-    monkeypatch.setattr(service, 'python_owns_finalization', lambda row: True)
-    rows[LEASE].update({**hold('a'), WHY: {'a': BUDGET}})
-    rows[C + 'c']['v3_pending'] = False
-    # On: the head is all that is left and it is held. Off (rollback): it is owed like any other at once.
-    set_sweep_clock(monkeypatch)
-    assert await service.sweep() == (0 if switch == 'on' else 1)
-    assert len(frozen.wakes) == (0 if switch == 'on' else 1)
-    rows[C + 'c']['v3_pending'] = True
-    frozen.wakes.clear()
-    assert await service.sweep() == 1 and len(frozen.wakes) == 1
 
 
 @pytest.mark.asyncio

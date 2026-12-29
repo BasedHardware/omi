@@ -877,13 +877,6 @@ def test_terminal_success_alert_exemption_cannot_hide_debt():
         assert_clause(replace(row, alert_required=False), 'dwell_alert')
 
 
-def test_automatic_upload_failure_repair_is_a_green_source_control():
-    row = next(row for row in STATES if row.key == 'record_audio:record_upload_failed')
-    assert_clause(row, 'automatic_exit')
-    repair = function_source('utils/batch_pipeline/record_seal_cluster_repair.py:repair_one')
-    assert 'repair_upload_failed=True' in repair
-
-
 def test_capacity_abandonment_declares_conditional_exit_and_honest_repair_gaps():
     rows = {row.key: row for row in STATES}
     live, abandoned = rows['record_audio:capturing'], rows['record_audio:abandoned']
