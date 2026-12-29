@@ -391,14 +391,16 @@ async def test_first_names_come_before_rewrites(strict, card, redis, monkeypatch
     assert row['structured']['title'] == NAME[0] and live.early_overview(UID, row) == NAME[1]
 
     # A first name still goes through.
+    held = deepcopy(row)
     strict.rows[path(CID)] = make_card()
     await tasks.early_name(request(strict.rows[path(CID)]), 0)
     assert len(calls) == 2 and strict.rows[path(CID)]['structured']['title'] == NAME[0]
 
-    # Once there is budget again, the next new words bring the held rewrite.
+    # Once there is budget again, the next new word brings the held rewrite.
+    strict.rows[path(CID)] = held
     redis.flushall()
-    state = await add_words(strict, 20)
-    assert (state['words'], len(calls)) == (40, 3)
+    state = await add_words(strict, 1)
+    assert (state['words'], len(calls)) == (41, 3)
 
     # At the full limit neither gets a task or a model call.
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.invalid')
