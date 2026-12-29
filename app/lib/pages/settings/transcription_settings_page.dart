@@ -212,18 +212,17 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       _omiParakeet = !_useCustomStt && SharedPreferencesUtil().transcriptionModel == 'parakeet';
       _selectedProvider = activeConfig.provider == SttProvider.omi ? SttProvider.openai : activeConfig.provider;
 
-      // Load all provider configs from preferences
       _loadAllProviderConfigs();
 
-      // If current provider has no saved config but active config matches, use it
-      if (_configsPerProvider[_selectedProvider] == null && activeConfig.provider == _selectedProvider) {
+      // Both OpenAI presets now share a slot. Keep the active credentials and
+      // audio-sharing choice even if a different OpenAI preset was saved.
+      if (activeConfig.provider == _selectedProvider &&
+          (_selectedProvider == SttProvider.openai || _configsPerProvider[_selectedProvider] == null)) {
         _configsPerProvider[_selectedProvider] = activeConfig;
       }
 
-      // Populate UI from current provider's config
       _populateUIFromConfig(_configsPerProvider[_selectedProvider]);
 
-      // Initialize JSON configs for all providers
       _initializeJsonConfigs();
 
       // Auto-expand advanced if current provider has modified configs
@@ -238,7 +237,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       if (provider != SttProvider.omi) {
         final savedConfig = SharedPreferencesUtil().getConfigForProvider(provider);
         if (savedConfig != null) {
-          _configsPerProvider[provider] = savedConfig;
+          _configsPerProvider.putIfAbsent(savedConfig.provider, () => savedConfig);
         }
       }
     }
@@ -270,7 +269,8 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
 
     // Restore JSON configs if customized
     if (config != null) {
-      final hasCustomRequest = config.requestType != null ||
+      final hasCustomRequest = (config.provider == SttProvider.openaiDiarize && config.url != null) ||
+          config.requestType != null ||
           config.headers != null ||
           config.params != null ||
           config.audioFieldName != null;
