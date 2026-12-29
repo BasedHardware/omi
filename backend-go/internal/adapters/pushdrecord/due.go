@@ -1,0 +1,268 @@
+package pushdrecord
+
+import (
+	"context"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+// RecoveryBlocked includes expired backoffs. Time alone doesn't release a parked head.
+func RecoveryBlocked(lease map[string]any) bool {
+	for _, k := range []string{"v3_blocked_count", "v3_blocked_reason", "v3_blocked_since", "v3_backoff_until", "v3_blocked_head", "v3_size_quarantine", "v3_set_aside_reason", "paused", "guarded"} {
+		if truthy(lease[k]) {
+			return true
+		}
+	}
+	return false
+}
+
+func protected(f row) bool {
+	return !eligible(f) || truthy(f["deleted"]) || truthy(f["is_deleted"]) || truthy(f["is_locked"]) || truthy(f["sync_merged_into"]) || f["data_protection_level"] == "private" || truthy(f["deleted_spans"]) || f["retained_without_transcription_at"] != nil
+}
+
+// Guard reads the lease and every retained deletion marker in the write transaction.
+// An incomplete history, missing clocks or an overfull page cannot authorize recovery.
+func Guard(tx *docstore.Tx, uid string, f map[string]any) (bool, error) {
+	if protected(f) {
+		return false, nil
+	}
+	_, hold, e := readRow(tx, "legal_holds", uid)
+	if e != nil || hold != nil && hold["active"] != false {
+		return false, e
+	}
+	if _, e = recoveryGeneration(tx, uid, f); e != nil {
+		return false, e
+	}
+	_, lease, e := readRow(tx, "users", uid, "conversation_v3_leases", "builder")
+	if e != nil || RecoveryBlocked(lease) {
+		return false, e
+	}
+	user, e := docstore.Doc("users", uid)
+	if e != nil {
+		return false, e
+	}
+	markers, e := tx.ScanChildren(user, docstore.GroupScan{Collection: "deleted_conversations", Fields: []string{"started_at", "finished_at", "deleted_at", "has_merged_sources"}, Limit: 501})
+	if e != nil || len(markers) > 500 {
+		return false, e
+	}
+	return clearSpan(f, markers), nil
+}
+
+func clearSpan(f row, markers []docstore.ScanRow) bool {
+	start, end := timestamp(f["started_at"]), timestamp(f["finished_at"])
+	if start <= 0 || end < start {
+		return false
+	}
+	for _, m := range markers {
+		lo, hi := timestamp(m.Fields["started_at"]), timestamp(m.Fields["finished_at"])
+		if hi == 0 {
+			hi = timestamp(m.Fields["deleted_at"])
+		}
+		if lo <= 0 || hi < lo || truthy(m.Fields["has_merged_sources"]) || lo <= end && hi >= start {
+			return false
+		}
+	}
+	return true
+}
+
+func tailEnd(f row, uid, cid string) float64 {
+	files, _ := f["audio_files"].([]any)
+	var end float64
+	for _, v := range files {
+		file, _ := v.(row)
+		if file["uid"] != uid || file["conversation_id"] != cid || !truthy(file["id"]) {
+			continue
+		}
+		spans, _ := file["chunk_spans"].([]any)
+		for _, raw := range spans {
+			span, _ := raw.(row)
+			if start, stop := timestamp(span["start"]), timestamp(span["end"]); start > 0 && stop > start {
+				end = max(end, stop)
+			}
+		}
+	}
+	return end
+}
+
+func decideDue(f row, uid, cid string, p PodProof, now time.Time, bytes int64) string {
+	if f == nil {
+		return "missing"
+	}
+	if f["record_seal_engine"] != "go" || protected(f) || truthy(f[partialField]) || truthy(f["record_upload_failed"]) {
+		return "held"
+	}
+	end := timestamp(f["finished_at"])
+	if end <= 0 || end > epoch(p.At)-300 || !p.stopped(f, now) {
+		return "live"
+	}
+	if f["record_lane_owner"] == "batch_live_v1" {
+		tail := tailEnd(f, uid, cid)
+		if tail <= 0 {
+			return "missing"
+		}
+		if tail < end {
+			if epoch(now)-end >= 86400 {
+				return "partial"
+			}
+			return "waiting"
+		}
+		return "sealed"
+	}
+	if f["status"] != "in_progress" || f["record_lane_owner"] == "batch_sync_v1" {
+		return "held"
+	}
+	segments, ok := f["transcript_segments"].([]any)
+	if !ok && f["transcript_segments"] != nil {
+		return "held"
+	}
+	if len(segments) > 0 {
+		return "words_saved"
+	}
+	if bytes == 0 && !truthy(f["audio_files"]) && !truthy(f["server_batch_audio_received"]) && number(f["audio_bytes"]) == 0 {
+		return "no_audio"
+	}
+	return "missing"
+}
+
+// RecoverDue never deletes an object or a claim. Only this owner's exact
+// tombstone can cancel an obligation. Missing documents stay due.
+func (s Store) RecoverDue(ctx context.Context, uid, cid string, bytes int64, p PodProof, chase bool) (string, error) {
+	var result string
+	e := s.Docs.Fenced(ctx, owner(uid), uid, func(tx *docstore.Tx) error {
+		result = "held"
+		if s.Config.Held.contains(uid, cid) {
+			return nil
+		}
+		_, deleted, e := readRow(tx, "users", uid, "deleted_conversations", cid)
+		if e != nil {
+			return e
+		}
+		if deleted != nil {
+			switch deleted["delete_scope"] {
+			case "conversation", "with_memories", "everything":
+				result = "erased"
+			}
+			return nil
+		}
+		ref, f, e := readRow(tx, "users", uid, "conversations", cid)
+		if e != nil {
+			return e
+		}
+		if f == nil {
+			result = "missing"
+			return nil
+		}
+		ok, e := Guard(tx, uid, f)
+		if !ok || e != nil {
+			return e
+		}
+		gen, e := recoveryGeneration(tx, uid, f)
+		if e != nil {
+			return e
+		}
+		now := s.Clock.Now()
+		if chase {
+			return chaseCard(tx, ref, uid, f, now, &result)
+		}
+		ext, _ := f["external_data"].(row)
+		if sid, ok := ext["recording_session_id"].(string); ok && sid != "" {
+			_, session, e := readRow(tx, "users", uid, "recording_sessions", sid)
+			if e != nil || session["conversation_id"] != cid || timestamp(session["lease_expires_at"]) <= 0 || timestamp(session["lease_expires_at"]) >= epoch(p.At) {
+				return e
+			}
+		}
+		result = decideDue(f, uid, cid, p, now, bytes)
+		patch := row{}
+		switch result {
+		case "partial":
+			finish, ok := f["finished_at"].(time.Time)
+			if !ok {
+				return ErrSchema
+			}
+			mark, e := partialMark(nil, finish, int64(number(f[revisionField])), epoch(now))
+			if e != nil {
+				return e
+			}
+			patch[partialField] = mark
+		case "words_saved", "no_audio", "sealed":
+			patch["status"] = "completed"
+			patch["go_record_chase"] = true
+			patch[closedField] = true
+			updateSessions(f, patch, row{})
+			if !truthy(f[closedField]) {
+				patch["record_sealed_at"] = epoch(now)
+			}
+			if result == "sealed" {
+				if !s.validStage() {
+					return ErrSchema
+				}
+				if e = s.registerDue(tx, uid, cid, f, gen, epoch(now)); e != nil {
+					return e
+				}
+				if truthy(f[closedField]) && !truthy(f[sessionsField]) {
+					return nil
+				}
+			} else if result == "words_saved" {
+				patch["v3_pending"] = true
+				patch["recording"] = true
+				patch["has_content"] = true
+			} else {
+				patch["has_content"] = false
+				patch["record_transcription_empty"] = true
+			}
+		default:
+			return nil
+		}
+		if quiet(f, now) {
+			patch["v3_quiet_repair"] = true
+		}
+		if !p.Fresh(s.Clock.Now()) {
+			return ErrRecord
+		}
+		return updateRecording(tx, ref, uid, cid, patch)
+	})
+	return result, e
+}
+
+func quiet(f row, now time.Time) bool { return epoch(now)-timestamp(f["finished_at"]) > 86400 }
+
+func chaseCard(tx *docstore.Tx, ref docstore.Ref, uid string, f row, now time.Time, result *string) error {
+	if f["recording"] != true || f["status"] != "completed" || truthy(f[sessionsField]) || f["record_seal_engine"] == "python" {
+		return nil
+	}
+	claims, _ := f["claims"].([]any)
+	if len(claims) > 100 {
+		return nil
+	}
+	complete := len(claims) > 0 && !truthy(f["v3_pending"])
+	for _, v := range claims {
+		claim, _ := v.(row)
+		id, _ := claim["conversation_id"].(string)
+		if id == "" {
+			return nil
+		}
+		_, gone, e := readRow(tx, "users", uid, "deleted_conversations", id)
+		if e != nil || gone != nil {
+			return e
+		}
+		_, card, e := readRow(tx, "users", uid, "conversations", id)
+		if e != nil || protected(card) {
+			return e
+		}
+		complete = complete && card["v3_notes_written"] == true && timestamp(card["summary_covers_through"]) >= timestamp(f["finished_at"])
+	}
+	if complete {
+		*result = "visible"
+		return nil
+	}
+	*result = "chase"
+	patch := row{"go_record_chase": true}
+	if quiet(f, now) {
+		patch["v3_quiet_repair"] = true
+	}
+	if len(claims) == 0 {
+		patch["v3_pending"] = true
+	}
+	return tx.Update(ref, patch)
+}

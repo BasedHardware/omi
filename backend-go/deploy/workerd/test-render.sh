@@ -413,3 +413,7 @@ if verify '<no value>' "$fixture_commit"; then echo 'verify-image accepted a leg
 if verify '' ''; then echo 'verify-image accepted an image with neither label' >&2; exit 1; fi
 
 echo 'workerd chart render and release identity checks passed'
+
+[[ "$disabled" != *-producer-pods* && "$disabled" != *'automountServiceAccountToken: true'* ]]
+proof=$(render --set-string GO_RECORD_SEAL=true)
+[[ "$proof" == *'kind: RoleBinding'* && "$proof" == *'resources: ["pods"]'* && "$proof" == *'verbs: ["list"]'* && "$proof" == *'automountServiceAccountToken: true'* ]]

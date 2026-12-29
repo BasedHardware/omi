@@ -83,6 +83,7 @@ spec:
           readinessProbe:
             httpGet: {path: /metrics, port: metrics}
           env:
+            - {name: GO_RECORD_SEAL, value: {{ .Values.GO_RECORD_SEAL | quote }}}
             - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
             - {name: NVIDIA_VISIBLE_DEVICES, value: "void"}
             - {name: HOME, value: /tmp}

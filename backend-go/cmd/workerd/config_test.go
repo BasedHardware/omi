@@ -249,9 +249,10 @@ func TestPostFenceStallCannotBeSetOutsideTheDevProject(t *testing.T) {
 func TestRecordingKillSwitch(t *testing.T) {
 	for value, want := range map[string]bool{"": true, "unknown": true, "false": false, "0": false, "on": true} {
 		env := fixtureEnv()
+		env["GO_RECORD_SEAL"] = value
 		env["GO_RECORDING_SHADOW"] = value
 		cfg, err := readConfig(envLookup(env), false)
-		if err != nil || cfg.recordingShadow != want {
+		if err != nil || cfg.recordingSeal != want || cfg.recordingShadow != want {
 			t.Fatalf("shadow=%q: observe=%t err=%v", value, cfg.recordingShadow, err)
 		}
 	}

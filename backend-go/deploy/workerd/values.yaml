@@ -1,3 +1,4 @@
+GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
 environment: dev
 image:

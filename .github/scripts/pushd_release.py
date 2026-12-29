@@ -96,6 +96,7 @@ def preflight(receipt):
             and worker["image"] == receipt["proof_images"][name]
             and flags.get(prefix + "_ENABLED") == "true"
             and flags.get(prefix + "_MODE") == "apply"
+            and flags.get("GO_RECORD_SEAL", "false") == "false"
             and flags.get("RECORD_PRODUCER_PROOF_COVERAGE") == "pusher,pushd",
             f"{name} lacks pinned dual producer proof",
         )

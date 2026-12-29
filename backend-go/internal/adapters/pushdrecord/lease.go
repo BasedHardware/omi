@@ -106,3 +106,60 @@ func (s Store) clocks(token row, fields row, seconds float64) (signal, expiry fl
 func lapsed(now, signal, expiry, seconds float64) bool {
 	return signal > 0 && now > expiry && now-signal > seconds
 }
+
+// PodProof is one complete namespace snapshot. At precedes the LIST request.
+type PodProof struct {
+	At      time.Time
+	Present map[string]bool
+}
+
+func (p PodProof) Fresh(now time.Time) bool {
+	return len(p.Present) > 0 && !p.At.After(now) && now.Sub(p.At) < 15*time.Second
+}
+
+func (p PodProof) stopped(f row, now time.Time) bool {
+	if !p.Fresh(now) {
+		return false
+	}
+	nested, _ := f["listen_batch_producer"].(row)
+	for _, m := range []row{f, nested} {
+		for _, k := range []string{"lease_expires_at", "deadline_at", "last_heartbeat_at", "heartbeat_at", "last_signal_at"} {
+			if raw := m[k]; raw != nil && (timestamp(raw) <= 0 || timestamp(raw) >= epoch(p.At)-300) {
+				return false
+			}
+		}
+	}
+	tokens, err := uploadSessions(f)
+	if err != nil {
+		return false
+	}
+	if len(tokens) == 0 {
+		// Streaming producers have no upload token. Require their own identity.
+		if f["record_audio_closed"] == true && f["status"] == "completed" {
+			return true
+		}
+		tokens = row{"stream": f}
+	}
+	for _, v := range tokens {
+		t, ok := v.(map[string]any)
+		if t["producer_engine"] != nil && t["producer_engine"] != "pushd" && t["producer_engine"] != "pusher" {
+			return false
+		}
+		pod, _ := t["pod"].(string)
+		started := timestamp(t["process_started_at"])
+		if !ok || pod == "" || p.Present[pod] || started <= 0 || started >= epoch(p.At) {
+			return false
+		}
+		for _, m := range []row{f, t} {
+			for _, key := range []string{"last_signal_at", "heartbeat_at", "last_heartbeat_at", "server_batch_audio_end"} {
+				if raw := m[key]; raw != nil && (timestamp(raw) <= 0 || timestamp(raw) >= epoch(p.At)-300) {
+					return false
+				}
+			}
+			if raw := m["lease_expires_at"]; raw != nil && (timestamp(raw) <= 0 || timestamp(raw) >= epoch(p.At)) {
+				return false
+			}
+		}
+	}
+	return true
+}

@@ -26,7 +26,7 @@ import (
 const gateAbandoned queue.Cause = "gate_abandoned"
 
 type config struct {
-	recordingShadow                      bool
+	recordingSeal, recordingShadow       bool
 	syncJobs                             http.Handler
 	sessionHandler                       http.Handler
 	policy                               queue.Config
@@ -121,6 +121,8 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 }
 
 func (c *config) readWorkerConfig(lookup lookupEnv) error {
+	seal, _ := lookup("GO_RECORD_SEAL")
+	c.recordingSeal = captureconfig.DefaultOn(seal)
 	shadow, _ := lookup("GO_RECORDING_SHADOW")
 	c.recordingShadow = captureconfig.DefaultOn(shadow)
 	c.firestoreProject, _ = lookup("FIRESTORE_PROJECT")

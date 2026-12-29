@@ -132,7 +132,7 @@ func canAdvance(r Row, f Fact) bool {
 	}
 	switch f.State {
 	case Open:
-		return r.State == ""
+		return r.State == "" || f.Engine == "go" && r.WordsRev == 0 && (r.State == Sealed || r.State == Open && r.Engine != "go")
 	case Sealed:
 		return r.WordsRev == 0 && r.State != Held && r.State != Transcribing
 	case Transcribing, Held, Silent, Failed:

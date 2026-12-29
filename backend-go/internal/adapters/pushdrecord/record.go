@@ -225,6 +225,11 @@ func (s Store) Begin(ctx context.Context, uid, cid, token string) (registered, l
 		}
 		sessions[token] = producer
 		updateSessions(fields, patch, sessions)
+		if fields["record_seal_engine"] == "go" && patch[closedField] == false {
+			if err := s.observeState(tx, uid, cid, "open"); err != nil {
+				return err
+			}
+		}
 		registered = true
 		return updateRecording(tx, ref, uid, cid, patch)
 	})

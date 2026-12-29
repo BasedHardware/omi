@@ -39,6 +39,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	if len(args) > 0 && (args[0] == "recording-import" || args[0] == "repair-10783") {
+		return recordingMaintenance(ctx, args, os.LookupEnv, os.Stdout)
+	}
 	if len(args) == 1 && args[0] == "recording-replay" {
 		return recordingReplay(ctx, os.LookupEnv, os.Stdin, os.Stdout)
 	}
