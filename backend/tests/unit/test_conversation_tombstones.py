@@ -309,6 +309,17 @@ def test_a_record_without_a_scope_can_only_get_the_widest(store, scope):
     assert said == ('everything' if scope is tombstones.DeleteScope.EVERYTHING else None)
 
 
+@pytest.mark.parametrize('person, merged, expected', [(False, False, False), (True, True, False), (True, False, True)])
+def test_go_notice_requires_a_direct_person_delete_of_a_live_target(store, person, merged, expected):
+    row = store.rows['users/u/conversations/c']
+    row['sync_batch_session_id'] = 'session'
+    if merged:
+        row['transcript_corrections_moved_to'] = 'merged'
+    tombstones.record_deletion('u', 'c', expected_exists=True, voice_samples_too=person)
+    notice = next(value for value in store.rows.values() if value.get('go_owner') == 'u')
+    assert notice.get('owner_delete', False) is expected
+
+
 @pytest.mark.parametrize('with_row', [True, False])
 def test_only_a_delete_that_a_person_started_covers_the_voice_samples_and_a_retry_never_undoes_it(store, with_row):
     if not with_row:

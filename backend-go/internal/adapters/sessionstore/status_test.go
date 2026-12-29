@@ -111,7 +111,7 @@ func TestStatusReportsAllowanceExpiry(t *testing.T) {
 	}
 	for name, want := range map[string][2]string{
 		"expired": {"failed", "allowance_expired"}, "mixed": {"partial_failure", ""},
-		"deleted": {"completed", "conversation_deleted"}, "plain": {"failed", ""},
+		"deleted": {"failed", ""}, "plain": {"failed", ""},
 	} {
 		if err := q.Tenant(ctx, name, func(sc *queue.Scope) error {
 			st, err := s.Status(ctx, sc.Admitting(), "bp_go_"+name)
@@ -178,7 +178,7 @@ func TestUploadAudioProof(t *testing.T) {
 		{false, false, true, true, "unproved"},
 		{false, false, true, false, "silence_proved"},
 		{true, false, false, false, "stored"},
-		{false, true, false, false, "covered"},
+		{false, true, false, false, ""},
 	} {
 		var p uploadProof
 		p.add(session.Complete, tc.saved, tc.text, tc.noSpeech, tc.heard)
@@ -199,8 +199,9 @@ func TestDeletedUploadHasNoStorageClaim(t *testing.T) {
 	var s UploadStatus
 	r := &UploadResult{}
 	s.addChunk(r, session.Failed, true, false, false, "", false, false)
+	s.ownerDeleted = 1
 	s.finalize(r, 0, 0, 0)
-	uploadProof{}.apply(&s)
+	(&uploadProof{}).apply(&s)
 	if s.Status != "completed" || s.Reason != "conversation_deleted" || s.Failed != 0 || r.Failed != 0 || s.AudioDisposition != "" || r.AudioDisposition != "" {
 		t.Fatalf("%+v %+v", s, r)
 	}
@@ -229,5 +230,62 @@ func TestSettledSilenceNeedsWorkerEvidence(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestStatusRequiresOwnerDeletionReceipt(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	for _, tc := range []struct{ name, notice, want, reason string }{
+		{"missing", "", "failed", ""},
+		{"cleanup", "UPDATE session_privacy_purges SET inferred=false WHERE uid=$1", "failed", ""},
+		{"merged", "INSERT INTO session_privacy_purges(uid,conversation_id,owner_delete) VALUES ($1,'other',true)", "failed", ""},
+		{"storage_off", "INSERT INTO session_privacy_purges(uid) VALUES ($1)", "failed", ""},
+		{"owner", "UPDATE session_privacy_purges SET inferred=false,owner_delete=true WHERE uid=$1", "completed", "conversation_deleted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := q.Tenant(ctx, tc.name, func(sc *queue.Scope) error {
+				addComputeChunk(t, s, sc.Admitting(), 100, session.GPU)
+				for _, sql := range []string{"UPDATE session_chunks SET upload_ids=ARRAY['upload'] WHERE uid=$1", "UPDATE sessions SET conversation_id='conv', deleted_at=now() WHERE uid=$1", tc.notice} {
+					if sql != "" {
+						if _, err := s.pool.Exec(ctx, sql, tc.name); err != nil {
+							return err
+						}
+					}
+				}
+				got, err := s.Status(ctx, sc.Admitting(), "upload")
+				if err != nil || got.Status != tc.want || got.Reason != tc.reason || got.AudioDisposition != "" {
+					t.Fatalf("%+v %v", got, err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestStatusChunkAudioEvidence(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+ INSERT INTO queue_tenants(uid) VALUES ('owner');
+ INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,conversation_id) VALUES ('owner','s',1,2,'c');
+ INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,state,upload_ids,result,audio_state,metadata) VALUES
+ ('owner','s','text',1,2,'complete',ARRAY['text','mixed'],'{}','row_sync_off',NULL),
+ ('owner','s','saved',1,2,'complete',ARRAY['saved','mixed'],'{}','saved',NULL),
+ ('owner','s','vendor',1,2,'complete',ARRAY['vendor'],NULL,NULL,'{"vendor_skip":true,"vendor_spans":[{"end":0.2}],"no_speech":true}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		for handle, want := range map[string]string{"text": "", "mixed": "", "saved": "stored", "vendor": "unproved"} {
+			got, err := s.Status(ctx, sc.Admitting(), handle)
+			if err != nil || got.Status != "completed" || got.AudioDisposition != want || got.Result == nil || got.Result.AudioDisposition != want {
+				t.Fatalf("%s: %+v %v", handle, got, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

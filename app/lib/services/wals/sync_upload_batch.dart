@@ -176,15 +176,15 @@ Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
   return _encodeCaptureEvidenceClaims([claim]) == null ? legacy : claim;
 }
 
-// User deletion authorizes immediate removal, never server storage evidence.
-void applyUploadReceipt(Wal wal, String? digest, {bool conversationDeleted = false}) {
-  if (conversationDeleted) {
-    wal.audioEvidence = null;
-    wal.custodyDigest = null;
-    return;
+/// Completion stops retries. Only stored audio can authorize cleanup.
+void applyUploadReceipt(Wal wal, String? digest, {required String? disposition, bool conversationDeleted = false}) {
+  if (conversationDeleted) return;
+  if (disposition == 'stored' && digest?.length == 64) {
+    wal.audioEvidence = WalAudioEvidence.serverAudio;
+    wal.custodyDigest = digest;
+  } else if (disposition == 'covered') {
+    wal.audioEvidence ??= WalAudioEvidence.transcriptOnly;
   }
-  wal.audioEvidence = digest?.length == 64 ? WalAudioEvidence.serverAudio : null;
-  wal.custodyDigest = digest;
 }
 
 final _syncTimestampTokenPattern = RegExp(r'_([0-9]+(?:\.[0-9]+)?)\.bin$');

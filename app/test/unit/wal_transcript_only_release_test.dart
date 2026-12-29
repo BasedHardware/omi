@@ -249,7 +249,7 @@ void main() {
   });
 
   for (final batch in [false, true]) {
-    for (final receipt in ['conversation_deleted', 'silence_proved']) {
+    for (final receipt in ['conversation_deleted', 'silence_proved', 'covered', 'unproved']) {
       test('immediate $receipt stops retries (batch=$batch)', () async {
         newInstall();
         immediateReceipt = receipt;
@@ -259,10 +259,8 @@ void main() {
         ledger.testWals = [wal];
         await (batch ? ledger.syncAll() : ledger.syncWal(wal: wal));
         expect(wal.status, WalStatus.synced);
-        if (receipt == 'conversation_deleted') {
-          expect(fileOf(wal).existsSync(), isFalse);
-          expect(await savedRows(), isEmpty);
-        }
+        expect(fileOf(wal).existsSync(), isTrue);
+        expect(wal.audioEvidence, receipt == 'covered' ? WalAudioEvidence.transcriptOnly : null);
         await ledger.syncAll();
         expect(uploads, 1);
       });
@@ -305,8 +303,8 @@ void main() {
       await writeWal(directory, wal);
       ledger.testWals = [wal];
       await ledger.reconcileUploadedWals();
-      expect(fileOf(wal).existsSync(), receipt != 'conversation_deleted');
-      expect(wal.status == WalStatus.synced, receipt == 'conversation_deleted');
+      expect(fileOf(wal).existsSync(), isTrue);
+      expect(wal.status, WalStatus.synced);
       expect(wal.audioEvidence, isNull);
     });
   }

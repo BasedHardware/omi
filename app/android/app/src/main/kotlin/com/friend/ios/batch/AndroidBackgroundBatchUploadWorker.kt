@@ -100,6 +100,7 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 fun permitted(token: String): Boolean =
                     uploadPermitted(values, owner, FirebaseIdTokenSource.uid(), token)
 
+                if (metadata.optString("status") == "synced") return true
                 if (jobId.isNotBlank()) {
                     return poll(context, file, journal, metadata, owner, values, jobId)
                 }
@@ -114,6 +115,7 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 val config = try { JSONObject(values.string("nativeBleStreamConfig")) } catch (_: Exception) { return false }
                 val base = config.optString("apiBaseUrl").trimEnd('/')
                 if (!base.startsWith("https://")) return false
+                metadata.put("upload_sha256", AndroidBackgroundBatchJournal.sha256(file))
                 val request = Request.Builder()
                     .url(base + path)
                     .header("Authorization", "Bearer $token")
@@ -135,7 +137,8 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                         return false
                     }
                     when (val receipt = NativeBatchUploadState.receipt(body, it.code)) {
-                        NativeBatchUploadState.StartReceipt.Proven -> return AndroidBackgroundBatchJournal.deleteAcknowledged(file, journal)
+                        NativeBatchUploadState.StartReceipt.Proven, NativeBatchUploadState.StartReceipt.Completed ->
+                            return AndroidBackgroundBatchJournal.finish(file, journal, metadata, body)
                         NativeBatchUploadState.StartReceipt.KeptOnDevice -> {
                             metadata.put("on_device_only", true).put("captured_on_device_only", false)
                                 .put("kept_for_allowance", true)
@@ -194,8 +197,9 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 if (!currentOwner(values, owner, token) ||
                     (jwtExpiryMs(token, owner) ?: 0L) <= System.currentTimeMillis()) return false
                 if (body != null && body.has("job_id") && body.optString("job_id") != jobId) return false
-                if (body != null && body.optString("job_id") == jobId && NativeBatchUploadState.mayDelete(body)) {
-                    return AndroidBackgroundBatchJournal.deleteAcknowledged(file, journal)
+                if (body != null && NativeBatchUploadState.finished(body)) {
+                    if (body.optString("job_id") != jobId) return false
+                    return AndroidBackgroundBatchJournal.finish(file, journal, metadata, body)
                 }
                 if (NativeBatchUploadState.dropFinishedJob(metadata, code, body)) {
                     AndroidBackgroundBatchJournal.persist(journal, metadata)

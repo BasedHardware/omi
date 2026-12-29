@@ -26,8 +26,8 @@ type UploadStatus struct {
 	Reason           string        `json:"reason_code,omitempty"`
 	Result           *UploadResult `json:"result,omitempty"`
 	// aside counts the chunks a release set aside as already recorded.
-	aside   int
-	deleted int
+	aside        int
+	ownerDeleted int
 }
 
 // UploadResult lists the conversations and failure counts for a finished upload.
@@ -52,7 +52,10 @@ const statusSQL = `WITH c AS MATERIALIZED (SELECT audio_state,uid,session_id,chu
 		SELECT CASE WHEN c.state='complete' AND c.metadata ? 'phone_retry'
 		 AND (c.metadata ? 'phone_retry_blocked' OR c.result IS NULL OR COALESCE(c.result_revision,0)<=0 OR s.session_id IS NULL)
 		 THEN 'failed' ELSE c.state END,
-		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
+		s.deleted_at IS NOT NULL,
+		s.deleted_at IS NOT NULL AND EXISTS (SELECT FROM session_privacy_purges p
+			WHERE p.uid=c.uid AND p.conversation_id=s.conversation_id AND p.conversation_id<>''
+			AND NOT p.inferred AND p.owner_delete),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
@@ -88,10 +91,10 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	var proof uploadProof
 	for rows.Next() {
 		var state session.State
-		var deleted, dirty, hasResult, noText, creates, held, aside, byok, lapsed, saved, noSpeech, skippedSpeech bool
+		var deleted, ownerDeleted, dirty, hasResult, noText, creates, held, aside, byok, lapsed, saved, noSpeech, skippedSpeech bool
 		var cid string
 		var chunkSpeech float64
-		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &aside, &chunkSpeech, &byok, &lapsed, &saved, &noSpeech, &skippedSpeech); err != nil {
+		if err := rows.Scan(&state, &deleted, &ownerDeleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &aside, &chunkSpeech, &byok, &lapsed, &saved, &noSpeech, &skippedSpeech); err != nil {
 			return UploadStatus{}, err
 		}
 		if noText && !deleted && state == session.Complete {
@@ -100,9 +103,10 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		proof.add(state, saved, hasResult && !dirty && cid != "", noSpeech && !hasResult && chunkSpeech == 0, noText || skippedSpeech)
 		parked += count(held && !deleted)
 		expired += count(lapsed && !deleted)
-		if !deleted && !byok && state == session.Complete && (!hasResult || !dirty && cid != "") && chunkSpeech > 0 {
+		if !deleted && !byok && published(state, hasResult, dirty, cid) && chunkSpeech > 0 {
 			speechSeconds += chunkSpeech
 		}
+		status.ownerDeleted += count(ownerDeleted)
 		status.addChunk(result, state, deleted, dirty, hasResult, cid, creates, aside)
 	}
 	if err := rows.Err(); err != nil {
@@ -120,15 +124,20 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	return status, nil
 }
 
+func published(state session.State, hasResult, dirty bool, cid string) bool {
+	return state == session.Complete && (!hasResult || !dirty && cid != "")
+}
+
 func (status *UploadStatus) finalize(result *UploadResult, speechSeconds float64, parked, aside int) {
 	if status.Processed == status.Total {
 		status.Status = "completed"
-		if status.deleted == status.Total {
+		switch {
+		case status.ownerDeleted == status.Total:
 			status.Reason = "conversation_deleted"
 			status.Successful, status.Failed = status.Total, 0
-		} else if status.Failed == status.Total {
+		case status.Failed == status.Total:
 			status.Status = "failed"
-		} else if status.Failed > 0 {
+		case status.Failed > 0:
 			status.Status = "partial_failure"
 		}
 		status.SpeechSeconds = &speechSeconds
@@ -176,10 +185,9 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 	case aside && !deleted:
 		status.aside++
 	case deleted || state == session.Failed:
-		status.deleted += count(deleted)
 		status.Failed++
 		status.Processed++
-	case state == session.Silent || state == session.Complete && (!hasResult || !dirty && cid != ""):
+	case state == session.Silent || published(state, hasResult, dirty, cid):
 		status.Successful++
 		status.Processed++
 		if hasResult && creates {
@@ -287,7 +295,7 @@ func (p *uploadProof) add(state session.State, saved, text, noSpeech, heard bool
 	}
 }
 
-func (p uploadProof) apply(s *UploadStatus) {
+func (p *uploadProof) apply(s *UploadStatus) {
 	if s.Status != "completed" || s.Reason == "conversation_deleted" {
 		return
 	}
@@ -297,7 +305,8 @@ func (p uploadProof) apply(s *UploadStatus) {
 	case p.saved == s.Total:
 		s.AudioDisposition = "stored"
 	case p.saved+p.covered+p.silent == s.Total:
-		s.AudioDisposition = "covered"
+		// Published text alone carries no audio disposition.
+		s.AudioDisposition = ""
 	default:
 		s.AudioDisposition = "unproved"
 	}

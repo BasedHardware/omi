@@ -939,7 +939,8 @@ class ServerConversation {
   AudioFile? getPrimaryAudioFile() => audioFiles.isNotEmpty ? audioFiles.first : null;
 }
 
-bool _audioProved(String? value) => const {'stored', 'covered', 'silence_proved'}.contains(value);
+bool _knownDisposition(String? value) =>
+    const {null, 'stored', 'covered', 'silence_proved', 'unproved'}.contains(value);
 
 // Only an absent field can identify a legacy server. Explicit null is not a receipt.
 Map<String, dynamic> normalizeAudioDisposition(Map<String, dynamic> json) =>
@@ -951,13 +952,13 @@ class SyncLocalFilesResponse {
   final String? reasonCode;
   bool get conversationDeleted => reasonCode == 'conversation_deleted';
   final String? audioDisposition;
-  bool get audioProved => _audioProved(audioDisposition);
+  bool get audioProved => !conversationDeleted && audioDisposition == 'stored';
   bool get hasConversations => [...newConversationIds, ...updatedConversationIds].any((id) => id.trim().isNotEmpty);
   bool get canAcknowledge =>
       !heldAudio &&
       failedSegments == 0 &&
       errors.isEmpty &&
-      (conversationDeleted || audioProved || (audioDisposition == null && hasConversations));
+      (conversationDeleted || _knownDisposition(audioDisposition));
 
   final bool heldAudio;
   final List<wire.GeneratedFrameProcessingRange>? frameOutcomes;
@@ -1053,15 +1054,16 @@ class SyncJobStartResponse {
 class SyncJobStatusResponse {
   final String? audioDisposition;
 
-  bool get audioProved {
+  String? get receiptDisposition {
     final nested = result?.audioDisposition;
-    if (audioDisposition != null && nested != null && audioDisposition != nested) return false;
-    return _audioProved(audioDisposition ?? nested);
+    if (audioDisposition != null && nested != null && audioDisposition != nested) return 'conflict';
+    return audioDisposition ?? nested;
   }
 
+  bool get audioProved => !conversationDeleted && receiptDisposition == 'stored';
+
   bool get conversationDeleted =>
-      isSuccess &&
-      (reasonCode == 'conversation_deleted' || (reasonCode == null && result?.conversationDeleted == true));
+      isSuccess && (reasonCode == 'conversation_deleted' || result?.conversationDeleted == true);
 
   bool get canAcknowledgeAudio =>
       isSuccess &&
@@ -1070,9 +1072,7 @@ class SyncJobStatusResponse {
       result?.heldAudio != true &&
       (result?.failedSegments ?? 0) == 0 &&
       result?.errors.isNotEmpty != true &&
-      (conversationDeleted ||
-          audioProved ||
-          (audioDisposition == null && result?.audioDisposition == null && result?.hasConversations == true));
+      (conversationDeleted || _knownDisposition(receiptDisposition));
 
   final String jobId;
   final String status;

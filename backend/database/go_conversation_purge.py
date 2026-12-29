@@ -57,7 +57,7 @@ def merged_cloud_sync(rows) -> bool:
     return any(flag or (flag is None and row.get(GO_SESSION_BINDING)) for flag, row in flags)
 
 
-def arm(writer, client, uid, conversation_id, row, *, owner_deleted=False):
+def arm(writer, client, uid, conversation_id, row, *, owner_deleted=False, owner_receipt=False):
     """Owe workerd the notice. A deletion by the owner owes it for every row.
 
     Audio that Go holds for a live recording names the row only in Go's ledger, so an unbound row proves nothing.
@@ -66,7 +66,17 @@ def arm(writer, client, uid, conversation_id, row, *, owner_deleted=False):
         return
     if go_refuses_id(conversation_id):
         return
-    writer.set(*notice(client, uid, conversation_id))
+    ref, fields = notice(client, uid, conversation_id)
+    # Cleanup also sends notices. Require a live, unmerged row and a direct user action.
+    if (
+        owner_receipt
+        and row
+        and not row.get('deleted')
+        and not row.get('is_deleted')
+        and not row.get('sync_merged_into')
+    ):
+        fields['owner_delete'] = True
+    writer.set(ref, fields)
 
 
 def notice(client, uid, conversation_id):
@@ -251,7 +261,10 @@ def reconcile(limit: int = 40, budget_seconds: float = 20) -> int:
         wait = timedelta(minutes=5)
         try:
             assert_account_deletion_permitted(uid)
-            acknowledged = batch_go_privacy.push_conversation_deletion(uid, row['conversation_id'], required=True)
+            receipt = {'owner_delete': True} if row.get('owner_delete') is True else {}
+            acknowledged = batch_go_privacy.push_conversation_deletion(
+                uid, row['conversation_id'], required=True, **receipt
+            )
         except batch_go_privacy.NoticeRejected:
             pass  # Already logged. Keep the notice on the normal retry schedule and continue the pass.
         except LegalHoldActive:

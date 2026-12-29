@@ -565,9 +565,7 @@ class SyncUploadGate {
           jobId: result.jobId,
         );
         // Bind the receipt to the actual dispatched stream. A reopened path may now hold different bytes.
-        if (result.jobId != null ||
-            result.completed?.audioProved == true ||
-            result.completed?.conversationDeleted == true) {
+        if (result.jobId != null || result.completed?.audioProved == true) {
           final sent = await _sentDigests(outgoing);
           if (sent != null) {
             if (result.completed != null) return UploadFilesResult.done(result.completed!, sentDigests: sent);

@@ -4906,16 +4906,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           for (final wal in batchWals) {
             if (r.speechDetectedNoText && !r.hasPartialFailure) wal.markSpeechDetectedNoText();
             applyUploadReceipt(wal, r.audioProved ? result.sentDigests[wal.fileBasename] : null,
-                conversationDeleted: r.conversationDeleted);
+                disposition: r.audioDisposition, conversationDeleted: r.conversationDeleted);
             wal.status = WalStatus.synced;
             wal.isSyncing = false;
             wal.syncStartedAt = null;
             wal.syncEtaSeconds = null;
             if (wal.syncedAt == 0) wal.syncedAt = nowSeconds;
             if (_isCurrent(generation)) listener.onWalSynced(wal);
-            if (r.conversationDeleted) {
-              await _deleteWal(wal, generation: generation, deletionDigest: result.sentDigests[wal.fileBasename]);
-            }
           }
         } else {
           // 202: audio safely received; processing in the background. Stamp the
@@ -5370,7 +5367,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         );
         if (r.speechDetectedNoText && !r.hasPartialFailure) walToSync.markSpeechDetectedNoText();
         applyUploadReceipt(walToSync, r.audioProved ? result.sentDigests[walToSync.fileBasename] : null,
-            conversationDeleted: r.conversationDeleted);
+            disposition: r.audioDisposition, conversationDeleted: r.conversationDeleted);
         walToSync.status = WalStatus.synced;
         walToSync.isSyncing = false;
         walToSync.syncStartedAt = null;
@@ -5380,10 +5377,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           'walId': wal.id,
         });
         if (_isCurrent(generation)) listener.onWalSynced(wal);
-        if (r.conversationDeleted) {
-          await _deleteWal(walToSync,
-              generation: generation, deletionDigest: result.sentDigests[walToSync.fileBasename]);
-        }
       } else {
         final now = _now().millisecondsSinceEpoch ~/ 1000;
         walToSync.status = WalStatus.uploaded;

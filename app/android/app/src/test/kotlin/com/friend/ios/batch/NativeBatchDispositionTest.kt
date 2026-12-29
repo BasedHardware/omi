@@ -7,26 +7,34 @@ import org.junit.Test
 class NativeBatchDispositionTest {
     private val state = NativeBatchUploadState
 
-    @Test fun terminalDeletionAndZeroFramesReleaseAudioButUnprovedEmptyKeepsIt() {
+    @Test fun completionKeepsAudioUnlessStoredDigestMatches() {
         val dir = kotlin.io.path.createTempDirectory().toFile()
         try {
-            for (reason in listOf("conversation_deleted", "silence_proved", "unproved", null)) {
-                val audio = java.io.File(dir, "audio.bin").apply { writeBytes(ByteArray(4)) }
-                val journal = java.io.File(dir, "journal").apply { writeText("{}") }
-                val result = JSONObject("""{"new_memories":[],"updated_memories":[]}""")
-                result.put(if (reason == "conversation_deleted") "reason_code" else "audio_disposition", reason)
-                val job = JSONObject().put("result", result).put("status", "processing")
-                assertFalse(state.mayDelete(job))
-                val release = reason == "conversation_deleted" || reason == "silence_proved"
-                assertEquals(release, state.receipt(result, 200) == NativeBatchUploadState.StartReceipt.Proven)
-                assertEquals(release, state.mayDelete(job.put("status", "completed")))
-                if (state.mayDelete(job)) assertTrue(AndroidBackgroundBatchJournal.deleteAcknowledged(audio, journal))
-                assertEquals(!release, audio.exists())
-                assertEquals(!release, journal.exists())
+            for (reason in listOf("stored", "covered", "conversation_deleted", "silence_proved", "unproved", null)) {
+                for (matches in listOf(true, false)) {
+                    val audio = java.io.File(dir, "audio.bin").apply { writeBytes(ByteArray(16)) }
+                    val journal = java.io.File(dir, "journal").apply { writeText("{}") }
+                    val metadata = state.withJob(JSONObject(), "job", 42)
+                        .put("upload_sha256", AndroidBackgroundBatchJournal.sha256(audio))
+                    if (!matches) audio.appendBytes(byteArrayOf(1))
+                    val before = audio.readBytes()
+                    val result = JSONObject("""{"new_memories":[],"updated_memories":[]}""")
+                    result.put(if (reason == "conversation_deleted") "reason_code" else "audio_disposition", reason)
+                    val job = JSONObject().put("result", result).put("status", "completed")
+                    assertTrue(state.finished(job))
+                    assertFalse(state.dropFinishedJob(metadata, 200, job))
+                    assertTrue(AndroidBackgroundBatchJournal.finish(audio, journal, metadata, job))
+                    val kept = reason != "stored" || !matches
+                    assertEquals(kept, audio.exists())
+                    assertEquals(kept, journal.exists())
+                    if (kept) {
+                        assertArrayEquals(before, audio.readBytes())
+                        val saved = JSONObject(journal.readText())
+                        assertEquals("synced", saved.getString("status"))
+                        assertEquals("", state.persistedJob(saved))
+                    }
+                }
             }
-            val deleted = JSONObject("""{"status":"completed","reason_code":"conversation_deleted"}""")
-            assertTrue(state.mayDelete(deleted))
-            assertFalse(state.mayDelete(deleted.put("failed_segments", 1)))
         } finally {
             dir.deleteRecursively()
         }
@@ -35,7 +43,7 @@ class NativeBatchDispositionTest {
     @Test fun onlyExplicitProofReleasesImmediateAndPolledAudio() {
         for (value in listOf("stored", "covered", "silence_proved", "unproved", "future", JSONObject.NULL, null)) {
             val result = JSONObject().put("audio_disposition", value)
-            val expected = value in listOf("stored", "covered", "silence_proved")
+            val expected = value == "stored"
             assertEquals(expected, state.receipt(result, 200) == NativeBatchUploadState.StartReceipt.Proven)
             for (status in listOf("completed", "synced", "processing", "failed")) {
                 val job = JSONObject().put("status", status)
@@ -47,6 +55,7 @@ class NativeBatchDispositionTest {
     }
 
     @Test fun conflictingOrPartialReceiptsKeepAudio() {
+        assertEquals(NativeBatchUploadState.StartReceipt.Retry, state.receipt(JSONObject(), 200))
         val job = JSONObject().put("status", "completed").put("audio_disposition", "stored")
         assertFalse(state.mayDelete(job.put("result", JSONObject().put("audio_disposition", "unproved"))))
         assertFalse(state.mayDelete(job.put("result", JSONObject().put("held_audio", true))))
@@ -67,9 +76,9 @@ class NativeBatchDispositionTest {
         assertFalse(state.deferred(restored, now + 86_400_000))
     }
 
-    @Test fun terminalWithoutProofOrGoneDropsBothHandlesButTransientKeepsThem() {
+    @Test fun deadOrGoneDropsBothHandlesButTransientKeepsThem() {
         for ((code, status) in listOf(404 to null, 410 to null, 200 to "expired", 200 to "dead",
-            200 to "failed", 200 to "completed")) {
+            200 to "failed")) {
             val file = state.withJob(JSONObject(), "job", 42)
             assertFalse(state.dropFinishedJob(file, 503, null))
             assertFalse(state.dropFinishedJob(file, 200, JSONObject().put("status", "processing")))

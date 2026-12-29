@@ -21,6 +21,7 @@ type privacyWire struct {
 }
 
 type privacyConversationWire struct {
+	OwnerDelete bool `json:"owner_delete,omitempty"`
 	batchWireVersion
 	UID            string `json:"uid"`
 	ConversationID string `json:"conversation_id"`
@@ -53,7 +54,7 @@ func registerSessionPrivacy(mux intakeRoutes, auth batchComputeEndpoint, store s
 			batchComputeError(w, http.StatusBadRequest)
 			return
 		}
-		if err := store.EnqueueConversation(r.Context(), body.UID, body.ConversationID); err != nil {
+		if err := store.EnqueueConversationNotice(r.Context(), body.UID, body.ConversationID, body.OwnerDelete); err != nil {
 			batchComputeError(w, http.StatusServiceUnavailable)
 			return
 		}

@@ -8,6 +8,7 @@ internal object NativeBatchUploadState {
         data class Job(val id: String) : StartReceipt
         data object KeptOnDevice : StartReceipt
         data object Proven : StartReceipt
+        data object Completed : StartReceipt
         data object Retry : StartReceipt
     }
 
@@ -16,8 +17,7 @@ internal object NativeBatchUploadState {
             return StartReceipt.KeptOnDevice
         }
         if (code == 200) {
-            return if (body.optString("status", "completed") in terminal && acknowledged(body)) StartReceipt.Proven
-            else StartReceipt.Retry
+            return if (body.optString("status", "completed") in terminal) completion(body) else StartReceipt.Retry
         }
         if (code != 202) return StartReceipt.Retry
         val id = body.opt("job_id") as? String ?: return StartReceipt.Retry
@@ -32,27 +32,35 @@ internal object NativeBatchUploadState {
             .put("uploaded_at", uploadedAtSeconds)
 
     private val terminal = setOf("completed", "synced")
-    private val proofs = setOf("stored", "covered", "silence_proved")
 
     private fun clean(body: JSONObject): Boolean =
         (body.isNull("held_audio") || body.opt("held_audio") == false) && body.isNull("error") &&
             (!body.has("failed_segments") || body.opt("failed_segments") == 0) &&
             (!body.has("errors") || body.optJSONArray("errors")?.length() == 0)
 
-    private fun acknowledged(body: JSONObject): Boolean {
-        if (!clean(body)) return false
+    private fun completion(body: JSONObject): StartReceipt {
         val result = body.optJSONObject("result")
-        if (result == null && !body.isNull("result")) return false
-        if (result != null && !clean(result)) return false
-        // A terminal deletion ends custody without asserting that the server stored audio.
+        if (!clean(body) || (result == null && !body.isNull("result")) ||
+            (result != null && !clean(result))) return StartReceipt.Retry
         if (body.optString("reason_code") == "conversation_deleted" ||
-            (body.isNull("reason_code") && result?.optString("reason_code") == "conversation_deleted")) return true
+            result?.optString("reason_code") == "conversation_deleted") return StartReceipt.Completed
         val key = "audio_disposition"
-        if (body.has(key) && result?.has(key) == true && body.opt(key) != result.opt(key)) return false
-        return (if (body.has(key)) body.opt(key) else result?.opt(key)) in proofs
+        if (body.has(key) && result?.has(key) == true && body.opt(key) != result.opt(key)) return StartReceipt.Retry
+        return when (if (body.has(key)) body.opt(key) else result?.opt(key)) {
+            "stored" -> StartReceipt.Proven
+            "covered", "silence_proved", "unproved", JSONObject.NULL -> StartReceipt.Completed
+            null -> if (body.optString("status") in terminal ||
+                (body.optJSONArray("new_memories") != null && body.optJSONArray("updated_memories") != null)
+            ) StartReceipt.Completed else StartReceipt.Retry
+            else -> StartReceipt.Retry
+        }
     }
 
-    fun mayDelete(body: JSONObject): Boolean = body.optString("status") in terminal && acknowledged(body)
+    fun mayDelete(body: JSONObject): Boolean =
+        body.optString("status") in terminal && completion(body) == StartReceipt.Proven
+
+    fun finished(body: JSONObject): Boolean =
+        body.optString("status") in terminal && completion(body) != StartReceipt.Retry
 
     fun deferConflict(metadata: JSONObject, code: Int, body: JSONObject, nowMs: Long): Boolean {
         if (code != 409 || body.optString("code") != "record_capture_conflict") return false
@@ -64,8 +72,9 @@ internal object NativeBatchUploadState {
 
     fun dropFinishedJob(metadata: JSONObject, code: Int, body: JSONObject?): Boolean {
         val status = body?.optString("status")
-        val finished = status in terminal || status in setOf("failed", "partial_failure", "expired", "dead", "not_found")
-        if (code != 404 && code != 410 && !(code == 200 && finished)) return false
+        val retryable = (body != null && status in terminal && !finished(body)) ||
+            status in setOf("failed", "partial_failure", "expired", "dead", "not_found")
+        if (code != 404 && code != 410 && !(code == 200 && retryable)) return false
         metadata.remove("job_id")
         metadata.remove("syncJobId")
         metadata.remove("uploaded_at")

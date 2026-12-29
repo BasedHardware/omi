@@ -507,7 +507,15 @@ def accept_deletion(
         _write_recordings(transaction, client, blocked)
         if owed is None:
             return
-        arm(transaction, client, uid, conversation_id, row, owner_deleted=True)
+        arm(
+            transaction,
+            client,
+            uid,
+            conversation_id,
+            row,
+            owner_deleted=True,
+            owner_receipt=expected_exists and voices_too is True,
+        )
         owed_fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
         if owes is DeleteScope.WITH_MEMORIES:
             owed_fields['retract_memories'] = True
@@ -1108,7 +1116,15 @@ def record_deletion(
             also = {UNRESOLVED_SOURCES: unresolved} if new else {}
             hide_row(transaction, conversation_ref, row, drop_content=drop_content, also=also)
         # A retried delete preserves the original tombstone and re-arms both passes.
-        arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
+        arm(
+            transaction,
+            db,
+            uid,
+            conversation_id,
+            row,
+            owner_deleted=not kept_by_merge,
+            owner_receipt=expected_exists and voices_too is True and not kept_by_merge,
+        )
         for reference, fields in obligations:
             transaction.set(reference, fields, merge=True)
         if owed is not None and owes is not None:

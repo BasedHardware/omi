@@ -55,7 +55,6 @@ void main() {
     test('empty legacy and unrecognized 200 keep audio', () {
       for (final body in [
         '{}',
-        '{"new_memories":[],"updated_memories":[]}',
         '{"new_memories":[]}',
         '{"status":"done"}',
         '{"new_memories":[],"updated_memories":[],"held_audio":true}'
@@ -66,7 +65,7 @@ void main() {
 
     for (final value in ['stored', 'covered', 'silence_proved', 'unproved', 'future', null]) {
       test('200 and completed status use the same disposition: $value', () {
-        final allowed = const ['stored', 'covered', 'silence_proved'].contains(value);
+        final allowed = value != 'future';
         final body = {'new_memories': [], 'updated_memories': [], 'audio_disposition': value};
         final job = {'job_id': 'j', 'status': 'completed'};
         expect(() => decodeCompletedSyncUpload(jsonEncode(body)),

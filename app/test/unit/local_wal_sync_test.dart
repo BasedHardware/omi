@@ -5,6 +5,8 @@ import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -1631,7 +1633,7 @@ void main() {
     });
 
     for (final emptyAnswer in [true, false]) {
-      test('retained upload recovers words after an empty answer or missing job (empty=$emptyAnswer)', () async {
+      test('only a missing job reuploads retained audio (empty=$emptyAnswer)', () async {
         var clock = now;
         var uploads = 0;
         final wal = member();
@@ -1673,10 +1675,15 @@ void main() {
         );
         local.testWals = [wal];
         await local.reconcileUploadedWals();
-        expect(wal.status, WalStatus.miss);
+        expect(wal.status, emptyAnswer ? WalStatus.synced : WalStatus.miss);
         expect(await source.readAsBytes(), original);
         clock = clock.add(const Duration(minutes: 10));
         await local.syncAll();
+        if (emptyAnswer) {
+          expect(uploads, 0);
+          expect(await source.readAsBytes(), original);
+          return;
+        }
         expect(uploads, 1);
         expect(wal.status, WalStatus.uploaded);
         expect(wal.jobId, 'recovered-job');
@@ -1775,25 +1782,64 @@ void main() {
       expect((await WalFileManager.loadWals()).map((wal) => wal.speechDetectedNoText), everyElement(isTrue));
     });
 
-    for (final disposition in [null, 'unproved', 'unknown']) {
-      test('unproved empty completion retains file and detaches job for retry: $disposition', () async {
-        final local = build(SyncJobStatusResponse(
-          jobId: 'b4b06584',
-          status: 'completed',
-          audioDisposition: disposition,
-          result: SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []),
-        ));
-        final wal = member();
-        local.testWals = [wal];
-        await local.reconcileUploadedWals();
-        expect(wal.status, WalStatus.miss);
-        expect(wal.jobId, isNull);
-        expect(wal.retryCount, 1);
-        expect(listener.syncedWals, isEmpty);
-        expect((await WalFileManager.loadWals()).single.status, WalStatus.miss);
-        expect(File('${directory.path}/${wal.filePath}').readAsBytesSync(), [1, 2, 3]);
-      });
+    for (final disposition in [null, 'unproved', 'conversation_deleted', 'covered', 'silence_proved', 'stored']) {
+      for (final automatic in [true, false]) {
+        test('clean completion stops retries, cleanup requires stored audio: $disposition automatic=$automatic',
+            () async {
+          SharedPreferencesUtil().autoRemoveSyncedCopies = true;
+          final deleted = disposition == 'conversation_deleted';
+          final local = build(SyncJobStatusResponse(
+            jobId: 'b4b06584',
+            status: 'completed',
+            totalFiles: 1,
+            reasonCode: deleted ? disposition : null,
+            audioDisposition: deleted ? null : disposition,
+            result: SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []),
+          ));
+          final wal = member();
+          final file = File('${directory.path}/${wal.filePath}')..writeAsBytesSync([1, 2, 3, 4, 5, 6]);
+          final digest = sha256.convert(file.readAsBytesSync()).toString();
+          wal.custodyDigest = digest;
+          local.testWals = [wal];
+          await local.reconcileUploadedWals();
+          await local.reconcileUploadedWals();
+          expect(wal.status, WalStatus.synced);
+          expect(wal.jobId, isNull);
+          expect(wal.retryCount, 0);
+          expect(listener.syncedWals, [wal]);
+          expect(file.existsSync(), isTrue);
+          expect(wal.custodyDigest, digest);
+          expect(
+              wal.audioEvidence,
+              switch (disposition) {
+                'stored' => WalAudioEvidence.serverAudio,
+                'covered' => WalAudioEvidence.transcriptOnly,
+                _ => null,
+              });
+          wal.syncedAt = now.millisecondsSinceEpoch ~/ 1000 - 65 * Duration.secondsPerDay;
+          if (automatic) {
+            await local.enforceSyncedCopyRetentionForTesting();
+          } else {
+            await local.deleteAllSyncedWals();
+          }
+          expect(file.existsSync(), disposition != 'stored');
+        });
+      }
     }
+
+    test('receipts without storage preserve existing evidence and digest', () {
+      final wal = member();
+      final digest = sha256.convert([1, 2, 3]).toString();
+      for (final evidence in WalAudioEvidence.values) {
+        wal.audioEvidence = evidence;
+        wal.custodyDigest = digest;
+        for (final value in [null, 'unproved', 'covered', 'silence_proved', 'conversation_deleted']) {
+          applyUploadReceipt(wal, null, disposition: value, conversationDeleted: value == 'conversation_deleted');
+          expect(wal.audioEvidence, evidence);
+          expect(wal.custodyDigest, digest);
+        }
+      }
+    });
 
     test('empty completion with a capacity hint acknowledges without applying backoff', () async {
       final local = build(completed(reasonCode: 'backfill_capacity'));

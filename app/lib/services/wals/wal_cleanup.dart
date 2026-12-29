@@ -1,9 +1,9 @@
 part of 'local_wal_sync.dart';
 
 // Non-worker stores verify at the last yield before their generation/lease checks.
-Future<FileStat?> _verifiedCopy(File file, Wal wal, {String? deletionDigest}) async {
-  final expected = deletionDigest ?? wal.custodyDigest;
-  bool authorized() => deletionDigest != null || (!wal.needsAudioProofForCleanup && expected == wal.custodyDigest);
+Future<FileStat?> _verifiedCopy(File file, Wal wal) async {
+  final expected = wal.custodyDigest;
+  bool authorized() => !wal.needsAudioProofForCleanup && expected == wal.custodyDigest;
   if (!authorized() || expected == null) return null;
   try {
     final type = await FileSystemEntity.type(file.path, followLinks: false);
@@ -38,7 +38,6 @@ extension _WalCleanup on LocalWalSyncImpl {
   Future<bool> _deleteWal(
     Wal wal, {
     required int generation,
-    String? deletionDigest,
     bool accountPurge = false,
     bool confirmedOnly = false,
     LiveWalPurgeSnapshot? liveWalPurgeSnapshot,
@@ -88,9 +87,9 @@ extension _WalCleanup on LocalWalSyncImpl {
             shared = cold == null ? null : cold || _fileReferencedByOtherWal(wal, fileName);
           }
           FileStat? stamp;
-          if (deletionDigest != null || (confirmedOnly && !wal.playbackCopy)) {
+          if (confirmedOnly && !wal.playbackCopy) {
             final revision = _referenceRevision;
-            stamp = await _verifiedCopy(file, wal, deletionDigest: deletionDigest);
+            stamp = await _verifiedCopy(file, wal);
             if (stamp == null || revision != _referenceRevision) return false;
           }
           if (!_isCurrent(generation) || !_isTrackedWal(wal) || shared == null) return false;

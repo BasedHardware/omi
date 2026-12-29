@@ -26,11 +26,39 @@ internal class AndroidBackgroundBatchJournal(
     private val postHandoff: Boolean = false,
 ) {
     companion object {
-        // The file lock fences Dart recovery through the terminal receipt and delete.
-        fun deleteAcknowledged(file: File, journal: File): Boolean {
-            if (!file.delete()) return false
-            journal.delete()
-            File(file.path + ".lock").delete()
+        fun sha256(file: File): String {
+            val hash = MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    hash.update(buffer, 0, n)
+                }
+            }
+            return hash.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        // The same lock fences upload, receipt processing and Dart recovery.
+        fun finish(file: File, journal: File, metadata: JSONObject, body: JSONObject): Boolean {
+            val receipt = NativeBatchUploadState.receipt(body, 200)
+            if (receipt == NativeBatchUploadState.StartReceipt.Proven &&
+                metadata.optString("upload_sha256") == sha256(file)) {
+                if (!file.delete()) return false
+                journal.delete()
+                File(file.path + ".lock").delete()
+                return true
+            }
+            if (receipt != NativeBatchUploadState.StartReceipt.Proven &&
+                receipt != NativeBatchUploadState.StartReceipt.Completed) return false
+            metadata.remove("job_id")
+            metadata.remove("syncJobId")
+            metadata.put("status", "synced").put("synced_at", System.currentTimeMillis() / 1000)
+            if (!metadata.has("audio_evidence") && (body.optString("audio_disposition") == "covered" ||
+                    body.optJSONObject("result")?.optString("audio_disposition") == "covered")) {
+                metadata.put("audio_evidence", "transcript_only")
+            }
+            persist(journal, metadata)
             return true
         }
 

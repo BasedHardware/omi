@@ -31,20 +31,17 @@ or the job's `result`. Conflicting fields, errors, partial failures and held aud
 | Disposition | Phone action |
 | --- | --- |
 | `stored` | The server retained the originals. Allow cleanup. |
-| `covered` | Committed evidence covers the upload. Allow cleanup. |
-| `silence_proved` | Every unit was proven silent or the clip contained zero frames. Allow cleanup without claiming storage. |
-| `unproved`, explicit null, unknown | Retain and retry, even with conversation IDs. |
-| Missing, no conversation IDs | Retain and retry, including empty completed jobs. |
-| Missing, nonblank new or updated conversation IDs | Flutter acknowledges legacy transcription only. Both clients keep the original. |
+| `covered` | Stop retrying. Record transcript coverage only and keep the original. |
+| `silence_proved` | Stop retrying and keep the original. Zero-frame clips contain no audio. |
+| `unproved`, explicit null or missing | Stop retrying and keep the original, including empty legacy completions. |
+| Unknown or conflicting | Keep the original and retry. |
 
-A clean HTTP 200 result or completed job with `reason_code: conversation_deleted` is a terminal
-user deletion. Both clients remove the matching local audio immediately and stop retrying.
-This reason is independent of audio disposition and makes no storage claim.
+A clean completion with `reason_code: conversation_deleted` ends retries and keeps the phone copy.
+Non-storage receipts preserve existing evidence and never authorize retention or Free up space cleanup.
 
-For ordinary receipts Flutter still verifies the dispatched digest and applies retention before deleting. Native Android
-deletes under the batch lock. A 409 `record_capture_conflict` stores the next permitted attempt
-in that file's journal, 24 hours later. A dead or expired job, 404/410 or unproved terminal
-answer clears both native job handles and leaves the audio for a fresh upload.
+Flutter verifies the dispatched digest before cleanup. Native Android verifies it under the batch lock.
+A 409 `record_capture_conflict` defers that file for 24 hours. Dead or expired jobs and 404/410
+clear both native job handles and leave the audio for a fresh upload.
 
 There are exactly three audio paths:
 
