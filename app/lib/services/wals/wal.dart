@@ -577,6 +577,10 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
+  /// Dart kept capturing on the original device after the live handoff.
+  /// Only capture time can reconcile these files, even after an index reload.
+  final bool parkedWithoutSession;
+
   /// Client recording id (`activeRecordingId` / `external_data.recording_session_id`).
   /// Stamped when the WAL is created so a safety copy that misses
   /// ConversationProcessingStarted can still bind to the live conversation.
@@ -1310,6 +1314,7 @@ class Wal implements CustodyIndexRow {
     WalStorage? originalStorage,
     String? conversationId,
     String? recordingSessionId,
+    this.parkedWithoutSession = false,
     String? ownerUid,
     String? captureRoot,
     int? sourceFrameStart,
@@ -1468,6 +1473,7 @@ class Wal implements CustodyIndexRow {
           json['original_storage'] != null ? WalStorage.values.asNameMap()[json['original_storage']] : null,
       conversationId: json['conversation_id'],
       recordingSessionId: json['recording_session_id'],
+      parkedWithoutSession: json['parked_without_session'] == true,
       ownerUid: json['owner_uid'],
       captureRoot: json['capture_root'],
       sourceFrameStart: json['source_frame_start'],
@@ -1573,6 +1579,7 @@ class Wal implements CustodyIndexRow {
       'original_storage': originalStorage?.name,
       'conversation_id': conversationId,
       'recording_session_id': recordingSessionId,
+      if (parkedWithoutSession) 'parked_without_session': true,
       'owner_uid': ownerUid,
       if (captureRoot != null) 'capture_root': captureRoot,
       if (sourceFrameStart != null) 'source_frame_start': sourceFrameStart,
@@ -1672,6 +1679,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, originalStorage?.index ?? -1);
     h = _mixFingerprint(h, conversationId?.hashCode ?? 0);
     h = _mixFingerprint(h, recordingSessionId?.hashCode ?? 0);
+    if (parkedWithoutSession) h = _mixFingerprint(h, 1);
     h = _mixFingerprint(h, ownerUid?.hashCode ?? 0);
     h = _mixFingerprint(h, captureRoot?.hashCode ?? 0);
     h = _mixFingerprint(h, sourceFrameStart ?? -1);

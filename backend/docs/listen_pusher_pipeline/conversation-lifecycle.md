@@ -725,8 +725,10 @@ offline BYOK is not supported without a separately reviewed credential broker;
 the worker must never silently use Omi keys.
 
 An app webhook failure is retryable (`ExternalIntegrationFanoutError`) only for a
-retryable HTTP response, a request transport error or an open circuit. Local transport
-configuration and unexpected processing errors stay deterministic, so the terminal
+retryable HTTP response, a request transport error, an open circuit or an unavailable
+delivery check. Each app gets a fresh check inside the outbound slot just before POST.
+A blocked check ends the obligation as refused. Neither check outcome changes endpoint
+health. Local transport configuration and unexpected processing errors stay deterministic, so the terminal
 attempt never drops them as undeliverable.
 
 #### Keyed managed notes

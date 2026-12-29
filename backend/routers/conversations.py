@@ -188,6 +188,7 @@ from utils.conversations.search import (
     search_conversations,
 )
 from utils.llm.conversation_processing import SummaryProviderError, generate_summary_with_prompt, stream_app_result
+from utils.llm.output_language import capture_output_language
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
@@ -4726,12 +4727,11 @@ def test_prompt(
     if not full_transcript:
         raise HTTPException(status_code=400, detail="Conversation has no text content to summarize.")
 
-    # Pass language code from conversation to match app behavior
     require_generated_compute(uid, 'daily_summary')
     try:
         with generated_compute_scope(uid):
             summary = generate_summary_with_prompt(
-                full_transcript, request.prompt, language_code=conversation.language or 'en'
+                full_transcript, request.prompt, language_code=capture_output_language(conversation.language)
             )
     except SummaryProviderError as exc:
         # The provider failed on its own account, so this is an upstream failure and not a fault

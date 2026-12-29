@@ -1729,3 +1729,19 @@ def test_recovery_outcomes_and_visibility_survive_relabeling(profile):
         'omi_conversations_v3_first_speech_to_visible_seconds_bucket',
     ):
         assert any(re.fullmatch(pattern, name) for pattern in keep), name
+
+
+def test_delivery_checks_reach_managed_prometheus():
+    root = SCRIPT.parents[1]
+    name = 'omi_webhook_delivery_checks_total'
+    for profile in ('sidecar', 'backend_sync', 'backend_integration', 'sync'):
+        config = yaml.safe_load((root / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+        for rule in config['spec']['endpoints'][0]['metricRelabeling']:
+            value = ';'.join(name if label == '__name__' else '' for label in rule['sourceLabels'])
+            assert bool(re.fullmatch(rule['regex'], value)) == (rule['action'] == 'keep'), profile
+
+    # The bulk PodMonitoring drops the fast set and both jobs drop unread families.
+    pusher = yaml.safe_load((root / 'charts/pusher/prod_omi_pusher_values.yaml').read_text())['podMonitoring']
+    assert pusher['bulkInterval'] and not re.fullmatch(pusher['fastMetrics'], name)
+    assert not re.fullmatch(pusher['dropMetrics'], name)
+    assert name.removesuffix('_total') not in pusher['unreadFamilies']
