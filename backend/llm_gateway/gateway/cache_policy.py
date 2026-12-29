@@ -134,7 +134,14 @@ def apply_lane_cache_policy(
         # requires expanding the string to a Responses message.
         messages = [{'role': 'user', 'content': messages}]
     prefix, _ = split_prefix(messages, seed=seed)
-    estimate = estimated_prefix_tokens(prefix, request.get('tools')) if prefix else 0
+    # Native instructions precede input on the wire. Include them in both
+    # eligibility and key identity without duplicating them in the input.
+    instructions = request.get('instructions') if responses else None
+    estimate = (
+        estimated_prefix_tokens([instructions, prefix] if instructions else prefix, request.get('tools'))
+        if prefix or instructions
+        else 0
+    )
     request[INTERNAL_POLICY] = {'lane': lane, 'mode': policy, 'prefix_tokens': estimate, 'seed': seed}
     if outline_disabled and provider == 'openai':
         # Explicit options without markers disable automatic caching too.
@@ -172,7 +179,11 @@ def apply_lane_cache_policy(
             request[field] = prefix + suffix
             request['prompt_cache_key'] = (
                 'gateway-'
-                + hashlib.sha256(json.dumps([prefix, request.get('tools')], sort_keys=True).encode()).hexdigest()
+                + hashlib.sha256(
+                    json.dumps(
+                        [[instructions, prefix] if instructions else prefix, request.get('tools')], sort_keys=True
+                    ).encode()
+                ).hexdigest()
             )
 
 

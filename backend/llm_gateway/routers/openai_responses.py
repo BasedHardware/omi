@@ -268,6 +268,8 @@ async def _dispatch(
 ) -> JSONResponse | StreamingResponse:
     # A retry may change model or artifact, never provider protocol or payer.
     # Once the first chunk is available, the stream owns the only terminal receipt.
+    timeout_ms = call.route.timeouts.request_ms
+    deadline = time_request() + timeout_ms / 1000
     remaining = [ref for ref in call.route.fallbacks if ref.provider == 'openai']
     while True:
         route, ref = call.route, call.ref
@@ -276,7 +278,7 @@ async def _dispatch(
         try:
             if call.streaming:
                 stream = provider.stream_response(
-                    call.body, provider_ref=ref, credentials=call.credentials, timeout_ms=route.timeouts.request_ms
+                    call.body, provider_ref=ref, credentials=call.credentials, timeout_ms=timeout_ms
                 )
                 first = await anext(stream, None)
                 if first is None:
@@ -284,7 +286,7 @@ async def _dispatch(
                 call.ttfb = time_request() - call.started
                 return _ResponseStream(call, first, stream)
             result = await provider.create_response(
-                call.body, provider_ref=ref, credentials=call.credentials, timeout_ms=route.timeouts.request_ms
+                call.body, provider_ref=ref, credentials=call.credentials, timeout_ms=timeout_ms
             )
             call.finish(_TERMINALS['response.' + result['status']], metadata=result.accounting, terminal=True)
             return JSONResponse(content=dict(result))
@@ -296,6 +298,11 @@ async def _dispatch(
                 can_try_next_provider(route, ref, reason)
                 and is_fallback_eligible_by_default(reason, route.credential_policy)
             ):
+                raise error from None
+            # A fallback shares the original request budget, including an LKG
+            # whose own timeout may be longer than the selected route's.
+            remaining_ms = int((deadline - time_request()) * 1000)
+            if remaining_ms <= 0:
                 raise error from None
             if remaining:
                 call.ref = remaining.pop(0)
@@ -310,6 +317,7 @@ async def _dispatch(
                     raise error from None
                 call.route, call.ref = lkg, lkg.primary
                 remaining = [item for item in lkg.fallbacks if item.provider == 'openai']
+            timeout_ms = min(remaining_ms, call.route.timeouts.request_ms)
             call.fallback = reason
 
 

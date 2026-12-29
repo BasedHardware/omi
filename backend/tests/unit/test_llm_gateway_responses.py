@@ -9,6 +9,7 @@ import httpx
 import pytest
 from prometheus_client import CollectorRegistry, Counter
 
+from config.selfheal_pilot import PILOT_CONVERSATION_HEADER, PILOT_ID, PILOT_ID_HEADER
 from llm_gateway.gateway import metrics
 from llm_gateway.gateway.accounting import build_accounting_event
 from llm_gateway.gateway.config_loader import load_gateway_config
@@ -423,3 +424,49 @@ async def test_lkg_selection_and_actual_failover_are_distinct(gateway, caplog, s
     assert gateway.events[-1].route_artifact_id == 'route.lkg'
     assert json.loads(gateway.requests[-1].content)['model'] == 'gpt-5'
     assert ('route_serving_class=lkg' if shadow else 'route_serving_class=actual_fallback') in caplog.text
+
+
+async def test_pilot_middleware_rejects_before_dispatch(gateway):
+    response = await gateway.post(
+        headers={**HEADERS, PILOT_ID_HEADER: PILOT_ID, PILOT_CONVERSATION_HEADER: 'conversation'}
+    )
+    assert response.status_code == 400 and response.json()['detail'] == 'unmetered pilot route'
+    assert not gateway.requests and not gateway.events
+
+
+async def test_replay_assistant_refusal_without_storing(gateway):
+    refusal = {'type': 'refusal', 'refusal': 'declined'}
+    items = [{'type': 'message', 'role': 'assistant', 'content': [refusal]}, {'role': 'user', 'content': 'next'}]
+    assert (await gateway.post({**REQUEST, 'input': items})).status_code == 200
+    assert json.loads(gateway.requests[0].content)['input'] == items
+    items[0]['role'] = 'user'
+    assert (await gateway.post({**REQUEST, 'input': items})).status_code == 400
+    assert len(gateway.requests) == 1
+
+
+async def test_native_instructions_contribute_to_explicit_prefix(gateway):
+    keys = []
+    for instructions in ('a' * 6000, 'b' * 6000):
+        await gateway.post({**REQUEST, 'instructions': instructions})
+        sent = json.loads(gateway.requests[-1].content)
+        assert sent['instructions'] == instructions
+        assert sent['input'][0]['content'][0]['prompt_cache_breakpoint'] == {'mode': 'explicit'}
+        keys.append(sent['prompt_cache_key'])
+    assert keys[0] != keys[1]
+
+
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize('elapsed', [0.75, 1.25])
+async def test_attempts_share_route_deadline(gateway, monkeypatch, elapsed, stream):
+    gateway.route.timeouts.request_ms = 1000
+    gateway.route.fallbacks = [ProviderRef(provider='openai', model='gpt-5')]
+    gateway.replies.append(httpx.Response(503))
+    if stream:
+        gateway.replies.append(httpx.Response(200, content=b'data: {"type":"response.completed","response":{}}\n\n'))
+    monkeypatch.setattr(openai_responses, 'time_request', lambda: elapsed if gateway.requests else 0)
+    response = await gateway.post({**REQUEST, 'stream': stream})
+    if elapsed >= 1:
+        assert response.status_code == 502 and len(gateway.requests) == 1
+    else:
+        assert response.status_code == 200
+        assert [req.extensions['timeout']['read'] for req in gateway.requests] == [1.0, 0.25]

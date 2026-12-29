@@ -542,6 +542,10 @@ def _validate_response_item(item: dict[str, Any], lane: LaneConfig) -> None:
         if not isinstance(part, dict):
             raise GatewayInvalidRequestError('invalid message part', param='input')
         part = cast(dict[str, Any], part)
+        if part.get('type') == 'refusal':
+            if item['role'] != 'assistant' or not isinstance(part.get('refusal'), str):
+                raise GatewayInvalidRequestError('invalid assistant refusal', param='input')
+            continue
         if part.get('type') not in ('input_text', 'output_text', 'input_image', 'input_file'):
             raise GatewayInvalidRequestError('invalid message part', param='input')
         if part.get('type') in ('input_text', 'output_text') and not isinstance(part.get('text'), str):
