@@ -12,7 +12,7 @@ render() {
 disabled="$(render --set migration.enabled=false)"
 for manifest in "$disabled" "$(helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-string "image.digest=$digest")"; do
   [[ "$manifest" == *'{name: GO_ALLOWANCE_COLDLINE_COPY_ENABLED, value: "false"}'* ]]
-  [[ "$manifest" == *'{name: CONVERSATIONS_V3_AUDIO_PURGE_PAUSED, value: "true"}'* ]]
+  [[ "$manifest" != *CONVERSATIONS_V3_AUDIO_PURGE_PAUSED* ]]
 done
 enabled="$(render --set migration.enabled=true)"
 [[ "$disabled" == *'terminationGracePeriodSeconds: 65'* ]] ||

@@ -38,14 +38,13 @@ func (s *sessionRuntime) startSessionLoops(ctx context.Context, logger *slog.Log
 		group.Go(func() { s.tick(ctx, logger, "recording_facts", time.Second, drain.Pass) })
 		group.Go(func() { s.tick(ctx, logger, "recording_gc", time.Minute, s.store.GCRecordingFacts) })
 	}
-	if !s.purger.paused {
-		group.Go(func() {
-			var cursor sessionprivacy.HeldCursor
-			s.tick(ctx, logger, "held_cleanup", 2*time.Minute, func(ctx context.Context) error {
-				return s.purger.store.PurgeHeld(ctx, &cursor, s.purger.eraser(), s.purger.paused, s.purger.objects.RemoveHeld)
-			})
+	// Drain existing copies even after the writer is switched off.
+	group.Go(func() {
+		var cursor sessionprivacy.HeldCursor
+		s.tick(ctx, logger, "held_cleanup", 2*time.Minute, func(ctx context.Context) error {
+			return s.purger.store.PurgeHeld(ctx, &cursor, s.purger.eraser(), s.purger.objects.RemoveHeld)
 		})
-	}
+	})
 	if s.store.HeldCopies != nil {
 		group.Go(func() {
 			var after sessionstore.HeldCursor

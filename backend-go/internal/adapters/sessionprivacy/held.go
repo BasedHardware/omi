@@ -12,25 +12,38 @@ import (
 // HeldCursor advances even past rows waiting for publication or a legal hold.
 type HeldCursor struct{ owner, key string }
 
-// A committed pointer needs both durable playback and publication of this
-// chunk's own transcript revision. An abandoned intent has no such pointer:
-// only its extra copy is disposable, never the original staging source.
+// Keep retry sources for sessionstore's expiredHold, interrupted vendor
+// sends and scheduled second errors. FailGPU leaves settled_at unset.
+// A positive already_recorded closes a hold, while zero allows a retry.
+const heldFailed = `c.state='failed' AND c.settled_at IS NOT NULL
+ AND NOT COALESCE(c.metadata ? 'second_error_due',false)
+ AND NOT (c.authorized_at IS NULL AND c.allowance_deadline IS NOT NULL
+ AND c.settled_at>=c.allowance_deadline AND c.result IS NULL
+ AND c.staging_purge_if_refused_at IS NULL
+ AND NOT COALESCE(c.metadata ?| ARRAY['journal_generation','journal_content','hold_content'],false)
+ AND NOT COALESCE(c.metadata->>'vendor_resend'='second_error',false)
+ AND NOT COALESCE((c.metadata->>'already_recorded')::float8>0,false))
+ AND NOT (c.authorized_at IS NOT NULL AND c.result IS NULL AND c.result_revision IS NULL
+ AND c.route IS NOT NULL AND NOT COALESCE(c.metadata ?| ARRAY['failure_reason','vendor_job','vendor_resend'],false)
+ AND NOT (c.route='soniox' AND COALESCE(c.metadata ? 'gpu_handover',false)))`
+
+// Saved audio needs publication of this chunk's transcript revision.
+// No words and terminal failures have nothing to publish. An abandoned
+// intent owes only the extra copy, never the original staging source.
 const heldDue = `c.staging_purge_at IS NULL AND (
- (c.object_uri LIKE '%/session-held/owners/%' AND c.state='complete'
- AND c.result IS NOT NULL AND c.result_revision>0 AND c.audio_state='saved'
+ (c.object_uri LIKE '%/session-held/owners/%' AND ((` + heldFailed + `)
+ OR (c.state='complete' AND (c.audio_state='no_words' OR (c.audio_state='saved'
+ AND c.result IS NOT NULL AND c.result_revision>0
  AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)
  AND EXISTS (SELECT FROM sessions s WHERE s.uid=c.uid AND s.session_id=c.session_id
- AND s.conversation_id IS NOT NULL AND s.deleted_at IS NULL AND s.flushed>=c.result_revision))
+ AND s.conversation_id IS NOT NULL AND s.deleted_at IS NULL AND s.flushed>=c.result_revision))))))
  OR (c.metadata ? 'coldline_intent' AND (c.metadata->>'coldline_intent')::timestamptz<now()-interval '1 minute'
  AND c.object_uri NOT LIKE '%/session-held/owners/%'))`
 
 // PurgeHeld uses a bounded primary-key page, even when there is no work.
 // It remains independent of the writer switch. Deletion and account erasure
 // still take their normal paths regardless of the released-audio pause.
-func (s Store) PurgeHeld(ctx context.Context, after *HeldCursor, e Eraser, paused bool, remove func(context.Context, string, string, func() bool) (bool, error)) error {
-	if paused {
-		return nil
-	}
+func (s Store) PurgeHeld(ctx context.Context, after *HeldCursor, e Eraser, remove func(context.Context, string, string, func() bool) (bool, error)) error {
 	var next HeldCursor
 	var due bool
 	err := s.pool.QueryRow(ctx, `WITH page AS MATERIALIZED (

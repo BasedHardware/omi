@@ -15,7 +15,6 @@ import (
 )
 
 type sessionPurger struct {
-	paused  bool
 	store   sessionprivacy.Store
 	objects batchobjects.SessionObjects
 	queue   *queue.Store
