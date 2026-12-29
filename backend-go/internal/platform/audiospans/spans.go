@@ -19,7 +19,7 @@ import (
 // Damaged counts decode failures without identifiers, including repeated reads.
 var Damaged = prometheus.NewCounter(prometheus.CounterOpts{
 	Name: "omi_go_batch_session_audio_damaged_total",
-	Help: "Reads of invalid packed audio spans, including retries.",
+	Help: "Reads of invalid packed audio spans, including retries (playback-spans-z1, playback-damage-v2).",
 })
 
 var errInvalid = errors.New("invalid packed audio spans")

@@ -286,3 +286,38 @@ func TestDisplayDamageIsMetered(t *testing.T) {
 	audiospans.ForDisplay(map[string]any{"audio_files": []any{map[string]any{"chunk_spans": "z1:bad"}}})
 	wantAudio(t, reg, map[string]float64{name: before + 1})
 }
+
+func damagedRangeRow(at, finish float64, stamps ...float64) map[string]any {
+	keys := []any{}
+	for _, s := range stamps {
+		keys = append(keys, s)
+	}
+	row := recording(at)
+	row["finished_at"] = moment(finish)
+	row["audio_files"] = []any{map[string]any{"chunk_timestamps": keys, "chunk_spans": "z1:bad"}}
+	return row
+}
+
+// Sound is stored at 50060 (the plain key says so) but the row's finished_at is 50040.
+func TestDamagedSoundPastFinishedAt(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 50060, 40)
+	f.conversation("damaged", damagedRangeRow(50000, 50040, 50000, 50060))
+	if got := f.release("one", fullCover, false); got.Chunks != 0 {
+		t.Fatalf("released a second copy of stored sound: %+v", got)
+	}
+}
+
+// A merged card can cover hours beyond the damaged alias.
+func TestDamagedDerivedCardDoesNotHoldRecording(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 58000, 40)
+	card := damagedRangeRow(50000, 60000, 50000)
+	card["v3_derived"], card["recording"] = true, false
+	delete(card, "record_sealed_at")
+	delete(card, "record_units_landed_seal_at")
+	f.conversation("card", card)
+	if got := f.release("one", fullCover, false); got.Chunks != 1 {
+		t.Fatalf("a card's damaged alias holds audio 8000 s away: %+v", got)
+	}
+}

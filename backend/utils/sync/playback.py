@@ -493,22 +493,28 @@ def get_audio_signed_urls(
         ):
             # Only the window-trimmed artifact is safe on a card. Never sign the covering source file.
             usable = {(p['recording_id'], p['source']['id']) for p in parts if p.get('intervals')}
-            entry = _conversation_audio_urls_entry(uid, conversation_id, owner['audio_files'], owner) if usable else {}
+            entry = (
+                _conversation_audio_urls_entry(uid, conversation_id, owner['audio_files'], owner)
+                if usable
+                else {'status': 'unavailable'}
+            )
             result = []
             for af in owner.get('audio_files') or []:
                 key = (af.get('recording_id') or conversation_id, af.get('recording_file_id') or af['id'])
+                if key in usable and entry['status'] == 'cached':
+                    continue  # The client plays the trimmed artifact once, using its own timeline.
                 item = entry if key in usable else {}
                 result.append(
                     {
                         'id': af['id'],
                         'status': item.get('status', 'unavailable'),
-                        'signed_url': item.get('signed_url'),
+                        'signed_url': None,
                         'duration': af.get('duration', 0),
                     }
                 )
             return {
                 'audio_files': result,
-                'conversation_audio': {'status': 'unavailable'},
+                'conversation_audio': entry,
                 'poll_after_ms': AUDIO_URLS_POLL_AFTER_MS if entry.get('status') == 'pending' else None,
             }
         entry = _conversation_audio_urls_entry(uid, conversation_id, owner.get('audio_files') or [], owner)

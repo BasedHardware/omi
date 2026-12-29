@@ -119,7 +119,7 @@ Playback, backup and precache check visibility. V3 omits uncertain sources and t
 
 At completion, `process_conversation` or offline `_finalize_sync_audio_files` queues an `audio-merge` Cloud Task (schema_version 2, `amc-{conversation_id}-{fingerprint}`). It builds one dense MP3 at `playback/{uid}/{conversation_id}/conversation.mp3`. Gaps within parts (&lt;90s) stay silent. Gaps between parts collapse. The handler stamps `conversation_audio` with spans (`{file_id, wall_offset, artifact_offset, len}`, wall offsets from `started_at` like `TranscriptSegment.start`), wall `duration`, audio-only `captured_duration` and `audio_files_fingerprint`.
 
-Late chunks (Pusher flush, offline sync, merge) change `audio_files`. A fingerprint mismatch triggers a rebuild under a fresh task name at call sites and on `/v1/sync/audio/{id}/urls` polls, avoiding the old task tombstone. Polls return top-level `conversation_audio` alongside `audio_files` for older clients.
+Late chunks change `audio_files`. A fingerprint mismatch queues a new task at write or on `/v1/sync/audio/{id}/urls` polls, avoiding the old tombstone. V3 serves one trimmed `conversation_audio` with spans. Once cached, only unavailable aliases remain in `audio_files`.
 
 A deletion gate only delays a sync chunk: its store retries for up to 24 h, rechecking deletion each time.
 

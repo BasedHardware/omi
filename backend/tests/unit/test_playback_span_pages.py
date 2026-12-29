@@ -44,9 +44,12 @@ def test_damaged_webhook_and_app_payload():
         started_at=None,
         finished_at=None,
         structured={},
-        audio_files=[dict(PACKED, chunk_spans='z1:bad')],
+        audio_files=[dict(PACKED, id='broken', chunk_spans='z1:bad'), PACKED],
     )
-    assert redact_conversation_for_integration(conversation_to_dict(row))['audio_status'] == 'sound unavailable'
+    assert conversation_to_dict(row)['audio_files'][0]['chunk_spans'] == FILE['chunk_spans']
+    payload = redact_conversation_for_integration(conversation_to_dict(row))
+    assert payload['audio_status'] == 'sound unavailable'
+    assert [f['id'] for f in payload['audio_files']] == ['f']
     assert 'audio_files' not in row.model_dump()
 
 

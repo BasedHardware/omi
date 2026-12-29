@@ -16,7 +16,7 @@ from prometheus_client import Counter
 
 DAMAGED = Counter(
     'omi_go_batch_session_audio_damaged_total',
-    'Reads of invalid packed audio spans, including retries',
+    'Reads of invalid packed audio spans, including retries (playback-spans-z1, playback-damage-v2)',
 )
 
 PREFIX = 'z1:'

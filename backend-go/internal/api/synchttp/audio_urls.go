@@ -72,30 +72,22 @@ func (p AudioPorts) urls(ctx context.Context, c apix.Call, id string, row fields
 	if entry["status"] == "pending" {
 		poll = 3000
 	}
-	if windows.damaged {
-		// Share only the trimmed artifact made from the remaining authorized windows.
+	if pieces && (windows.damaged || entry["status"] != "cached") {
+		// Only the conversation artifact has the trimmed timeline. Never repeat its URL per alias.
 		for _, file := range files {
 			key := plain(file["id"])
-			item := AudioURL{ID: key, Status: "unavailable"}
-			if windows.usable[key] {
-				item.Status = plain(entry["status"])
-				if url := plain(entry["signed_url"]); url != "" {
-					item.URL = &url
-				}
-				if kind := plain(entry["content_type"]); kind != "" {
-					item.ContentType = &kind
-				}
+			status := plain(entry["status"])
+			if windows.damaged && !windows.usable[key] {
+				status = "unavailable"
 			}
-			list = append(list, item)
-		}
-		entry = fields{"status": "unavailable"}
-	} else if pieces && entry["status"] != "cached" {
-		for _, file := range files {
-			list = append(list, AudioURL{ID: plain(file["id"]), Status: plain(entry["status"])})
+			list = append(list, AudioURL{ID: key, Status: status})
 		}
 	}
 	if len(list) > 0 && !setDurations(files, list, pieces) {
 		return internalFailure()
+	}
+	if windows.damaged && entry["status"] == "cached" {
+		list = slices.DeleteFunc(list, func(item AudioURL) bool { return windows.usable[item.ID] })
 	}
 	return reply(200, fields{"audio_files": list, "conversation_audio": entry, "poll_after_ms": poll, "original_file_ids": originals}), nil
 }

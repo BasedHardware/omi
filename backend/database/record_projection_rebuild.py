@@ -176,6 +176,15 @@ def go_only(conversation_id, row) -> bool:
     return row.get(GO_SESSION_BINDING) == conversation_id and row.get('sync_merged_from') is None
 
 
+def verified_packing(files):
+    """Return the exact compact list, or refuse the write on any discrepancy."""
+    packed = [pack_audio_file(file) for file in files]
+    if not all(matches_projection(file, candidate) for file, candidate in zip(files, packed, strict=True)):
+        PACK_MISMATCH.inc()
+        return None
+    return packed
+
+
 def apply_projection(
     uid, cid, payload, *, expected_audio_files, firestore_client=None, skip_unchanged=False, chunks_only=False
 ):
@@ -224,11 +233,9 @@ def apply_projection(
             # The kill switch prevents introducing compact lists. Existing ones still need repair.
             if not pack_spans_enabled() and not any(isinstance(f.get('chunk_spans'), str) for f in current):
                 return 'too_large'
-            packed = [pack_audio_file(file) for file in projected]
-            if not all(matches_projection(file, candidate) for file, candidate in zip(projected, packed, strict=True)):
-                PACK_MISMATCH.inc()
+            projected = verified_packing(projected)
+            if projected is None:
                 return None  # Keep repair debt. No change to the stored list.
-            projected = packed
             if too_large(projected):
                 return 'too_large'
         if skip_unchanged and projected == current:

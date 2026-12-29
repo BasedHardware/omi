@@ -83,7 +83,7 @@ def test_mixed_files_keep_healthy_playback(monkeypatch):
 
 
 def test_damaged_source_cannot_hide_a_claimed_window(monkeypatch):
-    files = [dict(PACKED, id='bad', chunk_spans='z1:bad'), PACKED]
+    files = [dict(PACKED, id='bad', chunk_spans='z1:bad'), PACKED, dict(PACKED, id='more')]
     owner = {
         'id': 'c',
         'audio_files': [dict(FILE, id=f['id'], recording_id='r') for f in files],
@@ -93,20 +93,27 @@ def test_damaged_source_cannot_hide_a_claimed_window(monkeypatch):
     monkeypatch.setattr(audio.conversations_db, 'get_conversation', lambda u, c: owner if c == 'c' else recording)
     monkeypatch.setattr(audio, 'audio_allowed', lambda *a, **kw: True)
     monkeypatch.setattr(audio, 'playback_origin', lambda *a: 10)
+    healthy = {**owner, 'audio_files': owner['audio_files'][1:], 'recording_pieces': owner['recording_pieces'][1:]}
+    packed = {**healthy, 'audio_files': [dict(f, chunk_spans=PACKED['chunk_spans']) for f in healthy['audio_files']]}
+    monkeypatch.setattr(audio.conversations_db, 'get_conversation', lambda u, c: healthy if c == 'c' else recording)
+    plain_snapshot = audio.playback_snapshot('u', healthy)
+    monkeypatch.setattr(audio.conversations_db, 'get_conversation', lambda u, c: packed if c == 'c' else recording)
+    assert audio.playback_snapshot('u', packed) == {**plain_snapshot, 'audio_files': packed['audio_files']}
+    monkeypatch.setattr(audio.conversations_db, 'get_conversation', lambda u, c: owner if c == 'c' else recording)
     snap = audio.playback_snapshot('u', owner)
-    bad, good = snap['_v3_playback_parts']
+    bad, good, _ = snap['_v3_playback_parts']
     assert bad['damaged'] and 'source' not in bad
     assert good['source'] == FILE and good['intervals'] == [(0, 1)]
 
     def sign_trimmed(u, c, files, snapshot):
-        assert [p['source']['id'] for p in snapshot['_v3_playback_parts'] if 'source' in p] == ['f']
+        assert [p['source']['id'] for p in snapshot['_v3_playback_parts'] if 'source' in p] == ['f', 'more']
         return {'status': 'cached', 'signed_url': 'https://storage.googleapis.com/trimmed'}
 
     monkeypatch.setattr(playback, '_conversation_audio_urls_entry', sign_trimmed)
     urls = playback.get_audio_signed_urls('u', 'c', owner['audio_files'], owner)
-    assert [f['status'] for f in urls['audio_files']] == ['unavailable', 'cached']
-    assert urls['audio_files'][1]['signed_url'].endswith('/trimmed')
-    assert urls['conversation_audio']['status'] == 'unavailable'
+    assert [f['id'] for f in urls['audio_files']] == ['bad']
+    assert urls['audio_files'][0]['status'] == 'unavailable'
+    assert urls['conversation_audio']['signed_url'].endswith('/trimmed')
 
 
 @pytest.mark.parametrize('pieces', [None, []])

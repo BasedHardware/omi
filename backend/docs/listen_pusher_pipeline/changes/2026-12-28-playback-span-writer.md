@@ -7,13 +7,34 @@ A mismatch stops the write, keeps repair debt and increments `omi_playback_span_
 Both size checks apply again to the candidate. A refusal leaves the previous list intact and reports `too_large`.
 Very fragmented recordings can still exceed the limit from the file maps and keys alone.
 
+On v3 cards, the size check first measures the normal encoded document. Above the document planning limit
+it verifies and remeasures compact audio before considering transcript parts. Recording pieces stay plain.
+The commit reuses the checked encoding. Rebuilds can keep existing compact lists with new packing off.
+A shorter changed card may fit plain again. An unchanged card keeps its storage representation.
+
 ## Order and rollback
 
-The first writer commit is `53e1e9a0e17f53cb9ee8fbad7ef5365bd33b117c`. Every image below, including
-backend, apid and the DSAR image, must include that commit **and** the export and response fixes in
-`3bb96b363a210a5d5ed46c0cc1dfbf48c3ddc66b` plus the damage handling in this change.
-The original dual readers on main cannot safely return or export these lists. Before setting
-`PLAYBACK_SPAN_READER_VERSION=z1`, Release must verify this minimum in every serving digest's provenance. Check all positive Cloud Run traffic revisions, every ready pod's
+Release must record the merged PR number and verify both capabilities in each deployed image.
+Use the merged PR and the image digest's build provenance, since branch commits may disappear on squash.
+
+| Capability | PR (replace before rollout) | Required marker |
+| --- | --- | --- |
+| Lossless playback spans, including export readers | `#<packing-PR>` | `playback-spans-z1` |
+| Isolated damage and trimmed playback | `#<damage-handling-PR>` | `playback-damage-v2` |
+
+For each digest extract the deployed Python `models/playback_spans.py` or the actual Go executable.
+Run both checks on that file. Both must pass.
+The environment acknowledgement alone does not prove reader support.
+
+```sh
+check_playback_reader() {
+    LC_ALL=C grep -aFq 'playback-spans-z1' "$1" &&
+    LC_ALL=C grep -aFq 'playback-damage-v2' "$1"
+}
+check_playback_reader "$EXTRACTED_READER"
+```
+
+Check all positive Cloud Run traffic revisions, every ready pod's
 imageID and the latest actual job pods, including separate image pins. Check parked workloads before resuming them too.
 
 | Source | Images and entry points to check |
@@ -32,7 +53,7 @@ pods cannot prove that a reader serves. Keep packing off if any path is unknown.
 
 Set `PLAYBACK_SPAN_READER_VERSION=z1` only on writers after the checks above. In Cloud Run include
 backend-sync, its backfill pin and backend-integration (sync saves, projection and repair on open), plus
-any backend revision running these handlers. In `charts/batch-pipeline-worker/templates` include every
+any backend revision running these handlers or v3 card builds. In `charts/batch-pipeline-worker/templates` include every
 worker variant running projection (`deployment.yaml`), both forms of the saver (`audio-saver.yaml`) and
 the **record-projection-consume** CronJob (`record-projection-rebuild.yaml`). Check each rendered env and
 any ad hoc repair process separately. The consume job has its own env. The sweep and census do not pack.
@@ -46,6 +67,8 @@ Keep dual readers for stored rows and aliases. Do not roll back to a pre-reader 
 
 Responses and account exports expand packed spans. A broken entry leaves the words and healthy files
 readable, drops the dependent combined artifact and reports `audio_status` as `sound unavailable`.
+A card with healthy windows returns one trimmed `conversation_audio` artifact with its timeline.
+Unavailable aliases have no URL. Webhooks and app payloads keep the healthy files.
 The Python and Go release checks hold only overlapping pieces of the same capture for a later check.
 Deleted damage does not create a hold. Independent deletion and privacy checks still apply.
 

@@ -947,3 +947,17 @@ def test_deleted_damage_does_not_hold_other_audio(world):
     before = REGISTRY.get_sample_value(metric)
     assert released(world) == ['first', 'second']
     assert REGISTRY.get_sample_value(metric) == before
+
+
+@pytest.mark.parametrize('keys', [[900, 1050], [900, 1020]])
+def test_damage_past_finished_at_is_not_released(keys):
+    job = {
+        'capture_at': 1050,
+        'duration_seconds': 10,
+        'conversation_id': 'own',
+        'projection_binding': {'client_device_id': PHONE, 'target_conversation_id': 't'},
+    }
+    bad = {'chunk_timestamps': keys, 'chunk_spans': 'z1:bad'}
+    facts = Facts(rows=[recording(900, 1040, audio_files=[bad])])
+    assert checks.already_recorded(facts, UID, job) is None
+    assert checks.already_recorded(facts, UID, dict(job, capture_at=4600)) is False

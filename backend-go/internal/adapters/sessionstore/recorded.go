@@ -184,7 +184,7 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 					"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
 					"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
 					"retained_without_transcription_at", "status", "deleted", "discarded", "record_lane_owner", "finished_at",
-					"server_batch_audio_received", "server_batch_audio_closed", "server_batch_audio_end"},
+					"server_batch_audio_received", "server_batch_audio_closed", "server_batch_audio_end", "v3_derived"},
 				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
 				Orders:  []docstore.ScanOrder{{Field: "started_at"}},
 			}, look.record); err != nil || look.reads > look.limit {
@@ -205,7 +205,7 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 		return true, nil
 	}
 	if err := audiospans.Expand(row.Fields); err != nil {
-		if row.Fields["deleted"] == true {
+		if row.Fields["deleted"] == true || row.Fields["v3_derived"] == true {
 			return false, nil
 		}
 		start, _ := epoch(row.Fields["started_at"])
@@ -214,6 +214,23 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 		end := max(finish, last)
 		if end <= start {
 			end = start + longestRecording
+		}
+		// A close can precede stored sound. Allow a minute per key and keep any longer
+		// projected file extent. Without keys the hold still belongs to this row alone.
+		for _, raw := range as[[]any](row.Fields["audio_files"]) {
+			file := as[map[string]any](raw)
+			first, hasFirst := epoch(file["started_at"])
+			for _, stamp := range as[[]any](file["chunk_timestamps"]) {
+				if at, ok := epoch(stamp); ok && at > 0 && !math.IsInf(at, 0) {
+					start, end = min(start, at), max(end, at+60)
+					if !hasFirst || at < first {
+						first, hasFirst = at, true
+					}
+				}
+			}
+			if duration, ok := epoch(file["duration"]); hasFirst && ok && duration > 0 && !math.IsInf(duration, 0) {
+				start, end = min(start, first), max(end, first+duration)
+			}
 		}
 		if look.unknown == nil {
 			look.unknown = map[capture][]span{}
