@@ -1,6 +1,7 @@
 """Shared user-requested edits; domain services remain the mutation authority."""
 
 from utils.conversations import history_gate
+from utils.conversations.summary_selection import select_primary_summary
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, cast
@@ -79,6 +80,13 @@ def update_conversation(
         return tool_error('conversation_not_found', 'Conversation not found for the authenticated owner.')
     if row.get('is_locked') or history_gate.hides(uid, row):
         return tool_error('conversation_locked', 'Conversation is locked and cannot be edited.')
+    # Undo snapshots cover first-party notes only. Editing the hidden overview would leave
+    # the displayed app summary unchanged while returning a misleading success receipt.
+    if overview is not None and select_primary_summary(row).kind == 'app':
+        return tool_error(
+            'app_summary_not_editable',
+            'Chat cannot edit this app-generated summary. Offer the rewritten text in the reply instead.',
+        )
     before = cast(Dict[str, Any], chat_edits.snapshot(uid, 'conversation', conversation_id))
     observed = conversations.prepare_conversation_for_read(cast(Dict[str, Any], chat_edits.decode(before)), uid) or {}
     structured = dict(observed.get('structured') or {})

@@ -12,12 +12,14 @@ from utils.chat_followup import split_followup_tail
 from utils.executors import db_executor, run_blocking
 from utils.retrieval.tools import conversation_tools
 from utils.messaging.projection import surface_runtime
+from utils.observability.fallback import record_fallback
 from utils.observability.reasons import ChatBudgetSynthesisReason, ReasonFamily, reason_label
 from utils.llm.shaped_agent import Turn
 from utils.llm.prompt_cache import chat_cache_options, has_cacheable_prefix, model_supports_explicit_cache
 from utils.retrieval.chat_mount import chat_request_messages
 from utils.retrieval.turn_refs import initialize_turn_refs, register_record_ref
 from utils.retrieval.transcript_recall import (
+    SOURCE_CONVERSATIONS,
     UNVERIFIED_TRANSCRIPT_ANSWER,
     begin_transcript_recall,
     count_answer_after_miss,
@@ -54,6 +56,7 @@ async def hydrate_attachment(configurable: dict) -> str:
         return ''
     refs = configurable.get('turn_refs') or initialize_turn_refs(configurable)
     refs.seen.discard(('conversations', target))
+    refs.seen.discard((SOURCE_CONVERSATIONS, target))
     configurable['verified_attachment'] = None
     runtime = surface_runtime.get()
     if configurable.get('public_shared_conversation_chat') or (runtime and runtime.surface != 'app'):
@@ -61,11 +64,21 @@ async def hydrate_attachment(configurable: dict) -> str:
     try:
         attachment = await run_blocking(db_executor, conversation_tools.load_attached_conversation, configurable)
     except Exception as error:
-        logger.warning('Chat attachment unavailable error_type=%s', type(error).__name__)
+        record_fallback(
+            component='agent_tools',
+            from_mode='attached_conversation',
+            to_mode='attachment_unavailable',
+            reason='timeout' if isinstance(error, TimeoutError) else 'other',
+            outcome='degraded',
+            log=logger,
+        )
         return ''
     if attachment:
         configurable['verified_attachment'] = (configurable['user_id'], target)
         register_record_ref(configurable, 'conversations', target)
+        # The attachment ref alone identifies a target. A successful read also supplies evidence
+        # subject to the same removed-text checks as other sources after a literal search miss.
+        register_record_ref(configurable, SOURCE_CONVERSATIONS, target)
     return attachment
 
 

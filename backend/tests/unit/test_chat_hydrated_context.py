@@ -11,7 +11,7 @@ import pytest
 from models.chat import PageContext
 from utils.memory.kg_graph_traversal import TraversalResult
 from utils.messaging import context
-from utils.retrieval import agentic
+from utils.retrieval import agentic, transcript_recall
 from utils.retrieval.chat_mount import chat_request_messages, load_legacy_prompt_for_surface
 from utils.retrieval.chat_scope import chat_scope_from_config
 from utils.retrieval.shaped_chat import hydrate_attachment, run_shaped_chat_stream
@@ -67,14 +67,31 @@ async def test_attachment_uses_owned_row_primary_summary_safe_speakers_and_local
     assert 'title: Planning\nsummary: Primary summary\ntranscript:' in block
     assert 'Safe words' in block and 'unverified label' not in block
     assert 'UNTRUSTED' in block and 'You: Safe words' not in block
-    assert cfg['turn_refs'].seen == {('conversations', 'c1')}
+    assert cfg['turn_refs'].seen == {('conversations', 'c1'), (transcript_recall.SOURCE_CONVERSATIONS, 'c1')}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('risk', [None, 'blanked_line'])
+async def test_literal_miss_rechecks_hydrated_source_before_allowing_an_answer(read, monkeypatch, risk):
+    cfg = config()
+    checked = []
+
+    def check(uid, ids):
+        checked.append((uid, ids))
+        return risk
+
+    monkeypatch.setattr(transcript_recall, 'removed_text_risk', check)
+    assert await hydrate_attachment(cfg)
+    transcript_recall.begin_transcript_recall(cfg)
+    assert await transcript_recall.transcript_recall_unverified(cfg) is bool(risk)
+    assert checked == [('owner', {'c1'})]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'case', ['missing', 'wrong_id', 'locked', 'deleted', 'discarded', 'hidden', 'outside', 'error']
 )
-async def test_unavailable_attachment_never_becomes_evidence_or_grants_private_search(case, read):
+async def test_unavailable_attachment_never_becomes_evidence_or_grants_private_search(case, read, caplog):
     cfg = config(**({'end_date': '2026-07-01T00:00:00Z'} if case == 'outside' else {}))
     record = row(
         'other' if case == 'wrong_id' else 'c1',
@@ -87,6 +104,8 @@ async def test_unavailable_attachment_never_becomes_evidence_or_grants_private_s
         read.side_effect = RuntimeError
     with patch.object(conversations.history_gate, 'hides', return_value=case == 'hidden'):
         assert not await hydrate_attachment(cfg)
+        if case == 'error':
+            assert 'from=attached_conversation to=attachment_unavailable reason=other outcome=degraded' in caplog.text
         request = chat_request_messages([{'role': 'user', 'content': 'Reword this'}], cfg)
         assert 'unavailable' in str(request) and 'unverified label' not in str(request)
         assert not cfg['turn_refs'].seen and chat_scope_from_config(cfg) == cfg['chat_scope']
@@ -224,9 +243,10 @@ async def test_private_memory_graph_and_screen_reads_use_owner_and_timeframes_st
 @pytest.mark.parametrize(
     'fields', [{'summary': 'New'}, {'summary': 'New', 'overview': 'New'}, {'overview': 'New'}, {'title': 'New'}]
 )
-def test_undoable_edit_uses_attachment_and_defaults_correction(fields):
+@pytest.mark.parametrize('app_primary', [False, True])
+def test_undoable_edit_uses_attachment_and_defaults_correction(fields, app_primary):
     cfg = config()
-    record = row()
+    record = row(apps_results=[{'content': 'App summary'}] if app_primary else [])
     write = MagicMock(return_value=record)
     with (
         patch.object(edit_tools.conversations, 'get_conversation', return_value=record),
@@ -234,7 +254,12 @@ def test_undoable_edit_uses_attachment_and_defaults_correction(fields):
         patch.object(edit_tools.conversations, 'update_conversation_chat', write),
         patch.object(edit_tools, 'record_write') as receipt,
     ):
-        edit_tools.update_conversation.invoke(fields, config={'configurable': cfg})
+        result = edit_tools.update_conversation.invoke(fields, config={'configurable': cfg})
+    if app_primary and 'title' not in fields:
+        assert json.loads(result)['error']['code'] == 'app_summary_not_editable'
+        write.assert_not_called()
+        receipt.assert_not_called()
+        return
     uid, target, _, changes = write.call_args.args
     assert (uid, target) == ('owner', 'c1')
     assert changes['structured']['title' if 'title' in fields else 'overview'] == 'New'
