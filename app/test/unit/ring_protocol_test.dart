@@ -286,6 +286,22 @@ void main() {
   });
 
   group('RingRecordReassembler', () {
+    test('queued records own their bytes across input reuse and later drains', () {
+      final r = RingRecordReassembler();
+      final chunk = Uint8List.fromList(List.generate(1000, (i) => i % 251));
+      r.append(chunk);
+      chunk.fillRange(0, chunk.length, 0);
+      expect(r.pendingBytes, 1000);
+      final first = r.drainRecords();
+      expect(r.pendingBytes, 112);
+      r.append(Uint8List(332));
+      final next = r.drainRecords();
+      expect(first.expand((record) => record), List.generate(888, (i) => i % 251));
+      expect(next.single, [...List.generate(112, (i) => (888 + i) % 251), ...List.filled(332, 0)]);
+      expect(r.pendingBytes, 0);
+      expect(r.drainRecords(), isEmpty);
+    });
+
     test('produces no records until 444 bytes accumulate', () {
       final r = RingRecordReassembler();
       r.append(List.filled(200, 0xAA));

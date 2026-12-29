@@ -326,7 +326,9 @@ class LegacyRingRecordResync {
   LegacyRingRecordResync({required this.phoneNowSeconds});
 
   final int phoneNowSeconds;
-  final List<int> _buffer = [];
+  // Room for alignment lookahead plus one BLE packet. Large reads can grow it.
+  Uint8List _buffer = Uint8List(4 * RingProtocol.recordSize);
+  int _length = 0;
   static const int relaxAfterBytes = 4 * RingProtocol.recordSize;
 
   int _newestTimestamp = 0;
@@ -338,16 +340,23 @@ class LegacyRingRecordResync {
   int skippedBytes = 0;
   int resyncs = 0;
 
-  void append(List<int> bytes) => _buffer.addAll(bytes);
+  void append(List<int> bytes) {
+    final end = _length + bytes.length;
+    if (end > _buffer.length) {
+      _buffer = Uint8List(end * 2)..setRange(0, _length, _buffer);
+    }
+    _buffer.setRange(_length, end, bytes);
+    _length = end;
+  }
 
   List<LegacyRingRecord> drainRecords() {
     final out = <LegacyRingRecord>[];
     var pos = 0;
-    while (_buffer.length - pos >= RingProtocol.recordSize) {
+    while (_length - pos >= RingProtocol.recordSize) {
       final ts = _readTs(_buffer, pos);
       final audioOk = LegacyRingFrames.audioPlausible(_buffer, pos, requireLeadingFrame: _skipping > 0);
       if (audioOk && _timestampPlausible(ts)) {
-        out.add(LegacyRingRecord(Uint8List.fromList(_buffer.sublist(pos, pos + RingProtocol.recordSize)), _skipping));
+        out.add(LegacyRingRecord(_buffer.sublist(pos, pos + RingProtocol.recordSize), _skipping));
         _accepted = true;
         _lastUsable = _usable(ts);
         if (_lastUsable && ts > _newestTimestamp) _newestTimestamp = ts;
@@ -357,7 +366,7 @@ class LegacyRingRecordResync {
       }
       if (audioOk) {
         final nextPos = pos + RingProtocol.recordSize;
-        if (_buffer.length - nextPos < RingProtocol.recordSize) {
+        if (_length - nextPos < RingProtocol.recordSize) {
           // Wait for the next notification so a short clock-ahead or
           // unusable-timestamp read does not skip past a real boundary.
           break;
@@ -365,7 +374,7 @@ class LegacyRingRecordResync {
         final nextTs = _readTs(_buffer, nextPos);
         if (_stridePairConsistent(ts, nextTs) &&
             LegacyRingFrames.audioPlausible(_buffer, nextPos, requireLeadingFrame: true)) {
-          out.add(LegacyRingRecord(Uint8List.fromList(_buffer.sublist(pos, nextPos)), _skipping));
+          out.add(LegacyRingRecord(_buffer.sublist(pos, nextPos), _skipping));
           _accepted = true;
           _lastUsable = _usable(ts);
           if (_lastUsable && ts > _newestTimestamp) _newestTimestamp = ts;
@@ -379,7 +388,10 @@ class LegacyRingRecordResync {
       skippedBytes++;
       pos++;
     }
-    _buffer.removeRange(0, pos);
+    if (pos > 0) {
+      _length -= pos;
+      _buffer.setRange(0, _length, _buffer, pos);
+    }
     return out;
   }
 
@@ -408,7 +420,7 @@ class LegacyRingRecordResync {
     return ts <= newest + LegacyRingFrames.futureSlackSeconds;
   }
 
-  int get pendingBytes => _buffer.length;
+  int get pendingBytes => _length;
 }
 
 class LiveMarkNotification {
@@ -445,22 +457,30 @@ class ReadBeginNotification {
 /// [append] for each NOTIFY_DATA payload (with the 0x03 opcode already
 /// stripped); call [drainRecords] to pull complete records.
 class RingRecordReassembler {
-  final List<int> _buffer = [];
+  Uint8List _record = Uint8List(RingProtocol.recordSize);
+  int _filled = 0;
+  List<Uint8List>? _ready;
 
   void append(List<int> bytes) {
-    _buffer.addAll(bytes);
-  }
-
-  /// Pop and return all complete 444-byte records currently buffered.
-  /// Leftover (incomplete) bytes remain in the buffer for the next append.
-  List<Uint8List> drainRecords() {
-    final out = <Uint8List>[];
-    while (_buffer.length >= RingProtocol.recordSize) {
-      out.add(Uint8List.fromList(_buffer.sublist(0, RingProtocol.recordSize)));
-      _buffer.removeRange(0, RingProtocol.recordSize);
+    var offset = 0;
+    while (offset < bytes.length) {
+      final count = (bytes.length - offset).clamp(0, _record.length - _filled);
+      _record.setRange(_filled, _filled + count, bytes, offset);
+      offset += count;
+      _filled += count;
+      if (_filled == _record.length) {
+        (_ready ??= []).add(_record);
+        _record = Uint8List(RingProtocol.recordSize);
+        _filled = 0;
+      }
     }
-    return out;
   }
 
-  int get pendingBytes => _buffer.length;
+  List<Uint8List> drainRecords() {
+    final records = _ready;
+    _ready = null;
+    return records ?? const [];
+  }
+
+  int get pendingBytes => _filled + (_ready?.length ?? 0) * RingProtocol.recordSize;
 }
