@@ -542,9 +542,18 @@ async def _post_conversation_ready(uid: str, agents: List[voice_inbox.LeadAgent]
     times = {name: getattr(conversation, name, None) for name in ('started_at', 'finished_at', 'created_at')}
     facts = {name: moment.isoformat() if moment else None for name, moment in times.items()}
 
+    async def still_readable() -> bool:
+        return await run_blocking(db_executor, as_sent, uid, conversation) is not None
+
     async def post(agent: voice_inbox.LeadAgent) -> None:
         sent = await voice_inbox.post_with_retries(
-            uid, agent, CONVERSATION_READY, conversation.id, facts, event_type='conversation_ready'
+            uid,
+            agent,
+            CONVERSATION_READY,
+            conversation.id,
+            facts,
+            event_type='conversation_ready',
+            still_wanted=still_readable,
         )
         await voice_inbox.record_outcome(uid, agent, CONVERSATION_READY, conversation.id, sent)
 

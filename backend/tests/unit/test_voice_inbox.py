@@ -1407,6 +1407,16 @@ def test_an_event_that_fails_three_times_is_shown_to_the_agent(client, db, reade
     assert client.get('/v1/mcp/voice-inbox/config').json()['last_delivery_error'] == 'HTTP 500'
 
 
+def test_a_conversation_deleted_between_tries_is_not_sent_again(client, reader, stored, webhook_server, monkeypatch):
+    monkeypatch.setattr(voice_inbox, 'RETRY_DELAYS_SECONDS', (0, 0.01, 0.01))
+    _configure_webhook(client)
+    _subscribe(client)
+    webhook_server.statuses = [500, 500, 500]
+    stored.side_effect = [_conversation(), None]
+    webhooks.announce_conversation_ready(UID, _conversation())
+    assert len(webhook_server.requests) == 1
+
+
 def test_an_agent_that_rejects_conversations_still_gets_prompts(client, db, reader, webhook_server, monkeypatch):
     monkeypatch.setattr(voice_inbox, 'RETRY_DELAYS_SECONDS', (0, 0, 0))
     _configure_webhook(client)

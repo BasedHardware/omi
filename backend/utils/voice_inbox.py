@@ -18,7 +18,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -500,8 +500,9 @@ async def post_with_retries(
     payload: Dict[str, Any],
     *,
     event_type: str = 'voice_prompt',
+    still_wanted: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> Outcome:
-    """Try the webhook of an agent with a key three times."""
+    """Try the webhook of an agent with a key three times. ``still_wanted`` is asked before each repeat."""
     # One breaker for each event: an agent that rejects a conversation must still get prompts at the same address.
     address = agent.webhook_url or ''
     breaker = get_webhook_circuit_breaker(address if event == 'voice_prompt' else f'{event} {address}')
@@ -509,6 +510,8 @@ async def post_with_retries(
     for delay in RETRY_DELAYS_SECONDS:
         if delay:
             await asyncio.sleep(delay)
+            if still_wanted is not None and not await still_wanted():
+                return Outcome(False)
         if not breaker.allow_request():
             continue
         try:
