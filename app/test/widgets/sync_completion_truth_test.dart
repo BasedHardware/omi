@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -85,9 +86,13 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   bool canPlayOrShareWal(Wal wal) => wal.filePath != null;
   bool? requireComplete;
   bool failShare = false;
+  Completer<void>? pendingShare;
+  int shareAttempts = 0;
   @override
   Future<void> shareRecordingAsWav(List<Wal> wals, {bool requireAllParts = false}) async {
+    shareAttempts++;
     if (failShare) throw StateError('Share failed');
+    if (pendingShare != null) await pendingShare!.future;
     shared = wals;
     requireComplete = requireAllParts;
   }
@@ -383,13 +388,56 @@ void main() {
     sync.failShare = true;
     await tester.tap(find.text(l.shareRecording));
     await tester.pumpAndSettle();
-    expect(find.text(l.audioPlaybackFailed), findsOneWidget);
+    // A SnackBar in the page behind the modal is in the tree but invisible.
+    final feedback = find.text(l.wrappedFailedToShare);
+    expect(feedback, findsOneWidget);
+    expect(ModalRoute.of(tester.element(feedback))!.isCurrent, isTrue);
 
     sync.failShare = false;
+    sync.pendingShare = Completer<void>();
     await tester.tap(find.text(l.shareRecording));
+    await tester.pump();
+    expect(find.byType(OmiSpinner), findsOneWidget);
+    expect(feedback, findsNothing);
+    await tester.tap(find.text(l.shareRecording));
+    expect(sync.shareAttempts, 2);
+    sync.pendingShare!.complete();
     await tester.pumpAndSettle();
+    expect(find.byType(OmiSpinner), findsNothing);
+    expect(feedback, findsNothing);
     expect(sync.shared, orderedEquals(files.reversed));
     expect(sync.requireComplete, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('closing the file sheet ignores a late share failure', (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final sync = await _pump(tester, const SyncPage(), WalStatus.miss, recordings: [
+      for (var i = 1; i <= 3; i++)
+        Wal(
+          timerStart: now - i * 10,
+          seconds: 10,
+          device: 'omi',
+          codec: BleAudioCodec.opus,
+          storage: WalStorage.disk,
+          status: WalStatus.miss,
+          filePath: 'audio_$i.bin',
+        ),
+    ]);
+    final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+    await tester.tap(find.textContaining('· 30s'));
+    await tester.pumpAndSettle();
+    sync.pendingShare = Completer<void>();
+    await tester.tap(find.text(l.shareRecording));
+    await tester.pump();
+    expect(find.byType(OmiSpinner), findsOneWidget);
+    expect(sync.shareAttempts, 1);
+    await tester.tap(find.byType(OmiCloseButton));
+    await tester.pumpAndSettle();
+    expect(find.text(l.shareRecording), findsNothing);
+    sync.pendingShare!.completeError(StateError('Late share failure'));
+    await tester.pumpAndSettle();
+    expect(find.text(l.wrappedFailedToShare), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

@@ -54,6 +54,58 @@ Widget _buildFaIcon(FaIconData icon, {double size = 18, Color? color}) {
   );
 }
 
+/// Keep failure feedback inside the open sheet. A page SnackBar is covered by the modal.
+class _ShareRecordingRow extends StatefulWidget {
+  const _ShareRecordingRow({required this.canShare, required this.onShare});
+
+  final bool Function() canShare;
+  final Future<void> Function() onShare;
+
+  @override
+  State<_ShareRecordingRow> createState() => _ShareRecordingRowState();
+}
+
+class _ShareRecordingRowState extends State<_ShareRecordingRow> {
+  bool _sharing = false;
+  bool _failed = false;
+
+  Future<void> _share() async {
+    if (_sharing) return;
+    if (!widget.canShare()) {
+      setState(() => _failed = true);
+      return;
+    }
+    setState(() {
+      _sharing = true;
+      _failed = false;
+    });
+    var failed = false;
+    try {
+      await widget.onShare();
+    } catch (e) {
+      Logger.error('Sync: failed to share recording audio: ${e.runtimeType}');
+      failed = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _sharing = false;
+      _failed = failed;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        liveRegion: _failed,
+        child: OmiSettingsRow(
+          leading: _sharing ? const OmiSpinner(size: OmiSpinnerSize.small) : const Icon(Icons.ios_share_rounded),
+          title: context.l10n.shareRecording,
+          subtitle: _failed ? context.l10n.wrappedFailedToShare : null,
+          showChevron: false,
+          onTap: _sharing ? null : _share,
+        ),
+      );
+}
+
 class WalListItem extends StatelessWidget {
   final Wal wal;
   final DateTime? recordingStart;
@@ -92,16 +144,6 @@ class WalListItem extends StatelessWidget {
       showWalServerDeleteNotice(feedback, answer, l);
     }
     if (!result.complete) OmiFeedback.error(feedback, l.failedToDeleteSomeItems);
-  }
-
-  /// The whole recording as one audio file, instead of one share per short file.
-  Future<void> _shareRecording(BuildContext context, SyncProvider sync, List<Wal> wals) async {
-    try {
-      await sync.shareRecordingAsWav(wals, requireAllParts: true);
-    } catch (e) {
-      Logger.error('Sync: failed to share recording audio: $e');
-      if (context.mounted) OmiFeedback.error(context, context.l10n.audioPlaybackFailed);
-    }
   }
 
   void _open(BuildContext context, SyncProvider sync, String title) {
@@ -147,18 +189,10 @@ class WalListItem extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (canShareAll(current))
-                    OmiSettingsRow(
-                      leading: const Icon(Icons.ios_share_rounded),
-                      title: sheetContext.l10n.shareRecording,
-                      showChevron: false,
-                      onTap: () {
-                        // Rows can change in place while the sheet is open.
-                        if (!canShareAll(currentMembers())) {
-                          OmiFeedback.error(sheetContext, sheetContext.l10n.audioPlaybackFailed);
-                          return;
-                        }
-                        _shareRecording(sheetContext, sync, selected);
-                      },
+                    _ShareRecordingRow(
+                      // Rows can change in place while the sheet is open.
+                      canShare: () => canShareAll(currentMembers()),
+                      onShare: () => sync.shareRecordingAsWav(selected, requireAllParts: true),
                     ),
                   Flexible(
                     child: ListView.builder(

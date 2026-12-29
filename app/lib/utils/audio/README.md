@@ -15,6 +15,10 @@ file to contribute audio. It decodes the selected sources directly so a cached W
 a missing original. The sheet and the export check the account session and each source's
 row key. If either changes during export the temporary file is discarded before sharing.
 Each share keeps its own copy until the platform returns, then removes it even on error.
+The file sheet owns the Share Recording action, so moving a recording to Synced can remove the
+original row without interrupting the action. A failed attempt shows a message below the action.
+Retry clears the message and rechecks the selection. The row shows a spinner and ignores
+repeat taps until the handoff finishes. A late result cannot update a dismissed sheet.
 Missing, empty or unreadable parts cancel that share and leave the individual files available. Native-library, file-read/write and incompatible-format failures propagate.
 Zero-byte payloads contain no audio and are skipped before native Opus can synthesize concealment
 samples; decoder typed-list views retain only their selected sample range.
