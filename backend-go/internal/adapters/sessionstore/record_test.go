@@ -300,3 +300,43 @@ func TestNativeRecordStatusReportsSettledSpeechSeconds(t *testing.T) {
 		t.Fatalf("expected completed with 12.5 non-BYOK speech seconds, got %+v", st)
 	}
 }
+
+func TestRetainedFailureNeverPublishesSiblings(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	first, last := recordChunk(100, "first", "recording"), recordChunk(110, "last", "recording")
+	first.Metadata = json.RawMessage(`{"conversation_id":"recording","retained_record":true}`)
+	last.Metadata = first.Metadata
+	d := session.UploadDetails{Files: 2, Lane: "fresh", EngineEpoch: 1, Kind: session.NativeRecord, RecordRanges: []session.RecordRange{{Start: 100, End: 101, Revision: 1}, {Start: 110, End: 111, Revision: 1}}}
+	rows, err := admitRecord(t, s, q, d, first, last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.pool.Exec(ctx, `UPDATE sessions SET revision=1,dirty_since=clock_timestamp(),last_result_at=clock_timestamp() WHERE uid=$1`, recordOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.pool.Exec(ctx, `UPDATE session_chunks SET state='complete',result='{"words":[]}'::jsonb,result_revision=1 WHERE uid=$1 AND chunk_key=$2`, recordOwner, first.Key); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"pending", "failed", "complete"} {
+		if _, err = s.pool.Exec(ctx, `UPDATE session_chunks SET state=$3,result_revision=CASE WHEN $3='complete' THEN 1 ELSE NULL END WHERE uid=$1 AND chunk_key=$2`, recordOwner, last.Key, state); err != nil {
+			t.Fatal(err)
+		}
+		row := readRecordSession(t, s, rows[0].SessionID)
+		if publishDue(row.LastResultAt.Add(time.Hour), row) != (state == "complete") {
+			t.Fatal(state, row.IncompleteRecord)
+		}
+		if state == "failed" {
+			err = q.Tenant(ctx, recordOwner, func(sc *queue.Scope) error {
+				status, e := s.Status(ctx, sc.Admitting(), first.Key.UploadID())
+				if e == nil && status.Status != "failed" {
+					t.Fatal(status)
+				}
+				return e
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

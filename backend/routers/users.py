@@ -2647,7 +2647,9 @@ def export_all_user_data(
             description=(
                 'Stream the export lazily instead of spooling it server-side before headers. '
                 'When true, clients MUST verify the body ends with the "export_complete": true '
-                'completion suffix; a truncated body is a failed export even after HTTP 200.'
+                'completion suffix; a truncated body is a failed export even after HTTP 200. '
+                'If conversation visibility cannot be verified, retry the entire export. '
+                'Streaming returns export_complete=false with a retryable error, and eager export returns HTTP 503.'
             )
         ),
     ] = False,
@@ -2660,20 +2662,20 @@ def export_all_user_data(
     }
     if stream:
         headers['X-Accel-Buffering'] = 'no'
+    # Eager construction validates the full export before committing HTTP 200.
+    try:
         return DataExportStreamingResponse(
             uid,
-            iterator_factory=iter_user_data_export_streaming,
+            iterator_factory=iter_user_data_export_streaming if stream else iter_user_data_export,
             media_type='application/json',
             headers=headers,
         )
-    # Iterator construction eagerly validates and spools the complete export,
-    # including retained image bytes, before HTTP 200 and headers are committed.
-    return DataExportStreamingResponse(
-        uid,
-        iterator_factory=iter_user_data_export,
-        media_type='application/json',
-        headers=headers,
-    )
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={'code': 'conversation_markers_unavailable', 'retryable': True},
+            headers={'Retry-After': '5', 'Cache-Control': 'private, no-store'},
+        ) from exc
 
 
 # ============================================================================

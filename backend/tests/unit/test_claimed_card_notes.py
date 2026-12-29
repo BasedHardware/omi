@@ -40,7 +40,6 @@ def rejoin(monkeypatch):
             status='completed',
             started_at=AT,
             finished_at=END,
-            claims=[CLAIM],
             structured={'title': ''},
             transcript_segments=[LINE],
             home_list_visible=False,
@@ -66,8 +65,11 @@ def rejoin(monkeypatch):
     )
     assert response.status_code == 200, response.text
     source = batch.conversations.get(UID, 'source')
-    assert source['recording'] is False and source['claims'] == [CLAIM]
+    assert source['recording'] is False
     assert any('outside' in line['text'] for line in source['transcript_segments'])
+    # Replays now refuse claimed targets; attach the historical claim after replay so
+    # owner-notes tests keep covering pre-existing rejoined recordings.
+    source['claims'] = [CLAIM]
     return source
 
 

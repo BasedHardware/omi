@@ -16,6 +16,7 @@ from config import listen_lifecycle_epoch as config
 from config import listen_reconnect
 from database.conversation_epoch import EpochObservation
 from database.firestore_read_metrics import FirestoreReadSite
+from models.conversation_continuity import resumable_continuation
 from routers.listen.conversations import LiveConversationController
 
 T0 = datetime(2026, 12, 3, 1, 0, tzinfo=timezone.utc)
@@ -306,3 +307,74 @@ def test_cached_row_keeps_photo_presence_only():
     state = lifecycle_epoch.bound(CID, EpochObservation(value='n:0'), T0, {'id': CID, 'photos': [{'base64': 'x' * 10}]})
     assert state.row['photos'] is True
     assert lifecycle_epoch.bound(CID, EpochObservation(value='n:0'), T0, {'id': CID}, keep_row=False).row is None
+
+
+@pytest.mark.parametrize('epoch', ['off', 'on'])
+async def test_windows_waits_for_first_words_across_quiet_timeouts(mode, epoch):
+    mode(epoch)
+    row = _row(
+        T0,
+        source='desktop',
+        client_platform='windows',
+        client_device_id='windows_device',
+        started_at=T0,
+        finished_at=T0,
+        recorded_start=T0,
+        recorded_end=T0,
+        transcript_segments=[],
+        audio_files=[{'duration': 0.01}],
+    )
+    host = _Host(lambda now: row, _steady(), iterations=0)
+    host.request.source = 'desktop'
+    controller = LiveConversationController(host, clock=lambda: host.now)
+    controller.schedule_finalization = AsyncMock(return_value=True)
+    controller.create_new_in_progress_conversation = AsyncMock()
+
+    # Keepalives can register audio before STT returns anything. Then real audio
+    # arrives just before the second deadline and its words arrive just after.
+    for seconds in (125, 245):
+        host.now = T0 + timedelta(seconds=seconds)
+        host.state.last_audio_received_time = host.now.timestamp() - 1
+        assert await controller._lifecycle_iteration(CID)
+    controller.create_new_in_progress_conversation.assert_not_awaited()
+    host.transcripts.flush_speaker_assignments.assert_not_awaited()
+
+    # A different socket must still pass the ordinary reconnect deadline.
+    assert not resumable_continuation(
+        row, source='desktop', device_id='windows_device', arrival_at=host.now, timeout=120
+    )
+    end = host.now
+    row.update(
+        transcript_segments=[{'start': 243, 'end': 245, 'text': 'Please save this thought for tomorrow.'}],
+        recorded_end=end,
+        finished_at=end,
+    )
+    host.now = end + timedelta(seconds=35)
+    assert resumable_continuation(row, source='desktop', device_id='windows_device', arrival_at=host.now, timeout=120)
+    assert await controller._lifecycle_iteration(CID)
+    controller.schedule_finalization.assert_not_awaited()
+    host.now = end + timedelta(seconds=125)
+    assert await controller._lifecycle_iteration(CID)
+    controller.schedule_finalization.assert_awaited_once_with(CID)
+    controller.create_new_in_progress_conversation.assert_awaited_once_with(rollover=True)
+
+
+@pytest.mark.parametrize(
+    'fields',
+    [
+        {'photos': [True]},
+        {'has_content': True},
+        {'client_platform': 'macos'},
+        {'record_lane_owner': 'batch_live_v1', 'server_batch_only': True},
+        {'discarded': True},
+    ],
+)
+async def test_desktop_quiet_timeout_still_rolls_over(mode, fields):
+    mode('off')
+    row = _row(T0, source='desktop', client_platform='windows')
+    row.update(fields)
+    host = _Host(lambda now: row, _steady(), iterations=0)
+    host.now = T0 + timedelta(seconds=125)
+    controller = _Controller(host)
+    assert await controller._lifecycle_iteration(CID)
+    assert controller.processed == [CID] and controller.created == 1

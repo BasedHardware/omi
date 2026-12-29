@@ -18,7 +18,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
@@ -101,9 +100,12 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 fun permitted(token: String): Boolean =
                     uploadPermitted(values, owner, FirebaseIdTokenSource.uid(), token)
 
+                if (metadata.optString("status") == "synced") return true
                 if (jobId.isNotBlank()) {
                     return poll(context, file, journal, metadata, owner, values, jobId)
                 }
+                if (metadata.optBoolean("on_device_only")) return true
+                if (NativeBatchUploadState.deferred(metadata, System.currentTimeMillis())) return false
                 var token = values.string("nativeAuthToken").ifEmpty { values.string("authToken") }
                 if (!permitted(token) || (jwtExpiryMs(token, owner) ?: 0L) <= System.currentTimeMillis() + 120_000L) {
                     val ready = java.util.concurrent.CountDownLatch(1)
@@ -113,6 +115,7 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 val config = try { JSONObject(values.string("nativeBleStreamConfig")) } catch (_: Exception) { return false }
                 val base = config.optString("apiBaseUrl").trimEnd('/')
                 if (!base.startsWith("https://")) return false
+                metadata.put("upload_sha256", AndroidBackgroundBatchJournal.sha256(file))
                 val request = Request.Builder()
                     .url(base + path)
                     .header("Authorization", "Bearer $token")
@@ -126,14 +129,20 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 val response = try { client.newCall(request).execute() } catch (_: Exception) { return false }
                 response.use {
                     if (it.code == 401 || it.code == 403) return false
-                    if (it.code != 202) return false
+                    if (it.code != 202 && it.code != 200 && it.code != 409) return false
                     val body = try { JSONObject(it.body?.string().orEmpty()) } catch (_: Exception) { return false }
                     if (!permitted(token)) return false
-                    when (val receipt = NativeBatchUploadState.receipt(body)) {
+                    if (NativeBatchUploadState.deferConflict(metadata, it.code, body, System.currentTimeMillis())) {
+                        AndroidBackgroundBatchJournal.persist(journal, metadata)
+                        return false
+                    }
+                    when (val receipt = NativeBatchUploadState.receipt(body, it.code)) {
+                        NativeBatchUploadState.StartReceipt.Proven, NativeBatchUploadState.StartReceipt.Completed ->
+                            return AndroidBackgroundBatchJournal.finish(file, journal, metadata, body)
                         NativeBatchUploadState.StartReceipt.KeptOnDevice -> {
                             metadata.put("on_device_only", true).put("captured_on_device_only", false)
                                 .put("kept_for_allowance", true)
-                            persist(journal, metadata)
+                            AndroidBackgroundBatchJournal.persist(journal, metadata)
                             return true
                         }
                         NativeBatchUploadState.StartReceipt.Retry -> return false
@@ -142,7 +151,7 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                             if (!permitted(token)) return false
                             // The job handle becomes durable before any status poll or deletion.
                             NativeBatchUploadState.withJob(metadata, acceptedJob, System.currentTimeMillis() / 1000)
-                            persist(journal, metadata)
+                            AndroidBackgroundBatchJournal.persist(journal, metadata)
                             return poll(context, file, journal, metadata, owner, values, acceptedJob)
                         }
                     }
@@ -179,36 +188,28 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                     .header("Authorization", "Bearer $token")
                     .get().build()
                 val response = try { client.newCall(request).execute() } catch (_: Exception) { return false }
-                var delayMs = 3000L
-                val status = response.use {
-                    if (!it.isSuccessful) return false
-                    val body = try { JSONObject(it.body?.string().orEmpty()) } catch (_: Exception) { return false }
-                    delayMs = body.optLong("poll_after_ms", 3000L).coerceIn(1000L, 30_000L)
-                    body.optString("status")
+                val code = response.code
+                val body = response.use {
+                    if (code == 404 || code == 410) null
+                    else if (code != 200) return false
+                    else try { JSONObject(it.body?.string().orEmpty()) } catch (_: Exception) { return false }
                 }
-                if (NativeBatchUploadState.mayDelete(status)) {
-                    if (!currentOwner(values, owner, token) ||
-                        (jwtExpiryMs(token, owner) ?: 0L) <= System.currentTimeMillis()) return false
-                    // The file lock fences Dart upload/recovery through the terminal receipt and delete.
-                    if (!file.delete()) return false
-                    journal.delete()
-                    File(file.path + ".lock").delete()
-                    return true
+                if (!currentOwner(values, owner, token) ||
+                    (jwtExpiryMs(token, owner) ?: 0L) <= System.currentTimeMillis()) return false
+                if (body != null && body.has("job_id") && body.optString("job_id") != jobId) return false
+                if (body != null && NativeBatchUploadState.finished(body)) {
+                    if (body.optString("job_id") != jobId) return false
+                    return AndroidBackgroundBatchJournal.finish(file, journal, metadata, body)
                 }
-                if (status == "failed" || status == "partial_failure" || status == "privacy_blocked") return false
+                if (NativeBatchUploadState.dropFinishedJob(metadata, code, body)) {
+                    AndroidBackgroundBatchJournal.persist(journal, metadata)
+                    return false
+                }
+                if (body == null || body.optString("status") == "privacy_blocked") return false
+                val delayMs = body.optLong("poll_after_ms", 3000L).coerceIn(1000L, 30_000L)
                 Thread.sleep(delayMs)
             }
             return false
-        }
-
-        private fun persist(journal: File, metadata: JSONObject) {
-            val temp = File(journal.path + ".tmp")
-            FileOutputStream(temp).use { out ->
-                out.write(metadata.toString().toByteArray(Charsets.UTF_8))
-                out.flush()
-                out.fd.sync()
-            }
-            if (!temp.renameTo(journal)) throw java.io.IOException("journal update failed")
         }
     }
 

@@ -221,13 +221,14 @@ func (s *Store) recoverPiece(ctx context.Context, conn *pgx.Conn, a queue.Admitt
 		return seen, nil
 	}
 	copies, err := s.Copies.Stored(ctx, a, []session.Chunk{{UID: p.UID, Key: session.IdempotencyKey(p.Key), SessionID: p.SessionID, Object: p.object}})
-	if err != nil {
+	switch {
+	case err != nil:
 		return RecoveryUnknown, ctx.Err()
-	}
-	if copies[0] == session.NoCopy {
+	case copies[0] == session.CopyBarred:
+		return RecoveryRefused, nil
+	case copies[0] == session.NoCopy:
 		return RecoveryCopyGone, nil
-	}
-	if !send {
+	case !send:
 		return RecoverySendable, nil
 	}
 	outcome := RecoveryUnknown

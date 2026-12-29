@@ -6357,6 +6357,7 @@ export interface SyncJobStartResponse {
 }
 
 export interface SyncJobStatusResponse {
+  audio_disposition?: string | null;
   error?: string | null;
   failed_segments?: number;
   job_id: string;
@@ -6374,11 +6375,13 @@ export interface SyncJobStatusResponse {
 }
 
 export interface SyncLocalFilesResultResponse {
+  audio_disposition?: string | null;
   errors?: Array<string>;
   failed_segments?: number;
   frame_outcomes_v1?: Array<FrameProcessingRange> | null;
   held_audio?: boolean | null;
   new_memories?: Array<string>;
+  reason_code?: string | null;
   speech_detected_no_text?: boolean | null;
   total_segments?: number;
   updated_memories?: Array<string>;
@@ -7102,6 +7105,7 @@ export interface VoiceInboxConfigResponse {
   active_lead_agent_name?: string | null;
   is_lead_agent: boolean;
   mode: "webhook" | "long_poll";
+  next_step?: string | null;
   ready: boolean;
   webhook_secret?: string | null;
   webhook_url?: string | null;
@@ -7141,14 +7145,18 @@ export interface VoiceInboxStatusResponse {
   last_seen_at?: string | null;
   listening: boolean;
   mode?: "webhook" | "long_poll" | null;
+  next_step?: string | null;
   pending_count: number;
   ready: boolean;
   webhook_url?: string | null;
 }
 
 export interface VoiceInboxTestResponse {
+  active_lead_agent_name?: string | null;
   error?: string | null;
+  is_lead_agent: boolean;
   mode: "webhook" | "long_poll";
+  next_step?: string | null;
   ok: boolean;
   status_code?: number | null;
   test_id?: string | null;

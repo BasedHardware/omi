@@ -979,3 +979,39 @@ def test_a_deletion_still_running_already_takes_its_quotes_out(fake_db, monkeypa
     assert 'quote from beside' not in text
     assert 'quote from partial' in text
     assert len(_exported(payload, 'goals')) == len(rows)
+
+
+@pytest.mark.parametrize('derived', [False, True])
+@pytest.mark.parametrize('failure', ['page', 'marker', 'creation_time'])
+def test_mixed_card_export_marks_unavailable_evidence_incomplete(fake_db, monkeypatch, derived, failure):
+    from utils.conversations import media_disclosure
+
+    sync = dict(SEGMENTS[0], text='Second capture', start=2.0, end=3.0, speaker_id_scope='sync:wal')
+    row = dict(
+        id='card',
+        created_at=NOW,
+        started_at=NOW,
+        finished_at=NOW + timedelta(seconds=4),
+        transcript_segments=[*SEGMENTS, sync],
+    )
+    if derived:
+        row.update(v3_recording_ids=['rec'], v3_derived=True)
+        claim = dict(conversation_id='card', start=NOW, end=row['finished_at'])
+        source = dict(id='rec', recording=True, updated_at=NOW, claims=[claim])
+        monkeypatch.setattr(media_disclosure, '_load', lambda *a, **kw: {'rec': (source, False)})
+    fake_db.collections['conversations'] = [row]
+    evidence = None
+    if failure != 'page':
+        evidence = data_export.copies.Sources(fake_db.collection('users').document(UID), None)
+        evidence.records['part'] = None if failure == 'marker' else {'erases_voice_samples': True, 'accepted': NOW}
+        evidence['live'] = dict(
+            started_at=NOW,
+            updated_at=NOW,
+            transcript_segments=[dict(sync, speaker_id_scope='socket:0')],
+            deleted_spans=[dict(start=NOW, end=row['finished_at'], conversation_id='part')],
+        )
+    monkeypatch.setattr(data_export.copies, 'evidence', lambda *a, **kw: evidence)
+    payload = json.loads(_export_body(True))
+    (card,) = payload['conversations']
+    assert [s['text'] for s in card['transcript_segments']] == [SEGMENTS[0]['text']]
+    assert payload['export_complete'] is False

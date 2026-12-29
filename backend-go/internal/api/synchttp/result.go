@@ -14,6 +14,7 @@ type FrameRange struct {
 // Result exposes only the public fields of a terminal job, in the order of Python's
 // SyncLocalFilesResultResponse.
 type Result struct {
+	AudioDisposition     string        `json:"audio_disposition,omitempty"`
 	New                  []string      `json:"new_memories"`
 	Updated              []string      `json:"updated_memories"`
 	Failed               int           `json:"failed_segments"`

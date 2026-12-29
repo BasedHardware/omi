@@ -67,7 +67,7 @@ type Store struct {
 	observeAudioEvent func(AudioEvent)
 	// ObserveDamage counts invalid packed audio reads, including retries.
 	ObserveDamage func()
-	// observeReleaseFailed counts a releaseSettled transaction that failed.
+	// observeReleaseFailed counts failed automatic releases and failed comparisons on request.
 	observeReleaseFailed func()
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool

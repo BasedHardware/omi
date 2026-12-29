@@ -59,6 +59,9 @@ intake=(--set intake.enabled=true --set-string intake.loadBalancerIP=172.16.160.
   --set-string intake.summaryHandler=https://fixture.run.app/v2/enrichment/run
   --set-string intake.summaryInvoker=fixture@based-hardware.iam.gserviceaccount.com)
 intake_render="$(render "${erase[@]}" "${intake[@]}")"
+for source in BUCKET_PRIVATE_CLOUD_SYNC BUCKET_AUDIO_CANONICAL_REGIONAL BUCKET_AUDIO_DERIVED; do
+  [[ "$intake_render" == *"name: $source,"* ]] || { echo "missing retained source $source" >&2; exit 1; }
+done
 # Intake must preserve the queue inputs admitted by the workerd install workflow.
 for key in WORKER_FINALIZATION_GATEWAY_ENABLED OMI_LLM_GATEWAY_URL OMI_LLM_GATEWAY_SERVICE_TOKEN; do
   [[ "$disabled" != *"$key"* && "$intake_render" != *"$key"* ]] ||
