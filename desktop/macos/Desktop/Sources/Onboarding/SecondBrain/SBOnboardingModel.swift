@@ -325,7 +325,7 @@ final class SBOnboardingModel: ObservableObject {
         "Let me see your screen. I'll take a picture every few seconds so you can scrub back to anything you saw. That's Rewind. The text on your screen and some pictures go to Omi's servers and our AI providers so I can remember and help. You can turn it off anytime in the top bar."
     case .files:
       return
-        "Let me read your files, so I can point to your real documents. Read-only, it stays on this Mac, and you can turn it off anytime."
+        "Let me read your files, so I can point to your real documents. Some folder and file names and the languages you code in are saved to Omi, and what I read to answer you goes to our AI providers."
     case .accessibility:
       return "Turn on Accessibility, so I can use your shortcut and click and type for you."
     case .automation:

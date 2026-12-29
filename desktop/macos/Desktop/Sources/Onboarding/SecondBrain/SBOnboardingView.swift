@@ -538,7 +538,7 @@ struct SBOnboardingView: View {
     switch model.localFileProfileState {
     case .idle:
       permStepWidget(
-        "full_disk_access", "Full Disk Access", "so I can cite your files — read-only, and it stays on this Mac"
+        "full_disk_access", "Full Disk Access", "so I can cite your files"
       ) {
         model.answerFiles()
       }
