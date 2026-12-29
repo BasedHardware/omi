@@ -1318,5 +1318,17 @@
   "backend/database/conversation_sources.py:collection": {
     "policy": "both",
     "reason": "Owner-scoped by-id read of only the deletion and merge fields of the conversations behind a publicly shared chat. Any row, recording or product card, can be the source, and a missing or deleted one closes the link."
+  },
+  "backend/utils/playback_check.py:collection": {
+    "policy": "storage",
+    "reason": "Playback repair and its daily check: reads audio metadata and lifecycle fields only, skips deleted, discarded and sync-off rows, and returns no conversation to a product surface."
+  },
+  "backend/utils/playback_check.py:collection_group": {
+    "policy": "storage",
+    "reason": "Playback repair and its daily check: reads audio metadata and lifecycle fields only, skips deleted, discarded and sync-off rows, and returns no conversation to a product surface."
+  },
+  "backend/utils/record_projection_rebuild.py:collection": {
+    "policy": "storage",
+    "reason": "Playback repair and its daily check: reads audio metadata and lifecycle fields only, skips deleted, discarded and sync-off rows, and returns no conversation to a product surface."
   }
 }

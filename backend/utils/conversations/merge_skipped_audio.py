@@ -111,6 +111,18 @@ def _identity(pack: dict[str, Any]) -> tuple[Any, ...]:
     return pack.get('bucket'), pack['path'], pack['generation']
 
 
+def unreadable_reasons(chunks: list[dict[str, Any]], skipped: list[dict[str, Any]]) -> set[str]:
+    """Why stored audio was left out of a listing that covers its time with nothing else. Metadata only."""
+    found = set()
+    for item in skipped:
+        bounds = _bounds(item)
+        # As below: an estimated clock proves no overlap, and neither do missing or impossible times.
+        if bounds and span_valid(*bounds) and item['reason'] != 'arrival_clock' and not _uncovered(*bounds, chunks)[1]:
+            continue
+        found.add(item['reason'])
+    return found
+
+
 class _CaptureRun(NamedTuple):
     keys: tuple[int, ...]
     samples: memoryview

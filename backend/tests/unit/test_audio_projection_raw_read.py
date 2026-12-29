@@ -538,3 +538,15 @@ def test_cross_rate_replay_checks_existing_projection_and_raw_archive(
     assert (old_blob.data, old_blob.generation) == (old_bytes, old_generation)
     assert audio_outbox.read_pcm('owner', old) == captured
     assert audio_outbox.read_pcm('owner', new) == replay + tail
+
+
+def test_a_remembered_index_still_reports_what_it_left_out(remote):
+    pcm = b'\x01\x02' * 160
+    receipt = audio_outbox.commit_pcm_window(
+        'owner', pcm, 'conversation', 1000, 16000, 'root', 0, [frame(pcm, 1000)], framed=True
+    )
+    remote.blob(receipt.path).metadata['capture_end'] = 'unknown'
+    assert raw_audio_read.list_packs(remote, 'owner', 'conversation') == []
+    skipped = []
+    assert raw_audio_read.list_packs(remote, 'owner', 'conversation', skipped=skipped) == []
+    assert [item['reason'] for item in skipped] == ['invalid']

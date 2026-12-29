@@ -8,12 +8,6 @@ from unittest.mock import patch
 from tests.support.firestore_query_drivers import DriverEntry, CoveredByEntry, CallerProfile, ref_collection
 
 
-def _projection_debt_on(client):
-    from utils import record_projection_rebuild
-
-    return patch.object(record_projection_rebuild, 'durable_debt_enabled', lambda: True)
-
-
 def _repair_age_orders(client):
     from config import refactor_modes
 
@@ -114,13 +108,25 @@ def entries():
             domains={'namespace': namespaces},
         ),
         DriverEntry(
-            'utils.record_projection_rebuild.run',
-            domains={'mode': ['apply', 'plan']},
-            neutrals={
-                'budget': (SimpleNamespace(check=lambda: None, timeout=lambda: 10), 'RPC deadline only'),
-                'report': (None, 'aggregate output accumulator only; does not affect query shape'),
+            'utils.record_projection_rebuild._page',
+            base={'collection': ref_collection('record_projection_rebuild_jobs')},
+            domains={
+                'floor': [None, datetime(2026, 10, 1, tzinfo=timezone.utc)],
+                'after': [None, {'requested_at': datetime(2026, 10, 2, tzinfo=timezone.utc), 'id': 'synthetic-cursor'}],
             },
-            patchers=(_projection_debt_on,),
+            neutrals={
+                'top': (datetime(2026, 10, 3, tzinfo=timezone.utc), 'fixed newest marker time; no shape change'),
+                'limit': (50, 'bounded page size only'),
+                'timeout': (10, 'RPC deadline only'),
+            },
+        ),
+        DriverEntry(
+            'utils.playback_check._draw',
+            neutrals={
+                'moment': (datetime(2026, 10, 1, tzinfo=timezone.utc), 'random draw start only'),
+                'end': (datetime(2026, 10, 2, tzinfo=timezone.utc), 'finished-row cutoff only'),
+                'timeout': (10, 'RPC deadline only'),
+            },
         ),
         DriverEntry(
             'utils.record_projection_rebuild.run_sweep',
