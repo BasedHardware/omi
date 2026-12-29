@@ -27,6 +27,7 @@ import 'package:omi/services/wals/legacy_framed_records.dart';
 import 'package:omi/services/wals/legacy_ring_read_guard.dart';
 import 'package:omi/services/wals/legacy_ring_backoff.dart';
 import 'package:omi/services/wals/ring_bulk_pacing.dart';
+import 'package:omi/services/wals/ring_framing.dart';
 import 'package:omi/services/wals/legacy_ring_windows.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/ring_drain_policy.dart' show waitForRingRead, decodeCustodyRingAudio;
@@ -241,12 +242,15 @@ class RingStorageSyncImpl implements RingStorageSync {
     return (liveFrom - info.readSeq).clamp(0, info.unreadPackets);
   }
 
+  final _framing = RingFraming();
+
+  int estimatedRingFrames(String deviceId, RingInfo info, BleAudioCodec codec) =>
+      _framing.estimateFrames(deviceId, info.ringId, codec, info.unreadPackets);
+
   void _publishBacklog(DeviceConnection connection, String deviceId, RingInfo info, BleAudioCodec codec,
       {required bool reading}) {
     final packets = _packetsOutsideLiveTail(connection, deviceId, info);
-    final seconds = packets *
-        (RingProtocol.audioPayloadBytes ~/ (codec.getFramesLengthInBytes() + 1)) ~/
-        codec.getFramesPerSecond();
+    final seconds = _framing.estimateFrames(deviceId, info.ringId, codec, packets) ~/ codec.getFramesPerSecond();
     _backlog = (seconds: seconds, bytes: packets * RingProtocol.recordSize);
     _backlogObservedAt = _clock();
     final droppedDelta = _droppedBaselines.peekDelta('$deviceId:${info.ringId}', info.droppedPackets,
@@ -604,6 +608,8 @@ class RingStorageSyncImpl implements RingStorageSync {
         }
         unread = _packetsOutsideLiveTail(connection, device.id, info);
         if (unread == 0) {
+          _backlog = (seconds: 0, bytes: 0);
+          _backlogObservedAt = _clock();
           await _markPairedIfNewEmptyRing(connection, info: info, stillValid: current);
           if (!current()) return;
           final hadInventory = _wals.isNotEmpty;
@@ -640,11 +646,7 @@ class RingStorageSyncImpl implements RingStorageSync {
       final deviceModel = pd.modelNumber.isNotEmpty ? pd.modelNumber : 'Omi';
 
       final fps = codec.getFramesPerSecond();
-      final frameLen = codec.getFramesLengthInBytes();
-      // Estimate seconds: each 440B audio payload holds ~ floor(440 / (frameLen + 1)) frames
-      // (size byte + frame). framesPerRecord rounded down for a conservative duration.
-      final framesPerRecord = frameLen > 0 ? RingProtocol.audioPayloadBytes ~/ (frameLen + 1) : 0;
-      final estimatedFrames = framesPerRecord * unread;
+      final estimatedFrames = _framing.estimateFrames(device.id, info?.ringId, codec, unread);
       final estimatedSecs = fps > 0 ? estimatedFrames ~/ fps : 0;
 
       // Skip very small rings (<10s of audio) — same threshold as the file-based path. Not when they lie
@@ -1833,6 +1835,7 @@ class RingStorageSyncImpl implements RingStorageSync {
           skippedPauseGap = true;
           continue;
         }
+        _framing.observe(custodyDeviceId, ringId, wal.codec, frames);
         // Normalize only presentation time. seq/ringId and every durability
         // proof below continue to come from the untouched ring coordinates.
         final ts = deviceCaptureClockRepairOff || useRecordTime(rawTs) ? rawTs : 0;

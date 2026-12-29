@@ -64,12 +64,18 @@ class _FakeLocalSync implements LocalWalSync {
 
 const _framesPerRecord = 100;
 
-List<int> _record(int seq, {int? timestamp}) {
+List<int> _record(int seq, {int? timestamp, bool celt = false}) {
   final audio = <int>[];
-  for (var i = 0; i < _framesPerRecord; i++) {
-    audio
-      ..add(1)
-      ..add(seq & 0xFF);
+  if (celt) {
+    for (var i = 0; i < 7; i++) {
+      audio.addAll([60, 0xb8, ...List.filled(59, seq & 0xff)]);
+    }
+  } else {
+    for (var i = 0; i < _framesPerRecord; i++) {
+      audio
+        ..add(1)
+        ..add(seq & 0xFF);
+    }
   }
   audio.addAll(List<int>.filled(440 - audio.length, 0));
   final ts = ByteData(4)..setUint32(0, timestamp ?? 1700000000 + seq, Endian.big);
@@ -140,7 +146,9 @@ class _RingModel implements DeviceConnection {
       BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.25');
 
   @override
-  Future<BleAudioCodec> getAudioCodec() async => BleAudioCodec.opus;
+  Future<BleAudioCodec> getAudioCodec() async => codec;
+
+  BleAudioCodec codec = BleAudioCodec.opus;
 
   RingInfo get info => RingInfo(
         readSeq: readSeq,
@@ -185,7 +193,8 @@ class _RingModel implements DeviceConnection {
           return;
         }
         delivered.add(startSeq + i);
-        _onBytes?.call(_record(startSeq + i, timestamp: timestampFor?.call(startSeq + i)));
+        _onBytes?.call(
+            _record(startSeq + i, timestamp: timestampFor?.call(startSeq + i), celt: codec == BleAudioCodec.opusFS320));
         if (i % 50 == 49) await Future<void>.delayed(Duration.zero);
       }
       _onBytes?.call(_done(startSeq + count));
@@ -289,7 +298,7 @@ void main() {
 
   Wal ringWal(_RingModel ring) => Wal(
         timerStart: 1000,
-        codec: BleAudioCodec.opus,
+        codec: ring.codec,
         seconds: 60,
         totalFrames: (ring.writeSeq - ring.readSeq) * _framesPerRecord,
         status: WalStatus.miss,
@@ -334,6 +343,21 @@ void main() {
     return custody;
   }
 
+  test('observed CELT records move the 10 second discovery boundary from 250 to 72 records', () async {
+    final ring = _RingModel(readSeq: 100, writeSeq: 110)..codec = BleAudioCodec.opusFS320;
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring))..independentDiscovery = true;
+    await sync.syncAll();
+    expect(ring.readSeq, 110);
+    ring.writeSeq = 181;
+    await sync.refreshWalsFromDevice();
+    expect(sync.freshBacklog, (seconds: 9, bytes: 71 * 444));
+    expect(await sync.getMissingWals(), isEmpty);
+    ring.writeSeq++;
+    await sync.refreshWalsFromDevice();
+    expect(sync.freshBacklog, (seconds: 10, bytes: 72 * 444));
+    expect((await sync.getMissingWals()).single.totalFrames, 504);
+  });
+
   test('discovery reads even a tiny stretch that holds back the live proof', () async {
     // Two records, far below the 10 s floor, before the first live mark: skipping them left the pendant's
     // read pointer behind the live run for the whole connection, and native park refused every time.
@@ -345,6 +369,7 @@ void main() {
       ..independentDiscovery = true;
     await sync.refreshWalsFromDevice();
     expect(await sync.getMissingWals(), hasLength(1));
+    expect(sync.freshBacklog?.bytes, 2 * 444);
     await sync.syncAll();
     expect(ring.reads, [(8, 2)]);
     expect(ring.readSeq, 14);
