@@ -1602,6 +1602,7 @@ _add(
     )
 )
 _add(DriverEntry('database.lead_agent.find_listening_keys', base={'uid': UID}))
+_add(DriverEntry('database.lead_agent.list_event_keys', base={'uid': UID, 'event': 'conversation.ready'}))
 _add(DriverEntry('database.button_agents._rows', base={'uid': UID, 'firestore_client': None}))
 _add(DriverEntry('database.button_agents.list_receivers', base={'uid': UID}))
 _add(DriverEntry('database.button_agents.find_receiver', base={'uid': UID, 'agent': 'chatgpt'}))

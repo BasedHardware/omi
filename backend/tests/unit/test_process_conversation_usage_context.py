@@ -13,6 +13,7 @@ process, both modules are loaded fresh inside a module-scoped fixture via the sa
 inside the ``with`` block is evicted on teardown so no stub-fed module leaks to other files.
 """
 
+import sys
 import re
 import threading
 from contextlib import contextmanager
@@ -557,6 +558,30 @@ def test_created_webhook_is_sent_during_processing_without_an_observer(monkeypat
     result, delivered = _run_merge_created_webhook_flow(monkeypatch)
 
     assert delivered == [("uid", result)]
+
+
+def test_agents_hear_about_a_new_conversation_once_its_record_is_permanent(monkeypatch):
+    announce = MagicMock()
+    monkeypatch.setattr(process_conversation, "announce_conversation_ready", announce)
+    held: list = []
+    result, _ = _run_merge_created_webhook_flow(monkeypatch, when_permanent=held.append)
+    announce.assert_not_called()
+    for start in held:
+        start()
+    announce.assert_called_once_with("uid", result)
+
+
+def test_a_v3_conversation_is_not_announced_before_its_notes_are_settled(monkeypatch):
+    announce = MagicMock()
+    monkeypatch.setattr(process_conversation, "announce_conversation_ready", announce)
+    flag = process_conversation.v3_policy.flag
+
+    def finished_is_v3(row, name):
+        return flag(row, name) or (name == "v3_derived" and getattr(row, "id", None) == "conversation-merged")
+
+    monkeypatch.setattr(process_conversation.v3_policy, "flag", finished_is_v3)
+    _run_merge_created_webhook_flow(monkeypatch)
+    announce.assert_not_called()
 
 
 def test_a_merge_holds_its_tasks_goals_and_webhook_until_the_record_is_permanent(monkeypatch):

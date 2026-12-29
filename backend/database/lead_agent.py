@@ -10,7 +10,7 @@ secret is encrypted with the owner's key and never leaves this module through a 
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Literal, NamedTuple, Optional
+from typing import Any, Callable, Dict, List, Literal, NamedTuple, Optional, Sequence
 
 from google.api_core.exceptions import NotFound
 from google.cloud.firestore_v1 import FieldFilter
@@ -178,6 +178,24 @@ def find_listening_keys(uid: str, *, firestore_client: Any = None) -> List[Dict[
         if key_supports_voice_inbox(key.get('name')) and (voice_inbox_summary(key) or {}).get('listening')
     ]
     return sorted(listening, key=lambda key: key['created_at'], reverse=True)
+
+
+def list_event_keys(uid: str, event: str, *, firestore_client: Any = None) -> List[Dict[str, Any]]:
+    """The user's keys, with their ``id``, whose agents asked for ``event`` and have a way to get it."""
+    client = firestore_client or get_firestore_client()
+    rows = client.collection('mcp_api_keys').where(filter=FieldFilter('user_id', '==', uid)).stream()
+    keys = [{**(row.to_dict() or {}), 'id': row.id} for row in rows]
+    return [key for key in keys if event in event_names(key) and voice_inbox_config(key).get('mode')]
+
+
+def event_names(key_data: Dict[str, Any]) -> List[str]:
+    names = voice_inbox_config(key_data).get('events')
+    return [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
+
+
+def save_event_names(key_id: str, events: Sequence[str], *, firestore_client: Any = None) -> None:
+    """Raises NotFound when the key is gone."""
+    _key_ref(key_id, firestore_client).update({'voice_inbox.events': list(events)})
 
 
 def set_lead_agent_key_id(

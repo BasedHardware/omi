@@ -44542,6 +44542,25 @@
         "title": "VoiceInboxConfigUpdate",
         "type": "object"
       },
+      "VoiceInboxEvents": {
+        "description": "What else wakes this key's agent. Independent of the Lead Agent role; an empty list turns all of it off.",
+        "properties": {
+          "events": {
+            "items": {
+              "const": "conversation.ready",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "VoiceInboxEvents",
+        "type": "object"
+      },
       "VoiceInboxItem": {
         "properties": {
           "created_at": {
@@ -44678,6 +44697,14 @@
               }
             ],
             "title": "Active Lead Agent Name"
+          },
+          "events": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Events",
+            "type": "array"
           },
           "is_lead_agent": {
             "title": "Is Lead Agent",
@@ -44849,7 +44876,22 @@
         "type": "object"
       },
       "VoiceInboxWake": {
+        "description": "``conversation_ids`` is present when conversations the agent asked to hear about became ready.",
         "properties": {
+          "conversation_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Ids"
+          },
           "cursor": {
             "title": "Cursor",
             "type": "string"
@@ -74516,6 +74558,56 @@
           }
         ],
         "summary": "Configure Voice Inbox",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/voice-inbox/events": {
+      "put": {
+        "description": "Choose what else wakes this agent, over the delivery it already set up. Changes nothing else about the key.",
+        "operationId": "set_voice_inbox_events_v1_mcp_voice_inbox_events_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceInboxEvents"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceInboxEvents"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Set Voice Inbox Events",
         "tags": [
           "mcp"
         ]

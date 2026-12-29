@@ -11,6 +11,7 @@ import subprocess
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 
 import httpx
@@ -30,7 +31,8 @@ from database import voice_chat_wake
 from routers import api_key_management, voice_inbox as routes
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
-from utils import http_client, voice_inbox, webhook_delivery
+from utils import http_client, voice_inbox, webhook_delivery, webhooks
+from utils.enrichment import admission
 from utils.other import endpoints as auth_endpoints
 from utils.voice_inbox_guide import HOOK_SCRIPT, LONG_POLL_LISTENER, VOICE_INBOX_GUIDE
 
@@ -369,6 +371,10 @@ def test_example_listener_passes_the_self_test_to_its_handler(monkeypatch):
     with pytest.raises(Stop):
         exec(compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec'), {})
     assert 'test_123' in commands[0][-1]
+    wake = json.dumps({'cursor': '2-0', 'message_ids': [], 'conversation_ids': ['conv-1']}).encode()
+    with pytest.raises(Stop):
+        exec(compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec'), {})
+    assert 'conv-1' in commands[1][-1]
 
 
 def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
@@ -376,7 +382,11 @@ def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
     calls = []
 
     class Omi(BaseHTTPRequestHandler):
-        waits = [{'cursor': '5-0', 'message_ids': ['m1', 'test_9']}, {'cursor': '5-0', 'message_ids': []}]
+        waits = [
+            {'cursor': '5-0', 'message_ids': ['m1', 'test_9']},
+            {'cursor': '5-0', 'message_ids': []},
+            {'cursor': '6-0', 'message_ids': [], 'conversation_ids': ['conv-1']},
+        ]
 
         def answer(self):
             calls.append((self.command, self.path.removeprefix('/v1/mcp/voice-inbox'), self.headers['Authorization']))
@@ -421,6 +431,7 @@ def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
             ]
         }
         assert run() == 'silent omi button: nothing new'
+        assert run() == 'wake Omi button {"said": [{"conversation_id": "conv-1"}]}'
     finally:
         server.shutdown()
         server.server_close()
@@ -430,6 +441,7 @@ def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
         ('GET', '?status=pending&limit=20'),
         ('POST', '/m0/ack'),
         ('POST', '/m1/ack'),
+        ('GET', '/wait?after=5-0&wait_seconds=0'),
         ('GET', '/wait?after=5-0&wait_seconds=0'),
     ]
     assert {call[2] for call in calls} == {'Bearer omi_mcp_test'}
@@ -528,7 +540,7 @@ def test_wait_returns_prompts_missed_while_offline_once_per_cursor(client, db, m
     first = client.get('/v1/mcp/voice-inbox/wait').json()
     assert first['message_ids'] == ['old', 'new']
     assert first['pending_count'] == 2
-    redis_wait.assert_not_awaited()
+    redis_wait.assert_not_awaited()  # A key that cannot read conversations has nothing else to look for.
 
     second = client.get('/v1/mcp/voice-inbox/wait', params={'after': first['cursor']})
     assert second.json() == {'cursor': first['cursor'], 'message_ids': []}
@@ -1144,6 +1156,7 @@ def test_config_status_before_and_after_setup(client, db):
         'is_lead_agent': False,
         'active_lead_agent_name': None,
         'next_step': empty.json()['next_step'],
+        'events': [],
         'pending_count': 0,
         'last_delivery_error': None,
         'last_seen_at': None,
@@ -1164,6 +1177,7 @@ def test_config_status_before_and_after_setup(client, db):
         'webhook_url': 'https://agent.example.com/omi',
         'is_lead_agent': True,
         'next_step': None,
+        'events': [],
         'pending_count': 1,
         'last_delivery_error': 'HTTP 503',
     }
@@ -1269,3 +1283,204 @@ def test_hand_over_stops_when_lead_agent_changes_mid_switch(client, db, monkeypa
     assert response.json()['is_lead_agent'] is False
     assert db.docs[f'users/{UID}/messages/m-race']['routed_to_agent_key_id'] == OTHER_KEY
     handed_off.assert_not_awaited()
+
+
+# --- conversation.ready ---------------------------------------------------------------------------
+
+READY = 'conversation.ready'
+STARTED = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+
+
+def _conversation(**fields):
+    facts = {'is_locked': False, 'discarded': False, 'v3_quiet_repair': False, 'title': 'Private'}
+    times = {'started_at': STARTED, 'finished_at': STARTED + timedelta(minutes=5), 'created_at': None}
+    return SimpleNamespace(**{'id': 'conv-1', **facts, **times, **fields})
+
+
+def _subscribe(client, events=(READY,)):
+    return client.put('/v1/mcp/voice-inbox/events', json={'events': list(events)})
+
+
+@pytest.fixture
+def reader(agent_key):
+    agent_key['scopes'] = ['chat.read', 'conversations.read']
+
+
+@pytest.fixture(autouse=True)
+def stored(monkeypatch):
+    """What the last look at the stored conversation gives. By default it did not change."""
+    look = MagicMock(side_effect=lambda uid, conversation: conversation)
+    monkeypatch.setattr(webhooks, 'as_sent', look)
+    return look
+
+
+@pytest.fixture
+def wakes(monkeypatch):
+    redis = MagicMock()
+    monkeypatch.setattr(voice_chat_wake, 'r', redis)
+    return redis.xadd
+
+
+def test_choosing_events_changes_nothing_else(client, db, reader):
+    assert _subscribe(client).status_code == 409  # No delivery yet.
+    _set_lead(db, OTHER_KEY, 'webhook')
+    _configure_webhook(client)
+    before = dict(db.docs[f'mcp_api_keys/{KEY}']['voice_inbox'])
+    assert _subscribe(client, [READY, READY]).json() == {'events': [READY]}
+    assert db.docs[f'mcp_api_keys/{KEY}']['voice_inbox'] == {**before, 'events': [READY]}
+    assert db.docs[f'users/{UID}']['lead_agent_key_id'] == OTHER_KEY
+    assert client.get('/v1/mcp/voice-inbox/config').json()['events'] == [READY]
+    _configure(client)  # A new delivery setup keeps the choice.
+    assert client.get('/v1/mcp/voice-inbox/config').json()['events'] == [READY]
+    assert _subscribe(client, ['memory.created']).status_code == 422
+    assert _subscribe(client, []).json() == {'events': []}
+
+
+def test_events_need_the_scope_to_read_conversations(client, db):
+    assert _subscribe(client, []).json() == {'events': []}
+    assert 'voice_inbox' not in db.docs[f'mcp_api_keys/{KEY}']  # Still not set up.
+    _configure(client)
+    assert _subscribe(client).status_code == 403
+    assert _subscribe(client, []).status_code == 200  # Turning them off always works.
+
+
+def test_a_ready_conversation_sends_only_its_id_and_times(client, db, reader, webhook_server, wakes):
+    secret = _configure_webhook(client)['webhook_secret']
+    _subscribe(client)
+    _set_lead(db, OTHER_KEY, 'webhook')  # The lead did not ask, and this key did.
+    webhooks.announce_conversation_ready(UID, _conversation())
+    [request] = webhook_server.requests
+    _assert_signed(request, secret)
+    assert request.headers['X-Omi-Event'] == READY
+    assert json.loads(request.content) == {
+        'event': READY,
+        'id': 'conv-1',
+        'started_at': '2026-12-29T12:00:00+00:00',
+        'finished_at': '2026-12-29T12:05:00+00:00',
+        'created_at': None,
+    }
+    wakes.assert_not_called()
+
+
+@pytest.mark.parametrize('hidden', ['is_locked', 'discarded', 'v3_quiet_repair'])
+def test_a_conversation_the_agent_cannot_read_is_not_announced(client, db, reader, wakes, hidden):
+    _configure(client)
+    _subscribe(client)
+    webhooks.announce_conversation_ready(UID, _conversation(**{hidden: True}))
+    wakes.assert_not_called()
+
+
+def test_a_conversation_deleted_before_the_send_is_not_announced(client, db, reader, stored, wakes):
+    webhooks.announce_conversation_ready(UID, _conversation())
+    stored.assert_not_called()  # Nobody asked, so nothing more is read.
+    _configure(client)
+    _subscribe(client)
+    stored.side_effect = lambda uid, conversation: None
+    webhooks.announce_conversation_ready(UID, _conversation())
+    wakes.assert_not_called()
+
+
+def test_a_key_that_lost_the_scope_is_not_told(client, db, reader, wakes):
+    _configure(client)
+    _subscribe(client)
+    db.docs[f'mcp_api_keys/{KEY}'].update(scopes=['chat.read'], explicit_scopes=True)
+    webhooks.announce_conversation_ready(UID, _conversation())
+    wakes.assert_not_called()
+
+
+def test_a_failed_announcement_never_reaches_the_pipeline(client, db, reader, webhook_server, wakes, monkeypatch):
+    _configure(client)
+    _subscribe(client)
+    wakes.side_effect = RedisTimeoutError('down')
+    webhooks.announce_conversation_ready(UID, _conversation())
+    monkeypatch.setattr(lead_agent_db, 'list_event_keys', MagicMock(side_effect=RuntimeError('no database')))
+    webhooks.announce_conversation_ready(UID, _conversation())
+
+
+def test_an_event_that_fails_three_times_is_shown_to_the_agent(client, db, reader, webhook_server, monkeypatch):
+    monkeypatch.setattr(voice_inbox, 'RETRY_DELAYS_SECONDS', (0, 0, 0))
+    _configure_webhook(client)
+    _subscribe(client)
+    webhook_server.statuses = [500, 500, 500]
+    webhooks.announce_conversation_ready(UID, _conversation())
+    assert len(webhook_server.requests) == 3
+    assert client.get('/v1/mcp/voice-inbox/config').json()['last_delivery_error'] == 'HTTP 500'
+
+
+def test_a_conversation_deleted_between_tries_is_not_sent_again(client, reader, stored, webhook_server, monkeypatch):
+    monkeypatch.setattr(voice_inbox, 'RETRY_DELAYS_SECONDS', (0, 0.01, 0.01))
+    _configure_webhook(client)
+    _subscribe(client)
+    webhook_server.statuses = [500, 500, 500]
+    stored.side_effect = [_conversation(), None]
+    webhooks.announce_conversation_ready(UID, _conversation())
+    assert len(webhook_server.requests) == 1
+
+
+def test_an_agent_that_rejects_conversations_still_gets_prompts(client, db, reader, webhook_server, monkeypatch):
+    monkeypatch.setattr(voice_inbox, 'RETRY_DELAYS_SECONDS', (0, 0, 0))
+    _configure_webhook(client)
+    _subscribe(client)
+    webhook_server.statuses = [404] * 6
+    for _ in range(3):
+        webhooks.announce_conversation_ready(UID, _conversation())
+    rejected = len(webhook_server.requests)
+    assert rejected == 5  # The event's own breaker is open now.
+    _add_prompt(db, 'm1')
+    webhook_server.statuses = []
+    agent = voice_inbox.resolve_agent(UID, KEY)
+    asyncio.run(voice_inbox.deliver_voice_prompt(UID, agent, 'm1', 'hello', STARTED))
+    assert len(webhook_server.requests) == rejected + 1
+    assert db.docs[f'users/{UID}/messages/m1']['delivery_status'] == 'delivered'
+
+
+def test_a_listener_gets_the_conversation_id_from_wait(client, db, reader, wakes, monkeypatch):
+    _configure(client)
+    _subscribe(client)
+    webhooks.announce_conversation_ready(UID, _conversation())
+    stream, fields = wakes.call_args.args
+    assert stream == voice_chat_wake._inbox_stream(UID, KEY)
+    assert wakes.call_args.kwargs == {'maxlen': 64, 'approximate': False, 'nomkstream': True}
+    look = AsyncMock(return_value=('200-0', ['m1', fields['id']]))
+    monkeypatch.setattr(routes, 'wait_for_voice_inbox', look)
+    waited = client.get('/v1/mcp/voice-inbox/wait').json()
+    assert waited == {'cursor': '200-0', 'message_ids': ['m1'], 'conversation_ids': ['conv-1']}
+
+    # A waiting prompt moves the cursor past the event, so both must come in one answer.
+    _add_prompt(db, 'm2')
+    waited = client.get('/v1/mcp/voice-inbox/wait').json()
+    assert (waited['message_ids'], waited['conversation_ids']) == (['m2'], ['conv-1'])
+    assert look.await_args.args[3] == 0
+    look.side_effect = voice_chat_wake.WaitUnavailable('redis_error')
+    waited = client.get('/v1/mcp/voice-inbox/wait').json()
+    assert waited['message_ids'] == ['m2'] and 'conversation_ids' not in waited
+
+
+def test_wait_hides_conversations_when_the_scope_ends_during_it(client, db, reader, monkeypatch):
+    wake = voice_chat_wake.CONVERSATION_PREFIX + 'conv-1'
+    monkeypatch.setattr(routes, 'wait_for_voice_inbox', AsyncMock(return_value=('200-0', [wake])))
+    now = AsyncMock(return_value=dependencies.ApiKeyAuth(UID, ['chat.read'], 'mcp-api', KEY))
+    monkeypatch.setattr(routes, 'get_mcp_api_key_auth', now)
+    assert client.get('/v1/mcp/voice-inbox/wait').json() == {'cursor': '200-0', 'message_ids': []}
+    _add_prompt(db, 'm1')
+    waited = client.get('/v1/mcp/voice-inbox/wait').json()
+    assert waited['message_ids'] == ['m1'] and 'conversation_ids' not in waited
+    now.return_value = dependencies.ApiKeyAuth(UID, ['memories.read'], 'mcp-api', KEY)
+    assert client.get('/v1/mcp/voice-inbox/wait').status_code == 403
+
+
+def test_the_guide_explains_how_to_find_the_conversation_of_a_prompt():
+    section = VOICE_INBOX_GUIDE.split('## 5. ')[1].split('## Security')[0]
+    for part in ('/v1/mcp/voice-inbox/events', 'conversations.read', 'conversation_ids', 'ingested_since'):
+        assert part in section
+
+
+def test_a_conversation_from_the_sync_callback_wakes_agents_too(monkeypatch):
+    announce, webhook = MagicMock(), AsyncMock()
+    monkeypatch.setattr(webhooks, 'announce_conversation_ready', announce)
+    monkeypatch.setattr(webhooks, 'conversation_created_webhook', webhook)
+    recovered, old = _conversation(), _conversation(processing_tier='historical')
+    admission.run_created_webhook(UID, recovered)
+    admission.run_created_webhook(UID, old)
+    announce.assert_called_once_with(UID, recovered)
+    webhook.assert_awaited_once_with(UID, recovered)
