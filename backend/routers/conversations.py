@@ -30,7 +30,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import database.conversation_scan as conversation_scan_db
 import database.conversations as conversations_db
-from database import recording_facts
 import database.hidden_noise_counts as hidden_noise_counts_db
 import database._client as db_client_module
 import database.action_items as action_items_db
@@ -2812,9 +2811,8 @@ def delete_conversation(
             # The delete on record covered less than this one does.
             wider = deleted and cascade and wider_delete.adds(uid, conversation_id, everything)
             asked_again = asked_again or (wider and observed_row is None)
-            already_deleted = deleted and observed_row is None and not asked_again
-            if already_deleted:
-                recording_facts.delete_for_conversation(uid, conversation_id)
+            if already_deleted := deleted and observed_row is None and not asked_again:
+                conversations_db.delete_pipeline_ledger_row(uid, conversation_id)
         except Exception as error:
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
