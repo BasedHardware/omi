@@ -1605,11 +1605,11 @@ static struct bt_conn_cb _callback_references = {
 static void update_phy(struct bt_conn *conn)
 {
     int err = 0;
-    // Prefer 2M PHY for higher throughput
+    const uint8_t phy = IS_ENABLED(CONFIG_OMI_PREFER_PHY_1M) ? BT_GAP_LE_PHY_1M : BT_GAP_LE_PHY_2M;
     const struct bt_conn_le_phy_param preferred_phy = {
         .options = BT_CONN_LE_PHY_OPT_NONE,
-        .pref_rx_phy = BT_GAP_LE_PHY_2M,
-        .pref_tx_phy = BT_GAP_LE_PHY_2M,
+        .pref_rx_phy = phy,
+        .pref_tx_phy = phy,
     };
 
     LOG_INF("Requesting PHY update...");

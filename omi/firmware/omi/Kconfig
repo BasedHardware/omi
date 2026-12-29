@@ -8,6 +8,16 @@ config OMI_CODEC_OPUS
         "Enable the Opus audio codec support."
     default n
 
+config OMI_CODEC_OPUS_BITRATE
+    int "Opus target bitrate (bit/s)"
+    depends on OMI_CODEC_OPUS
+    range 12000 32000
+    default 32000
+
+config OMI_PREFER_PHY_1M
+    bool "Request symmetric 1M PHY for bench qualification"
+    depends on BT_USER_PHY_UPDATE && !BT_AUTO_PHY_UPDATE
+
 config OMI_ENABLE_OFFLINE_STORAGE
 	bool "Offline SD Card Storage"
     help

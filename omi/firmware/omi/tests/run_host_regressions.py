@@ -89,6 +89,7 @@ def main():
             flags
             + [
                 "-DCONFIG_OMI_CODEC_OPUS=1",
+                "-DCONFIG_OMI_CODEC_OPUS_BITRATE=32000",
                 "-I" + str(fixtures / "codec-stubs"),
                 "-I" + str(app / "src"),
                 str(output / "codec_regression.c"),
@@ -102,6 +103,31 @@ def main():
         # Compile the production I2C/HCI reads against controlled driver responses.
         imu = (app / "src/imu.c").read_text()
         transport = (app / "src/lib/core/transport.c").read_text()
+        phy_start = transport.index("#define PHY_UPDATE_RETRY_COUNT")
+        phy_end = transport.index("static void update_data_length", phy_start)
+        (output / "phy.inc").write_text(transport[phy_start:phy_end])
+        for variant, phy, bitrate, timeout in (
+            ("control", 2, 32000, 5000),
+            ("phy-1m", 1, 32000, 5000),
+            ("param-timeout-1500", 2, 32000, 1500),
+            ("param-timeout-2000", 2, 32000, 2000),
+            ("celt-24k", 2, 24000, 5000),
+        ):
+            config = (app / "omi.conf").read_text()
+            if variant != "control":
+                config += "\n" + (app / f"bench/overlay-{variant}.conf").read_text()
+            values = dict(line.split("=", 1) for line in config.splitlines() if line.startswith("CONFIG_"))
+            assert values["CONFIG_BT_PERIPHERAL_PREF_TIMEOUT"] == "600"
+            assert int(values.get("CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT", 5000)) == timeout
+            assert values["CONFIG_BT_AUTO_PHY_UPDATE"] == ("n" if phy == 1 else "y")
+            prefer = int(values.get("CONFIG_OMI_PREFER_PHY_1M") == "y")
+            rate = values.get("CONFIG_OMI_CODEC_OPUS_BITRATE", "32000")
+            run(variant + "-compile", flags + [
+                "-Werror", "-iquote", str(output), "-DCONFIG_OMI_NATIVE_SIM=1", "-DCONFIG_OMI_CODEC_OPUS=1",
+                f"-DCONFIG_OMI_PREFER_PHY_1M={prefer}", f"-DCONFIG_OMI_CODEC_OPUS_BITRATE={rate}",
+                f"-DEXPECT_PHY={phy}", f"-DEXPECT_RATE={bitrate}", str(fixtures / "bench.c"), "-o", variant,
+            ])
+            run(variant, [str(output / variant)])
         core = app / "src/lib/core"
         for name, start, end in (
             ("pack", "static uint8_t storage_temp_data", "\n#endif\n\n/* One borrowed"),
