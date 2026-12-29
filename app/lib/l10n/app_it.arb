@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "L'audio senza un backup confermato ({duration}) potrebbe andare perso per sempre.",
     "exportIncomplete": "Omi non è riuscito a includere tutti i tuoi dati. Nessun file è stato condiviso.",
     "exportSaveFailed": "Impossibile salvare l'esportazione su questo dispositivo. Controlla lo spazio disponibile e riprova.",
-    "syncInvalidFile": "Omi non è riuscito a caricare un file in questo formato. Contatta l'assistenza per ricevere aiuto."
+    "syncInvalidFile": "Omi non è riuscito a caricare un file in questo formato. Contatta l'assistenza per ricevere aiuto.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

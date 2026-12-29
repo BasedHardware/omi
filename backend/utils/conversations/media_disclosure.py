@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, TypeGuard
 
-from google.api_core.exceptions import GoogleAPICallError, RetryError
+from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError, RetryError
 
 from database import conversation_tombstones
 from database._client import get_firestore_client
@@ -179,6 +179,8 @@ class CardRead:
     releasing: bool = False
     # Only a row awaiting its lines may be reconsidered after an empty result.
     needs_lines: bool = False
+    # Notes were admitted through this card's claim on a source that is also listed.
+    listed_source: bool = False
 
 
 def _windows(
@@ -381,6 +383,8 @@ def _project(
     withheld: bool,
     reach: list[_Window],
     elsewhere: list[dict[str, Any]],
+    *,
+    preview: bool = False,
 ) -> dict[str, Any] | None:
     if not allowed:
         return None
@@ -415,12 +419,15 @@ def _project(
         and not withheld
         and not cuts
         and (
-            recorded_no_speech(row)
+            preview
+            or recorded_no_speech(row)
             or transcript_fits_card(segments, (end - start).total_seconds())
             and _claimed(segments, start, intervals)
         )
     ):
         return row
+    if preview:
+        return None
     result = project_intervals(row, spans(cuts), claims=spans([w for w in intervals if w[0] < w[1]]))
     if not result.row:
         return None
@@ -464,21 +471,31 @@ class SourceBatchReadUnavailable(ConversationMarkersUnavailable):
 
 
 def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None) -> dict[str, _Source]:
-    """A hundred ids at a time. Each batch has the time limit of a marker read and two attempts."""
+    """A hundred ids at a time. Charge both sources and markers on each attempt."""
     limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
     sources: dict[str, _Source] = {}
     for start in range(0, len(ids), 100):
         batch = ids[start : start + 100]
+        timeout = BATCH_READ_SECONDS
         for attempt in range(2):
             if budget is not None:
-                limits['timeout'] = min(BATCH_READ_SECONDS, budget.rpc_timeout())
+                limits['timeout'] = min(timeout, budget.rpc_timeout())
                 budget.charge(2 * len(batch))
             try:
                 sources.update(_load(client, user, batch, **limits))
                 break
-            except READ_ERRORS:
+            except READ_ERRORS as exc:
                 if attempt:
                     raise
+                if (
+                    isinstance(exc, DeadlineExceeded)
+                    and isinstance(budget, ListReadBudget)
+                    and budget.route == 'developer-conversations'
+                ):
+                    # A source pair reads more than a marker. Give the existing retry up to
+                    # two marker windows when there is still one left for disclosure.
+                    spare = budget.remaining_seconds - BATCH_READ_SECONDS
+                    timeout = max(BATCH_READ_SECONDS, min(2 * BATCH_READ_SECONDS, spare))
     return sources
 
 
@@ -512,6 +529,8 @@ def _resolve_source(
     user: Any,
     sources: dict[str, _Source],
     anchors: dict[Any, datetime | None] | None = None,
+    *,
+    claimant: str | None = None,
 ) -> tuple[dict[str, Any] | None, bool, bool]:
     """Follow only same-owner merge donors with reciprocal live lineage.
 
@@ -553,10 +572,19 @@ def _resolve_source(
                 or not seen.issubset(lineage)
             ):
                 raise ValueError
-        if source.get('recording') is not True:
-            raise ValueError
         gone = bool(erased or source.get('deleted'))
-        return source, bool(blocked or gone or source.get('v3_claims_transferred_to')), gone
+        blocked = bool(blocked or gone or source.get('v3_claims_transferred_to'))
+        if source.get('recording') is not True:
+            # Check the final source for this card on every read. A page can share the source cache.
+            claims = source.get('claims')
+            if (
+                not claimant
+                or blocked
+                or not isinstance(claims, list)
+                or not any(isinstance(claim, dict) and claim.get('conversation_id') == claimant for claim in claims)
+            ):
+                raise ValueError
+        return source, blocked, gone
     raise ValueError
 
 
@@ -596,6 +624,53 @@ def project_card(
     return card.view
 
 
+def _preview_origins_kept(uid: str, cid: str, row: dict, sources: dict[str, _Source], client: Any, user: Any) -> bool:
+    """A missing merge origin cannot vouch for the note. Check manual and sync origins, including recording donors."""
+    external = row.get('external_data')
+    if external is not None and not isinstance(external, dict):
+        return False
+    external = external or {}
+    merge = external.get('merge_metadata', {})
+    merged = _merged_from(row)
+    if merged is None or ('merge_metadata' in external and not merged):
+        return False
+    groups = [merged, merge.get('joined_source_ids', []), row.get('sync_merged_from', [])]
+    groups.extend(source.get('sync_merged_from', []) for source, _ in sources.values() if source)
+    if any(not isinstance(group, list) or not all(map(_valid_id, group)) for group in groups):
+        return False
+    ids = {rid for group in groups for rid in group}
+    if cid in ids or len(ids) > _MERGED_AT_MOST:
+        return False
+    if wanted := ids - sources.keys():
+        sources.update(_load(client, user, list(wanted)))
+    for rid in ids:
+        source, marker = sources[rid]
+        if (
+            marker
+            or not source
+            or source.get('id', rid) != rid
+            or source.get('owner_uid', uid) != uid
+            or source.get('deleted')
+            or source.get('deleted_spans')
+            or source.get('sync_merged_into')
+            or source.get('v3_claims_transferred_to')
+            or _withdrawn(uid, source, client)
+        ):
+            return False
+    return True
+
+
+def preview_allowed(uid: str, cid: str, row: dict[str, Any]) -> bool:
+    """Only for the owner's unreadable multipart response. Never authorize lines or a partial note."""
+    if row.get('id') != cid or row.get('owner_uid', uid) != uid or row.get('sync_merged_into'):
+        return False
+    try:
+        _interval(dict(start=row.get('started_at'), end=row.get('finished_at')))
+        return read_card(uid, cid, row, owner=True, preview=True).view is row
+    except (CardUnreadable, ValueError, OverflowError):
+        return False
+
+
 def read_card(
     uid: str,
     cid: str,
@@ -606,6 +681,9 @@ def read_card(
     resolved_merges: dict[str, str] | None = None,
     page: _Page | None = None,
     listed: bool = False,
+    preview: bool = False,
+    allow_claimed_sources: bool = False,
+    for_notes: bool = False,
 ) -> CardRead:
     """Verify live reciprocal sources with masked reads, then check each card segment.
 
@@ -616,10 +694,11 @@ def read_card(
     into, as an app does.
     """
     ids = row.get('v3_recording_ids')
+    owner_notes = for_notes and owner and row.get('v3_derived') is True and row.get('id') == cid
     # A page has asked by now what was merged into its cards.
     asks_origins = page is None and not owner
     if ids is None or ids == []:
-        if not asks_origins or _merged_from(row) == [] and not row.get('sync_merged_from'):
+        if not preview and (not asks_origins or _merged_from(row) == [] and not row.get('sync_merged_from')):
             return CardRead(row)
         ids = []
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
@@ -640,12 +719,16 @@ def read_card(
         elsewhere: list[dict[str, Any]] = []
         redirects: dict[str, str] = {}
         reads: list[datetime | None] = []
-        withheld = uncertain = missing = withdrawn = False
+        withheld = uncertain = missing = withdrawn = listed_source = False
         for rid in dict.fromkeys(ids):
-            source, blocked, gone = _resolve_source(uid, rid, client, user, sources, anchors)
+            source, blocked, gone = _resolve_source(
+                uid, rid, client, user, sources, anchors, claimant=cid if allow_claimed_sources or owner_notes else None
+            )
             if source is None:
                 uncertain = missing = True
                 continue
+            if owner_notes and source.get('recording') is not True:
+                listed_source = True
             if blocked:
                 # An unavailable source can only be isolated with authoritative bounds.
                 bounds = _interval(dict(start=source.get('started_at'), end=source.get('finished_at')))
@@ -662,6 +745,11 @@ def read_card(
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
+        if preview:
+            if uncertain or withheld or not _preview_origins_kept(uid, cid, row, sources, client, user):
+                return CardRead(None)
+            if not ids:
+                return CardRead(row)
         if not ids:
             return CardRead(row if _merge_kept(uid, cid, row, sources, client, user, markers) else None)
         if others:
@@ -678,10 +766,12 @@ def read_card(
                     continue
                 for claim in others[ref.id]:
                     # A line can straddle two live conversations. That hides nothing from the person who owns both.
-                    if owner and claim.get('start') and claim.get('end'):
+                    if owner and not listed_source and claim.get('start') and claim.get('end'):
                         shared.append(_claim_window(claim))
                     else:
                         elsewhere.append(claim)
+        if preview and elsewhere:
+            return CardRead(None)
         if page and not owner:
             if withdrawn or missing:
                 return CardRead(None)
@@ -701,7 +791,19 @@ def read_card(
         if uncertain:
             view = _owner_text(row) if owner and clear else None
         else:
-            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
+            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere, preview=preview)
+            # A gap inside one recording still hides the overview and media. Keep
+            # line identities only for the owner when every line survived in order.
+            if owner and clear and isinstance(view, IntervalView):
+                original = row['transcript_segments']
+                shown = view['transcript_segments']
+                if len(shown) == len(original):
+                    for line, stored in zip(shown, original):
+                        line.update({key: stored[key] for key in ('person_id', 'speaker_id') if key in stored})
+        # A writer uses the stored transcript, never a reduced view. Require full coverage by
+        # the card's own claims, without borrowing time from its neighbours.
+        if listed_source and view is not row:
+            return CardRead(None, holds_deleted=True, releasing=releasing)
         if asks_origins and view is not None and not _merge_kept(uid, cid, row, sources, client, user, markers):
             return CardRead(None)
         if view is not None and view is not row:
@@ -713,22 +815,24 @@ def read_card(
                 _stamp(view, row, [])
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
-        return CardRead(view, bool(cuts), holds_deleted, releasing)
+        return CardRead(view, bool(cuts), holds_deleted, releasing, listed_source=listed_source)
     except (*READ_ERRORS, KeyError, ConversationMarkersUnavailable) as error:
         raise CardUnreadable from error
     except (ValueError, OverflowError):
         return CardRead(None, holds_deleted=True, releasing=releasing)
 
 
-def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[Any], None]:
+def refuse_deleted_text(
+    uid: str, cid: str, row: dict[str, Any], *, admitted: CardRead | None = None
+) -> Callable[[Any], None]:
     """The check just before the save: a piece can be deleted while the model reads the text of ``row``."""
 
     def check(_conversation: Any) -> None:
         try:
-            card = read_card(uid, cid, row, owner=True)
+            card = read_card(uid, cid, row, owner=True, for_notes=True)
         except CardUnreadable as error:
             raise ProcessingPersistenceFenced('deletion_state_unreadable') from error
-        if card.holds_deleted:
+        if card.holds_deleted or (admitted and admitted.listed_source and not card.listed_source):
             raise ProcessingPersistenceFenced('deletion_state_unreadable' if card.releasing else PIECE_DELETED)
 
     return check

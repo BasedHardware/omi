@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "Audio bez apstiprinātas rezerves kopijas ({duration}) var tikt neatgriezeniski zaudēts.",
     "exportIncomplete": "Omi nevarēja iekļaut visus jūsu datus. Nekāds fails netika kopīgots.",
     "exportSaveFailed": "Neizdevās saglabāt eksportu šajā ierīcē. Pārbaudiet pieejamo krātuvi un mēģiniet vēlreiz.",
-    "syncInvalidFile": "Omi nevarēja augšupielādēt failu šādā formātā. Palīdzības gadījumā sazinieties ar atbalstu."
+    "syncInvalidFile": "Omi nevarēja augšupielādēt failu šādā formātā. Palīdzības gadījumā sazinieties ar atbalstu.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

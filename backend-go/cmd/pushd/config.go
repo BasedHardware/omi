@@ -89,6 +89,9 @@ func readConfig(lookup lookupEnv) (config, error) {
 	if cfg.adapters, err = readAdapterConfig(lookup, cfg.mode, cfg.maxSessions); err != nil {
 		return config{}, err
 	}
+	if cfg.adapters.devWebhooks == adapterLive {
+		return config{}, errors.New("PUSHD_DEV_WEBHOOKS=live requires delivery checks before each POST; this build supports shadow and mirror only")
+	}
 	if cfg.mirrorOnly && cfg.adapters.settings != adapterLive {
 		return config{}, errors.New("mirror needs live private-cloud settings")
 	}

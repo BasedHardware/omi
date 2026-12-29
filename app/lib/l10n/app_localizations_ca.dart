@@ -18568,4 +18568,7 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi no ha pogut pujar un fitxer en aquest format. Contacteu amb el suport per obtenir ajuda.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

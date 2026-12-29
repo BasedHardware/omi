@@ -321,8 +321,10 @@ class _ResentSave(go_session_audio.Save):
         doubled = sum(max(0.0, min(b, end) - max(a, start)) for a, b in self._nearby)
         if doubled > min(SIDE_BY_SIDE, (end - start) / 2):
             return 'conflict'
-        if self.policy()[0]:
-            # One look covers a whole piece, and a piece can be many parts. ``run`` erases what may not stay.
+        if refusal := self.policy()[0]:
+            # A revoked account consent ends this resend even between cuts. Save.run still cleans up prior writes.
+            if refusal == 'sync_off' and not self.changed:
+                return refusal
             raise BatchPrivacyBlocked('target_changed')
         # Never beside other sound: a second connection's own sound may go there, but this would play twice.
         result = piece_audio.store(self.uid, self.target, start, pcm, self.level, created, most_beside=0)

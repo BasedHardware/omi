@@ -7,9 +7,12 @@ from typing import Any
 
 from prometheus_client import Counter
 
-from database import conversation_merge_jobs as store, conversation_merge_policy, legal_holds, raw_live_routes
+from config.conversations_v3 import released_audio_purge_paused
+from database import conversation_merge_jobs as store, conversation_merge_policy, kept_originals, legal_holds
+from database import raw_live_routes
 from database.listen_audio_writers import REVISIONS
 from models.finalization_owner import python_owns_finalization
+from utils.conversations import merge_steps
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
 from config.audio_outbox import HOLD_SECONDS
@@ -83,7 +86,7 @@ def _wait_for_audio(job: dict) -> str:
             job['job_id'], waiting['dispatch_generation'], schedule_at=int(waiting['run_at'].timestamp())
         )
     except Exception as error:
-        logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(error).__name__)
+        merge_steps.report(error, 'recovery_pending')
         _report_wait(waiting, 'not_queued')
         return 'recovery_pending'
     return 'waiting_for_audio'
@@ -317,6 +320,7 @@ def resume_source_cleanup(job: dict) -> bool:
     from database import conversations, conversations_v3
     from utils.conversations import merge_conversations
     from utils.notification_dispatch import dispatch_merge_completed
+    from utils.other import storage
 
     owner, target = job['uid'], job['merge_target_id']
     checkpoint(job['job_id'], job['lease_epoch'])
@@ -339,6 +343,9 @@ def resume_source_cleanup(job: dict) -> bool:
         checkpoint(job['job_id'], job['lease_epoch'])
         source = conversations.get_conversation_raw_snapshot(owner, cid)
         if source is None:
+            # Its owner can have deleted it before the cleanup came here. That delete can still wait for a link.
+            if released_audio_purge_paused():
+                kept_originals.leave(storage.get_private_cloud_sync_bucket(), owner, cid, target)
             continue
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:
             raise MergeLeaseLost('merge source binding changed; retain it')

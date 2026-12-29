@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "Audio tanpa sandaran yang disahkan ({duration}) mungkin hilang secara kekal.",
     "exportIncomplete": "Omi tidak dapat memasukkan semua data anda. Tiada fail dikongsi.",
     "exportSaveFailed": "Eksport tidak dapat disimpan pada peranti ini. Semak ruang storan yang tersedia dan cuba lagi.",
-    "syncInvalidFile": "Omi tidak dapat memuat naik fail dalam format ini. Sila hubungi sokongan untuk bantuan."
+    "syncInvalidFile": "Omi tidak dapat memuat naik fail dalam format ini. Sila hubungi sokongan untuk bantuan.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

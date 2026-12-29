@@ -16,6 +16,7 @@ from utils.conversations.v3 import (
     Conflict,
     backfill,
     bind_request_log_trace,
+    delivery_origin,
     card_trace,
     handoff,
     memory,
@@ -50,6 +51,7 @@ class ReconcileRequest(BaseModel):
     speech timestamp for a held End's post-commit wake."""
 
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    origin: Literal['sweep'] | None = None
     trigger: Literal['native_manual_ready'] | None = None
     stage: Literal['summary', 'outline_open'] | None = None
     cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
@@ -152,8 +154,11 @@ async def early_name(body: EarlyNameRequest, _retry: int = Depends(verify_cloud_
         return {}
     args = body.uid, body.cid, [body.revision, body.due]
     try:
-        claim = await run_blocking(db_executor, store.update_early_name, *args, retry=retried)
-        if 'wake' in claim:
+        rewrites = await run_blocking(db_executor, early_name_budget.rewrites_allowed)
+        claim = await run_blocking(db_executor, store.update_early_name, *args, retry=retried, rewrites=rewrites)
+        if claim.get('held'):
+            metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('rewrite_held').inc())
+        elif 'wake' in claim:
             await run_blocking(db_executor, triggers.enqueue_early_name, body.uid, body.cid, claim['wake'])
         elif 'attempt' in claim and live_title_enabled():
             try:
@@ -244,7 +249,7 @@ async def _continue_now(
 async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen: dict):
     budget = None
     try:
-        with bind_request_log_trace(dict(request.headers.raw)), card_trace.delivery(
+        with delivery_origin(body.origin), bind_request_log_trace(dict(request.headers.raw)), card_trace.delivery(
             body.uid, request.headers, _retry, body.card_wake_ms
         ):
             if os.getenv('CONVERSATIONS_V3_PASS_BUDGET', 'on').strip().lower() == 'off':

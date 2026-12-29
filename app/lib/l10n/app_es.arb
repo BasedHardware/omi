@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "El audio sin una copia de seguridad confirmada ({duration}) puede perderse de forma permanente.",
     "exportIncomplete": "Omi no pudo incluir todos tus datos. No se compartió ningún archivo.",
     "exportSaveFailed": "No se pudo guardar la exportación en este dispositivo. Verifica el almacenamiento disponible e inténtalo de nuevo.",
-    "syncInvalidFile": "Omi no pudo subir un archivo en este formato. Contacta con soporte para obtener ayuda."
+    "syncInvalidFile": "Omi no pudo subir un archivo en este formato. Contacta con soporte para obtener ayuda.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

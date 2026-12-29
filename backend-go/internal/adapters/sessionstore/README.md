@@ -18,6 +18,7 @@
 | An upload may name held chunks as covered (SCA-10803): the edge proved its samples identical to them and sends no audio for them. The receipt follows those chunks. Only an already transcribed (`complete`) ordinary upload of the same epoch, not reopened by a phone retry, in a session `visibleSession` admits, can be covered; audio still being transcribed is sent whole. Otherwise, or when workerd already has one of the upload's own pieces, the whole admission is refused with `covered_changed` and the edge sends the audio again. `RepeatCandidates` offers only the same owner, device, source, lock and privacy generation, with a trusted clock. A retry whose receipt exists gets `RepeatReceipt`, that receipt's own pieces in any state, so it is cut the same way without stored audio and its failed audio can be transcribed again. | `TestRebundledFileIsNotTranscribedTwice`, `TestRepeatOfAudioStillBeingTranscribedIsSentWhole`, `TestOnlyTranscribedAudioIsCovered`, `TestHiddenSessionsAreNeverCovered`, `TestRepeatChainCoversEachHeldPiece`, `TestRepeatCandidatesKeepTheirScope`, `TestRepeatOfDeletedRecordingIsRefused`, `TestRepeatCannotCoverUncommittedAudio`, `TestRepeatRetryKeepsItsReceipt`, `TestRetryOfAFailedUploadIsCutByItsOwnReceipt`, `TestReceiptBeforeCommitAndAfterAPurge`, `TestTrimmedUploadIsRefusedWhenItsNewPieceIsAlreadyKnown`, `TestSessionRepeatAdmitsAnUploadOfOnlyHeldAudio` in workerd |
 | An upload poll reads its tenant's chunk states and original file count. | `TestSilentUploadStatusIsTerminalAndTenantScoped` |
 | An upload poll (`Status`, `Finished`) reads only its upload's chunks through `session_upload_lookup` (GIN fastupdate off to avoid scanning a pending list), never every chunk of the owner, and every tenant-scoped read probes `queue_tenants` by key: its `uid` has the database collation, `session_chunks.uid` has `"C"`, so it is compared with the parameter or an explicit `COLLATE "default"`. | `TestUploadStatusPlans`, `TestUploadLookupFastUpdateOff` |
+| `Finished` groups up to four distinct handles per GIN scan, checks each owner/handle pair and collapses equal chunk states in the same session before probing the tenant and session keys. Only the subsequent scoped `Status` read returns counts and conversation IDs. | `TestUploadStatusPlans`, `TestFinishedSharedChunks` |
 | Out-of-order completions publish in capture order. Idle summary runs once for the words it covers. A deleted conversation stays absent. A parked free-plan chunk opens no placeholder until released. | `TestSessionPublicationAndSummaryOnPostgresAndFirestore` in workerd |
 | Words that reach an uploaded conversation after its notes were requested reopen the request in the flush that stores them, 10 quiet minutes later and at least 30 minutes after the last such request. Silence, failures, refused words and repeated settlements reopen nothing. The fifth late request is the last: later words stay in the transcript only, and `summary_disposition='late_capped'` marks the session. `summary_attempts` counts the late requests that the outbox took, not refused ones or words that join a run which waits for the daily limit. A reopened session holds an epoch seal only until its request. | `TestLateWordsAskForNotesOnceAfterTheQuietPeriod`, `TestOnlyNewWordsReopenNotes`, `TestLateNotesAreSpacedAndLimitedPerConversation`, `TestWordsThatMakeNoLateRequestAreNotCounted`, `TestReopenedNotesDoNotCrowdOutNewSessions` in sessionprivacy, `TestLateWordsReachTheNotes` in workerd |
 | Kinds never share a session: capture-gap binding joins only the chunk's kind, a conversation target belongs to one kind, and a chunk key cannot be replayed as another kind. Record kinds carry sealed ranges that hold every chunk; only a native recording carries a Finish. | `TestRecordKindsKeepTheirOwnSessionsAndEvidence` |
@@ -48,6 +49,29 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 `session_chunks.audio_state`, never on capture time, so a piece that finishes late or moves to another session is
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
+
+In pull mode, `ClaimAudio` walks `session_audio_age` from the oldest write the bucket can still hold.
+Settlement deleted most staged copies until December 23, 2026 at 04:29 UTC but left their names. Some
+still exist and the row cannot tell which, so they keep their place in write order. The saver checks
+each object once and settles a missing one for good.
+
+The first page takes 256 pieces. After a page without waiting copies the next takes 8,192. Equal write
+times stay together. The walk filters after the page limit, groups pieces by recording
+and looks up each session by primary key. Owners with storage off, deletion in progress or a pending
+staging purge are skipped without changing their retry marks. See the [claim order](../../../../backend/docs/listen_pusher_pipeline/audio-custody-and-playback.md#playback-saver-claims).
+
+Each store remembers times only. It resumes at the first waiting copy, including a locked one, and
+rewinds for a retry as soon as it is due. A refresh starts after 59 minutes so a mark added to an old
+recording is seen within an hour. Concurrent claims can use the prior position until then.
+
+The walk checks its five-second budget between pages. If it stops after advancing or taking leases,
+workerd returns those leases and `"more": true`. A caller waiting on another cold walk can also get
+that hint. The saver waits one second before checking its budget and asking again. A locked row alone
+cannot trigger repeated short waits.
+
+`TestAudioClaimPlan` covers a 4,000-piece recording behind 40,000 settled or deleted sessions.
+`TestAudioClaimResumesAtPageBoundary` and `TestAudioClaimRefreshDoesNotBlockOrLoseItsPlace` check the
+checkpoint and refresh. Workerd tests cover concurrent claims, retries, new marks and the retention change.
 
 While its owner has storage off, a session is not claimed, asked for or counted as overdue, and a save that was still out
 leaves it owed. It is claimed again once storage is on, if the staged copy has not expired

@@ -25,6 +25,32 @@ type routeCollector struct {
 	observed time.Time
 }
 
+// Count individual clean empty replies, including those above the quiet-upload limit.
+func emptyReplyLengths(reg *prometheus.Registry) func(session.Route, float64, bool) {
+	count := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_empty_reply_duration_total",
+		Help: "Empty transcription replies by provider and reported duration relative to the clip.",
+	}, []string{"provider", "result"})
+	reg.MustRegister(count)
+	for _, provider := range []session.Route{session.Modulate, session.Soniox} {
+		for _, result := range []string{"ok", "missing_or_zero", "too_short"} {
+			count.WithLabelValues(string(provider), result)
+		}
+	}
+	return func(provider session.Route, ms float64, covers bool) {
+		if provider != session.Modulate && provider != session.Soniox {
+			return
+		}
+		result := "ok"
+		if ms <= 0 {
+			result = "missing_or_zero"
+		} else if !covers {
+			result = "too_short"
+		}
+		count.WithLabelValues(string(provider), result).Inc()
+	}
+}
+
 func registerRoutes(reg *prometheus.Registry, s *sessionGPU, l *leader) map[session.Route]func() {
 	s.store.RegisterRouteEvents(reg)
 	desc := func(name, help string) *prometheus.Desc {

@@ -100,6 +100,9 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         def retained(rules, name):
             return all(bool(re.fullmatch(r['regex'], name)) == (r['action'] == 'keep') for r in rules)
 
+        assert retained(fast, "omi_conversation_typesense_delete_total")
+        assert not retained(bulk_endpoint["metricRelabeling"], "omi_conversation_typesense_delete_total")
+
         excluded = {
             'omi_stt_cost_routing_ignored_deaths_total',
             'omi_stt_cost_routing_ignored_deaths_created',
@@ -245,7 +248,7 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
                         and not name.startswith(go_owned)
                         and 'cluster="__run__"' not in node['model']['expr']
                     ):
-                        if name.startswith('omi_go_audio_saver_'):
+                        if f'job="{saver_name}"' in node['model']['expr'] or name.startswith('omi_go_audio_saver_'):
                             assert f'job="{saver_name}"' in node['model']['expr']
                             assert retained(saver_endpoint['metricRelabeling'], name), (rule['uid'], name)
                         else:

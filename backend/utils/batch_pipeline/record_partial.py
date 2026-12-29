@@ -10,6 +10,7 @@ from config import record_partial as config
 from config.record_audio import require_record_audio_barrier
 from utils.batch_pipeline import live_receipt_overlap, record_raw_gaps
 from utils.batch_pipeline.record_provider import admit_record_units
+from utils.batch_pipeline.route_selection import vendor_tier
 from database.batch_pipeline_policy import load_job_policy
 from database.batch_pipeline_privacy import BatchPrivacyReason
 from database.record_partial import continuation_refusal, renew_page_receipt, update_run
@@ -385,8 +386,9 @@ async def admit_page(
     row = pending['record_snapshot']
     from utils.batch_pipeline.language_receipt import auto_language_cohort
 
+    subscription = {}
     protection, untrusted_pin = await authorize_record_language(
-        store, artifacts, seed_for(pending), row.get('language')
+        store, artifacts, seed_for(pending), row.get('language'), subscription_out=subscription
     )
     receipt_enabled = untrusted_pin or auto_language_cohort(
         server_batch_only=row.get('server_batch_only') is True,
@@ -497,6 +499,7 @@ async def admit_page(
         namespace=store.namespace,
         policy=policy,
         provider_outbox_factory=provider_outbox_factory,
+        tier=vendor_tier(subscription),
         require_artifacts=True,
         **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
         record_barrier=barrier,

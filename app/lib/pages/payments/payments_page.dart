@@ -64,7 +64,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
       builder: (context, provider, child) {
         return Scaffold(
           backgroundColor: OmiColors.surface0,
-          appBar: AppBar(
+          appBar: OmiPageBar(
             leading: const OmiBackButton(),
             title: Text(context.l10n.payments),
           ),

@@ -56,14 +56,16 @@ from database.legal_holds import (
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.review_projection import retry_user_segment_vectors
 from database.firestore_read_metrics import FirestoreReadSite
+from database.transcript_pointer import MultipartTranscriptUnreadable
 from database.firestore_transaction_retry import is_transaction_retry_failure
 from utils.client_device import delete_was_tapped
 from utils.conversations import end_checkpoint, speaker_budget
 from config import historical_tier
 from config.firestore_read_levers import lever_enabled
+from config.refactor_modes import default_on
 from config import reliability_experiments
 from config import play_billing as play_billing_config
-from utils.conversations import historical_projection, home_step, transcribing_hold, wider_delete
+from utils.conversations import historical_projection, home_step, transcribing_hold, transcript_preview, wider_delete
 from utils.conversations.list_filters import aware_datetime, reject_oversized_filter
 from database.vector_db import (
     delete_action_item_vector,
@@ -187,6 +189,7 @@ from utils.conversations.search import (
     search_conversations,
 )
 from utils.llm.conversation_processing import SummaryProviderError, generate_summary_with_prompt, stream_app_result
+from utils.llm.output_language import capture_output_language
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
@@ -372,12 +375,40 @@ def _get_valid_conversation_by_id(
     conversation_id: str,
     *,
     follow_sync_bridge: bool = False,
+    summary_wait: bool = False,
     allow_recording: bool = False,
     allow_hidden_history: bool = False,
 ) -> dict:
     conversation = conversations_db.get_conversation(
         uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
     )
+    conversation = _validate_conversation_access(
+        uid,
+        conversation_id,
+        conversation,
+        follow_sync_bridge=follow_sync_bridge,
+        allow_recording=allow_recording,
+        allow_hidden_history=allow_hidden_history,
+    )
+    if follow_sync_bridge:
+        card = read_card(uid, conversation['id'], conversation, detail=not summary_wait).view
+        if card is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if card is not conversation:
+            _assert_detail_visible(conversation, None)
+            return card
+    return conversation
+
+
+def _validate_conversation_access(
+    uid: str,
+    conversation_id: str,
+    conversation: dict | None,
+    *,
+    follow_sync_bridge: bool,
+    allow_recording: bool = False,
+    allow_hidden_history: bool = False,
+) -> dict:
     if conversation is None or is_pre_pairing_quarantined(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
 
@@ -415,25 +446,19 @@ def _get_valid_conversation_by_id(
     if not allow_recording and not allow_hidden_history:
         history_gate.require_readable(uid, conversation)
 
-    if follow_sync_bridge:
-        card = read_card(uid, conversation['id'], conversation).view
-        if card is None:
-            raise HTTPException(status_code=404, detail="Conversation not found")
-        if card is not conversation:
-            _assert_detail_visible(conversation, None)
-            return card
     return conversation
 
 
-def read_card(uid: str, cid: str, conversation: dict, *, owner: bool = True) -> media_disclosure.CardRead:
-    """What its owner may see of a card. When that cannot be read now: the retryable 503, never the text."""
+def read_card(
+    uid: str, cid: str, row: dict, *, owner: bool = True, detail: bool = False, for_notes: bool = False
+) -> media_disclosure.CardRead:
+    """An unreadable card returns a retryable 503. Only detail, the public link and owner notes opt in."""
     with retry_if_unreadable('card_sources'):
-        return media_disclosure.read_card(uid, cid, conversation, owner=owner)
+        return media_disclosure.read_card(uid, cid, row, owner=owner, allow_claimed_sources=detail, for_notes=for_notes)
 
 
-def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
+def cut_view(card: media_disclosure.CardRead) -> dict | None:
     """What the owner still sees of a card they deleted a piece of, else None. 404 where a detail read is one."""
-    card = read_card(uid, conversation_id, conversation)
     if card.view is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return card.view if card.cut else None
@@ -468,6 +493,17 @@ def _emit_speaker_identity_confirmed(
         event='Speaker Identity Confirmed',
         properties=properties,
     )
+
+
+def _assert_detail_request(conversation: dict, source: str | None, include_discarded: bool | None) -> None:
+    if source is not None:
+        if source != 'omi':
+            raise HTTPException(
+                status_code=400, detail="Only source=omi is supported for provenance-constrained detail reads"
+            )
+        if conversation.get('source') != 'omi':
+            raise HTTPException(status_code=404, detail="Conversation not found")
+    _assert_detail_visible(conversation, include_discarded)
 
 
 def _assert_detail_visible(conversation: dict, include_discarded: bool | None) -> None:
@@ -1444,7 +1480,8 @@ def _prepare_reprocess(
             )
         return pending
     try:
-        cut = cut_view(uid, conversation_id, conversation)
+        card = read_card(uid, conversation_id, conversation, for_notes=True)
+        cut = cut_view(card)
     except HTTPException:
         _release_reprocess_slot(uid, rate_limit_expiry)
         raise
@@ -1473,7 +1510,7 @@ def _prepare_reprocess(
     user_kept = was_discarded or bool(conversation.get('sync_relevance_user_kept'))
     # A hidden conversation's derived effects are not trusted to be current.
     effects_transcript = None if was_discarded else conversation.get(DERIVED_EFFECTS_TRANSCRIPT_FIELD)
-    before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, conversation)
+    before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, conversation, admitted=card)
     conversation = deserialize_conversation(conversation)
     if not language_code:
         language_code = conversation.language or 'en'
@@ -1754,7 +1791,10 @@ def _within_list_page_deadline(fn, deadline, *, executor):
         "home_list_transcript_evidence and no transcript_segments. "
         "Omitted transcript_segments means the transcript is unknown or unloaded. "
         "Pages up to 50 rows can return a partial newest-first array with X-Omi-List-Truncated: true. "
-        "For larger pages, exhausting the read budget returns 429 with Retry-After. Retry the same offset or cursor."
+        "For larger pages, send X-Omi-List-Resume: 1 to accept a verified prefix with "
+        "X-Omi-List-Truncated: true and X-Omi-Has-More: true. Advance by X-Omi-Conversation-Page-Size "
+        "even for an empty prefix and use X-Omi-Next-Cursor when present. "
+        "On 429, wait for Retry-After and retry the same offset or cursor."
     ),
 )
 def get_conversations(
@@ -1823,8 +1863,12 @@ def get_conversations(
     )
     budget = list_read_budget_for_request(request, route='conversations', **budget_options)
     wall_budget = wall_budget and budget is not None
+    # Only an explicit opt-in promises to advance by storage rows and honor
+    # Has-More even on a short page. Compact transcripts alone say nothing about paging.
+    resume_large = limit > 50 and request is not None and request.headers.get('X-Omi-List-Resume') == '1'
     if budget is not None:
         budget.large_conversation_page = limit > 50
+        budget.require_full_conversation_page = limit > 50 and not resume_large
         budget.standard_conversation_page = limit == 50
     read_deadline = time.monotonic() + min(_LIST_PAGE_READ_SECONDS, budget.remaining_seconds) if wall_budget else None
     finish_deadline = read_deadline + _LIST_PAGE_FINISH_SECONDS if read_deadline is not None else None
@@ -1917,12 +1961,16 @@ def get_conversations(
     def rewind_prepared(count):
         del prepared[-count:]
 
-    def large_page_retry() -> HTTPException:
+    def large_page_retry(reason='budget') -> HTTPException:
         # The released 100-row indexer backs off and retries this exact page
         # once on 429. A short success would let it prune unseen conversations.
         budget.observe('truncated')
         logger.info(
-            'conversation_list_retry limit=%d cursor=%s docs=%d', limit, cursor is not None, budget.docs_scanned
+            'conversation_list_retry limit=%d cursor=%s docs=%d reason=%s',
+            limit,
+            cursor is not None,
+            budget.docs_scanned,
+            reason,
         )
         return HTTPException(
             status_code=429, detail='Conversation list read budget exhausted', headers={'Retry-After': '2'}
@@ -1963,13 +2011,16 @@ def get_conversations(
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as error:
         if trace is not None and isinstance(error, ListReadBudgetExhausted):
             trace.stop_waiting('read')
-        if limit > 50 and (isinstance(error, ListReadBudgetExhausted) or error.budget_or_timeout):
-            raise large_page_retry() from error
         # The worker can still be running. Only on_prepared checkpoints have
         # passed visibility and preparation, including during a lean refill.
         scanned = [(row, checkpoint) for row, checkpoint in prepared.copy() if row is not None]
+        if limit > 50 and (
+            isinstance(error, ListReadBudgetExhausted) or (error.budget_or_timeout and not (resume_large and scanned))
+        ):
+            raise large_page_retry() from error
         if isinstance(error, ConversationMarkersUnavailable):
             if not scanned or not error.budget_or_timeout:
+                logger.info('conversation_list_marker_unavailable limit=%d error=%s', limit, type(error).__name__)
                 raise unavailable() from error
             budget.mark_partial()
             compact_marker_prefix = (
@@ -1998,10 +2049,19 @@ def get_conversations(
         page_result = dict(scanned[-1][1], has_more=True) if scanned else {'storage_rows': 0, 'has_more': True}
         show_held = default_home and read_mode == 'legacy'
 
-    if limit > 50 and budget.truncated:
-        # The collector can stop at a checkpoint without raising. Do not
-        # spend the finish window healing or projecting a rejected prefix.
-        raise large_page_retry()
+    if limit > 50 and (budget.truncated or (len(rows) < limit and page_result.get('has_more'))):
+        # A hidden run can stop the collector without exhausting the read budget.
+        # Its storage advance includes the hidden rows. A marker interruption,
+        # instead, resumes at the last prepared checkpoint above.
+        if (
+            not resume_large
+            or budget.exhaustion_reason is not None
+            or not page_result.get('storage_rows')
+            or not page_result.get('has_more')
+            or (read_mode == 'indexed' and not page_result.get('next_cursor'))
+        ):
+            raise large_page_retry('budget' if budget.truncated else 'short_page')
+        budget.mark_partial()
     read_done = time.monotonic()
     if home_cutoff_at is not None:
         home_visibility_index.record_page(
@@ -2087,19 +2147,19 @@ def get_conversations(
             'has_more': bool(scanned) or bool(page_result.get('has_more')),
         }
 
-    # Some released clients replace their local index on a short page.
-    # A late marker query cannot invalidate a prepared compact Home prefix
-    # that finished redaction and can resume at its last verified checkpoint.
-    if limit > 50 and budget.truncated:
+    # Finishing can itself exhaust the budget. Keep the same-page retry in
+    # that case even if the reader supplied a resumable prefix.
+    if limit > 50 and budget.exhaustion_reason is not None:
         raise large_page_retry()
-    if budget is not None and (
-        (budget.truncated and budget.used_deadline_queries and not compact_marker_prefix)
-        or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
-    ):
+    if budget is not None and budget.truncated and budget.used_deadline_queries and not compact_marker_prefix:
         raise unavailable()
-    # Only the phone reads the truncation header. To every other client an interrupted read with
-    # no rows is "you have no conversations", so it gets the failure it already knows how to show.
-    if budget is not None and budget.truncated and not conversations and not _reads_truncation(request):
+    # Clients unaware of truncation take an interrupted empty page for an empty account.
+    if (
+        budget is not None
+        and budget.truncated
+        and not conversations
+        and not (resume_large or _reads_truncation(request))
+    ):
         raise unavailable()
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
@@ -2316,7 +2376,8 @@ async def _recover_detail_outline(uid: str, conversation_id: str) -> None:
     tags=['conversations'],
     description=(
         "Detail responses include transcript fields when available. Locked or redacted conversations "
-        "may include an empty transcript_segments array even though transcript data exists."
+        "may include an empty transcript_segments array even though transcript data exists. "
+        "A 503 transcript_unavailable may include read-only conversation details without transcript fields."
     ),
 )
 def get_conversation_by_id(
@@ -2330,7 +2391,6 @@ def get_conversation_by_id(
     request: Request = None,
     background_tasks: BackgroundTasks = None,
 ):
-    logger.info(f'get_conversation_by_id {uid} {conversation_id}')
     if source is None and conversation_id == v3_pending_audio.card_id(uid) and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: the unstored Home row, read back by the app that listed it.
         try:
@@ -2341,15 +2401,36 @@ def get_conversation_by_id(
         if pending_card is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         return pending_card
-    conversation = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
-    if source is not None:
-        if source != 'omi':
-            raise HTTPException(
-                status_code=400, detail="Only source=omi is supported for provenance-constrained detail reads"
-            )
-        if conversation.get('source') != 'omi':
-            raise HTTPException(status_code=404, detail="Conversation not found")
-    _assert_detail_visible(conversation, include_discarded)
+    try:
+        conversation = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
+    except MultipartTranscriptUnreadable:
+        # Pointer decoding precedes access checks. Prepare the owner's metadata through the
+        # normal read path, without the unreadable pointer. Never enrich or persist this row.
+        raw = conversations_db.get_conversation_raw_snapshot(uid, conversation_id)
+        if raw and (raw.get('id') != conversation_id or raw.get('sync_merged_into')):
+            # The failed read could belong to the bridge target. Never invalidate a cached donor.
+            raise
+        if not raw or conversations_db.is_soft_deleted(raw):
+            raise HTTPException(status_code=404, detail="Conversation not found") from None
+        raw.pop('transcript_segments', None)
+        raw.pop('transcript_segments_compressed', None)
+        prepared = conversations_db.prepare_conversation_for_read(raw, uid)
+        visible = _validate_conversation_access(uid, conversation_id, prepared, follow_sync_bridge=True)
+        _assert_detail_request(visible, source, include_discarded)
+        if (
+            request is None
+            or request.headers.get('X-Omi-Transcript-Preview') != '1'
+            or not media_disclosure.preview_allowed(uid, conversation_id, visible)
+        ):
+            # Older clients may log error bodies. A cut card cannot disclose the original note.
+            raise HTTPException(status_code=503, detail='transcript_unavailable') from None
+        projected = _present_detail(uid, conversation_id, visible)
+        try:
+            model = Conversation.model_validate(projected)
+        except ValidationError:
+            raise HTTPException(status_code=503, detail='transcript_unavailable') from None
+        return transcript_preview.summary_only(model)
+    _assert_detail_request(conversation, source, include_discarded)
     if isinstance(conversation, media_disclosure.IntervalView):
         return conversation
     polling = request is not None and request.query_params.get('status_poll') == '1'
@@ -2391,6 +2472,10 @@ def get_conversation_by_id(
             response.headers['X-Translation-Status'] = translation_status
             if next_cursor is not None:
                 response.headers['X-Translation-Cursor'] = next_cursor
+    return _present_detail(uid, conversation_id, conversation)
+
+
+def _present_detail(uid: str, conversation_id: str, conversation: dict) -> dict:
     preview = None
     if conversation.get('id') == conversation_id and live_recap_enabled(uid):
         preview = conversations_v3_processing.read_live_summary(uid, conversation)
@@ -4021,7 +4106,7 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
         with retry_if_unreadable('conversation', (Exception,)):
             # The free-history rule is for the owner's own reads; a link they gave out keeps working.
             conversation = _get_conversation_to_share(uid, conversation_id, allow_hidden_history=True)
-            conversation = read_card(uid, conversation_id, conversation, owner=False).view
+            conversation = read_card(uid, conversation_id, conversation, owner=False, detail=True).view
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation is private")
     except HTTPException as exc:
@@ -4635,7 +4720,7 @@ def test_prompt(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "test:prompt")),
 ):
     conversation_data = _get_valid_conversation_by_id(uid, conversation_id)
-    cut = cut_view(uid, conversation_id, conversation_data)
+    cut = cut_view(read_card(uid, conversation_id, conversation_data))
     if cut is not None:
         conversation_data = {**conversation_data, 'transcript_segments': cut['transcript_segments']}
     conversation = deserialize_conversation(conversation_data)
@@ -4645,12 +4730,11 @@ def test_prompt(
     if not full_transcript:
         raise HTTPException(status_code=400, detail="Conversation has no text content to summarize.")
 
-    # Pass language code from conversation to match app behavior
     require_generated_compute(uid, 'daily_summary')
     try:
         with generated_compute_scope(uid):
             summary = generate_summary_with_prompt(
-                full_transcript, request.prompt, language_code=conversation.language or 'en'
+                full_transcript, request.prompt, language_code=capture_output_language(conversation.language)
             )
     except SummaryProviderError as exc:
         # The provider failed on its own account, so this is an upstream failure and not a fault
@@ -4669,7 +4753,18 @@ def test_prompt(
 # *********************************************
 
 
-@router.post('/v1/conversations/merge', response_model=MergeConversationsResponse, tags=['conversations'])
+async def _require_manual_merge_enabled(_uid: str = Depends(auth.get_current_user_uid)) -> None:
+    # Authenticate first, then refuse new requests before charging the merge quota.
+    if not default_on('MANUAL_CONVERSATION_MERGE_ENABLED'):
+        raise HTTPException(status_code=409, detail='manual_merge_unavailable')
+
+
+@router.post(
+    '/v1/conversations/merge',
+    response_model=MergeConversationsResponse,
+    tags=['conversations'],
+    dependencies=[Depends(_require_manual_merge_enabled)],
+)
 def merge_conversations(
     request: MergeConversationsRequest,
     background_tasks: BackgroundTasks,
@@ -4847,7 +4942,7 @@ async def wait_for_conversation_summary(
         raise HTTPException(status_code=404, detail='Not Found')
 
     def read_visible():
-        row = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
+        row = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True, summary_wait=True)
         _assert_detail_visible(row, None)
         return row
 

@@ -62,6 +62,17 @@ def world(monkeypatch, tmp_path):
     get_firestore_client().recursive_delete(world.documents.parent)
 
 
+def test_closing_manual_admission_does_not_interrupt_an_accepted_merge(world, monkeypatch):
+    world.ordinary('a', (0, 10, 1))
+    world.v3('b', 'rec', 100, 10, 2)
+    world.seed()
+    job = conversation_merge_jobs.admit(world.uid, ['a', 'b'], False)
+    assert job
+    monkeypatch.setenv('MANUAL_CONVERSATION_MERGE_ENABLED', 'false')
+    assert asyncio.run(coordinator.run(job['job_id'], job['dispatch_generation'])) == 'completed'
+    assert world.heard(job['merge_target_id']) == [(0, 10, 1), (100, 10, 2)]
+
+
 def test_two_merges_in_a_row_keep_and_later_erase_every_audio_file(world):
     world.ordinary('a', (0, 10, 1), (300, 20, 4))
     world.v3('b', 'rec', 100, 10, 2)

@@ -12,7 +12,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from prometheus_client import Counter, Gauge
 
 from config.record_audio import record_identity
-from database import archive_links as links, session_audio_purge_jobs as jobs
+from database import archive_links as links, conversation_tombstones as tombstones, session_audio_purge_jobs as jobs
 from database._client import get_firestore_client
 from database.sync_content_documents import sync_content_document
 from utils.executors import run_blocking, storage_executor, sync_executor
@@ -88,6 +88,22 @@ def _retired(row, outcome):
         OUTCOMES.labels(_outcome(row, outcome), within).inc()
 
 
+def _owe_delivered(client, tx, uid, deleted):
+    """Arm before retiring or advancing the link. The runner must still prove the whole file."""
+    marks = client.collection('users').document(uid).collection(tombstones.COLLECTION)
+    pending = []
+    for cid in deleted:
+        mark = marks.document(cid).get(transaction=tx).to_dict() or {}
+        # A source removed with its conversation says so instead of answering for voice samples.
+        by_owner = tombstones.ERASES_VOICE_SAMPLES in mark or tombstones.ERASED_WITH in mark
+        if not by_owner or mark.get('kept_by_merge'):
+            continue
+        ref = jobs.originals_ref(client, uid, cid)
+        pending.append((ref, cid, ref.get(transaction=tx).to_dict() or {}))
+    for ref, cid, previous in pending:
+        jobs.arm_originals(tx, ref, uid, cid, 'open', previous)
+
+
 def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partial, gone=False):
     """The final deletion and redirect reads share the queue acknowledgement transaction."""
     ref = snapshot.reference
@@ -111,9 +127,11 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
         states = [links.resolve(client, uid, cid, tx, resolved) for cid in applied]
         deleted = {cid for cid, state in states if state == 'deleted'}
         now = time.time()
-        if suppressed:
-            debt = ref.parent.document(links.key('missed', uid, blob.name, str(blob.generation)))
-            previous = debt.get(transaction=tx).to_dict() or {}
+        debt = ref.parent.document(links.key('missed', uid, blob.name, str(blob.generation))) if suppressed else None
+        previous = (debt.get(transaction=tx).to_dict() or {}) if debt is not None else {}
+        if deleted and links.cleanup_enabled():
+            _owe_delivered(client, tx, uid, deleted)
+        if debt is not None:
             since = previous.get('since', now)
             cause = 'covered' if row.get('covered') and not applied else 'missed'
             tx.set(

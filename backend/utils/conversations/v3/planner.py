@@ -701,6 +701,9 @@ def _source_file_current(recordings, piece):
     return not current or piece.get('audio_file_id') in current
 
 
+PIECE_OVERLAP_SECONDS = 0.01  # Less is rounding between two stored times, not sound played twice.
+
+
 def nonoverlapping_pieces(pieces):
     result = []
     occupied = {}
@@ -711,6 +714,26 @@ def nonoverlapping_pieces(pieces):
             result.append({**piece, 'start': start, 'end': end})
             spans.append((start, end))
     return result
+
+
+def _joined_pieces(previous, built):
+    """What a finished card already plays joins the build's pieces, and no file plays the same second twice.
+
+    A stored piece can be narrower than its claim, for example after its file grew. Only a file whose pieces
+    really overlap changes; there the stored pieces stay, so the next build finds the same list.
+    """
+    joined = [*built, *(piece for piece in previous if piece not in built)]
+    ends, doubled = {}, set()
+    for piece in sorted(joined, key=lambda piece: piece['start']):
+        key = piece['recording_id'], piece['audio_file_id']
+        if piece['end'] > piece['start']:
+            if ends.get(key, piece['start']) - piece['start'] > PIECE_OVERLAP_SECONDS:
+                doubled.add(key)
+            ends[key] = max(ends.get(key, piece['end']), piece['end'])
+    in_doubled = lambda piece: (piece['recording_id'], piece['audio_file_id']) in doubled
+    return [piece for piece in joined if not in_doubled(piece)] + nonoverlapping_pieces(
+        [piece for piece in (*previous, *built) if in_doubled(piece)]
+    )
 
 
 def is_unlocked(row):
@@ -837,6 +860,72 @@ def _apply_capture_time_provenance(
     return all_untrusted, sources
 
 
+def held_spans(recording, cid):
+    return sorted({(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] == cid})
+
+
+def playback(recordings, claims, existing=None, *, bounds=None, published=None):
+    """Project only the claimed intervals, in the card's recording order.
+
+    A build also clips to the lines it is publishing. A saver has only the stored
+    claims and must never extend them to speech that landed afterwards.
+    """
+    pieces, files = [], []
+    for rid, intervals in claims.items():
+        recording = recordings[rid]
+        spans = [(span['start'], span['end']) for span in intervals]
+        if not spans:
+            continue
+        if bounds is None:
+            left, right = min(a for a, _ in spans), max(b for _, b in spans)
+        else:
+            left, right = bounds[rid]
+        occupied = (published or {}).get(rid, {})
+        for af in recording.get('audio_files') or []:
+            origin = playback_origin(af, recording)
+            duration = float(af.get('duration') or 0)
+            blocked = occupied.get('files', {}).get(af['id'], ())
+            file_pieces = []
+            for start_at, end_at in spans:
+                a = max(0.0, (max(left, start_at) - origin).total_seconds())
+                b = min(duration, (min(right, end_at) - origin).total_seconds())
+                file_pieces.extend(_unowned_spans(a, b, blocked))
+            if file_pieces:
+                pieces.extend(
+                    {'recording_id': rid, 'audio_file_id': af['id'], 'start': a, 'end': b} for a, b in file_pieces
+                )
+                files.append(
+                    {
+                        **af,
+                        'id': str(uuid5(NAMESPACE_URL, rid + ':' + af['id'])),
+                        'recording_id': rid,
+                        'recording_file_id': af['id'],
+                    }
+                )
+    if existing is not None:
+        previous_pieces = [
+            piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
+        ]
+        if bounds is None or existing.get('v3_refined'):
+            pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
+        else:
+            pieces = _joined_pieces(previous_pieces, pieces)
+        known_files = {af['id'] for af in files}
+        files.extend(
+            af
+            for af in existing.get('audio_files') or []
+            if af['id'] not in known_files
+            and (
+                not af.get('recording_id')
+                or _source_file_current(
+                    recordings,
+                    {'recording_id': af['recording_id'], 'audio_file_id': af.get('recording_file_id') or af['id']},
+                )
+            )
+        )
+    return {'recording_pieces': pieces, 'audio_files': files}
+
+
 def build(
     uid,
     window,
@@ -878,16 +967,14 @@ def build(
         segment = deepcopy(line['segment'])
         segment.update(start=(line['start'] - start).total_seconds(), end=(line['end'] - start).total_seconds())
         segments.append(segment)
-    pieces, files, claims = [], [], {}
+    bounds, claims = {}, {}
     published = window.get('_published', {})
     for rid in dict.fromkeys(line['conversation_id'] for line in lines):
         recording = recordings[rid]
         owned = [line for line in lines if line['conversation_id'] == rid]
         left, right = min(l['start'] for l in owned), max(l['end'] for l in owned)
         occupied = published.get(rid, {})
-        held = [(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] == cid]
-        if (retained or window.get('_held_provisional')) and held:
-            spans = sorted(set(held))
+        if (retained or window.get('_held_provisional')) and (spans := held_spans(recording, cid)):
             if grows:
                 # Absorbed late speech of a recording this card already claims: claim the rest of it too,
                 # never speech another conversation claims.
@@ -900,27 +987,8 @@ def build(
             if left == right and not any(a <= left < b for a, b in blocked_claims):
                 spans = [(left, right)]
         claims[rid] = [{'start': a, 'end': b} for a, b in spans]
-        for af in recording.get('audio_files') or []:
-            origin = playback_origin(af, recording)
-            duration = float(af.get('duration') or 0)
-            blocked = occupied.get('files', {}).get(af['id'], ())
-            file_pieces = []
-            for start_at, end_at in spans:
-                a = max(0.0, (max(left, start_at) - origin).total_seconds())
-                b = min(duration, (min(right, end_at) - origin).total_seconds())
-                file_pieces.extend(_unowned_spans(a, b, blocked))
-            if file_pieces:
-                pieces.extend(
-                    {'recording_id': rid, 'audio_file_id': af['id'], 'start': a, 'end': b} for a, b in file_pieces
-                )
-                files.append(
-                    {
-                        **af,
-                        'id': str(uuid5(NAMESPACE_URL, rid + ':' + af['id'])),
-                        'recording_id': rid,
-                        'recording_file_id': af['id'],
-                    }
-                )
+        bounds[rid] = left, right
+    sound = playback(recordings, claims, existing if retained else None, bounds=bounds, published=published)
     if existing is not None and retained:
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.
@@ -935,26 +1003,6 @@ def build(
         on_row = append_dedupe(old_segments, lines, recordings)
         segments = old_segments + [segment for segment, line in zip(segments, shown) if not on_row(segment, line)]
         segments.sort(key=lambda s: s['start'])
-        previous_pieces = [
-            piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
-        ]
-        if existing.get('v3_refined'):
-            pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
-        else:
-            pieces.extend(piece for piece in previous_pieces if piece not in pieces)
-        known_files = {af['id'] for af in files}
-        files.extend(
-            af
-            for af in existing.get('audio_files') or []
-            if af['id'] not in known_files
-            and (
-                not af.get('recording_id')
-                or _source_file_current(
-                    recordings,
-                    {'recording_id': af['recording_id'], 'audio_file_id': af.get('recording_file_id') or af['id']},
-                )
-            )
-        )
     prior = existing or {}
     structured = prior.get('structured', {})
     # A rebuilt card that lost the speech its notes describe is written again from its own outline.
@@ -1134,8 +1182,7 @@ def build(
         'tile_state': 'writing' if window['finished'] and not window.get('_title_preview') else 'live',
         'v3_recording_ids': recording_ids,
         'transcript_segments': segments,
-        'recording_pieces': pieces,
-        'audio_files': files,
+        **sound,
         'structured': {
             **structured,
             'title': title or '',

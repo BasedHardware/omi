@@ -1141,6 +1141,7 @@ async def route(
     *,
     untrusted_pin=False,
     provider_finish=False,
+    paid_vendor=False,
     verified_terminal_handle=None,
     verified_terminal_token=None,
     now=None,
@@ -1184,6 +1185,9 @@ async def route(
         _observe('held_reseal', content, reason if reason != '-' else outcome)
         return {'outcome': 'go_held'}
 
+    if paid_vendor and not reseal:
+        # A paid vendor route belongs to Python, including when the live language changed after capture.
+        return await decline('ineligible', 'language')
     byok = pending.get('record_validated_byok') is True
     external_evidence = None
     admission_time = _admission_time(fence, current.get('record_upload_revision'), now, current.get('finished_at'))

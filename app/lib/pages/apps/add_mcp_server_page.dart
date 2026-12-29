@@ -268,9 +268,10 @@ class _AddMcpServerPageState extends State<AddMcpServerPage> with WidgetsBinding
     final l10n = context.l10n;
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        isStep: true,
         backgroundColor: OmiColors.surface0,
-        title: Text(l10n.addMcpServer, style: OmiType.body),
+        title: Text(l10n.addMcpServer, style: OmiSideRail.shownIn(context) ? null : OmiType.body),
         leading: const OmiBackButton(),
       ),
       body: SingleChildScrollView(

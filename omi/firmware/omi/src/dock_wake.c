@@ -59,6 +59,7 @@ enum dock_wake_arm_mode dock_wake_next_arm(bool button_held, bool vin_valid, boo
 
 #include "lib/core/led.h"
 #include "lib/core/sd_card.h"
+#include "nrf7002_park.h"
 #include "safe_mode.h"
 #include "wdog_facade.h"
 
@@ -173,6 +174,7 @@ static int enter_system_off_with_vin(bool button_still_held, bool vin_valid, boo
 {
     enum dock_wake_arm_mode vin_arm = dock_wake_next_arm(button_still_held, vin_valid, vin_high);
 
+    nrf7002_park_power_down();
     unsigned int key = irq_lock();
 
     /* Re-sample button under irq_lock() to close the race window in both

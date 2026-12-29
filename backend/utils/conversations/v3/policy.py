@@ -171,12 +171,12 @@ def name_input(segments):
     return transcript, text_word_count(transcript)
 
 
-def name_due(words, named):
-    """Name again once speech grew by half since the last saved name, and by the word minimum.
+def name_due(words, named, rewrites=True):
+    """Name again once speech doubled since the last saved name, and grew by the word minimum.
 
     Every name reads the whole conversation, so naming on each small addition pays for it many times over.
     """
-    return words - named >= max(MIN_TASK_WORDS, named / 2)
+    return words - named >= max(MIN_TASK_WORDS, named) and (rewrites or not named)
 
 
 def quiet_deadline(row):

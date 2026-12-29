@@ -18544,4 +18544,7 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi nu a putut încărca un fișier în acest format. Contactează echipa de suport pentru ajutor.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

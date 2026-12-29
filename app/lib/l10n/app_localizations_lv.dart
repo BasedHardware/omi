@@ -18500,4 +18500,7 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi nevarēja augšupielādēt failu šādā formātā. Palīdzības gadījumā sazinieties ar atbalstu.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

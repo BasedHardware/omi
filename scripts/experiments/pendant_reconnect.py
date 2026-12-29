@@ -4,12 +4,14 @@
 import argparse
 import json
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from math import hypot, sqrt
+from zoneinfo import ZoneInfo
 
 ELIGIBLE = "Pendant Reconnect Nudge Eligible"
 SHOWN = "Pendant Reconnect Nudge Shown"
-CONNECTED = "Device Connected"
+HEALTH = "Mobile Device Health Daily"
+MODELS = {"Omi CV 1", "Friend Pendant"}
 CANCEL = "Billing Subscription Cancellation Scheduled"
 ARMS = ("treatment", "holdout")
 MONTH = timedelta(days=30)
@@ -50,22 +52,18 @@ def compare(samples):
 
 def readout(rows, as_of):
     roster = {}
-    times = defaultdict(lambda: defaultdict(list))
+    health = defaultdict(list)
+    cancellations = defaultdict(list)
     shown = defaultdict(dict)
     for row in rows:
         event = row["event"]
-        if event not in (ELIGIBLE, SHOWN, CONNECTED, CANCEL):
+        if event not in (ELIGIBLE, SHOWN, HEALTH, CANCEL):
             continue
         props = row["properties"]
         if event == CANCEL:
             if props.get("billing_source") != "stripe_webhook_authoritative_owner":
                 continue
         elif props.get("client_app_profile") != "production":
-            continue
-        if event == CONNECTED and (props.get("type"), props.get("hardware_family")) not in {
-            ("omi", "omi_cv1"),
-            ("friendPendant", "friend_pendant"),
-        }:
             continue
         uid = row["distinct_id"]
         if not isinstance(uid, str) or not uid.strip():
@@ -80,29 +78,41 @@ def readout(rows, as_of):
             if arm not in ARMS or (uid in roster and roster[uid][1] != arm):
                 raise ValueError("unknown or conflicting assignment")
             if uid not in roster or at < roster[uid][0]:
-                roster[uid] = (at, arm)
+                roster[uid] = (at, arm, ZoneInfo(props["$timezone"]))
         elif event == SHOWN:
             shown[uid][props["event_id"]] = at
+        elif event == HEALTH:
+            day = date.fromisoformat(props["day"])
+            eligible = props.get("device_model") in MODELS
+            seconds = props.get("connected_seconds")
+            health[uid].append((day, eligible, eligible and seconds is not None and seconds > 0))
         else:
-            times[uid][event].append(at)
+            cancellations[uid].append(at)
 
     report = {"as_of": as_of.isoformat(), "unique_enrolled": len(roster)}
-    for event, window, name in (
-        (CONNECTED, timedelta(hours=168), "reconnected_168h"),
-        (CANCEL, MONTH, "stripe_cancellation_scheduled_30d"),
-    ):
-        samples = {arm: [] for arm in ARMS}
-        for uid, (start, arm) in roster.items():
-            end = start + window
-            if end <= as_of:
-                samples[arm].append(any(start < t <= end for t in times[uid][event]))
-        report[name] = compare(samples)
-    mature = [
-        sum(start <= t < start + MONTH for t in shown[uid].values())
-        for uid, (start, arm) in roster.items()
-        if arm == "treatment" and start + MONTH <= as_of
-    ]
-    report["repeat_shown_30d_treatment"] = wilson(sum(n > 1 for n in mature), len(mature))
+    reconnect = {arm: [] for arm in ARMS}
+    cancel = {arm: [] for arm in ARMS}
+    missing = {arm: 0 for arm in ARMS}
+    missing_pendant = {arm: 0 for arm in ARMS}
+    repeat = []
+    for uid, (start, arm, zone) in roster.items():
+        local = start.astimezone(zone)
+        # Day 7 closes at midnight on day 8. Allow seven more local days for backfill.
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        if midnight + timedelta(days=15) <= as_of:
+            days = [(eligible, linked) for day, eligible, linked in health[uid] if 1 <= (day - local.date()).days <= 7]
+            missing[arm] += not days
+            missing_pendant[arm] += not any(eligible for eligible, _ in days)
+            reconnect[arm].append(any(linked for _, linked in days))
+        if start + MONTH <= as_of:
+            cancel[arm].append(any(start < t <= start + MONTH for t in cancellations[uid]))
+            if arm == "treatment":
+                repeat.append(sum(start <= t < start + MONTH for t in shown[uid].values()) > 1)
+    report["reconnected_7_local_days"] = compare(reconnect)
+    report["no_health_row"] = missing
+    report["no_eligible_pendant_row"] = missing_pendant
+    report["stripe_cancellation_scheduled_30d"] = compare(cancel)
+    report["repeat_shown_30d_treatment"] = wilson(sum(repeat), len(repeat))
     return report
 
 

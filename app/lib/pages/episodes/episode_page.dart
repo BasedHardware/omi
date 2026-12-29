@@ -264,10 +264,11 @@ class EpisodePage extends StatelessWidget {
     return Scaffold(
       key: const Key('episode_page'),
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         actions: [
-          PullDownButton(
+          OmiSymbol(
+              child: PullDownButton(
             itemBuilder: (_) => [
               PullDownMenuItem(
                 title: context.l10n.delete,
@@ -282,7 +283,7 @@ class EpisodePage extends StatelessWidget {
               label: context.l10n.moreOptions,
               onPressed: showMenu,
             ),
-          ),
+          )),
         ],
       ),
       body: Stack(

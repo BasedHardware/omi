@@ -3,6 +3,7 @@ part of 'conversations.dart';
 /// Typed Home list: the storage cursor and acknowledged fallback snapshots travel together.
 Future<ApiResult<List<ServerConversation>>> _listHomeConversations(
   ConversationApi api, {
+  required bool acceptVerifiedPrefix,
   required bool acceptHomeListTranscriptEvidence,
   required int limit,
   required int offset,
@@ -45,6 +46,7 @@ Future<ApiResult<List<ServerConversation>>> _listHomeConversations(
       method: 'GET',
       headers: {
         'X-Omi-Home-Ownership': '1',
+        if (acceptVerifiedPrefix) 'X-Omi-List-Resume': '1',
         if (acceptHomeListTranscriptEvidence) _homeListTranscriptHeader: '1',
         if (dayCursor) 'X-Omi-Day-Cursor': '1',
         if (pairs.isNotEmpty) 'X-Omi-Home-Episode-Ids': pairs.join(','),
@@ -60,8 +62,10 @@ Future<ApiResult<List<ServerConversation>>> _listHomeConversations(
   final decoded = await ConversationApi.decodeOffUi(success.data, conversationRowsDecoder);
   if (decoded case ApiFailure(:final problem)) return ApiFailure(problem);
   final rows = decoded as ApiSuccess<List<ServerConversation>>;
+  final advance = int.tryParse(headers['x-omi-conversation-page-size'] ?? '');
+  // A partial page without a storage checkpoint cannot be resumed by counting visible rows.
   onStorageCount
-      ?.call(int.tryParse(headers['x-omi-conversation-page-size'] ?? '') ?? rows.data.length + rows.rejectedRows);
+      ?.call(advance ?? (acceptVerifiedPrefix && success.truncated ? 0 : rows.data.length + rows.rejectedRows));
   onPageHeaders?.call(ConversationPageHeaders.parse(headers));
   return ConversationApi._rows(
     retainSuppressedHomeMembers(rows.data, held, (headers['x-omi-home-suppressed-ids'] ?? '').split(',')),

@@ -18623,4 +18623,7 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'இந்த வடிவத்திலான கோப்பை Omi பதிவேற்ற முடியவில்லை. உதவிக்கு ஆதரவு அணியைத் தொடர்பு கொள்ளுங்கள்.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }
