@@ -65,7 +65,7 @@ Future<bool> setUpAgent(
   }
   // The one that took the button has said so already.
   if (!(agents.connections?.hasButton(agent) ?? false)) {
-    OmiFeedback.confirm(context, context.l10n.connectedToApp(agent.displayName));
+    OmiFeedback.confirm(context, context.l10n.connectedToApp(guest?.displayName ?? agent.displayName));
   }
   return true;
 }

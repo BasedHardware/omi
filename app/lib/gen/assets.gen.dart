@@ -52,17 +52,17 @@ class $AssetsAgentLogosGen {
 
   /// List of all assets
   List<AssetGenImage> get values => [
-    chatgpt,
-    claude,
-    dot,
-    duet,
-    grokBot,
-    hermes,
-    instinct,
-    muse,
-    omi,
-    openclaw,
-  ];
+        chatgpt,
+        claude,
+        dot,
+        duet,
+        grokBot,
+        hermes,
+        instinct,
+        muse,
+        omi,
+        openclaw
+      ];
 }
 
 class $AssetsCompetitorLogosGen {
