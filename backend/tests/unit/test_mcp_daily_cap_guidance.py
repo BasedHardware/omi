@@ -9,8 +9,10 @@ import pytest
 from fastapi import HTTPException
 
 import database.ladder_v1 as daily_db
+import database.users as users_db
 import utils.mcp_analytics as mcp_analytics
 import utils.mcp_server.transport as mcp_transport
+from models.users import PlanType, Subscription, SubscriptionStatus
 from utils import ladder_v1 as ladder
 from utils.mcp_scopes import MCP_SUPPORTED_SCOPES
 from utils.mcp_server.auth import MCPAuthContext
@@ -150,3 +152,26 @@ def test_admitted_call_carries_plan_and_upgrade_from_the_same_read(monkeypatch, 
     monkeypatch.setattr(daily_db, "reserve_daily_request", lambda uid, cap: dict(reserved))
     assert ladder.enforce_daily_cap("u") == dict(reserved, plan_id=plan, upgrade_plan=upgrade)
     account.assert_called_once_with("u")
+
+
+def test_account_uses_cached_subscription_read_when_no_client_override(monkeypatch):
+    cached_reader = Mock(return_value=(Subscription(plan=PlanType.basic, status=SubscriptionStatus.active), {}))
+    uncached_reader = Mock(side_effect=AssertionError("expected cached subscription reader"))
+    monkeypatch.setattr(users_db, "get_existing_user_subscription_and_fields_cached", cached_reader)
+    monkeypatch.setattr(users_db, "get_existing_user_subscription_and_fields", uncached_reader)
+
+    entitlement = ladder.account("u-cached")
+    assert entitlement is not None and entitlement["plan_id"] == "basic"
+    cached_reader.assert_called_once_with("u-cached", (users_db.PROMO_FIELD,), firestore_client=None)
+
+
+def test_account_keeps_explicit_firestore_client_uncached(monkeypatch):
+    fake_client = object()
+    cached_reader = Mock(side_effect=AssertionError("explicit firestore_client should bypass cache"))
+    uncached_reader = Mock(return_value=(Subscription(plan=PlanType.basic, status=SubscriptionStatus.active), {}))
+    monkeypatch.setattr(users_db, "get_existing_user_subscription_and_fields_cached", cached_reader)
+    monkeypatch.setattr(users_db, "get_existing_user_subscription_and_fields", uncached_reader)
+
+    entitlement = ladder.account("u-direct", firestore_client=fake_client)
+    assert entitlement is not None and entitlement["plan_id"] == "basic"
+    uncached_reader.assert_called_once_with("u-direct", (users_db.PROMO_FIELD,), firestore_client=fake_client)
