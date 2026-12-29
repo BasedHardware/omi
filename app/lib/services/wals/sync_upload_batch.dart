@@ -176,6 +176,11 @@ Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
   return _encodeCaptureEvidenceClaims([claim]) == null ? legacy : claim;
 }
 
+void applyUploadReceipt(Wal wal, String? digest) {
+  wal.audioEvidence = digest?.length == 64 ? WalAudioEvidence.serverAudio : null;
+  wal.custodyDigest = digest;
+}
+
 final _syncTimestampTokenPattern = RegExp(r'_([0-9]+(?:\.[0-9]+)?)\.bin$');
 
 const _mobileStandardBatchPrefix = 'audio_omimobilebatch';

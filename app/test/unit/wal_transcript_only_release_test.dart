@@ -295,6 +295,7 @@ void main() {
                   jobId: id,
                   status: 'completed',
                   reasonCode: 'original_stored',
+                  audioDisposition: 'stored',
                   totalFiles: 1,
                   result: SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []))));
       await ledger.loadForOnDeviceWorker();
@@ -328,6 +329,7 @@ void main() {
                 'job_id': id,
                 'status': 'completed',
                 'reason_code': 'original_stored',
+                'audio_disposition': 'stored',
                 if (total > 0) 'total_files': total,
                 'result': {'new_memories': [], 'updated_memories': []},
               })));

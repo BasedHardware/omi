@@ -230,8 +230,8 @@ void main() {
       return (onPhone(row), row);
     }
 
-    UploadFilesResult covered() => UploadFilesResult.done(
-        SyncLocalFilesResponse.fromJson({'new_memories': [], 'updated_memories': [], 'outcome': 'success'}));
+    UploadFilesResult covered() => UploadFilesResult.done(SyncLocalFilesResponse.fromJson(
+        {'new_memories': [], 'updated_memories': [], 'outcome': 'success', 'audio_disposition': 'covered'}));
 
     test('answered "already covered": no number and no upload time', () async {
       final (kept, row) = await send([(uploaded, covered(), null)]);

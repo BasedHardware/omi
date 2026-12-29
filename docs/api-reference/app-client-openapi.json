@@ -39276,6 +39276,17 @@
       },
       "SyncJobStatusResponse": {
         "properties": {
+          "audio_disposition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Disposition"
+          },
           "error": {
             "anyOf": [
               {
@@ -39389,6 +39400,17 @@
       },
       "SyncLocalFilesResultResponse": {
         "properties": {
+          "audio_disposition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Disposition"
+          },
           "errors": {
             "items": {
               "type": "string"

@@ -6342,6 +6342,7 @@ export interface SyncJobStartResponse {
 }
 
 export interface SyncJobStatusResponse {
+  audio_disposition?: string | null;
   error?: string | null;
   failed_segments?: number;
   job_id: string;
@@ -6359,6 +6360,7 @@ export interface SyncJobStatusResponse {
 }
 
 export interface SyncLocalFilesResultResponse {
+  audio_disposition?: string | null;
   errors?: Array<string>;
   failed_segments?: number;
   frame_outcomes_v1?: Array<FrameProcessingRange> | null;

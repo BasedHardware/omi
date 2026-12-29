@@ -4983,7 +4983,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           // Phone-first: over this month's cloud minutes. The server kept nothing; the phone does.
           await keepOnPhoneForAllowance(batchWals, generation);
         } else if (result.completed != null) {
-          // 200 fast-path: server processed synchronously and returned a result.
           final r = result.completed!;
           final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
           resp.newConversationIds.addAll(
@@ -4998,6 +4997,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           );
           for (final wal in batchWals) {
             if (r.speechDetectedNoText && !r.hasPartialFailure) wal.markSpeechDetectedNoText();
+            applyUploadReceipt(wal, r.audioProved ? result.sentDigests[wal.fileBasename] : null);
             wal.status = WalStatus.synced;
             wal.isSyncing = false;
             wal.syncStartedAt = null;
@@ -5457,13 +5457,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           ),
         );
         if (r.speechDetectedNoText && !r.hasPartialFailure) walToSync.markSpeechDetectedNoText();
+        applyUploadReceipt(walToSync, r.audioProved ? result.sentDigests[walToSync.fileBasename] : null);
         walToSync.status = WalStatus.synced;
         walToSync.isSyncing = false;
         walToSync.syncStartedAt = null;
         walToSync.syncEtaSeconds = null;
-        if (walToSync.syncedAt == 0) {
-          walToSync.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
-        }
+        if (walToSync.syncedAt == 0) walToSync.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
         DebugLogManager.logInfo('Single WAL upload succeeded (fast-path)', {
           'walId': wal.id,
         });

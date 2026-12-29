@@ -1138,3 +1138,10 @@ An incomplete review retains these bounds until a full scan finishes.
 The [shared review](changes/2026-12-28-shared-review.md) uses
 `omi_go_session_audio_purge_passes_total{result="incomplete"}` while a page is pending or a lookup budget
 was reached. Overdue jobs and actual scan failures take priority and still match the overdue alert.
+
+### Audio disposition on upload and poll
+
+The optional string `audio_disposition` on a synchronous result or a completed job authorizes
+cleanup only for `stored` (retained originals), `covered` (committed coverage) or `silence_proved`
+(all units proven silent). An empty transcript alone is `unproved`. Missing, null and unknown
+values convey no authority to delete. Legacy transcript IDs can still acknowledge transcription.

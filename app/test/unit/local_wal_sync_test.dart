@@ -1486,6 +1486,7 @@ void main() {
         SyncJobStatusResponse(
           jobId: 'b4b06584',
           status: 'completed',
+          audioDisposition: missingResult || newIds.isNotEmpty || updatedIds.isNotEmpty ? null : 'covered',
           processedSegments: processedSegments,
           reasonCode: reasonCode,
           result: missingResult
@@ -1532,6 +1533,7 @@ void main() {
                 SyncJobStatusResponse(
                     jobId: id,
                     status: verdict,
+                    audioDisposition: verdict == 'completed' ? 'covered' : null,
                     totalSegments: 2,
                     reasonCode: verdict == 'processing' ? 'batch_unit_held' : null),
               );
@@ -1628,59 +1630,65 @@ void main() {
       expect((await WalFileManager.loadWals()).single.status, WalStatus.corrupted);
     });
 
-    test('restored orphan audio completes the retained-file upload and polling lifecycle', () async {
-      var clock = now;
-      var uploads = 0;
-      final wal = member()..jobId = null;
-      final source = File('${directory.path}/${wal.filePath}');
-      final original = await source.readAsBytes();
-      final local = LocalWalSyncImpl(
-        listener,
-        now: () => clock,
-        uploadGate: SyncUploadGate(
-          limiter: SyncRateLimiter.instance,
-          fairUseStatusLoader: () async => {'stage': 'none'},
-          uploader: (
-            files, {
-            onUploadProgress,
-            conversationId,
-            captureEvidence,
-            recordingSessionId,
-            audioStartSeconds,
-            audioEndSeconds,
-            claimLiveCapture = false,
-            geolocation,
-          }) async {
-            uploads++;
-            expect(await files.single.readAsBytes(), original);
-            return UploadFilesResult.queued('recovered-job');
-          },
-        ),
-        jobStatusFetcher: (id) async => SyncJobFetch(
-          SyncJobFetchOutcome.ok,
-          SyncJobStatusResponse(
-            jobId: id,
-            status: 'completed',
-            result: SyncLocalFilesResponse(newConversationIds: ['recovered-conversation'], updatedConversationIds: []),
+    for (final emptyAnswer in [true, false]) {
+      test('retained upload recovers words after an empty answer or missing job (empty=$emptyAnswer)', () async {
+        var clock = now;
+        var uploads = 0;
+        final wal = member();
+        if (!emptyAnswer) wal.jobId = null;
+        final source = File('${directory.path}/${wal.filePath}');
+        final original = await source.readAsBytes();
+        final local = LocalWalSyncImpl(
+          listener,
+          now: () => clock,
+          uploadGate: SyncUploadGate(
+            limiter: SyncRateLimiter.instance,
+            fairUseStatusLoader: () async => {'stage': 'none'},
+            uploader: (
+              files, {
+              onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation,
+            }) async {
+              uploads++;
+              expect(await files.single.readAsBytes(), original);
+              return UploadFilesResult.queued('recovered-job');
+            },
           ),
-        ),
-      );
-      local.testWals = [wal];
-      await local.reconcileUploadedWals();
-      expect(wal.status, WalStatus.miss);
-      clock = clock.add(const Duration(minutes: 1));
-      await local.syncAll();
-      expect(uploads, 1);
-      expect(wal.status, WalStatus.uploaded);
-      expect(wal.jobId, 'recovered-job');
-      clock = clock.add(SyncJobPoller.minimumInterval);
-      final result = await local.reconcileUploadedWals();
-      expect(result.newConversationIds, ['recovered-conversation']);
-      expect(wal.status, WalStatus.synced);
-      expect(listener.syncedWals, [wal]);
-      expect((await WalFileManager.loadWals()).single.status, WalStatus.synced);
-      expect(await source.readAsBytes(), original);
-    });
+          jobStatusFetcher: (id) async => SyncJobFetch(
+            SyncJobFetchOutcome.ok,
+            SyncJobStatusResponse(
+              jobId: id,
+              status: 'completed',
+              result: SyncLocalFilesResponse(
+                  newConversationIds: id == 'recovered-job' ? ['recovered-conversation'] : [],
+                  updatedConversationIds: []),
+            ),
+          ),
+        );
+        local.testWals = [wal];
+        await local.reconcileUploadedWals();
+        expect(wal.status, WalStatus.miss);
+        expect(await source.readAsBytes(), original);
+        clock = clock.add(const Duration(minutes: 10));
+        await local.syncAll();
+        expect(uploads, 1);
+        expect(wal.status, WalStatus.uploaded);
+        expect(wal.jobId, 'recovered-job');
+        clock = clock.add(SyncJobPoller.minimumInterval);
+        final result = await local.reconcileUploadedWals();
+        expect(result.newConversationIds, ['recovered-conversation']);
+        expect(wal.status, WalStatus.synced);
+        expect(listener.syncedWals, [wal]);
+        expect((await WalFileManager.loadWals()).single.status, WalStatus.synced);
+        expect(await source.readAsBytes(), original);
+      });
+    }
 
     test('queued then completed 0/0/0 acknowledges the WAL and emits a diagnostic', () async {
       var polls = 0;
@@ -1767,24 +1775,25 @@ void main() {
       expect((await WalFileManager.loadWals()).map((wal) => wal.speechDetectedNoText), everyElement(isTrue));
     });
 
-    test('completed without a result acknowledges and reports existing retry accounting', () async {
-      final local = build(completed(missingResult: true, processedSegments: 1));
-      final wal = member(retryCount: walMaxAutoRetries)..lastRetryAt = 123;
-      local.testWals = [wal];
-      await local.reconcileUploadedWals();
-      expect(wal.status, WalStatus.synced);
-      expect(wal.jobId, isNull);
-      expect(wal.retryCount, walMaxAutoRetries);
-      expect(wal.lastRetryAt, 123);
-      expect((await WalFileManager.loadWals()).single.status, WalStatus.synced);
-      final events = await pollEvents('reconcile_completed_empty');
-      final event = events.singleWhere((event) => event['type'] == 'reconcile_completed_empty');
-      expect(event['newConversations'], 0);
-      expect(event['updatedConversations'], 0);
-      expect(event['processedSegments'], 1);
-      expect(event['retryCount'], walMaxAutoRetries);
-      expect(event['retryCountBumped'], false);
-    });
+    for (final disposition in [null, 'unproved', 'unknown']) {
+      test('unproved empty completion retains file and detaches job for retry: $disposition', () async {
+        final local = build(SyncJobStatusResponse(
+          jobId: 'b4b06584',
+          status: 'completed',
+          audioDisposition: disposition,
+          result: SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []),
+        ));
+        final wal = member();
+        local.testWals = [wal];
+        await local.reconcileUploadedWals();
+        expect(wal.status, WalStatus.miss);
+        expect(wal.jobId, isNull);
+        expect(wal.retryCount, 1);
+        expect(listener.syncedWals, isEmpty);
+        expect((await WalFileManager.loadWals()).single.status, WalStatus.miss);
+        expect(File('${directory.path}/${wal.filePath}').readAsBytesSync(), [1, 2, 3]);
+      });
+    }
 
     test('empty completion with a capacity hint acknowledges without applying backoff', () async {
       final local = build(completed(reasonCode: 'backfill_capacity'));

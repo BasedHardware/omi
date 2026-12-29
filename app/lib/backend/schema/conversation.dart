@@ -939,7 +939,24 @@ class ServerConversation {
   AudioFile? getPrimaryAudioFile() => audioFiles.isNotEmpty ? audioFiles.first : null;
 }
 
+bool _audioProved(String? value) => const {'stored', 'covered', 'silence_proved'}.contains(value);
+
+// Only an absent field can identify a legacy server. Explicit null is not a receipt.
+Map<String, dynamic> normalizeAudioDisposition(Map<String, dynamic> json) =>
+    json.containsKey('audio_disposition') && json['audio_disposition'] == null
+        ? {...json, 'audio_disposition': 'unproved'}
+        : json;
+
 class SyncLocalFilesResponse {
+  final String? audioDisposition;
+  bool get audioProved => _audioProved(audioDisposition);
+  bool get hasConversations => [...newConversationIds, ...updatedConversationIds].any((id) => id.trim().isNotEmpty);
+  bool get canAcknowledge =>
+      !heldAudio &&
+      failedSegments == 0 &&
+      errors.isEmpty &&
+      (audioProved || (audioDisposition == null && hasConversations));
+
   final bool heldAudio;
   final List<wire.GeneratedFrameProcessingRange>? frameOutcomes;
   final bool speechDetectedNoText;
@@ -962,6 +979,7 @@ class SyncLocalFilesResponse {
   bool localUploadHeldOnly;
 
   SyncLocalFilesResponse({
+    this.audioDisposition,
     this.heldAudio = false,
     this.frameOutcomes,
     this.speechDetectedNoText = false,
@@ -979,11 +997,13 @@ class SyncLocalFilesResponse {
   bool get hasPartialFailure => failedSegments > 0;
 
   factory SyncLocalFilesResponse.fromJson(Map<String, dynamic> json) {
-    return SyncLocalFilesResponse.fromGenerated(wire.GeneratedSyncLocalFilesResultResponse.fromJson(json));
+    return SyncLocalFilesResponse.fromGenerated(
+        wire.GeneratedSyncLocalFilesResultResponse.fromJson(normalizeAudioDisposition(json)));
   }
 
   factory SyncLocalFilesResponse.fromGenerated(wire.GeneratedSyncLocalFilesResultResponse generated) {
     return SyncLocalFilesResponse(
+      audioDisposition: generated.audioDisposition,
       heldAudio: generated.heldAudio == true,
       frameOutcomes: generated.frameOutcomesV1,
       speechDetectedNoText: generated.speechDetectedNoText == true,
@@ -1027,6 +1047,24 @@ class SyncJobStartResponse {
 }
 
 class SyncJobStatusResponse {
+  final String? audioDisposition;
+
+  bool get audioProved {
+    final nested = result?.audioDisposition;
+    if (audioDisposition != null && nested != null && audioDisposition != nested) return false;
+    return _audioProved(audioDisposition ?? nested);
+  }
+
+  bool get canAcknowledgeAudio =>
+      isSuccess &&
+      failedSegments == 0 &&
+      error == null &&
+      result?.heldAudio != true &&
+      (result?.failedSegments ?? 0) == 0 &&
+      result?.errors.isNotEmpty != true &&
+      (audioProved ||
+          (audioDisposition == null && result?.audioDisposition == null && result?.hasConversations == true));
+
   final String jobId;
   final String status;
   final int totalFiles;
@@ -1042,6 +1080,7 @@ class SyncJobStatusResponse {
   final int? pollAfterMs;
 
   SyncJobStatusResponse({
+    this.audioDisposition,
     required this.jobId,
     required this.status,
     this.totalFiles = 0,
@@ -1072,10 +1111,14 @@ class SyncJobStatusResponse {
   bool get isPartialFailure => status == 'partial_failure';
 
   factory SyncJobStatusResponse.fromJson(Map<String, dynamic> json) =>
-      SyncJobStatusResponse.fromGenerated(wire.GeneratedSyncJobStatusResponse.fromJson(json));
+      SyncJobStatusResponse.fromGenerated(wire.GeneratedSyncJobStatusResponse.fromJson({
+        ...normalizeAudioDisposition(json),
+        if (json['result'] is Map<String, dynamic>) 'result': normalizeAudioDisposition(json['result']),
+      }));
 
   factory SyncJobStatusResponse.fromGenerated(wire.GeneratedSyncJobStatusResponse generated) {
     return SyncJobStatusResponse(
+      audioDisposition: generated.audioDisposition,
       jobId: generated.jobId,
       status: generated.status,
       totalFiles: generated.totalFiles,

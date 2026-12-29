@@ -2247,6 +2247,7 @@ class GeneratedFrameProcessingRange {
 }
 
 class GeneratedSyncLocalFilesResultResponse {
+  final String? audioDisposition;
   final List<String>? errors;
   final int failedSegments;
   final List<GeneratedFrameProcessingRange>? frameOutcomesV1;
@@ -2257,6 +2258,7 @@ class GeneratedSyncLocalFilesResultResponse {
   final List<String>? updatedMemories;
 
   const GeneratedSyncLocalFilesResultResponse({
+    this.audioDisposition,
     this.errors,
     this.failedSegments = 0,
     this.frameOutcomesV1,
@@ -2269,6 +2271,7 @@ class GeneratedSyncLocalFilesResultResponse {
 
   factory GeneratedSyncLocalFilesResultResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedSyncLocalFilesResultResponse(
+      audioDisposition: _readFieldValue<String>(_readField(json, const ["audio_disposition"]), "audio_disposition", _readString, requiredField: false, nullable: true),
       errors: _readFieldValue<List<String>>(_readField(json, const ["errors"]), "errors", _readStringList, requiredField: false, nullable: true),
       failedSegments: _required(_readFieldValue<int>(_readField(json, const ["failed_segments"]), "failed_segments", _readInt, requiredField: false, nullable: false, defaultValue: 0), "failed_segments"),
       frameOutcomesV1: _readFieldValue<List<GeneratedFrameProcessingRange>>(_readField(json, const ["frame_outcomes_v1"]), "frame_outcomes_v1", (value) => _readObjectList(value, GeneratedFrameProcessingRange.fromJson), requiredField: false, nullable: true),
@@ -2282,6 +2285,7 @@ class GeneratedSyncLocalFilesResultResponse {
 
   Map<String, dynamic> toJson() {
     return {
+      'audio_disposition': audioDisposition,
       'errors': errors,
       'failed_segments': failedSegments,
       'frame_outcomes_v1': frameOutcomesV1?.map((value) => value.toJson()).toList(),
@@ -2395,6 +2399,7 @@ class GeneratedSyncContentInProgressResponse {
 }
 
 class GeneratedSyncJobStatusResponse {
+  final String? audioDisposition;
   final String? error;
   final int failedSegments;
   final String jobId;
@@ -2411,6 +2416,7 @@ class GeneratedSyncJobStatusResponse {
   final int totalSegments;
 
   const GeneratedSyncJobStatusResponse({
+    this.audioDisposition,
     this.error,
     this.failedSegments = 0,
     required this.jobId,
@@ -2429,6 +2435,7 @@ class GeneratedSyncJobStatusResponse {
 
   factory GeneratedSyncJobStatusResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedSyncJobStatusResponse(
+      audioDisposition: _readFieldValue<String>(_readField(json, const ["audio_disposition"]), "audio_disposition", _readString, requiredField: false, nullable: true),
       error: _readFieldValue<String>(_readField(json, const ["error"]), "error", _readString, requiredField: false, nullable: true),
       failedSegments: _required(_readFieldValue<int>(_readField(json, const ["failed_segments"]), "failed_segments", _readInt, requiredField: false, nullable: false, defaultValue: 0), "failed_segments"),
       jobId: _required(_readFieldValue<String>(_readField(json, const ["job_id"]), "job_id", _readString, requiredField: true, nullable: false), "job_id"),
@@ -2448,6 +2455,7 @@ class GeneratedSyncJobStatusResponse {
 
   Map<String, dynamic> toJson() {
     return {
+      'audio_disposition': audioDisposition,
       'error': error,
       'failed_segments': failedSegments,
       'job_id': jobId,
