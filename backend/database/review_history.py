@@ -15,12 +15,52 @@ from database.conversation_sources import names_a_document
 logger = logging.getLogger(__name__)
 
 
+def _memory_owner(row):
+    """Only a completed edit with a single, explicit conversation behind its context."""
+    edit, before = row.get('memory_edit') or {}, row.get('before') or {}
+    if (
+        row.get('phase') != 'applied'
+        or not edit.get('memory_id')
+        or edit.get('duplicate_memory_id')
+        or row.get('edits')
+        or row.get('memory_hygiene')
+        or not isinstance(before, dict)
+        or before.get('memory_id') != edit['memory_id']
+        or not before.get('evidence')
+    ):
+        return None
+    owners = set()
+    for evidence in before['evidence']:
+        if evidence.get('source_type', 'conversation') != 'conversation':
+            return None
+        cid = evidence.get('conversation_id')
+        if not cid and evidence.get('source_type') == 'conversation':
+            cid = evidence.get('source_id')
+        if not valid_marker_id(cid) or evidence.get('source_id') not in (None, cid):
+            return None
+        if evidence.get('artifact_refs') or evidence.get('quote_refs'):
+            return None
+        owners.add(cid)
+    for ref in row['change'].get('refs', []):
+        if ref['type'] != 'conversation':
+            return None
+        owners.add(ref['id'])
+    if before.get('provenance') or before.get('source_conversation_id') or before.get('source_id'):
+        return None
+    if cid := row['change']['context'].get('conversation_id'):
+        owners.add(cid)
+    owners.update(before.get('source_ids') or [])
+    return owners.pop() if len(owners) == 1 else None
+
+
 def conversation_owner(uid: str, raw: dict) -> str | None:
     """Return a single current owner, None for undecided, or '' outside conversation history."""
     try:
         row = review_store.require_doc(uid, raw)
         if 'item' in row:
-            return review_store.question_owner(row['item'], row.get('source') or {})
+            return review_store.question_owner(
+                row['item'], row.get('source') or {}, pending=row.get('status') == 'pending'
+            )
         edits = row.get('edits') or []
         owners = {edit['document_id'] for edit in edits if edit['collection'] == 'conversations'}
         if 'transcript_overlay' in row:
@@ -30,7 +70,7 @@ def conversation_owner(uid: str, raw: dict) -> str | None:
             owners.update(c['conversation_id'] for c in receipt['corrections'] if 'conversation_id' in c)
         elif not owners:
             if (row.get('change') or {}).get('context') is not None:
-                return None
+                return _memory_owner(row)
             return ''
         if any(edit['collection'] != 'conversations' for edit in edits):
             return None
