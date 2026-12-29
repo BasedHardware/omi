@@ -4,11 +4,30 @@ typedef _CloseKey = (int generation, String owner, String? recording, int start)
 
 // A confirmed card deletion must also fence a retry after a lost upload response.
 // The mark on the row outlives the deletion marker, which goes with the conversation cache.
-bool _uploadTargetDeleted(Wal wal) =>
-    wal.onDeviceUploadFailure == WalProcessingPolicy.conversationDeleted ||
-    (wal.conversationId?.isNotEmpty == true &&
-        _walOwnedBy(wal, _currentWalOwnerUid()) &&
-        SharedPreferencesUtil().isConversationDeleteConfirmed(wal.conversationId!));
+bool _uploadTargetDeleted(Wal wal) {
+  if (wal.onDeviceUploadFailure == WalProcessingPolicy.conversationDeleted) return true;
+  final card = wal.conversationId ?? '';
+  if (card.isEmpty && !_namesNoRecording(wal)) return false;
+  final owner = _currentWalOwnerUid();
+  if (!_walOwnedBy(wal, owner)) return false;
+  final prefs = SharedPreferencesUtil();
+  return card.isEmpty
+      ? prefs.deletedConversationTimes(owner).values.any((time) => _recordedDuring(wal, time))
+      : prefs.isConversationDeleteConfirmed(card);
+}
+
+/// Recorded in a park or in the background after the live session. The server places it by its time alone.
+bool _namesNoRecording(Wal wal) =>
+    wal.parkedWithoutSession ||
+    (wal.recordingSessionId == null && (wal.device.startsWith('omibatchpark') || isMobileStandardBatchWal(wal)));
+
+/// [wal] names neither a recording nor a card, and shares time with the deleted card and no card kept next to it.
+/// Any shared time counts: a file starts before the card's first word and records silence after its last.
+bool _recordedDuring(Wal wal, DeletedConversationTime card) {
+  if (wal.conversationId != null || wal.onDeviceConversation != null || !_namesNoRecording(wal)) return false;
+  final (:start, :end) = syncUploadAudioBounds([wal]);
+  return start < card.end && end > card.start && start >= card.after && end <= card.before;
+}
 
 /// A frame's place in its capture. The epoch grows whenever the source restarts its frame count.
 typedef _FramePosition = (int epoch, int frame);
@@ -261,8 +280,7 @@ extension _ConversationWalSnapshots on LocalWalSyncImpl {
   bool _canStampConversationWal(Wal wal) =>
       // Park and background cuts without a live binding are reconciled
       // by their own capture time, never by a later socket's close.
-      !wal.parkedWithoutSession &&
-      !(wal.recordingSessionId == null && (wal.device.startsWith('omibatchpark') || isMobileStandardBatchWal(wal))) &&
+      !_namesNoRecording(wal) &&
       !wal.isRingMarker &&
       !wal.playbackCopy &&
       wal.conversationId == null &&

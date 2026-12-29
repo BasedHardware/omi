@@ -1,5 +1,6 @@
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'dart:async';
+import 'dart:math' show max, min;
 
 import 'package:omi/env/env.dart';
 import 'package:omi/services/conversation_merge_watch.dart';
@@ -1996,7 +1997,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
 
-    final persistDeletion = prefs.recordConfirmedConversationDelete(conversationId);
+    final persistDeletion = prefs.recordConfirmedConversationDelete(conversationId,
+        time: _deletedRecordingTime(memoriesToDelete[conversationId]));
     if (current()) {
       // Only a confirmed deletion changes the server cursor.
       if (wasLoadedFromServer && _conversationServerLoadedIds.remove(conversationId)) {
@@ -2024,6 +2026,34 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (!current()) return;
     notifyListeners();
+  }
+
+  static const _omiSources = {
+    ConversationSource.omi,
+    ConversationSource.friend,
+    ConversationSource.openglass,
+    ConversationSource.sdcard,
+  };
+
+  /// When the pendant recorded [deleted], for the recordings that name no conversation. Null when that is unknown
+  /// or another pendant conversation lies inside it, as after a merge: those recordings are then sent as before.
+  DeletedConversationTime? _deletedRecordingTime(ServerConversation? deleted) {
+    double? seconds(DateTime? at) => at == null ? null : at.millisecondsSinceEpoch / 1000;
+    final start = seconds(deleted?.startedAt), end = seconds(deleted?.finishedAt);
+    if (start == null || end == null || !_omiSources.contains(deleted?.source)) return null;
+    var after = 0.0, before = double.infinity;
+    for (final kept in [...conversations, ...processingConversations]) {
+      final from = seconds(kept.startedAt), to = seconds(kept.finishedAt);
+      if (from == null || to == null || kept.id == deleted?.id || !_omiSources.contains(kept.source)) continue;
+      if (from <= start) {
+        after = max(after, to);
+      } else if (to >= end) {
+        before = min(before, from);
+      } else {
+        return null;
+      }
+    }
+    return (start: start, end: end, after: after, before: before);
   }
 
   /// The server answers a delete that overlaps another on the same account with 409, so server

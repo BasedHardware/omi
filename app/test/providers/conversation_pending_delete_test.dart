@@ -13,6 +13,8 @@ import 'package:omi/services/siri_integration.dart';
 import 'package:omi/ui/feedback/omi_feedback.dart';
 import 'package:omi/utils/conversation_cache_encode.dart';
 
+typedef _Kept = (int start, int end, ConversationSource source);
+
 class _SiriUndoHost extends SiriIndexApi {
   List<SiriConversation> restored = [];
   Completer<void>? deleteGate;
@@ -159,6 +161,90 @@ void main() {
       expect(provider.memoriesToDelete, isEmpty);
     });
   }
+
+  // Minutes of 10:00-11:00. The saved time holds back the recordings that name no conversation.
+  for (final (name, source, start, end, kept, expected) in [
+    ('its own time', ConversationSource.omi, 10, 30, <_Kept>[], (10, 30, null, null)),
+    ('no end', ConversationSource.omi, 10, null, <_Kept>[], null),
+    ('no source', null, 10, 30, <_Kept>[], null),
+    ('a desktop conversation', ConversationSource.desktop, 10, 30, <_Kept>[], null),
+    (
+      'the nearest neighbours',
+      ConversationSource.omi,
+      10,
+      30,
+      [
+        (0, 2, ConversationSource.omi),
+        (3, 8, ConversationSource.friend),
+        (45, 50, ConversationSource.omi),
+        (33, 40, ConversationSource.omi)
+      ],
+      (10, 30, 8, 33)
+    ),
+    (
+      'neighbours that share its edges',
+      ConversationSource.omi,
+      10,
+      30,
+      [(0, 12, ConversationSource.omi), (28, 40, ConversationSource.omi)],
+      (10, 30, 12, 28)
+    ),
+    (
+      'another conversation around it',
+      ConversationSource.omi,
+      10,
+      30,
+      [(5, 40, ConversationSource.omi)],
+      (10, 30, 40, null)
+    ),
+    ('another conversation inside it', ConversationSource.omi, 10, 30, [(15, 20, ConversationSource.omi)], null),
+    (
+      'a desktop conversation inside it',
+      ConversationSource.omi,
+      10,
+      30,
+      [(15, 20, ConversationSource.desktop)],
+      (10, 30, null, null)
+    ),
+  ]) {
+    test('a confirmed delete saves when the pendant recorded it: $name', () async {
+      DateTime at(int minute) => DateTime(2026, 9, 20, 10, minute);
+      double seconds(int minute) => at(minute).millisecondsSinceEpoch / 1000;
+      ServerConversation row(String id, int start, int? end, ConversationSource? source) => ServerConversation(
+          id: id,
+          createdAt: at(start),
+          startedAt: at(start),
+          finishedAt: end == null ? null : at(end),
+          source: source,
+          structured: Structured(id, ''));
+      final deletedRow = row('a', start, end, source);
+      final provider = makeProvider([deletedRow, for (final (i, k) in kept.indexed) row('k$i', k.$1, k.$2, k.$3)]);
+      await provider.deleteConversationLocally(deletedRow);
+      await provider.deleteConversationOnServer('a');
+      // Also after a restart.
+      await SharedPreferencesUtil.init();
+      expect(SharedPreferencesUtil().deletedConversationTimes('fixture-owner'), {
+        if (expected != null)
+          'a': (
+            start: seconds(expected.$1),
+            end: seconds(expected.$2),
+            after: expected.$3 == null ? 0 : seconds(expected.$3!),
+            before: expected.$4 == null ? double.infinity : seconds(expected.$4!),
+          )
+      });
+      expect(SharedPreferencesUtil().deletedConversationTimes('other-owner'), isEmpty);
+    });
+  }
+
+  test('only the newest deletions keep their time', () async {
+    final prefs = SharedPreferencesUtil();
+    for (var i = 0; i < 201; i++) {
+      await prefs.recordConfirmedConversationDelete('c$i',
+          time: (start: i + 1, end: i + 2, after: 0, before: double.infinity));
+    }
+    final times = prefs.deletedConversationTimes('fixture-owner');
+    expect((times.length, times.containsKey('c0'), times['c200']?.start), (200, false, 201));
+  });
 
   test('a failed server delete puts the row back in active search results', () async {
     final a = _conversation('a');

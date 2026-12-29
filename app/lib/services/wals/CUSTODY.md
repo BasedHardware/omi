@@ -458,9 +458,9 @@ version retries the same pair. Both upload paths wait until the pair is on disk.
 start of the next card unknown, reloaded or already offered for upload) keeps the capture session with
 its card, and the server decides. A saved pair is never changed afterwards.
 
-A file with `parked_without_session` has no capture session, so it takes neither a pair nor a card and
-deleting a card does not hold it. That park also ends the known pairs: files of the same card sealed
-before it, or before Listen names the card again, keep the capture session.
+A file with `parked_without_session` has no capture session, so it takes neither a pair nor a card. That
+park also ends the known pairs: files of the same card sealed before it, or before Listen names the card
+again, keep the capture session.
 
 ## Recordings of a deleted conversation
 
@@ -471,8 +471,16 @@ account's by the rule that admits it for upload (`_walOwnedBy`), so rows without
 rows are marked too. If that write fails, the marker stays. Neither upload path sends such a row,
 including after a restart or when its accepted job later disappears. The mark and a discarded recording
 are checked again right before dispatch. The file stays and Offline Sync lists it until the user removes
-it, because the server never confirmed its audio. Automatic retention does not reclaim it. Guard:
-`unit/conversation_wal_snapshot_test.dart`.
+it, because the server never confirmed its audio. Automatic retention does not reclaim it.
+
+A park or background file without a capture session names no card, and the server would make a new card
+from it. So a deletion also saves when the pendant recorded the card (`deletedConversationTimes`), and
+such a file is held and marked the same way when it shares any time with it. A file that also reaches the
+card before or after it is sent. So is every such file when the card's time is unknown, it was not recorded by
+a pendant, or another pendant card lies inside it. The time outlives the marker, because an open or native
+file joins the ledger later. Not covered: a file the server took before the deletion, a deletion made on
+another device, and audio outside the time the card had when it was deleted. Guard:
+`unit/conversation_wal_snapshot_test.dart` and `providers/conversation_pending_delete_test.dart`.
 
 ## Server contract used
 

@@ -54,6 +54,10 @@ typedef SavedDeviceOwnership = ({String uid, String id, bool? paired, BtDevice? 
 
 const originalBatchDirectoryKey = 'originalBatchAudioDir';
 
+/// When a deleted pendant conversation was recorded, in epoch seconds. [after] is the end of the conversation
+/// kept before it and [before] the start of the one kept after it.
+typedef DeletedConversationTime = ({double start, double end, double after, double before});
+
 class SharedPreferencesUtil {
   // The policy belongs to this phone's recordings, including while signed out.
   static const recordingBoundaryKey = 'recordingsAtSignOut';
@@ -864,6 +868,7 @@ class SharedPreferencesUtil {
         'pendant_reconnect_nudge_last_enrolled_at:',
         'readChatRepliesAloud:',
         'pendingConversationCacheEvictions:',
+        'deletedConversationTimes:',
         'pendingMemories:',
         'cachedMemories:',
         'yourDaysCache:',
@@ -1687,12 +1692,16 @@ class SharedPreferencesUtil {
   }
 
   /// Fence stale writers and persist the confirmed deletion before cache eviction.
-  Future<void> recordConfirmedConversationDelete(String id) async {
+  Future<void> recordConfirmedConversationDelete(String id, {DeletedConversationTime? time}) async {
     if (_confirmedConversationDeletes.add(id)) _cachedConversationsGeneration++;
     final ownerUid = uid;
     if (ownerUid.isEmpty) return;
     try {
-      if (await _persistConversationCacheEviction(ownerUid, id)) return;
+      final saved = await Future.wait([
+        _persistConversationCacheEviction(ownerUid, id),
+        if (time != null) _saveDeletedConversationTime(ownerUid, id, time),
+      ]);
+      if (saved.first) return;
     } catch (error) {
       Logger.debug('Conversation deletion marker write failed: ${error.runtimeType}');
       return;
@@ -1852,6 +1861,37 @@ class SharedPreferencesUtil {
   Future<bool> _persistConversationCacheEviction(String ownerUid, String id) {
     final key = _conversationCacheEvictionKey(ownerUid);
     return saveStringList(key, {...getStringList(key), id}.toList());
+  }
+
+  /// The newest [_deletedTimesKept] deletions keep their time: a recording open at the deletion, or still
+  /// with native code, joins the ledger later, also after a restart.
+  static const _deletedTimesKept = 200;
+  static (Object?, Map<String, DeletedConversationTime>) _deletedTimes = (null, const {});
+
+  String _deletedTimesKey(String ownerUid) => _userScopedKey('deletedConversationTimes', ownerUid);
+
+  Map<String, DeletedConversationTime> deletedConversationTimes(String ownerUid) {
+    final stored = _preferences?.get(_deletedTimesKey(ownerUid));
+    if (stored == null) return const {};
+    if (!identical(stored, _deletedTimes.$1)) {
+      _deletedTimes = (
+        stored,
+        {
+          for (final entry in getStringList(_deletedTimesKey(ownerUid)))
+            if (entry.split(' ') case [final id, ...final times])
+              if (times.map(double.tryParse).toList()
+                  case [final double start, final double end, final double after, final double before])
+                id: (start: start, end: end, after: after, before: before),
+        }
+      );
+    }
+    return _deletedTimes.$2;
+  }
+
+  Future<bool> _saveDeletedConversationTime(String ownerUid, String id, DeletedConversationTime time) {
+    final key = _deletedTimesKey(ownerUid);
+    final entries = [...getStringList(key), '$id ${time.start} ${time.end} ${time.after} ${time.before}'];
+    return saveStringList(key, entries.sublist(max(0, entries.length - _deletedTimesKept)));
   }
 
   List<ServerConversation> _excludeConfirmedConversationDeletes(List<ServerConversation> rows) {

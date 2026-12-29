@@ -262,9 +262,9 @@ void main() {
   }
 
   /// A deletion the server confirmed. It leaves the cache and takes its marker with it.
-  Future<void> deleteCard(String id) async {
+  Future<void> deleteCard(String id, {DeletedConversationTime? time}) async {
     final prefs = SharedPreferencesUtil();
-    await prefs.recordConfirmedConversationDelete(id);
+    await prefs.recordConfirmedConversationDelete(id, time: time);
     expect(await prefs.evictCachedConversation(id), isTrue);
     await SharedPreferencesUtil.init();
     expect(prefs.isConversationDeleteConfirmed(id), isFalse);
@@ -1420,7 +1420,7 @@ void main() {
       expect(pairs(), [s1c1, s2c2]);
     });
 
-    test('deleting a split card holds its linked files, not the one recorded in a park: $parked', () async {
+    test('deleting a split card whose time is unknown holds only its linked files: parked $parked', () async {
       await parkInsideSplitCard(parked: parked);
       await deleteCard('second');
       await reopen();
@@ -1428,6 +1428,171 @@ void main() {
       await sendAll(manual: false);
       await sendAll(manual: true);
       expect(posts.map((p) => p.pair), unorderedEquals([s1c1, if (parked) parkedPair]));
+    });
+  }
+
+  /// A deleted card's time, from [before] seconds before [wal] to [after] seconds after it.
+  DeletedConversationTime around(Wal wal, {num before = 5, num after = 5}) => (
+        start: wal.timerStart - before.toDouble(),
+        end: wal.timerStart + wal.seconds + after.toDouble(),
+        after: 0,
+        before: double.infinity,
+      );
+
+  Wal parkedRow() => sync.testWals.singleWhere((w) => w.parkedWithoutSession);
+
+  /// Sends everything twice in each way; the parked file and its audio must stay on the phone, listed.
+  Future<void> expectParkedFileHeld(String audio, List<(String?, String?)> sent) async {
+    final posts = await peer({s1c1, s1c2, s2c2, s1c3, parkedPair});
+    for (var pass = 0; pass < 2; pass++) {
+      await sendAll(manual: false);
+      await sendAll(manual: true);
+      await sync.syncWal(wal: parkedRow());
+      tick(const Duration(days: 1));
+      await reopen();
+    }
+    expect(posts.map((p) => p.pair), unorderedEquals(sent));
+    final row = parkedRow();
+    expect((row.status, row.jobId, row.conversationId), (WalStatus.synced, null, null));
+    expect((walListedSynced(row), await audioOf(row)), (true, audio));
+  }
+
+  for (final restart in [false, true]) {
+    test('a parked file in a deleted card is held with its linked files: restart $restart', () async {
+      await parkInsideSplitCard(parked: true);
+      final audio = await audioOf(parkedRow());
+      await deleteCard('second', time: around(parkedRow()));
+      final saved = (await WalFileManager.loadIndexedWals()).singleWhere((w) => w.parkedWithoutSession);
+      expect((saved.status, saved.onDeviceUploadFailure), (WalStatus.synced, 'conversation_deleted'));
+      if (restart) await reopen();
+      await expectParkedFileHeld(audio, [s1c1]);
+    });
+  }
+
+  test('a parked file is held when no file is linked to the deleted card any more', () async {
+    await parkInsideSplitCard(parked: true);
+    final time = around(parkedRow()), audio = await audioOf(parkedRow());
+    for (final wal in sync.testWals.where((w) => w.conversationId == 'second').toList()) {
+      await sync.deleteWal(wal);
+    }
+    await deleteCard('second', time: time);
+    await reopen();
+    await expectParkedFileHeld(audio, [s1c1]);
+  });
+
+  test('a parked file belongs to the account that deleted the card', () async {
+    await parkInsideSplitCard(parked: true);
+    final time = around(parkedRow());
+    final prefs = SharedPreferencesUtil();
+    prefs.uid = 'owner-b';
+    await deleteCard('second', time: time);
+    expect((await WalFileManager.loadIndexedWals()).map(isAutoUploadEligible), everyElement(isTrue));
+    prefs.uid = 'owner-a';
+    await reopen();
+    final posts = await peer({s1c1, s1c2, s2c2, parkedPair});
+    await sendAll(manual: false);
+    expect(posts.map((p) => p.pair), contains(parkedPair));
+  });
+
+  test('a restart before the parked file is marked: the saved time holds it, then it is marked', () async {
+    await parkInsideSplitCard(parked: true);
+    final audio = await audioOf(parkedRow());
+    await SharedPreferencesUtil().recordConfirmedConversationDelete('second', time: around(parkedRow()));
+    await reopen();
+    expect(parkedRow().onDeviceUploadFailure, isNull);
+    await expectParkedFileHeld(audio, [s1c1]);
+    expect(parkedRow().onDeviceUploadFailure, 'conversation_deleted');
+  });
+
+  // The card is deleted while the file is still being written, so its row does not exist yet.
+  for (final restart in [false, true]) {
+    test('a parked file that closes after the deletion is held: restart $restart', () async {
+      await firstWindow(split: true);
+      tick(const Duration(minutes: 5));
+      sync.changeParkRecordingSession(null);
+      if (!restart) capture(7, 5);
+      final now = scheduler.clock.now().millisecondsSinceEpoch / 1000;
+      await deleteCard('second', time: (start: now - 60, end: now + 1, after: 0, before: double.infinity));
+      if (restart) {
+        await reopen();
+        sync.changeParkRecordingSession(null);
+        capture(7, 5);
+      }
+      await seal();
+      final audio = await audioOf(parkedRow());
+      await expectParkedFileHeld(audio, [s1c1]);
+    });
+  }
+
+  /// A native file of [seconds] in the ledger. It never has `parked_without_session`.
+  Future<Wal Function()> nativeFile(String device, {String? recording, int seconds = 150}) async {
+    await parkInsideSplitCard(parked: true);
+    final source = parkedRow();
+    final name = 'audio_${device}_opus_16000_1_fs160_${source.timerStart}.bin';
+    await (await fileOf(source)).copy('${tempDir.path}/$name');
+    await sync.stop();
+    final rows = await WalFileManager.loadIndexedWals();
+    final native =
+        (jsonDecode(jsonEncode(rows.singleWhere((w) => w.parkedWithoutSession).toJson())) as Map<String, dynamic>)
+          ..remove('parked_without_session')
+          ..addAll({
+            'device': device,
+            'file_path': name,
+            'recording_session_id': recording,
+            'seconds': seconds,
+            'total_frames': seconds * 100,
+          });
+    expect(await WalFileManager.saveWals([...rows, Wal.fromJson(native)]), isTrue);
+    await reopen();
+    return () => sync.testWals.singleWhere((w) => w.filePath == name);
+  }
+
+  for (final (device, recording, held) in [
+    ('omibatchpark', null, true),
+    ('omibatchpark', 'recording-1', false), // The server refuses it by the card of its recording.
+    ('omimobilebatch', null, true),
+    ('omi', null, false),
+  ]) {
+    test('a native file $device in a deleted card, recording $recording: held $held', () async {
+      final row = await nativeFile(device, recording: recording);
+      expect((row().parkedWithoutSession, isAutoUploadEligible(row())), (false, true));
+      await deleteCard('second', time: around(row()));
+      await reopen();
+      expect(isAutoUploadEligible(row()), !held);
+      final posts = await peer({s1c1, parkedPair, (recording, null)});
+      await sendAll(manual: false);
+      expect(posts.where((p) => p.body.contains(row().filePath!)), hasLength(held ? 0 : 1));
+    });
+  }
+
+  // Seconds from the start of a 150 s file: the deleted card and the cards kept around it.
+  for (final (name, start, end, after, before, held) in [
+    ('starts before the first word', 40, 400, null, null, true),
+    ('ends after the last word', -400, 110, null, null, true),
+    ('holds the whole card', 40, 110, null, null, true),
+    ('ends where the card starts', 150, 400, null, null, false),
+    ('starts where the card ends', -400, 0, null, null, false),
+    ('lies right after the card', -400, -1, null, null, false),
+    ('ends before a card 121 s later', -400, 40, null, 161, true),
+    ('reaches a card 121 s later', -400, 20, null, 141, false),
+    ('starts after the card before', 40, 400, -81, null, true),
+    ('reaches back into the card before', 130, 400, 9, null, false),
+  ]) {
+    test('a native file that $name: held $held', () async {
+      final row = await nativeFile('omibatchpark');
+      final zero = row().timerStart.toDouble();
+      await deleteCard('second', time: (
+        start: zero + start,
+        end: zero + end,
+        after: after == null ? 0 : zero + after,
+        before: before == null ? double.infinity : zero + before,
+      ));
+      await reopen();
+      final posts = await peer({s1c1, parkedPair});
+      await sendAll(manual: false);
+      await sendAll(manual: true);
+      expect(posts.where((p) => p.body.contains(row().filePath!)), hasLength(held ? 0 : 1));
+      expect(row().onDeviceUploadFailure, held ? 'conversation_deleted' : null);
     });
   }
 
