@@ -42,6 +42,7 @@ from utils.executors import (
     start_background_task,
     submit_with_context,
 )
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
 from utils.http_client import (
     UnsafeWebhookURLError,
     get_pinned_delivery_client,
@@ -2399,6 +2400,9 @@ async def update_omi_persona_connected_accounts(uid: str):
 # ******************************************************
 
 
+_MCP_UNAVAILABLE = 'MCP server is temporarily unavailable. Please try again shortly.'
+
+
 class McpServerRequest(PydanticBaseModel):
     name: str
     mcp_server_url: str
@@ -2447,7 +2451,10 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
     user = await run_blocking(db_executor, get_user_from_uid, uid) or {}
 
     # Check for OAuth metadata
-    oauth_meta = await discover_oauth_metadata(server_url)
+    try:
+        oauth_meta = await discover_oauth_metadata(server_url, uid=uid)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
 
     if oauth_meta and oauth_meta.get('authorization_endpoint'):
         # OAuth required — register client and return auth URL
@@ -2461,8 +2468,13 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
         if oauth_meta.get('registration_endpoint'):
             try:
                 client_info = await register_oauth_client(
-                    oauth_meta['registration_endpoint'], redirect_uri, scopes=oauth_meta.get('scopes_supported')
+                    oauth_meta['registration_endpoint'],
+                    redirect_uri,
+                    scopes=oauth_meta.get('scopes_supported'),
+                    uid=uid,
                 )
+            except (DeliveryBlocked, DeliveryCheckUnavailable):
+                raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
             except HTTPException:
                 raise
             except Exception as e:
@@ -2533,7 +2545,9 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
     else:
         # No OAuth — discover tools directly
         try:
-            tools = await discover_mcp_tools(server_url)
+            tools = await discover_mcp_tools(server_url, uid=uid)
+        except (DeliveryBlocked, DeliveryCheckUnavailable):
+            raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
         except McpAuthenticationRequired as e:
             raise HTTPException(status_code=422, detail='MCP server requires authentication') from e
         except HTTPException:
@@ -2613,7 +2627,10 @@ async def mcp_oauth_callback(code: str, state: str):
             oauth_tokens['client_id'],
             oauth_tokens.get('client_secret'),
             code_verifier=oauth_tokens.get('code_verifier'),
+            uid=uid,
         )
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        return HTMLResponse(f'<html><body><h1>{_MCP_UNAVAILABLE}</h1></body></html>', status_code=503)
     except Exception as e:
         logger.error(f"Token exchange failed: {e}")
         return HTMLResponse(
@@ -2629,7 +2646,9 @@ async def mcp_oauth_callback(code: str, state: str):
 
     # Discover tools with the new access token
     try:
-        tools = await discover_mcp_tools(server_url, token_data['access_token'])
+        tools = await discover_mcp_tools(server_url, token_data['access_token'], uid=uid)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        return HTMLResponse(f'<html><body><h1>{_MCP_UNAVAILABLE}</h1></body></html>', status_code=503)
     except Exception as e:
         logger.error(f"Tool discovery failed: {e}")
         return HTMLResponse(
@@ -2710,7 +2729,10 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
     if not server_url or not tokens.get('client_id') or not tokens.get('redirect_uri'):
         raise HTTPException(status_code=422, detail='App is not an OAuth MCP server app')
 
-    oauth_meta = await discover_oauth_metadata(server_url)
+    try:
+        oauth_meta = await discover_oauth_metadata(server_url, uid=uid)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
     if not oauth_meta or not oauth_meta.get('authorization_endpoint'):
         raise HTTPException(status_code=502, detail='MCP server authorization is unavailable')
     try:
@@ -2758,7 +2780,9 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
     access_token = oauth_tokens.get('access_token') if oauth_tokens else None
 
     try:
-        tools = await discover_mcp_tools(server_url, access_token)
+        tools = await discover_mcp_tools(server_url, access_token, uid=uid)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
     except PermissionError:
         # Try token refresh
         if (
@@ -2776,7 +2800,10 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
                     old_refresh_token,
                     oauth_tokens['client_id'],
                     oauth_tokens.get('client_secret'),
+                    uid=uid,
                 )
+            except (DeliveryBlocked, DeliveryCheckUnavailable):
+                raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
             except (httpx.HTTPError, UnsafeWebhookURLError, ValueError, KeyError) as refresh_err:
                 status_part = (
                     f' status={refresh_err.response.status_code}'
@@ -2835,7 +2862,9 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
                     raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
 
             try:
-                tools = await discover_mcp_tools(server_url, effective_access_token)
+                tools = await discover_mcp_tools(server_url, effective_access_token, uid=uid)
+            except (DeliveryBlocked, DeliveryCheckUnavailable):
+                raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
             except PermissionError:
                 raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
             except HTTPException:
@@ -2958,6 +2987,7 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
             for pinned_url, pin_kwargs in pinned_targets:
                 try:
                     async with get_webhook_semaphore():
+                        await check_delivery(uid, event_type='app_setup')
                         res = await client.get(
                             pinned_url,
                             headers=pin_kwargs['headers'],
@@ -2965,6 +2995,10 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                             follow_redirects=False,
                         )
                     break
+                except (DeliveryBlocked, DeliveryCheckUnavailable):
+                    raise HTTPException(
+                        status_code=503, detail='App setup is temporarily unavailable. Please try again shortly.'
+                    ) from None
                 except (UnsafeWebhookURLError, httpx.InvalidURL):
                     # InvalidURL: a malformed developer URL that survived pinning (e.g. illegal
                     # characters in the path) must not 500 — it is an app misconfiguration,
