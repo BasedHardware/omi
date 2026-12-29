@@ -157,7 +157,7 @@ class _CheckCancelled(asyncio.CancelledError):
 
 async def _check_voice_delivery(uid: str, last_error: Exception | None = None) -> None:
     try:
-        await check_delivery(uid)
+        await check_delivery(uid, event_type='voice_prompt')
     except asyncio.CancelledError as exc:
         raise _CheckCancelled(last_error) from exc
     except DeliveryCheckUnavailable as exc:

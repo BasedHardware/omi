@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Literal, cast
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from llm_gateway.gateway.cache_policy import lane_service_tier
 from llm_gateway.gateway.errors import (
@@ -439,3 +441,114 @@ def _validate_output_limit_aliases(forwarded: Mapping[str, Any]) -> None:
             'max_tokens and max_completion_tokens must match when both are provided',
             param='max_completion_tokens',
         )
+
+
+class _ResponseRequest(BaseModel):
+    # Keep native input items (including reasoning and function results) intact.
+    # Validate at this boundary so FastAPI never echoes a failed input in a 422.
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+
+    model: str
+    input: str | list[dict[str, Any]] = Field(min_length=1)
+    instructions: str | None = None
+    previous_response_id: str | None = Field(default=None, min_length=1)
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: Literal['auto', 'none', 'required'] | dict[str, Any] | None = None
+    parallel_tool_calls: bool | None = None
+    reasoning: dict[str, Any] | None = None
+    reasoning_effort: str | None = None
+    max_output_tokens: int | None = Field(default=None, gt=0)
+    prompt_cache_key: str | None = Field(default=None, min_length=1)
+    prompt_cache_retention: Literal['in_memory', '24h'] | None = None
+    prompt_cache_options: dict[str, Any] | None = None
+    include: list[Literal['reasoning.encrypted_content']] | None = None
+    metadata: dict[str, Any] | None = Field(default=None, exclude=True)
+    stream: bool = False
+    store: bool = False
+
+
+def validate_response_request(request: Mapping[str, Any], lane: LaneConfig) -> ValidatedChatCompletionRequest:
+    try:
+        body = _ResponseRequest.model_validate(request)
+    except ValidationError as exc:
+        field = exc.errors(include_input=False)[0]['loc'][0]
+        param = field if isinstance(field, str) and field in _ResponseRequest.model_fields else None
+        raise GatewayInvalidRequestError('invalid Responses request parameter', param=param) from None
+    if body.stream and not lane.capabilities.streaming:
+        raise GatewayCapabilityMismatchError('streaming is not supported for this lane', param='stream')
+    if (
+        body.tools is not None or body.tool_choice not in (None, 'none') or body.parallel_tool_calls
+    ) and not lane.capabilities.tools:
+        raise GatewayCapabilityMismatchError('tools are not supported for this lane', param='tools')
+    for tool in body.tools or []:
+        if (
+            tool.get('type') != 'function'
+            or not isinstance(tool.get('name'), str)
+            or not tool['name'].strip()
+            or not isinstance(tool.get('parameters', {}), dict)
+        ):
+            raise GatewayInvalidRequestError('expected a Responses function tool', param='tools')
+    choice = body.tool_choice
+    if isinstance(choice, dict) and (
+        choice.get('type') != 'function' or not isinstance(choice.get('name'), str) or not choice['name'].strip()
+    ):
+        raise GatewayInvalidRequestError('expected a named function', param='tool_choice')
+    if body.prompt_cache_options is not None:
+        _validate_prompt_cache_options(body.prompt_cache_options)
+    reasoning = dict(body.reasoning or {})
+    if reasoning.keys() - {'effort', 'summary', 'generate_summary'}:
+        raise GatewayInvalidRequestError('unsupported reasoning parameter', param='reasoning')
+    if body.reasoning_effort is not None:
+        if 'effort' in reasoning and reasoning['effort'] != body.reasoning_effort:
+            raise GatewayInvalidRequestError('conflicting reasoning efforts', param='reasoning_effort')
+        reasoning['effort'] = body.reasoning_effort
+    if 'effort' in reasoning:
+        _validate_reasoning_effort(reasoning['effort'])
+    for key in ('summary', 'generate_summary'):
+        if key in reasoning and reasoning[key] not in ('auto', 'concise', 'detailed'):
+            raise GatewayInvalidRequestError('invalid reasoning summary', param='reasoning')
+    items = [{'role': 'user', 'content': body.input}] if isinstance(body.input, str) else body.input
+    for item in items:
+        _validate_response_item(item, lane)
+    params = body.model_dump(exclude_none=True, exclude={'model', 'reasoning_effort'})
+    if reasoning:
+        params['reasoning'] = reasoning
+    # Only the rollout sampler uses the message view. Never translate the
+    # forwarded input into chat messages or apply the chat tool sanitizer.
+    return ValidatedChatCompletionRequest(body.model.strip(), tuple(items), None, params)
+
+
+def _validate_response_item(item: dict[str, Any], lane: LaneConfig) -> None:
+    kind = item.get('type', 'message')
+    if kind in ('function_call', 'function_call_output'):
+        if not lane.capabilities.tools:
+            raise GatewayCapabilityMismatchError('tools are not supported for this lane', param='input')
+        fields = ('call_id', 'name', 'arguments') if kind == 'function_call' else ('call_id',)
+        if not all(isinstance(item.get(key), str) and item[key] for key in fields) or (
+            kind == 'function_call_output' and not isinstance(item.get('output'), (str, list))
+        ):
+            raise GatewayInvalidRequestError('invalid function item', param='input')
+        return
+    if kind == 'reasoning' and isinstance(item.get('summary'), list):
+        return
+    if kind != 'message' or item.get('role') not in ('user', 'assistant', 'system', 'developer'):
+        raise GatewayInvalidRequestError('invalid Responses input item', param='input')
+    content = item.get('content')
+    if isinstance(content, str):
+        return
+    if not isinstance(content, list) or not content:
+        raise GatewayInvalidRequestError('invalid message content', param='input')
+    for part in cast(list[Any], content):
+        if not isinstance(part, dict):
+            raise GatewayInvalidRequestError('invalid message part', param='input')
+        part = cast(dict[str, Any], part)
+        if part.get('type') == 'refusal':
+            if item['role'] != 'assistant' or not isinstance(part.get('refusal'), str):
+                raise GatewayInvalidRequestError('invalid assistant refusal', param='input')
+            continue
+        if part.get('type') not in ('input_text', 'output_text', 'input_image', 'input_file'):
+            raise GatewayInvalidRequestError('invalid message part', param='input')
+        if part.get('type') in ('input_text', 'output_text') and not isinstance(part.get('text'), str):
+            raise GatewayInvalidRequestError('invalid text part', param='input')
+        if 'prompt_cache_breakpoint' in part:
+            _validate_prompt_cache_breakpoint(part['prompt_cache_breakpoint'])
