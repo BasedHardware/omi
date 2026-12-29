@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-
 	"sync"
 	"time"
 
@@ -106,6 +105,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
 		nativeRecord: s.nativeRecord,
+		walkRecord:   s.recordReader(storage.Objects, docs, &codec),
 		saverKey:     []byte(s.saverKey), pullAudio: s.pullAudio,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
