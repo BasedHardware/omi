@@ -128,9 +128,15 @@ def test_record_replacement_encodes_for_the_document_path():
     assert store.rows[key]['id'] == 'live'
 
 
+WRITER_CALLS = (b'require_own_reference', b'count_reference_mismatch', b'_prepare_conversation_for_write')
+
+
 def _writers(path):
     """The writer labels one module passes. A label that is not a literal must be a plain ``writer`` argument."""
-    for call in (node for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.Call)):
+    source = path.read_bytes()
+    if not any(name in source for name in WRITER_CALLS):
+        return
+    for call in (node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)):
         name = getattr(call.func, 'attr', getattr(call.func, 'id', None))
         prepares = any(
             getattr(node, 'attr', getattr(node, 'id', None)) == '_prepare_conversation_for_write'
@@ -148,6 +154,7 @@ def _writers(path):
                 assert isinstance(value, ast.Name) and value.id == 'writer', f'{path}:{value.lineno}: use a literal'
 
 
+@pytest.mark.slow  # parses every module that names a writer; over the fast-unit CPU limit
 def test_every_service_writer_has_its_series():
     backend = Path(transcript_pointer.__file__).parents[1]
     # Tests and command line tools have no scraped process.
