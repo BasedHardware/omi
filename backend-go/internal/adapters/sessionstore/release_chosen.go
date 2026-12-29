@@ -67,6 +67,9 @@ const chosenRead = 2 * time.Second
 // compareChosen is recordedSeconds in the order of the release: a finite allowance goes to the newest
 // audio. A lookup that fails says nothing, so what can show a repeat stays held for the next call.
 func (s *Store) compareChosen(ctx context.Context, a queue.Admitting, paid bool) map[session.IdempotencyKey]float64 {
+	if s.Plans == nil || s.Plans.Docs == nil {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, chosenRead)
 	defer cancel()
 	recorded, err := s.recordedSeconds(ctx, a, checkedCopies{}, &recordingLook{limit: recordedReads, newest: !paid})

@@ -168,6 +168,21 @@ func TestTheButtonLosesNothingWhenItsComparisonFails(t *testing.T) {
 	f.is("retry", map[float64]string{1000: "aside", 2000: "released", 3000: "released"})
 }
 
+func TestTheButtonWaitsForAMissingRecordingReader(t *testing.T) {
+	f := newChosenFixture(t)
+	f.hold(1000)
+	docs := f.Plans.Docs
+	f.Plans.Docs = nil
+	if state := f.press("press", 40); state != "waiting_choice" || f.one(monthlyReserved) != 0 {
+		t.Fatalf("missing reader = %s", state)
+	}
+	f.is("missing reader", map[float64]string{1000: "held"})
+	f.Plans.Docs = docs
+	if state := f.press("press", 40); state != "processing" {
+		t.Fatalf("retry = %s", state)
+	}
+}
+
 // A paid release without the edge's decision uses the button's statement. When the comparison fails it answers
 // with an error, so that the caller asks again, and the audio stays held.
 func TestAPaidReleaseWithoutADecisionSkipsRepeatsAndLosesNothing(t *testing.T) {
