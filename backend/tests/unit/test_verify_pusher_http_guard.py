@@ -198,6 +198,36 @@ def test_departed_pod_is_scored_on_whatever_it_reported_inside_the_window(guard)
     assert foreign.verdict == 'UNAVAILABLE'
 
 
+def test_read_only_check_keeps_a_single_read_because_no_cohort_was_recorded(guard, monkeypatch, capsys):
+    monkeypatch.setattr(sys, 'argv', [str(SCRIPT)])
+    namespace = guard.main.__globals__
+    reads, slept = [], []
+    image = f'pusher@{DIGEST}'
+    short = {
+        'metadata': {'name': guard.WORKLOAD, 'uid': 'deployment-uid', 'generation': 3},
+        'spec': {'template': {'spec': {'containers': [{'name': 'pusher', 'image': image}]}}},
+        'status': {'replicas': 2, 'readyReplicas': 1, 'availableReplicas': 2, 'observedGeneration': 3},
+    }
+
+    def command_json(args):
+        reads.append(args[6])
+        return short
+
+    monkeypatch.setitem(namespace, 'time', SimpleNamespace(time=lambda: NOW, sleep=slept.append))
+    monkeypatch.setitem(namespace, 'command_json', command_json)
+    monkeypatch.setitem(namespace, 'Prometheus', lambda _project: pytest.fail('queried before a ready identity'))
+
+    assert guard.main() == 1
+
+    result = json.loads(capsys.readouterr().out)
+    assert result['verdict'] == 'UNAVAILABLE'
+    assert result['findings'] == [
+        'Pusher cohort or template mismatch: live Pusher Deployment is not fully ready and available'
+    ]
+    assert reads == ['deployment']
+    assert slept == []
+
+
 @pytest.mark.parametrize('scenario', ['late-counter', 'never-scraped', 'unscraped-scale-down', 'transient-scale-up'])
 def test_rollout_waits_for_every_serving_counter(guard, monkeypatch, tmp_path, capsys, scenario):
     created = int(NOW) - 30

@@ -290,7 +290,12 @@ def main() -> int:
 
         cohort = set()
         end = window_end(args.rollout_completed_at, receipt, args.project, serving_identity, cohort)
-        identity = settled_identity(serving_identity)
+        if receipt:
+            identity = settled_identity(serving_identity)
+        else:
+            # The read-only check has no recorded window-start cohort, so a retried
+            # read could not score a pod that left during the retry. Keep one read.
+            identity = serving_identity()
         live = window_pods(identity, end - WINDOW_SECONDS)
         # The autoscaler deletes serving pods during the window. A pod that served
         # part of it is still scored, on whatever it reported before it left.

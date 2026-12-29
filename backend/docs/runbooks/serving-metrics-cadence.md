@@ -66,6 +66,10 @@ counters from inside the window are added to the 5xx rate without the
 freshness and full-coverage rules, which only a pod still serving can
 meet. A deleted pod with no sample inside the window adds nothing.
 
+The read-only check without a rollout receipt has no recorded
+window-start cohort. It keeps a single readiness read and reports a short
+Deployment as `UNAVAILABLE`; run it again a minute later.
+
 After merging, use the authorized full-chart rollout to introduce both the
 PodMonitoring allowlist and a qualified image with the exporter. The image-only
 workflow needs the metric from the incumbent before it can promote a candidate.
