@@ -754,7 +754,7 @@ class Save:
             )
             if result in ('applied', 'unchanged', 'no_chunks'):
                 return 'saved'
-            if result not in ('failed', 'held', 'deferred'):
+            if result not in ('failed', 'held', 'deferred', 'changed'):  # The next save reads the newer card.
                 return 'unlisted'
             outcome = 'error'
         else:

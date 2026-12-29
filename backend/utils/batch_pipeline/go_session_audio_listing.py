@@ -43,7 +43,6 @@ def _check(uid, cid, row):
         raise _Skip('cut')
     if (
         is_withheld(row)
-        or row.get('is_locked')
         or row.get('v3_audio_erased')
         or row.get('v3_audio_purge_pending')
         or row.get('record_audio_removal_pending')

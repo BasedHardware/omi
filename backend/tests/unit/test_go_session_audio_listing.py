@@ -203,11 +203,17 @@ def _during_card_read(w, monkeypatch, change):
 def test_builder_commit_between_read_and_write_wins(listing, monkeypatch):
     w = listing
     newer = {**w.card, '_version': 2, 'structured': {'title': 'new'}, 'transcript_segments': [{'text': 'corrected'}]}
-    _during_card_read(w, monkeypatch, lambda: w.card.update(deepcopy(newer)))
     count = quiet.CARDS.labels('changed')._value.get()
-    save()
+    with monkeypatch.context() as patch:
+        _during_card_read(w, patch, lambda: w.card.update(deepcopy(newer)))
+        with pytest.raises(go_session_audio.GoAdmissionUnavailable):
+            save()
     assert w.card == newer
     assert quiet.CARDS.labels('changed')._value.get() == count + 1
+    # The recording stays owed, and its next save lists the sound on the newer card.
+    assert save()['saved'] == 1
+    assert w.card['recording_pieces']
+    assert w.card == {**newer, **{field: w.card[field] for field in ('audio_files', 'recording_pieces')}}
     w.wake.assert_not_called()
 
 
@@ -239,7 +245,7 @@ def test_write_time_refusal(listing, monkeypatch, change, reason):
     w = listing
     _during_card_read(w, monkeypatch, lambda: change(w))
     count = quiet.CARDS.labels(reason)._value.get()
-    save()
+    save(last_try=True)
     assert _path(w.cid) not in w.client.rewritten
     assert quiet.CARDS.labels(reason)._value.get() == count + 1
     assert not w.relisted
@@ -263,6 +269,15 @@ def test_card_over_limit_is_counted(listing, monkeypatch):
     assert save()['unlisted'] == 1
     assert w.card == {**original, 'padding': 'x' * 5000}
     assert quiet.CARDS.labels('too_large')._value.get() == count + 1
+    w.wake.assert_not_called()
+
+
+def test_locked_card_is_listed_and_stays_locked(listing):
+    # Playback reads the lock when it serves; a later unlock never lists the sound.
+    w = listing
+    w.row['is_locked'] = w.card['is_locked'] = True
+    assert save()['saved'] == 1
+    assert w.card['audio_files'] and w.card['is_locked'] and w.row['is_locked']
     w.wake.assert_not_called()
 
 
