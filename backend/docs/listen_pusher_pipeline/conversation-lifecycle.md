@@ -1226,3 +1226,18 @@ When Firestore rejects the speaker-retraction source update of a delete for docu
 ## Lost device matches
 
 When a deletion hides a reopened upload, and when it does not: [deletion rule and timing sample](changes/2026-12-23-lost-device-match.md).
+
+## Recording shadow
+
+Only the literal `true` enables `GO_RECORDING_SHADOW`. Install session migration 028 manually
+and enable the seven-day `recording_facts.expires_at` TTL first. Producers create immutable
+`users/{uid}/recording_facts/{fact_id}` siblings in the conversation transaction. Each carries
+the conversation ID, optional origin, engine, state and expiry. The drain commits a tenant-scoped
+receipt and projection together before deleting the exact document version. Go publication
+observes the session revision after commit. Replay reads the projection and computes the
+Home step without affecting serving. Stop producers first on rollback, then the drain.
+
+`GO_ALLOWANCE_COLDLINE_COPY_ENABLED` separately enables copies only at `true`. The worker checks
+cloud storage, retention, deletion and chunk ownership before copying a staged generation to
+`session-held/owners/{owner_hash}/{chunk_key}/audio` in the same namespace. Keep that prefix
+outside staging TTL. Disabling copies keeps reads and gated purges of existing copies available.

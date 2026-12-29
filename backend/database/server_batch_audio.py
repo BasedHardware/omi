@@ -191,8 +191,8 @@ def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, go_
             return False
         if not row.get('server_batch_audio_closed'):
             transaction.update(ref, {'server_batch_audio_closed': True})
-        if not row.get('server_batch_audio_closed'):
-            recording_facts.emit(transaction, ref, 'sealed' if has_retained_audio(row) else 'no_audio')
+            # Closing the archive window proves neither silence nor zero bytes.
+            recording_facts.emit(transaction, ref, 'words_saved' if row.get('transcript_segments') else 'sealed')
         return True
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.SERVER_BATCH_AUDIO_CLOSE):

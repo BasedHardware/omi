@@ -10,8 +10,8 @@ from database._client import get_firestore_client
 
 
 def enabled() -> bool:
-    # ops_kill. Release installs migration 028 and TTL before enabling producers.
-    return os.getenv('GO_RECORDING_SHADOW', '').strip().lower() == 'true'
+    # Release installs migration 028 and TTL before enabling producers.
+    return os.getenv('GO_RECORDING_SHADOW') == 'true'
 
 
 def emit(transaction, conversation_ref, state: str, *, origin_id: str = '') -> None:

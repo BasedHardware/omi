@@ -3,7 +3,6 @@ package pushdrecord
 import (
 	"context"
 	"crypto/rand"
-	"fmt"
 	"math"
 	"time"
 
@@ -122,7 +121,7 @@ func (s Store) commitSeal(tx *docstore.Tx, ref docstore.Ref, uid, cid string, fi
 		if !truthy(fields[closedField]) {
 			patch["record_sealed_at"] = now
 			if s.Config.RecordingShadow {
-				fact, err := docstore.Doc("users", uid, "recording_facts", fmt.Sprintf("%x", rand.Text()))
+				fact, err := docstore.Doc("users", uid, "recording_facts", rand.Text())
 				if err != nil {
 					return err
 				}

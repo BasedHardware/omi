@@ -26,3 +26,32 @@ def test_facts_are_content_free_immutable_siblings(monkeypatch):
         assert row['conversation_id'] == 'c'
         assert set(row) == {'conversation_id', 'origin_id', 'state', 'expires_at', 'engine'}
         assert before <= row['expires_at'] - timedelta(days=7) <= datetime.now(timezone.utc)
+
+
+def test_sibling_delete_pages_and_preserves_other_spans_and_owners():
+    class Batch:
+        def __init__(self):
+            self.paths = []
+
+        def delete(self, ref):
+            self.paths.append(ref.path)
+
+        def commit(self):
+            assert 0 < len(self.paths) <= 100
+            for path in self.paths:
+                del db.rows[path]
+
+    class Client(StrictFirestore):
+        batch = Batch
+
+    db = Client()
+    for i in range(101):
+        db.rows['users', 'a', 'recording_facts', str(i)] = {'conversation_id': 'target'}
+    survivors = {
+        ('users', 'a', 'recording_facts', 'sibling'): {'conversation_id': 'other'},
+        ('users', 'b', 'recording_facts', 'sibling'): {'conversation_id': 'target'},
+    }
+    db.rows.update(survivors)
+    for _ in range(2):
+        recording_facts.delete_for_conversation('a', 'target', firestore_client=db)
+        assert db.rows == survivors

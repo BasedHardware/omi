@@ -84,35 +84,19 @@ func Next(r Row, f Fact, now time.Time) Row {
 	if !f.State.Valid() || r.State == Erased || f.At.IsZero() || f.AudioBytes < 0 || f.PartsRev < 0 || f.WordsRev < 0 {
 		return r
 	}
-	if f.State != Erased && !f.At.After(r.ObservedAt) {
+	// Document ID order is unrelated to commit time. Recover an older open's
+	// origin without regressing publication or extending the deadline.
+	if f.State == Open && f.Origin != "" && (r.Origin == "" || r.Origin == OriginID(r.Span)) {
+		r.Origin = f.Origin
+	}
+	if !canAdvance(r, f) {
 		return r
 	}
-	switch f.State {
-	case Open:
-		if r.State != "" {
-			return r
-		}
-	case Sealed, Transcribing, Held:
-		if r.WordsRev > 0 || (f.State == Sealed && (r.State == Held || r.State == Transcribing)) {
-			return r
-		}
-	case NoAudio:
-		if r.AudioBytes > 0 || f.AudioBytes > 0 || r.WordsRev > 0 {
-			return r
-		}
-	case Silent, Failed:
-		if r.WordsRev > 0 {
-			return r
-		}
-	case WordsSaved, Visible:
-		if f.WordsRev <= 0 || f.WordsRev < r.WordsRev || (f.State == WordsSaved && f.WordsRev == r.ShownRev) {
-			return r
-		}
+	if f.State == WordsSaved || f.State == Visible {
 		r.WordsRev = f.WordsRev
-		if f.State == Visible {
-			r.ShownRev = r.WordsRev
-		}
-	case Erased:
+	}
+	if f.State == Visible {
+		r.ShownRev = r.WordsRev
 	}
 	if f.CaptureEnd > f.CaptureStart {
 		r.CaptureStart, r.CaptureEnd = f.CaptureStart, f.CaptureEnd
@@ -140,4 +124,25 @@ func Next(r Row, f Fact, now time.Time) Row {
 	r.State = f.State
 	r.ObservedAt = f.At
 	return r
+}
+
+func canAdvance(r Row, f Fact) bool {
+	if f.State != Erased && !f.At.After(r.ObservedAt) {
+		return false
+	}
+	switch f.State {
+	case Open:
+		return r.State == ""
+	case Sealed:
+		return r.WordsRev == 0 && r.State != Held && r.State != Transcribing
+	case Transcribing, Held, Silent, Failed:
+		return r.WordsRev == 0
+	case NoAudio:
+		return r.AudioBytes == 0 && f.AudioBytes == 0 && r.WordsRev == 0
+	case WordsSaved, Visible:
+		return f.WordsRev > 0 && f.WordsRev >= r.WordsRev && (f.State == Visible || f.WordsRev != r.ShownRev)
+	case Erased:
+		return true
+	}
+	return false
 }
