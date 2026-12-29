@@ -1,6 +1,7 @@
 """The saver may add playback to old cards, never publish their words again."""
 
 from datetime import datetime, timezone
+import logging
 
 from google.cloud import firestore
 from prometheus_client import Counter
@@ -10,15 +11,24 @@ from config.policy.kill_switches import kill_switch
 from database import legal_holds, record_projection_rebuild as jobs
 from database._client import run_transactional
 from database.batch_account_authority_schema import account_recording_policy_denies
-from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 from database.conversations_v3_write_equality import same_patch
 from models.pre_pairing_quarantine import is_withheld
 from utils.batch_pipeline import record_projection_rebuild as rebuild
 from utils.conversations.v3 import OWNER_DELETED, planner, quiet_server
 
+logger = logging.getLogger(__name__)
 SWITCH = 'GO_SESSION_AUDIO_QUIET_LISTING_ENABLED'
 CARDS = Counter('omi_go_session_audio_cards_total', 'Saved playback by card outcome', ['outcome'])
 RECORDINGS = Counter('omi_go_session_audio_quiet_listings_total', 'Old recording listings by outcome', ['outcome'])
+# The session stays owed: its next save reads the newer rows and lists what is missing.
+RETRY = ('failed', 'changed', 'held', 'deferred')
+REFUSED = ('deleted', 'transferred', 'merged', 'cut', 'withheld', 'storage_off', 'legal_hold')
+BOTH = ('unchanged', 'too_large', 'invalid', 'failed', 'changed', *REFUSED, *(r.value for r in BatchPrivacyReason))
+for _outcome in ('updated', 'unclaimed', *BOTH):
+    CARDS.labels(_outcome)
+for _outcome in ('applied', 'no_chunks', 'held', 'deferred', 'disabled', *BOTH):
+    RECORDINGS.labels(_outcome)
 
 
 def old_recording(row):
@@ -127,7 +137,8 @@ def _outcome(operation, *args):
         return 'legal_hold'
     except BatchPrivacyBlocked as blocked:
         return blocked.reason.value
-    except Exception:
+    except Exception as error:
+        logger.warning('quiet playback listing failed type=%s', type(error).__name__)
         return 'failed'
 
 
@@ -163,6 +174,7 @@ def publish(client, uid, rid, row, on_listing, chunks_only):
     for cid in owners:
         outcome = _outcome(_card, client, uid, rid, row, cid)
         CARDS.labels(outcome).inc()
-        if outcome not in ('updated', 'unchanged'):
+        # One card's refusal must not settle a session that another card still needs.
+        if outcome not in ('updated', 'unchanged') and result not in RETRY:
             result = outcome
     return result

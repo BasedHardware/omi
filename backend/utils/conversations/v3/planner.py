@@ -883,7 +883,7 @@ def playback(recordings, claims, existing=None, *, bounds=None, published=None):
         previous_pieces = [
             piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
         ]
-        if existing.get('v3_refined'):
+        if bounds is None or existing.get('v3_refined'):
             pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
         else:
             pieces.extend(piece for piece in previous_pieces if piece not in pieces)

@@ -303,13 +303,60 @@ def test_failed_card_is_counted_and_replay_repairs_it(listing, monkeypatch):
     w.wake.assert_not_called()
 
 
-def test_storage_off_is_not_corrected_for_old_audio(listing):
+@pytest.mark.parametrize('old', [[(2, 10)], [(1, 6), (6, 12)], [(1, 12)]])
+def test_sound_a_card_already_plays_is_not_added_twice(listing, old):
+    w = listing
+    claim = w.row['claims'][0]
+    assert [(claim[k] - w.row['started_at']).total_seconds() for k in ('start', 'end')] == [1.0, 12.0]
+    w.row['audio_files'] = [w.file]
+    w.card['audio_files'] = _card(w.row)['audio_files']
+    w.card['recording_pieces'] = [
+        {'recording_id': CID, 'audio_file_id': 'file', 'start': float(a), 'end': float(b)} for a, b in old
+    ]
+    count = quiet.CARDS.labels('unchanged')._value.get()
+    assert save()['saved'] == 1
+    spans = sorted((p['start'], p['end']) for p in w.card['recording_pieces'])
+    assert (spans[0][0], spans[-1][1]) == (1.0, 12.0)
+    assert all(left[1] == right[0] for left, right in zip(spans, spans[1:]))
+    assert quiet.CARDS.labels('unchanged')._value.get() == count + (old != [(2, 10)])
+
+
+@pytest.mark.parametrize('retry', ['failed', 'changed'])
+@pytest.mark.parametrize('first', [True, False])
+def test_a_card_that_needs_a_retry_keeps_the_session_owed(listing, monkeypatch, retry, first):
+    w = listing
+    outcomes = {w.cid: retry, 'other': 'cut'}
+    w.row['claims'] = [{**w.row['claims'][0], 'conversation_id': cid} for cid in sorted(outcomes, key='other'.__eq__)]
+    if not first:
+        w.row['claims'].reverse()
+    monkeypatch.setattr(quiet, '_card', lambda client, uid, rid, row, cid: outcomes[cid])
+    with pytest.raises(go_session_audio.GoAdmissionUnavailable):
+        save()
+
+
+def test_an_old_recordings_wrong_off_is_still_corrected(listing, monkeypatch):
+    """The correction itself is decided as for any recording; listing then only touches the player."""
     w = listing
     w.row['private_cloud_sync_enabled'] = False
-    original = deepcopy(w.client.rows)
-    assert save()['row_sync_off'] == 1
-    assert not w.stored and w.client.rows == original
+
+    def correct(client, uid, session, target, keys=(), *, dry_run=False):
+        w.row['private_cloud_sync_enabled'] = True
+        return None, {'corrected_rows': 1}
+
+    monkeypatch.setattr(go_session_audio, '_kept_off', lambda *_: None)
+    monkeypatch.setattr(go_session_audio, '_mark_synced', correct)
+    result = save()
+    assert result['corrected_rows'] == 1 and result['saved'] == 1
+    assert w.row['audio_files'] and w.card['audio_files']
     w.wake.assert_not_called()
+
+
+def test_a_failure_logs_its_type_only(listing, monkeypatch, caplog):
+    w = listing
+    monkeypatch.setattr(quiet, 'run_transactional', Mock(side_effect=RuntimeError('secret ' + w.cid)))
+    save(last_try=True)
+    (line,) = [r.getMessage() for r in caplog.records if r.name == quiet.__name__]
+    assert line == 'quiet playback listing failed type=RuntimeError'
 
 
 @pytest.mark.parametrize('field', ['deleted_spans', 'pre_pairing_quarantined', 'hidden', 'private_cloud_sync_enabled'])

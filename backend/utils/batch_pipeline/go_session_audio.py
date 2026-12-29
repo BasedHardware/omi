@@ -754,7 +754,7 @@ class Save:
             )
             if result in ('applied', 'unchanged', 'no_chunks'):
                 return 'saved'
-            if result not in ('failed', 'held', 'deferred', 'changed'):  # The next save reads the newer card.
+            if result not in go_session_audio_listing.RETRY:
                 return 'unlisted'
             outcome = 'error'
         else:
@@ -774,7 +774,7 @@ def _correct(client, uid, session, origin, target, row, pieces, dry_run) -> tupl
     """Correct the target's own off before anything is stored there, or say why it stays."""
     if target != origin:
         return 'merged', {}
-    if go_session_audio_listing.old_recording(row) or not default_on(CORRECT_ENV):
+    if not default_on(CORRECT_ENV):
         return 'disabled', {}
     keys = {piece['key'] for piece in pieces}
     if _kept_off(uid, session, target, row, keys) == 'other_speech':
