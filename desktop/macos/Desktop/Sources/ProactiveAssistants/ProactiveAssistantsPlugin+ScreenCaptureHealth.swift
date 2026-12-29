@@ -6,6 +6,7 @@ extension ProactiveAssistantsPlugin {
 
     let previous = screenCaptureHealth
     updateScreenCaptureHealthState(health)
+    AssistantSettings.isScreenCaptureRunning.withLock { $0 = health.isRunning }
 
     switch (previous, health) {
     case (.active, .temporarilyUnavailable):

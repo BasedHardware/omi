@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Manages shared settings for all Proactive Assistants stored in UserDefaults
 @MainActor
@@ -171,10 +172,15 @@ class AssistantSettings {
     }
   }
 
-  /// Whether Omi may send screen history on its own. While screen capture is off it may not, and that
-  /// includes what was captured before: background senders ask right before each request.
+  /// True only while Omi is really capturing the screen. The capture service sets it; a lost permission
+  /// and a failing capture engine both clear it.
+  nonisolated static let isScreenCaptureRunning = OSAllocatedUnfairLock(initialState: false)
+
+  /// Whether Omi may send screen history on its own: capture is switched on and running. Otherwise what
+  /// was captured before waits on this Mac. Background senders ask right before each request.
   nonisolated static var allowsBackgroundScreenUpload: Bool {
-    UserDefaults.standard.object(forKey: .screenAnalysisEnabled) as? Bool ?? true
+    (UserDefaults.standard.object(forKey: .screenAnalysisEnabled) as? Bool ?? true)
+      && isScreenCaptureRunning.withLock { $0 }
   }
 
   /// The single persisted source of truth for whether and when ambient audio is recorded.

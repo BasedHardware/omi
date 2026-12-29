@@ -6,6 +6,9 @@ enum ScreenCaptureHealth: String, Equatable {
   case recovering
   case stopped
 
+  /// A window that can't be captured does not stop capture, the next one resumes it. A failing engine does.
+  var isRunning: Bool { self == .active || self == .temporarilyUnavailable }
+
   var statusText: String {
     switch self {
     case .active:

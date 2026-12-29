@@ -25,6 +25,9 @@ final class ProactiveAssistantOrchestrationPolicyTests: XCTestCase {
       ScreenCaptureHealth.temporarilyUnavailable.statusText, "Capture paused: current window can’t be captured")
     XCTAssertEqual(ScreenCaptureHealth.temporarilyUnavailable.rewindBadgeText, "Capture paused")
     XCTAssertEqual(ScreenCaptureHealth.recovering.rewindBadgeText, "Recovering")
+    XCTAssertTrue(ScreenCaptureHealth.temporarilyUnavailable.isRunning, "the next window resumes capture")
+    XCTAssertFalse(ScreenCaptureHealth.recovering.isRunning)
+    XCTAssertFalse(ScreenCaptureHealth.stopped.isRunning)
   }
 
   func testSuccessfulCaptureClearsOnlyEngineFailureState() {
