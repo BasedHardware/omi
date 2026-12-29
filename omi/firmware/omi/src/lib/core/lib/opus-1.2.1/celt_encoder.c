@@ -34,6 +34,9 @@
 #define CELT_ENCODER_C
 
 #include "cpu_support.h"
+#if defined(FIXED_POINT) && defined(__ARM_FEATURE_DSP)
+#include <arm_acle.h>
+#endif
 #include "os_support.h"
 #include "mdct.h"
 #include <math.h>
@@ -279,6 +282,42 @@ static int transient_analysis(const opus_val32 * OPUS_RESTRICT in, int len, int 
       mem0=0;
       mem1=0;
       /* High-pass filter: (1 - 2*z^-1 + z^-2) / (1 - z^-1 + .5*z^-2) */
+#if defined(FIXED_POINT) && defined(__ARM_FEATURE_DSP)
+      /* Same result as the generic code below with fewer passes: the peak is
+         tracked while filtering and the normalization is folded into the energy.
+         Only the top bit of the peak matters, so OR-ing magnitudes is enough. */
+      {
+         int shift;
+         opus_int32 peak = 1;
+         for (i=0;i<len;i++)
+         {
+            opus_val32 x,y,t;
+            x = SHR32(in[i+c*len],SIG_SHIFT);
+            y = ADD32(mem0, x);
+            mem0 = mem1 + y - SHL32(x,1);
+            mem1 = x - SHR32(y,1);
+            t = SROUND16(y, 2);
+            /* First few samples are bad because we don't propagate the memory */
+            if (i<12)
+               t = 0;
+            tmp[i] = t;
+            peak |= ABS32(t);
+         }
+         shift = 2*(14-celt_ilog2(peak));
+         mean=0;
+         mem0=0;
+         for (i=0;i<len2;i++)
+         {
+            int32_t pair;
+            opus_val16 x2;
+            __builtin_memcpy(&pair, &tmp[2*i], sizeof(pair));
+            x2 = PSHR32(SHL32(__smuad(pair, pair), shift),16);
+            mean += x2;
+            tmp[i] = mem0 + PSHR32(x2-mem0,forward_shift);
+            mem0 = tmp[i];
+         }
+      }
+#else
       for (i=0;i<len;i++)
       {
          opus_val32 x,y;
@@ -327,6 +366,7 @@ static int transient_analysis(const opus_val32 * OPUS_RESTRICT in, int len, int 
 #endif
          mem0 = tmp[i];
       }
+#endif
 
       mem0=0;
       maxE=0;
@@ -366,7 +406,8 @@ static int transient_analysis(const opus_val32 * OPUS_RESTRICT in, int len, int 
       {
          int id;
 #ifdef FIXED_POINT
-         id = MAX32(0,MIN32(127,MULT16_32_Q15(tmp[i]+EPSILON,norm))); /* Do not round to nearest */
+         id = MULT16_32_Q15(tmp[i]+EPSILON,norm); /* Do not round to nearest */
+         id = MAX32(0,MIN32(127,id));
 #else
          id = (int)MAX32(0,MIN32(127,floor(64*norm*(tmp[i]+EPSILON)))); /* Do not round to nearest */
 #endif
@@ -567,7 +608,17 @@ static opus_val32 l1_metric(const celt_norm *tmp, int N, int LM, opus_val16 bias
    int i;
    opus_val32 L1;
    L1 = 0;
-   for (i=0;i<N;i++)
+   i = 0;
+#if defined(FIXED_POINT) && defined(__ARM_FEATURE_DSP)
+   for (;i<N-1;i+=2)
+   {
+      int32_t pair, neg;
+      __builtin_memcpy(&pair, &tmp[i], sizeof(pair));
+      neg = __ssub16(0, pair);
+      L1 = __smlad(__sel(neg, pair), 0x00010001, L1);
+   }
+#endif
+   for (;i<N;i++)
       L1 += EXTEND32(ABS16(tmp[i]));
    /* When in doubt, prefer good freq resolution */
    L1 = MAC16_32_Q15(L1, LM*bias, L1);
