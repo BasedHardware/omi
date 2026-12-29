@@ -17,14 +17,15 @@ def preference_store(monkeypatch: pytest.MonkeyPatch) -> Mock:
     return store
 
 
-@pytest.mark.parametrize('language', ['en', 'vi', 'es', 'mt'])
+@pytest.mark.parametrize('language', ['en', 'vi', 'es', 'mt', 'multi'])
 @pytest.mark.parametrize('previous', [True, False, None])
 def test_language_update_preserves_or_requires_single_language_mode(
     preference_store: Mock, language: str, previous: bool | None
 ) -> None:
     preference_store.read.return_value = {} if previous is None else {'single_language_mode': previous}
     # Maltese is accepted for transcription but lacks live multilingual support.
-    expected = language == 'mt' or previous is True
+    # 'multi' explicitly selects auto-detection instead of a primary language.
+    expected = language == 'mt' or (language != 'multi' and previous is True)
 
     result = users.set_user_language(users.SetUserLanguageRequest(language=language), uid='user')
 

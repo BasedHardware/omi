@@ -1048,8 +1048,8 @@ def set_user_language(data: SetUserLanguageRequest, uid: str = Depends(auth.get_
     language = normalize_user_language(data.language)
     if not language:
         raise HTTPException(status_code=400, detail="A supported language code is required")
-    single_language_mode = not supports_live_multilingual_mode(language) or bool(
-        get_user_transcription_preferences(uid).get('single_language_mode')
+    single_language_mode = not supports_live_multilingual_mode(language) or (
+        language != 'multi' and bool(get_user_transcription_preferences(uid).get('single_language_mode'))
     )
     set_user_language_preference(uid, language)
     set_user_transcription_preferences(uid, single_language_mode=single_language_mode)
