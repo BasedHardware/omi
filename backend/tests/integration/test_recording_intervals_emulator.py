@@ -246,6 +246,14 @@ def test_piece_claim_overlap(world):
     assert world.heard('card') == [(3, 2, 7), (7, 3, 7)]
 
 
+@pytest.fixture
+def local_reconcile(monkeypatch):
+    monkeypatch.setattr(service, 'enqueue', Mock())
+    monkeypatch.setattr(service, 'drain_processing', AsyncMock())
+    monkeypatch.setattr(service.models, 'require_current_generated_compute', Mock())
+
+
+@pytest.mark.usefixtures('local_reconcile')
 @pytest.mark.asyncio
 @pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
 @pytest.mark.parametrize('stage', ['builder', 'open', 'detail', 'shared', 'export', 'home'])
@@ -253,9 +261,6 @@ async def test_phone_copy(pair, monkeypatch, field, stage):
     arm = pair.old
     uid = arm.user.id
     monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'key')
-    monkeypatch.setattr(service, 'enqueue', Mock())
-    monkeypatch.setattr(service, 'drain_processing', AsyncMock())
-    monkeypatch.setattr(service.models, 'require_current_generated_compute', Mock())
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
     prompts = []
     monkeypatch.setattr(service.models, 'outline', lambda _, messages: prompts.append(str(messages)) or '')
@@ -446,12 +451,10 @@ def test_snapshot_identity(pair, when):
     assert 'created' not in row
 
 
+@pytest.mark.usefixtures('local_reconcile')
 @pytest.mark.asyncio
 async def test_live_home_uses_no_copy_probes(pair, monkeypatch):
     arm = pair.old
-    monkeypatch.setattr(service, 'enqueue', Mock())
-    monkeypatch.setattr(service, 'drain_processing', AsyncMock())
-    monkeypatch.setattr(service.models, 'require_current_generated_compute', Mock())
     monkeypatch.setattr(service.models, 'outline', lambda *args: '')
     arm.coll.document('live').set(recording('live', DAY, 12))
     await service.reconcile(arm.user.id, background=False)
