@@ -1095,7 +1095,7 @@ To stop, set `stopped=1` there (create if absent), then remove the override. Eac
 
 Only the held WAV GET has a [90-second minimum](changes/2026-12-25-held-wav-preparation.md) to finish authorization and prepare the response. Flutter's 120-second attempt includes the transfer.
 
-[Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves a new conversation before settling jobs. [Rejoins](changes/2026-12-24-held-rejoin.md) update an unchanged, completed, unmarked owner row and settle all jobs atomically. A deleted target returns 404. A competing edit or retention marker returns 409. A retry needs matching job and conversation receipts.
+[Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves a new conversation before settling jobs. [Rejoins](changes/2026-12-24-held-rejoin.md) update an unchanged, completed, unmarked owner row and settle all jobs atomically. If the owner [deleted](changes/2026-12-26-held-rejoin-deletes.md) part of the target, it is not written: the remaining lines become a conversation of their own. If nothing remains, or the owner deleted the target, the jobs are retired with 404. A target that a merge took away keeps them held. A competing edit or retention marker returns 409. A retry needs matching job and conversation receipts.
 
 ### V3 paid outline replay
 

@@ -1077,6 +1077,19 @@
     },
     {
       "site": "backend/database/batch_pipeline_recovery.py",
+      "expression": "f'{namespace}_allowance_holds'",
+      "collection_pattern": "batch_pipeline_*_allowance_holds",
+      "owner": "Pipeline allowance parking (SCA-2195)",
+      "unit": "one commit of a phone transcript that closes the owner's held units",
+      "reads_per_unit_budget": 2,
+      "reads_per_day_budget": 200000,
+      "basis": "planning-bound",
+      "source": "backend/utils/sync/held_local_replay.py: one point read of the owner's hold row inside the transaction that closes the held units (stage_held_release, retire_deleted_held_units), one more when that transaction is tried again. It runs only for units that are held and whose text has a deleted part or no conversation to join, once per commit request of the phone. Planned for 1,000 owners with 100 commits a day each. No scan and no recurring job.",
+      "reviewed": "2026-12-28",
+      "retention": "Lowers held_count on the existing row, one per owner, and creates none. Holds are created and expired by backend/database/batch_pipeline_allowance_hold.py."
+    },
+    {
+      "site": "backend/database/batch_pipeline_recovery.py",
       "expression": "f'{namespace}_queues'",
       "collection_pattern": "batch_pipeline_*_queues",
       "owner": "Goal: Margin",

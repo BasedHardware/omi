@@ -2702,8 +2702,10 @@ def persist_processing_result_with_lifecycle(
     preserve_result=True,
 )
 @after_write('conversations')
-def create_conversation_if_absent_with_lifecycle(uid: str, conversation_data: dict) -> bool:
-    """Atomically create a conversation document if it does not already exist."""
+def create_conversation_if_absent_with_lifecycle(
+    uid: str, conversation_data: dict, *, authorize: Callable[[Any], None] | None = None
+) -> bool:
+    """Atomically create a conversation document if it does not already exist and ``authorize`` does not raise."""
     conversation_data.pop('updated_at', None)
     if 'audio_base64_url' in conversation_data:
         del conversation_data['audio_base64_url']
@@ -2718,6 +2720,8 @@ def create_conversation_if_absent_with_lifecycle(uid: str, conversation_data: di
     terminal_settled.stamp({}, conversation_data, now=datetime.now(timezone.utc), enabled=terminal_settled.serving(uid))
 
     def stage_create(transaction, data):
+        if authorize is not None:
+            authorize(transaction)
         stage_conversation_flow(transaction, {}, data)
         if '_notes_identity' in data:
             _stage_notes_identity(transaction, user_ref, data, {})

@@ -544,8 +544,13 @@ def test_purge_invalidates_custody_and_erases_intakes_before_audio(strict, purge
     assert ('users', 'synthetic', 'deleted_conversations', 'r') in strict.rows
 
 
-def test_purge_hides_a_retained_donor_with_its_tombstone(strict):
+@pytest.mark.parametrize('said', [None, 'conversation'])
+def test_purge_hides_a_retained_donor_with_its_tombstone(strict, said):
     donor = ('users', 'synthetic', 'conversations', 'donor')
+    marks = {cid: ('users', 'synthetic', 'deleted_conversations', cid) for cid in ('r', 'donor')}
+    owners = {'deleted_at': datetime(2026, 7, 1, tzinfo=timezone.utc), 'delete_scope': said}
+    if said:
+        strict.rows[marks['r']] = dict(owners)
     strict.rows[R] = {
         'recording': True,
         'status': 'completed',
@@ -555,7 +560,11 @@ def test_purge_hides_a_retained_donor_with_its_tombstone(strict):
     }
     strict.rows[donor] = {'sync_merged_into': 'r', 'v3_audio_erased': True}
     assert store.claim_audio_purge('synthetic', 'r', firestore_client=strict)
-    assert ('users', 'synthetic', 'deleted_conversations', 'donor') in strict.rows
+    # A mark that the purge writes says so, and what the delete covers. The owner's own mark stays as it is.
+    assert said is None or strict.rows[marks['r']] == owners
+    for cid in ['donor'] if said else ['r', 'donor']:
+        mark = strict.rows[marks[cid]]
+        assert mark['by_audio_purge'] is True and mark['delete_scope'] == (said or 'not_by_person')
     assert strict.rows[donor]['deleted'] is True
 
 

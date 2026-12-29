@@ -1,17 +1,20 @@
 """Restrictive lease revocation for privacy-fenced work, without resurrection."""
 
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Iterable
 from utils.observability.queue_flow_transaction import track_queue_transaction
-from database import batch_pipeline_queue_flow as flow
+from database import batch_pipeline_privacy_queries as queries, batch_pipeline_queue_flow as flow
 from google.cloud import firestore
-from database.batch_account_authority_schema import account_recording_policy_denies
+from database.batch_account_authority_schema import account_recording_policy_denies, recording_policy_denies
 from database.batch_pipeline_policy import unit_privacy_ids
 from database.batch_pipeline_privacy import (
     STRUCTURAL_REASONS,
     BatchPrivacyBlocked,
     BatchPrivacyReason,
     assert_batch_write_allowed,
+    privacy_owner_key,
 )
+from database.batch_pipeline_privacy import _assert_active_account  # pyright: ignore[reportPrivateUsage]
 from database.batch_pipeline_shadow_hook import mirror_refresh
 from database.batch_privacy_write_authority import job_privacy_conversation_ids
 
@@ -158,6 +161,127 @@ def retire_deleted_conversation_head(client: Any, namespace: str, segment_id: st
     if retired:
         mirror_refresh(namespace, touched)  # A2 shadow: no-op unless shadow mode
     return retired
+
+
+def _recording_of(job: dict) -> str | None:
+    """The recording a unit was cut from while it was live, None for a unit of no recording."""
+    return job.get('conversation_id') if (job.get('projection_binding') or {}).get('record_origin') else None
+
+
+def retire_deleted_held_units(
+    client: Any, namespace: str, uid: str, conversation_id: str, segment_ids: Iterable[str], now: float
+) -> int:
+    """Close the held units of a recording whose owner deleted what they cover; return how many.
+
+    Nothing else releases such a hold, so the units would stay ``allowance_held`` forever. They become
+    ``conversation_deleted`` dead heads, never owner-cancelled and never linked to a replay conversation. Once the
+    recording itself is deleted, ``Store.run`` refuses any write for it, so like the retirement above this one only
+    makes rows terminal and runs beside the store. The account's own erasure owns the units of a deleted account.
+
+    Their staged sound is asked to go in the same transaction: a purge of the conversation finds the units by their
+    recording, and that may live on or may have been purged before. The artifact cleanup erases it with its next pass,
+    or once a legal hold ends.
+    """
+    return _close_held_units(client, namespace, uid, segment_ids, deleted_head_update(now), {conversation_id})
+
+
+def stage_held_release(
+    transaction: Any,
+    client: Any,
+    namespace: str,
+    uid: str,
+    conversation_id: str,
+    segment_ids: Iterable[str],
+    update: dict,
+    recording: dict,
+) -> list[tuple[str, str]]:
+    """Close the held units whose text this transaction stores in a conversation of its own; return their rows.
+
+    All or none: if one of them is no longer held, nothing is staged and the caller refuses the whole write. ``update``
+    is what the store writes for a joined recording. It refuses any write for one that is erased, so this runs beside it
+    and asks what the store would: raises ``BatchPrivacyBlocked`` when the account or the ``recording`` allows no text.
+    Nothing may be read after this in the transaction.
+    """
+    keys = set(segment_ids)
+    held, hold = _read_held_units(transaction, client, namespace, uid, keys, {conversation_id, None})
+    if len(held) != len(keys):
+        return []
+    owner: list[Any] = []
+    for generation in {job.get('privacy_generation') for _, job in held}:
+        assert_batch_write_allowed(
+            client, transaction, uid, expected_generation=generation, live_user_out=owner, live=True
+        )
+    if recording_policy_denies(recording, not account_recording_policy_denies(owner[0].to_dict() or {})):
+        raise BatchPrivacyBlocked(BatchPrivacyReason.RECORDING_PRIVACY_CHANGED.value)
+    return _stage_closed(transaction, held, hold, update)
+
+
+def _close_held_units(
+    client: Any, namespace: str, uid: str, segment_ids: Iterable[str], update: dict, recordings: set[str | None]
+) -> int:
+    """Make held units terminal, lower their owner's count and have their sound erased. ``recordings``: whose units,
+    None for those of none."""
+
+    @track_queue_transaction(firestore.transactional)
+    def retire(transaction):
+        try:
+            _assert_active_account(client.collection('account_deletions').document(uid).get(transaction=transaction))
+        except BatchPrivacyBlocked:
+            return []
+        held, hold = _read_held_units(transaction, client, namespace, uid, segment_ids, recordings)
+        sound = [
+            row for reference, job in held for row in _own_sound(transaction, client, namespace, reference.id, job)
+        ]
+        closed = _stage_closed(transaction, held, hold, update)
+        due = datetime.fromtimestamp(update['privacy_blocked_at'], timezone.utc)
+        request = {'erasure_requested': True, 'cleanup_after': due, 'expires_at': firestore.DELETE_FIELD}
+        for artifact in sound:
+            transaction.update(artifact.reference, request)
+        return [*closed, *(('artifacts', artifact.id) for artifact in sound)]
+
+    touched = retire(client.transaction())
+    if touched:
+        mirror_refresh(namespace, touched)  # A2 shadow: no-op unless shadow mode
+    return sum(table == 'jobs' for table, _ in touched)
+
+
+def _own_sound(transaction: Any, client: Any, namespace: str, segment_id: str, job: dict) -> list[Any]:
+    """The unit's stored objects. A native record's audio row only lists parts of the recording's own sound."""
+    native = (job.get('projection_binding') or {}).get('native_record')
+    rows = [(row, row.to_dict() or {}) for row in queries.segment_artifacts(client, namespace, segment_id, transaction)]
+    return [
+        row
+        for row, data in rows
+        if data.get('owner_id') == job['owner_id'] and not (native and data.get('kind') == 'audio')
+    ]
+
+
+def _read_held_units(
+    transaction: Any, client: Any, namespace: str, uid: str, segment_ids: Iterable[str], recordings: set[str | None]
+) -> tuple[list[tuple[Any, dict]], Any]:
+    jobs = client.collection(f'{namespace}_jobs')
+    held = []
+    for snapshot in client.get_all([jobs.document(key) for key in segment_ids], transaction=transaction):
+        job = snapshot.to_dict() or {}
+        if (
+            job.get('owner_id') == uid
+            and job.get('state') == 'allowance_held'
+            and not job.get('local_replay_conversation_id')
+            and _recording_of(job) in recordings
+        ):
+            held.append((snapshot.reference, job))
+    holds = client.collection(f'{namespace}_allowance_holds')
+    return held, holds.document(privacy_owner_key(uid)).get(transaction=transaction)
+
+
+def _stage_closed(transaction: Any, held: list[tuple[Any, dict]], hold: Any, update: dict) -> list[tuple[str, str]]:
+    for reference, job in held:
+        flow.stage_job(transaction, job, {**job, **update})
+        transaction.update(reference, update)
+    if held and hold.exists:
+        left = max(0, int((hold.to_dict() or {}).get('held_count') or 0) - len(held))
+        transaction.update(hold.reference, {'held_count': left, 'active': left > 0})
+    return [('jobs', reference.id) for reference, _ in held]
 
 
 # The ONLY fields a fence-exempt privacy defer may write, one field per defer, no user data:

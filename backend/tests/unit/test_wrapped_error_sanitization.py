@@ -56,6 +56,7 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
             "google.cloud.firestore_v1"
         )
         google_cloud_firestore_v1.FieldFilter = MagicMock()
+        google_cloud_firestore_v1.Or = MagicMock()
         google_cloud_firestore_v1.transactional = lambda fn: fn
         google_cloud_storage = sys.modules.get("google.cloud.storage") or ModuleType("google.cloud.storage")
         google_cloud.storage = google_cloud_storage

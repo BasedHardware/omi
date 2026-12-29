@@ -4042,14 +4042,17 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         # A donor goes with the recording, so its record says the same.
         scope = (intent.to_dict() or {}).get(DELETE_SCOPE) if intent.exists else NOT_BY_PERSON
         if not intent.exists:
-            tx.set(tombstones.document(rid), {**deletion_metadata(rid, row, now), **scope_fields(scope)})
+            # Written by the purge, so its time is not the time of a delete by the owner.
+            mark = {**deletion_metadata(rid, row, now), 'by_audio_purge': True, **scope_fields(scope)}
+            tx.set(tombstones.document(rid), mark)
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}
             if not donor_intents[donor]:
                 # The donor's own deletion intent: its batch purge requires it, and handoff,
                 # live upload and merge publication refuse a tombstoned donor.
-                tx.set(tombstones.document(donor), {**deletion_metadata(donor, donor_row, now), **scope_fields(scope)})
+                mark = {**deletion_metadata(donor, donor_row, now), 'by_audio_purge': True, **scope_fields(scope)}
+                tx.set(tombstones.document(donor), mark)
             stale = _custody_clear(donor_row)
             if snapshot.exists and (stale or not (donor_row.get('deleted') and donor_row.get('v3_audio_erased'))):
                 tx.update(conversations_ref.document(donor), {**stale, 'deleted': True, 'v3_audio_erased': True})

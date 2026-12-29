@@ -56,6 +56,7 @@ from database.batch_pipeline_recovery import defer_privacy_blocked_record, quara
 from database.batch_pipeline_recovery import retire_deleted_conversation_head as retire_deleted_head
 from database.batch_pipeline_recovery import defer_privacy_blocked_overflow
 from database.guarded_scan import GuardedScan
+from database.recording_cuts import CUT_FIELDS
 from database.firestore_transaction_retry import (
     FirestoreContentionExhausted,
     run_with_transaction_contention_retry,
@@ -406,15 +407,18 @@ def held_replay_snapshot(tx: FirestoreTransaction, uid: str, conversation_id: st
             'owner_uid',
             'owner_id',
             'uid',
-            'status',
             'deleted',
             'sync_merged_into',
+            'is_locked',
             RETAINED_AT,
             'has_transcript_corrections',
             'structured.title',
             'structured.overview',
             'data_protection_level',
             'local_replay_unit_ids',
+            'private_cloud_sync_enabled',
+            'uses_custom_stt',
+            *CUT_FIELDS,
         ],
     )
 

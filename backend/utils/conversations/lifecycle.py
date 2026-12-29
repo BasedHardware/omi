@@ -21,7 +21,7 @@ import os
 import threading
 from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
@@ -210,14 +210,25 @@ def create_unadmitted_conversation(uid: str, conversation_data: dict[str, Any]) 
     return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
 
 
-def create_completed_conversation(uid: str, conversation_data: dict[str, Any], *, idempotent: bool = False) -> bool:
-    """Create a terminal intake or processing result without granting processors recreate authority."""
+def create_completed_conversation(
+    uid: str,
+    conversation_data: dict[str, Any],
+    *,
+    idempotent: bool = False,
+    authorize: Callable[[Any], None] | None = None,
+) -> bool:
+    """Create a terminal intake or processing result without granting processors recreate authority.
+
+    ``authorize`` reads in the transaction of an idempotent create, before its writes, and raises to refuse it.
+    """
     _require_status(conversation_data, ConversationStatus.completed)
     stamp_terminal_decision(
         conversation_data, path='import' if conversation_data.get('imported') else 'lifecycle_terminal'
     )
     if idempotent:
-        created = conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
+        created = conversations_db.create_conversation_if_absent_with_lifecycle(
+            uid, conversation_data, **({'authorize': authorize} if authorize else {})
+        )
     else:
         conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
         created = True
