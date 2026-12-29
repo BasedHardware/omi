@@ -2,9 +2,23 @@
 
 from __future__ import annotations
 
-from database import conversation_tombstones as tombstones, review_history
+import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+from fastapi import HTTPException
+from google.cloud import firestore
+
+from database import conversation_batch_purge_jobs as jobs, rpc_deadline
+from database import conversation_tombstones as tombstones, review_history, review_store
 from database.conversation_tombstones import DeleteScope
-from database.legal_holds import LegalHoldActive, destructive_gate_active
+from database.legal_holds import (
+    DestructiveGateTakeover,
+    DestructiveOperationInProgress,
+    LegalHoldActive,
+    LegalHoldAuthorityUnavailable,
+    destructive_gate_active,
+)
 from database.merged_sources import erased_with, merged_from
 
 
@@ -45,15 +59,54 @@ def accept_sources(uid: str, conversation_id: str, scope: DeleteScope) -> None:
         raise tombstones.SourcesUndecided(conversation_id)
 
 
+logger = logging.getLogger(__name__)
+_runner = ContextVar('review_history_runner', default=False)
+
+
+@contextmanager
+def history_runner():
+    token = _runner.set(True)
+    try:
+        yield
+    finally:
+        _runner.reset(token)
+
+
 def clear_history_and_get_scope(uid: str, conversation_id: str, sources: list[str]) -> DeleteScope | None:
-    """Use only sources claimed by this delete, including an interrupted attempt."""
+    """The caller already holds the memory gate for a cascade."""
     cascade = destructive_gate_active(uid, kind='explicit_memory_deletion')
     if not sources and not cascade:
         return None
     scope = tombstones.owner_scope(uid, conversation_id, firestore_client=tombstones.db)
     if cascade and scope in (DeleteScope.EVERYTHING, DeleteScope.WITH_MEMORIES):
-        review_history.clear(uid, {conversation_id, *sources, *erased_with(uid, conversation_id)})
+        _advance_history(uid, conversation_id, scope)
     return scope
+
+
+def _advance_history(uid, conversation_id, scope):
+    job = jobs.erasure_job_ref(tombstones.db, uid, conversation_id, collection=scope.collection)
+    cursor = {}
+    try:
+        rpc_deadline.bind_firestore_client(review_store.client())
+        with rpc_deadline.rpc_deadline(rpc_deadline.now() + 0.25):
+            prior = (job.get(field_paths=['review_history_cursor']).to_dict() or {}).get('review_history_cursor')
+        cursor = dict(prior or {})
+        cleared = review_history.clear(uid, {conversation_id}, cursor=cursor, runner=_runner.get())
+        if prior:
+            job.update({'review_history_cursor': firestore.DELETE_FIELD})
+        return bool(cleared)
+    except (LegalHoldActive, DestructiveOperationInProgress, DestructiveGateTakeover, LegalHoldAuthorityUnavailable):
+        raise
+    except review_history.ContinueHistory:
+        logger.info('event=review_history_cleanup outcome=continued')
+    except Exception as error:
+        logger.warning('event=review_history_cleanup outcome=retry error=%s', type(error).__name__)
+    try:
+        tombstones.save_history_cursor(uid, conversation_id, scope, cursor)
+    except Exception as error:
+        logger.warning('event=review_history_cleanup outcome=rearm error=%s', type(error).__name__)
+        accept(uid, conversation_id, scope)
+    return True
 
 
 def finish_history(uid: str, conversation_id: str, scope: DeleteScope) -> bool:
@@ -61,7 +114,9 @@ def finish_history(uid: str, conversation_id: str, scope: DeleteScope) -> bool:
     if tombstones.deletion_of(tombstones.db, uid, conversation_id) is None:
         return False
     try:
-        return bool(review_history.clear(uid, {conversation_id, *erased_with(uid, conversation_id)}))
+        return _advance_history(uid, conversation_id, scope)
     except LegalHoldActive:
         accept(uid, conversation_id, scope)
         return True
+    except (DestructiveOperationInProgress, DestructiveGateTakeover, LegalHoldAuthorityUnavailable) as error:
+        raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error

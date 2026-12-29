@@ -32,7 +32,11 @@ def _project_dependencies(client):
 
 def entries():
     return (
-        DriverEntry('database.review_history.clear', base={'uid': UID, 'owners': {'card'}}),
+        DriverEntry(
+            'database.review_history.clear',
+            base={'uid': UID, 'owners': {'card'}},
+            domains={'cursor': [None, {'collection': 0, 'after': 'example'}], 'runner': [False, True]},
+        ),
         DriverEntry('database.review_store.list_proposals', base={'uid': UID}),
         DriverEntry(
             'database.review_changes.list_changes',

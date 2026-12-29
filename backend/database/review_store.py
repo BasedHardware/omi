@@ -83,6 +83,8 @@ def require_enabled(uid: str | None = None) -> None:
 
 def question_owner(item: dict, source: dict) -> str | None:
     """Use structured references only. Never infer the owner from a quote or title."""
+    records = source.get('records') or {}
+    has_conversation = any(key.startswith('conversations/') for key in records)
     if item['kind'] == 'speaker':
         cid = item['speaker']['conversation_id']
         if source.get('conversation_id') != cid:
@@ -90,18 +92,21 @@ def question_owner(item: dict, source: dict) -> str | None:
     elif item['kind'] == 'task':
         evidence = item['task'].get('evidence')
         if not evidence:
-            return None if item.get('quote') else ''
+            return None if item.get('quote') or has_conversation else ''
         cid = evidence.get('conversation_id')
     else:
         ref = base_ref(item.get('source_ref') or '')
         if not ref.startswith('conversations/'):
-            return ''
+            return None if has_conversation else ''
         cid = ref.removeprefix('conversations/')
     if any(key != cid for key in task_sources(source)):
         return None
-    records = source.get('records') or {}
-    if any(key.startswith('conversations/') and key != f'conversations/{cid}' for key in records):
+    ref = base_ref(item.get('source_ref') or '')
+    if ref.startswith('conversations/') and ref != f'conversations/{cid}':
         return None
+    for key, snapshot in records.items():
+        if key != f'conversations/{cid}' or not isinstance(snapshot, dict) or snapshot.get('id', cid) != cid:
+            return None
     return cid if valid_marker_id(cid) else None
 
 

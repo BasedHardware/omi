@@ -736,7 +736,7 @@ def finish_run(
                 user = client.collection('users').document(row['uid'])
                 marker = user.collection(TOMBSTONES).document(row['conversation_id'])
                 state = marker.get(transaction=transaction).to_dict() or {}
-                if state.get('voice_pending'):
+                if state.get('voice_pending') or (state and row.get('review_history_cursor')):
                     due = current + _redrive_delay(max(1, int(row.get('attempts') or 0)))
                     transaction.update(ref, {**release, **_schedule(row, due), 'last_outcome': 'rearmed'})
                     return False

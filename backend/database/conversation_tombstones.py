@@ -622,7 +622,7 @@ def settle_audio_purge(uid: str, conversation_id: str, *, revision: str, source_
             return False
         if not set(source_list(owed.get('audio_source_ids'))) <= set(source_ids):
             return False
-        if _voice_pending(transaction, client, uid, conversation_id):
+        if owed.get('review_history_cursor') or _voice_pending(transaction, client, uid, conversation_id):
             return False
         stage_queue_rows(
             transaction,
@@ -796,6 +796,21 @@ def _voice_pending(transaction: Any, client: Any, uid: str, conversation_id: str
     return bool((marker.get(transaction=transaction).to_dict() or {}).get('voice_pending'))
 
 
+def save_history_cursor(uid: str, conversation_id: str, scope: DeleteScope, cursor: dict) -> None:
+    """Keep the next page on the existing erasure, including when a replay needs to arm it."""
+    ref = conversation_batch_purge_jobs.erasure_job_ref(db, uid, conversation_id, collection=scope.collection)
+
+    def body(transaction):
+        if deletion_of(db, uid, conversation_id, transaction=transaction) is None:
+            return
+        owed = ref.get(transaction=transaction)
+        _owe_rest(transaction, ref, owed, uid, conversation_id, [], scope)
+        previous = (owed.to_dict() or {}).get('review_history_cursor')
+        transaction.update(ref, {'review_history_cursor': cursor or previous or {'collection': 0}})
+
+    _in_transaction(db, body)
+
+
 def save_voice_pending(client: Any, uid: str, conversation_id: str, pending: list[str], previous: list[str]) -> None:
     """Keep undecided sources and their scoped retry together, even when the request ran inline."""
     marker = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
@@ -839,7 +854,7 @@ def settle_partial_erasure(uid: str, conversation_id: str, *, scope: DeleteScope
         owed = snapshot.to_dict() or {}
         if lease_held(owed) or (owed.get('retract_memories') is True and scope is not DeleteScope.WITH_MEMORIES):
             return False
-        if _voice_pending(transaction, db, uid, conversation_id):
+        if owed.get('review_history_cursor') or _voice_pending(transaction, db, uid, conversation_id):
             return False
         stage_queue_rows(
             transaction,

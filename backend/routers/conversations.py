@@ -3075,7 +3075,7 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
         firestore_client=db_client,
         wait_seconds=ACCEPTED_ERASURE_GATE_WAIT_SECONDS,
     )
-    with gate, deferred_batch_purges(uid):
+    with gate, deferred_batch_purges(uid), wider_delete.history_runner():
         _delete_conversation_under_gate(
             conversation_id,
             cleanup,
@@ -3369,7 +3369,7 @@ def erase_interrupted_delete(
     where that request asked for it.
     """
     db_client = getattr(db_client_module, 'db', None)
-    with deferred_batch_purges(uid):
+    with deferred_batch_purges(uid), wider_delete.history_runner():
         memory_service = None
         if retract_memories:
             memory_service = MemoryService(db_client=db_client)
