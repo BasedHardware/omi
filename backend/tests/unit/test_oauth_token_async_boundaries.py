@@ -168,7 +168,7 @@ def test_oauth_token_auto_enable_saves_requested_access() -> None:
                 oauth_csrf_cookie='matching-csrf-token',
             )
         )
-        oauth.enable_app.assert_called_once_with('user-1', 'app-1', True, access={'capability:chat'})
+        oauth.enable_app.assert_called_once_with('user-1', 'app-1', True, {'capability:chat'})
 
 
 def test_oauth_token_verification_keeps_the_event_loop_responsive() -> None:
