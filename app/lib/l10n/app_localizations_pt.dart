@@ -17511,6 +17511,60 @@ class AppLocalizationsPt extends AppLocalizations {
   String get cancelTrialAccept45 => 'Garantir mais 15 dias grátis';
 
   @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Seu próximo mês por $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Pagamos metade do seu próximo ano';
+
+  @override
+  String get cancelPaidSubtitle => 'Continue com o Omi Pro e mantenha todos os seus benefícios.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Quero um mês por $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Quero 6 meses grátis';
+
+  @override
+  String get cancelPaidFreeYear => '6 meses\ngrátis';
+
+  @override
+  String get cancelPaidUnitYear => 'no próximo ano de assinatura';
+
+  @override
+  String get cancelPaidUnitMonth => 'por um mês inteiro de Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Sua assinatura está paga até $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Seu mês por $price começa em $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Tudo continua disponível';
+
+  @override
+  String get cancelPaidFactBody => 'Mantenha todos os recursos do Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price em $date, depois $renewal por mês a partir de $renewalDate. Cancele quando quiser.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price pelo ano em $date, depois $renewal por ano a partir de $renewalDate. Cancele quando quiser.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Calendário do dispositivo';
 
   @override

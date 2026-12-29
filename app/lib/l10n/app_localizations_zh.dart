@@ -17174,6 +17174,60 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cancelTrialAccept45 => '再领取 15 天免费';
 
   @override
+  String cancelPaidTitleMonth(String price) {
+    return '下个月只需 $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => '下一年的费用我们承担一半';
+
+  @override
+  String get cancelPaidSubtitle => '继续使用 Omi Pro，保留现有的全部权益。';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return '以 $price 享用一个月';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => '领取 6 个月免费权益';
+
+  @override
+  String get cancelPaidFreeYear => '6 个月\n免费';
+
+  @override
+  String get cancelPaidUnitYear => '下次按年续订时享受';
+
+  @override
+  String get cancelPaidUnitMonth => '畅享整整一个月的 Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return '你已付费至 $date。';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return '只需 $price 的优惠月将于 $date 开始。';
+  }
+
+  @override
+  String get cancelPaidFact => '所有功能继续开放';
+
+  @override
+  String get cancelPaidFactBody => '保留 Omi Pro 的全部功能。';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '优惠价 $price 将于 $date 扣款，之后每月 $renewal，自 $renewalDate 起收取。可随时取消。';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '全年优惠价 $price 将于 $date 扣款，之后每年 $renewal，自 $renewalDate 起收取。可随时取消。';
+  }
+
+  @override
   String get deviceCalendarTitle => '设备日历';
 
   @override

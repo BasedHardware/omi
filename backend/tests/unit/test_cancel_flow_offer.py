@@ -120,6 +120,12 @@ def test_trial_other_reasons_get_14_more_days(group, reason):
         (_sub(metadata={offer_redemption.CANCEL_APPLIED: 'trial_extension'}), None, (), 'already_used'),
         (_sub(metadata={offer_redemption.STAY_APPLIED: '1'}), None, (), 'already_used'),
         (_sub(), _customer(**{offer_redemption.CANCEL_CLAIM: 'sub_old'}), (), 'already_used'),
+        (
+            _sub(),
+            _customer(**{offer_redemption.CANCEL_CLAIM: 'sub_1', offer_redemption.PAID_RENEWAL_CLAIM: 'quote'}),
+            (),
+            'already_used',
+        ),
         (_sub(), _customer(**{offer_redemption.STAY_CLAIM: 'sub_old'}), (), 'already_used'),
         (_sub(), None, ({'amount_refunded': 2999},), 'refund'),
         (_sub(), None, ({'amount_refunded': 0, 'disputed': True},), 'refund'),

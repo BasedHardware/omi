@@ -30483,6 +30483,90 @@ abstract class AppLocalizations {
   /// **'Claim 15 More Free Days'**
   String get cancelTrialAccept45;
 
+  /// Cancellation for paid subscribers. Headline offering the next monthly period at the one-time price.
+  ///
+  /// In en, this message translates to:
+  /// **'Your next month for {price}'**
+  String cancelPaidTitleMonth(String price);
+
+  /// Cancellation for paid subscribers. Headline for half off one annual renewal.
+  ///
+  /// In en, this message translates to:
+  /// **'Half of next year is on us'**
+  String get cancelPaidTitleYear;
+
+  /// Cancellation for paid subscribers. Introduction to keeping all Pro features.
+  ///
+  /// In en, this message translates to:
+  /// **'Stay with Omi Pro and keep everything you have.'**
+  String get cancelPaidSubtitle;
+
+  /// Cancellation for paid subscribers. Button accepting a single discounted month.
+  ///
+  /// In en, this message translates to:
+  /// **'Claim My {price} Month'**
+  String cancelPaidAcceptMonth(String price);
+
+  /// Cancellation for paid subscribers. Button accepting half off a year, equivalent to six months free.
+  ///
+  /// In en, this message translates to:
+  /// **'Claim 6 Months Free'**
+  String get cancelPaidAcceptYear;
+
+  /// Cancellation for paid subscribers. Two-line headline of the annual discount card.
+  ///
+  /// In en, this message translates to:
+  /// **'6 months\nfree'**
+  String get cancelPaidFreeYear;
+
+  /// Cancellation for paid subscribers. Annual offer caption after the six months free headline.
+  ///
+  /// In en, this message translates to:
+  /// **'on your next year'**
+  String get cancelPaidUnitYear;
+
+  /// Cancellation for paid subscribers. Monthly offer caption under the one-time price.
+  ///
+  /// In en, this message translates to:
+  /// **'for a full month of Omi Pro'**
+  String get cancelPaidUnitMonth;
+
+  /// Cancellation for paid subscribers. Access is already paid through the date shown.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re covered until {date}.'**
+  String cancelPaidTodayYear(String date);
+
+  /// Cancellation for paid subscribers. Start date of the one-time discounted month.
+  ///
+  /// In en, this message translates to:
+  /// **'Your {price} month starts {date}.'**
+  String cancelPaidTodayMonth(String price, String date);
+
+  /// Cancellation for paid subscribers. Heading confirming continued access.
+  ///
+  /// In en, this message translates to:
+  /// **'Everything stays unlocked'**
+  String get cancelPaidFact;
+
+  /// Cancellation for paid subscribers. The subscriber retains all Omi Pro features.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep all of Omi Pro.'**
+  String get cancelPaidFactBody;
+
+  /// Cancellation for paid subscribers. Monthly billing terms above acceptance. The price is for the first month, then renewal is the regular amount. Both dates and amounts are formatted.
+  ///
+  /// In en, this message translates to:
+  /// **'{price} on {date}, then {renewal}/month from {renewalDate}. Cancel anytime.'**
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate);
+
+  /// Cancellation for paid subscribers. Annual billing terms above acceptance. The price is for the first year, then renewal is the regular amount. Both dates and amounts are formatted.
+  ///
+  /// In en, this message translates to:
+  /// **'{price} for the year on {date}, then {renewal}/year from {renewalDate}. Cancel anytime.'**
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate);
+
   /// Name of the integration that reads calendars stored on this Android phone. Title on its settings page.
   ///
   /// In en, this message translates to:

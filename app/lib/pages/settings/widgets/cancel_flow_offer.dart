@@ -258,7 +258,8 @@ class CancelOfferCard extends StatelessWidget {
     this.gradient,
   });
 
-  final String previous, headline, unit, todayBody, fact, factBody;
+  final String? previous;
+  final String headline, unit, todayBody, fact, factBody;
   final FaIconData icon;
   final Gradient? gradient;
 
@@ -288,14 +289,15 @@ class CancelOfferCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: OmiSpacing.md),
-                Text(
-                  previous,
-                  style: OmiType.title3.copyWith(
-                    color: _onBanner,
-                    decoration: TextDecoration.lineThrough,
-                    decorationColor: _onBanner,
+                if (previous case final value?)
+                  Text(
+                    value,
+                    style: OmiType.title3.copyWith(
+                      color: _onBanner,
+                      decoration: TextDecoration.lineThrough,
+                      decorationColor: _onBanner,
+                    ),
                   ),
-                ),
                 // Already display-sized: it fits the card's width instead of growing with the text size.
                 MediaQuery.withNoTextScaling(
                   child: FittedBox(

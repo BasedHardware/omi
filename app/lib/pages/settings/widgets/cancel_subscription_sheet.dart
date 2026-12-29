@@ -41,7 +41,8 @@ class CancelSubscriptionFlow extends StatefulWidget {
     this.loadTestOffer,
     this.acceptTestOffer,
     this.devicePage,
-    this.paidOffer,
+    this.loadPaidOffer,
+    this.acceptPaidOffer,
   });
 
   /// Hermetic preview/test seam; production reads the retention endpoint.
@@ -53,7 +54,8 @@ class CancelSubscriptionFlow extends StatefulWidget {
 
   /// The page Check My Omi opens; tests swap in a plain page. Defaults to [DeviceSettings].
   final Widget Function()? devicePage;
-  final PaidCancelOffer? paidOffer;
+  final LoadPaidOffer? loadPaidOffer;
+  final AcceptPaidOffer? acceptPaidOffer;
 
   /// The Superwall-drawn flow for the readers it has a screen for ([SuperwallCancelPage]); this flow for
   /// everyone else, and whenever Superwall shows nothing.
@@ -69,12 +71,19 @@ class CancelSubscriptionFlow extends StatefulWidget {
 
 /// What the reader has entered so far, shared by the three steps.
 class _CancelFlow {
-  _CancelFlow({this.loadOffer, this.loadTestOffer, this.acceptTestOffer, this.devicePage, this.paidOffer});
+  _CancelFlow(
+      {this.loadOffer,
+      this.loadTestOffer,
+      this.acceptTestOffer,
+      this.devicePage,
+      required this.paidLookup,
+      this.acceptPaidOffer});
   final Future<wire.GeneratedRetentionOfferResponse?> Function()? loadOffer;
   final Future<wire.GeneratedCancelFlowOfferResponse?> Function(String? reason)? loadTestOffer;
   final Future<bool> Function(String? reason)? acceptTestOffer;
   final Widget Function()? devicePage;
-  final PaidCancelOffer? paidOffer;
+  final PaidOfferLookup paidLookup;
+  final AcceptPaidOffer? acceptPaidOffer;
   final exit = LeaveFlowExit();
   final details = TextEditingController();
   String? reason;
@@ -91,7 +100,8 @@ class _CancelSubscriptionFlowState extends State<CancelSubscriptionFlow> {
     loadTestOffer: widget.loadTestOffer,
     acceptTestOffer: widget.acceptTestOffer,
     devicePage: widget.devicePage,
-    paidOffer: widget.paidOffer,
+    paidLookup: PaidOfferLookup(context.read<UsageProvider?>()?.subscription?.subscription, widget.loadPaidOffer),
+    acceptPaidOffer: widget.acceptPaidOffer,
   );
 
   static const _reasons = [
@@ -138,7 +148,7 @@ class _CancelSubscriptionFlowState extends State<CancelSubscriptionFlow> {
     final reason = _flow.reason;
     return LeaveFlowStepScaffold(
       step: 0,
-      stepCount: _flow.paidOffer == null ? _stepCount : _stepCount + 1,
+      stepCount: _stepCount,
       title: context.l10n.whyAreYouCanceling,
       subtitle: context.l10n.cancelReasonSubtitle,
       onPopInvoked: (didPop) {
@@ -226,7 +236,7 @@ class _CancelFeedbackStep extends StatelessWidget {
 
     return LeaveFlowStepScaffold(
       step: 1,
-      stepCount: flow.paidOffer == null ? _stepCount : _stepCount + 1,
+      stepCount: _stepCount,
       title: title,
       subtitle: subtitle,
       scrollActionsWhenCramped: true,
@@ -293,6 +303,14 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
 
   /// The cancel-flow test's offer arm (`CancelFlowOfferExperiment`); the live stay offer wins if both load.
   CancelFlowTestOffer? _testOffer;
+  late final Future<PaidCancelOffer?> _paidDecision;
+  PaidCancelOffer? _paidOffer;
+
+  bool _left = false;
+
+  Subscription? _current() => mounted && !_left && !_busy && !_flow.exit.finished
+      ? context.read<UsageProvider>().subscription?.subscription
+      : null;
 
   /// Set while the subscription being cancelled is still in its free trial: the trial notice and Keep My Trial.
   late final DateTime? _trialEnd;
@@ -318,7 +336,10 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     final sub = context.read<UsageProvider>().subscription?.subscription;
     _trialEnd = cancelFlowTrialEnd(sub, DateTime.now());
     if (_trialEnd != null) _flow.trialNotice = true;
-    if (_flow.paidOffer != null) return;
+    _paidDecision = _flow.paidLookup.resolve(_current);
+    _paidDecision.then((offer) {
+      if (mounted && offer != null) setState(() => _paidOffer = offer);
+    });
     _loadOffer();
     _loadTestOffer();
   }
@@ -327,7 +348,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
   Future<void> _loadTestOffer() async {
     final reason = _flow.reason;
     final response = await (_flow.loadTestOffer ?? payment_api.getCancelFlowOffer)(reason);
-    if (!mounted || response == null) return;
+    if (response == null || await _paidDecision != null || !mounted || _left || _busy || _flow.exit.finished) return;
     final assignment = CancelFlowOfferExperiment.assignment(response);
     if (assignment == null) return;
     final (key, arm) = assignment;
@@ -370,7 +391,16 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
 
   Future<void> _loadOffer() async {
     final offer = await (_flow.loadOffer ?? payment_api.getRetentionOffer)();
-    if (!mounted || offer == null || !offer.eligible || offer.discountedAmount == null) return;
+    if (offer == null ||
+        !offer.eligible ||
+        offer.discountedAmount == null ||
+        await _paidDecision != null ||
+        !mounted ||
+        _left ||
+        _busy ||
+        _flow.exit.finished) {
+      return;
+    }
     setState(() => _offer = offer);
     PlatformManager.instance.analytics
         .track('Retention Offer Shown', properties: {'reason': _flow.reason, 'percent_off': offer.percentOff});
@@ -401,45 +431,44 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
 
   Future<void> _onCancelTapped() async {
     if (_busy || _presenting) return;
-    final paid = _flow.paidOffer;
-    if (paid != null) {
-      _presenting = true;
-      try {
+    _presenting = true;
+    try {
+      final paid = _paidOffer;
+      final trial = _testOffer;
+      if (paid != null && paid.matches(_current())) {
         await routeToPage(
             context,
             CancelOfferStep.paid(
               offer: paid,
+              reason: _flow.reason,
+              accept: _flow.acceptPaidOffer,
               onAccepted: () => _flow.exit.close(context, false),
-              onCancel: () async {
-                await _confirmCancel();
-                return _error;
-              },
+              onCancel: _cancelFromOffer,
             ));
-      } finally {
-        _presenting = false;
+      } else if (trial != null && trial.isLongerTrial) {
+        setState(() => _error = null);
+        await routeToPage(
+          context,
+          CancelTrialOfferStep(
+            offer: trial,
+            onAccept: () async {
+              await _acceptTestOffer();
+              return _error;
+            },
+            onCancel: _cancelFromOffer,
+          ),
+        );
+      } else {
+        await _confirmCancel();
       }
-      return;
+    } finally {
+      _presenting = false;
     }
-    final offer = _testOffer;
-    if (offer == null || !offer.isLongerTrial) {
-      unawaited(_confirmCancel());
-      return;
-    }
-    setState(() => _error = null);
-    routeToPage(
-      context,
-      CancelTrialOfferStep(
-        offer: offer,
-        onAccept: () async {
-          await _acceptTestOffer();
-          return _error;
-        },
-        onCancel: () async {
-          await _confirmCancel();
-          return _error;
-        },
-      ),
-    );
+  }
+
+  Future<String?> _cancelFromOffer() async {
+    await _confirmCancel();
+    return _error;
   }
 
   Future<void> _confirmCancel() async {
@@ -488,9 +517,12 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
 
     return LeaveFlowStepScaffold(
       step: 2,
-      stepCount: longerTrial || _flow.paidOffer != null ? _stepCount + 1 : _stepCount,
+      stepCount: longerTrial || _paidOffer != null ? _stepCount + 1 : _stepCount,
       title: context.l10n.justAMoment,
       subtitle: context.l10n.cancelConsequencesSubtitle,
+      onPopInvoked: (didPop) {
+        if (didPop) _left = true;
+      },
       canPop: !_busy,
       body: Column(
         children: [
@@ -622,7 +654,8 @@ class CancelTrialOfferStep extends StatelessWidget {
 
 class CancelOfferStep extends StatefulWidget {
   const CancelOfferStep._(
-      {this.guardDoubleTap = false,
+      {this.onShown,
+      this.guardDoubleTap = false,
       required this.prefix,
       required this.title,
       required this.subtitle,
@@ -634,29 +667,40 @@ class CancelOfferStep extends StatefulWidget {
 
   static Widget paid(
           {required PaidCancelOffer offer,
+          required String? reason,
+          required AcceptPaidOffer? accept,
           required VoidCallback onAccepted,
           required Future<String?> Function() onCancel}) =>
       Builder(
           builder: (context) => CancelOfferStep._(
                 guardDoubleTap: true,
                 prefix: 'cancel_paid_offer',
-                title: offer.title,
-                subtitle: 'Stay with Omi Pro and keep everything you have.',
+                onShown: () => offer.shown(reason),
+                title: offer.title(context),
+                subtitle: context.l10n.cancelPaidSubtitle,
                 body: offer.card(context),
                 terms: Text(offer.terms(context),
                     key: const ValueKey('cancel_paid_offer_price'),
                     textAlign: TextAlign.center,
                     style: OmiType.subhead.copyWith(color: OmiColors.textPrimary)),
-                acceptLabel: offer.label,
+                acceptLabel: offer.label(context),
                 onAccept: () async {
                   final failure = context.l10n.anErrorOccurredTryAgain;
-                  if (!await offer.accept()) return failure;
-                  if (context.mounted) onAccepted();
+                  final provider = context.read<UsageProvider>();
+                  if (!await offer.claim(provider.subscription?.subscription, accept)) return failure;
+                  if (!context.mounted) return null;
+                  await provider.refreshAfterCancelOffer(priceChanged: false);
+                  if (context.mounted) {
+                    OmiFeedback.confirm(context,
+                        context.l10n.cancelOfferBilledApplied(offer.price, OmiDateFormat.of(context).date(offer.due)));
+                    onAccepted();
+                  }
                   return null;
                 },
                 onCancel: onCancel,
               ));
 
+  final VoidCallback? onShown;
   final bool guardDoubleTap;
   final String prefix, title, subtitle, acceptLabel;
   final Widget body, terms;
@@ -676,6 +720,16 @@ class _CancelOfferStepState extends State<CancelOfferStep> {
   // A fast rejection can arrive between the two taps. Keep the other action available immediately.
   bool? _lastTapWasCancel;
   Timer? _doubleTapWindow;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.onShown != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onShown!();
+      });
+    }
+  }
 
   @override
   void dispose() {

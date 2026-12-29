@@ -438,6 +438,82 @@ class GeneratedCancelFlowOfferRequest {
   }
 }
 
+class GeneratedPaidRenewalOfferResponse {
+  final int? amount;
+  final String? arm;
+  final String? currency;
+  final int? due;
+  final String experiment;
+  final String? plan;
+  final String? quoteId;
+  final int? regular;
+  final int? renews;
+  final int? today;
+
+  const GeneratedPaidRenewalOfferResponse({
+    this.amount,
+    this.arm,
+    this.currency,
+    this.due,
+    this.experiment = "cancel-paid-renewal",
+    this.plan,
+    this.quoteId,
+    this.regular,
+    this.renews,
+    this.today,
+  });
+
+  factory GeneratedPaidRenewalOfferResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedPaidRenewalOfferResponse(
+      amount: _readFieldValue<int>(_readField(json, const ["amount"]), "amount", _readInt, requiredField: false, nullable: true),
+      arm: _readFieldValue<String>(_readField(json, const ["arm"]), "arm", _readString, requiredField: false, nullable: true),
+      currency: _readFieldValue<String>(_readField(json, const ["currency"]), "currency", _readString, requiredField: false, nullable: true),
+      due: _readFieldValue<int>(_readField(json, const ["due"]), "due", _readInt, requiredField: false, nullable: true),
+      experiment: _required(_readFieldValue<String>(_readField(json, const ["experiment"]), "experiment", _readString, requiredField: false, nullable: false, defaultValue: "cancel-paid-renewal"), "experiment"),
+      plan: _readFieldValue<String>(_readField(json, const ["plan"]), "plan", _readString, requiredField: false, nullable: true),
+      quoteId: _readFieldValue<String>(_readField(json, const ["quote_id"]), "quote_id", _readString, requiredField: false, nullable: true),
+      regular: _readFieldValue<int>(_readField(json, const ["regular"]), "regular", _readInt, requiredField: false, nullable: true),
+      renews: _readFieldValue<int>(_readField(json, const ["renews"]), "renews", _readInt, requiredField: false, nullable: true),
+      today: _readFieldValue<int>(_readField(json, const ["today"]), "today", _readInt, requiredField: false, nullable: true),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'amount': amount,
+      'arm': arm,
+      'currency': currency,
+      'due': due,
+      'experiment': experiment,
+      'plan': plan,
+      'quote_id': quoteId,
+      'regular': regular,
+      'renews': renews,
+      'today': today,
+    };
+  }
+}
+
+class GeneratedPaidRenewalOfferRequest {
+  final String quoteId;
+
+  const GeneratedPaidRenewalOfferRequest({
+    required this.quoteId,
+  });
+
+  factory GeneratedPaidRenewalOfferRequest.fromJson(Map<String, dynamic> json) {
+    return GeneratedPaidRenewalOfferRequest(
+      quoteId: _required(_readFieldValue<String>(_readField(json, const ["quote_id"]), "quote_id", _readString, requiredField: true, nullable: false), "quote_id"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'quote_id': quoteId,
+    };
+  }
+}
+
 class GeneratedYearlySwitchResponse {
   final int? amountDueToday;
   final String? currency;
