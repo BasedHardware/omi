@@ -71,6 +71,7 @@ def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) 
         data['transcript_segments'] = segments
     if multipart:
         data[transcript_multipart.PRIOR_FIELD] = raw_transcript
+        data['_v3_multipart_parent_id'] = snapshot.id
         if defer_multipart:
             data[DEFERRED_PARTS] = (snapshot, transcript_multipart.current_read_deadline())
     if receipt is not None:

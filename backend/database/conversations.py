@@ -449,12 +449,16 @@ def _prepare_conversation_for_write(
     uid: str,
     level: str,
     *,
+    writer: str = 'prepare',
     preserve_transcript_identity: bool = False,
     conversation_id: Optional[str] = None,
     conversation_state: Optional[Mapping[str, Any]] = None,
     allow_offload: bool = True,
     home_list_context: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
+    transcript_pointer.require_own_reference(
+        uid, conversation_id if conversation_id is not None else data.get('id'), data, writer
+    )
     data = copy.deepcopy(data)
     data.pop(home_visibility_index.FIELD, None)
     data.pop('transcription_admission', None)  # Current authenticated read evidence, never persisted.
@@ -1962,7 +1966,8 @@ def _collect_visible_conversation_page(
 
 @set_data_protection_level(data_arg_name='conversation_data')
 @prepare_for_write(
-    data_arg_name='conversation_data', prepare_func=partial(_prepare_conversation_for_write, allow_offload=False)
+    data_arg_name='conversation_data',
+    prepare_func=partial(_prepare_conversation_for_write, writer='upsert', allow_offload=False),
 )
 @after_write('conversations')
 def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
@@ -2209,7 +2214,7 @@ def _quality_processing_notes(uid: str, data: dict, existing: Mapping[str, Any])
 @set_data_protection_level(data_arg_name='conversation_data')
 @prepare_for_write(
     data_arg_name='conversation_data',
-    prepare_func=partial(_prepare_conversation_for_write, allow_offload=False),
+    prepare_func=partial(_prepare_conversation_for_write, writer='processing', allow_offload=False),
     preserve_result=True,
 )
 @after_write('conversations')
@@ -2693,7 +2698,7 @@ def persist_processing_result_with_lifecycle(
 @set_data_protection_level(data_arg_name='conversation_data')
 @prepare_for_write(
     data_arg_name='conversation_data',
-    prepare_func=partial(_prepare_conversation_for_write, allow_offload=False),
+    prepare_func=partial(_prepare_conversation_for_write, writer='create', allow_offload=False),
     preserve_result=True,
 )
 @after_write('conversations')
@@ -4036,6 +4041,7 @@ def _update_conversation_once(
         current.get('folder_user_set') or current.get('folder_id') or current.get('deleted')
     ):
         return None
+    transcript_pointer.require_own_reference(uid, conversation_id, update_data, 'update')
     changes_transcript = 'transcript_segments' in update_data
 
     if changes_transcript and transcript_multipart.is_multipart(current.get('transcript_segments')):
