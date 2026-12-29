@@ -190,7 +190,7 @@ def test_record_fallback_never_raises_on_metric_or_log_failure(monkeypatch):
         def labels(self, **_labels):
             raise RuntimeError('metric boom')
 
-    class BoomLogger:
+    class BoomLogger(logging.Logger):
         def warning(self, *_args, **_kwargs):
             raise RuntimeError('log boom')
 
@@ -201,7 +201,7 @@ def test_record_fallback_never_raises_on_metric_or_log_failure(monkeypatch):
         to_mode='degraded',
         reason='circuit_open',
         outcome='degraded',
-        log=BoomLogger(),
+        log=BoomLogger('boom'),
     )
 
 
@@ -288,18 +288,19 @@ def test_hosted_vad_fallback_reason_buckets(monkeypatch):
     import requests
     from utils.stt import vad as vad_mod
 
-    assert vad_mod._hosted_vad_fallback_reason(requests.Timeout()) == 'timeout'
-    assert vad_mod._hosted_vad_fallback_reason(httpx.TimeoutException('slow')) == 'timeout'
+    reason_of = getattr(vad_mod, '_hosted_vad_fallback_reason')
+    assert reason_of(requests.Timeout()) == 'timeout'
+    assert reason_of(httpx.TimeoutException('slow')) == 'timeout'
 
     response = requests.Response()
     response.status_code = 503
-    assert vad_mod._hosted_vad_fallback_reason(requests.HTTPError(response=response)) == 'provider_5xx'
+    assert reason_of(requests.HTTPError(response=response)) == 'provider_5xx'
 
     response429 = requests.Response()
     response429.status_code = 429
-    assert vad_mod._hosted_vad_fallback_reason(requests.HTTPError(response=response429)) == 'provider_429'
+    assert reason_of(requests.HTTPError(response=response429)) == 'provider_429'
 
-    assert vad_mod._hosted_vad_fallback_reason(RuntimeError('boom')) == 'other'
+    assert reason_of(RuntimeError('boom')) == 'other'
 
 
 def test_replay_diagnostics_are_bounded_log_values_not_metric_labels(monkeypatch, caplog):
@@ -420,3 +421,48 @@ def test_connection_lost_log_carries_bounded_transport_cause(caplog):
     assert lines[1].endswith('outcome=exhausted cause=other')
     assert lines[2].endswith('from=modulate to=parakeet reason=connection_lost outcome=exhausted cause=abnormal_close')
     assert 'private' not in caplog.text and 'ws recv closed' not in caplog.text
+
+
+def test_mode_labels_are_capped_per_process_and_known_values_survive(monkeypatch):
+    counter = FakeCounter()
+    monkeypatch.setattr(fallback_mod, 'OMI_FALLBACK_TOTAL', counter)
+    monkeypatch.setattr(fallback_mod, '_seen_modes', set())
+    monkeypatch.setattr(fallback_mod, 'MODE_LABEL_LIMIT', 3)
+
+    def emit(from_mode, to_mode):
+        fallback_mod.record_fallback(
+            component='pusher', from_mode=from_mode, to_mode=to_mode, reason='other', outcome='degraded'
+        )
+        return counter.increments[-1][0]
+
+    labels = emit('soniox', 'deepgram')
+    assert (labels['from_mode'], labels['to_mode']) == ('soniox', 'deepgram')
+    labels = emit('cache_write', 'skip')
+    assert (labels['from_mode'], labels['to_mode']) == ('cache_write', 'other')
+    # Values admitted before the cap keep their label after it is reached.
+    labels = emit('deepgram', 'soniox')
+    assert (labels['from_mode'], labels['to_mode']) == ('deepgram', 'soniox')
+    assert emit('uid-12345', 'none')['from_mode'] == 'other'
+
+
+@pytest.mark.parametrize('value,enabled', [('1', True), ('true', True), (' TRUE ', True), ('', False), ('0', False)])
+def test_stt_zero_baseline_is_opt_in(monkeypatch, value, enabled):
+    monkeypatch.setenv(fallback_mod.STT_ZERO_BASELINE_ENV, value)
+    assert fallback_mod.stt_zero_baseline_enabled() is enabled
+
+
+def test_only_backend_listen_builds_the_stt_zero_baseline():
+    import yaml
+    from pathlib import Path
+
+    charts = Path(__file__).resolve().parents[2] / 'charts'
+
+    def env_names(path: Path) -> dict[str, str]:
+        values = yaml.safe_load(path.read_text())
+        return {item['name']: str(item.get('value')) for item in values.get('env') or [] if 'name' in item}
+
+    for env in ('prod', 'dev'):
+        listen = env_names(charts / 'backend-listen' / f'{env}_omi_backend_listen_values.yaml')
+        assert listen.get(fallback_mod.STT_ZERO_BASELINE_ENV) == '1'
+        pusher = env_names(charts / 'pusher' / f'{env}_omi_pusher_values.yaml')
+        assert fallback_mod.STT_ZERO_BASELINE_ENV not in pusher

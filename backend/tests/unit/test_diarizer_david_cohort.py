@@ -19,7 +19,8 @@ def test_prepared_cohort_matches_reviewed_stage(monkeypatch, host):
     stages = json.loads((ROOT / 'config/diarization-cohort-stages.json').read_text())
     keys = tuple(key for key in stages['A'] if host == 'pusher' or not key.endswith('_UID_ALLOWLIST'))
     selected = {key: binding[key]['value'] for key in keys}
-    assert selected == {key: stages['E'][key] for key in keys}
+    # Stage F retires legacy sync diarization too.
+    assert selected == {key: stages['F'][key] for key in keys}
     assert selected == {key: manifest['gke']['pusher']['env'][key]['value'] for key in keys}
     for key, value in selected.items():
         monkeypatch.setenv(key, value)
@@ -29,11 +30,9 @@ def test_prepared_cohort_matches_reviewed_stage(monkeypatch, host):
     assert flags.enabled_for(uid)
     assert not flags.enabled_for('synthetic-outside-cohort')
     assert flags.authoritative_for(uid) == (selected['TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE'] == 'true')
-    assert flags.sync_enabled_for(uid) == (selected['TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED'] == 'true')
+    assert not flags.sync_enabled_for(uid)
     assert selected['TRANSCRIPTION_FINAL_PASS_BACKEND'] == 'pyannote'
     assert selected['HOSTED_DIARIZATION_API_URL'] == 'http://172.16.160.20/diarizer-batch'
-    assert ('TRANSCRIPTION_SHADOW_UID_ALLOWLIST' in binding) == (host == 'pusher')
-    assert binding['TRANSCRIPTION_SHADOW_PERCENT']['value'] == selected['TRANSCRIPTION_FINAL_PASS_PERCENT']
     if host == 'pusher':
         chart = yaml.load(
             (ROOT / 'backend/charts/pusher/prod_omi_pusher_values.yaml').read_text(), Loader=yaml.CSafeLoader
@@ -58,38 +57,34 @@ def test_prepared_cohort_does_not_enable_integration_or_dev():
 
 
 @pytest.mark.parametrize(
-    'stage,percent,authoritative,cap',
+    'stage,percent,authoritative',
     [
-        ('A', '0', 'false', '1'),
-        ('B', '0', 'true', '1'),
-        ('C', '1', 'true', '80'),
-        ('D', '5', 'true', '400'),
-        ('E', '5', 'true', '1200'),
+        ('A', '0', 'false'),
+        ('B', '0', 'true'),
+        ('C', '1', 'true'),
+        ('D', '5', 'true'),
+        ('E', '5', 'true'),
+        ('F', '5', 'true'),
     ],
 )
-def test_ramp_data_preserves_scope_and_capacity(monkeypatch, stage, percent, authoritative, cap):
+def test_ramp_data_preserves_scope_and_capacity(monkeypatch, stage, percent, authoritative):
     values = json.loads((ROOT / 'config/diarization-cohort-stages.json').read_text())[stage]
     for key, value in values.items():
         monkeypatch.setenv(key, value)
-    assert values['TRANSCRIPTION_FINAL_PASS_PERCENT'] == values['TRANSCRIPTION_SHADOW_PERCENT'] == percent
+    assert values['TRANSCRIPTION_FINAL_PASS_PERCENT'] == percent
     assert values['TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE'] == authoritative
-    assert values['TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS'] == cap
-    sync_audio_cap = {'D': '50', 'E': '150'}.get(stage, '10')
-    sync_request_cap = {'D': '5000', 'E': '15000'}.get(stage, '1000')
+    sync_audio_cap = {'D': '50', 'E': '150', 'F': '150'}.get(stage, '10')
+    sync_request_cap = {'D': '5000', 'E': '15000', 'F': '15000'}.get(stage, '1000')
     assert values['TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS'] == sync_audio_cap
     assert values['TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_REQUESTS'] == sync_request_cap
-    assert values['TRANSCRIPTION_SHADOW_ENABLED'] == 'true'
-    assert values['TRANSCRIPTION_SHADOW_KILL_SWITCH'] == 'false'
-    assert values['TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED'] == ('false' if stage == 'A' else 'true')
+    assert values['TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED'] == ('false' if stage in ('A', 'F') else 'true')
     uid = 'synthetic-rollout-member'
     monkeypatch.setattr(flags, 'in_rollout_cohort', lambda owner, name: owner == uid)
-    assert flags.sync_enabled_for(uid) == (stage != 'A')
-    assert values['TRANSCRIPTION_SHADOW_UID_ALLOWLIST'] == values['TRANSCRIPTION_FINAL_PASS_UID_ALLOWLIST']
+    assert flags.sync_enabled_for(uid) == (stage not in ('A', 'F'))
     assert flags.enabled_for(uid)
     if percent == '0':
         assert not flags.enabled_for('synthetic-outside-cohort')
     else:
-        assert float(cap) >= 6300 * float(percent) / 100
         assert 142 * float(percent) / 5 * 0.042 < 24
         diarizer_values = yaml.safe_load(
             (ROOT / 'backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml').read_text()
@@ -97,7 +92,8 @@ def test_ramp_data_preserves_scope_and_capacity(monkeypatch, stage, percent, aut
         scale_up_step = max(
             policy['value'] for policy in diarizer_values['behavior']['scaleUp']['policies'] if policy['type'] == 'Pods'
         )
-        assert diarizer_values['maxReplicas'] == 18
+        assert diarizer_values['maxReplicas'] == 5
         assert scale_up_step == 3
         projected_peak_replicas = 5 * float(percent) / 5
-        assert projected_peak_replicas <= 18 - 3
+        # The HPA clamps the +3 scale-up step to the C031 ceiling.
+        assert projected_peak_replicas <= diarizer_values['maxReplicas']

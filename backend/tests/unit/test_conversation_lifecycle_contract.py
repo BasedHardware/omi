@@ -1,11 +1,13 @@
 """Behavioral contract for the exclusive conversation lifecycle owner (#9516)."""
 
+import asyncio
 import copy
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
+from unittest.mock import Mock
 
 import anthropic
 import httpx
@@ -129,7 +131,7 @@ def test_ingest_sync_conversation_records_created_versus_merged(monkeypatch):
 
     created_result = lifecycle_service.ingest_sync_conversation('uid', {'status': ConversationStatus.completed.value})
     assert created_result == ({'id': 'created-row'}, True, [])
-    assert recorded == [{'created': True, 'projected_size_bucket': None}]
+    assert recorded == [{'created': True, 'projected_size_bucket': None, 'late_audio_reason': None}]
 
     recorded.clear()
     monkeypatch.setattr(
@@ -141,7 +143,18 @@ def test_ingest_sync_conversation_records_created_versus_merged(monkeypatch):
         'uid', {'status': ConversationStatus.completed.value}, candidate_id='hint'
     )
     assert merged_result == ({'id': 'merged-row'}, False, [])
-    assert recorded == [{'created': False, 'projected_size_bucket': None}]
+    assert recorded == [{'created': False, 'projected_size_bucket': None, 'late_audio_reason': None}]
+
+
+def test_ordinary_sync_creation_never_offers_a_go_pin(monkeypatch):
+    row = {'id': 'new', 'status': 'completed', 'source': 'omi', 'data_protection_level': 'standard'}
+    assign = Mock(return_value=(row, True, []))
+    monkeypatch.setattr(conversations_db, 'assign_sync_conversation', assign)
+
+    lifecycle_service.ingest_sync_conversation('uid', {'status': 'completed'})
+
+    assert 'can_pin_go_source' not in assign.call_args.kwargs
+    assert not hasattr(lifecycle_service, 'go_finalization')
 
 
 def test_lifecycle_service_allows_only_declared_transitions(lifecycle_store):
@@ -516,7 +529,8 @@ def test_processing_admission_guard_logs_a_byok_account_state_halt_by_bounded_cl
     assert 'BadRequestError' not in caplog.text
 
 
-def test_processing_admission_guard_still_rolls_back_a_byok_account_state_halt(monkeypatch, caplog):
+@pytest.mark.parametrize('failure_code', ['byok_quota', 'byok_rate_limit', 'byok_invalid_key'])
+def test_processing_admission_guard_still_rolls_back_a_byok_account_state_halt(monkeypatch, caplog, failure_code):
     _quiet_heartbeat(monkeypatch)
     caplog.set_level(logging.WARNING)
     rolled_back: list[tuple[str, str]] = []
@@ -529,7 +543,10 @@ def test_processing_admission_guard_still_rolls_back_a_byok_account_state_halt(m
 
     with pytest.raises(HTTPException):
         with lifecycle_service.processing_admission_guard('uid', 'conversation'):
-            _raise_byok_credit_exhaustion_halt()
+            try:
+                raise RuntimeError('synthetic private provider response')
+            except RuntimeError as error:
+                raise HTTPException(status_code=429, detail={'code': failure_code}) from error
 
     assert rolled_back == [('uid', 'conversation')]
     (record,) = _guard_failure_records(caplog)
@@ -537,6 +554,7 @@ def test_processing_admission_guard_still_rolls_back_a_byok_account_state_halt(m
     assert record.exc_info is None
     assert 'rolled_back=True' in record.getMessage()
     assert 'credit balance' not in caplog.text
+    assert 'synthetic private provider response' not in caplog.text
 
 
 def test_processing_admission_guard_bounds_the_rollback_failure_log_during_a_byok_halt(monkeypatch, caplog):
@@ -591,6 +609,18 @@ def test_processing_admission_guard_keeps_the_traceback_for_unexpected_failures(
     assert record.levelno == logging.ERROR
     assert record.exc_info is not None
     assert 'processor crashed' in caplog.text
+
+
+def test_processing_admission_guard_rolls_back_cancellation_to_recoverable_state(lifecycle_store, monkeypatch):
+    _quiet_heartbeat(monkeypatch)
+    lifecycle_store.put_conversation('uid', 'conversation', status=ConversationStatus.processing.value, discarded=False)
+
+    with pytest.raises(asyncio.CancelledError):
+        with lifecycle_service.processing_admission_guard('uid', 'conversation'):
+            raise asyncio.CancelledError()
+
+    assert lifecycle_store.conversation('uid', 'conversation')['status'] == ConversationStatus.in_progress.value
+    assert lifecycle_service.admit_processing('uid', 'conversation') is True
 
 
 def test_processing_admission_guard_keeps_the_traceback_for_a_generic_processing_500(monkeypatch, caplog):
@@ -667,6 +697,33 @@ def test_persist_processed_observes_only_on_first_completion(monkeypatch, lifecy
     assert observed == ['conversation']
     assert lifecycle_service.persist_processed_conversation('uid', payload) is True
     assert observed == ['conversation']
+
+
+@pytest.mark.parametrize('initial_creation', [False, True])
+def test_terminal_deferred_intake_observes_shape_only_after_enrichment(monkeypatch, lifecycle_store, initial_creation):
+    observed = []
+    monkeypatch.setattr(
+        lifecycle_service, 'observe_completed_conversation_shape', lambda uid, row: observed.append(row)
+    )
+    payload = {
+        'id': 'conversation',
+        'status': ConversationStatus.completed,
+        'source': 'desktop',
+        'deferred': True,
+        'data_protection_level': 'standard',
+    }
+    if initial_creation:
+        assert lifecycle_service.create_completed_conversation('uid', payload, idempotent=True)
+    else:
+        lifecycle_store.put_conversation('uid', 'conversation', status='processing')
+        assert lifecycle_service.persist_processed_conversation('uid', payload)
+    assert lifecycle_store.conversation('uid', 'conversation')['status'] == 'completed'
+    assert not observed
+
+    lifecycle_store.put_conversation('uid', 'conversation', status='processing', deferred=False)
+    assert lifecycle_service.persist_processed_conversation('uid', {**payload, 'deferred': False})
+    assert len(observed) == 1
+    assert observed[0]['deferred'] is False
 
 
 def test_persist_processed_survives_shape_observer_errors(monkeypatch, lifecycle_store):

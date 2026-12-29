@@ -1,36 +1,34 @@
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { getFirebaseStorage } from '@/lib/firebase/client';
+import type { useAuthFetch } from "@/hooks/useAuthToken";
 
-/**
- * Upload an image to Firebase Storage
- * @param file - The file to upload
- * @param folder - The folder path in storage (e.g., 'announcements')
- * @returns The download URL of the uploaded file
- */
-export async function uploadImage(file: File, folder: string = 'announcements'): Promise<string> {
-  const timestamp = Date.now();
-  const safeName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-  const path = `${folder}/${timestamp}_${safeName}`;
-  
-  const storageRef = ref(getFirebaseStorage(), path);
-  
-  const snapshot = await uploadBytes(storageRef, file);
-  const downloadURL = await getDownloadURL(snapshot.ref);
-  
-  return downloadURL;
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+
+export async function uploadImage(
+  fetchWithAuth: ReturnType<typeof useAuthFetch>["fetchWithAuth"],
+  file: File,
+  folder: "features" | "general"
+): Promise<string> {
+  const response = await fetchWithAuth(
+    `/api/omi/announcement-images?folder=${folder}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": file.type },
+      body: file,
+    }
+  );
+  if (!response.ok) {
+    throw new Error(`Failed to upload image (HTTP ${response.status})`);
+  }
+  return (await response.json()).url;
 }
 
-/**
- * Validate that a file is an image
- */
-export function isValidImage(file: File): boolean {
-  const validTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-  return validTypes.includes(file.type);
+export function isValidImage(file: Pick<File, "type">): boolean {
+  return IMAGE_TYPES.includes(file.type);
 }
 
-/**
- * Validate file size (default max 5MB)
- */
-export function isValidFileSize(file: File, maxSizeMB: number = 5): boolean {
+export function isValidFileSize(
+  file: File,
+  maxSizeMB = MAX_IMAGE_BYTES / (1024 * 1024)
+): boolean {
   return file.size <= maxSizeMB * 1024 * 1024;
 }

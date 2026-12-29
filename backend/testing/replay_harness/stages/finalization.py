@@ -5,7 +5,7 @@ entrypoint is routers/conversation_finalization.run_listen_finalization_job.
 Only provider and derived-effect leaves are replaced. Return-site observation
 runs in the processing worker thread and never changes product decisions.
 Completed jobs are never fabricated into queued jobs. Opaque captured transcripts
-are diagnosed from metadata without attempting decryption.
+are diagnosed from metadata unless replay decryption is explicitly enabled.
 """
 
 from contextlib import ExitStack
@@ -41,6 +41,15 @@ def return_sites(function):
     source, first = inspect.getsourcelines(function)
     tree = ast.parse(textwrap.dedent(''.join(source)))
     sites = {}
+    structure_assignment = next(
+        (
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == 'structure_inputs' for target in node.targets)
+        ),
+        None,
+    )
     for node in ast.walk(tree):
         if not isinstance(node, ast.Return):
             continue
@@ -54,17 +63,16 @@ def return_sites(function):
             'minimum, decision.discard': 'minimum_length',
             'Structured(), False': 'recovery_undecoded',
             'Structured(), True': 'recovery_rule_discard',
-            "Structured(emoji=random.choice(['🧠', '🎉'])), True": 'relevance',
+            'Structured(emoji=relevance_discard_emoji()), True': 'relevance',
             'stored': 'funded_budget',
             'deferred': 'desktop_deferred',
             'cast(Conversation, conversation)': 'custom_stt_budget',
         }.get(expression)
         if 'build_deterministic_minimum_structured' in expression:
             label = 'recovery_minimum'
-        if function.__name__ == 'process_conversation' and expression == 'conversation':
+        if structure_assignment is not None and expression == 'conversation' and node.lineno < structure_assignment:
             # Before structure generation this is the funded retry denial.
-            if first + node.lineno - 1 < function.__code__.co_firstlineno + 220:
-                label = 'funded_budget'
+            label = 'funded_budget'
         if label:
             sites[first + node.lineno - 1] = label
     return sites
@@ -84,11 +92,11 @@ class SkipObserver:
             if (
                 event == 'return'
                 and not self.cassette.calls
-                and frame.f_code.co_qualname == '_preserve_capture_on_budget_denial.<locals>.preserve_capture'
+                and frame.f_code.co_qualname == '_preserve_capture_steps.<locals>.preserve_capture'
                 and linecache.getline(frame.f_code.co_filename, frame.f_lineno).strip() == 'return captured'
             ):
                 self.skips.append('funded_budget')
-            if frame.f_code.co_qualname == '_preserve_capture_on_budget_denial.<locals>.preserve_capture':
+            if frame.f_code.co_qualname == '_preserve_capture_steps.<locals>.preserve_capture':
                 return trace
             if frame.f_code in self.sites:
                 if event == 'return' and not self.cassette.calls:
@@ -115,6 +123,10 @@ class TitlingDriver:
     async def run(self, case, environment):
         ref = seed_case(case, environment)
         row = ref.get().to_dict()
+        if getattr(environment, 'decryption', False):
+            from database import conversations
+
+            row = conversations.get_conversation(environment.replay_uid, environment.replay_cid)
         jobs = [
             doc.get().to_dict()
             for doc in environment.replay_documents

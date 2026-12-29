@@ -43,7 +43,7 @@ class ReplayEnvironment:
 
 
 @contextmanager
-def replay_environment():
+def replay_environment(runtime_env=None):
     endpoint = emulator_endpoint()
     import google.auth
     from google.cloud import firestore, storage
@@ -97,11 +97,15 @@ def replay_environment():
             'BUCKET_BATCH_PIPELINE': 'replay-staged',
             'BUCKET_PRIVATE_CLOUD_SYNC': 'replay-chunks',
             'BUCKET_AUDIO_DERIVED': 'replay-derived',
+            # Replay fixtures seed and list the regional chunk route; rollback mode (SCA-6215).
+            'AUDIO_DERIVED_CHUNKS_SKIP_ENABLED': 'false',
             'BATCH_PIPELINE_RECORD_PROTOCOL_READY': 'true',
             'RECORD_DRAIN_BATCH': '100',
             'RECORD_DRAIN_CONCURRENCY': '16',
         }
     )
+    if runtime_env is not None:
+        runtime_env.apply(settings)
     with ExitStack() as stack:
         stack.enter_context(patch.dict(os.environ, settings, clear=True))
         stack.enter_context(block_outbound_network())
@@ -154,8 +158,9 @@ def replay_environment():
         import fakeredis
         from testing.pipeline_sim.clock import VirtualClock
         from utils.other.local_storage import LocalBlob, LocalBucket, LocalStorageClient
-        from utils.other import storage as product_storage
-        from database import redis_db
+        from utils.batch_pipeline import record_wal_erasure
+        from utils.other import storage as product_storage, local_storage
+        from database import redis_db, sync_jobs
 
         scratch = Path(scope['root']) if scope else Path('/Volumes/Ephemeral/scratch')
         root = Path(
@@ -187,10 +192,14 @@ def replay_environment():
         fake_redis = fakeredis.FakeRedis(decode_responses=True)
         stack.callback(fake_redis.close)
         stack.enter_context(patch.object(product_storage, '_get_storage_client', lambda: local))
+        stack.enter_context(patch.object(local_storage, 'create_storage_client', lambda: local))
+        # The purge path can be imported before this replay scope is entered.
+        stack.enter_context(patch.object(record_wal_erasure, 'create_storage_client', lambda: local))
         # Override the import-time bucket constant if a test process previously
         # imported storage under different ambient defaults.
         stack.enter_context(patch.object(product_storage, 'private_cloud_sync_bucket', 'replay-chunks'))
         stack.enter_context(patch.object(redis_db, 'r', fake_redis))
+        stack.enter_context(patch.object(sync_jobs, 'r', fake_redis))
         environment = ReplayEnvironment(harness, local, fake_redis, VirtualClock(1_800_000_000), stack)
 
         def cleanup_replay_documents():

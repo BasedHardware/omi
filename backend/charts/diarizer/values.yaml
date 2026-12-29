@@ -1,16 +1,22 @@
 # Operator-controlled maintenance; zero replicas retains the positive-minimum HPA.
 maintenanceMode: false
+# A separately named, digest-only release with no production routing resources.
+shadowCanary: false
 # Default values for diarizer.
 # This is a YAML-formatted file.
 # Declare variables to be passed into your templates.
 
 # This will set the replicaset count more information can be found here: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
 replicaCount: 1
+# 15s preStop, then uvicorn finishes in-flight requests before SIGKILL.
+terminationGracePeriodSeconds: 120
 
 # One fixed warm Deployment in this SAME Helm release. Derives its image,
 # runtime settings and probes from the primary, so every deploy rolls both.
 warmFallback:
   enabled: false
+  # When false, the fallback Deployment remains live but must not match Services.
+  routeThroughService: true
   maxTotalReplicas: 18
   nodeSelector: {}
 
@@ -113,6 +119,8 @@ resources: {}
 autoscaling:
   # Optional Pods metric; requires a Prometheus custom-metrics adapter mapping.
   queueDepthAverageValue: null
+  # Optional external max-ready-pod metric; requires an external-metrics adapter mapping.
+  queueDepthExternalValue: null
   enabled: false
   minReplicas: 1
   maxReplicas: 100
@@ -145,6 +153,7 @@ podMonitoring:
 
 # Raise for long final-pass requests when enabling a cohort behind the ingress.
 backendConfig:
+  enabled: true
   name: diarizer-backend-config
   timeoutSeconds: 30
 
@@ -160,3 +169,18 @@ gateway:
   healthCheckPath: /health
   timeoutSeconds: 30
   connectionDrainingSeconds: 0
+
+# SCA-5987: live /v2/embedding on the batch L4 MPS clients (batch-pipeline-worker
+# liveEmbedding). One switch, percent of /v2/embedding traffic for the batch L4s:
+# 0 renders nothing new. 1-99 weights the shared-Gateway route (the Cloud Run
+# callers) between this release's -gw Service and serviceName; 100 also points
+# this release's ClusterIP Service, which the in-cluster callers (listen, pusher,
+# parakeet) use by DNS, at podSelector on targetPort, so every caller moves.
+# Plain Services cannot weight, so in-cluster callers move only at 100.
+# Rollback: 0 (both paths back to the T4 pods, which stay deployed).
+liveEmbeddingL4:
+  percent: 0
+  serviceName: ""
+  servicePort: 8080
+  podSelector: {}
+  targetPort: embedding

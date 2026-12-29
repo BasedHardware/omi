@@ -2,15 +2,79 @@
 
 from enum import StrEnum
 
-from prometheus_client import Counter, Gauge
+from prometheus_client import Counter, Gauge, Histogram
+from config.plan_catalog import allocation_limit
 from config.stt_cap_dispatch import execution_admission_configured as enabled
 from config.stt_cap_dispatch import recovery_cohort_state
 import logging
+
+from utils.observability.reasons import CloudAdmissionReason, ReasonFamily, reason_label
+
+CLOUD_ADMISSION_SHADOW = Counter(
+    'omi_cloud_admission_shadow_total',
+    'Shadow transcription allowance decisions before cloud admission enforcement',
+    ['reason'],
+)
+
+
+def record_cloud_admission_shadow(reason: str) -> None:
+    try:
+        CLOUD_ADMISSION_SHADOW.labels(
+            reason=reason_label(ReasonFamily.CLOUD_ADMISSION, reason, CloudAdmissionReason)
+        ).inc()
+    except Exception:
+        logger.warning('event=cloud_admission_shadow outcome=metric_unavailable')
+
+
+CLOUD_ADMISSION_REFUSALS = Counter(
+    'omi_cloud_admission_enrolled_refusals_total',
+    'Refusals of users enrolled in cloud admission, by reason and the answer they received',
+    ['reason', 'answer', 'scope'],
+)
+_REFUSAL_ANSWERS = frozenset({'kept_on_device', '429', 'listen_refused'})
+
+
+def record_cloud_admission_refusal(reason: str, answer: str, scope: str) -> None:
+    try:
+        CLOUD_ADMISSION_REFUSALS.labels(
+            reason=reason_label(ReasonFamily.CLOUD_ADMISSION, reason, CloudAdmissionReason),
+            answer=answer if answer in _REFUSAL_ANSWERS else 'unknown',
+            scope=scope if scope in ('named', 'percent', 'full') else 'unknown',
+        ).inc()
+    except Exception:
+        logger.warning('event=cloud_admission_refusal outcome=metric_unavailable')
+
+
+PHONE_FIRST_UPLOADS = Counter(
+    'omi_sync_phone_first_uploads_total',
+    'Sync uploads that reached the allowance decision, by plan and X-Omi-Phone-First header; retries count again',
+    ['plan', 'header'],
+)
+
+
+def record_phone_first_upload(allowance, phone_first: bool) -> None:
+    """Fleet phone-first adoption from the allowance already resolved; counts with the gate off, reads nothing.
+
+    Only Basic carries Basic's finite limit. No resolved limit (a lookup failure) is ``unknown``.
+    """
+    try:
+        limit = 0 if allowance is None else allowance.limit_seconds
+        plan = 'unknown' if limit == 0 else 'basic' if limit == allocation_limit('basic', 'transcription') else 'other'
+        PHONE_FIRST_UPLOADS.labels(plan=plan, header='present' if phone_first else 'absent').inc()
+    except Exception:
+        logger.warning('event=sync_phone_first_upload outcome=metric_unavailable')
+
 
 AUDIO_SECONDS = Counter(
     'omi_stt_cap_provider_audio_seconds',
     'Provider-accepted or cap-suppressed audio; never the legacy monthly usage counter',
     ['path', 'outcome', 'provider', 'allowance'],
+)
+BATCH_ADMISSION_STAGE_SECONDS = Histogram(
+    'omi_batch_compute_admission_stage_seconds',
+    'Admission substage wall time including executor wait; bounded stages, no identifiers',
+    ['stage'],
+    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 4, 8),
 )
 CONFIG_ERRORS = Counter('omi_stt_cap_launch_config_errors', 'Invalid subscription launch configuration', ['reason'])
 RECONCILIATION = Counter('omi_stt_cap_recovery_reconciliation', 'Held piece reconciliation transitions', ['outcome'])
@@ -51,6 +115,7 @@ class DispatchPath(StrEnum):
     EMPTY_RETRY = 'sync_empty_retry'
     MULTILINGUAL = 'sync_multilingual'
     BATCH_GPU = 'batch_gpu'
+    BATCH_INTAKE = 'batch_intake'
     BATCH_PROVIDER = 'batch_provider'
     SPEECH_REDRIVE = 'batch_speech_redrive'
     QUARANTINE = 'batch_quarantine'
@@ -63,8 +128,12 @@ class DispatchReason(StrEnum):
     BUDGET_EXHAUSTED = 'budget_exhausted'
     ALLOWANCE_UNAVAILABLE = 'allowance_unavailable'
     ACCESS_DENIED = 'access_denied'
+    # The owner is on the no-server-text list (utils.stt.server_text).
+    SERVER_TEXT_OFF = 'server_text_off'
     ENTITLED = 'entitled'
     BYOK = 'byok'
+    # Pre-rollover batch stock billed to its capture month (SCA-6157).
+    LEGACY_PERIOD = 'legacy_period'
 
 
 DISPATCH_DECISIONS = Counter(
@@ -88,7 +157,7 @@ def allowance_decision_reason(allowance) -> DispatchReason:
         if allowance.managed
         else {
             'plan_allowance_exhausted': DispatchReason.ALLOWANCE_EXHAUSTED,
-            'usage_budget_exhausted': DispatchReason.BUDGET_EXHAUSTED,
+            'unlimited_v2_backfill_day_tx_hours_cap': DispatchReason.ALLOWANCE_EXHAUSTED,
             'allowance_unavailable': DispatchReason.ALLOWANCE_UNAVAILABLE,
             'usage_invalid': DispatchReason.ALLOWANCE_UNAVAILABLE,
         }.get(allowance.reason, DispatchReason.ACCESS_DENIED)

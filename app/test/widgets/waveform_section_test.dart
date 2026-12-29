@@ -37,6 +37,34 @@ void main() {
     }
   });
 
+  for (final (seconds, labels) in [
+    (2, ['0:00', '0:01', '0:02']),
+    (4, ['0:00', '0:01', '0:03', '0:04']),
+    (3600, ['0:00', '20:00', '40:00', '1:00:00']),
+  ]) {
+    testWidgets('waveform labels are unique through $seconds seconds', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: ChangeNotifierProvider<SyncProvider>(
+            create: (_) => MockSyncProvider(),
+            child: Scaffold(
+                body: SizedBox(
+                    height: 200,
+                    child: WaveformSection(
+                      seconds: seconds,
+                      waveformData: const [0.5, 0.6],
+                      isProcessingWaveform: false,
+                      playbackState: _testPlaybackState,
+                      isPlaying: false,
+                    )))),
+      ));
+      for (final text in labels) {
+        expect(find.text(text), findsOneWidget);
+      }
+    });
+  }
+
   group('WaveformSection timer cadence', () {
     testWidgets('timer updates at 250ms intervals for reduced CPU usage', (tester) async {
       // Build the widget with required providers

@@ -13,7 +13,8 @@ Never touches another worktree. Never rewrites a pre-existing `app/.dev.env`.
 
 ## What it does
 
-- Checks Flutter on PATH is **3.44.5** (repo pin, not latest).
+- Finds the Flutter version pinned in `app/.fvmrc`: `app/.fvm/flutter_sdk`, then
+  `~/fvm/versions/<pin>`, then PATH. Stops if that version is not found.
 - Leaves `PUB_CACHE` at `$HOME/.pub-cache` (or the caller's `PUB_CACHE`) so
   worktrees share the Dart package cache.
 - Creates `backend/.venv` with **Python 3.11 via uv** (never the system 3.14).

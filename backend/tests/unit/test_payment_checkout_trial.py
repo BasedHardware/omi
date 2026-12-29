@@ -34,7 +34,13 @@ def _checkout(trial_days, existing_customer_id):
     captured = {}
 
     def create_session(
-        uid, price_id, idempotency_key, customer_id=None, promotion_code_id=None, trial_period_days=None
+        uid,
+        price_id,
+        idempotency_key,
+        customer_id=None,
+        promotion_code_id=None,
+        trial_period_days=None,
+        checkout_platform=None,
     ):
         captured['trial_period_days'] = trial_period_days
         captured['customer_id'] = customer_id
@@ -48,6 +54,7 @@ def _checkout(trial_days, existing_customer_id):
         patch.object(payment.subscription_utils, 'new_buyer_single_plan_violation', return_value=None),
         patch.object(payment, '_try_reactivate_subscription', return_value=None),
         patch.object(payment.users_db, 'get_stripe_customer_id', return_value=existing_customer_id),
+        patch.object(payment.play_subscriptions_db, 'is_play_customer', return_value=False),
         patch.object(payment.stripe_utils, 'create_subscription_checkout_session', side_effect=create_session),
     ):
         result = payment.create_checkout_session_endpoint(
@@ -72,7 +79,13 @@ def test_first_time_buyer_omi_pro_trial_through_the_single_plan_guard(monkeypatc
     captured = {}
 
     def create_session(
-        uid, price_id, idempotency_key, customer_id=None, promotion_code_id=None, trial_period_days=None
+        uid,
+        price_id,
+        idempotency_key,
+        customer_id=None,
+        promotion_code_id=None,
+        trial_period_days=None,
+        checkout_platform=None,
     ):
         captured['trial_period_days'] = trial_period_days
         captured['customer_id'] = customer_id
@@ -85,6 +98,7 @@ def test_first_time_buyer_omi_pro_trial_through_the_single_plan_guard(monkeypatc
         patch.object(payment.subscription_utils.users_db, 'get_user_valid_subscription', return_value=None),
         patch.object(payment, '_try_reactivate_subscription', return_value=None),
         patch.object(payment.users_db, 'get_stripe_customer_id', return_value=None),
+        patch.object(payment.play_subscriptions_db, 'is_play_customer', return_value=False),
         patch.object(payment.stripe_utils, 'create_subscription_checkout_session', side_effect=create_session),
     ):
         result = payment.create_checkout_session_endpoint(

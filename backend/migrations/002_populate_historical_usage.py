@@ -10,10 +10,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timezone
 
 import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import credentials
 
 # Add project root to the Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
+from database.operator_firestore import migration_firestore_client
 
 from database import user_usage as user_usage_db
 from models.conversation import Conversation
@@ -46,7 +48,7 @@ except Exception as e:
     sys.exit(1)
 
 
-db = firestore.client()
+db = migration_firestore_client(firebase_admin.get_app())
 
 
 def _decrypt_conversation_data(data: dict, uid: str) -> dict:

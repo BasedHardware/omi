@@ -1,0 +1,5 @@
+{
+  "description": "One byte after the last section.",
+  "hex": "4c4550310100000000000100803e0000000030718db17f180300020000000000010203050000",
+  "error": "trailing_bytes"
+}

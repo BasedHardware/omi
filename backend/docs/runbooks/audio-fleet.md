@@ -285,8 +285,12 @@ Listen `preStop` is `sleep 15`, termination grace 120s. Pusher calls local
 explicitly say the ALB/NEG path cuts existing WebSockets; reconnect is recovery,
 not a zero-drop drain. PDB 80% protects availability, not session continuity.
 Longer sleeps or a one-at-a-time `kubectl drain` cannot establish zero dropped
-sessions. **No evict/delete/Helm pod-template rollout on active sessions.** Cordon only
+sessions. **No evict/delete on active sessions during a node evacuation.** Cordon only
 prevents scheduling; it does not drain admission or migrate existing sessions.
+Routine Listen releases are separate: an image or pod-template roll through the
+deployer may run in place at any hour (R-20261101-08, David's 2026-12-18 decision on
+SCA-2225; roll 50361844434 at fb450eb35 showed zero LB 5xx and zero terminal audio
+loss). Clients reconnect, and that reconnect is the accepted recovery for a roll.
 
 Required sequence:
 
@@ -414,6 +418,10 @@ reverify both named addresses and their Gateway Programmed conditions immediatel
 before deployment. Preserve the `/parakeet` prefix. Switch listen, all four Cloud
 Run services and pusher in both environments in one caller commit. Deploy through
 `gcp_backend.yml`, `gcp_backend_listen_helm.yml` and `gcp_backend_pusher.yml`.
+Status 2026-11-05: the dev Gateway VIP was deleted, so the dev half of this
+switch is unavailable until the Gateway is reinstalled and requalified; dev
+callers run on the legacy Ingress endpoints (see
+[internal-gateway-callers](../internal-gateway-callers.md)).
 
 Use [internal-gateway README](../../charts/internal-gateway/README.md)'s route
 installation/verification helpers. Require Accepted/ResolvedRefs, Attached policies,

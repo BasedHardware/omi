@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import DEFAULT, MagicMock
 
 import pytest
 from utils.conversations.relevance_rules import RULES_VERSION
@@ -212,10 +212,21 @@ def test_stale_processor_result_cannot_rehide_restored_review(monkeypatch):
         def set(self, ref, data, merge=False):
             ref.written = dict(data)
 
+        def update(self, ref, data):
+            from google.cloud.firestore_v1._helpers import DocumentExtractorForUpdate
+
+            ref.written = DocumentExtractorForUpdate(data).set_fields
+
     ref = _Ref()
     transaction = _Transaction()
     db = MagicMock()
     db.collection.return_value.document.return_value.collection.return_value.document.return_value = ref
+    # The conversation was not deleted: persisting reads an absent deletion marker.
+    absent = MagicMock()
+    absent.document.return_value.get.return_value.exists = False
+    db.collection.return_value.document.return_value.collection.side_effect = lambda name: (
+        absent if name == 'deleted_conversations' else DEFAULT
+    )
     db.transaction.return_value = transaction
     monkeypatch.setattr(conversations, 'db', db)
     monkeypatch.setattr(conversations.firestore, 'transactional', lambda fn: fn)
@@ -408,7 +419,9 @@ def test_restored_jev_discard_survives_reassessment_persist(monkeypatch):
 
     assert conversations.persist_processing_result_with_lifecycle('u', payload) is True
 
-    assert db.transactions[-1].merges == [(('users', 'u', 'conversations', 'restored'), True)]
+    assert len(db.transactions[-1].updates) == 1
+    assert db.transactions[-1].updates[0][0] == ('users', 'u', 'conversations', 'restored')
+    assert db.transactions[-1].merges == []
     stored = db.rows[('users', 'u', 'conversations', 'restored')]
     assert stored['relevance_decision']['decided_by'] == 'user'
     assert stored['relevance_decision']['verdict'] == 'keep'

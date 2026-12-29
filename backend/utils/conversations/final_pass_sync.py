@@ -6,6 +6,7 @@ import time
 import math
 import os
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from database.redis_db import create_bounded_redis_client
@@ -20,7 +21,7 @@ from utils.stt.sync_speaker_evidence import collect_speaker_audio
 
 logger = logging.getLogger(__name__)
 
-# Cloud Run runs one Python worker per instance. Refuse rather than queue;
+# Refuse rather than queue when the instance slot is occupied;
 # the shared hourly reservation additionally bounds a horizontally scaled fleet.
 _slots = threading.BoundedSemaphore(1)
 _RESERVE_SCRIPT = """
@@ -72,13 +73,21 @@ def _skipped_budget():
     return None, {'outcome': 'skipped_budget'}
 
 
-def run_sync_final_pass(uid, audio, words, segments, cache, *, scope, owner_reserved):
-    if not _slots.acquire(blocking=False):
-        return _skipped_budget()
+@contextmanager
+def _final_pass_slot():
+    acquired = _slots.acquire(blocking=False)
     try:
-        return _run_sync_final_pass(uid, audio, words, segments, cache, scope=scope, owner_reserved=owner_reserved)
+        yield acquired
     finally:
-        _slots.release()
+        if acquired:
+            _slots.release()
+
+
+def run_sync_final_pass(uid, audio, words, segments, cache, *, scope, owner_reserved):
+    with _final_pass_slot() as acquired:
+        if not acquired:
+            return _skipped_budget()
+        return _run_sync_final_pass(uid, audio, words, segments, cache, scope=scope, owner_reserved=owner_reserved)
 
 
 def _run_sync_final_pass(uid, audio, words, segments, cache, *, scope, owner_reserved):

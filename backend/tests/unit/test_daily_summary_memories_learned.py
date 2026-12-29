@@ -276,6 +276,7 @@ def _drive_day_summary_endpoint(monkeypatch, memories_learned):
     monkeypatch.setattr(
         users_router.conversations_db, 'get_conversations', lambda *a, **k: [{'id': 'c1', 'is_locked': False}]
     )
+    monkeypatch.setattr(users_router.recap_window, 'app_cards', lambda _uid, rows: rows)
     monkeypatch.setattr(users_router, 'deserialize_conversations', lambda data: [object()])
     # The endpoint owns the memory read and hands it to the generator; stub the
     # read at that seam and let the fake generator echo it back, so the test
@@ -293,7 +294,9 @@ def _drive_day_summary_endpoint(monkeypatch, memories_learned):
         }
 
     monkeypatch.setattr(users_router, 'generate_comprehensive_daily_summary', _fake_generate)
-    monkeypatch.setattr(users_router.daily_summaries_db, 'create_daily_summary', lambda uid, data: 'sum-1')
+    monkeypatch.setattr(
+        users_router.daily_summaries_db, 'create_daily_summary', lambda uid, data: sent.update(stored=data) or 'sum-1'
+    )
     monkeypatch.setattr(
         users_router, 'send_notification', lambda uid, title, body, data, tokens=None: sent.update(data=data, body=body)
     )
@@ -327,6 +330,12 @@ def test_day_summary_push_carries_the_block_when_memories_were_learned(monkeypat
     # Older clients read `text`; it must be exactly what it was before the block existed.
     assert sent['data']['text'] == 'You had 1 conversation today.'
     assert sent['body'] == 'You had 1 conversation today.'
+
+
+def test_day_summary_test_endpoint_records_coverage(monkeypatch):
+    # An unmarked recap is read as covering everything before it: later-syncing recordings would be lost.
+    sent = _drive_day_summary_endpoint(monkeypatch, [])
+    assert sent['stored']['coverage_basis'] == users_router.recap_window.COVERAGE_BASIS
 
 
 def test_day_summary_push_omits_the_block_when_nothing_was_learned(monkeypatch):

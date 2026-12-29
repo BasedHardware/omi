@@ -1,10 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:omi/pages/onboarding/wrapper.dart';
 import 'package:omi/services/experiments/onboarding_setup_rating_prompt.dart';
 
-// The setup page is flag-gated and fail-closed: off, slow, missing or erroring flag reads all
-// leave the onboarding flow exactly as it was (knowledge graph -> completion screen).
+// The in-app review prompt is fail-closed.
 
 void main() {
   test('flag key is the registered PostHog key', () {
@@ -34,18 +32,5 @@ void main() {
       await OnboardingSetupRatingPromptGate.isEnabled(readFlag: (_) => Future.error(StateError('no sdk'))),
       isFalse,
     );
-  });
-
-  test('flag off skips the setup page: knowledge graph goes straight to the completion screen', () {
-    expect(
-      OnboardingProgressStepsForTest.stepAfterKnowledgeGraph(setupPageEnabled: false),
-      OnboardingProgressStepsForTest.completePage,
-    );
-    expect(
-      OnboardingProgressStepsForTest.stepAfterKnowledgeGraph(setupPageEnabled: true),
-      OnboardingProgressStepsForTest.setupPage,
-    );
-    expect(OnboardingProgressStepsForTest.steps, isNot(contains(OnboardingProgressStepsForTest.setupPage)),
-        reason: 'the setup page is transitional: no progress dot, no back, not a resume point');
   });
 }

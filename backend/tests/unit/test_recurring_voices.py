@@ -158,7 +158,7 @@ def test_transaction_fences_concurrent_optout_source_change_and_deletion(store):
     assert store.rows == previous
     store.rows[('users', 'u', 'conversations', 'c1')].pop('deleted')
     speaker_auto_enroll.update_privacy('u', {'save_other_voice_profiles': False}, firestore_client=store)
-    assert store.rows[('users', 'u')][db.INDEX] == {}
+    assert store.rows[('users', 'u')][db.INDEX] is None
     assert ('users', 'u', db.COLLECTION, next(iter(previous[('users', 'u')][db.INDEX]))) not in store.rows
     assert db.learn('u', conversation, CENTROIDS, PRINTS, expected, firestore_client=store) == {}
 
@@ -209,6 +209,25 @@ def test_kill_switch_and_percent_are_nested_under_batch_admission(monkeypatch):
     monkeypatch.setenv('SPEAKER_RECURRING_PERCENT', '100')
     monkeypatch.setenv('SPEAKER_RECURRING_VOICES_ENABLED', 'false')
     assert not flags.recurring_enabled_for('u', batch)
+
+
+def test_resolved_batch_binding_keeps_admission_without_reopening_audio_units(monkeypatch):
+    from types import SimpleNamespace
+
+    resolved = [SimpleNamespace(speaker_id_scope='final:batch:conversation:c1', provider_speaker=None)]
+    assert flags.recurring_enabled_for('u', resolved)
+    assert not flags.final_pass_enabled_for('u', resolved)
+    for name, value in [
+        ('BATCH_FINAL_PASS_ENABLED', 'false'),
+        ('BATCH_FINAL_PASS_PERCENT', '0'),
+        ('BATCH_FINAL_PASS_PERCENT', 'nan'),
+        ('SPEAKER_RECURRING_VOICES_ENABLED', 'false'),
+        ('SPEAKER_RECURRING_PERCENT', '0'),
+        ('BATCH_CONVERSATION_SPEAKERS_ENABLED', 'false'),
+    ]:
+        with monkeypatch.context() as current:
+            current.setenv(name, value)
+            assert not flags.recurring_enabled_for('u', resolved)
 
 
 def test_near_misses_are_suggestions_never_names():

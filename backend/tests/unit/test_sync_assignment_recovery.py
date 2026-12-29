@@ -6,23 +6,18 @@ ones; only a genuine difference is a mismatch.
 """
 
 from copy import deepcopy
-import json
-import sys
-from unittest.mock import MagicMock
 
-from starlette.datastructures import UploadFile
 
 from google.api_core.exceptions import InvalidArgument
 import pytest
 
 from database import sync_ledger
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from tests.unit.test_sync_cloud_tasks import _load_sync_router_for_fast_path
 from tests.unit.test_sync_cross_job_assignment import chunk, conversations, intake
 from utils.sync.assignment import auto_mergeable, capture_mismatch
 from utils.sync.live_overlap import compatible_capture
 from utils.sync.assignment_errors import SyncAssignmentConflict
-from utils.sync.pipeline import _firestore_error_class
+from utils.sync.legacy_segment_core import _firestore_error_class
 
 _ALL_TOKENS = {
     'none',
@@ -243,45 +238,6 @@ def test_ledger_has_no_permanent_segment_guard():
     assert not hasattr(sync_ledger, 'quarantine_sync_segment')
 
 
-@pytest.fixture
-def admission_router():
-    module, saved, jobs, bytes_io, _, _ = _load_sync_router_for_fast_path()
-    try:
-        yield module, jobs, bytes_io
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
-async def test_paused_persistence_upload_keeps_the_retaining_contract_before_dispatch(admission_router, caplog):
-    module, jobs, bytes_io = admission_router
-    module.claim_sync_content = MagicMock(
-        return_value={'outcome': 'capped', 'failure_key': 'persistent_persistence', 'retry_after': 3600}
-    )
-    module.start_background_task = MagicMock()
-    response = await module.sync_local_files_v2(
-        files=[UploadFile(filename='synthetic.opus', file=bytes_io(b'synthetic'))],
-        uid='test-uid',
-    )
-    assert response.status_code == 202
-    assert json.loads(response.body)['status'] == 'failed'
-    module.mark_job_failed.assert_called_once()
-    assert module.mark_job_failed.call_args.kwargs['reason_code'] == 'sync_repeat_failure_paused'
-    module.enqueue_sync_job.assert_not_called()
-    module.start_background_task.assert_not_called()
-    jobs.mark_job_completed.assert_not_called()
-    event = next(r.message for r in caplog.records if 'event=sync_repeat_failure_cap' in r.message)
-    assert 'outcome=paused' in event and 'failure_key=persistent_persistence' in event
-    assert 'quarantined' not in event and 'test-uid' not in event
-
-
 def test_batch_explicit_live_target_missing_holds_and_replays_after_live_create():
     store = StrictFirestore()
     incoming = dict(chunk('batch-anchor', 1000), _batch_require_live_target=True)
@@ -303,3 +259,27 @@ def test_missing_live_target_keeps_legacy_fallback_without_batch_marker():
     store = StrictFirestore()
     result, created, _ = intake(store, chunk('wal', 1000), target_id='live')
     assert result['id'] == 'wal' and created
+
+
+@pytest.mark.parametrize('target', [False, True])
+def test_v3_landing_time_commits_with_assigned_speech_and_exact_retry_preserves_it(target):
+    # Custom v3 lock timing counts from this stamp; a reconcile can run before the post-commit re-arm,
+    # so the assignment transaction itself must write it, and only when speech lands.
+    store = StrictFirestore()
+    target_id = None
+    if target:
+        target_id = 'existing'
+        intake(store, dict(chunk(target_id, 1000), recording=True))
+        _row(store, target_id).pop('v3_speech_landed_at', None)
+    incoming = dict(chunk('batch', 1060), recording=True)
+    first, _, speech = intake(store, incoming, target_id=target_id)
+    stamp = _row(store, first['id'])['v3_speech_landed_at']
+    assert speech and stamp
+    retried, _, speech = intake(store, incoming, target_id=target_id)
+    assert not speech and _row(store, first['id'])['v3_speech_landed_at'] == stamp
+
+
+def test_assignment_without_a_recording_writes_no_landing_time():
+    store = StrictFirestore()
+    first, _, speech = intake(store, chunk('batch', 1060))
+    assert speech and 'v3_speech_landed_at' not in _row(store, first['id'])

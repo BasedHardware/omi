@@ -9,6 +9,14 @@ import pytest
 from utils.stt import soniox_batch as module
 from config.prerecorded_stt import PrerecordedSTTConfigurationError
 
+# Keep the real allowance observation path, but pay its demonstrated first-use
+# imports during collection rather than inside the measured provider call.
+# observe_request intentionally keeps these imports lazy for serving startup.
+from utils.byok import get_byok_uid as _get_byok_uid  # noqa: F401
+from utils.stt.allowance_session import current as _allowance_session_current  # noqa: F401
+from utils.stt.allowance_watch import observe_request as _observe_request  # noqa: F401
+from utils.stt_cap_dispatch import customer_funded as _customer_funded  # noqa: F401
+
 FILE = '11111111-1111-4111-8111-111111111111'
 TRANSCRIPTION = '22222222-2222-4222-8222-222222222222'
 TRANSCRIPT = {
@@ -24,6 +32,13 @@ TRANSCRIPT = {
 
 def client(handler):
     return lambda **kwargs: httpx.Client(transport=httpx.MockTransport(handler), **kwargs)
+
+
+@pytest.fixture(autouse=True)
+def empty_deferred_cleanup():
+    module._DEFERRED_CLEANUP.clear()
+    yield
+    module._DEFERRED_CLEANUP.clear()
 
 
 @pytest.fixture
@@ -162,6 +177,37 @@ def test_deadline_bounds_polling_without_resubmission(key):
     assert calls.count('POST') == 2 and calls.count('GET') < 60
 
 
+def test_an_earlier_bound_ends_the_call_and_the_poll_interval_is_the_callers(key):
+    now, calls, naps = [0], [], []
+
+    def handler(request):
+        calls.append(request.method)
+        if request.method == 'DELETE':
+            return httpx.Response(204)
+        if request.url.path == '/v1/files':
+            return httpx.Response(201, json={'id': FILE})
+        return httpx.Response(
+            201 if request.method == 'POST' else 200, json={'id': TRANSCRIPTION, 'status': 'processing'}
+        )
+
+    def sleep(seconds):
+        naps.append(seconds)
+        now[0] += seconds
+
+    with pytest.raises(module.SonioxBatchError) as error:
+        module.transcribe(
+            b'synthetic',
+            5,
+            client_factory=client(handler),
+            clock=lambda: now[0],
+            sleep=sleep,
+            until=3,
+            poll_seconds=0.5,
+        )
+    assert error.value.kind == 'timeout' and now[0] == 3
+    assert naps == [0.5] * 6 and calls.count('POST') == 2
+
+
 def test_missing_key_refuses_before_http(monkeypatch):
     monkeypatch.delenv('SONIOX_API_KEY', raising=False)
     monkeypatch.setenv('BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED', 'true')
@@ -206,3 +252,133 @@ def test_provider_ids_cannot_escape_authenticated_path(key):
     with pytest.raises(module.SonioxBatchError):
         module.transcribe(b'synthetic', 5, client_factory=client(handler))
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize('stage', ['upload', 'create', 'poll', 'transcript'])
+def test_prerecorded_failover_stops_at_first_rate_limit(key, stage):
+    calls = []
+
+    def handler(request):
+        if request.method == 'DELETE':
+            return httpx.Response(204)
+        operation = (
+            'upload'
+            if request.url.path == '/v1/files'
+            else (
+                'create'
+                if request.method == 'POST'
+                else 'transcript' if request.url.path.endswith('/transcript') else 'poll'
+            )
+        )
+        calls.append(operation)
+        if operation == stage:
+            return httpx.Response(429)
+        if operation == 'upload':
+            return httpx.Response(201, json={'id': FILE})
+        if operation == 'create':
+            return httpx.Response(201, json={'id': TRANSCRIPTION, 'status': 'queued'})
+        return httpx.Response(200, json={'status': 'completed'})
+
+    with pytest.raises(module.SonioxBatchError) as raised:
+        module.transcribe(
+            b'synthetic',
+            5,
+            language='en',
+            failover=True,
+            retry_rate_limits=False,
+            client_factory=client(handler),
+            sleep=lambda _: None,
+        )
+    assert raised.value.kind == 'rate_limited'
+    assert calls.count(stage) == 1
+
+
+def test_refused_transcription_delete_is_retried_by_the_next_call(key, caplog):
+    calls, refuse = [], [True]
+
+    def handler(request):
+        calls.append((request.method, request.url.path))
+        if request.method == 'DELETE':
+            if request.url.path.startswith('/v1/transcriptions/') and refuse[0]:
+                return httpx.Response(429)
+            return httpx.Response(204)
+        if request.url.path == '/v1/files':
+            return httpx.Response(201, json={'id': FILE})
+        if request.method == 'POST':
+            return httpx.Response(201, json={'id': TRANSCRIPTION, 'status': 'completed'})
+        return httpx.Response(200, json=TRANSCRIPT)
+
+    module.transcribe(b'synthetic', 5, client_factory=client(handler), sleep=lambda _: None)
+    assert list(module._DEFERRED_CLEANUP) == [f'/transcriptions/{TRANSCRIPTION}']
+    assert 'outcome=failed http_status=429' in caplog.text
+    refuse[0], calls[:] = False, []
+    module.transcribe(b'synthetic', 5, client_factory=client(handler), sleep=lambda _: None)
+    assert calls.count(('DELETE', f'/v1/transcriptions/{TRANSCRIPTION}')) == 2
+    assert not module._DEFERRED_CLEANUP
+
+
+@pytest.mark.parametrize(
+    'result,duration,reported_ms,expected',
+    [
+        ('completed', 5, 4250, ('billable', 4.25)),
+        ('completed', 300, 299500, ('billable', 299.5)),
+        ('completed', 300, 10**400, ('billable', 300)),
+        ('transcript_unavailable', 5, 4250, ('billable', 4.25)),
+        ('poll_unavailable', 5, None, ('unknown', 5)),
+        ('failed', 5, None, None),
+        ('rejected', 5, None, None),
+    ],
+)
+def test_long_finish_billing_at_soniox_attempt_boundary(key, monkeypatch, result, duration, reported_ms, expected):
+    from utils.stt import long_finish_metrics
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+
+    def handler(request):
+        path = request.url.path
+        if request.method == 'DELETE':
+            return httpx.Response(204)
+        if path == '/v1/files':
+            return httpx.Response(201, json={'id': FILE})
+        if request.method == 'POST':
+            if result == 'rejected':
+                return httpx.Response(429)
+            return httpx.Response(201, json={'id': TRANSCRIPTION, 'status': 'queued'})
+        if path.endswith('/transcript'):
+            if result == 'transcript_unavailable':
+                return httpx.Response(429)
+            return httpx.Response(200, json=TRANSCRIPT)
+        if result == 'poll_unavailable':
+            return httpx.Response(429)
+        status = 'error' if result == 'failed' else 'completed'
+        return httpx.Response(200, json={'status': status, 'audio_duration_ms': reported_ms})
+
+    billable = long_finish_metrics.AUDIO.labels('soniox', 'initial', 'billable')
+    unknown = long_finish_metrics.AUDIO.labels('soniox', 'initial', 'unknown')
+    before = billable._value.get(), unknown._value.get()
+    with long_finish_metrics.attempt_scope('initial'):
+        options = {'client_factory': client(handler), 'retry_rate_limits': False, 'failover': True}
+        if result == 'completed':
+            module.transcribe(b'fixture', duration, **options)
+        else:
+            with pytest.raises(module.SonioxBatchError):
+                module.transcribe(b'fixture', duration, **options)
+    for label, counter, starting in zip(('billable', 'unknown'), (billable, unknown), before):
+        assert counter._value.get() - starting == (expected[1] if expected and expected[0] == label else 0)
+
+
+def test_sync_admission_refusal_cleans_upload_without_paid_post_or_retry(key, monkeypatch):
+    calls = []
+
+    def refuse(*args):
+        raise module.AdmissionRefused('funds')
+
+    def handler(request):
+        calls.append((request.method, request.url.path))
+        return httpx.Response(201, json={'id': FILE}) if request.method == 'POST' else httpx.Response(204)
+
+    monkeypatch.setattr(module, 'before_post', refuse)
+    with pytest.raises(module.SonioxBatchError) as caught:
+        module.transcribe(b'synthetic', 5, failover=True, client_factory=client(handler), sleep=pytest.fail)
+    assert caught.value.kind == 'admission_refused' and not caught.value.submitted
+    assert calls == [('POST', '/v1/files'), ('DELETE', f'/v1/files/{FILE}')]

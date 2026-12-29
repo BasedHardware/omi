@@ -1,0 +1,50 @@
+-- Daily Bluetooth link-readiness outcomes by platform, firmware, and app build.
+-- Substitute full UTC-day bounds [start_utc, end_utc) (both UTC midnights).
+-- `properties.day` is the device-local YYYY-MM-DD observation date; compare its calendar
+-- date against the bounds rather than event arrival time.
+-- Rows without `properties.secure_link_outcomes` did not exercise link-readiness checks on
+-- that device-day (expected on older builds and firmware) and are excluded here rather than
+-- treated as zero failures. Includes 0-connected-second device-days so repeated refusal or
+-- stale-key loops remain visible even when no session connected that day.
+SELECT
+    platform,
+    firmware,
+    build,
+    uniqExact(person_id) AS users,
+    count() AS device_days,
+    sum(admitted) AS admitted,
+    sum(stale_key) AS stale_key,
+    sum(refused) AS refused,
+    sum(cancelled) AS cancelled,
+    sum(timeout) AS timeout,
+    sum(failed) AS failed,
+    sum(features_unreadable) AS features_unreadable,
+    max(max_admit_s) AS max_seconds_to_admit,
+    quantileExact(0.95)(max_admit_s) AS p95_max_seconds_to_admit
+FROM (
+    SELECT
+        person_id,
+        toString(properties.$os) AS platform,
+        coalesce(nullIf(toString(properties.firmware), ''), 'unknown') AS firmware,
+        coalesce(
+            if(JSONLength(toString(properties.day_app_build)) = 1, JSONExtractString(toString(properties.day_app_build), 1), NULL),
+            nullIf(toString(properties.emission_app_build), ''),
+            'unknown'
+        ) AS build,
+        JSONExtractInt(toString(properties.secure_link_outcomes), 'admitted') AS admitted,
+        JSONExtractInt(toString(properties.secure_link_outcomes), 'stale_key') AS stale_key,
+        JSONExtractInt(toString(properties.secure_link_outcomes), 'refused') AS refused,
+        JSONExtractInt(toString(properties.secure_link_outcomes), 'cancelled') AS cancelled,
+        JSONExtractInt(toString(properties.secure_link_outcomes), 'timeout') AS timeout,
+        JSONExtractInt(toString(properties.secure_link_outcomes), 'failed') AS failed,
+        JSONExtractInt(toString(properties.secure_link_outcomes), 'features_unreadable') AS features_unreadable,
+        toInt64OrNull(toString(properties.max_seconds_to_admit)) AS max_admit_s
+    FROM events
+    WHERE event = 'Mobile Device Health Daily'
+        AND properties.secure_link_outcomes IS NOT NULL
+        AND toDate(toString(properties.day)) >= toDate(toDateTime('{start_utc}', 'UTC'))
+        AND toDate(toString(properties.day)) < toDate(toDateTime('{end_utc}', 'UTC'))
+)
+GROUP BY platform, firmware, build
+ORDER BY platform, firmware, build
+LIMIT 1000

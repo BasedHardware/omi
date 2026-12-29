@@ -8,14 +8,17 @@ import uuid
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from config.capture_retention import RETAINED_AT
+from database.firestore_read_origin import read_origin
 from database._client import run_transactional
 
 CLAIM_SECONDS = 360
 BACKOFF_SECONDS = 3600
 PAGE_SIZE = 64
-ROW_FIELDS = ('status', 'finished_at', 'record_audio_closed', 'record_audio_partial', 'record_lane_owner')
+ROW_FIELDS = ('status', 'finished_at', 'record_audio_closed', 'record_audio_partial', 'record_lane_owner', RETAINED_AT)
 
 
+@read_origin('job:record_seal_worker:pending_page')
 def pending_page(client, namespace, *, horizon, after=None, limit=PAGE_SIZE):
     """Stable oldest-finish keyset; never scan the closed conversation history."""
     collection = client.collection(f'{namespace}_jobs')
@@ -45,7 +48,8 @@ def conversation_ref(client, job):
 
 def is_debt(row):
     return (
-        row.get('status') == 'completed'
+        RETAINED_AT not in row
+        and row.get('status') == 'completed'
         and row.get('record_lane_owner') in {'batch_live_v1', 'batch_sync_v1'}
         and not row.get('record_audio_closed')
         and not row.get('record_audio_partial')

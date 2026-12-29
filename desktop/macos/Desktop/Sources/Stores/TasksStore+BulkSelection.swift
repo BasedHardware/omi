@@ -203,11 +203,6 @@ extension TasksStore {
         guard isCurrent(lease) else { return .ownerChanged }
       }
     }
-    if !removesEveryLocalTask, !scores.isEmpty {
-      Task { @MainActor [weak self] in
-        await self?.syncScoresToBackend(lease: lease)
-      }
-    }
     return .committed
   }
 }

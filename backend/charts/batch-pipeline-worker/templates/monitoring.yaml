@@ -9,8 +9,20 @@ spec:
     matchLabels:
       app.kubernetes.io/name: batch-pipeline-worker
       app.kubernetes.io/instance: {{ .instance.name }}
+  targetLabels:
+    fromPod:
+      - {from: service_name, to: service_name}
+      - {from: omi_image_revision, to: revision}
   endpoints:
-    - {port: http, path: /metrics, interval: 15s}
+    - port: http
+      path: /metrics
+      interval: {{ .Values.podMonitoring.interval | default "15s" }}
+      {{- with .Values.podMonitoring.dropMetrics }}
+      metricRelabeling:
+        - action: drop
+          sourceLabels: [__name__]
+          regex: {{ . | quote }}
+      {{- end }}
 {{- end }}
 {{- end }}
 {{- if and .Values.enabled .Values.podMonitoring.enabled }}

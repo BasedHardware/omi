@@ -4,29 +4,23 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/backend/schema/transcript_segment.dart';
 
 enum PowerCycleSubState { waitingForOff, deviceOff, waitingForReconnect, reconnected }
 
 class DeviceOnboardingProvider extends ChangeNotifier {
-  static const int transcriptionStep = 0;
+  // Keep existing step numbers for historical abandonment analytics.
   static const int askQuestionStep = 1;
   static const int voiceReplyStep = 2;
   static const int powerCycleStep = 3;
   static const int doublePressStep = 4;
   static const int allSetStep = 5;
   static const int totalSteps = 6;
-  static const int _wordThreshold = 5;
 
+  // Zero is the intro analytics bucket. The first lesson starts at step one.
   int currentStep = 0;
   bool isOnboardingActive = false;
 
-  // Step 0: Transcription demo
-  List<TranscriptSegment> demoSegments = [];
-  int wordCount = 0;
-  bool transcriptionComplete = false;
-
-  // Step 1: Single press - ask a question
+  // Single press: ask a question.
   bool voiceSessionActive = false;
   bool questionSent = false;
   String? aiResponse;
@@ -45,7 +39,11 @@ class DeviceOnboardingProvider extends ChangeNotifier {
   // Step 2: Power cycle
   PowerCycleSubState powerCycleState = PowerCycleSubState.waitingForOff;
 
-  // Step 3: Double press config
+  // Both screens share step 4 so the existing tutorial funnel stays comparable.
+  String? recordingChoiceDeviceId;
+  bool choosingRecording = false;
+  bool onDemand = false;
+
   int selectedDoubleTapAction = -1; // -1 = none selected
   int doublePressCount = 0;
   bool showSingleTapHint = false;
@@ -58,16 +56,13 @@ class DeviceOnboardingProvider extends ChangeNotifier {
   bool _disposed = false;
 
   void startOnboarding() {
-    currentStep = transcriptionStep;
+    currentStep = askQuestionStep;
     isOnboardingActive = true;
     _resetOnboardingState();
     notifyListeners();
   }
 
   void _resetOnboardingState() {
-    demoSegments = [];
-    wordCount = 0;
-    transcriptionComplete = false;
     voiceSessionActive = false;
     questionSent = false;
     aiResponse = null;
@@ -77,6 +72,9 @@ class DeviceOnboardingProvider extends ChangeNotifier {
     questionFailed = false;
     selectedVoiceResponseMode = null;
     powerCycleState = PowerCycleSubState.waitingForOff;
+    recordingChoiceDeviceId = null;
+    choosingRecording = false;
+    onDemand = false;
     selectedDoubleTapAction = -1;
     doublePressCount = 0;
     showSingleTapHint = false;
@@ -94,10 +92,11 @@ class DeviceOnboardingProvider extends ChangeNotifier {
   }
 
   void goToStep(int step) {
-    if (step < transcriptionStep || step >= totalSteps || step == currentStep) return;
+    if (step < askQuestionStep || step >= totalSteps || step == currentStep) return;
     reviewingFromSummary = currentStep == allSetStep;
     _questionAttempt++;
     currentStep = step;
+    if (step == doublePressStep) choosingRecording = recordingChoiceDeviceId != null;
     notifyListeners();
   }
 
@@ -129,24 +128,6 @@ class DeviceOnboardingProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // --- Step 0: Transcription ---
-
-  void onTranscriptSegments(List<TranscriptSegment> segments) {
-    if (currentStep != transcriptionStep || transcriptionComplete) return;
-
-    demoSegments = segments;
-    int count = 0;
-    for (final seg in segments) {
-      count += seg.text.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
-    }
-    wordCount = count;
-
-    if (wordCount >= _wordThreshold && !transcriptionComplete) {
-      transcriptionComplete = true;
-    }
-    notifyListeners();
-  }
-
   // --- Step 1: Single press (ask question) ---
 
   void onButtonEvent(int buttonState) {
@@ -158,7 +139,7 @@ class DeviceOnboardingProvider extends ChangeNotifier {
         // Button events not used for power cycle — we detect disconnect/reconnect instead
         break;
       case doublePressStep:
-        _handleStep3Button(buttonState);
+        if (!choosingRecording) _handleStep3Button(buttonState);
         break;
     }
   }
@@ -270,6 +251,19 @@ class DeviceOnboardingProvider extends ChangeNotifier {
   }
 
   // --- Step 3: Double press config ---
+
+  void recordingChoiceConfirmed({required bool manual}) {
+    onDemand = manual;
+    choosingRecording = false;
+    showSingleTapHint = false;
+    doublePressCount = 0;
+    selectedDoubleTapAction = manual ? 1 : -1;
+    if (manual) {
+      returnToSummary();
+    } else {
+      notifyListeners();
+    }
+  }
 
   void selectDoubleTapAction(int action) {
     selectedDoubleTapAction = action;

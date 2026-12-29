@@ -3,6 +3,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/utils/wal_file_manager.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
@@ -25,6 +30,9 @@ class _ScriptedTransport extends DeviceTransport {
   final int? grantedCaps;
   final int advanceStatus;
   final bool dropEnableAck;
+
+  /// Answers to the first opt-ins, before the settings above apply: a status, or null for a lost ack.
+  final firstEnableAnswers = <int?>[];
 
   final writes = <List<int>>[];
   final subscribes = <String>[];
@@ -67,6 +75,11 @@ class _ScriptedTransport extends DeviceTransport {
         final info = infoPayload;
         if (info != null) _notify.add(info);
       case RingProtocol.cmdCustodyEnable:
+        if (firstEnableAnswers.isNotEmpty) {
+          final status = firstEnableAnswers.removeAt(0);
+          if (status != null) _notify.add([RingProtocol.notifyAck, status]);
+          break;
+        }
         if (dropEnableAck) break;
         final held = holdEnableAck;
         void sendAck() => _notify.add(
@@ -142,7 +155,10 @@ BtDevice _device(String fw) =>
 /// Probe/opt-in chains settle on the microtask queue (scripted transports
 /// reply in memory); the delay only yields the event loop, so it was pure wall
 /// time at 50 ms per call.
-Future<void> _settle() => Future<void>.delayed(const Duration(milliseconds: 12));
+Future<void> _settle() async {
+  await Future<void>.delayed(const Duration(milliseconds: 12));
+  await PendantRingCustody.shared.flush();
+}
 
 bool _hasOp(_ScriptedTransport t, int op) => t.writes.any((w) => w[0] == op);
 
@@ -156,6 +172,26 @@ Future<void> _drainCustody(OmiDeviceConnection? conn, Iterable<PendantRingCustod
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory documents;
+  setUpAll(() async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    documents = await Directory.systemTemp.createTemp('omi_custody_documents_');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => documents.path,
+    );
+    await WalFileManager.init();
+  });
+  tearDownAll(() async {
+    await PendantRingCustody.shared.flush();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      null,
+    );
+    await documents.delete(recursive: true);
+  });
   test(
     'ring firmware >= 3.0.20 probes INFO at connect; 0x14 opt-in only once a real audio listener attaches',
     () async {
@@ -246,6 +282,61 @@ void main() {
     },
   );
 
+  group('live audio starts with a pendant copy although an opt-in fails (VP-01)', () {
+    const audioUuid = '19b10001-e8f2-537e-4f6c-d104768a1214';
+    const storageNotReady = 9;
+    int optIns(_ScriptedTransport t) => t.writes.where((w) => w[0] == RingProtocol.cmdCustodyEnable).length;
+
+    Future<(_ScriptedTransport, OmiDeviceConnection)> connected({bool dropEnableAck = false}) async {
+      final t = _ScriptedTransport(infoPayload: _v1Info(), grantedCaps: 0x0F, dropEnableAck: dropEnableAck);
+      final conn = OmiDeviceConnection(_device('3.0.26'), t, enableAckTimeout: const Duration(milliseconds: 30));
+      addTearDown(conn.disconnect);
+      t.emit(DeviceTransportState.connected);
+      await _settle();
+      return (t, conn);
+    }
+
+    for (final (name, answers) in [
+      ('lost ack', [null]),
+      ('busy card', [storageNotReady]),
+      ('lost ack, then a busy card', [null, storageNotReady]),
+    ]) {
+      test('$name: asked again before audio is subscribed', () async {
+        final (t, conn) = await connected();
+        t.firstEnableAnswers.addAll(answers);
+        final subscribedAt = <int>[];
+        t.onWrite = (write) {
+          if (write[0] == RingProtocol.cmdCustodyEnable && t.subscribes.contains(audioUuid)) subscribedAt.add(1);
+        };
+        expect(await conn.performGetBleAudioBytesListener(onAudioBytesReceived: (_) {}), isNotNull);
+        expect(conn.ringLivePersistEnabled, isTrue);
+        expect(optIns(t), answers.length + 1);
+        expect(subscribedAt, isEmpty, reason: 'until the grant the pendant stores what nobody is subscribed to');
+      });
+    }
+
+    test('a pendant that never answers still streams, and the next start asks again', () async {
+      final (t, conn) = await connected();
+      t.firstEnableAnswers.addAll([null, null, null]);
+      expect(await conn.performGetBleAudioBytesListener(onAudioBytesReceived: (_) {}), isNotNull);
+      expect(optIns(t), 3);
+      expect(conn.ringLivePersistEnabled, isFalse);
+
+      expect(await conn.performGetBleAudioBytesListener(onAudioBytesReceived: (_) {}), isNotNull);
+      expect(optIns(t), 4);
+      expect(conn.ringLivePersistEnabled, isTrue);
+    });
+
+    test('a link lost between two tries ends them', () async {
+      final (t, conn) = await connected(dropEnableAck: true);
+      t.onWrite = (write) {
+        if (write[0] == RingProtocol.cmdCustodyEnable) t.emit(DeviceTransportState.disconnected);
+      };
+      await conn.performGetBleAudioBytesListener(onAudioBytesReceived: (_) {});
+      expect(optIns(t), 1);
+    });
+  });
+
   test('armed CAP_RING_ID advance sends 0x15 [ringId u64 BE][seq u64 BE]', () async {
     const ringId = 0x1122334455667788;
     final t = _ScriptedTransport(infoPayload: _v1Info(ringId: ringId), grantedCaps: 0x0F);
@@ -300,7 +391,12 @@ void main() {
     expect(conn.ringLivePersistEnabled, isFalse);
     expect(conn.lastRingInfo, isNull);
 
+    final reenabled = Completer<void>();
+    t.onWrite = (bytes) {
+      if (bytes[0] == RingProtocol.cmdCustodyEnable && !reenabled.isCompleted) reenabled.complete();
+    };
     t.emit(DeviceTransportState.connected);
+    await reenabled.future.timeout(const Duration(seconds: 5));
     await _settle();
     expect(conn.ringCustodyEpoch, epoch1 + 1);
     expect(t.writes.where((w) => w[0] == RingProtocol.cmdInfo).length, greaterThanOrEqualTo(2));
@@ -315,9 +411,10 @@ void main() {
   test('INFO observed on the wire registers the ring incarnation with the custody manager', () async {
     const ringId = 0x1122334455667788;
     final t = _ScriptedTransport(infoPayload: _v1Info(ringId: ringId), grantedCaps: 0x0F);
-    OmiDeviceConnection(_device('3.0.21'), t);
+    final conn = OmiDeviceConnection(_device('3.0.21'), t);
     t.emit(DeviceTransportState.connected);
     await _settle();
+    await conn.ringCustodyReady;
 
     expect(PendantRingCustody.shared.currentRingId('omi-1'), ringId);
   });
@@ -342,6 +439,7 @@ void main() {
       conn = OmiDeviceConnection(_device('3.0.21'), t, custody: custody);
       t.emit(DeviceTransportState.connected);
       await _settle();
+      await conn.ringCustodyReady;
 
       final advances =
           t.writes.where((w) => w[0] == RingProtocol.cmdAdvance || w[0] == RingProtocol.cmdAdvanceId).toList();

@@ -20,6 +20,7 @@ from typing import BinaryIO
 
 import httpx
 from config.live_stt_gpu_fleet import gpu_fleet_off
+from utils.stt.allowance_session import operation as allowance_operation, current as current_allowance_operation
 from utils.stt.proxy_vendor import vendor_proxy_payload
 from utils.stt.modulate_batch import ModulateBatchError
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -32,7 +33,7 @@ from utils.executors import db_executor, storage_executor, run_blocking
 from utils.subscription import resolve_transcription_allowance, TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
 from utils.observability.fallback import record_fallback
 from utils.async_tasks import create_named_task
-from utils.stt import duration_probe
+from utils.stt import duration_probe, server_text, server_text_send
 from utils.stt.parakeet_request_metrics import observe_parakeet_request
 
 logger = logging.getLogger(__name__)
@@ -109,7 +110,14 @@ async def _reap_probe(spawn: asyncio.Task[asyncio.subprocess.Process]) -> None:
 
 async def _admit(uid: str, source: str | None, seconds: int) -> None:
     # This route calls Omi-paid Parakeet; Deepgram BYOK cannot exempt it.
-    allowance = await run_blocking(db_executor, resolve_transcription_allowance, uid, source=source, byok_active=False)
+    allowance = await run_blocking(
+        db_executor,
+        resolve_transcription_allowance,
+        uid,
+        source=source,
+        byok_active=False,
+        provision_subscription=False,
+    )
     if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
         raise HTTPException(status_code=503, detail='Transcription allowance temporarily unavailable')
     if not allowance.managed or (allowance.remaining_seconds is not None and seconds > allowance.remaining_seconds):
@@ -134,13 +142,16 @@ def _safe_upstream_filename(filename) -> str:
 
 
 @router.post('/v1/stt/transcribe', tags=['stt'])
+@allowance_operation('one_shot', live=False)
 async def stt_transcribe(
     request: Request,
     file: UploadFile = File(...),
     diarize: bool = Form(True),
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "stt:transcribe")),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "stt:transcribe", fail_closed=True)),
 ):
     """Transcribe an uploaded audio file via parakeet. Per-user rate limited."""
+    if await server_text.refused_async(uid):
+        raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
     retired = gpu_fleet_off()
     provider = 'modulate' if retired else 'parakeet'
     api_url = os.getenv('HOSTED_PARAKEET_API_URL')
@@ -181,6 +192,9 @@ async def stt_transcribe(
     except OSError:
         raise HTTPException(status_code=503, detail='Audio duration probe unavailable') from None
     await file.seek(0)
+    allowance_scope = current_allowance_operation.get()
+    if allowance_scope is not None:
+        allowance_scope.seconds = seconds
     source = request.headers.get('x-app-platform')
     await _admit(uid, source, seconds)
 
@@ -194,6 +208,7 @@ async def stt_transcribe(
         logger.warning(f'stt_transcribe: no upstream slot within {_UPSTREAM_WAIT_SECS}s uid={uid}')
         raise HTTPException(status_code=503, detail='Transcription service busy — try again shortly')
 
+    transcription_completed = False
     try:
         # Initial admission precedes the slot. Recheck after queueing so
         # stale admissions cannot escape the in-flight accounting bound.
@@ -209,14 +224,21 @@ async def stt_transcribe(
             del audio_bytes
             raise HTTPException(status_code=413, detail=f'Body too large (max {_MAX_UPLOAD_BYTES} bytes)')
 
+        from utils.stt.allowance_watch import observe_async
+
+        if allowance_scope is not None:
+            await allowance_scope.reserve_async(provider)
+        else:
+            await observe_async(uid, 'one_shot', provider, seconds)
         if retired:
             try:
-                payload = await vendor_proxy_payload(
-                    audio_bytes,
-                    diarize=diarize,
-                    filename=_safe_upstream_filename(file.filename),
-                    content_type=file.content_type or 'audio/wav',
-                )
+                with server_text_send.sound_of(uid):
+                    payload = await vendor_proxy_payload(
+                        audio_bytes,
+                        diarize=diarize,
+                        filename=_safe_upstream_filename(file.filename),
+                        content_type=file.content_type or 'audio/wav',
+                    )
             except ModulateBatchError as error:
                 status = 503 if error.kind in {'credit_refusal', 'rate_limited', 'breaker_open', 'timeout'} else 502
                 raise HTTPException(status_code=status, detail='Transcription upstream unavailable') from None
@@ -268,6 +290,7 @@ async def stt_transcribe(
                 logger.error(f'stt_transcribe: parakeet returned non-JSON success body uid={uid}')
                 raise HTTPException(status_code=502, detail='Transcription upstream returned an invalid response')
 
+        transcription_completed = True
         # Keep completed-but-unaccounted calls inside the four-slot bound too.
         # This is not a distributed monthly-quota reservation.
         try:
@@ -286,3 +309,8 @@ async def stt_transcribe(
         return payload
     finally:
         semaphore.release()
+        if allowance_scope is not None and not transcription_completed:
+            # A failed transcript has no usage charge. Completed transcripts
+            # with an uncertain billing write retain their hold for reconciliation.
+            allowance_scope.closed = True
+            await run_blocking(db_executor, allowance_scope.billed, 0)

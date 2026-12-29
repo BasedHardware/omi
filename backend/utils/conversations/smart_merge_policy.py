@@ -15,7 +15,12 @@ device partition and a user-managed row are.
 from __future__ import annotations
 
 from utils.sync import processing_hold
-from config.merge_before_processing import enabled as merge_before_processing_enabled, already_processed
+from config.merge_before_processing import (
+    enabled as merge_before_processing_enabled,
+    already_processed,
+    v3_excluded,
+    v3_owned,
+)
 from utils.conversations.summary_delivery import present as summary_present
 
 import re
@@ -42,6 +47,7 @@ from config.conversation_smart_merge import (
     STRETCH_LINK_SECONDS,
     smart_merge_flatten_enabled,
 )
+from database.go_conversation_purge import merged_cloud_sync
 from utils.conversations.smart_merge_state import Fragment
 from utils.conversations.wake_word import find_wake_word_matches
 from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
@@ -91,6 +97,7 @@ class SkipReason:
     WALLCLOCK_GAP_NEGATIVE = 'wallclock_gap_negative'
     WALLCLOCK_TIME_INVALID = 'wallclock_time_invalid'
     INTERVENING_DISCARDED = 'intervening_discarded'
+    V3_OWNED = 'v3_owned'
 
 
 def smart_merge_state(row: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -347,6 +354,10 @@ def check_pair(
     reason = predecessor_status_skip(survivor)
     if reason is not None:
         return PairCheck(reason)
+    if v3_excluded() and (v3_owned(survivor) or v3_owned(new)):
+        # Rechecked on current rows inside the absorb transaction: a legacy redirect or survivor rewrite
+        # would move v3 boundaries without moving v3 claims.
+        return PairCheck(SkipReason.V3_OWNED)
     if partition(survivor) != partition(new):
         return PairCheck(SkipReason.NO_PREDECESSOR)
     if refresh_owed(survivor) and not (
@@ -566,9 +577,7 @@ def absorb_payloads(
         'transcript_segments': rebase_donor_segments(survivor, survivor_segments, donor, donor_segments),
         'finished_at': max(survivor['finished_at'], donor['finished_at']),
         'has_content': True,
-        'private_cloud_sync_enabled': bool(
-            survivor.get('private_cloud_sync_enabled') or donor.get('private_cloud_sync_enabled')
-        ),
+        'private_cloud_sync_enabled': merged_cloud_sync([survivor, donor]),
         'data_protection_level': _stronger_protection(
             survivor.get('data_protection_level'), donor.get('data_protection_level')
         ),

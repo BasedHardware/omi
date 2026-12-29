@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
@@ -42,16 +44,16 @@ def test_ledger_service_prefers_explicit_name_then_cloud_run_identity(monkeypatc
     monkeypatch.setenv("FIRESTORE_READ_LEDGER_SERVICE", "backend")
     monkeypatch.setenv("K_SERVICE", "ignored")
     monkeypatch.setenv("CLOUD_RUN_JOB", "also-ignored")
-    assert probe._ledger_service_name() == "backend"
+    assert probe.firestore_metrics_service_name() == "backend"
     monkeypatch.delenv("FIRESTORE_READ_LEDGER_SERVICE")
-    assert probe._ledger_service_name() == "ignored"
+    assert probe.firestore_metrics_service_name() == "ignored"
     monkeypatch.delenv("K_SERVICE")
-    assert probe._ledger_service_name() == "also-ignored"
+    assert probe.firestore_metrics_service_name() == "also-ignored"
     monkeypatch.delenv("CLOUD_RUN_JOB")
     monkeypatch.setenv("DD_SERVICE", "backend-listen")
-    assert probe._ledger_service_name() == "backend-listen"
+    assert probe.firestore_metrics_service_name() == "backend-listen"
     monkeypatch.setenv("DD_SERVICE", "Memory Job")
-    assert probe._ledger_service_name() == "other"
+    assert probe.firestore_metrics_service_name() == "other"
 
 
 def test_ledger_off_by_default(monkeypatch):
@@ -258,3 +260,85 @@ def test_reconcile_reduces_to_tier_shares_for_the_cut_list():
     result = reconcile_module.reconcile(DAY, 100, records)
     assert result["reads_by_tier"] == {"basic": 5, "unattributed": 90, "unlimited": 2}
     assert sum(result["reads_by_tier"].values()) == result["instrumented"]
+
+
+def test_retired_projection_pump_is_out_of_the_ledger_service_sets():
+    """SCA-8585: Cloud Run backend-projection-pump was deleted 2026-12-11; a deliberate return re-adds it here."""
+    assert "backend-projection-pump" not in reconcile_module.SHIPPED_SERVICES
+    assert "backend-projection-pump" not in reconcile_module.REQUIRED_SERVICES
+    assert "backend-projection-pump" not in reconcile_module.HOT_SERVICES
+    assert "backend-projection-pump" not in reconcile_module.COMPLETENESS_EXCLUDED
+    assert "backend-projection-pump" not in reconcile_module.REQUIRED_FROM
+
+
+def test_billing_table_prefers_env_and_refuses_predecessor(monkeypatch):
+    monkeypatch.delenv("FINOPS_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("FINOPS_GCP_PREDECESSOR_BILLING_TABLE", raising=False)
+    monkeypatch.setenv("FINOPS_GCP_BILLING_TABLE", "example.ds.current")
+    assert reconcile_module.billing_table() == "example.ds.current"
+    monkeypatch.setenv("FINOPS_GCP_PREDECESSOR_BILLING_TABLE", "example.ds.current")
+    with pytest.raises(reconcile_module.finops_config.ConfigError, match="predecessor"):
+        reconcile_module.billing_table()
+
+
+def test_billing_table_without_env_or_config_raises(monkeypatch):
+    for var in ("FINOPS_GCP_BILLING_TABLE", "FINOPS_GCP_PREDECESSOR_BILLING_TABLE", "FINOPS_CONFIG_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(reconcile_module.finops_config.ConfigError):
+        reconcile_module.billing_table()
+
+
+@pytest.mark.parametrize(
+    "aggregate,status,exit_code",
+    [
+        ((100, 24, 24), "ready", 0),
+        ((0, 0, 0), "export_lag", 4),
+        ((100, 20, 20), "export_lag", 4),
+        ((0, 24, 0), "no_matching_reads", 4),
+        ((100, 24, 19), "partial_reads", 4),
+        ((0, 24, 24), "zero_usage", 4),
+    ],
+)
+def test_billing_coverage_controls_scoring(monkeypatch, capsys, aggregate, status, exit_code):
+    monkeypatch.setattr(reconcile_module, "fetch_billing", lambda start: aggregate)
+    monkeypatch.setattr(reconcile_module, "fetch_ledger", lambda start: _records(instrumented=100))
+    assert reconcile_module.main(["--day", DAY]) == exit_code
+    result = json.loads(capsys.readouterr().out)
+    assert result["billing_status"] == status
+    assert result["outcome"] == ("healthy" if exit_code == 0 else "incomplete")
+    assert (result["billed"], result["project_hours"], result["read_hours"]) == aggregate
+
+
+def test_billing_query_includes_named_and_regional_databases(monkeypatch, capsys):
+    import io
+
+    import google.auth
+
+    class Credentials:
+        token = "test"
+
+        def refresh(self, request):
+            pass
+
+    queries = []
+
+    def query(request, timeout):
+        queries.append(json.loads(request.data)["query"])
+        return io.BytesIO(b'{"jobComplete":true,"rows":[{"f":[{"v":"100"},{"v":"24"},{"v":"24"}]}]}')
+
+    monkeypatch.setattr(google.auth, "default", lambda **kwargs: (Credentials(), None))
+    monkeypatch.setattr(reconcile_module, "billing_table", lambda: "test.billing.export")
+    monkeypatch.setattr(reconcile_module.urllib.request, "urlopen", query)
+    monkeypatch.setattr(reconcile_module, "fetch_ledger", lambda start: _records(instrumented=100))
+    assert reconcile_module.main(["--day", DAY]) == 0
+    assert json.loads(capsys.readouterr().out)["billed"] == 100
+    assert "sku.description LIKE 'Cloud Firestore Read Ops%'" in queries[0]
+    assert "usage.unit = 'requests'" in queries[0]
+    assert "service.description = 'App Engine'" in queries[0]
+
+    # A missing aggregate is a malformed response, not an empty export.
+    monkeypatch.setattr(
+        reconcile_module.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(b'{"jobComplete":true}')
+    )
+    assert reconcile_module.main(["--day", DAY]) == 4
+    assert json.loads(capsys.readouterr().out)["billing_status"] == "query_failed"

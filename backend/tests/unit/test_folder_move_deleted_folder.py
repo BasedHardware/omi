@@ -21,6 +21,8 @@ The fake below models the one server behavior that matters here: `update()` on a
 missing document raises NotFound.
 """
 
+from database.ports.folders import FolderUpdate
+
 from unittest.mock import patch
 
 from google.api_core.exceptions import NotFound
@@ -45,7 +47,9 @@ class _FakeDocRef:
         self._store = store
         self.id = doc_id
 
-    def get(self):
+    def get(self, transaction=None):
+        if isinstance(transaction, _FakeBatch) and transaction._writes:
+            raise AssertionError('Transaction reads must precede writes')
         return _FakeSnapshot(self.id, self._store.get(self.id), reference=self)
 
     def set(self, values):
@@ -64,7 +68,9 @@ class _FakeAggregate:
     def __init__(self, total):
         self._total = total
 
-    def get(self):
+    def get(self, transaction=None):
+        if isinstance(transaction, _FakeBatch) and transaction._writes:
+            raise AssertionError('Transaction reads must precede writes')
         return [[type('AggregationResult', (), {'value': self._total})()]]
 
 
@@ -95,7 +101,9 @@ class _FakeQuery:
             if all(data.get(field) == value for field, value in self._predicates)
         ]
 
-    def stream(self):
+    def stream(self, transaction=None):
+        if isinstance(transaction, _FakeBatch) and transaction._writes:
+            raise AssertionError('Transaction reads must precede writes')
         for doc_id, data in self._matching():
             yield _FakeSnapshot(doc_id, data, reference=_FakeDocRef(self._store, doc_id))
 
@@ -160,18 +168,28 @@ class _FakeDb:
         return self._strict.transaction()
 
     def get_all(self, references, *, field_paths=None, transaction=None):
+        if isinstance(transaction, _FakeBatch):
+            return [ref.get(transaction=transaction) for ref in references]
         if transaction is not None:
             strict_refs = [self._strict.document(f'conversations/{reference.id}') for reference in references]
             return self._strict.get_all(strict_refs, field_paths=field_paths, transaction=transaction)
         return [reference.get() for reference in references]
 
 
+def _move_transaction(client, body):
+    tx = client.batch()
+    result = body.to_wrap(tx)
+    tx.commit()
+    return result
+
+
+@patch.object(folders, 'run_transactional', _move_transaction)
 def test_move_off_a_deleted_folder_does_not_500():
     conversations = {'conv-1': {'folder_id': 'deleted-folder', 'discarded': False}}
     folders_store = {'work': {'conversation_count': 0}}
 
     fake = _FakeDb(conversations, folders_store)
-    with patch.object(folders, 'db', fake), patch.object(folders, 'get_firestore_client', return_value=fake):
+    with patch.object(folders, 'get_firestore_client', return_value=fake):
         # Pre-fix this raised NotFound from the old folder's count refresh.
         assert folders.move_conversation_to_folder('u1', 'conv-1', 'work') is True
 
@@ -180,6 +198,7 @@ def test_move_off_a_deleted_folder_does_not_500():
     assert folders_store['work']['conversation_count'] == 1
 
 
+@patch.object(folders, 'run_transactional', _move_transaction)
 def test_bulk_move_off_a_deleted_folder_does_not_500():
     conversations = {
         'conv-1': {'folder_id': 'deleted-folder', 'discarded': False},
@@ -188,10 +207,28 @@ def test_bulk_move_off_a_deleted_folder_does_not_500():
     folders_store = {'work': {'conversation_count': 0}}
 
     fake = _FakeDb(conversations, folders_store)
-    with patch.object(folders, 'db', fake), patch.object(folders, 'get_firestore_client', return_value=fake):
+    with patch.object(folders, 'get_firestore_client', return_value=fake):
         assert folders.bulk_move_conversations_to_folder('u1', ['conv-1', 'conv-2'], 'work') == 2
 
     assert folders_store['work']['conversation_count'] == 2
+
+
+@patch.object(folders, 'run_transactional', _move_transaction)
+def test_a_folder_count_leaves_early_recordings_out():
+    conversations = {
+        'conv-1': {'folder_id': 'work', 'discarded': False},
+        'flag': {'folder_id': 'work', 'discarded': False, 'pre_pairing_quarantined': True},
+        'reason': {'folder_id': 'work', 'discarded': False, 'home_hidden_reason': 'pre_account_untrusted_capture'},
+        'conv-2': {'folder_id': None, 'discarded': False},
+    }
+    folders_store = {'work': {'conversation_count': 0}}
+
+    fake = _FakeDb(conversations, folders_store)
+    with patch.object(folders, 'get_firestore_client', return_value=fake):
+        assert folders.move_conversation_to_folder('u1', 'conv-2', 'work') is True
+
+    assert folders_store['work']['conversation_count'] == 2
+    assert [cid for cid, row in conversations.items() if folders.counts_in_folder(row)] == ['conv-1', 'conv-2']
 
 
 def test_delete_folder_without_a_default_target_unfiles_instead_of_orphaning():
@@ -200,7 +237,7 @@ def test_delete_folder_without_a_default_target_unfiles_instead_of_orphaning():
     folders_store = {'doomed': {'conversation_count': 1, 'order': 0}}
 
     fake = _FakeDb(conversations, folders_store)
-    with patch.object(folders, 'db', fake), patch.object(folders, 'get_firestore_client', return_value=fake):
+    with patch.object(folders, 'get_firestore_client', return_value=fake):
         assert folders.delete_folder('u1', 'doomed') is True
 
     assert 'doomed' not in folders_store
@@ -216,7 +253,7 @@ def test_delete_folder_still_moves_conversations_to_the_default_folder():
     }
 
     fake = _FakeDb(conversations, folders_store)
-    with patch.object(folders, 'db', fake), patch.object(folders, 'get_firestore_client', return_value=fake):
+    with patch.object(folders, 'get_firestore_client', return_value=fake):
         assert folders.delete_folder('u1', 'doomed') is True
 
     assert conversations['conv-1']['folder_id'] == 'other'
@@ -231,7 +268,7 @@ def test_delete_default_folder_excludes_self_and_unfiles_conversations():
     }
 
     fake = _FakeDb(conversations, folders_store)
-    with patch.object(folders, 'db', fake), patch.object(folders, 'get_firestore_client', return_value=fake):
+    with patch.object(folders, 'get_firestore_client', return_value=fake):
         assert folders.delete_folder('u1', 'legacy-other') is True
 
     assert 'legacy-other' not in folders_store
@@ -244,11 +281,11 @@ def test_create_folder_tolerates_null_order_in_existing_folder():
         'corrupted': {'name': 'Corrupted', 'order': None},
     }
 
-    with patch.object(folders, 'db', _FakeDb(conversations, folders_store)):
+    with patch.object(folders, 'get_firestore_client', return_value=_FakeDb(conversations, folders_store)):
         created = folders.create_folder('u1', name='New Folder')
 
-    assert created['order'] == 1
-    assert folders_store[created['id']]['order'] == 1
+    assert created.order == 1
+    assert folders_store[created.id]['order'] == 1
 
 
 def test_update_folder_db_ignores_null_non_nullable_fields_and_allows_null_description():
@@ -264,14 +301,14 @@ def test_update_folder_db_ignores_null_non_nullable_fields_and_allows_null_descr
         }
     }
 
-    with patch.object(folders, 'db', _FakeDb(conversations, folders_store)):
+    with patch.object(folders, 'get_firestore_client', return_value=_FakeDb(conversations, folders_store)):
         assert (
             folders.update_folder(
                 'u1',
                 'f1',
-                {'name': None, 'color': None, 'icon': None, 'order': None, 'description': None},
+                FolderUpdate(name=None, color=None, icon=None, order=None, description=None),
             )
-            is True
+            is not None
         )
 
     assert folders_store['f1']['name'] == 'Work'

@@ -10,7 +10,7 @@ import os
 ROUTE = '/v2/batch-pipeline/provider-stt/run'
 
 
-def create_wake(row_id: str, wake_token: str, *, due_at: float) -> None:
+def create_wake(row_id: str, wake_token: str, *, due_at: float, sequence: int = 0) -> None:
     from database.outbox_provider_stt import task_name
     from utils.cloud_tasks import enqueue_named_task
 
@@ -22,7 +22,7 @@ def create_wake(row_id: str, wake_token: str, *, due_at: float) -> None:
     enqueue_named_task(
         queue,
         handler + ROUTE,
-        task_name(row_id, wake_token),
+        task_name(row_id, wake_token, sequence=sequence),
         {'kind': 'provider_stt', 'row_id': row_id, 'wake_token': wake_token},
         audience=audience,
         invoker_sa=os.getenv('SYNC_TASKS_INVOKER_SA', '').strip() or None,

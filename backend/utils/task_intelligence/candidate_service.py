@@ -4,6 +4,7 @@ import asyncio
 import logging
 from typing import Any, Optional, Protocol
 
+from config.explicit_reminders import enabled as reminders_enabled
 import database.action_items as action_items_db
 import database.candidate_integration_outbox as integration_outbox_db
 import database.candidates as candidates_db
@@ -22,7 +23,8 @@ from models.candidate import (
 from utils.executors import postprocess_executor, submit_with_context
 from utils.notifications import sync_action_item_reminder
 from utils.observability.fallback import record_fallback
-from utils.task_sync import auto_sync_action_item_with_outcome
+from utils.unsourced_reminders import unsourced
+from utils.task_sync import SOURCE_UNAVAILABLE, auto_sync_action_item_with_outcome
 from utils.task_intelligence import task_links
 from utils.task_intelligence.workstream_index import refresh_workstream_association_index
 
@@ -81,12 +83,14 @@ def create_candidate(
     *,
     idempotency_key: str,
     account_generation: int,
+    source_conversation_id: Optional[str] = None,
 ) -> CandidateRecord:
     return candidates_db.create_candidate(
         uid,
         proposal,
         idempotency_key=idempotency_key,
         account_generation=account_generation,
+        source_conversation_id=source_conversation_id,
     )
 
 
@@ -187,6 +191,7 @@ def _record_integration_result(
         'integration_not_found',
         'integration_not_connected',
         'client_handles_sync',
+        SOURCE_UNAVAILABLE,
     }
     succeeded = bool(result.get('synced')) or terminal_noop
     if external_task_id is None:
@@ -380,6 +385,14 @@ def _sync_task_reminder(uid: str, task_id: str) -> None:
     task = action_items_db.get_action_item(uid, task_id)
     if task is None:
         return
+    if task.get('reminder_origin'):
+        if not reminders_enabled():
+            return
+    due = task.get('due') or {}
+    if task.get('reminder_origin') and due.get('kind') in {'date', 'none', 'unresolved'}:
+        # New all-day tasks own no notification intent. A null due_at is never
+        # converted into a scheduler time or a redundant cancellation message.
+        return
     sync_action_item_reminder(
         user_id=uid,
         action_item_id=task_id,
@@ -387,7 +400,7 @@ def _sync_task_reminder(uid: str, task_id: str) -> None:
         completed=bool(task.get('completed')),
         due_at=task.get('due_at'),
         status=task.get('status'),
-        deleted=bool(task.get('deleted')),
+        deleted=bool(task.get('deleted')) or unsourced(uid, task),
     )
 
 

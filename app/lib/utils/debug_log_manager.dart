@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/ring_custody_diagnostics.dart';
 
 /// Lightweight debug log manager to persist important diagnostics when
 /// developer debug logging is enabled.
@@ -108,7 +109,22 @@ class DebugLogManager {
     await _enqueueWrite(() async {
       final f = await _ensureFile();
       await f.writeAsString('', mode: FileMode.write, flush: true);
+      for (final file in await listLogFiles()) {
+        if (file.path.endsWith('_ios_lifecycle.log')) await file.delete();
+      }
     });
+  }
+
+  /// A `.txt` copy of [log] in a share-only temp folder, for the share sheet: mail importers such as
+  /// Intercom drop `.log` attachments without a word, while the same file named `.txt` arrives.
+  static Future<File> shareableCopy(File log, {Directory? temporaryDirectory}) async {
+    final root = temporaryDirectory ?? await getTemporaryDirectory();
+    final dir = Directory('${root.path}/omi-shared-logs');
+    // The previous share's copy: its share sheet has closed by the time another share starts.
+    if (await dir.exists()) await dir.delete(recursive: true);
+    await dir.create(recursive: true);
+    final name = log.uri.pathSegments.last.replaceFirst(RegExp(r'\.log$'), '');
+    return log.copy('${dir.path}/$name.txt');
   }
 
   /// Returns available debug log files (within retention), sorted newest first.
@@ -145,8 +161,8 @@ class DebugLogManager {
         if (entity is! File) continue;
         final name = entity.uri.pathSegments.isNotEmpty ? entity.uri.pathSegments.last : '';
         if (!name.startsWith('omi_debug_') || !name.endsWith('.log')) continue;
-        // Expect format omi_debug_YYYYMMDD.log
-        final datePart = name.replaceAll('omi_debug_', '').replaceAll('.log', '');
+        // Native iOS lifecycle logs share the daily retention window.
+        final datePart = name.replaceFirst('omi_debug_', '').replaceFirst(RegExp(r'(_ios_lifecycle)?\.log$'), '');
         if (datePart.length != 8) continue;
         final y = int.tryParse(datePart.substring(0, 4));
         final m = int.tryParse(datePart.substring(4, 6));
@@ -169,17 +185,28 @@ class DebugLogManager {
     String? message,
     Map<String, Object?> extra = const {},
   ]) async {
+    if (message == 'RingStorageSync failed' && error is TimeoutException && extra['device'] is String) {
+      RingCustodyDiagnostics.shared.timeout(
+        extra['device']! as String,
+        error.message == 'No data from device' ? RingDiagnosticReason.firstDataTimeout : RingDiagnosticReason.deadline,
+      );
+    }
+    final errorText = error.toString();
     final payload = <String, Object?>{
       'ts': _timestamp(),
       'level': 'ERROR',
-      'message': message ?? error.toString(),
+      'message': message ?? errorText,
+      if (message != null && errorText.isNotEmpty && errorText != message) 'error': errorText,
       if (stack != null) 'stack': stack.toString(),
       if (extra.isNotEmpty) 'extra': extra,
     };
     await _append(jsonEncode(payload));
   }
 
-  static Future<void> logWarning(String message, [Map<String, Object?> extra = const {}]) async {
+  static Future<void> logWarning(
+    String message, [
+    Map<String, Object?> extra = const {},
+  ]) async {
     final payload = <String, Object?>{
       'ts': _timestamp(),
       'level': 'WARN',
@@ -189,7 +216,10 @@ class DebugLogManager {
     await _append(jsonEncode(payload));
   }
 
-  static Future<void> logInfo(String message, [Map<String, Object?> extra = const {}]) async {
+  static Future<void> logInfo(
+    String message, [
+    Map<String, Object?> extra = const {},
+  ]) async {
     final payload = <String, Object?>{
       'ts': _timestamp(),
       'level': 'INFO',
@@ -201,7 +231,27 @@ class DebugLogManager {
 
   /// Logs a structured diagnostic event (e.g., device/transcription connection changes)
   static Future<void> logEvent(String type, Map<String, Object?> fields) async {
-    final payload = <String, Object?>{'timestamp': _timestamp(), 'level': 'EVENT', 'type': type, ...fields};
+    // Observe existing metadata even when optional file logging is disabled.
+    // The typed projection cannot retain the log's arbitrary strings/content.
+    if (type == 'pendant_custody' && fields['action'] == 'chunk_durable' && fields['device'] is String) {
+      int? number(String key) => fields[key] is int ? fields[key] as int : null;
+      final start = number('start_seq');
+      final end = number('end_seq');
+      RingCustodyDiagnostics.shared.event(
+        fields['device']! as String,
+        RingDiagnosticEvent.chunkDurable,
+        ringId: number('ring_id'),
+        start: start,
+        end: end,
+        records: start != null && end != null ? end - start : null,
+      );
+    }
+    final payload = <String, Object?>{
+      'timestamp': _timestamp(),
+      'level': 'EVENT',
+      'type': type,
+      ...fields,
+    };
     await _append(jsonEncode(payload));
   }
 }

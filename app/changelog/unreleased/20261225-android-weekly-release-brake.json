@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Release tooling only: the manual Android brake keeps the weekly Google Play limit when it starts a version. No app behavior changes."
+}

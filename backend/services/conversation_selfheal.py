@@ -1,6 +1,6 @@
 """One bounded tick of the conversation self-heal sweep.
 
-``SELFHEAL_MODE`` selects ``off | detect | nudge | heal`` (default ``off``; an
+``SELFHEAL_MODE`` selects ``off | detect | nudge | heal | pilot`` (default ``off``; an
 unrecognized value fails closed to ``off``). ``detect`` scans and reports
 only, ``nudge`` adds the wedge pushes, ``heal`` also admits at most
 ``MAX_HEAL_ADMISSIONS_PER_TICK`` durable SERVER_RECOVERY finalizations.
@@ -24,8 +24,10 @@ import sys
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 
+from config.capture_retention import RETAINED_AT
 import database.conversation_finalization_jobs as jobs_db
 import database.conversations as conversations_db
+import database.home_feed as home_feed_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from services.capture_wedge import run_capture_wedge_check
 from utils.conversations import lifecycle
@@ -37,10 +39,11 @@ from utils.conversations.recovery import (
     structured_is_rich,
     verified_recovery_discard,
 )
+from services import selfheal_pilot as pilot
 
 logger = logging.getLogger(__name__)
 
-SELFHEAL_MODES = frozenset({'off', 'detect', 'nudge', 'heal'})
+SELFHEAL_MODES = frozenset({'off', 'detect', 'nudge', 'heal', 'pilot'})
 STALE_AFTER = timedelta(hours=2)
 PAGE_AGE = timedelta(hours=12)
 PAGE_SIZE = 100
@@ -79,6 +82,7 @@ _ADMISSION_REFUSAL_REASONS = frozenset(
         'refused_account_deleting',
         'refused_recording_lease_unknown',
         'refused_no_content',
+        f'refused_{jobs_db.SERVER_BATCH_ARCHIVE_UNREADY}',
         'refused_oversized_audio_files',
     }
 )
@@ -87,6 +91,8 @@ _ADMISSION_REFUSAL_REASONS = frozenset(
 def selfheal_mode() -> str:
     """Configured sweep mode; an unrecognized value fails closed to ``off``."""
     mode = (os.getenv('SELFHEAL_MODE') or 'off').strip().lower()
+    if mode == 'pilot' and not pilot.enabled():
+        return 'off'
     return mode if mode in SELFHEAL_MODES else 'off'
 
 
@@ -126,6 +132,7 @@ def _verify_pending_attempts(
     counters: dict[str, Any],
     now: datetime,
     verification_refusals: list[tuple[dict[str, Any], str]] | None = None,
+    result_callback: Callable[[dict[str, Any], str, Mapping[str, Any] | None, str | None], None] | None = None,
 ) -> list[dict[str, Any]]:
     """Re-check prior-tick admissions; return the still-in-flight entries.
 
@@ -169,11 +176,14 @@ def _verify_pending_attempts(
         status = str(job.get('status') or '')
         if status == 'blocked_byok':
             _expire_pending(entry, 'blocked_byok', counters)
+            if result_callback is not None:
+                result_callback(entry, 'failed', None, 'blocked_byok')
             continue
         if status == 'leased':
             lease_expires_at = _utc_datetime(job.get('lease_expires_at'))
             if lease_expires_at is not None:
-                if lease_expires_at <= now:
+                # Pilot leases are reclaimable. Only a terminal job settles liability.
+                if lease_expires_at <= now and result_callback is None:
                     _expire_pending(entry, 'expired_lease', counters)
                 else:
                     remaining.append(entry)
@@ -185,6 +195,8 @@ def _verify_pending_attempts(
             continue
         if status != 'completed':
             _refuse_verification(entry, 'dead_letter', counters, verification_refusals)
+            if result_callback is not None:
+                result_callback(entry, 'failed', None, 'dead_letter')
             continue
         try:
             conversation = conversation_reader(uid, conversation_id)
@@ -196,9 +208,13 @@ def _verify_pending_attempts(
         if conversation is None:
             _log_action('skipped', reason='missing_conversation', uid=uid, conversation_id=conversation_id)
             counters['skipped'] += 1
+            if result_callback is not None:
+                result_callback(entry, 'failed', None, 'missing_conversation')
             continue
         if conversation.get('deleted'):
             _refuse_verification(entry, 'verify_deleted', counters, verification_refusals)
+            if result_callback is not None:
+                result_callback(entry, 'failed', None, 'verify_deleted')
             continue
         conv_status = getattr(conversation.get('status'), 'value', conversation.get('status'))
         if conv_status != 'completed':
@@ -210,6 +226,8 @@ def _verify_pending_attempts(
             continue
         if str(conversation.get('finalization_job_id') or '') != job_id:
             _refuse_verification(entry, 'verify_job_binding', counters, verification_refusals)
+            if result_callback is not None:
+                result_callback(entry, 'failed', None, 'verify_job_binding')
             continue
         recorded_ids = {str(value) for value in job.get('selfheal_audio_file_ids') or []}
         current_ids = set(recovery_audio_file_ids(conversation) or [])
@@ -218,26 +236,34 @@ def _verify_pending_attempts(
             and recorded_ids <= current_ids
         )
         terminal_minimum = recovery_terminal_minimum_output(conversation)
+        # A zero-preview capture is handed to the batch pipeline, which writes its notes later.
+        batch_handoff = job.get('finalization_outcome') == 'server_batch_capture'
         valid_output = (
             structured_is_rich(conversation.get('structured'))
             or verified_recovery_discard(conversation.get('discarded'), conversation.get('relevance_decision'))
             or terminal_minimum
+            or batch_handoff
         )
         if preserved and valid_output:
             _log_action(
                 'verified',
-                reason='kept_minimum' if terminal_minimum else 'ok',
+                reason='kept_minimum' if terminal_minimum else 'batch_handoff' if batch_handoff else 'ok',
                 uid=uid,
                 conversation_id=conversation_id,
             )
             counters['verified'] += 1
+            if result_callback is not None:
+                result_callback(entry, 'healed', conversation, None)
         else:
+            reason = 'verify_content_mismatch' if not preserved else 'verify_not_rich'
             _refuse_verification(
                 entry,
-                'verify_content_mismatch' if not preserved else 'verify_not_rich',
+                reason,
                 counters,
                 verification_refusals,
             )
+            if result_callback is not None:
+                result_callback(entry, 'failed', conversation, reason)
     return remaining
 
 
@@ -311,6 +337,8 @@ def _evaluate_row(
     """
     uid = row['uid']
     data = row['data']
+    if RETAINED_AT in data:
+        return 'retained_without_transcription'
     finished_at = data.get('finished_at')
     if isinstance(finished_at, datetime):
         finished_at = finished_at if finished_at.tzinfo else finished_at.replace(tzinfo=timezone.utc)
@@ -326,12 +354,373 @@ def _evaluate_row(
             if finished_at <= (page_cutoff if page_cutoff.tzinfo else page_cutoff.replace(tzinfo=timezone.utc)):
                 counters['content_holding_over_12h'] += 1
     refusal = jobs_db.recovery_admission_refusal(uid, data, stale_cutoff)
-    if refusal is None:
-        return None
+    if refusal in (None, jobs_db.CLOSED_BATCH_EMPTY):
+        return refusal
     if has_content and refusal not in {'not_stale', 'no_finished_at', 'status', 'no_content'}:
         counters['skipped'] += 1
         _log_action('skipped', reason=refusal, uid=uid, conversation_id=row['conversation_id'])
     return refusal
+
+
+def _prepare_pilot_cohort(
+    *,
+    firestore_client: Any,
+    now: datetime,
+    scan_fn: Callable[..., dict[str, Any]],
+) -> tuple[bool, str | None, int]:
+    """Scan the bounded in-progress population and persist its 5,000 oldest eligible rows."""
+    acquired = pilot.acquire_scan(now=now, firestore_client=firestore_client)
+    if acquired is None:
+        state = pilot.get_state(firestore_client=firestore_client)
+        return bool(state and state.get('status') == 'prepared'), 'scan_in_progress', 0
+    owner, generation = acquired
+    cutoff = now - STALE_AFTER
+    histogram: dict[str, int] = {}
+    heap: list[tuple[float, str, int, dict[str, Any]]] = []
+    scanned_total = 0
+    cursor: str | None = None
+    sequence = 0
+    exhausted = False
+    while scanned_total < pilot.PILOT_MAX_SCAN:
+        page_limit = min(pilot.PILOT_BATCH_SCAN, pilot.PILOT_MAX_SCAN - scanned_total)
+        scan = scan_fn(
+            page_size=PAGE_SIZE,
+            max_scan=page_limit,
+            resume_after_path=cursor,
+            finished_before=None,
+            firestore_client=firestore_client,
+        )
+        rows = list(scan.get('rows') or [])
+        scanned = int(scan.get('scanned') or 0)
+        scanned_total += scanned
+        for row in rows:
+            try:
+                if account_deletion_blocks_user_work(row['uid']):
+                    histogram['account_deleting'] = histogram.get('account_deleting', 0) + 1
+                    continue
+            except Exception:
+                histogram['deletion_fence_unavailable'] = histogram.get('deletion_fence_unavailable', 0) + 1
+                continue
+            refusal = jobs_db.recovery_admission_refusal(
+                row['uid'], row['data'], cutoff, allow_pilot_clock_fallback=True
+            )
+            if refusal is not None:
+                histogram[refusal] = histogram.get(refusal, 0) + 1
+                continue
+            clock = pilot.recovery_clock(row['uid'], row['data'], allow_fallback=True)
+            if clock is None:
+                histogram['no_finished_at'] = histogram.get('no_finished_at', 0) + 1
+                continue
+            candidate = {
+                'uid': row['uid'],
+                'conversation_id': row['conversation_id'],
+                'path': row['path'],
+                'sort_clock': clock,
+                'home_visible_before': home_feed_db.is_home_visible(row['data']),
+            }
+            sequence += 1
+            pilot.retain_oldest_candidate(heap, candidate, limit=pilot.PILOT_MAX_ROWS, sequence=sequence)
+        if not pilot.renew_scan(owner, generation, now=datetime.now(timezone.utc), firestore_client=firestore_client):
+            return False, 'scan_lease_lost', scanned_total
+        exhausted = bool(scan.get('exhausted'))
+        if exhausted:
+            break
+        next_cursor = scan.get('resume_after_path')
+        if not isinstance(next_cursor, str) or not next_cursor or next_cursor == cursor or scanned <= 0:
+            return False, 'scan_no_progress', scanned_total
+        cursor = next_cursor
+    if not exhausted:
+        return False, 'scan_limit', scanned_total
+    candidates = pilot.ordered_candidates(heap)
+    boundary = candidates[-1] if candidates else None
+    prepared = pilot.write_prepared_cohort(
+        owner,
+        generation,
+        candidates,
+        boundary_clock=boundary['sort_clock'] if boundary else None,
+        scanned=scanned_total,
+        refusal_histogram=histogram,
+        now=now,
+        firestore_client=firestore_client,
+    )
+    return prepared, None if prepared else 'scan_lease_lost', scanned_total
+
+
+def _run_pilot_tick(
+    *,
+    firestore_client: Any,
+    now: datetime,
+    dry_run: bool,
+    scan_fn: Callable[..., dict[str, Any]],
+    request_finalization_fn: Callable[..., dict[str, Any]],
+    conversation_reader: Callable[[str, str], dict[str, Any] | None],
+    job_reader: Callable[..., dict[str, Any] | None],
+) -> dict[str, Any]:
+    """Run only the one-time pilot. Unknown cost, unreadable state, or a cap stops it."""
+    counters: dict[str, Any] = {
+        'scanned': 0,
+        'admitted': 0,
+        'healed': 0,
+        'failed': 0,
+        'refused': 0,
+        'errors': 0,
+        'stop_reason': None,
+    }
+    if dry_run:
+        counters['stop_reason'] = 'dry_run'
+        _emit('selfheal_pilot_tick', **counters, flag_enabled=pilot.enabled(), dry_run=True)
+        return counters
+    ceilings = pilot.cost_ceiling_by_type()
+    row_ceiling = pilot.cost_total(ceilings)
+    if ceilings is None or row_ceiling is None or row_ceiling > pilot.PILOT_MAX_SPEND_USD:
+        counters['stop_reason'] = 'spend_meter_unpriced'
+        counters['refused'] = 1
+        _emit('selfheal_pilot_tick', **counters, flag_enabled=pilot.enabled(), dry_run=False)
+        return counters
+    try:
+        state = pilot.get_state(firestore_client=firestore_client)
+    except Exception:
+        counters['stop_reason'] = 'spend_meter_unreadable'
+        counters['errors'] = 1
+        _emit('selfheal_pilot_tick', **counters, flag_enabled=pilot.enabled(), dry_run=False)
+        return counters
+    if not state or state.get('status') not in {'prepared', 'halted', 'complete'}:
+        try:
+            prepared, reason, scanned = _prepare_pilot_cohort(
+                firestore_client=firestore_client, now=now, scan_fn=scan_fn
+            )
+            counters['scanned'] = scanned
+        except Exception as error:
+            counters['errors'] += 1
+            logger.exception('selfheal pilot preparation failed type=%s', type(error).__name__)
+            prepared, reason = False, 'scan_failed'
+        if not prepared:
+            counters['stop_reason'] = reason or 'scan_failed'
+            _emit('selfheal_pilot_tick', **counters, flag_enabled=pilot.enabled(), dry_run=False)
+            return counters
+    try:
+        state = pilot.get_state(firestore_client=firestore_client)
+        if not state:
+            raise RuntimeError('pilot state is missing')
+        candidates = pilot.get_candidates(firestore_client=firestore_client)
+    except Exception:
+        counters['stop_reason'] = 'spend_meter_unreadable'
+        counters['errors'] += 1
+        _emit('selfheal_pilot_tick', **counters, flag_enabled=pilot.enabled(), dry_run=False)
+        return counters
+
+    def record_verification(
+        entry: dict[str, Any], outcome: str, conversation: Mapping[str, Any] | None, reason: str | None
+    ) -> None:
+        visible = home_feed_db.is_home_visible(conversation) if conversation is not None else None
+        pilot.record_result(
+            entry['path'],
+            outcome=outcome,
+            home_visible_after=visible,
+            now=datetime.now(timezone.utc),
+            firestore_client=firestore_client,
+        )
+        counters['healed' if outcome == 'healed' else 'failed'] += 1
+
+    pending = [
+        {
+            'uid': row['uid'],
+            'conversation_id': row['conversation_id'],
+            'path': row['path'],
+            'job_id': row.get('job_id'),
+            'admitted_at': row.get('admitted_at'),
+        }
+        for row in candidates
+        if row.get('status') == 'admitted' and row.get('job_id')
+    ]
+    if pending:
+        verification_counters = {
+            'verified': 0,
+            'refused': 0,
+            'skipped': 0,
+            'errors': 0,
+            'expired': 0,
+            'verification_timeouts': 0,
+        }
+        _verify_pending_attempts(
+            pending,
+            firestore_client=firestore_client,
+            conversation_reader=conversation_reader,
+            job_reader=job_reader,
+            counters=verification_counters,
+            now=now,
+            result_callback=record_verification,
+        )
+        counters['errors'] += verification_counters['errors']
+
+    try:
+        state = pilot.get_state(firestore_client=firestore_client)
+        if not state:
+            raise RuntimeError('pilot state is missing')
+    except Exception:
+        counters['stop_reason'] = 'spend_meter_unreadable'
+        counters['errors'] += 1
+        _emit(
+            'selfheal_pilot_tick',
+            **counters,
+            flag_enabled=pilot.enabled(),
+            dry_run=False,
+            max_rows=pilot.PILOT_MAX_ROWS,
+            max_spend_usd=pilot.PILOT_MAX_SPEND_USD,
+        )
+        return counters
+
+    state_status = str(state.get('status') or '')
+    if state_status in {'halted', 'complete'}:
+        counters['stop_reason'] = state.get('halt_reason') or state_status
+        _emit(
+            'selfheal_pilot_tick',
+            **counters,
+            flag_enabled=pilot.enabled(),
+            dry_run=False,
+            max_rows=pilot.PILOT_MAX_ROWS,
+            max_spend_usd=pilot.PILOT_MAX_SPEND_USD,
+        )
+        return counters
+
+    new_admissions = 0
+    # Resume reservations before a full ramp window can block new selections.
+    for row in sorted(candidates, key=lambda item: item.get('status') != 'admitting'):
+        if row.get('status') not in {'selected', 'admitting'}:
+            continue
+        if new_admissions >= MAX_HEAL_ADMISSIONS_PER_TICK:
+            break
+        try:
+            current = conversation_reader(row['uid'], row['conversation_id'])
+        except Exception as error:
+            counters['errors'] += 1
+            logger.error('selfheal pilot candidate read failed type=%s', type(error).__name__)
+            counters['stop_reason'] = 'candidate_read_unavailable'
+            break
+        if current is None and row.get('status') == 'admitting':
+            counters['stop_reason'] = 'admission_binding_unavailable'
+            break
+        if current is None:
+            pilot.refuse_candidate(
+                row['path'], 'missing', now=datetime.now(timezone.utc), firestore_client=firestore_client
+            )
+            counters['refused'] += 1
+            continue
+        if row.get('status') == 'selected':
+            try:
+                deletion_blocked = account_deletion_blocks_user_work(row['uid'])
+            except Exception:
+                deletion_blocked = True
+            refusal = (
+                'account_deleting'
+                if deletion_blocked
+                else jobs_db.recovery_admission_refusal(
+                    row['uid'], current, now - STALE_AFTER, allow_pilot_clock_fallback=True
+                )
+            )
+            if refusal:
+                pilot.refuse_candidate(
+                    row['path'], refusal, now=datetime.now(timezone.utc), firestore_client=firestore_client
+                )
+                counters['refused'] += 1
+                continue
+        try:
+            latest_state = pilot.get_state(firestore_client=firestore_client)
+            if not latest_state:
+                raise RuntimeError('pilot state is missing')
+        except Exception:
+            counters['stop_reason'] = 'spend_meter_unreadable'
+            counters['errors'] += 1
+            break
+        if latest_state.get('status') != 'prepared':
+            counters['stop_reason'] = latest_state.get('halt_reason') or 'spend_meter_unreadable'
+            break
+        if row.get('status') == 'selected':
+            if not pilot.valid_meter(latest_state):
+                counters['stop_reason'] = 'spend_meter_unreadable'
+                break
+            stop = pilot.admission_stop_reason(
+                admitted_count=int(latest_state.get('admitted_count') or 0),
+                spent_usd=float(latest_state['spent_usd']),
+                reserved_usd=float(latest_state['reserved_usd']),
+                next_row_ceiling_usd=row_ceiling,
+                state_readable=True,
+            )
+            if stop:
+                counters['stop_reason'] = stop
+                break
+            reserved, reason = pilot.try_reserve_admission(
+                row['path'], ceilings, now=datetime.now(timezone.utc), firestore_client=firestore_client
+            )
+            if not reserved:
+                counters['stop_reason'] = reason or 'spend_meter_unavailable'
+                break
+        try:
+            result = request_finalization_fn(
+                row['uid'],
+                row['conversation_id'],
+                has_byok_keys=False,
+                trigger=ProcessingTrigger.SERVER_RECOVERY,
+                require_cloud_tasks=True,
+                recovery_cutoff=now - STALE_AFTER,
+                allow_pilot_clock_fallback=True,
+                selfheal_pilot_id=pilot.PILOT_ID,
+                firestore_client=firestore_client,
+            )
+        except lifecycle.FinalizationDispatchUnavailable:
+            # Dispatch can fail after the job commit. Recover it on the next tick.
+            counters['stop_reason'] = 'dispatch_unavailable'
+            break
+        except Exception as error:
+            counters['errors'] += 1
+            logger.error('selfheal pilot admission failed type=%s', type(error).__name__)
+            counters['stop_reason'] = 'admission_unavailable'
+            break
+        route = str(result.get('route') or '')
+        status = str(result.get('status') or '')
+        job_id = result.get('job_id')
+        if job_id and route in _ENQUEUED_ROUTES | {'noop'}:
+            if result.get('selfheal_pilot_id') != pilot.PILOT_ID:
+                pilot.settle_admission_refusal(
+                    row['path'],
+                    'existing_job_without_pilot_attribution',
+                    now=datetime.now(timezone.utc),
+                    firestore_client=firestore_client,
+                )
+                counters['refused'] += 1
+                continue
+            pilot.confirm_admission(
+                row['path'], job_id=job_id, now=datetime.now(timezone.utc), firestore_client=firestore_client
+            )
+            counters['admitted'] += int(bool(result.get('created')))
+            new_admissions += 1
+            if status == 'blocked_byok':
+                pilot.record_result(
+                    row['path'],
+                    outcome='failed',
+                    home_visible_after=bool(row.get('home_visible_before')),
+                    now=datetime.now(timezone.utc),
+                    firestore_client=firestore_client,
+                )
+                counters['failed'] += 1
+        elif route == 'noop':
+            reason = status if status in _ADMISSION_REFUSAL_REASONS else 'unknown'
+            pilot.settle_admission_refusal(
+                row['path'], reason, now=datetime.now(timezone.utc), firestore_client=firestore_client
+            )
+            counters['refused'] += 1
+        else:
+            counters['stop_reason'] = 'dispatch_unavailable'
+            break
+    _emit(
+        'selfheal_pilot_tick',
+        **counters,
+        flag_enabled=pilot.enabled(),
+        dry_run=False,
+        max_rows=pilot.PILOT_MAX_ROWS,
+        max_spend_usd=pilot.PILOT_MAX_SPEND_USD,
+    )
+    return counters
 
 
 def run_selfheal_tick(
@@ -355,6 +744,8 @@ def run_selfheal_tick(
     """Run one bounded sweep plus the wedge check; return the emitted counters."""
     now = now if now and now.tzinfo else (now.replace(tzinfo=timezone.utc) if now else datetime.now(timezone.utc))
     mode = mode if mode is not None else selfheal_mode()
+    if mode == 'pilot' and not pilot.enabled():
+        mode = 'off'
     dry_run = selfheal_dry_run() if dry_run is None else dry_run
     allowlist = selfheal_uid_allowlist() if uid_allowlist is None and use_configured_uid_allowlist else uid_allowlist
     wedge = wedge_runner or run_capture_wedge_check
@@ -377,6 +768,17 @@ def run_selfheal_tick(
         'verification_timeouts': 0,
     }
     exhausted = False
+
+    if mode == 'pilot':
+        return _run_pilot_tick(
+            firestore_client=firestore_client,
+            now=now,
+            dry_run=dry_run,
+            scan_fn=scan_fn,
+            request_finalization_fn=request_finalization_fn,
+            conversation_reader=reader,
+            job_reader=job_reader,
+        )
 
     if mode != 'off':
         stale_cutoff = now - stale_after
@@ -414,21 +816,20 @@ def run_selfheal_tick(
                     counters['errors'] += 1
                     logger.error('selfheal deletion fence failed type=%s', type(error).__name__)
                     continue
-                if (
-                    _evaluate_row(row, now=now, stale_cutoff=stale_cutoff, page_cutoff=page_cutoff, counters=counters)
-                    is None
-                ):
+                refusal = _evaluate_row(
+                    row, now=now, stale_cutoff=stale_cutoff, page_cutoff=page_cutoff, counters=counters
+                )
+                if refusal in (None, jobs_db.CLOSED_BATCH_EMPTY):
                     if len(eligible) < MAX_ELIGIBLE_PER_TICK:
-                        eligible.append(row)
-                    elif content_due_scan:
-                        # A refused lease prefix stays in this query. Resume
-                        # after the considered window instead of the scan tail
-                        # so those rows cannot starve a due row behind the cap.
+                        eligible.append({**row, 'closed_batch_empty': True} if refusal else row)
+                    elif content_due_scan or mode == 'heal':
+                        # Resume after the considered window instead of the
+                        # scan tail, so an eligible row behind the cap comes
+                        # first next tick. Later rows still feed the counters.
                         resume_after_path = eligible[-1]['path']
                         exhausted = False
-                        break
             pending_before = len(pending)
-            pending = _act_on_eligible(
+            pending, deferred_at = _act_on_eligible(
                 eligible,
                 pending,
                 mode=mode,
@@ -441,6 +842,12 @@ def run_selfheal_tick(
                 counters=counters,
                 now=now,
             )
+            if deferred_at is not None:
+                # Capacity deferred the rest: resume after the last row acted on.
+                resume_after_path = (
+                    eligible[deferred_at - 1]['path'] if deferred_at else cursor.get('resume_after_path')
+                )
+                exhausted = False
             if dry_run:
                 # A read-only preview must still page a real safety violation.
                 for entry, reason in verification_refusals:
@@ -537,19 +944,22 @@ def _act_on_eligible(
     firestore_client: Any,
     counters: dict[str, Any],
     now: datetime,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int | None]:
     """Admit eligible rows in heal mode; preview or skip them otherwise.
 
-    Returns the pending-verification list to persist on the sweep cursor.
+    Returns the pending-verification list to persist on the sweep cursor and
+    the index of the first row deferred by the admission or verification cap.
+    A refused row is acted on, so the cursor passes it.
     """
     if mode != 'heal':
         for row in eligible:
             _log_action('skipped', reason=f'mode_{mode}', uid=row['uid'], conversation_id=row['conversation_id'])
             counters['skipped'] += 1
-        return pending
+        return pending, None
 
     admitted = 0
-    for row in eligible:
+    deferred_at: int | None = None
+    for index, row in enumerate(eligible):
         try:
             if account_deletion_blocks_user_work(row['uid']):
                 _log_action(
@@ -565,6 +975,7 @@ def _act_on_eligible(
             logger.error('selfheal deletion fence failed type=%s', type(error).__name__)
             continue
         if admitted >= MAX_HEAL_ADMISSIONS_PER_TICK:
+            deferred_at = index if deferred_at is None else deferred_at
             _log_action(
                 'skipped',
                 reason='admission_cap',
@@ -585,7 +996,23 @@ def _act_on_eligible(
                 conversation_id=row['conversation_id'],
             )
             continue
+        if row.get('closed_batch_empty'):
+            from utils.conversations import quiet_finalization
+
+            try:
+                if quiet_finalization.arm(
+                    row['uid'],
+                    row['conversation_id'],
+                    row['data'].get('listen_quiet_timeout_seconds', 120),
+                    firestore_client=firestore_client,
+                ):
+                    admitted += 1
+            except Exception as error:
+                counters['errors'] += 1
+                logger.warning('selfheal closed empty quiet arm failed type=%s', type(error).__name__)
+            continue
         if len(pending) >= jobs_db.SELFHEAL_MAX_PENDING_VERIFICATIONS:
+            deferred_at = index if deferred_at is None else deferred_at
             _log_action(
                 'skipped',
                 reason='verification_capacity',
@@ -660,4 +1087,4 @@ def _act_on_eligible(
                 conversation_id=row['conversation_id'],
             )
             counters['skipped'] += 1
-    return pending
+    return pending, deferred_at

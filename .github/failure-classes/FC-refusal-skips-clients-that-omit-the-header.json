@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-refusal-skips-clients-that-omit-the-header",
+  "family": "flag-binding",
+  "violated_contract": "A server-side refusal must cover every released client that can still send the refused request. Keying it on a request header that only newer builds send makes the refusal inert for the installed base: the request passes exactly as before, while the switch reads as enforced for everyone.",
+  "canonical_prevention": "Resolve the caller with the same fallback the telemetry uses (platform header, then User-Agent) and treat a missing or empty header as unanswered, not as exempt. Pin it with User-Agents recorded from released builds that send no header, asserted through the real route.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_desktop_ocr_embedding.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/llm/desktop_ocr_embedding.py",
+    "backend/routers/desktop_proxy.py"
+  ],
+  "status": "open"
+}

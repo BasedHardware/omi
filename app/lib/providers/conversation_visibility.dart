@@ -17,7 +17,58 @@ extension _ConversationVisibility on ConversationProvider {
     return true;
   }
 
+  /// A list refresh can fail after the detail reads confirmed rollback. Restore
+  /// the originals even if a previous page had moved them to processing only.
+  Future<void> _restoreReleasedMergeSources(String key, ConversationMergeWatch watch, bool Function() current) async {
+    bool ownsWatch() => current() && _mergeWatchers[key] == watch;
+    try {
+      await _queueConversationPersistence(() async {
+        if (!ownsWatch()) return;
+        final cached = await _conversationCacheLoader();
+        if (!ownsWatch()) return;
+        final restored = _filterPendingDeletes(watch.releasedSources.values.toList());
+        final cacheRows = {
+          for (final row in cached)
+            if (!_mergedAwayConversationIds.contains(row.id)) row.id: row,
+          for (final row in restored) row.id: row,
+        };
+        await SharedPreferencesUtil().cacheConversations(cacheRows.values.toList());
+        if (!ownsWatch()) return;
+        _showReleasedMergeSources(watch.releasedSources);
+        _pendingMerges.remove(key);
+        await _persistMergeWatches();
+      });
+    } catch (_) {
+      // The stopped watch must not prevent a later refresh from retrying the saved journal.
+      if (ownsWatch()) _mergeWatchers.remove(key);
+      rethrow;
+    }
+  }
+
+  void _showReleasedMergeSources(Map<String, ServerConversation> sources) {
+    _dropListRead();
+    final home = {for (final row in conversations) row.id: row};
+    for (final row in _filterPendingDeletes(sources.values.toList())) {
+      if (_matchesActiveConversationFilters(row)) {
+        home[row.id] = row.keepingTranscriptOf(home[row.id]);
+      }
+    }
+    conversations = home.values.toList()
+      ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+    searchedConversations = [
+      for (final row in searchedConversations) sources[row.id]?.keepingTranscriptOf(row) ?? row,
+    ];
+    processingConversations.removeWhere((row) => sources.containsKey(row.id));
+    _syncProcessingReconcileTimer();
+    if (hasActiveSearch) {
+      _groupSearchConvosByDateWithoutNotify();
+    } else {
+      _groupConversationsByDateWithoutNotify();
+    }
+  }
+
   void _updateConversationProjections(ServerConversation conversation) {
+    conversation = _retainingHomeStep(conversation);
     if (conversation.isMergedDonor) _mergedAwayConversationIds.add(conversation.id);
     if (conversation.deleted || conversation.isMergedDonor) {
       conversations.removeWhere((row) => row.id == conversation.id);
@@ -48,7 +99,21 @@ extension _ConversationVisibility on ConversationProvider {
     _publishConversationChange();
   }
 
+  /// Puts a row hidden by [deleteConversationLocally] back in the list and in Siri: on Undo, and when
+  /// the server refuses or fails the DELETE, since the conversation then still exists.
+  Future<void> _restoreDeletedConversation(ServerConversation conversation) async {
+    conversation = _retainingHomeStep(conversation);
+    memoriesToDelete.remove(conversation.id);
+    if (!conversations.any((e) => e.id == conversation.id)) {
+      conversations.add(conversation);
+      conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+    }
+    groupConversationsByDate();
+    await _restoreSiriAfterOptimisticDelete(conversation);
+  }
+
   void _replaceBridgedProjections(String donorId, ServerConversation survivor) {
+    survivor = _retainingHomeStep(survivor);
     _mergedAwayConversationIds.add(donorId);
     final completed = survivor.status == ConversationStatus.completed && !survivor.deleted && !survivor.isMergedDonor;
     conversations

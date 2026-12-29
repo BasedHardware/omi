@@ -62,7 +62,9 @@ class _MemorySearchSource extends GlobalSearchSource {
           items: [], currentPage: 1, totalPages: 1, outcome: ConversationSearchResultOutcome.success);
 
   @override
-  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false}) async => const [];
+  Future<ConversationScopePage> conversationsIn(
+          {String? folderId, bool starred = false, int offset = 0, String? cursor}) async =>
+      (items: const <ServerConversation>[], nextOffset: null, nextCursor: null);
 
   @override
   Future<ApiResult<List<DailySummary>>> recaps(String query) async => const ApiSuccess(<DailySummary>[]);
@@ -124,6 +126,9 @@ void main() {
 
   testWidgets('a memory from a category the saved filter leaves out is listed when Memories opens', (tester) async {
     final memories = await _pumpSearch(tester, 'coffee');
+    memories.setCollectionView(MemoryCollectionView.history);
+    memories.setFilterThisDeviceOnly(true);
+    await tester.pumpAndSettle();
     // Search has no category filter, so it finds the System memory.
     expect(find.text(_coffeeWithSam), findsOneWidget);
 
@@ -136,6 +141,8 @@ void main() {
     expect(_listedInMemories(_gym), findsNothing);
     expect(_listedInMemories(_reading), findsNothing);
     expect(memories.searchQuery, 'coffee');
+    expect(memories.collectionView, MemoryCollectionView.all);
+    expect(memories.filterThisDeviceOnly, isFalse);
     // Opening the result leaves the saved filter as the user set it.
     expect(memories.selectedCategories, {MemoryCategory.manual});
   });

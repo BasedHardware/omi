@@ -3,7 +3,8 @@
 One runtime switch, ``rollout_cohorts/_ramp.envs.<env>.legacy_sync``, moves the
 legacy sync lane through ``on`` -> ``draining`` -> ``dark`` without a deploy.
 The value is read through ``utils.rollout.runtime_percent.legacy_sync_mode``
-(contract (f): 30s TTL, legacy mode fails safe to on on read errors). This module owns what
+(contract (f): 30s TTL; a read error keeps the last-known-good mode, a process that
+never read the document serves on). This module owns what
 the legacy call sites do with it:
 
 * ``on``: today's behaviour, byte for byte.
@@ -11,10 +12,10 @@ the legacy call sites do with it:
   legacy work (running tasks, ``sync_backfill_pending`` entries) finishes.
 * ``dark``: as ``draining``, and the sequencer sweep stops claiming.
 
-Fail-safe direction. Any failure to read the mode serves ``on``. While the soak
-runs the legacy image, queues and jobs are untouched, so ``on`` is the one-write
-rollback (h, "Reversibility window"); a read failure therefore degrades to the
-known-good path instead of refusing uploads.
+Fail-safe direction. A read error keeps the last-known-good mode (SCA-2965:
+serving ``on`` there re-created legacy jobs after legacy went dark). A process
+with no mode at all (reader absent, or an exception here) serves ``on``. Writing
+``on`` to ``_ramp`` remains the one-write rollback (h, "Reversibility window").
 
 The double-processing fence (h, invariant 4) is decided here from the content
 ledger row the batch intake already reads. Call sites only translate the
@@ -43,11 +44,6 @@ LEGACY_TRANSCRIPTION_QUEUES = ('sync-jobs', 'sync-backfill', 'sync-backfill-fres
 # this module stays importable without a Firestore client.
 CLAIM_STALE_SECONDS = 2 * 24 * 60 * 60
 DARK_RETRY_AFTER_SECONDS = 60
-# A legacy job is created only on a mode read at most this old; an older read is
-# taken again first. With the 30s ramp cache that bounds how long after a flip a
-# stale 'on' can still create a legacy job, which is what final_pass_rehome's
-# flip grace relies on (it must exceed this plus the cache TTL).
-ADMISSION_REVALIDATE_SECONDS = 60
 
 
 class LegacySyncMode(StrEnum):
@@ -76,6 +72,7 @@ class LegacyDarkReason(StrEnum):
     UNKNOWN = 'unknown'
     LEGACY_COMPLETED = 'legacy_completed'
     LEGACY_HELD = 'legacy_held'
+    OWNER_CANCELLED = 'owner_cancelled'
     LEGACY_ACTIVE = 'legacy_active'
     LEGACY_ACTIVE_IN_DARK = 'legacy_active_in_dark'
     LEGACY_STRANDED = 'legacy_stranded'
@@ -87,6 +84,7 @@ class LegacyDarkReason(StrEnum):
     SEQUENCER_REGISTRATION_SKIPPED = 'sequencer_registration_skipped'
     SEQUENCER_OWNS_JOB = 'sequencer_owns_job'
     SEQUENCER_OWNER_ACTIVE = 'sequencer_owner_active'
+    LEGACY_RETIRED = 'legacy_retired'
 
 
 class LegacyOwnership(StrEnum):
@@ -96,6 +94,7 @@ class LegacyOwnership(StrEnum):
     BATCH = 'batch'
     COMPLETED = 'completed'
     HELD = 'held'
+    OWNER_CANCELLED = 'owner_cancelled'
     ACTIVE = 'active'
     CAPPED = 'capped'
     STRANDED = 'stranded'
@@ -125,7 +124,7 @@ OMI_LEGACY_SYNC_MODE = Gauge(
 )
 OMI_LEGACY_SYNC_MODE_READ_TOTAL = Counter(
     'omi_legacy_sync_mode_read_total',
-    'Legacy sync mode reads that fell back to on, by bounded source',
+    'Legacy sync mode reads that fell back to dark, by bounded source',
     ['source'],
 )
 
@@ -150,15 +149,20 @@ def _fallback(source: str) -> LegacySyncMode:
         OMI_LEGACY_SYNC_MODE_READ_TOTAL.labels(source=source).inc()
     except Exception:
         pass
-    _publish_mode(LegacySyncMode.ON)
-    return LegacySyncMode.ON
+    _publish_mode(LegacySyncMode.DARK)
+    return LegacySyncMode.DARK
 
 
 def current_mode(uid: str | None = None) -> LegacySyncMode:
-    """The served mode. Never raises; every failure serves ``on``."""
+    """The served mode. Never raises and never serves ``on``.
+
+    Legacy sync transcription is deleted (plan C C11), so no legacy job can run: a
+    stored ``on`` and every read failure serve ``dark``, the mode prod already runs.
+    Serving ``on`` would let callers claim content for a legacy owner that never runs.
+    """
     try:
         # Imported per call (a cached module lookup): router test harnesses replace
-        # ``utils`` wholesale, and a missing reader must serve ``on``, not fail import.
+        # ``utils`` wholesale, and a missing reader must serve ``dark``, not fail import.
         from utils.rollout import runtime_percent
     except Exception:  # ImportError, or a harness's stub package without __spec__
         return _fallback('absent')
@@ -175,6 +179,9 @@ def current_mode(uid: str | None = None) -> LegacySyncMode:
     except ValueError:
         logger.error('event=legacy_dark action=mode_read outcome=malformed')
         return _fallback('malformed')
+    if mode is LegacySyncMode.ON:
+        logger.warning('event=legacy_dark action=mode_read outcome=on_retired')
+        return _fallback('on_retired')
     _publish_mode(mode)
     return mode
 
@@ -206,16 +213,6 @@ def mode_age_seconds(now: Optional[datetime] = None) -> Optional[float]:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return ((now or datetime.now(timezone.utc)) - parsed).total_seconds()
-
-
-def sequencer_registration_allowed(mode: Optional[LegacySyncMode] = None, *, uid: str | None = None) -> bool:
-    """New sequencer owners and the pre-sequencer migration branch exist only in ``on``."""
-    return (mode or current_mode(uid)) is LegacySyncMode.ON
-
-
-def sequencer_dispatch_allowed(mode: Optional[LegacySyncMode] = None, *, uid: str | None = None) -> bool:
-    """``draining`` still dispatches accepted ``sync_backfill_pending`` entries; ``dark`` does not."""
-    return (mode or current_mode(uid)) is not LegacySyncMode.DARK
 
 
 def record_legacy_admission(reason: LegacyAdmissionReason | str, mode: Optional[LegacySyncMode] = None) -> None:
@@ -273,6 +270,8 @@ def classify_ledger_row(
     now = now or datetime.now(timezone.utc)
     protocol = row.get('dispatch_protocol')
     status = row.get('status')
+    if status == 'owner_cancelled':
+        return LegacyOwnership.OWNER_CANCELLED
     if protocol == 'batch_v1':
         return LegacyOwnership.BATCH
     if protocol == 'stt_cap_hold_v1' and status == 'held':
@@ -361,6 +360,9 @@ def fence_decision(
     keeps its repeat-failure pause: 409 for the remaining pause.
     """
     ownership = classify_ledger_row(row, now=now, owner_job_present=owner_job_present)
+    if ownership is LegacyOwnership.OWNER_CANCELLED:
+        job_id = (row or {}).get('job_id')
+        return FenceDecision(FenceAction.ACK, LegacyDarkReason.OWNER_CANCELLED, ownership, job_id)
     if ownership in (LegacyOwnership.NONE, LegacyOwnership.BATCH):
         return FenceDecision(FenceAction.ADMIT_BATCH, None, ownership)
     if mode is LegacySyncMode.ON:
@@ -402,6 +404,10 @@ def fence_response(decision: FenceDecision, *, total_files: int, lane: str) -> O
     """
     if decision.action is FenceAction.ACK:
         record_dark_ack(decision.reason or LegacyDarkReason.UNKNOWN)
+        if decision.ownership is LegacyOwnership.OWNER_CANCELLED:
+            from utils.sync.admission_responses import owner_cancelled_response
+
+            return owner_cancelled_response(decision.job_id, total_files=total_files, lane=lane)
         if decision.ownership in (LegacyOwnership.COMPLETED, LegacyOwnership.HELD):
             result = decision.result if isinstance(decision.result, Mapping) else {}
             segments = result.get('total_segments')
@@ -455,12 +461,6 @@ def admission_refused_response() -> JSONResponse:
             'poll_after_ms': DARK_RETRY_AFTER_SECONDS * 1000,
         },
     )
-
-
-def sequencer_dark_response() -> JSONResponse:
-    """``dark`` sweep and wake: consumed (200) without claiming (h, Sequencer column)."""
-    record_dark_ack(LegacyDarkReason.SEQUENCER_DARK)
-    return JSONResponse(status_code=200, content={'status': 'legacy_dark', 'outcomes': {'legacy_dark': 1}})
 
 
 # --- Drain census (h, ``dark`` entry precondition and soak checks 2, 3, 5) ---

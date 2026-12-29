@@ -9,6 +9,8 @@ publication fences the extractors already use. Deterministic job ids make
 duplicate delivery a no-op; expired leases are reclaimed by the next trigger.
 """
 
+from database.transcript_pointer import TranscriptSegmentsDecodeError, TranscriptBlobAbsent, TranscriptShredded
+
 import hashlib
 import json
 import math
@@ -104,7 +106,7 @@ def get_firestore_client() -> Any:
 
 
 def run_transactional(client: Any, fn: Callable[..., Any], **kwargs: Any) -> Any:
-    from database._client import run_transactional as run
+    from database.transcript_pointer import run_preloaded_transactional as run
 
     return run(client, fn, **kwargs)
 
@@ -304,6 +306,7 @@ def _authority_check(
                 conversation_id,
                 job.get('segment_ids') or [],
                 job.get('generation'),
+                allow_cut=True,  # the job teaches from what is left
             ):
                 return 'superseded'
             if _person_stored(person, job, user_ref.id):
@@ -317,6 +320,7 @@ def _authority_check(
             job.get('segment_ids'),
             job.get('generation'),
             job.get('card_generation'),
+            allow_cut=True,
         ):
             return 'superseded'
         if _owner_stored(user_doc, job):
@@ -456,7 +460,7 @@ def _admit_legacy_jobs(
             )
             or []
         )
-    except Exception:
+    except (conversations_db.TranscriptSegmentsDecodeError, TranscriptBlobAbsent, TranscriptShredded):
         segments = []
     if not segments:
         return False
@@ -572,7 +576,7 @@ def _ledger_transaction(
             or dirty
         )
         events.extend(_reconcile_jobs(jobs, source_status=source_status, now=now, check=check))
-        if ledger_missing and admit_legacy:
+        if ledger_missing and admit_legacy and source_status is None:
             dirty = True
         for doc_ref, update in writes:
             transaction.update(doc_ref, update)
@@ -644,7 +648,7 @@ def ensure_job(
                 )
                 or []
             )
-        except Exception:
+        except (TranscriptSegmentsDecodeError, TranscriptBlobAbsent, TranscriptShredded):
             decoded = []
         from utils.speaker_learning_policy import winning_receipt_decision
 
@@ -738,13 +742,31 @@ def claim_next_job(
     firestore_client: Any = None,
 ) -> Optional[dict]:
     """Reconcile the ledger and claim the oldest eligible job under a fresh lease."""
+    job, _ = claim_delivery_job(uid, conversation_id, assignment=assignment, now=now, firestore_client=firestore_client)
+    return job
+
+
+def claim_delivery_job(
+    uid: str,
+    conversation_id: str,
+    *,
+    assignment: Optional[Mapping[str, Any]] = None,
+    skip_job_ids: frozenset[str] = frozenset(),
+    check_only: bool = False,
+    now: Optional[datetime] = None,
+    firestore_client: Any = None,
+) -> tuple[Optional[dict], str]:
+    """Return the claim and disposition. A check-only pass reconciles without taking a lease."""
     client = _client(firestore_client)
     now = now or _now()
     claimed: dict = {}
+    disposition = 'no_work'
 
     def body(transaction, jobs, check, source_status, conversation, user_doc, people, user_ref, writes, events) -> bool:
+        nonlocal disposition
         claimed.clear()
-        candidates = list(jobs.items())
+        disposition = source_status or 'no_work'
+        candidates = [(jid, job) for jid, job in jobs.items() if jid not in skip_job_ids]
         if assignment is not None:
             candidates = [
                 (jid, job)
@@ -763,10 +785,17 @@ def claim_next_job(
             if job.get('state') == 'pending':
                 if (_as_utc(job.get('next_attempt_at')) or now) <= now:
                     eligible.append((jid, job))
+                elif assignment is None or job.get('last_outcome') not in RETRYABLE_OUTCOMES - {'timeout'}:
+                    disposition = 'pending'
             elif job.get('state') == 'running':
                 if (_as_utc(job.get('lease_until')) or now) <= now:
                     eligible.append((jid, job))
+                else:
+                    disposition = 'pending'
         if not eligible:
+            return False
+        if check_only:
+            disposition = 'pending'
             return False
         jid, job = min(
             eligible,
@@ -786,7 +815,7 @@ def claim_next_job(
         return True
 
     _ledger_transaction(client, uid, conversation_id, now, body, admit_legacy=assignment is None)
-    return dict(claimed) if claimed else None
+    return (dict(claimed), 'claimed') if claimed else (None, disposition)
 
 
 def finish_job(
@@ -796,10 +825,11 @@ def finish_job(
     lease_token: str,
     outcome: str,
     *,
+    accept_terminal: bool = False,
     now: Optional[datetime] = None,
     firestore_client: Any = None,
 ) -> bool:
-    """Record the claimed attempt's outcome; a stale lease token is a no-op."""
+    """Record the claimed outcome or, for task delivery, acknowledge a reconciled terminal row."""
     client = _client(firestore_client)
     now = now or _now()
     applied: dict = {'done': False}
@@ -808,7 +838,12 @@ def finish_job(
     def body(transaction, jobs, check, source_status, conversation, user_doc, people, user_ref, writes, events) -> bool:
         applied['done'] = False
         job = jobs.get(job_id)
-        if job is None or job.get('lease_token') != lease_token:
+        if job is None:
+            return False
+        if accept_terminal and job.get('state') == 'terminal':
+            applied['done'] = True
+            return False
+        if job.get('lease_token') != lease_token:
             return False
         final = source_status or check(job) or normalized
         attempts = int(job.get('attempts') or 0)

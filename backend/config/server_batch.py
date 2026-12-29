@@ -2,11 +2,16 @@
 
 import math
 import os
+import re
 from collections.abc import Mapping
+from datetime import datetime, timezone
 
+from config import listen_reconnect
+from config.capture_retention import RETAINED_AT
 from config.audio_outbox import enabled as audio_outbox_enabled
 from config.policy import cohort_bucket
 from config.policy.batch import parse_percent
+from config.rollout_cohorts import in_rollout_cohort
 from config.stt_provider_policy import (
     MODULATE_SUPPORTED_LANGUAGES,
     PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL,
@@ -75,6 +80,11 @@ def enabled() -> bool:
     return os.getenv('SERVER_BATCH_ONLY_ENABLED', 'true').strip().lower() not in {'false', '0', 'off', 'no'}
 
 
+def manual_end_marker_enabled() -> bool:
+    """Kill switch: a user finish of an audio-only v3 recording stores the manual-end cut for its later transcript."""
+    return os.getenv('CONVERSATIONS_V3_BATCH_MANUAL_END', 'on').strip().lower() not in {'false', '0', 'off', 'no'}
+
+
 def selected(owner_id: str, platform: str | None, source: str | None) -> bool:
     if source == 'phone_call':
         return False
@@ -91,26 +101,32 @@ def selected(owner_id: str, platform: str | None, source: str | None) -> bool:
     return platform in {'macos', 'windows', 'linux'} and platform in platforms and source == 'desktop'
 
 
-def eligible(capture: Mapping, owner_id: str, *, batch_admitted: bool = False) -> bool:
+def eligible(
+    capture: Mapping, owner_id: str, *, batch_admitted: bool = False, preview_continuation: bool = False
+) -> bool:
     """Desktop and web use their own admission; mobile stays nested in batch."""
     external = capture.get('external_data') or {}
-    return bool(
-        enabled()
-        and audio_outbox_enabled()
+    if not (
+        audio_outbox_enabled()
         and os.getenv('HOSTED_PUSHER_API_URL')
-        and selected(owner_id, capture.get('client_platform'), capture.get('source'))
-        and (capture.get('client_platform') not in {'ios', 'android'} or batch_admitted)
         and capture.get('private_cloud_sync_enabled')
         and not capture.get('uses_custom_stt')
         and not any(capture.get(key) for key in ('deleted', 'discarded', 'is_locked'))
         and not external.get('onboarding_session_id')
         and capture.get('data_protection_level', 'enhanced') in {'standard', 'enhanced'}
+    ):
+        return False
+    language = normalized_stt_language(capture.get('language'))
+    if preview_continuation:
+        # A promoted preview was admitted independently of batch rollout percentages.
+        return capture.get('source') != 'phone_call' and language in SUPPORTED | AUTO_LANGUAGES
+    return bool(
+        enabled()
+        and selected(owner_id, capture.get('client_platform'), capture.get('source'))
+        and (capture.get('client_platform') not in {'ios', 'android'} or batch_admitted)
         and (
-            normalized_stt_language(capture.get('language')) in SUPPORTED | unsupported_languages()
-            or (
-                normalized_stt_language(capture.get('language')) in AUTO_LANGUAGES
-                and auto_selected(owner_id, capture.get('client_platform'))
-            )
+            language in SUPPORTED | unsupported_languages()
+            or (language in AUTO_LANGUAGES and auto_selected(owner_id, capture.get('client_platform')))
         )
     )
 
@@ -123,34 +139,96 @@ def owned(capture: Mapping) -> bool:
     )
 
 
-def visible_restore_selected(host) -> bool:
-    """New paid preview cohort is nested in durable mobile batch custody."""
-    percent = parse_percent(os.getenv('SERVER_BATCH_ONLY_VISIBLE_RESTORE_PERCENT', '0'))
+def has_retained_audio(capture: Mapping) -> bool:
+    # Archive writes stamp these bounds with durable audio. Projection owns has_content.
+    start, end = capture.get('server_batch_audio_start'), capture.get('server_batch_audio_end')
+    return (
+        isinstance(start, (int, float))
+        and isinstance(end, (int, float))
+        and not (isinstance(start, bool) or isinstance(end, bool))
+        and math.isfinite(start)
+        and math.isfinite(end)
+        and start < end
+    )
+
+
+def no_live_audio_evidence(row: Mapping) -> bool:
+    """A processing or completed server recording with no live or pusher audio evidence.
+
+    This alone cannot exempt a recording from registration. The producer or the
+    missing-window transaction must also fence a late first commit.
+    """
     return bool(
-        (
-            getattr(host, 'server_batch_only', False) is True
-            or getattr(host, '_local_preview_engine_rescinded', False) is True
+        owned(row)
+        and row.get('status') in {'processing', 'completed'}
+        and not row.get('server_batch_audio_received')
+        and not has_retained_audio(row)
+        and RETAINED_AT not in row
+        and not any(
+            row.get(key)
+            for key in (
+                'record_upload_revision',  # Opening an upload session alone can advance it.
+                'record_wal_handoff_present',
+                'record_upload_failed',
+                'record_upload_sessions',
+                'record_audio_partial',
+            )
         )
-        and owned(getattr(host, 'batch_record_capture', None) or {})
-        and getattr(getattr(host, 'client_device_context', None), 'platform', None) in {'ios', 'android'}
-        and not getattr(host, 'local_preview_batch', False)
-        and not getattr(host, 'use_custom_stt', False)
-        and not getattr(host, 'is_multi_channel', False)
-        and host.request.uid
-        and percent > 0
-        and cohort_bucket(host.request.uid, '') < percent
     )
 
 
 def has_audio(capture: Mapping) -> bool:
-    start, end = capture.get('server_batch_audio_start'), capture.get('server_batch_audio_end')
+    return bool(capture.get('has_content')) and has_retained_audio(capture)
+
+
+def live_audio_uncommitted(capture: Mapping) -> bool:
+    """A live capture holding audio whose first archive window has not committed yet.
+
+    The listen session marks ``server_batch_audio_received`` at the first frame and writes
+    ``has_content`` only when a 60-second archive window commits. Until then the audio lives in the
+    session, which commits it with the next frame after the row leaves ``in_progress``, or at teardown.
+
+    A row with a reconnect producer is excluded: its archive writes are fenced once the row leaves
+    ``in_progress``, so the session could not commit the audio an early finish depends on.
+    """
     return bool(
-        capture.get('has_content')
-        and isinstance(start, (int, float))
-        and isinstance(end, (int, float))
-        and math.isfinite(start)
-        and math.isfinite(end)
-        and start < end
+        owned(capture)
+        and capture.get('server_batch_audio_received') is True
+        and capture.get('server_batch_audio_closed') is not True
+        and not has_audio(capture)
+        and not listen_reconnect.producer(capture)
+    )
+
+
+# A repeated or retried finish must not cut the seconds-old successor recording.
+EARLY_FINISH_MIN_AGE_SECONDS = 10.0
+
+
+def user_finish_admits(uid: str, capture: Mapping, now: datetime) -> bool:
+    """A user finish inside the first archive window is a real finish, not an empty recording.
+
+    Rolls out with the fast first transcript: the same switch and the same ``v3-fast-finish`` cohort.
+    """
+    created = capture.get('created_at')
+    if not live_audio_uncommitted(capture) or not isinstance(created, datetime) or not manual_end_marker_enabled():
+        return False
+    if (now - (created if created.tzinfo else created.replace(tzinfo=timezone.utc))).total_seconds() < (
+        EARLY_FINISH_MIN_AGE_SECONDS
+    ):
+        return False
+    mode = os.getenv('CONVERSATIONS_V3_FAST_FINISH', 'cohort').strip().lower()
+    return mode == 'on' or (mode == 'cohort' and in_rollout_cohort(uid, 'v3-fast-finish'))
+
+
+def proven_empty(capture: Mapping) -> bool:
+    """A closed, received-empty server archive owes no recording obligation."""
+    return (
+        owned(capture)
+        and capture.get('server_batch_audio_closed') is True
+        and capture.get('server_batch_audio_received') is False
+        and not capture.get('record_upload_failed')
+        and not capture.get('record_upload_sessions')
+        and not has_audio(capture)
     )
 
 
@@ -164,6 +242,27 @@ def capture_compatible(host, capture: Mapping) -> bool:
         language_compatible(capture, request_language(host))
         and request_reason(host, existing_capture=True, capture=capture) is None
     )
+
+
+# App builds whose first-run voice step only finishes once live words arrive (app #26852 gate,
+# 1.0.603 on; fixed by app #27555 in iOS 1.0.606 and Android 1.0.607). Batch-only sends those builds
+# no live words, so first-run sessions on them stay live until they update. Remove with the builds.
+FIRST_RUN_LIVE_WORDS_BUILDS = {'ios': ((1, 0, 603), (1, 0, 605)), 'android': ((1, 0, 603), (1, 0, 606))}
+
+
+def first_run_live_words_build(platform: str | None, app_version: str | None) -> bool:
+    bounds = FIRST_RUN_LIVE_WORDS_BUILDS.get((platform or '').strip().lower())
+    match = re.match(r'^\s*(\d+)\.(\d+)\.(\d+)', app_version or '')
+    if bounds is None or match is None:
+        return False
+    version = tuple(int(part) for part in match.groups())
+    return bounds[0] <= version <= bounds[1]
+
+
+def server_text_refused(uid: str) -> bool:
+    from utils.stt import server_text
+
+    return server_text.refused(uid)
 
 
 def suppress_live(host) -> bool:
@@ -203,6 +302,8 @@ def request_reason(host, *, existing_capture: bool = False, capture: Mapping | N
     # Cap-paused bootstrap has no request yet and cannot own batch custody.
     if getattr(host, 'request', None) is None:
         return 'not_enabled'
+    if server_text_refused(host.request.uid):
+        return 'not_enabled'  # Its live sound goes to the held store, never to the queue.
     language = request_language(host)
     profile = getattr(host, 'language_profile', None)
     primary = getattr(profile, 'primary', None)
@@ -222,6 +323,8 @@ def request_reason(host, *, existing_capture: bool = False, capture: Mapping | N
         return 'phone_call'
     if host.request.onboarding_mode:
         return 'onboarding'
+    if not existing_capture and getattr(host, 'first_run_live_words', False) is True:
+        return 'first_run_voice'
     if (
         not audio_outbox_enabled()
         or not getattr(host, 'pusher_enabled', False)
@@ -275,3 +378,25 @@ def request_reason(host, *, existing_capture: bool = False, capture: Mapping | N
     ):
         return 'profile_mismatch'
     return None
+
+
+def generation_request(host, previous_id: str | None) -> tuple[str, dict[str, bool]]:
+    """Only the active recording can pass its preview admission to a new generation."""
+    prior = getattr(host, 'batch_record_capture', None) or {}
+    continuing = bool(getattr(host, 'server_batch_only', False) and owned(prior))
+    # Never use the marker-free local-preview lookup permission to request a write.
+    preview = bool(
+        continuing
+        and previous_id
+        and prior.get('id') == previous_id
+        and prior.get(PREVIEW_CUSTODY_MARKER) is True
+        and prior.get('private_cloud_sync_enabled')
+        and language_compatible(prior, request_language(host))
+    )
+    if request_reason(host, existing_capture=continuing, capture=prior if preview else {}) is not None:
+        return host.language, {}
+    options = {'server_batch_requested': True, 'server_batch_continuation': continuing}
+    if preview:
+        options['preview_continuation'] = True
+        return prior['language'], options
+    return capture_language(host), options

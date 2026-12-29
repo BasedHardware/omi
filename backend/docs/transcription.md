@@ -20,16 +20,16 @@ flowchart LR
     end
 
     subgraph STT["🎧 STT Providers"]
-        Parakeet[Parakeet]
         Modulate[Modulate Velma-2]
+        Soniox[Soniox]
     end
 
     Audio -->|Binary stream| WS
     WS --> Decode
-    Decode --> Parakeet
     Decode --> Modulate
-    Parakeet -->|Transcript| WS
+    Decode --> Soniox
     Modulate -->|Transcript| WS
+    Soniox -->|Transcript| WS
     WS -->|JSON segments| Audio
 ```
 
@@ -204,16 +204,27 @@ flowchart TD
     Lang -->|Unsupported| Unavailable[Fail closed]
 ```
 
+When ordinary pre-recorded selection chooses Modulate, its typed credit/quota
+refusal or an open breaker retries the same audio once through the existing Soniox
+batch client. `PRERECORDED_SONIOX_FAILOVER_ENABLED` defaults to `true`; `false`
+restores Modulate-only behavior. Soniox must accept the resolved language hint
+(or use `multi` auto-detection) and its duration must be positive and no more than
+two hours. Empty results, validation/client errors, plain Modulate rate limits and
+posted-request timeouts with unknown billing state do not fail over. Soniox 429
+and other replacement failures return the original Modulate failure class. Deepgram
+is never a fallback.
+
 ### Provider Capabilities
 
 | Provider | Languages | Model | Best For |
 |----------|-----------|-------|----------|
 | **Modulate** | Provider-dependent | `velma-2` | Supported configured languages |
-| **Parakeet** | Deployment-dependent | `parakeet` | Self-hosted streaming and batch STT |
+| **Soniox** | Provider-dependent | `soniox` | Live fallback after Modulate |
+| **Parakeet** | Deployment-dependent | `parakeet` | Batch workers (in-process); shared streaming GPU retired in prod by `STT_GPU_FLEET_OFF` |
 
 ## Batch Transcription Proxy
 
-For one-shot (non-streaming) transcription of an audio file, the backend exposes an authenticated proxy in front of the parakeet GPU service — clients must never call parakeet directly:
+For one-shot (non-streaming) transcription of an audio file, the backend exposes an authenticated proxy. Prod serves it with Modulate under `STT_GPU_FLEET_OFF`; the parakeet GPU service backs it only after a fleet-off rollback. Clients must never call a provider directly:
 
 ```
 POST https://api.omi.me/v1/stt/transcribe
@@ -350,6 +361,8 @@ Retire those public endpoints only after they show no `/v4/listen` traffic.
 Serving revisions use `HOSTED_PARAKEET_API_URL` for Parakeet,
 `MODULATE_API_KEY` for Modulate, and `SONIOX_API_KEY` for Soniox; all are
 required because the selected provider depends on language capability.
+Prod serves `STT_GPU_FLEET_OFF=true`, so the Parakeet URL is used
+only after a fleet-off rollback ([streaming GPU retirement](operational/streaming-gpu-retirement.md)).
 Deepgram is retired (2026-08-27): no `DEEPGRAM_*` env exists on serving
 workloads, and the self-hosted chart is deleted.
 
@@ -840,3 +853,5 @@ session identity. Chunks are immutable while staged, retries are idempotent, and
 incomplete assembly does not create a completed conversation. Clients must retain
 retryable audio when continuation or exact frame admission is unavailable. These
 capabilities are additive and depend on server/client rollout support.
+
+Held-piece recovery and prompt-verification coordinators retain their existing single-provider attempt budgets. A prior failed Modulate POST suppresses cross-vendor failover even if a later retry receives a credit refusal. Direct authentication/client refusals do not fail over; a request refused locally by an open breaker can fail over as specified.

@@ -12,10 +12,15 @@ from utils.agent_capabilities import reads, search
 from utils.agent_capabilities.session import Session, rejection, serialized_bytes
 
 
+@pytest.fixture(autouse=True)
+def no_conversation_markers(monkeypatch):
+    monkeypatch.setattr(search.conversation_markers, 'deleted_ids', lambda *args, **kwargs: set())
+
+
 def _bind(monkeypatch, rows, history):
     monkeypatch.setattr(search.dream_history, 'history_page', history)
 
-    async def load(self, ref, request=None):
+    async def load(self, ref, request=None, *, checked=()):
         key = ref.partition('/')[2]
         row = rows[key]
         if isinstance(row, Exception):
@@ -79,7 +84,7 @@ async def test_missing_row_keeps_the_rest_of_the_page(monkeypatch):
     source = _bind(monkeypatch, rows, lambda *args, **kwargs: [])
     result = await source.search(Search(query='Synthetic', collections=['conversations'], limit=4), byte_budget=8000)
     assert [hit['ref'] for hit in result['results']] == ['conversations/first', 'conversations/last']
-    assert result['unavailable_refs'] == ['conversations/missing', 'conversations/hidden']
+    assert 'conversations/missing' not in str(result) and 'conversations/hidden' not in str(result)
     assert result['counts']['failed_paths'] == 0 and result['counts']['unavailable'] == 2
     assert result['complete'] is True and fallbacks == []
 
@@ -106,7 +111,7 @@ async def test_locked_conversation_stays_on_a_person_search_page(monkeypatch):
         Search(query='Synthetic', collections=['conversations'], person_ref='people/late', limit=2),
         byte_budget=8000,
     )
-    assert result['unavailable_refs'] == ['conversations/locked']
+    assert result['counts']['unavailable'] == 1 and 'conversations/locked' not in str(result)
     assert [hit['ref'] for hit in result['results']] == ['conversations/open']
     assert result['counts']['failed_paths'] == 0 and result['complete'] is True and fallbacks == []
 
@@ -124,7 +129,7 @@ async def test_transient_hydration_degrades_the_path(monkeypatch):
     source = _bind(monkeypatch, rows, lambda *args, **kwargs: [])
     result = await source.search(Search(query='Synthetic', collections=['conversations'], limit=4), byte_budget=8000)
     assert [hit['ref'] for hit in result['results']] == ['conversations/first']
-    assert 'conversations/raising' not in result['unavailable_refs']
+    assert 'conversations/raising' not in str(result)
     assert result['counts']['failed_paths'] == 1 and result['complete'] is False
     assert fallbacks and fallbacks[0]['outcome'] == 'degraded'
 
@@ -181,8 +186,7 @@ async def test_history_pages_past_a_full_page_of_dead_ids(monkeypatch):
     source = _bind(monkeypatch, rows, history_page)
     result = await source.search(Search(collections=['memory_items'], limit=8), byte_budget=8000)
     assert result['results'] == [{'ref': 'memory_items/live', 'snippet': 'Synthetic live memory'}]
-    assert 'memory_items/raising' in result['unavailable_refs']
-    assert len([ref for ref in result['unavailable_refs'] if '/dead-' in ref]) == 40
+    assert result['counts']['unavailable'] == 41 and '/dead-' not in str(result) and '/raising' not in str(result)
     assert result['counts']['failed_paths'] == 0 and result['cursors']['memory_items'] == 'live'
 
 
@@ -217,9 +221,9 @@ async def test_read_reports_unavailable_and_keeps_the_sibling():
 
 
 def test_memory_http_exception_is_unavailable_and_visible_memory_remains(monkeypatch):
-    monkeypatch.setattr(reads, 'read_canonical_memory_item', lambda uid, key: None)
+    monkeypatch.setattr(reads, 'read_canonical_memory_item', lambda uid, key, **kwargs: None)
 
-    def fetch(self, uid, key):
+    def fetch(self, uid, key, **kwargs):
         raise HTTPException(404 if key == 'gone' else 503, 'Synthetic memory lifecycle')
 
     monkeypatch.setattr(reads.MemoryService, 'fetch', fetch)
@@ -242,16 +246,18 @@ def test_memory_http_exception_is_unavailable_and_visible_memory_remains(monkeyp
 
     monkeypatch.setattr(reads, 'filter_canonical_default_visible_items', lambda items, **kwargs: items)
     monkeypatch.setattr(reads, 'memory_item_to_memorydb', lambda item: Locked() if item == 'locked' else Visible())
-    monkeypatch.setattr(reads, 'read_canonical_memory_item', lambda uid, key: 'locked' if key == 'locked' else object())
+    monkeypatch.setattr(
+        reads, 'read_canonical_memory_item', lambda uid, key, **kwargs: 'locked' if key == 'locked' else object()
+    )
     assert reads.read_record('synthetic-search-owner', 'memory_items/visible')['content'] == 'Synthetic visible memory'
     assert reads.read_record('synthetic-search-owner', 'memory_items/locked') is None
 
 
 @pytest.mark.asyncio
 async def test_transient_memory_fault_stays_retryable_and_is_not_consumed(monkeypatch):
-    monkeypatch.setattr(reads, 'read_canonical_memory_item', lambda uid, key: None)
+    monkeypatch.setattr(reads, 'read_canonical_memory_item', lambda uid, key, **kwargs: None)
 
-    def fetch(self, uid, key):
+    def fetch(self, uid, key, **kwargs):
         raise HTTPException(404 if key == 'gone' else 503, 'Synthetic memory store')
 
     monkeypatch.setattr(reads.MemoryService, 'fetch', fetch)
@@ -347,3 +353,23 @@ def test_memories_alias_is_memory_items_and_unknown_collections_stay_invalid():
     with pytest.raises(ValidationError) as caught:
         Search(collections=['folders'])
     assert rejection(caught.value)['reason'] == 'schema' and rejection(caught.value)['retryable'] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'switch, query, page, more',
+    [
+        ('true', 'Synthetic', 9, True),
+        ('true', 'Synthetic', 10, False),
+        ('true', 'what did we do about it', 10, True),  # no searchable word: the unranked search still pages
+        ('false', 'Synthetic', 10, True),
+    ],
+)
+async def test_no_next_page_past_the_ranked_pool(monkeypatch, switch, query, page, more):
+    monkeypatch.setenv('OMI_LEXICAL_RECALL_ENABLED', switch)
+    rows = {f'c{index}': {'content': 'Synthetic fact'} for index in range(10)}
+    monkeypatch.setattr(search, 'keyword_search_conversation_ids', lambda **kwargs: list(rows))
+    source = _bind(monkeypatch, rows, lambda *args, **kwargs: [])
+    request = Search(query=query, mode='lexical', collections=['conversations'], limit=10, cursor=f'lexical:{page}')
+    result = await source.search(request)
+    assert result['cursors'] == ({'conversations': f'lexical:{page + 1}'} if more else {})

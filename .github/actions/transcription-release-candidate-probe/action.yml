@@ -11,6 +11,15 @@ inputs:
   firebase_auth_project_id:
     description: Firebase project whose ID-token audience the candidate verifies.
     required: true
+  firebase_probe_password_secret:
+    description: >-
+      Secret Manager secret name in project_id holding JSON {"email","password"}
+      for the single fixed synthetic omi-release-probe Firebase user. Preferred
+      for cross-project development probes so the dev deploy identity holds no
+      IAM signJwt right on the production Firebase project. Mutually exclusive
+      with firebase_signer_service_account and firebase_signer_credentials.
+    required: false
+    default: ''
   firebase_signer_service_account:
     description: >-
       Service account to sign the probe's custom token as. Required when the
@@ -51,6 +60,7 @@ runs:
         PROBE_FLEET: ${{ inputs.probe_fleet }}
         PROBE_SECRET_PROJECT: ${{ inputs.project_id }}
         FIREBASE_AUTH_PROJECT_ID: ${{ inputs.firebase_auth_project_id }}
+        FIREBASE_PROBE_PASSWORD_SECRET: ${{ inputs.firebase_probe_password_secret }}
         FIREBASE_SIGNER_SERVICE_ACCOUNT: ${{ inputs.firebase_signer_service_account }}
         FIREBASE_SIGNER_CREDENTIALS: ${{ inputs.firebase_signer_credentials }}
       run: |
@@ -60,8 +70,12 @@ runs:
         token_file="$(mktemp "$RUNNER_TEMP/omi-transcription-probe.XXXXXX")"
         signer_file=''
         trap 'rm -f "$token_file" ${signer_file:+"$signer_file"}' EXIT
-        if [[ -n "$FIREBASE_SIGNER_SERVICE_ACCOUNT" && -n "$FIREBASE_SIGNER_CREDENTIALS" ]]; then
-          echo "::error::Set at most one of firebase_signer_service_account or firebase_signer_credentials." >&2
+        auth_modes=0
+        [[ -n "$FIREBASE_PROBE_PASSWORD_SECRET" ]] && auth_modes=$((auth_modes + 1))
+        [[ -n "$FIREBASE_SIGNER_SERVICE_ACCOUNT" ]] && auth_modes=$((auth_modes + 1))
+        [[ -n "$FIREBASE_SIGNER_CREDENTIALS" ]] && auth_modes=$((auth_modes + 1))
+        if (( auth_modes > 1 )); then
+          echo "::error::Set at most one of firebase_probe_password_secret, firebase_signer_service_account, or firebase_signer_credentials." >&2
           exit 1
         fi
         token_args=(
@@ -69,7 +83,9 @@ runs:
           --firebase-project "$FIREBASE_AUTH_PROJECT_ID"
           --token-output "$token_file"
         )
-        if [[ -n "$FIREBASE_SIGNER_SERVICE_ACCOUNT" ]]; then
+        if [[ -n "$FIREBASE_PROBE_PASSWORD_SECRET" ]]; then
+          token_args+=(--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET")
+        elif [[ -n "$FIREBASE_SIGNER_SERVICE_ACCOUNT" ]]; then
           token_args+=(--signer-service-account "$FIREBASE_SIGNER_SERVICE_ACCOUNT")
         elif [[ -n "$FIREBASE_SIGNER_CREDENTIALS" ]]; then
           signer_file="$(mktemp "$RUNNER_TEMP/omi-firebase-probe-signer.XXXXXX")"

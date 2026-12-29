@@ -74,6 +74,16 @@ def test_tripwire_allows_the_single_service_and_atomic_storage_primitive():
     )
 
 
+def test_tripwire_allows_status_on_the_separate_selfheal_pilot_ledger():
+    source = (
+        "def acquire_scan():\n"
+        "    state_ref = client.collection('selfheal_pilot_runs').document('pilot')\n"
+        "    def acquire(transaction):\n"
+        "        transaction.set(state_ref, {'status': 'preparing'}, merge=True)\n"
+    )
+    assert violations(source, 'backend/services/selfheal_pilot.py') == []
+
+
 def test_tripwire_allows_assignment_tombstone_discard_with_redirect_fields():
     errors = violations(
         "transaction.update(collection.document(cid), {'deleted': True, 'discarded': True, 'sync_merged_into': canonical})\n",
@@ -134,6 +144,24 @@ def test_only_atomic_hidden_noise_close_is_exempt_from_visible_decision_contract
         assert violations(source.replace(marker, ''), 'backend/database/stuck_backfill.py')
 
 
+def test_no_speech_storage_is_callable_only_through_lifecycle():
+    for method in ('close_no_speech', 'restore_no_speech'):
+        source = f'no_speech_terminal_db.{method}(uid, conversation_id)\n'
+        assert violations(source, 'backend/utils/conversations/lifecycle.py') == []
+        assert 'direct lifecycle database call' in violations(source, 'backend/services/operator.py')[0]
+    raw = "ref = user.collection('conversations').document(cid)\ntransaction.update(ref, {'status': 'completed'})\n"
+    assert 'requires relevance_decision' in violations(raw, 'backend/database/no_speech_terminal.py')[0]
+    assert violations(raw, 'backend/database/other_backfill.py')
+
+
+def test_only_atomic_no_speech_close_is_exempt_from_visible_decision_contract():
+    source = "transaction.update(ref, {'status': 'completed', 'discarded': True, TERMINAL_NO_DERIVED_EFFECTS_FIELD: True, MARKER: {'version': 1}})"
+    assert violations(source, 'backend/database/no_speech_terminal.py') == []
+    assert violations(source, 'backend/database/conversations.py')
+    for marker in ("'discarded': True, ", 'TERMINAL_NO_DERIVED_EFFECTS_FIELD: True, ', "MARKER: {'version': 1}"):
+        assert violations(source.replace(marker, ''), 'backend/database/no_speech_terminal.py')
+
+
 def test_allowlisted_literal_completed_write_requires_atomic_decision():
     for path in ('backend/database/conversations.py', 'backend/database/conversation_finalization_jobs.py'):
         assert any(
@@ -152,3 +180,10 @@ def test_allowlisted_literal_completed_write_requires_atomic_decision():
             'requires relevance_decision' in e
             for e in violations("transaction.update(ref, {'status': 'completed'})", path)
         )
+
+
+def test_secret_free_restore_owner_is_narrowly_scoped():
+    path = 'backend/utils/conversations/no_speech_restore.py'
+    assert violations('no_speech_terminal_db.restore_no_speech(uid, cid)', path) == []
+    assert violations('no_speech_terminal_db.close_no_speech(uid, cid)', path)
+    assert violations('conversations_db.set_conversation_as_discarded(uid, cid)', path)

@@ -1,6 +1,7 @@
 """Expected budget stops finish cleanly; invalid usage remains a failure."""
 
 import asyncio
+import logging
 from unittest.mock import AsyncMock
 
 import pytest
@@ -145,6 +146,11 @@ def test_status_log_carries_bounded_error_code_and_stop_reason(caplog):
             'cost_usd': 0.5,
         }
     )
-    line = caplog.records[-1].getMessage()
+    (line,) = [
+        message
+        for logger, level, message in caplog.record_tuples
+        if logger == 'utils.dream_metrics' and level == logging.INFO and message.startswith('Dream status=failed ')
+    ]
+    assert 'free text from somewhere' not in caplog.text
     assert 'error_type=ValueError error_code=dream_response_truncated stop_reason=other' in line
     assert 'weighted_tokens=1234 cost_usd=0.5000' in line

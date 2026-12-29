@@ -46,8 +46,9 @@ let package = Package(
     .package(url: "https://github.com/PostHog/posthog-ios.git", from: "3.0.0"),
     .package(url: "https://github.com/groue/GRDB.swift.git", from: "6.24.0"),
     .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.9.0"),
-    .package(
-      url: "https://github.com/microsoft/onnxruntime-swift-package-manager.git", from: "1.20.0"),
+    // Vendored: the upstream GitHub repo returns 404 since 2026-11-18. See
+    // ../vendor/onnxruntime-swift-package-manager/VENDORED.md.
+    .package(path: "../vendor/onnxruntime-swift-package-manager"),
     .package(
       url: "https://github.com/FluidInference/FluidAudio.git",
       revision: "19600a485baa4998812e4654b70d2bab8f2c9949"
@@ -127,15 +128,15 @@ let package = Package(
       resources: [
         .process("GoogleService-Info.plist"),
         // Bundles everything under Resources/ (incl. *_logo.png brand marks,
-        // signin_bg.png, provider-native VoicePhrases/*.wav, Resources/Fonts/*.ttf —
+        // provider-native VoicePhrases/*.wav, Resources/Fonts/*.ttf —
         // Geist / Geist Mono — and
         // Resources/Fonts/*.otf — Open Runde, the glass display face — and
         // Resources/Sounds/*.m4a, the generated onboarding cinematic audio,
         // Resources/three-doors.html, the onboarding ask-demo page, and
         // Resources/ProductKnowledge/, the shipped desktop product guide).
-        // NOTE: SwiftPM caches the resource manifest, so new files added to
-        // Resources/ are only picked up when the manifest regenerates — editing
-        // this file forces incremental builds to re-scan and include them.
+        // SwiftPM caches the resource manifest. Editing this file after adding or
+        // removing resources forces incremental builds to re-scan Resources/, so
+        // removed media stops shipping and permissions.gif stays bundled.
         .process("Resources"),
       ],
       swiftSettings: [

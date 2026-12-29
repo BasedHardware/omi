@@ -1,7 +1,11 @@
 'use client';
 
+import { formatDateInputValue } from '@/lib/dateInput';
+
 import { useState, useCallback, useMemo, useEffect } from 'react';
 import { LayoutGrid, List, CheckSquare, Square } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import { useActionItems } from '@/hooks/useActionItems';
 import { useTaskKeyboardShortcuts } from '@/hooks/useTaskKeyboardShortcuts';
@@ -39,6 +43,11 @@ export function TaskHub() {
     sortedFlatList,
     loading,
     error,
+    loadError,
+    complete,
+    loadMore,
+    loadingMore,
+    refresh,
     stats,
     addItem,
     toggleComplete,
@@ -67,13 +76,14 @@ export function TaskHub() {
       sortedFlatList.completed,
       pendingHighlight,
     );
+    if (!focus && !complete) return;
     setPendingHighlight(null);
     if (!focus) return;
     setViewMode('list');
     setSearchQuery('');
     if (focus.completed) setShowCompleted(true);
     setFocusedIndex(focus.index);
-  }, [pendingHighlight, loading, sortedFlatList]);
+  }, [pendingHighlight, loading, sortedFlatList, complete]);
 
   // Set chat context when a single task is selected
   useEffect(() => {
@@ -317,6 +327,8 @@ export function TaskHub() {
     if (!selectedDate) return null;
     const dateStr = selectedDate.toDateString();
     const dateFilteredItems = filteredItems.filter((item) => {
+      if (item.due?.kind === 'date')
+        return item.due.date === formatDateInputValue(selectedDate);
       if (!item.due_at) return false;
       return new Date(item.due_at).toDateString() === dateStr;
     });
@@ -339,8 +351,8 @@ export function TaskHub() {
       viewMode === 'list'
         ? filteredFlatList.pending
         : filteredView
-          ? filteredView.pending
-          : filteredItems.filter((i) => !i.completed),
+        ? filteredView.pending
+        : filteredItems.filter((i) => !i.completed),
     [filteredFlatList, filteredItems, filteredView, viewMode],
   );
 
@@ -423,14 +435,21 @@ export function TaskHub() {
   });
 
   // Filter tasks based on view mode and selected date
-  const isEmpty = !loading && items.length === 0;
+  const isEmpty = complete && items.length === 0;
+  const hasMatchingTasks =
+    viewMode === 'hub' && filteredView
+      ? filteredView.pending.length + filteredView.completed.length > 0
+      : filteredItems.length > 0;
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <PageToolbar
         search={{
           value: searchQuery,
-          onChange: setSearchQuery,
+          onChange: (query) => {
+            setPendingHighlight(null);
+            setSearchQuery(query);
+          },
           placeholder: 'Search tasks...',
         }}
         controls={
@@ -528,10 +547,28 @@ export function TaskHub() {
             )}
 
             {/* Error state */}
+            {loadError && (
+              <LoadError
+                className={viewMode === 'hub' ? 'pl-4' : 'pl-3'}
+                what={hasMatchingTasks ? 'all your tasks' : 'your tasks'}
+                onRetry={refresh}
+                retrying={loading || loadingMore}
+              />
+            )}
             {error && (
               <div className="rounded-xl border border-error/20 bg-error/10 p-4 text-sm text-error">
                 {error}
               </div>
+            )}
+
+            {loadMore && !loadError && (
+              <Button
+                variant="ghost"
+                disabled={loadingMore}
+                onClick={() => void loadMore()}
+              >
+                Load more results
+              </Button>
             )}
 
             {/* Loading state */}
@@ -595,6 +632,7 @@ export function TaskHub() {
                 {/* List view - flat list with TaskListView */}
                 {viewMode === 'list' ? (
                   <TaskListView
+                    complete={complete}
                     pendingTasks={filteredFlatList.pending}
                     completedTasks={filteredFlatList.completed}
                     showCompleted={showCompleted}
@@ -634,7 +672,8 @@ export function TaskHub() {
                         {...taskGroupProps}
                       />
                     )}
-                    {filteredView.pending.length === 0 &&
+                    {complete &&
+                      filteredView.pending.length === 0 &&
                       filteredView.completed.length === 0 && (
                         <div className="py-8 text-center text-sm text-text-tertiary">
                           No tasks for this date

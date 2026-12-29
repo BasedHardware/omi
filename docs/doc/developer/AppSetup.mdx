@@ -22,7 +22,7 @@ There are two ways to set up the Omi app for development:
 </CardGroup>
 
 <Info>
-Don't want to build from source? Download the official app from the [App Store](https://apps.apple.com/us/app/friend-ai-wearable/id6502156163) or [Google Play](https://play.google.com/store/apps/details?id=com.friend.ios).
+Don't want to build from source? Download Omi for [iPhone from the App Store](https://apps.apple.com/us/app/friend-ai-wearable/id6502156163), [Android from Google Play](https://play.google.com/store/apps/details?id=com.friend.ios), or [Mac from the desktop download page](https://macos.omi.me).
 </Info>
 
 ## Prerequisites
@@ -406,3 +406,15 @@ ln -s -f ../../scripts/pre-commit .git/hooks/pre-commit
     How to contribute to Omi
   </Card>
 </CardGroup>
+
+
+### Developer webhook saves
+
+Webhook switches apply immediately. Saving Developer Settings writes only edited URL fields;
+unchanged or disabled webhooks are not enabled as a side effect. The app uses
+`PUT /v1/users/developer/webhook/{wtype}` to update the URL while preserving its enabled state.
+A first URL save initializes delivery off; reading status cannot enable it. Existing explicit
+switch choices survive URL edits, and legacy status migration cannot overwrite a concurrent choice.
+Clearing the URL still disables delivery. The legacy `POST` keeps its auto-enable behavior for
+released clients. Deploy the backend PUT route before releasing a client that uses it; an older
+backend refuses the save and the app leaves it unsaved, without falling back to POST.

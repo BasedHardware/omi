@@ -87,7 +87,7 @@
     <key>SUFeedURL</key>
     <string>https://api.omi.me/v2/desktop/appcast.xml</string>
     <key>SUPublicEDKey</key>
-    <string>vWleho4gIOl932wM4v9Gz+FTCt90+vUVdPHsRReFX40=</string>
+    <string>rXXXTIaJ++as3ohtuEBg/s+gpiunsSbMoAtVwYVSQZk=</string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
     <key>SUAutomaticallyUpdate</key>

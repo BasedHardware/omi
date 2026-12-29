@@ -149,6 +149,9 @@ class CreateConversationFromTranscriptRequest(developer_segments.ContinuationFie
         value = value.strip()
         if not value:
             raise ValueError('client_session_id cannot be empty')
+        # The raw session ID is also a single Firestore document ID for deletion checks.
+        if '/' in value:
+            raise ValueError('client_session_id cannot contain /')
         return value
 
     @field_validator('started_at', 'finished_at')

@@ -26,12 +26,16 @@ _BATCH_PIPELINE_INDEXES = tuple(
             'merge_fresh',
             (_asc('owner_key'), _asc('merge_pending'), _asc('fresh_capture'), _asc('capture_at'), _asc('segment_id')),
         ),
-        ('recovery', (_asc('owner_id'), _asc('recovery_state'))),
+        (
+            'merge_fresh_ready',
+            tuple(
+                _asc(field)
+                for field in ('owner_key', 'merge_pending', 'fresh_capture', 'state', 'capture_at', 'segment_id')
+            ),
+        ),
         ('lease', (_asc('state'), _asc('lease_until'))),
         ('retry', (_asc('state'), _asc('available_at'))),
-        ('result_ready', (_asc('state'), _asc('enqueued_at'))),
         ('predecessor', (_asc('next'), _asc('state'))),
-        ('ready_age', (_asc('priority'), _asc('state'), _asc('enqueued_at'))),
         ('retry_age', (_asc('priority'), _asc('retry_started_at'))),
         ('pending_age', (_asc('priority'), _asc('merge_pending'), _asc('enqueued_at'))),
     )
@@ -43,6 +47,18 @@ _BATCH_PROJECTION_INDEXES = tuple(
         f'{namespace}_results',
         'COLLECTION',
         (_asc('projection_state'), _asc('committed_at'), _asc('__name__')),
+    )
+    for namespace in ('batch_pipeline_prod', 'batch_pipeline_dev')
+)
+
+# Async finish discovery ranges over the shared finish clock, ahead of the
+# committed log and document key in the index order.
+_BATCH_PROJECTION_FINISH_INDEXES = tuple(
+    FirestoreIndexRequirement(
+        f'{namespace}_projection_finish',
+        f'{namespace}_results',
+        'COLLECTION',
+        (_asc('projection_state'), _asc('projection_finish_due_at'), _asc('committed_at'), _asc('__name__')),
     )
     for namespace in ('batch_pipeline_prod', 'batch_pipeline_dev')
 )
@@ -60,11 +76,17 @@ _BATCH_CONTROL_INDEXES = tuple(
         ),
     )
     for namespace in ('batch_pipeline_prod', 'batch_pipeline_dev')
-    for priority in (0, 1, 2)
+    for priority in (0, 1, 2, 3)
     for pool in ('batch', 'live')
 )
 
 SYNC_PIPELINE_INDEX_REQUIREMENTS = (
+    FirestoreIndexRequirement(
+        'shared_originals_by_owner',
+        'session_audio_purge_jobs',
+        'COLLECTION',
+        (_asc('last_outcome'), _asc('original_owner'), _asc('__name__')),
+    ),
     FirestoreIndexRequirement(
         'sync_backfill_pending_uid_sort',
         'sync_backfill_pending',
@@ -89,5 +111,6 @@ SYNC_PIPELINE_INDEX_REQUIREMENTS = (
     ),
     *_BATCH_PIPELINE_INDEXES,
     *_BATCH_PROJECTION_INDEXES,
+    *_BATCH_PROJECTION_FINISH_INDEXES,
     *_BATCH_CONTROL_INDEXES,
 )

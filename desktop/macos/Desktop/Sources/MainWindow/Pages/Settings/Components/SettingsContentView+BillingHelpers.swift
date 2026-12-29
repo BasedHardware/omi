@@ -48,6 +48,11 @@ enum SubscriptionPlanPresentation {
     "Your \(plan) plan will renew on \(date)."
   }
 
+  /// "Will renew" stops being true as soon as a refresh says the plan ends or is gone.
+  static func confirmation(_ current: String?, cancelAtPeriodEnd: Bool, hasPaidPlan: Bool) -> String? {
+    cancelAtPeriodEnd || !hasPaidPlan ? nil : current
+  }
+
   static func selectionLabel(planTitle: String, startingPrice: String?) -> String {
     guard let startingPrice, !startingPrice.isEmpty else {
       return "Select \(planTitle)"
@@ -759,8 +764,8 @@ extension SettingsContentView {
       isToggling = false
     }
 
-    // Persist the setting
-    AssistantSettings.shared.screenAnalysisEnabled = enabled
+    // Persist the setting. A later account sync must not turn a user off back on.
+    SettingsSyncManager.shared.setUserScreenAnalysisEnabled(enabled)
   }
 
   func startGlowPreview() {
@@ -789,41 +794,58 @@ extension SettingsContentView {
     }
   }
 
+  func showAIProfile(_ profile: AIUserProfile?) {
+    aiProfileText = profile?.profileText
+    aiProfileGeneratedAt = profile?.generatedAt
+    aiProfileDataSourcesUsed = profile?.dataSourcesUsed ?? 0
+  }
+
   func deleteCurrentAIProfile() {
-    guard let id = aiProfileId else { return }
+    aiProfileError = nil
     Task {
-      let previous = await AIUserProfileService.shared.deleteProfile(id: id)
-      await MainActor.run {
-        if let previous {
-          aiProfileId = previous.id
-          aiProfileText = previous.profileText
-          aiProfileGeneratedAt = previous.generatedAt
-          aiProfileDataSourcesUsed = previous.dataSourcesUsed
-        } else {
-          aiProfileId = nil
-          aiProfileText = nil
-          aiProfileGeneratedAt = nil
-          aiProfileDataSourcesUsed = 0
+      do {
+        try await AIUserProfileService.shared.deleteProfile()
+        await MainActor.run { showAIProfile(nil) }
+      } catch {
+        log("Settings: AI profile delete failed: \(error.localizedDescription)")
+        await MainActor.run { aiProfileError = "Couldn't delete your profile. Try again." }
+      }
+    }
+  }
+
+  func saveAIProfileEdit() {
+    aiProfileError = nil
+    let text = aiProfileEditText
+    Task {
+      do {
+        let saved = try await AIUserProfileService.shared.updateProfileText(text, source: .userEdit)
+        await MainActor.run {
+          showAIProfile(saved)
+          isEditingAIProfile = false
         }
+      } catch {
+        // Leave the editor open with the text intact so the edit survives and can be retried;
+        // closing it would look exactly like a save that worked.
+        log("Settings: AI profile save failed: \(error.localizedDescription)")
+        await MainActor.run { aiProfileError = "Couldn't save your changes. Try again." }
       }
     }
   }
 
   func regenerateAIProfile() {
     isGeneratingAIProfile = true
+    aiProfileError = nil
     Task {
       do {
-        let result = try await AIUserProfileService.shared.generateProfile()
+        let result = try await AIUserProfileService.shared.refresh()
         await MainActor.run {
-          aiProfileId = result.id
-          aiProfileText = result.profileText
-          aiProfileGeneratedAt = result.generatedAt
-          aiProfileDataSourcesUsed = result.dataSourcesUsed
+          if let result { showAIProfile(result) }
           isGeneratingAIProfile = false
         }
       } catch {
-        log("Settings: AI profile generation failed: \(error.localizedDescription)")
+        let message = AIUserProfileRefreshError(error).errorDescription
         await MainActor.run {
+          aiProfileError = message
           isGeneratingAIProfile = false
         }
       }
@@ -880,6 +902,7 @@ extension SettingsContentView {
   func loadBackendSettings() {
     guard !isLoadingSettings else { return }
     isLoadingSettings = true
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
 
     // Load local transcription settings first (these are used immediately)
     transcriptionLanguage = AssistantSettings.shared.transcriptionLanguage
@@ -889,35 +912,33 @@ extension SettingsContentView {
     let transcriptionVocabularyRevisionAtLoadStart =
       AssistantSettings.shared.transcriptionVocabularyRevision
     let dailySummaryDepthRevisionAtLoadStart = dailySummaryDepthRevision
-    vadGateEnabled = AssistantSettings.shared.vadGateEnabled
     Task {
       do {
         // Load all settings in parallel
         async let dailySummaryTask = APIClient.shared.getDailySummarySettings()
         async let notificationsReconcile: Void = NotificationSettingsSyncCoordinator.shared.reconcile()
         async let languageTask = APIClient.shared.getUserLanguage()
-        async let recordingTask = APIClient.shared.getRecordingPermission()
-        async let cloudSyncTask = APIClient.shared.getPrivateCloudSync()
         async let transcriptionTask = APIClient.shared.getTranscriptionPreferences()
 
         // Sync assistant settings from server in parallel
         async let assistantSyncTask: () = SettingsSyncManager.shared.syncFromServer()
 
-        let (dailySummary, _, language, recording, cloudSync, transcription, _) = try await (
+        let (dailySummary, _, language, transcription, _) = try await (
           dailySummaryTask,
           notificationsReconcile,
           languageTask,
-          recordingTask,
-          cloudSyncTask,
           transcriptionTask,
           assistantSyncTask
         )
 
         await MainActor.run {
-          dailySummaryEnabled = dailySummary.enabled
-          savedDailySummaryEnabled = dailySummary.enabled
-          dailySummaryEnabledError = nil
+          // The answer is also stored on this Mac, where the next account would inherit it.
+          guard RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization else {
+            isLoadingSettings = false
+            return
+          }
           dailySummaryHour = dailySummary.hour
+          savedDailySummaryHour = dailySummary.hour
           if dailySummaryDepthRevision == dailySummaryDepthRevisionAtLoadStart {
             savedDailySummaryDepth = dailySummary.depth
             dailySummaryDepth = dailySummary.depth
@@ -929,12 +950,6 @@ extension SettingsContentView {
           notificationsEnabled = NotificationService.areNotificationsEnabled()
           notificationFrequency = NotificationService.currentFrequencyLevel()
           userLanguage = language.language
-          recordingPermissionEnabled = recording.enabled
-          savedRecordingPermissionEnabled = recording.enabled
-          recordingPermissionError = nil
-          privateCloudSyncEnabled = cloudSync.enabled
-          savedPrivateCloudSyncEnabled = cloudSync.enabled
-          privateCloudSyncError = nil
           singleLanguageMode = transcription.singleLanguageMode
           // Do not let a GET that began before a local/PATCH mutation overwrite
           // the newer vocabulary when it finally completes.
@@ -994,8 +1009,15 @@ extension SettingsContentView {
         }
         let availablePlans = try? await APIClient.shared.getAvailablePlans()
         await MainActor.run {
+          guard RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization else {
+            isLoadingSubscription = false
+            return
+          }
           userSubscription = subscription
           subscriptionError = nil
+          subscriptionConfirmation = SubscriptionPlanPresentation.confirmation(
+            subscriptionConfirmation, cancelAtPeriodEnd: subscription.subscription.cancelAtPeriodEnd,
+            hasPaidPlan: subscription.subscription.plan.hasPaidCapability)
           fallbackPlanCatalog = availablePlans.map { planCatalog(from: $0.plans) } ?? []
           if let selectedPlanIdForCheckout,
             subscription.subscription.plan.rawValue == selectedPlanIdForCheckout
@@ -1035,10 +1057,16 @@ extension SettingsContentView {
     chatUsageQuota = nil
     overageInfo = nil
 
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     Task {
       async let quota = APIClient.shared.fetchChatUsageQuota()
       async let overageInfo = fetchOverageInfoForPlanUsage()
       let (quotaValue, overageInfoValue) = await (quota, overageInfo)
+      guard RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization else {
+        isLoadingChatUsage = false
+        isLoadingOverage = false
+        return
+      }
       applyPlanUsageDetails(
         requestID: requestID,
         quota: quotaValue,
@@ -1205,7 +1233,9 @@ extension SettingsContentView {
               completionURLs: [
                 normalizedBaseURL + "v1/payments/success",
                 normalizedBaseURL + "v1/payments/cancel",
-              ]
+              ],
+              checkoutPlan: selection.plan,
+              checkoutInterval: selection.interval
             )
           }
         } else {
@@ -1248,6 +1278,7 @@ extension SettingsContentView {
         if let url = URL(string: response.url) {
           await MainActor.run {
             openURLInDefaultBrowser(url)
+            viewModel.openedCustomerPortal = true
             subscriptionError = "Billing portal opened in your browser."
           }
         } else {

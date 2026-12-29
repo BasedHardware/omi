@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-plan-active.png",
+      "platform": "mobile-ios",
+      "description": "Active Stripe plan; a trialing Stripe subscription renders the same card",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-plan-lapsed.png",
+      "platform": "mobile-ios",
+      "description": "Lapsed plan (Free with a recurring Stripe subscription on file), Upgrade primary with Manage subscription link",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-plan-past-due.png",
+      "platform": "mobile-ios",
+      "description": "Past-due Stripe plan without paid access: declined card message and Update payment method",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-plan-retry.png",
+      "platform": "mobile-ios",
+      "description": "Failed portal session with retry toast",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

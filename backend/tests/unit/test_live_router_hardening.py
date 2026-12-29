@@ -927,7 +927,7 @@ def test_reset_fleet_provider_dry_run_uses_namespaced_keys(monkeypatch, capsys):
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-credential')
-    monkeypatch.setattr(module, 'redis', SimpleNamespace(Redis=lambda **_kw: FakeRedis()))
+    monkeypatch.setattr(module, 'create_shared_redis_client', lambda **_kw: FakeRedis())
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'soniox'])
     assert module.main() == 0
     assert 'omi:live-stt:fleet-v2:dev:' in scanned[0]
@@ -1395,7 +1395,7 @@ def test_reset_fleet_provider_rejects_unknown_stage_before_redis(monkeypatch):
     monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-credential')
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
     monkeypatch.setattr(
-        module, 'redis', SimpleNamespace(Redis=lambda **_kw: (_ for _ in ()).throw(AssertionError('no client')))
+        module, 'create_shared_redis_client', lambda **_kw: (_ for _ in ()).throw(AssertionError('no client'))
     )
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'soniox'])
     with pytest.raises(SystemExit):
@@ -1408,7 +1408,7 @@ def test_reset_fleet_provider_rejects_missing_credential_before_redis(monkeypatc
     monkeypatch.delenv('SONIOX_API_KEY', raising=False)
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
     monkeypatch.setattr(
-        module, 'redis', SimpleNamespace(Redis=lambda **_kw: (_ for _ in ()).throw(AssertionError('no client')))
+        module, 'create_shared_redis_client', lambda **_kw: (_ for _ in ()).throw(AssertionError('no client'))
     )
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'soniox'])
     with pytest.raises(SystemExit):
@@ -1421,7 +1421,7 @@ def test_reset_fleet_provider_rejects_parakeet_without_endpoint_before_redis(mon
     monkeypatch.delenv('HOSTED_PARAKEET_API_URL', raising=False)
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
     monkeypatch.setattr(
-        module, 'redis', SimpleNamespace(Redis=lambda **_kw: (_ for _ in ()).throw(AssertionError('no client')))
+        module, 'create_shared_redis_client', lambda **_kw: (_ for _ in ()).throw(AssertionError('no client'))
     )
     monkeypatch.setattr(sys, 'argv', ['reset_fleet_provider.py', 'parakeet'])
     with pytest.raises(SystemExit):
@@ -2548,3 +2548,18 @@ async def test_fault_fallback_keeps_custom_sibling_of_withdrawn_default(monkeypa
     assert service == st.STTService.modulate
     assert dialed == ['modulate-custom']
     assert failed == set()
+
+
+def test_plain_parakeet_slot_capability_follows_the_policy_streaming_model(monkeypatch):
+    """Production keeps RNNT's English-only answer; a local stack's declared TDT checkpoint admits `multi`."""
+    target = Target(id='parakeet', family='parakeet', cost_per_audio_hour=0.0)
+    engine = {'parakeet': 'parakeet'}
+    monkeypatch.delenv('LOCAL_PARAKEET_STREAMING_MODEL', raising=False)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    assert live_router.permission_reason(target, None, 'en', (), engine) is None
+    assert live_router.permission_reason(target, None, 'multi', (), engine) == 'capability'
+    monkeypatch.setenv('LOCAL_PARAKEET_STREAMING_MODEL', 'nvidia/parakeet-tdt-0.6b-v3')
+    assert live_router.permission_reason(target, None, 'multi', (), engine) == 'capability'  # ignored outside local
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    assert live_router.permission_reason(target, None, 'multi', (), engine) is None
+    assert live_router.permission_reason(target, None, 'es', (), engine) is None

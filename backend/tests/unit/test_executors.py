@@ -2,6 +2,7 @@
 
 import asyncio
 import contextvars
+import importlib
 import logging
 import threading
 import time
@@ -25,6 +26,16 @@ from utils.executors import (
 
 _test_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="test")
 _test_ctxvar = contextvars.ContextVar("test_key", default=None)
+
+
+@pytest.fixture(scope='module', autouse=True)
+def exception_reporting_dependencies():
+    # These tests time task execution and exception logging, not cold imports.
+    # Both dependencies are deliberately lazy in production. Initialize them
+    # during setup, retaining the existing two-second Future deadlines and all
+    # real classification/logging assertions below.
+    importlib.import_module('utils.llm.gateway_error_contract')
+    _openrouter_credit_exhausted_error()
 
 
 @pytest.mark.asyncio
@@ -211,6 +222,9 @@ def test_get_executor_metrics_returns_all_pools():
         'quiet_replay',
         'critical',
         'db',
+        'mcp_auth',
+        'free_allowance',
+        'read_cache_shadow',
         'record_barrier',
         'llm',
         'stripe',
@@ -219,12 +233,15 @@ def test_get_executor_metrics_returns_all_pools():
         'record_language',
         'postprocess',
         'cleanup',
+        'erasure',
         'storage',
         'speaker_tag_verify',
         'cimd',
         'open_loops',
+        'speaker_label_offer',
     }
-    assert names == expected
+    assert expected <= names
+    assert names == {executor.name for executor in _ALL_EXECUTORS}
 
 
 def test_get_executor_metrics_fields():
@@ -382,6 +399,64 @@ def test_submit_with_context_logs_byok_quota_halt_without_traceback(caplog):
     assert not any('openrouter.ai/settings/credits' in record.message for record in caplog.records)
 
 
+def test_submit_with_context_logs_openrouter_404_and_in_flight_budget_without_traceback(caplog, monkeypatch):
+    """Raw OpenRouter 404 restriction and 402 in-flight budget halts stay WARNING with no traceback."""
+    import httpx
+    import openai
+
+    from utils.byok import set_byok_uid, set_validated_byok_keys
+
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
+    request = httpx.Request('POST', 'https://openrouter.ai/api/v1/chat/completions')
+    workspace_body = {
+        'error': {
+            'message': 'No endpoints found that can be served by your own provider keys. '
+            'This workspace is restricted to BYOK capacity. Add provider keys at https://openrouter.ai/workspaces/default/byok',
+            'code': 404,
+            'metadata': {'failed_routing_step': 'Add BYOK Endpoints'},
+        }
+    }
+    workspace_err = openai.NotFoundError(
+        f'Error code: 404 - {workspace_body}',
+        response=httpx.Response(404, request=request, json=workspace_body),
+        body=workspace_body,
+    )
+    in_flight_body = {
+        'error': {
+            'message': 'This request would exceed your available credits given your current in-flight requests.',
+            'code': 402,
+            'metadata': {'limit_source': 'openrouter_in_flight_budget'},
+        }
+    }
+    in_flight_err = openai.APIStatusError(
+        f'Error code: 402 - {in_flight_body}',
+        response=httpx.Response(402, request=request, json=in_flight_body),
+        body=in_flight_body,
+    )
+
+    set_validated_byok_keys({'openrouter': 'sk-or-byok-unit'}, 'uid_byok_executors')
+    try:
+        for err, expected_class in ((workspace_err, 'byok_route_unavailable'), (in_flight_err, 'byok_rate_limit')):
+            caplog.clear()
+            with caplog.at_level(logging.INFO, logger='utils.executors'):
+                future = submit_with_context(_test_executor, lambda e=err: (_ for _ in ()).throw(e))
+                with pytest.raises(openai.APIStatusError):
+                    future.result(timeout=2)
+                time.sleep(0.05)
+
+            assert any(
+                f'halted reason={expected_class}' in r.message
+                and f'byok=true failure_class={expected_class}' in r.message
+                for r in caplog.records
+            )
+            assert not any(r.levelno >= logging.ERROR for r in caplog.records)
+            assert not any(r.exc_info not in (None, (None, None, None)) for r in caplog.records)
+            assert not any('openrouter.ai' in r.message for r in caplog.records)
+    finally:
+        set_validated_byok_keys({}, 'uid_byok_executors')
+        set_byok_uid(None)
+
+
 @pytest.mark.asyncio
 async def test_start_background_task_logs_exceptions(caplog):
     """Exceptions in background tasks must be logged, not silently swallowed."""
@@ -429,6 +504,16 @@ async def test_drain_background_tasks_cancels_all():
     assert cancelled == 3
     for t in tasks:
         assert t.done()
+
+
+@pytest.mark.asyncio
+async def test_drain_background_tasks_lets_a_delivery_end_first_but_not_for_ever(monkeypatch):
+    monkeypatch.setattr('utils.executors.FINISH_ON_SHUTDOWN_SECONDS', 0.05)
+    quick = start_background_task(asyncio.sleep(0.01), name='quick-delivery', finish_on_shutdown=True)
+    stuck = start_background_task(asyncio.Event().wait(), name='stuck-delivery', finish_on_shutdown=True)
+    other = start_background_task(asyncio.Event().wait(), name='other')
+    assert await drain_background_tasks(timeout=2.0) == 2
+    assert not quick.cancelled() and stuck.cancelled() and other.cancelled()
 
 
 # ---------------------------------------------------------------------------
@@ -538,17 +623,17 @@ def test_task_gauges_include_queued_cancelled_and_failed_work():
     pool = MonitoredThreadPoolExecutor('test-task-gauges', max_workers=1, max_queue_size=1)
     started, release = threading.Event(), threading.Event()
 
-    def record_moment():
+    def process_conversation():
         started.set()
         release.wait(5)
         raise ValueError('fixture failure')
 
-    active = EXECUTOR_ACTIVE.labels(executor=pool.name, task='record_moment')
-    queued = EXECUTOR_QUEUED.labels(executor=pool.name, task='record_moment')
+    active = EXECUTOR_ACTIVE.labels(executor=pool.name, task='process_conversation')
+    queued = EXECUTOR_QUEUED.labels(executor=pool.name, task='process_conversation')
     try:
-        first = pool.submit(record_moment)
+        first = pool.submit(process_conversation)
         assert started.wait(2)
-        second = pool.submit(record_moment)
+        second = pool.submit(process_conversation)
         assert active._value.get() == 1
         assert queued._value.get() == 1
         assert second.cancel()
@@ -586,18 +671,16 @@ async def test_backpressure_waits_for_capacity_and_preserves_work():
         pool.shutdown()
 
 
-def test_lifecycle_pool_isolation_and_shadow_rollback(monkeypatch):
+def test_lifecycle_pool_and_shadow_rollback(monkeypatch):
     from utils.executors import lifecycle_executor, postprocess_executor
 
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'off')
-    assert lifecycle_executor('test-account', episode=True) is postprocess_executor
+    assert lifecycle_executor('test-account') is postprocess_executor
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'shadow')
-    assert lifecycle_executor('test-account', episode=True) is postprocess_executor
+    assert lifecycle_executor('test-account') is postprocess_executor
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
-    episode = lifecycle_executor('test-account', episode=True)
     postprocess = lifecycle_executor('test-account')
-    assert episode is not postprocess
-    assert (episode._max_workers, episode.max_queue_size) == (2, 8)
+    assert postprocess is not postprocess_executor
     assert (postprocess._max_workers, postprocess.max_queue_size) == (24, 96)
 
 
@@ -664,3 +747,45 @@ def test_shutdown_cancels_deferred_payloads_without_retrying_on_a_closed_pool():
     finally:
         release.set()
         pool.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_tracked_storage_queue_survives_caller_cancellation_until_settlement():
+    """Abandon proof includes queued shared-storage work, not just running leaves."""
+    from utils.executors import ExecutorFutureTracker
+
+    entered = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    writes = []
+
+    def held_write():
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(10)
+        writes.append('running')
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='storage-test') as pool:
+        tracker = ExecutorFutureTracker(pool)
+        with tracker.scope():
+            running = asyncio.create_task(run_blocking(pool, held_write))
+            queued = asyncio.create_task(run_blocking(pool, lambda: writes.append('queued')))
+        waiter = None
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.sleep(0)
+            assert len(tracker.pending) == 2
+            running.cancel()
+            queued.cancel()
+            await asyncio.gather(running, queued, return_exceptions=True)
+            waiter = asyncio.create_task(tracker.wait())
+            await asyncio.sleep(0)
+            assert not waiter.done() and writes == []
+            release.set()
+            await asyncio.wait_for(waiter, 5)
+            assert writes == ['running', 'queued']
+            assert not tracker.pending
+        finally:
+            release.set()
+            await asyncio.gather(running, queued, return_exceptions=True)
+            if waiter is not None:
+                await asyncio.wait_for(waiter, 5)

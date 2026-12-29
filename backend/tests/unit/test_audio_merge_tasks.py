@@ -16,6 +16,9 @@ from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
+
+from config import audio_archive
 
 # routers.sync (imported at module scope below) constructs Typesense / OpenAI
 # clients at import; provide hermetic dummy config so the import succeeds without
@@ -178,6 +181,91 @@ class TestEnqueueAudioMergeJob:
         assert verify.call_args.kwargs['audience'] == merge_url
         assert verify.call_args.kwargs['audience'] != BACKFILL_CLONE_ENV['SYNC_TASKS_OIDC_AUDIENCE']
 
+    @pytest.mark.parametrize('tag', ['probe-w1', 'probe-w2'])
+    def test_staging_tag_tasks_use_base_service_audience(self, tag):
+        ct = _load_cloud_tasks()
+        host = 'backend-sync-staging-abc-uc.a.run.app'
+        handler = f'https://{tag}---{host}/v2/audio-merge-jobs/run'
+        base = f'https://{host}'
+        env = {
+            **AUDIO_ENV,
+            'K_SERVICE': 'backend-sync-staging',
+            'OMI_DEPLOYMENT': 'staging',
+            'AUDIO_MERGE_HANDLER_URL': handler,
+            'SYNC_TASKS_OIDC_AUDIENCE': base,
+        }
+        payload = {'conversation_id': 'conv1', 'audio_file_id': 'file1', 'uid': 'owner'}
+        with patch.dict(os.environ, env), patch.object(ct, 'enqueue_named_task') as enqueue, patch.object(
+            ct, 'verify_configured_cloud_tasks_oidc'
+        ) as verify:
+            ct.enqueue_audio_merge_job(payload)
+            ct.enqueue_audio_merge_job_deferred(payload, 10)
+            ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer t'}))
+            for call in enqueue.call_args_list:
+                assert call.args[1] == handler
+                assert call.kwargs['audience'] == base
+            assert verify.call_args.kwargs['audience'] == base
+
+        with patch.dict(os.environ, {**env, 'K_SERVICE': 'backend-sync'}):
+            assert ct._audio_merge_oidc_audience() == handler
+
+    def test_retired_separate_merge_worker_env_is_inert(self):
+        """The separate merge worker phase was retired on 2026-11-22 (SCA-3691).
+
+        A leftover or reintroduced worker URL and enable flag must change
+        neither the dispatch target, the minted audience, nor the accepted
+        audience: widening any of them would send paid merge work to an
+        unprovisioned service.
+        """
+        ct = _load_cloud_tasks()
+        merge_url = AUDIO_ENV['AUDIO_MERGE_HANDLER_URL']
+        retired_env = {
+            **AUDIO_ENV,
+            'AUDIO_MERGE_WORKER_URL': 'https://retired-merge-worker.example.com/v2/audio-merge-jobs/run',
+            'AUDIO_ARCHIVE_SEPARATE_MERGE_ENABLED': 'true',
+            'AUDIO_ARCHIVE_PERCENT': '100',
+        }
+        claims = {'email': AUDIO_ENV['SYNC_TASKS_INVOKER_SA'], 'email_verified': True}
+        with patch.dict(os.environ, retired_env), patch.object(ct, 'enqueue_named_task') as enqueue, patch.object(
+            ct.id_token, 'verify_oauth2_token', return_value=claims
+        ) as verify:
+            assert audio_archive.admitted('owner', 'SEPARATE_MERGE') is False
+            assert ct._audio_merge_handler_url() == merge_url
+            ct.enqueue_audio_merge_job({'conversation_id': 'conv1', 'audio_file_id': 'file1', 'uid': 'owner'})
+            assert enqueue.call_args.args[1] == merge_url
+            assert enqueue.call_args.kwargs['audience'] == merge_url
+            assert ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer t'})) == 0
+            assert verify.call_args.kwargs['audience'] == merge_url
+            assert not isinstance(verify.call_args.kwargs['audience'], list)
+
+    def test_token_minted_for_retired_worker_audience_is_refused(self):
+        """A task token whose audience is the retired worker URL gets a 403.
+
+        Stands in for google.oauth2.id_token.verify_oauth2_token's audience
+        check with its permissive shape: the token audience may match the
+        expected audience or any member of a list. Only the signature check
+        is faked; the accepted-audience decision is the production code's.
+        """
+        ct = _load_cloud_tasks()
+        handler_url = AUDIO_ENV['AUDIO_MERGE_HANDLER_URL']
+        worker_url = 'https://retired-merge-worker.example.com/v2/audio-merge-jobs/run'
+        token_audience = {'handler-token': handler_url, 'worker-token': worker_url}
+
+        def verify_stub(token, request, audience):
+            allowed = audience if isinstance(audience, list) else [audience]
+            if token_audience[token] not in allowed:
+                raise ValueError("Audience doesn't match")
+            return {'email': AUDIO_ENV['SYNC_TASKS_INVOKER_SA'], 'email_verified': True}
+
+        with patch.dict(os.environ, {**AUDIO_ENV, 'AUDIO_MERGE_WORKER_URL': worker_url}), patch.object(
+            ct.id_token, 'verify_oauth2_token', side_effect=verify_stub
+        ):
+            accepted = ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer handler-token'}))
+            with pytest.raises(HTTPException) as refused:
+                ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer worker-token'}))
+        assert accepted == 0
+        assert refused.value.status_code == 403
+
 
 class TestPlaybackReadPathsStructure:
     """Request paths must never merge when artifact dispatch is enabled."""
@@ -204,8 +292,8 @@ class TestPlaybackReadPathsStructure:
 
     def test_urls_endpoint_gated(self):
         src = _read_source(os.path.join('utils', 'sync', 'playback.py'))
-        fn = src[src.index('def get_audio_signed_urls') :]
-        assert 'is_audio_merge_dispatch_enabled()' in fn[:1500]
+        fn = src[src.index('def get_audio_signed_urls') : src.index('def _get_artifact_download_payload')]
+        assert 'is_audio_merge_dispatch_enabled()' in fn
 
     def test_download_endpoint_returns_202_on_miss(self):
         src = _read_source(os.path.join('utils', 'sync', 'playback.py'))
@@ -378,6 +466,48 @@ class TestConversationMergeStartedAtCoercion:
 
         assert result.status_code == 200
         assert captured['started_at_ts'] == 150.0
+
+
+class TestConversationMergeStampFailure:
+    """The Firestore stamp runs after the MP3 upload. A stamp failure on the final
+    Cloud Tasks attempt must write the merge_failed marker (so /urls can retry after
+    the cooldown) instead of 500-ing behind the hourly task name's tombstone."""
+
+    @staticmethod
+    async def _run(task_retry_count):
+        conversation = {
+            'started_at': '2026-01-01T00:00:00+00:00',
+            'audio_files': [{'id': 'af1', 'chunk_timestamps': [100.0, 101.0]}],
+        }
+        payload = {'uid': 'u1', 'conversation_id': 'c1', 'fingerprint': 'fp1'}
+
+        def fake_build(uid, conversation_id, audio_files, started_at_ts, *, strict_sources=False):
+            return b'mp3', [{'len': 1.0, 'wall_offset': 0.0}]
+
+        patches = TestConversationMergeStartedAtCoercion._patched(conversation, fake_build)[:-1] + (
+            patch.object(
+                routers_sync.conversations_db, 'update_conversation', side_effect=RuntimeError('firestore 503')
+            ),
+            patch.object(routers_sync, 'get_sync_tasks_max_attempts', return_value=3),
+        )
+        marker = MagicMock()
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
+            stack.enter_context(patch.object(routers_sync, 'mark_conversation_playback_unavailable', marker))
+            result = await routers_sync._run_conversation_merge_job(payload, task_retry_count=task_retry_count)
+        return result, marker
+
+    async def test_final_attempt_stamp_failure_marks_merge_failed(self):
+        result, marker = await self._run(task_retry_count=2)
+        assert result.status_code == 200
+        assert b'failed_final' in result.body
+        marker.assert_called_once_with('u1', 'c1', 'fp1', 'merge_failed')
+
+    async def test_early_attempt_stamp_failure_retries_without_marker(self):
+        result, marker = await self._run(task_retry_count=0)
+        assert result.status_code == 500
+        marker.assert_not_called()
 
 
 if __name__ == '__main__':

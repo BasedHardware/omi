@@ -53,6 +53,10 @@ def _load(name, source, monkeypatch, namespace=None):
     source = source.replace('from utils.conversation_continuity import', 'from models.conversation_continuity import')
     module.sync_assignment_recovery_enabled = lambda: True
     module.capture_evidence_dark_write_enabled = lambda: True
+    # Historical snapshot only: the retired Episodes intake attach (SCA-5535) wrote no lineage state.
+    source = source.replace('            attach_episode=schedule_synced_intake_attach,\n', '')
+    # Historical snapshot only: the retired prerecorded language-gate cohort (2026-12-01) read cohort_key.
+    source = source.replace('                    cohort_key=uid,\n', '')
     # Historical snapshot only: its retired timer is not a production seam.
     module.schedule_syncing_temporal_file_deletion = lambda _path: None
     exec(compile(source, name, 'exec', flags=0x1000000), module.__dict__)
@@ -185,7 +189,7 @@ def off(monkeypatch, request):
 
 @pytest.fixture
 def frozen(monkeypatch):
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     assert callable(pipeline.process_segment)
     return (
@@ -298,6 +302,14 @@ def test_resolver_read_calls_results_and_logs_match_main(frozen, monkeypatch, ca
     assert result[0] == result[1]
 
 
+def _serving_message(record):
+    message = record.getMessage()
+    if record.name == 'utils.memory.read_resilience' and getattr(record, 'event', None) == 'memory_store_read':
+        # Independent reads take different wall times. Preserve every other byte of the serving event.
+        return message.replace(f'"elapsed_ms": {record.elapsed_ms}', '"elapsed_ms": 0', 1)
+    return message
+
+
 @pytest.mark.parametrize('capture_enabled', [True])
 @pytest.mark.parametrize('texts', [helpers.NEW, [helpers.reworded(text) for text in helpers.LIVE]])
 def test_process_segment_saved_rows_results_finish_and_log_bytes_match_main(
@@ -305,7 +317,7 @@ def test_process_segment_saved_rows_results_finish_and_log_bytes_match_main(
 ):
 
     from utils import capture_evidence, metrics
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     old_assignment, _ = frozen
     module = _load('frozen_main_process', _source('process_segment'), monkeypatch, pipeline.__dict__)
@@ -343,7 +355,7 @@ def test_process_segment_saved_rows_results_finish_and_log_bytes_match_main(
                         # read) is likewise new additive telemetry, not a sync
                         # serving change.
                         'logs': [
-                            record.getMessage()
+                            _serving_message(record)
                             for record in caplog.records
                             if not record.getMessage().startswith(
                                 (

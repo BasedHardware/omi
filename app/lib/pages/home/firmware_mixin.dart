@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute, defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 
 import 'package:flutter_archive/flutter_archive.dart';
+import 'package:http/http.dart' as http;
 import 'package:mcumgr_flutter/mcumgr_flutter.dart' as mcumgr;
 import 'package:nordic_dfu/nordic_dfu.dart';
 import 'package:path_provider/path_provider.dart';
@@ -13,12 +16,18 @@ import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/http/api/device.dart';
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/utils/analytics/firmware_update_telemetry.dart';
+import 'package:omi/utils/firmware_archive.dart';
 import 'package:omi/utils/firmware_update_build_policy.dart';
+import 'package:omi/utils/firmware_install_verification.dart';
+import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/manifest/manifest.dart';
 
@@ -27,13 +36,38 @@ enum FirmwareUpdateFailure {
   /// The firmware file could not be downloaded (network).
   download,
 
+  /// The phone's radio is off.
+  bluetoothOff,
+
   /// The device did not accept the update (connection lost, device rejected it).
   install,
+  notInstalled,
+  noReconnect,
 }
 
-/// The lowest battery an Omi firmware update may start at. Enforced in code, not left to a
-/// checklist.
-const int kFirmwareUpdateMinBattery = 15;
+/// Tests replace the latest-firmware request's response; production asks the server.
+@visibleForTesting
+Future<http.Response?> Function({
+  required String deviceModelNumber,
+  required String firmwareRevision,
+  required String hardwareRevision,
+  required String manufacturerName,
+  String? serialNumber,
+})? debugLatestFirmwareLookup;
+
+/// The `not_installed` failure copy. CV1 sees its support wording only on rollback and developer
+/// flash; the update page holds the release instead ([FirmwareUpdateHold]).
+bool isOmiCv1Device(BtDevice? device) =>
+    device != null &&
+    device.type == DeviceType.omi &&
+    DeviceUtils.isOmiCv1(modelNumber: device.modelNumber, deviceName: device.name);
+
+String firmwareNotInstalledMessage(AppLocalizations l10n, BtDevice? device, String observedVersion) {
+  final cv1 = isOmiCv1Device(device);
+  return cv1
+      ? l10n.firmwareUpdateNotInstalledCv1Message(observedVersion)
+      : l10n.firmwareUpdateNotInstalledMessage(observedVersion);
+}
 
 mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
   FirmwareUpdateBuildPolicy get firmwareUpdatePolicy => FirmwareUpdateBuildPolicy.current;
@@ -44,6 +78,8 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
   int downloadProgress = 0;
   bool isInstalling = false;
   bool isInstalled = false;
+  bool isVerifying = false;
+  String? observedFirmwareVersion;
   int installProgress = 0;
   bool isLegacySecureDFU = true;
   List<String> otaUpdateSteps = [];
@@ -52,11 +88,20 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
   /// state with the cause, Try Again and Contact Support instead of silently resetting.
   FirmwareUpdateFailure? updateFailure;
 
+  /// The offered release uploaded but this pendant kept its firmware, so it is held for this device
+  /// and the page presents the current firmware as the newest it supports.
+  bool isHeldRelease = false;
+
+  /// Whether an upload that does not install holds the release for this device. Forward updates
+  /// only: a rollback that does not install must not hold the forward release.
+  bool get holdsReleaseNotInstalled => false;
+
   void _fail(FirmwareUpdateFailure failure) {
     if (!mounted) return;
     setState(() {
       isDownloading = false;
       isInstalling = false;
+      isVerifying = false;
       updateFailure = failure;
     });
     Provider.of<DeviceProvider>(context, listen: false).resetFirmwareUpdateState();
@@ -68,10 +113,24 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     setState(() => updateFailure = null);
   }
 
-  late final mcumgr.FirmwareUpdateManagerFactory? managerFactory =
+  late final mcumgr.UpdateManagerFactory? managerFactory =
       firmwareUpdatePolicy.allowsOmiFirmwareUpdate ? mcumgr.FirmwareUpdateManagerFactory() : null;
   mcumgr.FirmwareUpdateManager? _mcuUpdateManager;
+  final _mcuSubscriptions = <StreamSubscription<dynamic>>[];
+  Future<void>? _mcuCleanup;
   FirmwareUpdateTelemetry? _firmwareTelemetry;
+
+  @visibleForTesting
+  Future<void> waitBeforeMcuRetry() => Future<void>.delayed(const Duration(milliseconds: 300));
+
+  @visibleForTesting
+  FirmwareUpdateTelemetry createFirmwareTelemetry(BtDevice device, String protocol) =>
+      FirmwareUpdateTelemetry.start(device: device, protocol: protocol);
+
+  void _startFirmwareTelemetry(BtDevice device, String protocol) {
+    final current = Provider.of<DeviceProvider>(context, listen: false).pairedDevice;
+    _firmwareTelemetry = createFirmwareTelemetry(current?.id == device.id ? current! : device, protocol);
+  }
 
   /// Process ZIP file and return firmware image list
   Future<List<mcumgr.Image>> processZipFile(Uint8List zipFileData) async {
@@ -123,21 +182,91 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       return;
     }
     if (isLegacySecureDFU) {
-      _firmwareTelemetry = FirmwareUpdateTelemetry.start(device: btDevice, protocol: 'nordic_dfu');
       return startLegacyDfu(btDevice, fileInAssets: fileInAssets, zipFilePath: zipFilePath);
     }
     return startMCUDfu(btDevice, fileInAssets: fileInAssets, zipFilePath: zipFilePath);
   }
 
-  Future<void> killMcuUpdateManager() async {
-    if (_mcuUpdateManager != null) {
+  @visibleForTesting
+  Duration get mcuCleanupTimeout => const Duration(seconds: 5);
+
+  Future<void> _awaitMcuCleanup(String message) => killMcuUpdateManager().timeout(mcuCleanupTimeout, onTimeout: () {
+        Logger.debug(message);
+      });
+
+  Future<void> killMcuUpdateManager() {
+    final manager = _mcuUpdateManager;
+    if (manager == null) return _mcuCleanup ?? Future<void>.value();
+    _mcuUpdateManager = null;
+    final subscriptions = List.of(_mcuSubscriptions);
+    _mcuSubscriptions.clear();
+    late final Future<void> cleanup;
+    cleanup = _releaseMcuManager(manager, subscriptions).whenComplete(() {
+      if (identical(_mcuCleanup, cleanup)) _mcuCleanup = null;
+    });
+    return _mcuCleanup = cleanup;
+  }
+
+  Future<void> _releaseMcuManager(
+    mcumgr.FirmwareUpdateManager manager,
+    List<StreamSubscription<dynamic>> subscriptions,
+  ) async {
+    try {
       try {
-        await _mcuUpdateManager!.kill();
-      } catch (e) {
-        Logger.debug('Error killing update manager: $e');
+        await Future.wait(subscriptions.map((subscription) => subscription.cancel()));
+      } finally {
+        await manager.kill();
       }
-      _mcuUpdateManager = null;
+    } catch (e) {
+      Logger.debug('Error releasing update manager: $e');
     }
+  }
+
+  Future<bool> _prepareDfu(FirmwareUpdateTelemetry attempt, String targetId) async {
+    final provider = Provider.of<DeviceProvider>(context, listen: false);
+    try {
+      // Wait for the disconnect call and keep the settling delay for asynchronous radio teardown.
+      await Future.wait([
+        provider.prepareDFU(targetId).timeout(mcuCleanupTimeout),
+        Future<void>.delayed(const Duration(seconds: 2)),
+      ]);
+      return mounted && identical(attempt, _firmwareTelemetry);
+    } catch (error) {
+      Logger.debug('DFU disconnect failed: $error');
+      attempt.failed(failureClass: 'disconnected');
+      await _failInstall(attempt);
+      return false;
+    }
+  }
+
+  /// An interrupted update, named for its cause: a radio that is off needs Bluetooth back on, anything
+  /// else needs the pendant charged and close.
+  Future<void> _failInstall(FirmwareUpdateTelemetry attempt) async {
+    final off = mounted && await _isBluetoothOff();
+    if (!identical(attempt, _firmwareTelemetry)) return;
+    _fail(off ? FirmwareUpdateFailure.bluetoothOff : FirmwareUpdateFailure.install);
+  }
+
+  // The iOS plugin can return an unusable manager after reporting a powered-off radio.
+  // An accessory grant can still work without app-wide authorization.
+  // Android drops the pendant while the radio is still turning off, which it reports as 'resetting'.
+  Future<bool> _isBluetoothOff() async {
+    try {
+      final state = await BleHostApi().getBluetoothState().timeout(const Duration(seconds: 1));
+      return state == 'off' || (state == 'resetting' && defaultTargetPlatform == TargetPlatform.android);
+    } catch (error) {
+      recordFallback(ApiFallbackEvent(
+        reason: error is TimeoutException ? ApiFallbackReason.timeout : ApiFallbackReason.error,
+        outcome: ApiFallbackOutcome.degraded,
+      ));
+      return false;
+    }
+  }
+
+  Future<void> _failMcu(FirmwareUpdateTelemetry attempt, String classification) async {
+    attempt.failed(failureClass: classification);
+    await _awaitMcuCleanup('DFU manager cleanup timed out after failure');
+    await _failInstall(attempt);
   }
 
   Future<void> startMCUDfu(BtDevice btDevice, {bool fileInAssets = false, String? zipFilePath}) async {
@@ -145,13 +274,18 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       Logger.debug('MCU firmware updates are unavailable in the Ray-Ban DAT build');
       return;
     }
-    _firmwareTelemetry = FirmwareUpdateTelemetry.start(device: btDevice, protocol: 'mcumgr');
+    if (!mounted || isInstalling) return;
+    final target = btDevice.copyWith();
+    _startFirmwareTelemetry(target, 'mcumgr');
+    final telemetry = _firmwareTelemetry!;
     setState(() {
       isInstalling = true;
+      isInstalled = false;
+      isVerifying = false;
+      observedFirmwareVersion = null;
       updateFailure = null;
     });
-    await Provider.of<DeviceProvider>(context, listen: false).prepareDFU();
-    await Future.delayed(const Duration(seconds: 2));
+    if (!await _prepareDfu(telemetry, target.id)) return;
 
     String firmwareFile = zipFilePath ?? '${(await getApplicationDocumentsDirectory()).path}/firmware.zip';
     final file = File(firmwareFile);
@@ -161,80 +295,114 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       _fail(FirmwareUpdateFailure.download);
       return;
     }
-    final bytes = await file.readAsBytes();
+    final Uint8List bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } catch (e) {
+      _firmwareTelemetry?.failed(failureClass: 'firmware_file_missing');
+      _fail(FirmwareUpdateFailure.download);
+      return;
+    }
+    // The pendant's settings hold the owner's mute, its name, mic gain and clock
+    // history. Erasing them would bring a muted pendant back recording.
     const configuration = mcumgr.FirmwareUpgradeConfiguration(
       estimatedSwapTime: Duration(seconds: 0),
-      eraseAppSettings: true,
+      eraseAppSettings: false,
       pipelineDepth: 1,
     );
 
-    await killMcuUpdateManager();
-    final mcumgr.FirmwareUpdateManager updateManager;
-    final List<mcumgr.Image> images;
     try {
-      updateManager = await managerFactory!.getUpdateManager(btDevice.id);
-      _mcuUpdateManager = updateManager;
-      // A corrupt download (e.g. a captive-portal page saved as the zip) throws here; it must end in
-      // the failed state, not an installing spinner with back blocked.
-      images = await processZipFile(bytes);
+      // Read the archive once, even when the native handle needs to be reacquired.
+      final images = await processZipFile(bytes);
+      await _awaitMcuCleanup('DFU manager cleanup timed out before starting update');
+      for (var attempt = 0; mounted; attempt++) {
+        final off = await _isBluetoothOff();
+        if (!mounted || !identical(telemetry, _firmwareTelemetry)) return;
+        if (off) {
+          telemetry.failed(failureClass: 'disconnected');
+          _fail(FirmwareUpdateFailure.bluetoothOff);
+          return;
+        }
+        final manager = await managerFactory!.getUpdateManager(target.id);
+        if (!mounted) {
+          await _releaseMcuManager(manager, []);
+          return;
+        }
+        _mcuUpdateManager = manager;
+        var transportFinished = false;
+        var transportAdvanced = false;
+        var lastState = mcumgr.FirmwareUpgradeState.none;
+        String failureClass() => switch (lastState) {
+              mcumgr.FirmwareUpgradeState.upload => 'upload_error',
+              mcumgr.FirmwareUpgradeState.test || mcumgr.FirmwareUpgradeState.reset => 'mark_error',
+              _ => 'native_dfu_error',
+            };
+
+        bool isActive() => mounted && identical(_mcuUpdateManager, manager) && !transportFinished;
+
+        Future<void> failTransport(String classification, [Object? error]) async {
+          if (!isActive()) return;
+          transportFinished = true;
+          if (error != null) Logger.debug('update error: $error');
+          await _failMcu(telemetry, classification);
+        }
+
+        _mcuSubscriptions.add(manager.setup().listen(
+          (state) {
+            if (!isActive()) return;
+            lastState = state;
+            transportAdvanced |= state != mcumgr.FirmwareUpgradeState.none;
+            Logger.debug('update state: $state');
+            if (state == mcumgr.FirmwareUpgradeState.test || state == mcumgr.FirmwareUpgradeState.reset) {
+              telemetry.uploadFinished();
+            }
+            if (state == mcumgr.FirmwareUpgradeState.confirm) telemetry.installRequested();
+            if (state != mcumgr.FirmwareUpgradeState.success) return;
+            transportFinished = true;
+            telemetry.uploadFinished();
+            telemetry.installRequested();
+            unawaited(_verifyInstallation(target));
+          },
+          onError: (Object error) => failTransport(failureClass(), error),
+          onDone: () => failTransport('native_dfu_error'),
+        ));
+
+        _mcuSubscriptions.add(manager.progressStream.listen((progress) {
+          if (!isActive()) return;
+          transportAdvanced = true;
+          Logger.debug('progress: $progress');
+          setState(() {
+            installProgress = (progress.bytesSent / progress.imageSize * 100).round();
+          });
+        }));
+
+        _mcuSubscriptions.add(manager.logger.logMessageStream.where((log) => log.level.rawValue > 1).listen(
+              (log) => Logger.debug('dfu log: ${log.message}'),
+              onError: (Object error) => Logger.debug('dfu log stream error: $error'),
+            ));
+
+        try {
+          await manager.update(images, configuration: configuration);
+          return;
+        } catch (error) {
+          if (!isActive()) return;
+          // The plugin can return a Dart handle after native initialization failed.
+          final canRetry = attempt == 0 &&
+              error is PlatformException &&
+              error.code == 'UpdateManagerDoesNotExist' &&
+              !transportAdvanced;
+          if (!canRetry) {
+            await failTransport(failureClass(), error);
+            return;
+          }
+          await _awaitMcuCleanup('DFU manager cleanup timed out before retrying update');
+          if (!mounted) return;
+          await waitBeforeMcuRetry();
+        }
+      }
     } catch (e) {
-      _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
       Logger.debug('update preparation failed: $e');
-      _fail(FirmwareUpdateFailure.install);
-      return;
-    }
-
-    final updateStream = updateManager.setup();
-
-    // The stream reports every stage (validate, upload, test, reset, confirm) and ends in success;
-    // a failure arrives as a stream error, and a cancel closes the stream without success.
-    var succeeded = false;
-    updateStream.listen(
-      (state) {
-        Logger.debug('update state: $state');
-        if (state != mcumgr.FirmwareUpgradeState.success) return;
-        succeeded = true;
-        _firmwareTelemetry?.completed(toVersion: latestFirmwareDetails['version']?.toString());
-        Logger.debug('update success');
-        killMcuUpdateManager();
-        if (!mounted) return;
-        setState(() {
-          isInstalling = false;
-          isInstalled = true;
-        });
-      },
-      onError: (Object error) {
-        _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
-        Logger.debug('update error: $error');
-        _fail(FirmwareUpdateFailure.install);
-      },
-      onDone: () {
-        if (succeeded || !isInstalling) return;
-        _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
-        _fail(FirmwareUpdateFailure.install);
-      },
-    );
-
-    updateManager.progressStream.listen((progress) {
-      Logger.debug('progress: $progress');
-      if (!mounted) return;
-      setState(() {
-        installProgress = (progress.bytesSent / progress.imageSize * 100).round();
-      });
-    });
-
-    updateManager.logger.logMessageStream
-        .where((log) => log.level.rawValue > 1) // Filter debug messages
-        .listen((log) {
-      Logger.debug('dfu log: ${log.message}');
-    });
-
-    try {
-      await updateManager.update(images, configuration: configuration);
-    } catch (e) {
-      _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
-      Logger.debug('update start failed: $e');
-      _fail(FirmwareUpdateFailure.install);
+      await _failMcu(telemetry, 'native_dfu_error');
     }
   }
 
@@ -243,94 +411,210 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       Logger.debug('Legacy firmware updates are unavailable in the Ray-Ban DAT build');
       return;
     }
+    final target = btDevice.copyWith();
+    _startFirmwareTelemetry(target, 'nordic_dfu');
+    final telemetry = _firmwareTelemetry!;
     setState(() {
       isInstalling = true;
+      isInstalled = false;
+      isVerifying = false;
+      observedFirmwareVersion = null;
       updateFailure = null;
     });
-    await Provider.of<DeviceProvider>(context, listen: false).prepareDFU();
-    await Future.delayed(const Duration(seconds: 2));
+    if (!await _prepareDfu(telemetry, target.id)) return;
     String firmwareFile = zipFilePath ?? '${(await getApplicationDocumentsDirectory()).path}/firmware.zip';
+    if (!fileInAssets && !await File(firmwareFile).exists()) {
+      _firmwareTelemetry?.failed(failureClass: 'firmware_file_missing');
+      _fail(FirmwareUpdateFailure.download);
+      return;
+    }
     NordicDfu dfu = NordicDfu();
-    await dfu.startDfu(
-      btDevice.id,
-      firmwareFile,
-      fileInAsset: fileInAssets,
-      numberOfPackets: 8,
-      enableUnsafeExperimentalButtonlessServiceInSecureDfu: true,
-      iosSpecialParameter: const IosSpecialParameter(
-        packetReceiptNotificationParameter: 8,
-        forceScanningForNewAddressInLegacyDfu: true,
-        connectionTimeout: 60,
-      ),
-      androidSpecialParameter: const AndroidSpecialParameter(packetReceiptNotificationsEnabled: true, rebootTime: 1000),
-      onProgressChanged: (deviceAddress, percent, speed, avgSpeed, currentPart, partsTotal) {
-        Logger.debug('deviceAddress: $deviceAddress, percent: $percent');
-        if (!mounted) return;
-        setState(() {
-          installProgress = percent.toInt();
-        });
-      },
-      onError: (deviceAddress, error, errorType, message) {
-        _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
-        Logger.debug('deviceAddress: $deviceAddress, error: $error, errorType: $errorType, message: $message');
-        _fail(FirmwareUpdateFailure.install);
-      },
-      onDeviceConnecting: (deviceAddress) => Logger.debug('deviceAddress: $deviceAddress, onDeviceConnecting'),
-      onDeviceConnected: (deviceAddress) => Logger.debug('deviceAddress: $deviceAddress, onDeviceConnected'),
-      onDfuProcessStarting: (deviceAddress) => Logger.debug('deviceAddress: $deviceAddress, onDfuProcessStarting'),
-      onDfuProcessStarted: (deviceAddress) => Logger.debug('deviceAddress: $deviceAddress, onDfuProcessStarted'),
-      onEnablingDfuMode: (deviceAddress) => Logger.debug('deviceAddress: $deviceAddress, onEnablingDfuMode'),
-      onFirmwareValidating: (deviceAddress) => Logger.debug('address: $deviceAddress, onFirmwareValidating'),
-      onDfuCompleted: (deviceAddress) {
-        _firmwareTelemetry?.completed(toVersion: latestFirmwareDetails['version']?.toString());
-        Logger.debug('deviceAddress: $deviceAddress, onDfuCompleted');
-        if (!mounted) return;
-        setState(() {
-          isInstalling = false;
-          isInstalled = true;
-        });
-      },
-    );
+    var dfuFinished = false;
+    try {
+      await dfu.startDfu(
+        target.id,
+        firmwareFile,
+        fileInAsset: fileInAssets,
+        numberOfPackets: 8,
+        enableUnsafeExperimentalButtonlessServiceInSecureDfu: true,
+        iosSpecialParameter: const IosSpecialParameter(
+          packetReceiptNotificationParameter: 8,
+          forceScanningForNewAddressInLegacyDfu: true,
+          connectionTimeout: 60,
+        ),
+        androidSpecialParameter:
+            const AndroidSpecialParameter(packetReceiptNotificationsEnabled: true, rebootTime: 1000),
+        onProgressChanged: (deviceAddress, percent, speed, avgSpeed, currentPart, partsTotal) {
+          if (percent >= 100 && currentPart == partsTotal) _firmwareTelemetry?.uploadFinished();
+          Logger.debug('deviceAddress: $deviceAddress, percent: $percent');
+          if (!mounted) return;
+          setState(() {
+            installProgress = percent.toInt();
+          });
+        },
+        onError: (deviceAddress, error, errorType, message) {
+          if (dfuFinished) return;
+          dfuFinished = true;
+          _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
+          Logger.debug('deviceAddress: $deviceAddress, error: $error, errorType: $errorType, message: $message');
+          unawaited(_failInstall(telemetry));
+        },
+        onDeviceConnecting: (deviceAddress) => Logger.debug('deviceAddress: $deviceAddress, onDeviceConnecting'),
+        onDeviceConnected: (deviceAddress) => Logger.debug('deviceAddress: $deviceAddress, onDeviceConnected'),
+        onDfuProcessStarting: (deviceAddress) => Logger.debug('deviceAddress: $deviceAddress, onDfuProcessStarting'),
+        onDfuProcessStarted: (deviceAddress) => Logger.debug('deviceAddress: $deviceAddress, onDfuProcessStarted'),
+        onEnablingDfuMode: (deviceAddress) => Logger.debug('deviceAddress: $deviceAddress, onEnablingDfuMode'),
+        onFirmwareValidating: (deviceAddress) => Logger.debug('address: $deviceAddress, onFirmwareValidating'),
+        onDfuCompleted: (deviceAddress) {
+          if (dfuFinished) return;
+          dfuFinished = true;
+          _firmwareTelemetry?.uploadFinished();
+          // Nordic exposes the activate/reset completion as one callback.
+          _firmwareTelemetry?.installRequested();
+          unawaited(_verifyInstallation(target));
+        },
+      );
+    } catch (e) {
+      if (dfuFinished) return;
+      _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
+      Logger.debug('Legacy DFU failed: $e');
+      await _failInstall(telemetry);
+    }
   }
 
-  Future getLatestVersion({
+  Future<void> _verifyInstallation(BtDevice device) async {
+    final attempt = _firmwareTelemetry;
+    if (attempt == null || !mounted || isVerifying) return;
+    final provider = Provider.of<DeviceProvider>(context, listen: false);
+    setState(() => isVerifying = true);
+    // Subscribe before resuming the existing native reconnect path. The stream
+    // contains fresh DIS reads only, never the persisted pre-update revision.
+    final verification = verifyFirmwareInstallation(
+      observations: provider.firmwareRevisions,
+      deviceId: device.id,
+      fromVersion: attempt.fromVersion,
+      targetVersion: latestFirmwareDetails['version']?.toString(),
+    );
+    // Killing the DFU owner must not extend the verification deadline.
+    await _awaitMcuCleanup('DFU manager cleanup timed out; resuming reconnect verification');
+    provider.resetFirmwareUpdateState();
+    final result = await verification;
+    switch (result.outcome) {
+      case FirmwareInstallOutcome.installed:
+        attempt.completed(observedVersion: result.observedVersion!);
+      case FirmwareInstallOutcome.notInstalled:
+        attempt.failed(failureClass: 'not_installed');
+      case FirmwareInstallOutcome.noReconnect:
+        attempt.failed(failureClass: 'no_reconnect');
+    }
+    final targetVersion = latestFirmwareDetails['version']?.toString() ?? '';
+    final held = result.outcome == FirmwareInstallOutcome.notInstalled &&
+        holdsReleaseNotInstalled &&
+        isOmiCv1Device(device) &&
+        targetVersion.isNotEmpty;
+    final holds = await FirmwareUpdateHold.load();
+    if (held) {
+      await holds.hold(deviceId: device.id, version: targetVersion);
+    } else if (result.outcome == FirmwareInstallOutcome.installed) {
+      await holds.clear(device.id);
+    }
+    if (!mounted) return;
+    setState(() {
+      isVerifying = false;
+      isInstalling = false;
+      observedFirmwareVersion = result.observedVersion;
+      isInstalled = result.outcome == FirmwareInstallOutcome.installed;
+      isHeldRelease = held;
+      updateFailure = held
+          ? null
+          : switch (result.outcome) {
+              FirmwareInstallOutcome.installed => null,
+              FirmwareInstallOutcome.notInstalled => FirmwareUpdateFailure.notInstalled,
+              FirmwareInstallOutcome.noReconnect => FirmwareUpdateFailure.noReconnect,
+            };
+    });
+    if (held) onReleaseHeld();
+  }
+
+  /// Called after an update that did not install was recorded as held for this device.
+  void onReleaseHeld() {}
+
+  /// Returns false when the check itself failed (no answer): the caller shows an error state, never
+  /// "up to date".
+  Future<bool> getLatestVersion({
     required String deviceModelNumber,
     required String firmwareRevision,
     required String hardwareRevision,
     required String manufacturerName,
     String? serialNumber,
+    String? bootloaderSha256,
   }) async {
-    latestFirmwareDetails = await getLatestFirmwareVersion(
-      deviceModelNumber: deviceModelNumber,
-      firmwareRevision: firmwareRevision,
-      hardwareRevision: hardwareRevision,
-      manufacturerName: manufacturerName,
-      serialNumber: serialNumber,
-    );
+    final debugLookup = debugLatestFirmwareLookup;
+    final details = debugLookup != null
+        ? latestFirmwareAnswer(
+            await debugLookup(
+              deviceModelNumber: deviceModelNumber,
+              firmwareRevision: firmwareRevision,
+              hardwareRevision: hardwareRevision,
+              manufacturerName: manufacturerName,
+              serialNumber: serialNumber,
+            ),
+            noNewerAsUpToDate: true)
+        : await getLatestFirmwareVersion(
+            deviceModelNumber: deviceModelNumber,
+            firmwareRevision: firmwareRevision,
+            hardwareRevision: hardwareRevision,
+            manufacturerName: manufacturerName,
+            serialNumber: serialNumber,
+            bootloaderSha256: bootloaderSha256,
+            noNewerAsUpToDate: true,
+          );
+    latestFirmwareDetails = details ?? {};
+    if (details == null) return false;
     if (latestFirmwareDetails['ota_update_steps'] != null) {
       otaUpdateSteps = List<String>.from(latestFirmwareDetails['ota_update_steps']);
     }
     if (latestFirmwareDetails['is_legacy_secure_dfu'] != null) {
       isLegacySecureDFU = latestFirmwareDetails['is_legacy_secure_dfu'];
     }
+    return true;
   }
 
-  Future getStableVersion({required String deviceModelNumber}) async {
-    latestFirmwareDetails = await getStableFirmwareVersion(deviceModelNumber: deviceModelNumber);
+  /// Returns false when the check itself failed (no answer).
+  Future<bool> getStableVersion({required String deviceModelNumber, String? bootloaderSha256}) async {
+    final details =
+        await getStableFirmwareVersion(deviceModelNumber: deviceModelNumber, bootloaderSha256: bootloaderSha256);
+    latestFirmwareDetails = details ?? {};
+    if (details == null) return false;
     if (latestFirmwareDetails['ota_update_steps'] != null) {
       otaUpdateSteps = List<String>.from(latestFirmwareDetails['ota_update_steps']);
     }
     if (latestFirmwareDetails['is_legacy_secure_dfu'] != null) {
       isLegacySecureDFU = latestFirmwareDetails['is_legacy_secure_dfu'];
     }
+    return true;
   }
 
-  Future<(String, bool, String)> shouldUpdateFirmware({required String currentFirmware}) async {
-    return DeviceUtils.shouldUpdateFirmware(
+  Future<({FirmwareUpdateCheck status, String message, String version})> checkFirmwareUpdate(
+      {required String currentFirmware}) async {
+    return DeviceUtils.checkFirmwareUpdate(
       currentFirmware: currentFirmware,
       latestFirmwareDetails: latestFirmwareDetails,
     );
   }
+
+  /// Stops an unfinished download: the request, its stream and the zip bytes held so far.
+  void Function()? _cancelFirmwareDownload;
+
+  @override
+  void dispose() {
+    _cancelFirmwareDownload?.call();
+    super.dispose();
+  }
+
+  @visibleForTesting
+  Future<http.StreamedResponse> requestFirmwareZip(String url, Future<void> abortTrigger) =>
+      makeRawApiCall(method: 'GET', url: url, abortTrigger: abortTrigger);
 
   /// Downloads the firmware. Returns false (and sets [updateFailure]) when it could not.
   Future<bool> downloadFirmware() async {
@@ -341,8 +625,6 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       return false;
     }
 
-    String dir = (await getApplicationDocumentsDirectory()).path;
-
     setState(() {
       isDownloading = true;
       isDownloaded = false;
@@ -350,60 +632,91 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       updateFailure = null;
     });
 
-    try {
-      final r = await makeRawApiCall(method: 'GET', url: zipUrl);
-      final completer = Completer<void>();
-      final int? totalBytes = r.contentLength;
+    final abort = Completer<void>();
+    final completer = Completer<void>();
+    // Cancelled before the response arrives, nothing awaits this; keep that error from going uncaught.
+    completer.future.ignore();
+    StreamSubscription<List<int>>? subscription;
+    List<List<int>> chunks = [];
+    void cancel() {
+      if (!abort.isCompleted) abort.complete();
+      subscription?.cancel().ignore();
+      chunks = [];
+      if (!completer.isCompleted) completer.completeError(StateError('firmware download cancelled'));
+    }
 
-      List<List<int>> chunks = [];
+    _cancelFirmwareDownload = cancel;
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      if (abort.isCompleted) return false;
+      final r = await requestFirmwareZip(zipUrl, abort.future);
+      // We requested the complete file. A partial response or an error page
+      // must never replace firmware.zip or trigger the Bluetooth handoff.
+      if (abort.isCompleted || r.statusCode != HttpStatus.ok) {
+        r.stream.listen(null).cancel().ignore();
+        throw HttpException('Firmware download returned HTTP ${r.statusCode}');
+      }
+      // Content-Length describes the encoded response. The HTTP client may
+      // already have decompressed the stream before delivering these bytes.
+      final encoding = r.headers[HttpHeaders.contentEncodingHeader]?.toLowerCase();
+      final totalBytes = encoding == null || encoding == 'identity' ? r.contentLength : null;
+
       int downloaded = 0;
 
-      r.stream.listen(
+      // The HTTP pool limits the wait for headers. Bound idle time in the
+      // response body too, since navigation is locked during this transfer.
+      final stream = r.stream.timeout(const Duration(minutes: 1));
+      subscription = stream.listen(
         (List<int> chunk) {
           chunks.add(chunk);
           downloaded += chunk.length;
           if (totalBytes != null && totalBytes > 0 && mounted) {
             Logger.debug('downloadPercentage: ${downloaded / totalBytes * 100}');
             setState(() {
-              downloadProgress = (downloaded / totalBytes * 100).toInt();
+              downloadProgress = (downloaded / totalBytes * 100).clamp(0, 100).toInt();
             });
           }
         },
-        onDone: () async {
-          try {
-            Logger.debug('downloadPercentage: 100');
-            File file = File('$dir/firmware.zip');
-            final Uint8List bytes = Uint8List(downloaded);
-            int offset = 0;
-            for (List<int> chunk in chunks) {
-              bytes.setRange(offset, offset + chunk.length, chunk);
-              offset += chunk.length;
-            }
-            await file.writeAsBytes(bytes);
-            if (mounted) {
-              setState(() {
-                isDownloading = false;
-                isDownloaded = true;
-                downloadProgress = 100;
-              });
-            }
-            completer.complete();
-          } catch (e) {
-            completer.completeError(e);
-          }
+        onError: (Object error) {
+          if (!completer.isCompleted) completer.completeError(error);
         },
-        onError: (error) {
-          Logger.debug('Download error: $error');
-          completer.completeError(error);
+        onDone: () {
+          if (!completer.isCompleted) completer.complete();
         },
       );
 
       await completer.future;
+      if (abort.isCompleted) return false;
+      if (downloaded == 0 || (totalBytes != null && totalBytes != downloaded)) {
+        throw const HttpException('Incomplete firmware download');
+      }
+      final bytes = Uint8List(downloaded);
+      int offset = 0;
+      for (final chunk in chunks) {
+        bytes.setRange(offset, offset + chunk.length, chunk);
+        offset += chunk.length;
+      }
+      await compute(
+        validateFirmwareArchive,
+        (bytes: bytes, legacy: isLegacySecureDFU, android: defaultTargetPlatform == TargetPlatform.android),
+      );
+      if (!mounted || abort.isCompleted) return false;
+      await File('${dir.path}/firmware.zip').writeAsBytes(bytes);
+      if (!mounted) return false;
+      setState(() {
+        isDownloading = false;
+        isDownloaded = true;
+        downloadProgress = 100;
+      });
       return true;
     } catch (e) {
+      // Release the page even if the transport is slow to finish cancellation.
+      cancel();
       Logger.debug('Download error: $e');
       _fail(FirmwareUpdateFailure.download);
       return false;
+    } finally {
+      if (identical(_cancelFirmwareDownload, cancel)) _cancelFirmwareDownload = null;
     }
   }
 }

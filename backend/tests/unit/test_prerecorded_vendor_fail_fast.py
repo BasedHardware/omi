@@ -109,6 +109,9 @@ def probe_outcome(o):
 @pytest.fixture(autouse=True)
 def fail_fast_defaults(monkeypatch):
     monkeypatch.delenv('STT_PRERECORDED_VENDOR_FAIL_FAST', raising=False)
+    # This suite exercises the low-level Modulate behavior; the new replacement
+    # provider has its own dedicated failover suite.
+    monkeypatch.setenv('PRERECORDED_SONIOX_FAILOVER_ENABLED', 'false')
     monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-test-key')
     reset_vendor_guard_for_tests()
     yield
@@ -127,14 +130,17 @@ def no_retry_sleep(monkeypatch):
 
 
 @pytest.mark.parametrize('status,body', [(403, 'forbidden'), (401, 'unauthorized'), (400, 'Insufficient Credits')])
-def test_quota_error_fails_fast_with_a_single_post(monkeypatch, status, body):
+def test_quota_error_fails_fast_with_a_single_post(monkeypatch, status, body, caplog):
     client = install_http(monkeypatch, stt, post=stt_reply(status, text=body))
     seconds_before = burn('stt', 'error')
-    with pytest.raises(ModulateQuotaError, match=r'^Modulate transcription failed') as exc_info:
-        stt.modulate_prerecorded_from_bytes(wav_bytes(2))
+    with caplog.at_level('ERROR', logger='utils.stt.pre_recorded'):
+        with pytest.raises(ModulateQuotaError, match=r'^Modulate transcription failed') as exc_info:
+            stt.modulate_prerecorded_from_bytes(wav_bytes(2))
     assert isinstance(exc_info.value, RuntimeError)
-    # The marker body never reaches the exception message.
+    # The marker body never reaches the exception message or logs; the HTTP status code does.
     assert 'insufficient credits' not in str(exc_info.value).lower()
+    assert f'http_status={status}' in caplog.text
+    assert body not in caplog.text
     assert client.post.call_count == 1
     assert burn('stt', 'error') - seconds_before == 2.0
 

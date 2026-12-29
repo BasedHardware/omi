@@ -50,6 +50,7 @@ from utils.llm.shaped_agent import (
     validate_output,
 )
 from utils.model_text import ContextWindow
+from utils.task_intelligence.reminder_policy import instructions as reminder_instructions
 from utils.observability.reasons import NotesAgentForceReason, ReasonFamily, reason_label
 
 logger = logging.getLogger(__name__)
@@ -206,6 +207,7 @@ async def run_notes_agent(
     toolbox: Toolbox,
     budget: NotesAgentBudget,
     transcript_words: int,
+    task_intelligence_capture: bool = False,
     prefetched_evidence: int = 0,
     prefetched_lookups: Mapping[str, Any] | None = None,
     open_tasks: Sequence[Any] = (),
@@ -214,14 +216,12 @@ async def run_notes_agent(
     clock: Callable[[], float] = time.monotonic,
     contract_v2: bool = False,
     transcript_segment_ids: Sequence[str] = (),
-    uid: str | None = None,
     identity: NotesIdentity | None = None,
 ) -> NotesAgentResult:
     started = clock()
     mount = notes_agent_mount(budget, owner, getattr(toolbox, 'window', None))
-    from utils.llm.action_item_v2 import instructions_for
-
-    mount = replace(mount, instructions=instructions_for(uid, mount.instructions))
+    if task_intelligence_capture:
+        mount = replace(mount, instructions=reminder_instructions(mount.instructions))
     if contract_v2:
         mount = replace(
             mount,
@@ -474,6 +474,7 @@ def _review_submission(
     arguments: dict[str, Any],
     *,
     transcript_words: int,
+    task_intelligence_capture: bool = False,
     lookups_missing: int,
     may_reject: bool,
     send_backs: SendBackBudget,

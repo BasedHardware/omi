@@ -18,7 +18,7 @@ from models.chat_session import ChatSessionResponse
 
 
 def test_normalize_none_passthrough():
-    assert _normalize_chat_session(None) is None
+    assert _normalize_chat_session(None, 'uid-1') is None
 
 
 def test_normalize_fills_missing_required_fields_and_validates():
@@ -27,7 +27,7 @@ def test_normalize_fills_missing_required_fields_and_validates():
     now = datetime.now(timezone.utc)
     raw = {'id': 'sess-1', 'updated_at': now, 'plugin_id': None}
 
-    normalized = _normalize_chat_session(raw)
+    normalized = _normalize_chat_session(raw, 'uid-1')
 
     assert normalized['title'] == 'New Chat'
     assert normalized['message_count'] == 0
@@ -41,7 +41,7 @@ def test_normalize_fills_missing_required_fields_and_validates():
 def test_normalize_fills_missing_timestamps_with_utc_now():
     raw = {'id': 'sess-legacy', 'plugin_id': None}
 
-    normalized = _normalize_chat_session(raw)
+    normalized = _normalize_chat_session(raw, 'uid-1')
 
     assert normalized['created_at'] is not None
     assert normalized['updated_at'] is not None
@@ -90,7 +90,7 @@ def test_normalize_preserves_existing_values():
         'starred': True,
     }
 
-    normalized = _normalize_chat_session(raw)
+    normalized = _normalize_chat_session(raw, 'uid-1')
 
     assert normalized['title'] == 'My chat'
     assert normalized['message_count'] == 7

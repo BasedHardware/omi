@@ -23,7 +23,9 @@ import 'scenarios/search.dart';
 import 'scenarios/settings.dart';
 import 'scenarios/settings_pages.dart';
 import 'scenarios/speaker_labels.dart';
+import 'scenarios/states.dart';
 import 'scenarios/tasks.dart';
+import 'scenarios/transcript_player.dart';
 
 final auditSuite = AuditSuite(
   name: 'current',
@@ -42,6 +44,7 @@ final auditSuite = AuditSuite(
     ...speakerLabelScenarios,
     ...reviewScenarios,
     ...conversationDetailScenarios,
+    ...transcriptPlayerScenarios,
     ...memoriesScenarios,
     ...tasksScenarios,
     ...chatScenarios,
@@ -50,5 +53,6 @@ final auditSuite = AuditSuite(
     ...chatAppsScenarios,
     ...onboardingScenarios,
     ...authScenarios,
+    ...statesScenarios,
   ],
 );

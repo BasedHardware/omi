@@ -17,6 +17,7 @@ from database import conversation_quiet_checks as quiet_checks
 from google.cloud import firestore
 from database import conversation_finalization_jobs as jobs_db
 from database import capture_groups as capture_groups_db
+from database import conversation_tombstones
 from database import conversations as conversations_db
 from database import smart_merge as smart_merge_db
 from database import sync_bridges, action_item_refresh as refresh_db
@@ -28,7 +29,7 @@ from utils.conversations.size_limit import projected_document_bytes
 from utils.observability.finalization import finalization_diagnostic_id
 from utils.conversations import finalizer
 from utils.conversations import lifecycle as lifecycle_service
-from utils.conversations import smart_merge
+from utils.conversations import smart_merge, smart_merge_policy, summary_delivery
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils import metrics
 
@@ -90,6 +91,7 @@ class World:
         )
         monkeypatch.setattr(smart_merge_db, 'find_preceding_conversations', self.preceding)
         monkeypatch.setattr(smart_merge.notification_db, 'get_user_time_zone', lambda uid: 'America/New_York')
+        monkeypatch.setattr(smart_merge, 'deleted_ids', self.marked)
         monkeypatch.setattr(smart_merge, 'ask_jev', self.ask)
         monkeypatch.setattr(smart_merge, 'process_conversation', self.process)
         monkeypatch.setattr(smart_merge, 'save_structured_vector', self.save_vector)
@@ -120,6 +122,9 @@ class World:
 
     def raw(self, cid):
         return self.store.rows.get(_path(cid))
+
+    def marked(self, uid, ids):
+        return {cid for cid in ids if ('users', uid, 'deleted_conversations', cid) in self.store.rows}
 
     def get(self, uid, cid, **_):
         raw = self.raw(cid)
@@ -495,6 +500,47 @@ def test_user_deleting_the_new_conversation_mid_merge_wins(world):
     assert 'sync_merged_into' not in world.raw('n') and 'smart_merge' not in world.raw('p')
 
 
+def _delete(world, cid, *, flag=True):
+    world.store.rows[('users', UID, 'deleted_conversations', cid)] = {'conversation_id': cid}
+    if flag:
+        world.raw(cid)['deleted'] = True
+
+
+def _delete_for_real(world, cid):
+    world.monkeypatch.setattr(conversation_tombstones, 'db', world.store)
+    world.monkeypatch.setattr('database.from_segments_chunks.purge_chunks', lambda *args, **kwargs: None)
+    world.monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda *args, **kwargs: None)
+    conversation_tombstones.record_deletion(UID, cid)
+
+
+@pytest.mark.parametrize('when', ['before', 'while_deciding'])
+@pytest.mark.parametrize('deleted, kept', [('n', 'p'), ('p', 'n')], ids=['newer_deleted', 'older_deleted'])
+@pytest.mark.parametrize(
+    'delete',
+    [_delete_for_real, _delete, lambda world, cid: _delete(world, cid, flag=False)],
+    ids=['recorded_delete', 'record_and_flag', 'record_only'],
+)
+def test_a_deleted_neighbour_leaves_the_kept_conversation_as_it_was(world, delete, deleted, kept, when):
+    world.add('p', 0, 10)
+    world.add('n', 15, 10)
+    world.jev_answers = [0.99]
+    before, segments = deepcopy(world.raw(kept)), world.transcript(kept)
+    if when == 'before':
+        delete(world, deleted)
+    else:
+        world.on_ask = lambda: delete(world, deleted)
+
+    assert world.finish('n') is False
+
+    after = deepcopy(world.raw(kept))
+    after.pop('smart_merge_decision', None)  # the kept newer row stores the decision not to merge
+    assert after == before and world.transcript(kept) == segments
+    assert not after.get('deleted') and after['discarded'] is False
+    assert not any(f' {deleted} ' in segment['text'] for segment in world.transcript(kept))
+    assert 'sync_merged_into' not in world.raw(deleted) and 'smart_merge' not in world.raw(deleted)
+    assert world.processed == [] and world.copied == [] and world.vectors == []
+
+
 def test_two_neighbours_racing_for_the_same_row_leave_the_loser_separate(world):
     world.add('p', 0, 10)
     world.add('n1', 15, 10)
@@ -552,11 +598,12 @@ def test_refresh_that_did_not_persist_keeps_donor_job_retryable(world):
     assert world.raw('p')['smart_merge']['refreshed_revision'] == 1
 
 
-def test_failed_survivor_vector_write_keeps_refresh_retryable(world):
+@pytest.mark.parametrize('error_type', [RuntimeError, DestructiveOperationInProgress])
+def test_failed_survivor_vector_write_keeps_refresh_retryable(world, error_type):
     world.add('p', 0, 10)
     world.add('n', 15, 10)
-    world.vector_error = RuntimeError('vector unavailable')
-    with pytest.raises(smart_merge.SmartMergeIncomplete):
+    world.vector_error = error_type('vector unavailable')
+    with pytest.raises(smart_merge.SmartMergeIncomplete, match='survivor_vector_failed'):
         world.finish('n')
     assert world.raw('p')['smart_merge']['refreshed_revision'] == 0
     world.vector_error = None
@@ -866,7 +913,7 @@ def test_expired_delivery_cannot_release_a_new_delivery_of_the_same_job(world, m
         old = kwargs['smart_merge_refresh'][1]
         world.raw('p')['smart_merge']['refresh_lease']['until'] = T0
 
-        def paused(uid, cid, revision, *, owner, skip_processing=False):
+        def paused(uid, cid, revision, *, owner, settled, skip_processing=False):
             newer.update(world.raw('p')['smart_merge']['refresh_lease'])
             assert owner != old
 
@@ -1116,3 +1163,39 @@ def test_smart_absorb_cap_checks_retained_donor_patch(world, caplog):
     assert world.raw('p') == before
     assert not world.raw('n').get('deleted')
     assert world.raw('n')['smart_merge_decision']['reason'] == 'size_cap_stop'
+
+
+@pytest.mark.parametrize('rearms', [0, 2])
+def test_absorb_rearms_exhausted_survivor_transactionally_with_lifetime_cap(world, monkeypatch, rearms):
+    exhausted = dict(
+        structured={'title': 'Synthetic minimum', 'overview': '', 'title_provenance': 'server_minimum'},
+        sync_content_revision=3,
+        summary_first_pending_at=100,
+        summary_due_at=None,
+        summary_empty_failures=3,
+        summary_empty_rearms=rearms,
+        summary_blocked_reason=summary_delivery.EMPTY_BLOCKED_REASON,
+    )
+    world.add('p', 0, 10, **exhausted)
+    world.add('n', 15, 10, **exhausted)
+
+    def plan(survivor, segments, donor, donor_segments, ancestors, last_fragment):
+        survivor_update, donor_update = smart_merge_policy.absorb_payloads(
+            survivor, segments, donor, donor_segments, merged_at=T0, decision={}
+        )
+        return None, survivor_update, donor_update, {}
+
+    result = smart_merge_db.absorb_conversation(UID, 'p', 'n', expected_revision=0, plan=plan)
+    assert result.outcome == 'absorbed'
+    row = world.raw('p')
+    assert row['sync_content_revision'] == 4
+    assert row['summary_empty_rearms'] == min(rearms + 1, 2)
+    assert row['summary_empty_failures'] == (0 if rearms == 0 else 3)
+    assert (row['summary_due_at'] is not None) is (rearms == 0)
+    assert row['summary_blocked_reason'] == (None if rearms == 0 else summary_delivery.EMPTY_LIFETIME_BLOCKED_REASON)
+    assert world.raw('n')['summary_due_at'] is None
+    assert world.raw('n')['summary_empty_rearms'] == rearms
+    before = deepcopy(row)
+    replay = smart_merge_db.absorb_conversation(UID, 'p', 'n', expected_revision=0, plan=plan)
+    assert replay.outcome == 'already_absorbed'
+    assert world.raw('p') == before

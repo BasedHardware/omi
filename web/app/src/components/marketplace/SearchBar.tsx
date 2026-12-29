@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useCallback, useState, useEffect, useMemo } from 'react';
+import { memo, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import debounce from 'lodash/debounce';
@@ -18,68 +18,52 @@ export const SearchBar = memo(function SearchBar({
 }: SearchBarProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [isFocused, setIsFocused] = useState(false);
-  const [searchResults, setSearchResults] = useState<Plugin[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  // The answer for the text in the box; null until it is there
+  const [searchResults, setSearchResults] = useState<Plugin[] | null>(null);
   const [searchFailed, setSearchFailed] = useState(false);
+  const searchContent = searchQuery.toLowerCase().trim();
+  // Goes up when the text changes, so an answer for any other text is dropped
+  const requestId = useRef(0);
 
-  const handleSearch = useCallback(
-    async (query: string) => {
-      setSearchQuery(query);
-      const searchContent = query.toLowerCase().trim();
-
-      if (!searchContent) {
-        setIsSearching(false);
-        setSearchResults([]);
-        setSearchFailed(false);
-        setIsLoading(false);
-        onSearching?.(false);
-        return;
+  const handleSearch = useCallback(async (query: string) => {
+    const id = requestId.current;
+    try {
+      // Call server-side search API
+      const response = await fetch(`/api/apps/search?q=${encodeURIComponent(query)}`);
+      if (!response.ok) {
+        throw new Error(`search request failed with ${response.status}`);
       }
+      const data = await response.json();
+      if (id !== requestId.current) return;
 
-      // Show searching state
-      setIsSearching(true);
-      setIsLoading(true);
-      onSearching?.(true);
+      // Transform results to have capabilities as Set
+      const transformedResults = (data.results || []).map((app: any) => ({
+        ...app,
+        capabilities: new Set(app.capabilities || []),
+      }));
 
-      try {
-        // Call server-side search API
-        const response = await fetch(
-          `/api/apps/search?q=${encodeURIComponent(searchContent)}`,
-        );
-        if (!response.ok) {
-          throw new Error(`search request failed with ${response.status}`);
-        }
-        const data = await response.json();
+      setSearchResults(transformedResults);
+    } catch (error) {
+      if (id !== requestId.current) return;
+      console.error('Search failed:', error);
+      setSearchFailed(true);
+    }
+  }, []);
 
-        // Transform results to have capabilities as Set
-        const transformedResults = (data.results || []).map((app: any) => ({
-          ...app,
-          capabilities: new Set(app.capabilities || []),
-        }));
+  const debouncedSearch = useMemo(() => debounce(handleSearch, 150), [handleSearch]);
 
-        setSearchResults(transformedResults);
-        setSearchFailed(false);
-      } catch (error) {
-        console.error('Search failed:', error);
-        setSearchResults([]);
-        setSearchFailed(true);
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [onSearching],
-  );
-
-  const debouncedSearch = useMemo(
-    () => debounce((query: string) => handleSearch(query), 150),
-    [handleSearch],
-  );
-
-  const clearSearch = useCallback(() => {
-    setSearchQuery('');
-    handleSearch('');
-  }, [handleSearch]);
+  const changeQuery = (query: string) => {
+    setSearchQuery(query);
+    const next = query.toLowerCase().trim();
+    // Only spaces or capitals changed: the same search, unless it failed
+    if (next === searchContent && !searchFailed) return;
+    requestId.current += 1;
+    setSearchResults(null);
+    setSearchFailed(false);
+    onSearching?.(next !== '');
+    if (next) debouncedSearch(next);
+    else debouncedSearch.cancel();
+  };
 
   useEffect(() => {
     return () => {
@@ -102,10 +86,7 @@ export const SearchBar = memo(function SearchBar({
           <input
             type="text"
             value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              debouncedSearch(e.target.value);
-            }}
+            onChange={(e) => changeQuery(e.target.value)}
             onFocus={() => setIsFocused(true)}
             onBlur={() => setIsFocused(false)}
             placeholder="Search apps, categories, or capabilities..."
@@ -113,7 +94,7 @@ export const SearchBar = memo(function SearchBar({
           />
           {searchQuery && (
             <button
-              onClick={clearSearch}
+              onClick={() => changeQuery('')}
               className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 transition-colors hover:text-white"
             >
               <X className="h-4 w-4" />
@@ -123,12 +104,16 @@ export const SearchBar = memo(function SearchBar({
       </div>
 
       {/* Search Results */}
-      {isSearching && (
+      {searchContent && (
         <div className="container mx-auto mt-8">
           <div className="space-y-4">
             {searchFailed ? (
               <p role="alert" className="text-white/70">
                 Search is unavailable right now. Please try again.
+              </p>
+            ) : !searchResults ? (
+              <p role="status" className="text-white/70">
+                Searching…
               </p>
             ) : (
               <>

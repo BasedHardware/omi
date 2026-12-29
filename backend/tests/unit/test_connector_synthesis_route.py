@@ -2,19 +2,35 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from routers import integrations as integrations_router
-from tests.unit.test_connector_synthesis_helper import byok_rate_limit_error, patch_llm_raising
+from tests.unit.test_connector_synthesis_helper import (
+    byok_rate_limit_error,
+    openrouter_byok,
+    openrouter_credit_error,
+    patch_llm_raising,
+    patch_llm_response,
+)
+from utils.llm import byok_errors
+from utils.llm.clients import _LLMErrorCallback
 from utils.llm.connector_synthesis import ConnectorSynthesis, SynthesizedTask
+from utils.llm.gateway_error_contract import BYOK_QUOTA_ERROR_DETAIL
 
 UID = 'uid-connector-synthesis'
 
 
+@pytest.fixture(autouse=True)
+def _allow_rate_limit(monkeypatch):
+    monkeypatch.setattr(integrations_router.auth, 'check_rate_limit', lambda *args: (True, 1, 0))
+
+
 def _http_client() -> TestClient:
-    """Drive the real route: mounted router, only the auth edge overridden."""
+    """Drive the real route: mounted router, auth and Redis rate limiting stubbed."""
     app = FastAPI()
     app.include_router(integrations_router.router)
     app.dependency_overrides[integrations_router.auth.get_current_user_uid] = lambda: UID
@@ -92,10 +108,37 @@ def test_synthesize_connector_data_surfaces_byok_rate_limit_as_429(monkeypatch):
     assert 'gateway.test' not in response.text
 
 
-def test_synthesize_connector_data_keeps_502_for_untyped_failures(monkeypatch):
-    import utils.llm.connector_synthesis as connector_synthesis
+def test_openrouter_byok_quota_returns_429_with_one_safe_warning(monkeypatch, caplog):
+    monkeypatch.setattr(byok_errors, '_send_byok_llm_error_notification', lambda *args: None)
+    callback = _LLMErrorCallback('openrouter', feature='memories')
+    patch_llm_raising(monkeypatch, openrouter_credit_error(), callback=callback)
 
-    monkeypatch.setattr(connector_synthesis, 'synthesize_connector_items', lambda *a, **k: None)
+    with openrouter_byok(UID):
+        response = _http_client().post('/v1/connectors/synthesize', json={'source': 'gmail', 'items': ['From: a']})
+
+    assert response.status_code == 429
+    assert response.json()['detail'] == BYOK_QUOTA_ERROR_DETAIL
+    assert response.json()['detail']['code'] == 'byok_quota'
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    assert 'failure_class=byok_quota' in caplog.text
+    assert not caplog.records[0].exc_info
+    for marker in ('Insufficient credits', 'openrouter_credits'):
+        assert marker not in caplog.text
+        assert marker not in response.text
+
+
+def test_server_paid_openrouter_credit_error_still_logs_error_and_returns_502(monkeypatch, caplog):
+    patch_llm_raising(monkeypatch, openrouter_credit_error())
+
+    response = _http_client().post('/v1/connectors/synthesize', json={'source': 'gmail', 'items': ['From: a']})
+
+    assert response.status_code == 502
+    assert response.json()['detail'] == 'connector_synthesis_failed'
+    assert any(record.levelno == logging.ERROR for record in caplog.records)
+
+
+def test_synthesize_connector_data_keeps_502_for_unparseable_output(monkeypatch):
+    patch_llm_response(monkeypatch, 'not json at all')
 
     response = _http_client().post('/v1/connectors/synthesize', json={'source': 'notes', 'items': ['Bought a piano']})
 

@@ -185,7 +185,7 @@ def apply_refusal(mode: Optional[str], age: Optional[float]) -> Optional[str]:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    from scripts.legacy_dark.drain_census import ENVIRONMENTS
+    from scripts.legacy_dark.drain_census import ENVIRONMENTS, firestore_target
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--env', choices=sorted(ENVIRONMENTS), required=True)
@@ -201,7 +201,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         from google.cloud import firestore
 
-        project, database, _location = ENVIRONMENTS[args.env]
+        project, database = firestore_target(args.env)
         client = firestore.Client(project=project, database=database)
         now = datetime.now(timezone.utc)
         mode, age = served_ramp(client, args.env, now=now)

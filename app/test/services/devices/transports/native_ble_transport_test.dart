@@ -12,6 +12,25 @@ const _deviceId = 'omi-test-device';
 const _serviceUuid = '23ba7924-0000-1000-7450-346eac492e92';
 const _characteristicUuid = '23ba7925-0000-1000-7450-346eac492e92';
 
+class _CountingTimer implements Timer {
+  _CountingTimer(this._delegate);
+
+  final Timer _delegate;
+  int cancels = 0;
+
+  @override
+  bool get isActive => _delegate.isActive;
+
+  @override
+  int get tick => _delegate.tick;
+
+  @override
+  void cancel() {
+    cancels++;
+    _delegate.cancel();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -111,6 +130,78 @@ void main() {
       [2, 0, 0, 0],
     ]);
   });
+  test('ensureNotifying waits for the in-flight notify confirmation before returning', () async {
+    final services = [
+      BleService(uuid: _serviceUuid, characteristicUuids: [_characteristicUuid])
+    ];
+    final confirm = Completer<void>();
+    var subscribes = 0;
+    setHostApiHandler('manageDevice', (message) async {
+      BleBridge.instance.onDeviceReady(_deviceId, services);
+      return <Object?>[];
+    });
+    setHostApiHandler('subscribeCharacteristic', (message) async {
+      subscribes++;
+      await confirm.future;
+      return <Object?>[];
+    });
+    setHostApiHandler('getBluetoothState', (message) async => ['on']);
+
+    final transport = NativeBleTransport(_deviceId);
+    addTearDown(transport.dispose);
+    await transport.connect();
+
+    // A listener starts the subscription without waiting for it, as the Bee connection does.
+    final listener = transport.getCharacteristicStream(_serviceUuid, _characteristicUuid).listen((_) {});
+    addTearDown(listener.cancel);
+    var done = false;
+    final waiting = transport.ensureNotifying(_serviceUuid, _characteristicUuid).then((on) {
+      done = true;
+      return on;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(done, isFalse, reason: 'returned before native confirmed notifications');
+    confirm.complete();
+    expect(await waiting, isTrue);
+    expect(subscribes, 1, reason: 'the wait must join the in-flight subscription, not start another');
+    expect(await transport.ensureNotifying(_serviceUuid, _characteristicUuid), isTrue);
+    expect(subscribes, 1);
+  });
+
+  test('a link that drops mid-subscribe lets ensureNotifying go at once', () async {
+    final services = [
+      BleService(uuid: _serviceUuid, characteristicUuids: [_characteristicUuid])
+    ];
+    final confirm = Completer<void>();
+    setHostApiHandler('manageDevice', (message) async {
+      BleBridge.instance.onDeviceReady(_deviceId, services);
+      return <Object?>[];
+    });
+    setHostApiHandler('subscribeCharacteristic', (message) async {
+      await confirm.future;
+      return <Object?>[];
+    });
+    setHostApiHandler('getBluetoothState', (message) async => ['on']);
+    addTearDown(() {
+      if (!confirm.isCompleted) confirm.complete();
+    });
+
+    final transport = NativeBleTransport(_deviceId);
+    addTearDown(transport.dispose);
+    await transport.connect();
+
+    final listener = transport.getCharacteristicStream(_serviceUuid, _characteristicUuid).listen((_) {});
+    addTearDown(listener.cancel);
+    bool? result;
+    final waiting = transport.ensureNotifying(_serviceUuid, _characteristicUuid).then((on) => result = on);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(result, isNull, reason: 'returned before the subscription settled');
+    BleBridge.instance.onPeripheralDisconnected(_deviceId, 'link_lost');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(result, isFalse, reason: 'the stale waiter was not let go when the link dropped');
+    await waiting;
+  });
+
   test('reading a characteristic the firmware does not expose skips the native read', () async {
     const disServiceUuid = '0000180a-0000-1000-8000-00805f9b34fb';
     const firmwareRevisionUuid = '00002a26-0000-1000-8000-00805f9b34fb';
@@ -182,6 +273,53 @@ void main() {
       );
     });
 
+    test('mixed-case audio batches deliver FIFO and reset liveness once', () async {
+      final livenessTimers = <_CountingTimer>[];
+      await runZoned(() async {
+        final transport = await connected();
+        final received = <List<int>>[];
+        final ingressBytes = <int>[];
+        NativeBleTransport.ingressByteObserver = (id, count) {
+          expect(id, _deviceId);
+          ingressBytes.add(count);
+        };
+        addTearDown(() => NativeBleTransport.ingressByteObserver = null);
+        final subscription =
+            transport.getCharacteristicStream(audioServiceUuid, audioCharacteristicUuid).listen(received.add);
+        addTearDown(subscription.cancel);
+        await Future<void>.delayed(Duration.zero);
+        expect(livenessTimers, hasLength(1));
+        expect(livenessTimers.single.cancels, 0);
+
+        BleBridge.instance.onCharacteristicValuesBatched(
+          _deviceId.toUpperCase(),
+          audioServiceUuid.toUpperCase(),
+          audioCharacteristicUuid.toUpperCase(),
+          [
+            Uint8List(0),
+            Uint8List.fromList([1, 2, 3]),
+            Uint8List.fromList([4, 5, 6, 7])
+          ],
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        expect(received, [
+          <int>[],
+          [1, 2, 3],
+          [4, 5, 6, 7],
+        ]);
+        expect(ingressBytes, [3, 4]);
+        expect(livenessTimers, hasLength(1));
+        expect(livenessTimers.single.cancels, 1);
+      }, zoneSpecification: ZoneSpecification(createTimer: (_, parent, zone, duration, callback) {
+        final timer = parent.createTimer(zone, duration, callback);
+        if (duration != const Duration(seconds: 4)) return timer;
+        final tracked = _CountingTimer(timer);
+        livenessTimers.add(tracked);
+        return tracked;
+      }));
+    });
+
     test('audio that arrives after capture cancelled its listener reaches the orphan route', () async {
       final transport = await connected();
       final orphans = <List<int>>[];
@@ -201,6 +339,10 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await subscription.cancel();
       notify(2);
+      BleBridge.instance.onCharacteristicValuesBatched(_deviceId, audioServiceUuid, audioCharacteristicUuid, [
+        Uint8List.fromList([3, 0, 0, 9]),
+        Uint8List.fromList([4, 0, 0, 9]),
+      ]);
       await Future<void>.delayed(Duration.zero);
 
       expect(received, [
@@ -208,6 +350,8 @@ void main() {
       ]);
       expect(orphans, [
         [2, 0, 0, 9],
+        [3, 0, 0, 9],
+        [4, 0, 0, 9],
       ]);
     });
   });

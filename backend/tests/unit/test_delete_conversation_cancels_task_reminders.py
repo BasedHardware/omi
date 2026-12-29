@@ -13,15 +13,20 @@ UID = 'uid-delete-reminders'
 DUE = datetime(2026, 9, 20, 15, tzinfo=timezone.utc)
 
 
-def _delete_with_tasks(monkeypatch, tasks, vector_batch_fn=None, source_lookup=None):
+def _delete_with_tasks(monkeypatch, tasks, vector_batch_fn=None, source_lookup=None, cascade=True):
     cancelled = []
-    monkeypatch.setattr(conversations_router.conversations_db, 'get_conversation', source_lookup or (lambda *a: {}))
-    monkeypatch.setattr(conversations_router.conversation_tombstones, 'record_deletion', lambda *a: None)
+    monkeypatch.setattr(
+        conversations_router.conversations_db, 'get_conversation_raw_snapshot', source_lookup or (lambda *a, **kw: {})
+    )
+    monkeypatch.setattr(conversations_router.conversation_tombstones, 'record_deletion', lambda *a, **kw: None)
+    # #25610's already-deleted short-circuit reads the tombstone first; this row was never deleted.
+    monkeypatch.setattr(conversations_router.conversation_tombstones, 'is_deleted', lambda *a, **kw: False)
     monkeypatch.setattr(conversations_router, 'delete_owner_prompt_embedding_cache', lambda *a: None)
     vectors = []
     monkeypatch.setattr(conversations_router, 'MemoryService', lambda db_client=None: object())
     monkeypatch.setattr(conversations_router, 'retraction_can_be_skipped', lambda *a, **k: True)
     monkeypatch.setattr(conversations_router, 'destructive_operation_gate', lambda *a, **k: nullcontext())
+    monkeypatch.setattr(conversations_router, '_legal_hold_defers_delete', lambda uid: False)
     monkeypatch.setattr(conversations_router, 'delete_conversation_screen_frames', lambda *a, **k: None)
     monkeypatch.setattr(conversations_router, 'delete_conversation_and_frame_evidence', lambda *a, **k: None)
     monkeypatch.setattr(conversations_router, 'delete_vector', lambda *a, **k: None)
@@ -38,10 +43,11 @@ def _delete_with_tasks(monkeypatch, tasks, vector_batch_fn=None, source_lookup=N
     monkeypatch.setattr(
         conversations_router.action_items_db, 'delete_action_items_for_conversation', lambda uid, cid: len(tasks)
     )
+    monkeypatch.setattr(conversations_router.action_items_db, 'get_action_items', lambda *a, **k: [])
     notifications = ModuleType('utils.notifications')
     notifications.sync_action_item_reminder = lambda **kwargs: cancelled.append(kwargs)
     monkeypatch.setitem(sys.modules, 'utils.notifications', notifications)
-    conversations_router.delete_conversation('conv-1', BackgroundTasks(), cascade=True, uid=UID)
+    conversations_router.delete_conversation('conv-1', BackgroundTasks(), cascade=cascade, uid=UID)
     return cancelled, vectors
 
 
@@ -108,9 +114,22 @@ def test_donor_inventory_read_only_when_canonical_bucket_configured(monkeypatch,
         monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
     reads = []
 
-    def lookup(uid, cid):
-        reads.append((uid, cid))
+    def lookup(uid, cid, **kwargs):
+        reads.append((uid, cid, kwargs.get('field_paths')))
         return {'sync_merged_from': ['donor']}
 
     _delete_with_tasks(monkeypatch, [], source_lookup=lookup)
-    assert reads == ([(UID, 'conv-1')] if configured else [])
+    expected = [(UID, 'conv-1', ['id', 'status', 'sync_merged_into', 'transcript_corrections_moved_to'])]
+    if configured:
+        expected.append((UID, 'conv-1', ['sync_merged_from', 'unresolved_source_ids']))
+    assert reads == expected
+
+
+@pytest.mark.parametrize('cascade', [True, False])
+def test_every_delete_also_looks_at_tasks_linked_only_by_evidence(monkeypatch, cascade):
+    look = []
+    monkeypatch.setattr(conversations_router, 'cancel_unsourced_reminders', lambda *a: look.append(a))
+    monkeypatch.setattr(conversations_router, 'delete_privacy_conversation_audio', lambda *a, **k: None)
+    monkeypatch.setattr(conversations_router, 'settle_interrupted_delete', lambda *a, **k: None)
+    _delete_with_tasks(monkeypatch, [], cascade=cascade)
+    assert look == [(UID, 'conv-1')]

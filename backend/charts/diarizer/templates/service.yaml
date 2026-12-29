@@ -1,3 +1,27 @@
+{{- /*
+SCA-5987: the live /v2/embedding guard (diarizer.liveEmbeddingL4Guard) reads the
+live route, Service and EndpointSlices. helm template has no cluster: lookup is
+empty, this release's Service is absent and the check is skipped.
+*/}}
+{{- $l4guard := .Values.liveEmbeddingL4 | default dict }}
+{{- $liveService := lookup "v1" "Service" .Release.Namespace (include "diarizer.fullname" .) }}
+{{- if $liveService }}
+{{- $livePercent := 0 }}
+{{- $liveRoute := lookup "gateway.networking.k8s.io/v1" "HTTPRoute" .Release.Namespace (printf "%s-gw" (include "diarizer.fullname" . | trunc 60 | trimSuffix "-")) }}
+{{- range $rule := (dig "spec" "rules" list $liveRoute) }}
+{{- range $ref := ($rule.backendRefs | default list) }}
+{{- if and $l4guard.serviceName (eq $ref.name $l4guard.serviceName) }}
+{{- $livePercent = int $ref.weight }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and $l4guard.podSelector (eq (toJson (dig "spec" "selector" dict $liveService)) (toJson $l4guard.podSelector)) }}
+{{- $livePercent = 100 }}
+{{- end }}
+{{- $t4Zero := or .Values.maintenanceMode (and (not .Values.autoscaling.enabled) (eq (int .Values.replicaCount) 0)) }}
+{{- include "diarizer.liveEmbeddingL4Guard" (dict "percent" ($l4guard.percent | default 0) "livePercent" $livePercent "t4Zero" $t4Zero "slices" (lookup "discovery.k8s.io/v1" "EndpointSlice" .Release.Namespace "").items "serviceName" $l4guard.serviceName "requiredZones" $l4guard.requiredZones) }}
+{{- end }}
+{{- if .Values.backendConfig.enabled }}
 apiVersion: cloud.google.com/v1
 kind: BackendConfig
 metadata:
@@ -11,25 +35,38 @@ spec:
     type: HTTP
     requestPath: /health  # Ensure this path returns 200 OK
 ---
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
   name: {{ include "diarizer.fullname" . }}
   labels:
     {{- include "diarizer.labels" . | nindent 4 }}
+  {{- if .Values.backendConfig.enabled }}
   annotations:
     cloud.google.com/neg: '{"ingress": true}'
     cloud.google.com/backend-config: '{"default": {{ .Values.backendConfig.name | quote }}}'  # Link to BackendConfig
+  {{- end }}
 spec:
   type: {{ .Values.service.type }}
+  {{- $l4 := .Values.liveEmbeddingL4 | default dict }}
+  {{- $allL4 := ge (int ($l4.percent | default 0)) 100 }}
   ports:
     - port: {{ .Values.service.port }}
+      {{- if $allL4 }}
+      # SCA-5987: in-cluster callers reach the batch L4 embedding clients.
+      targetPort: {{ required "liveEmbeddingL4.targetPort is required at percent 100" $l4.targetPort }}
+      {{- else }}
       targetPort: {{ .Values.service.port }}
+      {{- end }}
       protocol: TCP
       name: http
   selector:
-    {{- if .Values.service.selectorLabels }}
-    {{- toYaml .Values.service.selectorLabels | nindent 4 }}
+    {{- if $allL4 }}
+    {{- if not $l4.podSelector }}
+    {{- fail "liveEmbeddingL4.podSelector is required at percent 100" }}
+    {{- end }}
+    {{- toYaml $l4.podSelector | nindent 4 }}
     {{- else }}
-    {{- include "diarizer.selectorLabels" . | nindent 4 }}
+    {{- include "diarizer.serviceSelectorLabels" . | nindent 4 }}
     {{- end }}

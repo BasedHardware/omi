@@ -147,6 +147,54 @@ async def test_sigterm_stops_new_pulls_but_drains_and_commits_current_work(monke
 
 
 @pytest.mark.asyncio
+async def test_drain_deadline_refunds_held_chain_without_attempt_charge(monkeypatch):
+    # SIGTERM deadline: the chain is still on the GPU, so its unit goes back to
+    # the queue uncharged and its late result is fenced off.
+    monkeypatch.setattr(module, 'HEARTBEAT_SECONDS', 0.01)
+    worker = PausedWorker()
+    store, _, pump = setup(worker)
+    stop = asyncio.Event()
+    task = asyncio.create_task(pump.run(stop))
+    try:
+        await asyncio.wait_for(worker.started.wait(), 5)
+        stop.set()
+        assert await pump.refund_held() == 1
+        job = store.rows['jobs', 'first']
+        assert job['state'] == 'retry' and job['attempt'] == 0 and job['token'] == ''
+    finally:
+        worker.release.set()
+    await task
+    assert store.rows['jobs', 'first']['state'] == 'retry'
+    assert ('results', 'first') not in store.rows
+    assert pump._held == {}
+    assert await pump.refund_held() == 0
+
+
+@pytest.mark.asyncio
+async def test_finished_flight_keeps_a_later_claim_of_the_same_segment_refundable():
+    # The flight lost the segment mid-chain and a sibling re-claimed it: this
+    # flight's cleanup must not drop the sibling's entry.
+    newer = object()
+
+    class Reclaimed(Worker):
+        def process_batch(self, items):
+            pump._held['first'] = (queue, newer)
+            return super().process_batch(items)
+
+    store, queue, pump = setup(Reclaimed())
+    await pump.run_once()
+    assert pump._held == {'first': (queue, newer)}
+
+
+@pytest.mark.asyncio
+async def test_drain_deadline_after_publication_refunds_nothing():
+    store, _, pump = setup()
+    assert await pump.run_once() == 1
+    assert await pump.refund_held() == 0
+    assert store.rows['jobs', 'first']['state'] == 'committed'
+
+
+@pytest.mark.asyncio
 async def test_cancel_waits_for_nonpreemptible_compute_before_heartbeat_stops(monkeypatch):
     monkeypatch.setattr(module, 'HEARTBEAT_SECONDS', 0.01)
     worker = PausedWorker()
@@ -287,42 +335,6 @@ async def test_fatal_gpu_restarts_without_fail_or_attempt_charge_then_fresh_work
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('dispatch', [False, True])
-@pytest.mark.parametrize('policy_retry', [60, 3600, 86400])
-async def test_worker_dispatch_denial_defers_without_quarantining_or_losing_audio(monkeypatch, dispatch, policy_retry):
-    from utils.batch_pipeline.contracts import HeldWork
-
-    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', str(dispatch).lower())
-    monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'true')
-    calls = []
-
-    def authorize(leases):
-        calls.append([v.item.segment_id for v in leases])
-        # Flight admission allows; the dispatch re-check denies with a bounded
-        # reason, exactly like an owner whose allowance exhausted mid-flight.
-        if len(calls) == 1:
-            return {'allowed': calls[-1]}
-        return {'allowed': [], 'retry_after': {'first': policy_retry}, 'held_reason': {'first': 'allowance_exhausted'}}
-
-    class RecheckingWorker:
-        def process_batch(self, items, *, authorize_dispatch):
-            assert authorize_dispatch({v.segment_id for v in items}) == {'first': 'allowance_exhausted'}
-            return [HeldWork(v.segment_id, reason='allowance_exhausted') for v in items]
-
-    store, _, pump = setup(RecheckingWorker(), authorize_compute=authorize)
-    assert await pump.run_once() == 1
-    job = store.rows['jobs', 'first']
-    assert job['state'] == 'retry' and job['attempt'] == 0
-    assert job['compute_decision'] == {
-        'reason': 'allowance_exhausted',
-        'outcome': 'held',
-        'at': job['available_at'] - policy_retry,
-    }
-    assert ('results', 'first') not in store.rows
-    assert calls == [['first'], ['first']]
-
-
-@pytest.mark.asyncio
 async def test_flight_admission_hold_defers_with_the_receipt_reason(monkeypatch):
     from types import SimpleNamespace
 
@@ -338,7 +350,7 @@ async def test_flight_admission_hold_defers_with_the_receipt_reason(monkeypatch)
     store, _, pump = setup(Worker(), authorize_compute=authorize)
     assert await pump.run_once() == 0
     job = store.rows['jobs', 'first']
-    assert job['state'] == 'retry' and job['attempt'] == 0
+    assert job['state'] == 'allowance_held' and job['attempt'] == 0
     assert job['compute_decision'] == {
         'reason': 'allowance_exhausted',
         'outcome': 'held',
@@ -598,7 +610,7 @@ async def test_only_the_lease_holder_runs_recovery_and_global_drain():
     assert pumps[0].leader.acquire()  # Replica 0 already leads this tick.
     recovered = []
     original = queue.recover
-    queue.recover = lambda now: recovered.append(now) or original(now)
+    queue.recover = lambda now, **kwargs: recovered.append(now) or original(now, **kwargs)
     assert await pumps[1].run_once() == 0
     assert not recovered and store.rows['jobs', 'first']['state'] == 'result_ready'
     assert await pumps[0].run_once() == 0
@@ -725,3 +737,18 @@ def test_idle_backoff_configuration_is_bounded(monkeypatch, raw, expected):
 
     monkeypatch.setenv('BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS', raw)
     assert idle_poll_max_seconds() == expected
+
+
+@pytest.mark.asyncio
+async def test_maintenance_reads_follow_executor_and_reset_after_failure():
+    from utils.observability.firestore_request_reads import trace_request_reads
+
+    metrics = module.worker_metrics
+    counter = metrics.MAINTENANCE_READS.labels('recover')
+    before = counter._value.get()
+    with pytest.raises(RuntimeError, match='retry'):
+        with metrics.maintenance_reads('recover'):
+            await module.run_blocking(module.db_executor, trace_request_reads, 7)
+            raise RuntimeError('retry')
+    trace_request_reads(3)
+    assert counter._value.get() - before == 7

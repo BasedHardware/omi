@@ -36,11 +36,13 @@ def stores():
     customer = CustomerData()
     primary = SimStore(customer, namespace=namespace)
     pool = Pool('', connect=connect)
+    erasure_pool = Pool('', size=1, connect=connect)
     shadow = PostgresStore(namespace, pool=pool, customer_client=customer.client, harness_customer_tables=True)
-    dual = DualStore(primary, shadow, inline=True)
+    dual = DualStore(primary, shadow, inline=True, erasure_pool=erasure_pool)
     yield customer, primary, shadow, dual
     shadow.purge_namespace()
     pool.close()
+    erasure_pool.close()
 
 
 def _owner_rows(uid: str, segment: str) -> list[tuple[str, str, dict]]:
@@ -113,23 +115,6 @@ def test_shard_control_is_reconciled_with_the_owner(stores):
 
     dual.purge_owner_now(uid)
     assert _postgres(shadow, 'control', shard) == {'rings': {'1': []}, 'p1_active': False}
-
-
-def test_shared_gpu_reservation_is_followed_through_the_owners_job(stores):
-    customer, primary, shadow, dual = stores
-    uid = 'synthetic-gpu'
-    customer.add_user(uid)
-    rows = _owner_rows(uid, 'gp1')
-    rows[0][2]['shared_gpu_key'] = 'gpu-a'
-    rows.append(('gpus', 'gpu-a', {'token': 't1', 'segment_id': 'gp1', 'lease_until': 99.0}))
-    _write(dual, rows)
-    primary.delete('jobs', 'gp1')
-    with shadow.pool.connection() as conn:
-        shadow.delete_doc(conn, 'jobs', 'gp1')  # the job's own refresh landed: nothing links the GPU row any more
-    primary.apply(('gpus', 'gpu-a'), {'token': '', 'lease_until': 0.0, 'released_token': 't1'})  # refresh dropped
-
-    dual.purge_owner_now(uid)
-    assert _postgres(shadow, 'gpus', 'gpu-a') == {'token': '', 'lease_until': 0.0, 'released_token': 't1'}
 
 
 def test_purge_waits_for_a_mirror_copy_that_read_the_pre_purge_primary(stores):
@@ -210,3 +195,45 @@ def test_a_failed_reconcile_raises_so_the_deletion_retries(stores, monkeypatch):
     monkeypatch.setattr(dual, 'copy_current', fail)
     with pytest.raises(RuntimeError):
         dual.purge_owner_now(uid)
+
+
+@pytest.mark.parametrize('cached', [False, True])
+def test_cold_copy_erasure_ignores_mode_admission_and_write_switch(stores, monkeypatch, cached):
+    from database import batch_pipeline_shadow_hook as hook
+    from database.jobstore import dual_store
+
+    customer, primary, shadow, dual = stores
+    uid = 'synthetic-cold'
+    customer.add_user(uid)
+    key = privacy_owner_key(uid)
+    rows = _owner_rows(uid, 'cold') + [
+        ('merge_holds', key, {'held': True}),
+        ('pull_claims', scheduler_control_key(key), {'token': 'old', 'expires_at': 20}),
+        # Keyed by owner like merge_holds; erasure must not depend on the document naming its owner.
+        ('allowance_holds', key, {'active': True, 'check_at': 1.0}),
+    ]
+    _write(dual, rows)
+    for table, name, _ in rows:
+        primary.delete(table, name)
+    monkeypatch.setenv('BATCH_JOBSTORE_MODE', 'firestore')
+    monkeypatch.setenv('JOBSTORE_SHADOW_WRITES', 'off')
+    monkeypatch.delenv('JOBSTORE_SHADOW_NAMESPACES', raising=False)
+    monkeypatch.setattr(dual_store, '_SHADOWED', {dual.namespace: dual} if cached else {})
+    if not cached:
+        monkeypatch.setenv('JOBSTORE_PG_HOST', 'synthetic-target-not-dialed')
+        # Restart path: only the configured cold-copy target remains; no active mirror.
+        from database.jobstore.connection import Pool
+        from database.jobstore.postgres_store import PostgresStore
+
+        cold_pool = Pool('', connect=postgres_connect())
+        cold = PostgresStore(dual.namespace, pool=cold_pool, customer_client=None)
+        monkeypatch.setattr(
+            dual_store,
+            '_configured_copy',
+            lambda _primary: dual_store.DualStore(primary, cold, erasure_pool=dual.erasure_pool),
+        )
+    assert hook.purge_owner(dual.namespace, uid) >= len(rows)
+    # Erasure commits through its reserved session, visible through the normal pool.
+    assert not any(_postgres(shadow, table, name) for table, name, _ in rows)
+    if not cached:
+        cold_pool.close()

@@ -1,6 +1,7 @@
 """Executable presentation policy, live-price arithmetic, and dark-route contract."""
 
 import json
+import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -8,6 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database import app_review_config
 from models.users import PlanType, Subscription
 from models.storefront import StorefrontUsage
 from routers import storefront as route
@@ -252,6 +254,32 @@ def test_review_hidden_response_reads_no_subscription_price_or_usage(client, mon
     assert response.json()['show_subscription_ui'] is False
     assert response.json()['tiers'] == [] and response.json()['current'] is None
     read.assert_not_called()
+
+
+def test_android_review_config_document_hides_storefront(client, monkeypatch):
+    class InlineMemoryCache:
+        def get_or_fetch(self, key, fetch_fn, ttl=30):
+            assert key == 'app_review_config:android'
+            assert ttl == 60
+            return fetch_fn()
+
+    review_doc = Mock(exists=True)
+    review_doc.to_dict.return_value = {'hidden_versions': ['1.0.531'], 'reviewer_uids': []}
+    firestore = Mock()
+    firestore.collection.return_value.document.return_value.get.return_value = review_doc
+    monkeypatch.setattr(app_review_config, 'db', firestore)
+    monkeypatch.setattr(app_review_config, 'get_memory_cache', lambda: InlineMemoryCache())
+    monkeypatch.setattr(route, 'should_hide_subscription_ui', app_review_config.should_hide_subscription_ui)
+
+    response = client.get(
+        '/v2/payments/plans',
+        headers={'X-App-Platform': 'android', 'X-App-Version': '1.0.531+607'},
+    )
+
+    assert response.status_code == 200
+    assert response.json()['show_subscription_ui'] is False
+    assert response.json()['tiers'] == []
+    firestore.collection.return_value.document.assert_called_once_with('android')
 
 
 def test_every_surface_has_identical_presentation_and_read_only_subscription(client, monkeypatch):
@@ -599,3 +627,26 @@ def test_endpoint_daily_cap_entry_is_observed_not_inferred(client, monkeypatch, 
     assert response.status_code == 200
     assert response.json()['usage'].get('mcp_cap_reached', False) is (enabled and reached)
     assert len(reads) == int(enabled)
+
+
+@pytest.mark.parametrize('fix', ['false', 'true'])
+def test_storefront_current_serves_the_cancel_flag_that_still_applies(client, monkeypatch, fix):
+    """#27543: an expired Basic cancellation stops blocking checkout only with the fix on;
+    a paid cancellation still inside its period stays pending either way."""
+    monkeypatch.setenv('BILLING_SERVED_CANCEL_FLAG_FIX', fix)
+    now = int(time.time())
+    expired_basic = Subscription(
+        plan=PlanType.basic, cancel_at_period_end=True, stripe_subscription_id='sub_old', current_period_end=now - 86400
+    )
+    pending_paid = Subscription(
+        plan=PlanType.unlimited_v2,
+        cancel_at_period_end=True,
+        stripe_subscription_id='sub_live',
+        current_price_id='price_omi_pro_month',
+        current_period_end=now + 86400,
+    )
+    for row, expected in ((expired_basic, fix == 'false'), (pending_paid, True)):
+        monkeypatch.setattr(route.users_db, 'get_user_valid_subscription', lambda uid, _row=row, **kwargs: _row)
+        response = client.get('/v2/payments/plans', headers={'X-App-Platform': 'ios'})
+        assert response.status_code == 200, response.text
+        assert response.json()['current']['cancel_at_period_end'] is expected, (row.plan, fix)

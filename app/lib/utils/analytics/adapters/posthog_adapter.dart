@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
+import 'package:flutter/services.dart';
 import 'package:posthog_flutter/posthog_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -27,63 +26,88 @@ class PostHogAnalyticsAdapter
     // SDK default is `true`; we track lifecycle ourselves at meaningful boundaries.
     this.captureLifecycleEvents = false,
     this.debug = false,
-    http.Client? client,
-    Future<String?> Function()? distinctIdReader,
-    this.personPropertiesForFlags,
     this.omiFlags,
+    this.exposedFlags = const {},
     DateTime Function()? clock,
-  })  : _client = client,
-        _distinctIdReader = distinctIdReader,
-        _clock = clock ?? DateTime.now;
+  }) : _clock = clock ?? DateTime.now;
 
-  final http.Client? _client;
-  final Future<String?> Function()? _distinctIdReader;
-
-  /// Person properties sent with a verified fetch so property-targeted flags match a just-created
-  /// identity before PostHog has ingested its `\$set` (a fresh account's email, for one).
-  final Map<String, Object?> Function()? personPropertiesForFlags;
-
-  /// Fetches the keys Omi's flag store owns for the signed-in account (null on failure). Those keys answer
-  /// ahead of PostHog; every other key keeps PostHog's answer, so flags move off PostHog one at a time.
-  final Future<Map<String, OmiFlag>?> Function()? omiFlags;
-
-  /// The last Omi answer for the identity in force; cleared on identity change and replaced on reload.
-  Map<String, OmiFlag> _omi = const {};
   final DateTime Function() _clock;
 
-  /// How long a verified fetch outranks the SDK cache. Long enough for the read that asked for it
-  /// (the onboarding gate reads within milliseconds), short enough that the SDK's own refreshes
-  /// decide every other flag for the rest of the session.
-  static const verifiedFlagsTtl = Duration(seconds: 10);
+  /// The distinct id this process last sent a `$identify` for. A bare identify for the same id adds
+  /// a billed event and changes nothing, so it is skipped (SCA-3665). Cleared on reset and disable.
+  String? _lastIdentifiedUserId;
 
-  /// Flags confirmed by a successful fetch for the identity in force at the time; cleared whenever
-  /// the identity changes. Reads prefer this over the SDK cache, which the SDK keeps (stale, and
-  /// possibly another person's) when its own refresh fails.
-  ({String distinctId, Map<String, Object?> flags, Map<String, Object?> payloads, DateTime at})? _verified;
+  /// SCA-3665: per-process cap on debug-named events reaching PostHog, so a retry loop in a new
+  /// build cannot ship thousands of rows per device. Runs after the manager mirrored the event to
+  /// the client collector, which still sees every event. Product events and identify are never capped.
+  static const debugEventHourlyCap = 20;
+  static const debugEventDailyCap = 100;
+  // Same tokens as DEBUG_TOKENS in scripts/check_posthog_config.py.
+  static const _debugTokens = {
+    'failed', 'error', 'health', 'wedge', 'stuck', 'diagnostic', 'retry', //
+    'throttled', '401', 'observation', 'coverage', 'fallback',
+  };
+  static final _tokenSplit = RegExp(r'[^a-z0-9]+');
+  final Map<String, List<int>> _debugCounts = {}; // name -> [utc hour, count, utc day, count]
 
-  /// The verified snapshot while it is still fresh; expired ones are dropped so the SDK cache rules.
-  ({String distinctId, Map<String, Object?> flags, Map<String, Object?> payloads, DateTime at})? get _fresh {
-    final verified = _verified;
-    if (verified == null) return null;
-    if (_clock().difference(verified.at) > verifiedFlagsTtl) {
-      _verified = null;
-      return null;
+  static bool isDebugEventName(String eventName) =>
+      eventName.toLowerCase().split(_tokenSplit).any(_debugTokens.contains);
+
+  bool _debugCapReached(String eventName) {
+    if (!isDebugEventName(eventName)) return false;
+    final hour = _clock().toUtc().millisecondsSinceEpoch ~/ Duration.millisecondsPerHour;
+    final day = hour ~/ 24;
+    final counts = _debugCounts.putIfAbsent(eventName, () => [hour, 0, day, 0]);
+    if (counts[0] != hour) counts.setAll(0, [hour, 0]);
+    if (counts[2] != day) counts.setAll(2, [day, 0]);
+    if (counts[1] >= debugEventHourlyCap || counts[3] >= debugEventDailyCap) return true;
+    counts[1]++;
+    counts[3]++;
+    return false;
+  }
+
+  /// Omi is the only flag authority. A failed refresh keeps this account's last
+  /// answer; a missing key is unknown and each caller applies its own default.
+  final Future<Map<String, OmiFlag>?> Function()? omiFlags;
+  Map<String, OmiFlag> _omi = const {};
+
+  /// Flag keys whose answer rides on every event as `$feature/<key>`, the property PostHog attaches
+  /// for its own flags. Omi's store answers these flags, so PostHog never learns who has one on;
+  /// with it a product metric can be compared between the accounts a rollout admits and the rest.
+  /// A super property adds no event, so it costs nothing at ingestion. Only listed keys are stamped.
+  final Set<String> exposedFlags;
+
+  void _stampExposure(Map<String, OmiFlag> flags) {
+    if (!_initialized) return;
+    for (final key in exposedFlags) {
+      final flag = flags[key];
+      final property = '\$feature/$key';
+      if (flag == null) {
+        // Also clears an answer the SDK kept from an earlier launch or account.
+        _background(() => Posthog().unregister(property));
+      } else {
+        final Object value = flag.enabled ? (flag.variant ?? true) : false;
+        _background(() => Posthog().register(property, value));
+      }
     }
-    return verified;
   }
 
   /// Bumped on every identity change; a reload commits its answer only if the generation it started
   /// in is still current, so a slow response for account A cannot land after B took over.
   int _identityGeneration = 0;
+  String? _flagIdentity;
 
-  @visibleForTesting
-  bool get hasVerifiedFlags => _fresh != null;
-
-  void _identityChanged() {
+  void _identityChanged(String? identity, {bool reset = false}) {
+    if (!reset && identity == _flagIdentity) return;
+    _flagIdentity = identity;
     _identityGeneration++;
-    _verified = null;
     _omi = const {};
+    // The next account's answers are not known yet: its events must not carry this account's.
+    _stampExposure(const {});
   }
+
+  // Pinned by posthog_adapter_flags_test against pubspec.lock on dependency upgrades.
+  static const flutterSdkVersion = '5.28.0';
 
   final String apiKey;
   final String host;
@@ -118,18 +142,65 @@ class PostHogAnalyticsAdapter
     config.debug = debug;
     config.sendFeatureFlagEvents = false;
     config.preloadFeatureFlags = false;
+    // Omi has no PosthogObserver / survey surface; keep native survey UI off too.
+    config.surveys = false;
     SessionReplay.configure(config);
+    // Own native transport before the Flutter bridge initializes. Native setup is
+    // idempotent; the bridge still initializes Dart replay and event callbacks.
+    // preloadFeatureFlags alone does not suppress identify/reset SDK requests.
+    if (PlatformService.isMobile) {
+      await const MethodChannel('com.omi/posthog_setup').invokeMethod<void>('setup', {
+        'projectToken': apiKey,
+        'sdkVersion': flutterSdkVersion,
+        'host': host,
+        'captureApplicationLifecycleEvents': captureLifecycleEvents,
+        'optOut': config.optOut,
+        'debug': debug,
+      });
+    }
     await Posthog().setup(config);
+    // The SDK persists super properties across launches. Earlier builds
+    // could save rendered on-screen text in these keys, so start every launch
+    // without them; the next code-defined page name sets `screen` again.
+    for (final key in _interactionContextKeys) {
+      await _serialize(() => Posthog().unregister(key)).catchError((Object _) {});
+    }
+    // Experiment arms from the last launch: a launch that keeps the SDK identity (see
+    // settleIdentity) must start without them, as one that reset it did. Builds predating
+    // this ledger could leave unrecorded `$feature/*` super properties in the SDK, so
+    // force one reset on the first launch after upgrade before activating the skip.
+    if (preferences.containsKey(_featureSuperKeysPref)) {
+      for (final key in preferences.getStringList(_featureSuperKeysPref) ?? const <String>[]) {
+        await _serialize(() => Posthog().unregister(key)).catchError((Object _) {});
+      }
+      await preferences.setStringList(_featureSuperKeysPref, const <String>[]);
+      _needsLegacySuperPropReset = false;
+    } else {
+      _needsLegacySuperPropReset = true;
+    }
     _initialized = true;
   }
 
+  /// Super properties set only by [setInteractionContext].
+  static const _interactionContextKeys = [r'$screen_name', 'screen', 'target'];
+
+  /// `$feature/<key>` super properties registered this launch, cleared at the next [init].
+  static const _featureSuperKeysPref = 'posthog_feature_super_keys';
+
+  /// True on the first launch after upgrading from a build without [_featureSuperKeysPref],
+  /// ensuring one reset clears any unrecorded legacy `$feature/*` super properties.
+  bool _needsLegacySuperPropReset = false;
+
   @override
   void identify({required String userId, Map<String, Object>? userProperties}) {
-    _identityChanged();
+    _identityChanged(userId);
     if (!_initialized) return;
-    if (userProperties == null) {
+    if (userProperties == null || userProperties.isEmpty) {
+      if (userId == _lastIdentifiedUserId) return;
+      _lastIdentifiedUserId = userId;
       _background(() => Posthog().identify(userId: userId));
     } else {
+      _lastIdentifiedUserId = userId;
       _background(() => Posthog().identify(userId: userId, userProperties: userProperties));
     }
   }
@@ -142,7 +213,7 @@ class PostHogAnalyticsAdapter
 
   @override
   void track({required String eventName, Map<String, Object>? properties}) {
-    if (!_initialized) return;
+    if (!_initialized || _debugCapReached(eventName)) return;
     final masked = _captureProperties(properties);
     _background(() => Posthog().capture(eventName: eventName, properties: _stampAttribution(eventName, masked)));
   }
@@ -150,6 +221,8 @@ class PostHogAnalyticsAdapter
   @override
   Future<void> deliver({required String eventName, required Map<String, Object> properties}) {
     if (!_initialized) return Future.error(StateError('Analytics SDK not ready'));
+    // A capped debug event is sampled away, not a delivery failure.
+    if (_debugCapReached(eventName)) return Future<void>.value();
     final masked = _captureProperties(properties);
     return _serialize(() => Posthog().capture(eventName: eventName, properties: _stampAttribution(eventName, masked)));
   }
@@ -174,6 +247,7 @@ class PostHogAnalyticsAdapter
     'Mobile Telemetry Health': 'background',
     'Mobile Render Observation': 'background',
     'App Startup Timing': 'system',
+    'On Device Capability Observed': 'system',
     'desktop_health_event': 'system',
     'fallback_triggered': 'system',
     'authenticated_request_401': 'system',
@@ -197,70 +271,40 @@ class PostHogAnalyticsAdapter
 
   Map<String, Object> _captureProperties(Map<String, Object>? properties) => {...?properties};
 
+  bool? cachedBoolean(String key) {
+    final flag = _omi[key];
+    return flag?.variant == null ? flag?.enabled : null;
+  }
+
   @override
   bool isBooleanFeatureEnabledCached(String key) {
     final omi = _omi[key];
     if (omi != null) return omi.enabled && omi.variant == null;
-    return _fresh?.flags[key] == true;
+    return false;
   }
 
   @override
   Future<bool> isBooleanFeatureEnabled(String key) async {
     final omi = _omi[key];
     if (omi != null) return omi.enabled && omi.variant == null;
-    final verified = _fresh;
-    if (verified != null) return verified.flags[key] == true;
-    final result = await Posthog().getFeatureFlagResult(key);
-    return result?.enabled == true && result?.variant == null;
+    return false;
   }
 
   @override
-  Future<bool?> resolvedFeatureEnabled(String key) async {
-    final omi = _omi[key];
-    if (omi != null) return omi.enabled;
-    final verified = _fresh;
-    if (verified != null) {
-      final value = verified.flags[key];
-      return value is bool ? value : null;
-    }
-    final result = await Posthog().getFeatureFlagResult(key);
-    return result?.enabled;
-  }
+  Future<bool?> resolvedFeatureEnabled(String key) async => _omi[key]?.enabled;
 
   @override
-  Future<bool> isFeatureEnabled(String key) {
-    final omi = _omi[key];
-    if (omi != null) return Future.value(omi.enabled);
-    final verified = _fresh;
-    if (verified != null) {
-      final value = verified.flags[key];
-      return Future.value(value == true || (value is String && value.isNotEmpty));
-    }
-    return Posthog().isFeatureEnabled(key);
-  }
+  Future<bool> isFeatureEnabled(String key) async => _omi[key]?.enabled ?? false;
 
   @override
   Future<String?> getFeatureFlagVariant(String key) async {
     final omi = _omi[key];
-    if (omi != null) return omi.enabled ? omi.variant : null;
-    final verified = _fresh;
-    if (verified != null) {
-      final value = verified.flags[key];
-      return value is String && value.isNotEmpty ? value : null;
-    }
-    final result = await Posthog().getFeatureFlagResult(key);
-    return result?.enabled == true ? result?.variant : null;
+    return omi?.enabled == true ? omi?.variant : null;
   }
 
-  /// Fetches the flags for the current distinct id straight from PostHog and keeps them as the
-  /// verified snapshot. True only when the fetch succeeded for that identity: the SDK's own reload
-  /// cannot say whether it refreshed (the plugin swallows failures and the native callback fires
-  /// either way), so its cache is never taken as fresh here.
+  /// Refreshes only Omi's store. Analytics capture and identity stay in PostHog.
   @override
-  Future<bool> reloadFeatureFlags() async {
-    final results = await Future.wait([_reloadPostHogFlags(), _reloadOmiFlags()]);
-    return results.first;
-  }
+  Future<bool> reloadFeatureFlags() => _reloadOmiFlags();
 
   /// A failed or superseded fetch keeps the previous Omi answer for this identity.
   Future<bool> _reloadOmiFlags() async {
@@ -271,50 +315,10 @@ class PostHogAnalyticsAdapter
       final flags = await fetch();
       if (flags == null || generation != _identityGeneration) return false;
       _omi = Map.unmodifiable(flags);
+      _stampExposure(_omi);
       return true;
     } catch (_) {
       return false;
-    }
-  }
-
-  Future<bool> _reloadPostHogFlags() async {
-    final generation = _identityGeneration;
-    final owned = _client == null ? http.Client() : null; // injected clients stay caller-owned
-    final client = _client ?? owned!;
-    try {
-      final distinctId = await (_distinctIdReader ?? Posthog().getDistinctId)();
-      if (distinctId == null || distinctId.isEmpty) return false;
-      final personProperties = {...?personPropertiesForFlags?.call()}..removeWhere((_, v) => v == null || v == '');
-      final response = await client
-          .post(
-            Uri.parse('$host/decide/?v=3'),
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'api_key': apiKey,
-              'distinct_id': distinctId,
-              if (personProperties.isNotEmpty) 'person_properties': personProperties,
-            }),
-          )
-          .timeout(const Duration(seconds: 4));
-      if (response.statusCode != 200) return false;
-      final decoded = jsonDecode(response.body);
-      final flags = decoded is Map ? decoded['featureFlags'] : null;
-      if (flags is! Map) return false;
-      final payloads = decoded['featureFlagPayloads'];
-      if (generation != _identityGeneration) return false; // another identity took over mid-flight
-      _verified = (
-        distinctId: distinctId,
-        flags: Map<String, Object?>.from(flags),
-        payloads: payloads is Map ? Map<String, Object?>.from(payloads) : const {},
-        at: _clock(),
-      );
-      // Keep the SDK's cache moving too; its outcome is not what the answer depends on.
-      if (_initialized) _background(Posthog().reloadFeatureFlags);
-      return true;
-    } catch (_) {
-      return false;
-    } finally {
-      owned?.close();
     }
   }
 
@@ -330,28 +334,34 @@ class PostHogAnalyticsAdapter
         return raw;
       }
     }
-    final verified = _fresh;
-    if (verified != null) {
-      if (!await isFeatureEnabled(key)) return null;
-      final raw = verified.payloads[key];
-      if (raw is! String) return raw;
-      try {
-        return jsonDecode(raw);
-      } on FormatException {
-        return raw;
-      }
-    }
-    final result = await Posthog().getFeatureFlagResult(key);
-    return result?.enabled == true ? result?.payload : null;
+    return null;
   }
 
   @override
   Future<String> settleIdentity(String? identity, {required bool reset}) async {
-    _identityChanged();
+    _identityChanged(identity, reset: reset);
     String? distinctId;
     await _serialize(() async {
-      if (reset) await Posthog().reset();
-      if (identity != null) await Posthog().identify(userId: identity);
+      // SCA-5516: the manager asks for a reset on the first bind of every launch. When the SDK
+      // already holds this account, reset() mints a new anonymous id and the identify after it a
+      // billed `$identify` on every cold start, to arrive back at the same identity. Keep it
+      // once the `$feature/*` super-property ledger has been initialized by a post-upgrade reset.
+      final sameAccount =
+          reset && !_needsLegacySuperPropReset && identity != null && await Posthog().getDistinctId() == identity;
+      if (sameAccount) {
+        _lastIdentifiedUserId = identity;
+      } else if (reset) {
+        await Posthog().reset();
+        _lastIdentifiedUserId = null;
+        if (_needsLegacySuperPropReset) {
+          _needsLegacySuperPropReset = false;
+          await _activateFeatureSuperKeysLedger();
+        }
+      }
+      if (identity != null && identity != _lastIdentifiedUserId) {
+        await Posthog().identify(userId: identity);
+        _lastIdentifiedUserId = identity;
+      }
       distinctId = await Posthog().getDistinctId();
     });
     if (distinctId == null || distinctId!.isEmpty) throw StateError('Analytics identity unavailable');
@@ -361,8 +371,40 @@ class PostHogAnalyticsAdapter
   @override
   void registerSuperProperties(Map<String, Object> properties) {
     if (!_initialized) return;
+    final features = properties.keys.where((k) => k.startsWith(r'$feature/')).toList();
+    if (features.isNotEmpty) {
+      // Write-ahead ledger: persist `$feature/*` keys before calling SDK register()
+      // so a crash between registration and persistence can never leave an untracked key.
+      _background(() async {
+        final persisted = await _rememberFeatureSuperKeys(features);
+        for (final entry in properties.entries) {
+          if (!persisted && entry.key.startsWith(r'$feature/')) continue;
+          await Posthog().register(entry.key, entry.value);
+        }
+      });
+      return;
+    }
     for (final entry in properties.entries) {
       _background(() => Posthog().register(entry.key, entry.value));
+    }
+  }
+
+  Future<void> _activateFeatureSuperKeysLedger() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (!preferences.containsKey(_featureSuperKeysPref)) {
+        await preferences.setStringList(_featureSuperKeysPref, const <String>[]);
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> _rememberFeatureSuperKeys(Iterable<String> keys) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final saved = {...?preferences.getStringList(_featureSuperKeysPref), ...keys};
+      return await preferences.setStringList(_featureSuperKeysPref, saved.toList());
+    } catch (_) {
+      return false;
     }
   }
 
@@ -392,13 +434,15 @@ class PostHogAnalyticsAdapter
 
   @override
   void disable() {
+    _lastIdentifiedUserId = null;
     if (!_initialized) return;
     _background(() => Posthog().disable());
   }
 
   @override
   void reset() {
-    _identityChanged();
+    _identityChanged(null, reset: true);
+    _lastIdentifiedUserId = null;
     if (!_initialized) return;
     _targetExpiry?.cancel();
     _targetExpiry = null;

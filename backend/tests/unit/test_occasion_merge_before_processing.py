@@ -5,10 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 
 from config import merge_before_processing as switch
 from database import conversations as conversations_db
 from database import smart_merge as merge_db
+from models.structured import Structured
 from utils.conversations import merge_before_processing as boundary
 from utils.conversations import process_conversation as process_module
 from utils.conversations import smart_merge, finalizer, sync_hold_completion
@@ -26,6 +28,7 @@ from tests.unit.test_sync_reprocess_coalesce import state
 @pytest.fixture
 def world(monkeypatch):
     monkeypatch.delenv('CONVERSATION_MERGE_BEFORE_PROCESSING', raising=False)
+    monkeypatch.delenv('CONVERSATION_MERGE_BEFORE_PROCESSING_V3_EXCLUSION', raising=False)
     monkeypatch.setenv('CONVERSATION_SMART_MERGE_MODE', 'merge')
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     w = World(monkeypatch)
@@ -47,6 +50,109 @@ def test_ineligible_short_capture_never_loads_merge_worker(world, monkeypatch, w
     conversation.transcript_segments = conversation.transcript_segments[:1]
     monkeypatch.setattr(boundary.importlib, 'import_module', Mock(side_effect=AssertionError('no merge read')))
     boundary.before_notes(UID, conversation, ProcessingTrigger.CAPTURE_END)
+
+
+@pytest.mark.parametrize('owner_flag', ['v3_derived', 'recording'])
+def test_v3_owned_row_never_enters_pre_notes_absorb(world, monkeypatch, owner_flag):
+    # The v3 processing drain runs CAPTURE_END notes on v3_derived rows. A legacy absorb would
+    # raise ConversationAbsorbed out of the reconcile (500) and leave a v3_derived tombstone
+    # whose claims never moved.
+    world.raw('n')[owner_flag] = True
+    monkeypatch.setattr(boundary.importlib, 'import_module', Mock(side_effect=AssertionError('no merge read')))
+    invoke(world)
+    assert 'sync_merged_into' not in world.raw('n')
+
+
+@pytest.mark.parametrize('owner_flag', ['v3_derived', 'recording'])
+def test_v3_owned_survivor_is_never_rewritten_by_a_legacy_absorb(world, owner_flag):
+    # A legacy donor must not pick a v3 row as its survivor: the absorb would rewrite the v3 row's
+    # transcript and finish time without moving v3 claims.
+    world.raw('p')[owner_flag] = True
+    survivor = dict(world.raw('p'))
+    invoke(world)
+    assert 'sync_merged_into' not in world.raw('n')
+    assert world.raw('p') == survivor
+
+
+@pytest.mark.parametrize('side', ['p', 'n'])
+@pytest.mark.parametrize('owner_flag', ['v3_derived', 'recording'])
+def test_row_turning_v3_owned_after_the_decision_is_refused_inside_the_absorb(world, side, owner_flag):
+    # The transaction re-runs check_pair on current rows: ownership that lands between the decision
+    # and the absorb still refuses the pair, and neither row is rewritten.
+    def race():
+        world.raw(side)[owner_flag] = True
+
+    world.on_ask = race
+    invoke(world)
+    assert 'sync_merged_into' not in world.raw('n') and not world.raw('p').get('smart_merge')
+
+
+def test_v3_survivor_owing_a_legacy_refresh_is_not_refreshed(world, monkeypatch):
+    world.raw('p')['v3_derived'] = True
+    monkeypatch.setattr(smart_merge, 'refresh_owed', lambda *a, **kw: True)
+    refresh = Mock()  # _decide swallows refresh errors, so assert on the call itself.
+    monkeypatch.setattr(smart_merge, 'refresh_survivor', refresh)
+    invoke(world)
+    assert not refresh.called and 'sync_merged_into' not in world.raw('n')
+
+
+def test_v3_owned_survivor_kill_switch_restores_absorb(world, monkeypatch):
+    world.raw('p')['v3_derived'] = True
+    monkeypatch.setenv('CONVERSATION_MERGE_BEFORE_PROCESSING_V3_EXCLUSION', 'false')
+    with pytest.raises(ConversationAbsorbed):
+        invoke(world)
+    assert world.raw('n')['sync_merged_into'] == 'p'
+
+
+def mark_deleted(world, cid):
+    """A delete's first commit: the marker exists while the row still looks live."""
+    world.store.rows[('users', UID, 'deleted_conversations', cid)] = {'conversation_id': cid}
+
+
+@pytest.mark.parametrize('side', ['p', 'n'])
+def test_a_deleted_half_is_kept_apart_before_any_refresh_or_model_call(world, monkeypatch, side):
+    mark_deleted(world, side)
+    monkeypatch.setattr(smart_merge, 'refresh_owed', lambda *a, **kw: True)
+    refresh = Mock()
+    monkeypatch.setattr(smart_merge, 'refresh_survivor', refresh)
+    before = {cid: dict(world.raw(cid)) for cid in 'pn'}
+    invoke(world)  # returns, so the caller goes on to this conversation's own notes
+    assert {cid: world.raw(cid) for cid in 'pn'} == before
+    assert not refresh.called and not world.jev_calls and not world.marks
+
+
+@pytest.mark.parametrize('side', ['p', 'n'])
+def test_a_half_deleted_after_the_decision_is_refused_inside_the_absorb(world, side):
+    before = {cid: world.transcript(cid) for cid in 'pn'}
+    world.on_ask = lambda: mark_deleted(world, side)
+    invoke(world)
+    assert {cid: world.transcript(cid) for cid in 'pn'} == before
+    assert not world.raw('n').get('deleted') and not world.raw('p').get('smart_merge')
+    assert world.raw('n')['smart_merge_decision']['decision'] == 'kept' and not world.marks
+
+
+@pytest.mark.parametrize('stage', ['decide', 'absorb'])
+def test_an_unreadable_marker_means_no_merge_and_the_conversation_goes_on(world, monkeypatch, stage):
+    unreadable = Mock(side_effect=ServiceUnavailable('synthetic'))
+    if stage == 'decide':
+        monkeypatch.setattr(smart_merge, 'deleted_ids', unreadable)
+    else:
+        monkeypatch.setattr(merge_db, 'require_conversation_not_tombstoned', unreadable)
+    invoke(world)
+    assert unreadable.called
+    assert not world.raw('n').get('deleted') and not world.raw('p').get('smart_merge')
+    monkeypatch.setattr(smart_merge, 'deleted_ids', world.marked)
+    monkeypatch.setattr(merge_db, 'require_conversation_not_tombstoned', lambda *a: None)
+    with pytest.raises(ConversationAbsorbed):  # nothing is remembered against the pair: a retry merges
+        invoke(world)
+
+
+def test_v3_exclusion_kill_switch_restores_absorb(world, monkeypatch):
+    world.raw('n')['v3_derived'] = True
+    monkeypatch.setenv('CONVERSATION_MERGE_BEFORE_PROCESSING_V3_EXCLUSION', 'false')
+    with pytest.raises(ConversationAbsorbed):
+        invoke(world)
+    assert world.raw('n')['sync_merged_into'] == 'p'
 
 
 @pytest.mark.parametrize(
@@ -102,6 +208,31 @@ def test_real_structuring_gate_runs_relevance_before_merge_and_no_notes_for_dono
             pc._get_structured(UID, 'en', conversation)
         assert order == ['relevance', 'merge']
     notes.assert_not_called()
+
+
+def test_a_conversation_whose_parent_was_deleted_gets_its_own_notes(world, monkeypatch):
+    pc = process_module
+    mark_deleted(world, 'p')
+    for name, value in {
+        'content_minimum': None,
+        'quiet_minimum': None,
+        'conversation_transcripts_for_llm': ('speech', 'speech', {}),
+        '_proposes_task_candidates': False,
+        'jev_tier_applies': False,
+        'rich_notes_inputs': (None, None, False, [], 0),
+        'conversation_known_spellings': [],
+        '_fetch_dedup_candidates_for_query': [],
+        'decide_relevance': RelevanceDecision('keep', 'rule', 'synthetic', ProcessingTrigger.CAPTURE_END),
+    }.items():
+        monkeypatch.setattr(pc, name, lambda *a, _value=value, **kw: _value)
+    monkeypatch.setattr(pc.notification_db, 'get_user_time_zone', lambda _: 'UTC')
+    monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda _: 'en')
+    monkeypatch.setattr(
+        pc, 'get_conversation_notes', lambda *a, **kw: Structured(title='Own title', overview='Own notes')
+    )
+    structured, discarded = pc._get_structured(UID, 'en', deserialize_conversation(world.get(UID, 'n')))
+    assert (structured.overview, discarded) == ('Own notes', False)
+    assert 'sync_merged_into' not in world.raw('n') and not world.jev_calls
 
 
 @pytest.mark.parametrize(
@@ -231,7 +362,7 @@ def test_merge_hold_kill_switch_is_independent_and_drains_existing_wake(state, m
     monkeypatch.delenv('CONVERSATION_MERGE_BEFORE_PROCESSING', raising=False)
     outbox.mark('u', 'p', 'en', now=100, sync_hold=True, merge_hold=True)
     key = outbox.key('u', 'p')
-    process = Mock()
+    process = Mock(return_value=None)
     assert outbox.run(key, tasks[-1]['task_token'], process, now=101) == 'deferred'
     process.assert_not_called()
     monkeypatch.setenv('CONVERSATION_MERGE_BEFORE_PROCESSING', 'false')
@@ -259,8 +390,6 @@ async def test_real_finalizer_closes_absorbed_donor_without_any_fanout(world, mo
     from tests.unit.test_conversation_smart_merge import _Jobs, JOB
 
     monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'false')
-    monkeypatch.setenv('CALLS_RECAP_MODE', 'off')
-    monkeypatch.setenv('EPISODES_ENABLED', 'off')
     world.raw('n').update(finalization_job_id=JOB, finalization_revision=1)
     jobs = _Jobs(world, monkeypatch)
 
@@ -359,7 +488,6 @@ def test_max_hold_budget_denial_settles_merge_refresh_without_rearming(world, mo
     monkeypatch.setattr(callback, 'repair_fenced', lambda _: False)
     monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_: True)
     monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
-    monkeypatch.setattr(callback, 'schedule_after_finalization', lambda *_: None)
     monkeypatch.setattr(callback.time, 'time', lambda: 3700)
 
     def denied(_uid, _language, conversation, *, persistence_observer, **_kwargs):
@@ -519,12 +647,12 @@ def test_proven_server_minimum_title_still_merges_before_first_notes(world):
 
 
 @pytest.mark.parametrize(
-    'merge_enabled,uid,expected', [('true', 'owner', 'server_minimum'), ('false', 'owner', None), ('true', None, None)]
+    'merge_enabled,uid,expected',
+    [('true', 'owner', 'server_minimum'), ('false', 'owner', 'server_minimum'), ('true', None, None)],
 )
-def test_minimum_provenance_is_available_outside_first_summary_cohort(monkeypatch, merge_enabled, uid, expected):
+def test_minimum_provenance_is_stamped_for_every_known_owner(monkeypatch, merge_enabled, uid, expected):
     from utils.conversations import deterministic_minimum as minimum
 
-    monkeypatch.setattr(minimum, 'enabled', lambda _: False)
     monkeypatch.setenv('CONVERSATION_MERGE_BEFORE_PROCESSING', merge_enabled)
     conversation = SimpleNamespace(transcript_segments=[SimpleNamespace(text='Raw synthetic speech.')])
     result = minimum.build_deterministic_minimum_structured(conversation, uid=uid)
