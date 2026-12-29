@@ -1,11 +1,14 @@
-"""Go Batch route tickets and the final vendor retry page."""
+"""Go Batch tickets and publication pages."""
 
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 
 import pytest
 
-from scripts.alert_backtest import math_expression
+from scripts.alert_backtest import episodes, evaluate, math_expression
 
 MONITORING = Path(__file__).resolve().parents[2] / 'charts' / 'monitoring'
 RULES = {r['uid']: r for r in json.loads((MONITORING / 'alerts' / 'go-batch.json').read_text())}
@@ -165,3 +168,70 @@ def test_playback_hourly_rate_shows_actual_and_declared_pods():
     assert 'kube_pod_status_phase' in running['expr'] and 'phase="Running"' in running['expr']
     assert 'kube_deployment_spec_replicas' in desired['expr']
     assert all(t['expr'].endswith('or vector(0)') for t in panel['targets'])
+
+
+def test_publication_wait_pages_go_batch_on_call():
+    source = (MONITORING.parents[2] / 'backend-go/cmd/workerd/ages.go').read_text()
+    assert 'Name: "omi_go_batch_unpublished_sessions_over_1h"' in source
+    assert 'unpublished.WithLabelValues("create")' in source and 'unpublished.WithLabelValues("update")' in source
+    rule = RULES['omi-go-batch-publication-waiting']
+    assert not rule['isPaused'] and rule['noDataState'] == 'OK' and rule['for'] == '30m'
+    assert rule['labels'] == RULES['omi-go-batch-route-age-missing']['labels'] | {
+        'alert_identity': rule['uid'],
+        'severity': 'critical',
+        'impact': 'product',
+        'tier': 'page',
+        'audience': 'human',
+    }
+    assert rule['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
+    assert rule['notification_settings']['mute_time_intervals'] == []
+    assert rule['data'][0]['datasourceUid'] == 'gmp-cloud-run'
+    assert expr(rule) == (
+        'sum(max by (step) (omi_go_batch_unpublished_sessions_over_1h{job="prod-omi-workerd"})) or vector(0)'
+    )
+
+
+@pytest.mark.parametrize(
+    'total, minutes, fires', [(500, 30, False), (501, 20, False), (501, 30, True), (None, 30, False)]
+)
+def test_publication_wait_requires_a_sustained_backlog(total, minutes, fires):
+    rule = RULES['omi-go-batch-publication-waiting']
+    frame = evaluate(rule, {'A': {} if total is None else {(): [total]}})
+    samples = [(minute * 60, frame) for minute in range(minutes + 1)]
+    result = episodes(rule, samples, 0, minutes * 60, 60)
+    assert result['total_duration_seconds'] == (60 if fires else 0)
+
+
+def test_publication_wait_keeps_one_total_across_a_leader_change(tmp_path):
+    promtool = os.environ.get('PROMTOOL_BIN') or shutil.which('promtool')
+    if not promtool:
+        pytest.skip('set PROMTOOL_BIN to replay the leader change')
+    rule = RULES['omi-go-batch-publication-waiting']
+
+    def series(pod, step, values):
+        return {
+            'series': f'omi_go_batch_unpublished_sessions_over_1h{{job="prod-omi-workerd",pod="{pod}",step="{step}"}}',
+            'values': values,
+        }
+
+    # Both pods report at minute 15. The result must keep the same empty label set throughout.
+    case = {
+        'interval': '1m',
+        'input_series': [
+            series('old', 'create', '300x15 stale'),
+            series('old', 'update', '201x15 stale'),
+            series('new', 'create', '_ ' * 15 + '300x15 stale'),
+            series('new', 'update', '_ ' * 15 + '201x15 stale'),
+        ],
+        'promql_expr_test': [
+            {
+                'expr': expr(rule),
+                'eval_time': f'{minute}m',
+                'exp_samples': [{'labels': '{}', 'value': 501 if minute <= 30 else 0}],
+            }
+            for minute in range(32)
+        ],
+    }
+    fixture = tmp_path / 'publication.yml'
+    fixture.write_text(json.dumps({'tests': [case]}))
+    subprocess.run([promtool, 'test', 'rules', str(fixture)], check=True, timeout=30)

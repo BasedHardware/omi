@@ -391,8 +391,12 @@ out. A match saved by device keeps waiting.
 
 `omi_go_batch_unpublished_sessions_over_1h{step}` counts sessions whose finished
 text has waited over an hour: `create` has no conversation yet, `update` has one
-that is behind. Refused owners and pending deletions are excluded. Every replica
-reads the same database, so take the max.
+that is behind. Refused owners and pending deletions are excluded. Only the leader
+refreshes the gauge. The `omi-go-batch-publication-waiting` alert takes the
+maximum per step across pods, then adds the two steps so a leader change
+keeps one alert instance. It pages Go Batch on Telegram when the total stays
+above 500 for 30 minutes. Missing samples count as zero. Check the leader
+and scrape health before assuming the backlog cleared.
 
 Use `omi_go_batch_publication_selected_age_seconds` by cohort for selection
 age and count, and `omi_go_batch_publication_retry_deferred_total` for
