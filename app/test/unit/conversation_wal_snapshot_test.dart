@@ -1318,6 +1318,119 @@ void main() {
     expect(disk.map((wal) => wal.parkedWithoutSession), [false, true, false]);
   });
 
+  const parkedPair = (null, null);
+
+  /// One recording in two cards. Inside the second card the phone records one file under a park. Files: the
+  /// first card, before the park, in the park, before Listen names the card again, after that.
+  /// Not [parked]: the same files with the connection kept.
+  Future<void> parkInsideSplitCard({required bool parked}) async {
+    await firstWindow(split: true);
+    tick();
+    capture(3, 4);
+    await seal();
+    if (parked) sync.changeParkRecordingSession(null);
+    capture(7, 5);
+    await seal();
+    if (parked) sync.changeParkRecordingSession('recording-1');
+    listen('second-session', 'second');
+    filler();
+    await seal();
+    capture(12, 6);
+    await sync.stampConversationSnapshot(await cutPastEdge(), 'second');
+  }
+
+  List<(String?, String?)> parkedPairs(bool parked) => [
+        s1c1,
+        if (parked) ...[s1c2, parkedPair, s1c2, s2c2] else ...[s2c2, s2c2, s2c2, s2c2]
+      ];
+
+  for (final session in ['recording-1', null, '']) {
+    test('only a file with a capture session takes a pair: $session', () {
+      final wal = Wal(
+          timerStart: 1,
+          seconds: 1,
+          codec: BleAudioCodec.opus,
+          recordingSessionId: session,
+          parkedWithoutSession: session == null);
+      final before = jsonEncode(wal.toJson());
+      expect(wal.bindSplitUpload('second', 'second-session'), session == 'recording-1');
+      expect(wal.awaitingSplitSave, session == 'recording-1');
+      expect(jsonEncode(wal.toJson()) == before, session != 'recording-1');
+    });
+  }
+
+  for (final parked in [false, true]) {
+    // An earlier version drops the fields it does not know when it writes the index.
+    for (final then in ['same run', 'restart', 'earlier version, then this one']) {
+      test('a file parked inside a split card never takes its pair: parked $parked, $then', () async {
+        final start = getStart();
+        await parkInsideSplitCard(parked: parked);
+        expect(pairs(), parkedPairs(parked));
+        expect([for (final w in sync.testWals) w.parkedWithoutSession], [false, false, parked, false, false]);
+        expect(sync.testWals.every(isAutoUploadEligible), isTrue);
+        final sent = [for (final wal in sync.testWals) (name: wal.filePath!, audio: await audioOf(wal))];
+
+        final rolledBack = then.startsWith('earlier');
+        if (rolledBack) {
+          await sync.stop();
+          final rows = [
+            for (final wal in await WalFileManager.loadIndexedWals())
+              (jsonDecode(jsonEncode(wal.toJson())) as Map<String, dynamic>)
+                ..remove('source_recording_session_id')
+                ..remove('parked_without_session')
+          ];
+          expect([for (final r in rows) (r['recording_session_id'], r['conversation_id'])], parkedPairs(parked));
+          expect(await WalFileManager.saveWals([for (final row in rows) Wal.fromJson(row)]), isTrue);
+        }
+        if (then != 'same run') await reopen();
+
+        // The next recording closes with a window that reaches back over all of it.
+        sync.setActiveRecordingSessionId('recording-2');
+        capture(40, 4);
+        final next =
+            await sync.finalizeAndSnapshotSession(sessionStartSeconds: start, recordingSessionId: 'recording-2');
+        await sync.stampConversationSnapshot(next!, 'third');
+        await sync.stampConversationId(start, 'third');
+        // Without its mark the file is an ordinary one without a session: linked by time, still without a pair.
+        final expected = [
+          for (final pair in parkedPairs(parked)) pair == parkedPair && rolledBack ? (null, 'third') : pair,
+        ];
+        expect(pairs(), [...expected, ('recording-2', 'third')]);
+
+        await reopen();
+        expect(pairs(), [...expected, ('recording-2', 'third')]);
+        final posts = await peer({...expected, ('recording-2', 'third')});
+        await sendAll(manual: false);
+        await sendAll(manual: true);
+        for (final (i, file) in sent.indexed) {
+          final post = posts.singleWhere((post) => post.body.contains(file.name));
+          expect((post.pair, post.body.contains(file.audio)), (expected[i], true));
+        }
+      });
+    }
+
+    test('a park between the close and its link changes no pair: $parked', () async {
+      await firstWindow(split: true);
+      tick();
+      capture(3, 4);
+      final snapshot = await cutPastEdge();
+      if (parked) sync.changeParkRecordingSession(null);
+      capture(7, 5);
+      await sync.stampConversationSnapshot(snapshot, 'second');
+      expect(pairs(), [s1c1, s2c2]);
+    });
+
+    test('deleting a split card holds its linked files, not the one recorded in a park: $parked', () async {
+      await parkInsideSplitCard(parked: parked);
+      await deleteCard('second');
+      await reopen();
+      final posts = await peer({s1c1, s1c2, s2c2, parkedPair});
+      await sendAll(manual: false);
+      await sendAll(manual: true);
+      expect(posts.map((p) => p.pair), unorderedEquals([s1c1, if (parked) parkedPair]));
+    });
+  }
+
   test('retrying a failed close keeps its exact audio, including after a second failure', () async {
     capture(0, 3);
     failuresRemaining = 2;

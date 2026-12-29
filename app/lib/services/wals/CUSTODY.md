@@ -458,6 +458,10 @@ version retries the same pair. Both upload paths wait until the pair is on disk.
 start of the next card unknown, reloaded or already offered for upload) keeps the capture session with
 its card, and the server decides. A saved pair is never changed afterwards.
 
+A file with `parked_without_session` has no capture session, so it takes neither a pair nor a card and
+deleting a card does not hold it. That park also ends the known pairs: files of the same card sealed
+before it, or before Listen names the card again, keep the capture session.
+
 ## Recordings of a deleted conversation
 
 A confirmed conversation deletion leaves a marker in preferences until its cached copy is gone. Before

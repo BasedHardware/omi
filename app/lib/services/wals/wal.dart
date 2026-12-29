@@ -599,9 +599,11 @@ class Wal implements CustodyIndexRow {
     }
   }
 
-  /// Binds a file that was never offered for upload. False leaves the row as it was.
+  /// Binds a file that was never offered for upload. False leaves the row as it was. A file without a
+  /// capture session is placed by its capture time, so it never takes a pair.
   bool bindSplitUpload(String conversation, String session) {
-    if (conversationId != null ||
+    if (recordingSessionId?.isNotEmpty != true ||
+        conversationId != null ||
         isSyncing ||
         _uploadStarted ||
         jobId != null ||
