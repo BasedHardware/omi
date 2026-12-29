@@ -21,7 +21,10 @@ current authorization for that owner's existing database rows.
 Known browser apps reject private-window title markers (Incognito, Private
 Browsing, InPrivate, Private Window/Tab and the listed localized equivalents)
 before assistant/Rewind distribution and again before upload. A vanished window is
-re-resolved, privacy-checked and bound before the replacement window is captured. Title rules cannot detect a private
+re-resolved, privacy-checked and bound before the replacement window is captured.
+Safari has its own rule (`SafariWindowPrivacy`): the words Safari adds at the end of a
+private window's Accessibility title, in every Safari language. A Safari window without
+an Accessibility title is not captured. Title rules cannot detect a private
 window that exposes no private marker. Excluding or re-including an app advances
 its exclusion generation, purges matching pending task pixels, and invalidates
 already running frame work. Data already transmitted cannot be recalled.

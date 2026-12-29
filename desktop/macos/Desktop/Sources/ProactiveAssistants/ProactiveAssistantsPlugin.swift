@@ -1016,11 +1016,12 @@ public class ProactiveAssistantsPlugin: NSObject {
       applyHeartbeatForApp()
     }
 
-    // Skip capturing excluded apps; the context switch has already been recorded
-    // above so assistant state stays correct.
+    // Skip excluded apps, and private windows before even a preview; the context switch has
+    // already been recorded above so assistant state stays correct.
     if isRewindExcluded {
       return
     }
+    if let appName, ScreenTaskPrivacy.isPrivateWindow(app: appName, title: windowTitle) { return }
 
     // Event-driven capture trigger: skip when idle, capture on context change,
     // and heartbeat only when the user is active.
@@ -1069,7 +1070,6 @@ public class ProactiveAssistantsPlugin: NSObject {
 
     // Bind before the capture suspension; a later account/privacy transition cannot rebind pixels.
     var taskBinding = appName.flatMap { ScreenTaskFrameBinding.capture(app: $0, title: currentWindowTitle) }
-    if let appName, ScreenTaskPrivacy.isPrivateWindow(app: appName, title: currentWindowTitle) { return }
 
     // Always capture frames (other features may need them)
     // macOS 14+: capture CGImage directly, encode JPEG once for assistants,

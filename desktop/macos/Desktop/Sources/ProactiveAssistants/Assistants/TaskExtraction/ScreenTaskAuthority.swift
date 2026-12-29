@@ -20,7 +20,9 @@ struct ScreenTaskFrameBinding: Sendable {
 }
 
 enum ScreenTaskPrivacy {
+  /// Also true for a Safari window that cannot be told apart from a private one.
   static func isPrivateWindow(app: String, title: String?) -> Bool {
+    if SafariWindowPrivacy.appNames.contains(app) { return !SafariWindowPrivacy.isOrdinaryWindow(title: title) }
     guard TaskAssistantSettings.isBrowser(app), let title else { return false }
     // The known browsers use these title markers. A missing marker cannot prove privacy.
     let markers = [

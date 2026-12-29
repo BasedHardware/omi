@@ -78,6 +78,7 @@ extension ProactiveAssistantsPlugin {
     let (beforeApp, beforeTitle, beforeWindowID) = await WindowMonitor.getActiveWindowInfoAsync()
     if let beforeApp, SuggestionProbePrivacy.isExcluded(beforeApp) { return nil }
     if activeAppIsExcluded { return nil }
+    if let beforeApp, ScreenTaskPrivacy.isPrivateWindow(app: beforeApp, title: beforeTitle) { return nil }
 
     // Capture *this* window, not "whatever is active when the shutter opens".
     // `captureActiveWindowAsync()` re-resolves the frontmost window internally, so an
