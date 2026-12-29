@@ -54,6 +54,8 @@ def _redrive(monkeypatch, old, world):
     ordinary_due = old.jobs.due_jobs
     with monkeypatch.context() as scoped:
         scoped.setattr(reconcile, 'purge_jobs', old.jobs)
+        # The pre-PR dispatcher read the generation itself, so its jobs API has no helper for it.
+        scoped.setattr(old.jobs, 'dispatch_generation', lambda row: int(row.get('generation') or 0), raising=False)
         scoped.setattr(
             old.jobs, 'due_jobs', lambda *, post_window=False, **kwargs: [] if post_window else ordinary_due(**kwargs)
         )

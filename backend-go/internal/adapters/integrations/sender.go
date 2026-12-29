@@ -6,11 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 
 	"github.com/BasedHardware/omi/backend-go/internal/integrationfanout"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -27,6 +32,7 @@ const (
 
 // Sender posts directly to public webhook endpoints under a bounded request timeout.
 type Sender struct {
+	lookup func(context.Context, string, string) ([]netip.Addr, error)
 	client *http.Client
 	clock  clock.Clock
 }
@@ -40,12 +46,22 @@ func NewSender(timeout time.Duration, c clock.Clock) (*Sender, error) {
 	dialer := &net.Dialer{}
 	resolver := &net.Resolver{}
 	transport := &http.Transport{
-		DialContext:       safehttp.PublicDial(resolver, dialer),
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			_, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, safehttp.ErrUnsafeAddress
+			}
+			ips, ok := ctx.Value(resolvedAddresses{}).([]netip.Addr)
+			if !ok {
+				return nil, safehttp.ErrUnsafeAddress
+			}
+			return safehttp.DialPublic(ctx, dialer, network, port, ips)
+		},
 		ForceAttemptHTTP2: true,
 		MaxIdleConns:      32,
 		IdleConnTimeout:   30 * time.Second,
 	}
-	return &Sender{client: newClient(timeout, transport), clock: c}, nil
+	return &Sender{lookup: resolver.LookupNetIP, client: newClient(timeout, transport), clock: c}, nil
 }
 
 func newClient(timeout time.Duration, transport http.RoundTripper) *http.Client {
@@ -61,6 +77,8 @@ func newClient(timeout time.Duration, transport http.RoundTripper) *http.Client 
 // Close releases idle connections.
 func (s *Sender) Close() { s.client.CloseIdleConnections() }
 
+type resolvedAddresses struct{}
+
 // Send makes one delivery attempt. The status acknowledges delivery even when
 // the optional response body is unreadable.
 func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.Delivery) (integrationfanout.Result, error) {
@@ -72,6 +90,34 @@ func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.
 	if request == nil {
 		return invalidDestination(developer), nil
 	}
+	// Resolve before the final read, including on pooled connections.
+	// Only the validated answer can be dialed. Keep the URL host for TLS.
+	// Each step has its own limit: a name server that hangs is the
+	// receiver's failure, never a failed read or a shorter request.
+	host, ok := lookupHost(request.URL.Hostname())
+	if !ok {
+		slog.InfoContext(ctx, "webhook host name cannot be converted")
+		return invalidDestination(developer), nil
+	}
+	lookup, endLookup := context.WithTimeout(ctx, s.client.Timeout)
+	ips, lookupErr := s.lookup(lookup, "ip", host)
+	endLookup()
+	read, endRead := context.WithTimeout(ctx, s.client.Timeout)
+	deleted, err := d.Conversations.ConversationDeleted(read, g, d.ConversationID)
+	endRead()
+	if err != nil {
+		return integrationfanout.Result{}, err
+	}
+	if deleted {
+		return integrationfanout.Result{Disposition: integrationfanout.Suppressed}, nil
+	}
+	if lookupErr != nil {
+		return transportFailure(lookupErr), nil
+	}
+	if errors.Is(safehttp.ValidateAddresses(ips), safehttp.ErrUnsafeAddress) {
+		return invalidDestination(developer), nil
+	}
+	request = request.WithContext(context.WithValue(ctx, resolvedAddresses{}, ips))
 	resp, err := s.client.Do(request)
 	switch {
 	case err == nil:
@@ -85,6 +131,18 @@ func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.
 	default:
 		return transportFailure(err), nil
 	}
+}
+
+// lookupHost gives the name net/http would dial: ASCII as written, anything
+// else in its ASCII form.
+func lookupHost(host string) (string, bool) {
+	for i := range len(host) {
+		if host[i] >= utf8.RuneSelf {
+			converted, err := idna.Lookup.ToASCII(host)
+			return converted, err == nil
+		}
+	}
+	return host, true
 }
 
 func invalidDestination(developer bool) integrationfanout.Result {

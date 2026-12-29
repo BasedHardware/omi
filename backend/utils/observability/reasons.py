@@ -375,8 +375,6 @@ class PersonVoiceQualityReason(StrEnum):
 
 
 class RecordingRotationOutcome(StrEnum):
-    """Disposition of one listen v3 recording rotation step."""
-
     UNKNOWN = 'unknown'
     ROTATED = 'rotated'
     SAME_ROW = 'same_row'
@@ -388,6 +386,7 @@ class RecordingRotationOutcome(StrEnum):
     POINTER_FAILED = 'pointer_failed'
     SKIPPED_PRODUCER = 'skipped_producer'
     SUCCESSOR_KEPT = 'successor_kept'
+    ATTEMPT_LIMIT = 'attempt_limit'
 
 
 class StaleRecoveryOutcome(StrEnum):
@@ -650,6 +649,7 @@ class AdmissionHoldReason(StrEnum):
     BUDGET_EXHAUSTED = 'budget_exhausted'
     ALLOWANCE_UNAVAILABLE = 'allowance_unavailable'
     ACCESS_DENIED = 'access_denied'
+    SERVER_TEXT_OFF = 'server_text_off'
     # The upload intake is gone and the unit has no positive duration of its own: nothing can price it.
     INTAKE_MISSING = 'intake_missing'
 

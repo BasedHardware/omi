@@ -259,6 +259,270 @@ def test_scheduler_args_reject_a_foreign_job_name():
 # ---------------------------------------------------------------- overlap lease
 
 
+@pytest.fixture()
+def retry_entry(monkeypatch):
+    from unittest.mock import Mock
+
+    entry = _load("finops_entry_retry", _FINOPS / "cloudrun_entry.py")
+    monkeypatch.setenv("CLOUD_RUN_EXECUTION", "daily-abc")
+    monkeypatch.setenv("CLOUD_RUN_TASK_INDEX", "0")
+    monkeypatch.setenv("CLOUD_RUN_TASK_ATTEMPT", "0")
+    monkeypatch.setattr(entry.cloudrun, "runtime_identity", lambda: "writer")
+    blob = Mock(generation=41, updated=dt.datetime.now(dt.timezone.utc))
+    monkeypatch.setattr(entry, "lease_blob", lambda date: blob)
+    bucket = Mock()
+    bucket.get_blob.return_value = None
+    monkeypatch.setattr(entry.bq_stub, "_lock_bucket", lambda: bucket)
+    monkeypatch.setattr(entry, "load_present_days", lambda start, end: set())
+    monkeypatch.setattr(entry, "subprocess_run", Mock(return_value=0))
+
+    # First attempt dies after create. Retry loses create-if-absent.
+    assert entry.acquire_lease("2026-12-26") == 41
+    blob.download_as_text.return_value = blob.upload_from_string.call_args.args[0]
+    blob.upload_from_string.reset_mock()
+    blob.upload_from_string.side_effect = [Exception("412"), None]
+    monkeypatch.setenv("CLOUD_RUN_TASK_ATTEMPT", "1")
+    return entry, blob
+
+
+def test_retry_reclaims_only_the_generation_it_read(retry_entry):
+    entry, blob = retry_entry
+    assert entry.run_one("2026-12-26") == 0
+    blob.download_as_text.assert_called_once_with(if_generation_match=41)
+    write = blob.upload_from_string.call_args
+    assert write.kwargs == {"if_generation_match": 41}
+    assert json.loads(write.args[0])["task_attempt"] == ["daily-abc", "0", 1]
+    entry.subprocess_run.assert_called_once_with("2026-12-26", lease="2026-12-26.41")
+    blob.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("owner", [None, ["daily-xyz", "0", 0], ["daily-abc", "1", 0], ["daily-abc", "0", 1]])
+def test_retry_respects_other_or_unknown_owners(retry_entry, owner):
+    entry, blob = retry_entry
+    blob.download_as_text.return_value = json.dumps({"task_attempt": owner})
+    assert entry.run_one("2026-12-26") == 1
+    assert blob.upload_from_string.call_count == 1
+    entry.subprocess_run.assert_not_called()
+    blob.delete.assert_not_called()
+
+
+def test_retry_losing_generation_race_never_runs_or_deletes(retry_entry):
+    entry, blob = retry_entry
+    blob.upload_from_string.side_effect = Exception("412")
+    assert entry.run_one("2026-12-26") == 1
+    assert blob.upload_from_string.call_count == 2
+    entry.subprocess_run.assert_not_called()
+    blob.delete.assert_not_called()
+
+
+def test_retry_skips_completed_date_before_reclaim(retry_entry, monkeypatch):
+    entry, blob = retry_entry
+    monkeypatch.setattr(entry, "load_present_days", lambda start, end: {start})
+    assert entry.run_one("2026-12-26") == 0
+    blob.download_as_text.assert_not_called()
+    entry.subprocess_run.assert_not_called()
+
+
+def test_child_timeout_releases_only_owned_generation(retry_entry):
+    entry, blob = retry_entry
+    blob.upload_from_string.side_effect = None
+    entry.subprocess_run.side_effect = subprocess.TimeoutExpired("producer", 3600)
+    with pytest.raises(subprocess.TimeoutExpired):
+        entry.run_one("2026-12-26")
+    blob.delete.assert_called_once_with(if_generation_match=41)
+
+
+@pytest.fixture()
+def remote_job(retry_entry, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    entry, blob = retry_entry
+    stub = entry.bq_stub
+    bucket = stub._lock_bucket()
+    marker = bucket.blob.return_value
+    marker.generation = 87
+    marker.download_as_text.return_value = "finops_stub_" + "a" * 32
+    bucket.get_blob.return_value = marker
+    client = Mock()
+    bigquery = SimpleNamespace(Client=lambda **kw: client, QueryJobConfig=SimpleNamespace)
+    monkeypatch.setitem(sys.modules, "google.cloud", SimpleNamespace(bigquery=bigquery))
+    monkeypatch.setattr(stub, "time", SimpleNamespace(sleep=lambda seconds: None))
+    blob.upload_from_string.side_effect = None
+    return entry, blob, marker, client
+
+
+def test_interrupted_submission_preserves_preallocated_job_id(remote_job, monkeypatch):
+    from io import StringIO
+
+    entry, _, marker, client = remote_job
+    stub = entry.bq_stub
+    monkeypatch.setattr(stub, "client", lambda: client)
+    monkeypatch.setenv("FINOPS_LOADER_LEASE", "2026-12-26.41")
+    monkeypatch.setattr(sys, "stdin", StringIO("COMMIT TRANSACTION;"))
+
+    def submit(sql, *, job_config, job_id, location):
+        marker.upload_from_string.assert_called_once_with(job_id, if_generation_match=0)
+        assert location == "US"
+        raise TimeoutError("lost submission response")
+
+    client.query.side_effect = submit
+    with pytest.raises(TimeoutError):
+        stub.cmd_query({"format": "none"})
+    marker.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("timeout", [True, False])
+def test_release_waits_for_remote_terminal_state(remote_job, timeout):
+    from unittest.mock import Mock
+
+    entry, blob, marker, client = remote_job
+    entry.subprocess_run.return_value = 7
+    if timeout:
+        entry.subprocess_run.side_effect = subprocess.TimeoutExpired("producer", 3600)
+
+    def states(*args, **kwargs):
+        blob.delete.assert_not_called()
+        marker.delete.assert_not_called()
+        return Mock(state=next(sequence))
+
+    sequence = iter(["RUNNING", "RUNNING", "DONE"])
+    client.get_job.side_effect = states
+    if timeout:
+        with pytest.raises(subprocess.TimeoutExpired):
+            entry.run_one("2026-12-26")
+    else:
+        assert entry.run_one("2026-12-26") == 7
+    entry.bq_stub._lock_bucket().get_blob.assert_called_once_with("locks/unit-cost/2026-12-26.41.pending")
+    client.cancel_job.assert_called_once_with("finops_stub_" + "a" * 32, location="US", retry=None, timeout=10)
+    assert client.get_job.call_count == 3
+    marker.delete.assert_called_once_with(if_generation_match=87)
+    blob.delete.assert_called_once_with(if_generation_match=41)
+
+
+@pytest.mark.parametrize("timeout", [True, False], ids=["timeout", "nonzero"])
+def test_book_failure_drains_remote_job_before_return(remote_job, monkeypatch, timeout):
+    from unittest.mock import Mock, call
+
+    _, _, marker, client = remote_job
+    entry = _load("finops_entry_book_remote", _FINOPS / "cloudrun_entry.py")
+    stub = entry.bq_stub
+    bucket = stub._lock_bucket()
+    bucket.get_blob.side_effect = [None, marker]
+    client.get_job.side_effect = [Mock(state=state) for state in ("RUNNING", "RUNNING", "DONE")]
+
+    def produce(argv, env):
+        assert "--book-only" in argv
+        assert env["FINOPS_PRODUCER_LEASE"] == "book-2026-12-26"
+        monkeypatch.setenv("FINOPS_LOADER_LEASE", env["FINOPS_PRODUCER_LEASE"])
+        monkeypatch.setenv("FINOPS_BOOK_OWNER", env["FINOPS_BOOK_OWNER"])
+        with pytest.raises(TimeoutError):
+            with stub.loader_job() as options:
+                marker.upload_from_string.assert_called_once_with(options["job_id"], if_generation_match=0)
+                marker.download_as_text.return_value = options["job_id"]
+                raise TimeoutError("interrupted loader")
+        if timeout:
+            raise subprocess.TimeoutExpired(argv, 3600)
+        return subprocess.CompletedProcess(argv, 7, "", "")
+
+    monkeypatch.setattr(entry, "_run_producer", produce)
+    if timeout:
+        with pytest.raises(subprocess.TimeoutExpired):
+            entry.snapshot_book("2026-12-26")
+    else:
+        entry.snapshot_book("2026-12-26")
+    path = "locks/unit-cost/book-2026-12-26.pending"
+    bucket.blob.assert_called_once_with(path)
+    assert bucket.get_blob.call_args_list == [call(path), call(path)]
+    client.cancel_job.assert_called_once_with(
+        marker.download_as_text.return_value, location="US", retry=None, timeout=10
+    )
+    assert client.get_job.call_count == 3
+    marker.delete.assert_called_once_with(if_generation_match=87)
+
+
+def test_losing_book_snapshot_cannot_cancel_another_writer(remote_job):
+    entry, _, marker, client = remote_job
+    marker.metadata = {"owner": "winner"}
+    assert not entry.bq_stub.drain_loader("book-2026-12-26", owner="loser")
+    client.cancel_job.assert_not_called()
+    marker.delete.assert_not_called()
+
+
+def test_unconfirmed_book_job_blocks_snapshot_and_full_retry(remote_job, monkeypatch):
+    from unittest.mock import Mock
+
+    _, _, marker, client = remote_job
+    entry = _load("finops_entry_book_remote", _FINOPS / "cloudrun_entry.py")
+
+    def fail(argv, env):
+        marker.metadata = {"owner": env["FINOPS_BOOK_OWNER"]}
+        return subprocess.CompletedProcess(argv, 7, "", "")
+
+    producer = Mock(side_effect=fail)
+    monkeypatch.setattr(entry, "_run_producer", producer)
+    entry.bq_stub._lock_bucket().get_blob.side_effect = [None, marker, marker, marker]
+    client.get_job.return_value.state = "RUNNING"
+    with pytest.raises(RuntimeError, match="still active"):
+        entry.snapshot_book("2026-12-26")
+    with pytest.raises(RuntimeError, match="still active"):
+        entry.snapshot_book("2026-12-26")
+    assert entry.subprocess_run("2026-12-26", lease="2026-12-26.41") == 1
+    producer.assert_called_once()
+    client.cancel_job.assert_called_once()
+    marker.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("lookup_error", [True, False])
+def test_unconfirmed_remote_job_blocks_release_retry_and_stale_takeover(remote_job, lookup_error):
+    entry, blob, marker, client = remote_job
+    if lookup_error:
+        client.get_job.side_effect = TimeoutError("unverified")
+    else:
+        client.get_job.return_value.state = "RUNNING"
+    entry.release_lease("2026-12-26", 41)
+    assert entry.reclaim_previous_attempt("2026-12-26") is None
+    blob.updated -= dt.timedelta(hours=7)
+    assert entry.takeover_if_stale("2026-12-26") is None
+    marker.delete.assert_not_called()
+    blob.delete.assert_not_called()
+    blob.upload_from_string.assert_not_called()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Cloud Run uses POSIX process groups")
+@pytest.mark.parametrize("timeout", [True, False], ids=["timeout", "nonzero"])
+def test_failed_producer_reaps_loader_before_lease_release(monkeypatch, tmp_path, timeout):
+    entry = _load("finops_entry_group", _FINOPS / "cloudrun_entry.py")
+    monkeypatch.setattr(entry, "HERE", tmp_path)
+    monkeypatch.setattr(entry, "PRODUCER_TIMEOUT", 2)
+    monkeypatch.setattr(entry.bq_stub, "drain_loader", lambda *args, **kwargs: True)
+    monkeypatch.setattr(entry, "acquire_lease", lambda date: 41)
+    script = """
+import os, pathlib, subprocess, sys, time
+assert os.environ["FINOPS_PRODUCER_LEASE"] == "2026-12-26.41"
+loader = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)"])
+pathlib.Path(__file__).with_name("pids").write_text(f"{os.getpid()} {loader.pid}")
+"""
+    (tmp_path / "run_unit_cost.py").write_text(script + ("time.sleep(15)" if timeout else "sys.exit(7)"))
+    released = []
+
+    def release(date, generation):
+        leader, loader = map(int, (tmp_path / "pids").read_text().split())
+        with pytest.raises(ProcessLookupError):
+            os.killpg(leader, 0)
+        with pytest.raises(ProcessLookupError):
+            os.kill(loader, 0)
+        released.append((date, generation))
+
+    monkeypatch.setattr(entry, "release_lease", release)
+    if timeout:
+        with pytest.raises(subprocess.TimeoutExpired):
+            entry.run_one("2026-12-26")
+    else:
+        assert entry.run_one("2026-12-26") == 7
+    assert released == [("2026-12-26", 41)]
+
+
 def test_cloudrun_entry_exposes_identity_and_help_subcommands():
     p = subprocess.run(
         [sys.executable, str(_FINOPS / "cloudrun_entry.py"), "--help"],
@@ -367,7 +631,8 @@ def _entry_main(monkeypatch, name, env, book_rc=0, run_rc=0):
     monkeypatch.setattr(entry, "load_present_days", lambda start, end: None)
     monkeypatch.setattr(entry, "run_one", lambda date: calls.append(("run", date)) or run_rc)
 
-    def sub(date, backfill_from="", spend_only=False, book_only=False):
+    def sub(date, backfill_from="", spend_only=False, book_only=False, lease=""):
+        assert lease == f"book-{date}"
         calls.append(("book" if book_only else "sub", date))
         return book_rc
 
@@ -438,6 +703,9 @@ def test_deploy_workflow_updates_the_job_by_a_verified_full_sha_digest(cloudrun)
     assert "exit 1" in script.split('[[ "$label" == "$FULL_SHA" ]]', 1)[1]
     assert 'org.opencontainers.image.revision' in script and 'echo "image=$REPO@$digest"' in script
     deploy = by_name["Deploy to Cloud Run Job"]["run"]
+    assert "--task-timeout=9000s" in deploy
+    assert "--max-retries=1" in deploy
+    assert by_name["Run producer once so a missed settled day is filled"]["timeout-minutes"] >= 300
     assert '--image="${{ steps.digest.outputs.image }}"' in deploy
     assert "--labels=source-sha=${{ steps.image-tag.outputs.full_sha }}" in deploy
     assert "outputs.short_sha }}\" \\" not in deploy.split("--image=")[1].splitlines()[0]

@@ -78,10 +78,12 @@ class DevicePageHeader extends StatelessWidget {
                   decoration: BoxDecoration(color: stateColor, shape: BoxShape.circle),
                 ),
               const SizedBox(width: 6),
-              Text(
-                stateLabel,
-                key: const Key('device_status_label'),
-                style: OmiType.footnote.copyWith(color: stateColor, fontWeight: FontWeight.w500),
+              Flexible(
+                child: Text(
+                  stateLabel,
+                  key: const Key('device_status_label'),
+                  style: OmiType.footnote.copyWith(color: stateColor, fontWeight: FontWeight.w500),
+                ),
               ),
             ],
           ),

@@ -21,16 +21,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import StrEnum
 import logging
+import time
 from threading import Lock
 from typing import Any
 
 from config.batch_pipeline_vendor_routing import (
+    paid_soniox_first_enabled,
     parse_route_table,
     route_table_raw,
     vendor_routing_enabled,
     vendor_routing_percent,
 )
+from config.plan_catalog import PAID_PLAN_IDS
 from config.policy.batch import cohort_bucket
 from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.batch_pipeline import vendor_route_metrics as metrics
@@ -38,6 +42,43 @@ from utils.batch_pipeline.provider_stt_admission import SttRoute, resolve_route
 from utils.observability.reasons import VendorHealthReason, VendorRouteReason, VendorRouteTableOutcome
 
 logger = logging.getLogger(__name__)
+
+
+class VendorTier(StrEnum):
+    PAID_TRIAL = 'paid_trial'
+    FREE = 'free'
+    UNKNOWN = 'unknown'
+
+
+def vendor_tier(subscription: Any) -> VendorTier:
+    """Classify only the authorized owner's stored subscription, without fetching or provisioning one."""
+    if not isinstance(subscription, dict):
+        return VendorTier.UNKNOWN
+    plan, status = subscription.get('plan'), subscription.get('status')
+    if plan in ('basic', 'free') and status == 'active':
+        return VendorTier.FREE
+    # Stripe and Play can project trials as active. Cancelled plans retain their paid-through period.
+    end = subscription.get('current_period_end')
+    if (
+        isinstance(plan, str)
+        and plan in PAID_PLAN_IDS
+        and status in ('active', 'trialing', 'inactive')
+        and isinstance(end, (int, float))
+        and not isinstance(end, bool)
+        and time.time() < end < float('inf')
+    ):
+        return VendorTier.PAID_TRIAL
+    return VendorTier.UNKNOWN
+
+
+def log_vendor_start(source: str, tier: VendorTier, route: SttRoute) -> None:
+    if route.stt_route == 'provider' and not contracts.route_capable(contracts.GPU, route.language):
+        logger.info(
+            'event=batch_vendor_start source=%s tier=%s language_class=gpu_unsupported provider=%s',
+            source,
+            tier.value,
+            route.provider_service,
+        )
 
 
 @dataclass(frozen=True)
@@ -164,6 +205,7 @@ def decide(
     *,
     byok: bool,
     uid: str,
+    prefer_soniox: bool = False,
     immediate_gpu_overflow: Callable[[], bool] | None = None,
 ) -> RouteDecision | None:
     """Selection over one table; ``None`` when the table offers no capable route."""
@@ -182,6 +224,9 @@ def decide(
     elif not capable or all(table.routes[route].failover_only for route in capable):
         # No capable route, or only failover capacity (Soniox, admitted by slice D): today's routing.
         return None
+    elif prefer_soniox and contracts.SONIOX in primaries and not contracts.route_capable(contracts.GPU, language):
+        # Only reorder capable, healthy primaries. Keep the served row intact for failover and overflow.
+        selected, reason = contracts.SONIOX, VendorRouteReason.ORDERED
     elif primaries:
         selected, reason = _primary(table, capable, primaries)
         if selected == contracts.GPU and immediate_gpu_overflow is not None:
@@ -226,14 +271,26 @@ def _in_cohort(uid: str, percent: float) -> bool:
 
 
 def _table_decision(
-    language: str | None, *, byok: bool, uid: str, immediate_gpu_overflow: Callable[[], bool] | None
+    language: str | None,
+    *,
+    byok: bool,
+    uid: str,
+    prefer_soniox: bool,
+    immediate_gpu_overflow: Callable[[], bool] | None,
 ) -> RouteDecision:
     table, outcome = current_table()
     metrics.table_load(outcome)
     decision = (
         None
         if table is contracts.BUILTIN_TABLE
-        else decide(table, language, byok=byok, uid=uid, immediate_gpu_overflow=immediate_gpu_overflow)
+        else decide(
+            table,
+            language,
+            byok=byok,
+            uid=uid,
+            prefer_soniox=prefer_soniox,
+            immediate_gpu_overflow=immediate_gpu_overflow,
+        )
     )
     if decision is None:
         # No configured table, or one with no capable route for this language: today's routing,
@@ -249,6 +306,7 @@ def select_route(
     uid: str,
     batch_percent: float,
     vendor_eligible: bool,
+    tier: VendorTier = VendorTier.UNKNOWN,
     gpu_saturated: Any = None,
     immediate_gpu_overflow: Callable[[], bool] | None = None,
 ) -> RouteDecision:
@@ -267,7 +325,13 @@ def select_route(
         elif not vendor_eligible or not _in_cohort(uid, vendor_routing_percent(batch_percent)):
             decision = _builtin(language, byok, VendorRouteReason.NOT_IN_COHORT)
         else:
-            decision = _table_decision(language, byok=byok, uid=uid, immediate_gpu_overflow=immediate_gpu_overflow)
+            decision = _table_decision(
+                language,
+                byok=byok,
+                uid=uid,
+                immediate_gpu_overflow=immediate_gpu_overflow,
+                prefer_soniox=tier is VendorTier.PAID_TRIAL and paid_soniox_first_enabled(),
+            )
     except Exception as error:
         logger.error('event=batch_vendor_route outcome=builtin exception_type=%s', type(error).__name__)
         decision = _builtin(language, byok, VendorRouteReason.UNKNOWN)

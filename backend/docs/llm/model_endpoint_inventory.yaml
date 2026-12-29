@@ -140,6 +140,7 @@ surfaces:
   - utils/llm/conversation_processing.py::feature:conv_structure
   - utils/llm/conversation_processing.py::feature:conv_app_result
   - utils/llm/conversation_processing.py::feature:daily_summary
+  - utils/conversations/task_dates.py::feature:conv_action_items
   - utils/llm/followup.py::feature:followup
   - utils/llm/goals.py::feature:goals
   - utils/llm/goals.py::feature:goals_advice
@@ -663,3 +664,18 @@ surfaces:
   gateway_lane_capability_needed: generated conv_* lanes
   migration_status: S6 matrix covers this entry; flag-on identified-basic reprocess is the minimum even with force_process
   test_guardrail_coverage: backend/tests/unit/test_free_tier_entrypoint_matrix.py
+- surface: pendant_button_claude_routine
+  funded_budget_gate: person_pays_no_omi_compute
+  code_path: backend/utils/voice_inbox.py:deliver_voice_prompt
+  entrypoint: a pendant button press while Claude has the button, and PUT /v1/users/button-agents/claude
+  feature: pendant_button
+  plan_gating: byok
+  funding_owner: byok
+  fallback_on_deny: n/a_allowed
+  call_sites:
+  - utils/button_agents.py::host:api.anthropic.com
+  current_provider_model: whatever model the person chose in their own Claude routine
+  request_shape: routine trigger with the token the person pasted; the answer stays in their Claude account
+  gateway_lane_capability_needed: none; no Omi key and no company spend, Claude counts the run against the person's plan
+  migration_status: allowed_for_all_plans
+  test_guardrail_coverage: backend/tests/unit/test_button_agents.py and backend/tests/unit/test_llm_gateway_coverage_guardrails.py

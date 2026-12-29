@@ -1,5 +1,7 @@
 package rules
 
+import "slices"
+
 // Download is the installer a landing page offers.
 type Download struct {
 	URL     string
@@ -78,31 +80,39 @@ func LatestDownload(entries []Entry, platform Platform, channel, identity Channe
 	return Download{}, DownloadNoInstaller
 }
 
-// WindowsDownload picks the Windows installer for a public link. Unlike LatestDownload it
-// falls back to the other channel: the Windows beta slot empties whenever a prerelease is
-// promoted, and a shared link must keep serving through that window. Served names the
-// channel actually used.
+// Windows tags have a numeric version core. Build metadata does not change
+// precedence, and a tie keeps the requested beta.
+func newerWindowsVersion(stable, beta string) bool {
+	s, stableOK := ParseFirmwareVersion(stable)
+	b, betaOK := ParseFirmwareVersion(beta)
+	return stableOK && betaOK && s.Compare(b) > 0
+}
+
+// WindowsDownload serves the newer channel to beta users. A public stable
+// link uses beta only when there is no stable installer.
 func WindowsDownload(entries []Entry, channel Channel) (Download, DownloadOutcome) {
 	if len(entries) == 0 {
 		return Download{}, DownloadNoLive
 	}
-	if download, ok := pickInstaller(entries, Windows, channel); ok {
-		return download, DownloadFound
+	stable, hasStable := pickInstaller(entries, Windows, Stable)
+	if channel == Stable && hasStable {
+		return stable, DownloadFound
 	}
-	other := Stable
-	if channel == Stable {
-		other = Beta
+	beta, hasBeta := pickInstaller(entries, Windows, Beta)
+	if hasStable && (!hasBeta || newerWindowsVersion(stable.Version, beta.Version)) {
+		return stable, DownloadFound
 	}
-	if download, ok := pickInstaller(entries, Windows, other); ok {
-		return download, DownloadFound
+	if hasBeta {
+		return beta, DownloadFound
 	}
 	return Download{}, DownloadNoInstaller
 }
 
-// WindowsNotice is the landing-page notice for a fallback, or "" when the requested channel
-// was served.
-func WindowsNotice(requested, served Channel) string {
-	if requested == served {
+// WindowsNotice announces a missing channel. An older beta is still published.
+func WindowsNotice(requested, served Channel, entries []Entry) string {
+	if requested == served || (requested == Beta && slices.ContainsFunc(entries, func(e Entry) bool {
+		return e.Channel == Beta
+	})) {
 		return ""
 	}
 	return "No " + string(requested) + " build is published right now &mdash; serving the latest " +
@@ -130,11 +140,14 @@ func pickFeed(entries []Entry, channel Channel) (Feed, bool) {
 }
 
 // WindowsFeed picks the update feed for a channel. Stable never falls through to beta. Beta
-// falls back to stable while the prerelease slot is empty after a promotion.
+// uses stable when its feed is newer or no beta feed is available.
 func WindowsFeed(entries []Entry, channel Channel) (Feed, bool) {
 	feed, ok := pickFeed(entries, channel)
-	if !ok && channel == Beta {
-		feed, ok = pickFeed(entries, Stable)
+	if channel == Beta {
+		stable, found := pickFeed(entries, Stable)
+		if found && (!ok || newerWindowsVersion(stable.Version, feed.Version)) {
+			feed, ok = stable, true
+		}
 	}
 	feed.Requested = channel
 	return feed, ok

@@ -168,6 +168,7 @@ class _HomePageProductState extends State<_HomePageProduct> {
       // A cold-start link can still be resolving when the launch prompt becomes due.
       primary: HomeDeepLink.parse(_navigateToRoute) == null ? HomeTrialSheetOnLaunch(child: home) : home,
       companion: (_) => const ChatPage(resting: true),
+      sideRail: true,
     );
   }
 }
@@ -395,6 +396,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       if (state == AppLifecycleState.paused) setup.recordActivity(clock.now());
       if (state == AppLifecycleState.resumed) setup.beginVisit(clock.now());
     }
+    // The person can swipe the app away from here: send the delete an Undo toast still holds.
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.detached) OmiFeedback.commitUndo();
     String event = '';
     if (state == AppLifecycleState.paused) {
       event = 'App is paused';
@@ -421,6 +424,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         captureProvider.refreshInProgressConversations();
         captureProvider.onAppResumed();
         _scheduleHomeWidgetFreshness(context.read<ActionItemsProvider>());
+        context.read<DeviceProvider>().checkPausedReminder();
         _checkPendantStopQuestion(context.read<DeviceProvider>());
         // Pick up any batch recordings the native layer wrote while backgrounded/closed.
         Provider.of<LocalRecordingsProvider>(context, listen: false).refresh();
@@ -552,7 +556,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     // Toasts float above the chat bar on Home while this shell is the visible route.
     _releaseFeedbackClearance = OmiFeedback.claimBottomClearance((ctx) {
       final onHome = ctx.read<HomeProvider>().selectedIndex == HomeProvider.homeTab;
-      final clearance = onHome && !_askOmiBeside ? homeChatBarClearance(ctx) : homeBottomClearance(ctx);
+      final clearance = onHome && _askOmiAtFoot ? homeChatBarClearance(ctx) : homeBottomClearance(ctx);
       return clearance - homeBottomInset(ctx);
     });
     super.initState();
@@ -667,6 +671,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
 
   /// Ask Omi is open in the other pane, so Home does not draw its own bar for it.
   bool _askOmiBeside = false;
+
+  /// iPhone Duo's side strip holds the top bar's buttons, the tabs and Ask Omi.
+  bool _rail = false;
+
+  bool get _askOmiAtFoot => !_askOmiBeside && !_rail;
   bool _wasOnTop = true;
 
   bool _homeIsVisible() => mounted && (ModalRoute.of(context)?.isCurrent ?? false);
@@ -683,6 +692,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   void didChangeDependencies() {
     super.didChangeDependencies();
     _askOmiBeside = OmiPanes.askOmiBeside(context);
+    _rail = OmiSideRail.shownIn(context);
     final route = ModalRoute.of(context);
     // A page that stood beside Home never covered it, so no animation says it left.
     final onTop = route?.isCurrent ?? true;
@@ -771,7 +781,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       isCurrentUser: () => mounted && prefs.uid == uid,
       isOnboarded: () => prefs.onboardingCompleted,
       isForeground: () => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
-      paired: () => prefs.btDevice,
       connected: () => deviceProvider.isConnected || deviceProvider.connectedDevice != null,
       readPlan: () => context.read<UsageProvider>().subscription?.subscription.plan,
     );
@@ -1031,10 +1040,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                 _schedulePageInitialization(HomeProvider.homeTab);
               },
               child: HomeBackdrop(
-                child: Scaffold(
+                child: _sideRail(Scaffold(
                   backgroundColor: OmiColors.isFresh ? Colors.transparent : OmiColors.surface0,
                   resizeToAvoidBottomInset: false,
-                  appBar: _buildAppBar(context),
+                  appBar: _rail ? null : _buildAppBar(context),
                   body: GestureDetector(
                     onTap: () => primaryFocus?.unfocus(),
                     child: Stack(
@@ -1043,21 +1052,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                           children: [
                             // No trailing actions: Tasks keeps its own (Add, More, Projects) in its page
                             // header, each of them once, so the switcher is the same line on both tabs.
-                            HomeTabSwitcher(
-                              onTabTap: (index, isRepeat) {
-                                if (index == HomeProvider.tasksTab) {
-                                  unawaited(context.read<ActionItemsProvider>().forceRefreshActionItems());
-                                }
-                                if (isRepeat) {
-                                  _scrollToTop(index);
-                                } else {
-                                  // Change pages immediately; an unvisited destination paints
-                                  // the existing skeleton for one frame before mounting.
-                                  context.read<HomeProvider>().setIndex(index);
-                                  _schedulePageInitialization(index);
-                                }
-                              },
-                            ),
+                            if (_rail)
+                              _railHeader(onHome ? context.l10n.home : context.l10n.tasks)
+                            else
+                              HomeTabSwitcher(onTabTap: _onTabTap),
                             if (onHome)
                               Selector<ConversationProvider, (DateTime?, DateTime?)>(
                                 selector: (_, provider) => (provider.selectedStartDate, provider.selectedEndDate),
@@ -1086,7 +1084,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                             ),
                           ],
                         ),
-                        if (onHome && !_askOmiBeside)
+                        if (onHome && _askOmiAtFoot)
                           Consumer<HomeProvider>(
                             builder: (context, home, child) {
                               if (home.isChatFieldFocused || home.isMemoriesSearchFieldFocused) {
@@ -1116,7 +1114,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                       ],
                     ),
                   ),
-                ),
+                )),
               ),
             );
           },
@@ -1132,6 +1130,60 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     // One group for the page's frosted controls, top bar and footer: one read of the page for all.
     return HomeShortcutListener(child: PlanRefreshOnResume(child: FooterGlassGroup(child: content)));
   }
+
+  void _onTabTap(int index, bool isRepeat) {
+    if (index == HomeProvider.tasksTab) {
+      unawaited(context.read<ActionItemsProvider>().forceRefreshActionItems());
+    }
+    if (isRepeat) {
+      _scrollToTop(index);
+    } else {
+      // Change pages immediately; an unvisited destination paints the existing skeleton for one
+      // frame before mounting.
+      context.read<HomeProvider>().setIndex(index);
+      _schedulePageInitialization(index);
+    }
+  }
+
+  /// The shell in iPhone Duo's side strip: calendar, search and settings, then the tabs, and Ask Omi
+  /// at the foot on both of them.
+  Widget _sideRail(Widget child) => OmiSideRail(
+        actions: _rail ? _topBarButtons(context, diameter: kMinTapTarget) : const [],
+        foot: [
+          if (_rail) HomeRailTabs(onTabTap: _onTabTap),
+          if (_rail && !_askOmiBeside)
+            OmiRailPrimaryButton(
+              key: const ValueKey('home_ask_omi_bar'),
+              icon: const FaIcon(kAskOmiGlyph, size: 21),
+              label: context.l10n.askOmi,
+              onPressed: _openChat,
+            ),
+        ],
+        child: child,
+      );
+
+  /// The one line left at the top of the shell: where you are, and the device.
+  Widget _railHeader(String title) => Padding(
+        padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.md, OmiSpacing.md, OmiSpacing.xs),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: OmiType.title2.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+            const SizedBox(width: OmiSpacing.sm),
+            const Flexible(child: BatteryInfoWidget()),
+          ],
+        ),
+      );
 
   /// Chat opens as a sheet that rises over Home (see chat_route.dart); the mic opens it listening.
   void _openChat({bool voice = false}) {
@@ -1165,6 +1217,42 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         )
       : Row(children: buttons);
 
+  /// Calendar, search and settings, in the top bar or the side rail.
+  List<Widget> _topBarButtons(BuildContext context, {Color? fill, double diameter = kHeaderCircleDiameter}) => [
+        HeaderCircleButton(
+          color: fill,
+          diameter: diameter,
+          key: const ValueKey('home_calendar_button'),
+          semanticLabel: context.l10n.yourDaysTitle,
+          icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
+          onTap: () {
+            OmiHaptics.selection();
+            unawaited(_openCalendar(context));
+          },
+        ),
+        // Search: conversations, recaps, tasks and memories, from any page of the shell.
+        HeaderCircleButton(
+          color: fill,
+          diameter: diameter,
+          key: const ValueKey('home_search_button'),
+          semanticLabel: context.l10n.search,
+          icon: Icon(Icons.search, size: 20, color: OmiColors.textSecondary),
+          onTap: () => unawaited(_openSearch()),
+        ),
+        // Settings button, always visible. Its dot (SettingsAttentionBuilder) is orange when something in
+        // Settings needs the reader and accent for an update; Home itself never shows those.
+        SettingsGearButton(
+          key: _settingsButtonKey,
+          fill: fill,
+          diameter: diameter,
+          onTap: () {
+            OmiHaptics.selection();
+            PlatformManager.instance.analytics.pageOpened('Settings');
+            unawaited(_openSettings());
+          },
+        ),
+      ];
+
   PreferredSizeWidget _buildAppBar(BuildContext context) {
     // Experimental design: the trailing buttons share one capsule in the footer's style.
     final glass = ExperimentalDesign.of(context);
@@ -1188,37 +1276,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
               child: BatteryInfoWidget(),
             ),
           ),
-          _trailing(glass, [
-            HeaderCircleButton(
-              color: fill,
-              key: const ValueKey('home_calendar_button'),
-              semanticLabel: context.l10n.yourDaysTitle,
-              icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
-              onTap: () {
-                OmiHaptics.selection();
-                unawaited(_openCalendar(context));
-              },
-            ),
-            // Search: conversations, recaps, tasks and memories, from any page of the shell.
-            HeaderCircleButton(
-              color: fill,
-              key: const ValueKey('home_search_button'),
-              semanticLabel: context.l10n.search,
-              icon: Icon(Icons.search, size: 20, color: OmiColors.textSecondary),
-              onTap: () => unawaited(_openSearch()),
-            ),
-            // Settings button, always visible. Its dot (SettingsAttentionBuilder) is orange when something in
-            // Settings needs the reader and accent for an update; Home itself never shows those.
-            SettingsGearButton(
-              key: _settingsButtonKey,
-              fill: fill,
-              onTap: () {
-                OmiHaptics.selection();
-                PlatformManager.instance.analytics.pageOpened('Settings');
-                unawaited(_openSettings());
-              },
-            ),
-          ]),
+          _trailing(glass, _topBarButtons(context, fill: fill)),
         ],
       ),
       elevation: 0,

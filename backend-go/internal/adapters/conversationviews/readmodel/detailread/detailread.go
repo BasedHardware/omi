@@ -254,6 +254,7 @@ func LiveSummary(r readmodel.Row, c crypt.Codec, owner string, liveRecap bool) r
 	}
 	delete(out, "live_summary")
 	delete(out, "v3_live_summary")
+	delete(out, "v3_early_name")
 	if preview != nil {
 		out["live_summary"] = preview
 	}

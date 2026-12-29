@@ -26,6 +26,7 @@ from database.firestore_index_registry import (
 CURRENT_CHAT_SESSION_SCAN_LIMIT = 200
 
 from models.chat import Message
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import encryption
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_stream_list
 from utils.other.portability_read import (
@@ -199,7 +200,12 @@ def add_message(
     user_ref = db.collection('users').document(uid)
     messages = user_ref.collection('messages')
     message_ref = messages.document(document_id) if document_id else messages.document()
-    set_for_account(uid, message_ref, message_data, client=db, create=True, during_grace=True)
+    try:
+        set_for_account(uid, message_ref, message_data, client=db, create=True, during_grace=True)
+    except AlreadyExists:
+        # The client sends an unanswered create again. An id made for this call can only be our own row.
+        if document_id and (message_ref.get().to_dict() or {}).get('id') != message_data.get('id'):
+            raise
     if message_data.get('sender') == 'human' and message_data.get('plugin_id', message_data.get('app_id')) == 'mentor':
         from database.proactivity_producers import record_mentor_reply
 
@@ -220,10 +226,13 @@ def add_app_message(
     request_id: Optional[str] = None,
     owner_token: Optional[str] = None,
     owner_epoch: Optional[int] = None,
+    delivery_key: Optional[str] = None,
 ) -> Message:
     """Add a chat message an app posted for the user, linking it to that app's chat session so it
     appears in the chat feed. get_messages filters by chat_session_id whenever a session exists, so
-    a message stored without one is never returned on that path."""
+    a message stored without one is never returned on that path.
+
+    `delivery_key` names the delivery the app answered: storing its message again changes nothing."""
     document_id = None
     claim = None
     if request_id is not None or owner_token is not None or owner_epoch is not None:
@@ -232,6 +241,8 @@ def add_app_message(
         claim = Claim(uid, request_id, owner_token, owner_epoch)
         check_live(claim)
         document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi-app-message:{uid}:{request_id}:{app_id}'))
+    elif delivery_key:
+        document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi-app-delivery:{uid}:{delivery_key}:{app_id}'))
     client = get_data_plane_firestore_client() if claim is not None else db
 
     if claim is None:
@@ -265,7 +276,10 @@ def add_app_message(
             firestore_client=client,
         )
     else:
-        add_message(uid, payload)
+        try:
+            add_message(uid, payload, document_id=document_id)
+        except AlreadyExists:
+            pass  # An earlier attempt at this delivery stored it.
     if chat_session_id and claim is None:
         add_message_to_chat_session(uid, chat_session_id, ai_message.id)
     return ai_message
@@ -423,8 +437,7 @@ def get_app_messages(
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
     docs = db.get_all(doc_refs)
     for doc in docs:
-        if doc.exists:
-            conversation: Dict[str, Any] = typed_message_document(doc)
+        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
             conversations[doc.id] = conversation
 
     # Attach conversations to messages
@@ -535,8 +548,7 @@ def get_messages(
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
     docs = db.get_all(doc_refs)
     for doc in docs:
-        if doc.exists:
-            conversation: Dict[str, Any] = typed_message_document(doc)
+        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
             conversations[doc.id] = conversation
 
     # Attach conversations to messages
@@ -933,13 +945,9 @@ def get_chat_session(
     session to read and append to, so an arbitrary pick silently splits a
     conversation across sessions.
 
-    The ordering is applied after the read, not by `order_by`, because Firestore
-    drops documents that lack the ordered field entirely. `add_chat_session`
-    writes whatever dict it is handed, so a session with no `created_at` is
-    representable — and ordering in the query would make those sessions
-    invisible here, stranding a user's existing history behind a brand new
-    session. A session with no timestamp sorts oldest, and its id breaks ties so
-    the answer is stable across calls.
+    Ordering by created_at excludes documents missing that field. If there
+    are no dated sessions, use the first legacy document by ID. Fill missing
+    timestamps only after selection so a default cannot win over a real date.
     """
     client = firestore_client if firestore_client is not None else db
     collection = client.collection('users').document(uid).collection('chat_sessions')
@@ -954,9 +962,9 @@ def get_chat_session(
         .limit(1)
         .stream()
     )
-    ordered_docs = [typed_message_document(session) for session in ordered_sessions]
+    ordered_docs = [{**typed_message_document(doc), 'id': doc.id} for doc in ordered_sessions]
     if ordered_docs:
-        return max(
+        newest = max(
             ordered_docs,
             key=lambda data: (
                 data.get('created_at') is not None,
@@ -964,32 +972,25 @@ def get_chat_session(
                 str(data.get('id') or ''),
             ),
         )
-
-    legacy_session = (
-        CURRENT_CHAT_SESSION_QUERY.build(
-            collection,
-            {'app_id': app_id},
-            field_filter_factory=FieldFilter,
+    else:
+        legacy_session = (
+            CURRENT_CHAT_SESSION_QUERY.build(
+                collection,
+                {'app_id': app_id},
+                field_filter_factory=FieldFilter,
+            )
+            .order_by('__name__', direction=firestore.Query.ASCENDING)
+            .limit(1)
+            .stream()
         )
-        .order_by('__name__', direction=firestore.Query.ASCENDING)
-        .limit(1)
-        .stream()
-    )
+        doc = next(iter(legacy_session), None)
+        if doc is None:
+            return None
+        newest = {**typed_message_document(doc), 'id': doc.id}
 
-    legacy_docs = [typed_message_document(session) for session in legacy_session]
-    if len(legacy_docs) > 1:
-        legacy_docs = legacy_docs[:1]
-
-    newest: Optional[Dict[str, Any]] = None
-    newest_key: Optional[tuple] = None
-    for data in legacy_docs:
-        # `typed_message_document` returns {} for a document with no fields, which sorts as
-        # untimestamped and loses to anything real rather than being skipped.
-        created = data.get('created_at')
-        key = (created is not None, created or datetime.min.replace(tzinfo=timezone.utc), str(data.get('id') or ''))
-        if newest_key is None or key > newest_key:
-            newest, newest_key = data, key
-
+    # Sending requires a ChatSession, but doesn't need the list view's decrypted preview.
+    if newest.get('created_at') is None:
+        newest['created_at'] = newest.get('updated_at') or datetime.now(timezone.utc)
     return newest
 
 

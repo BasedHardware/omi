@@ -5,12 +5,13 @@
 /// | Need | Use |
 /// |---|---|
 /// | Colour, type, radius, spacing, motion, haptics | `OmiColors`, `OmiType`, `OmiRadius`, `OmiSpacing`, `OmiMotion.of(context)`, `OmiHaptics` |
-/// | A pushed page | `Scaffold(appBar: AppBar(leading: const OmiBackButton(), title: Text(...)))` — the theme gives the black bar, centred 17pt title, white icons |
+/// | A pushed page | `Scaffold(appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(...)))` — the theme gives the black bar, centred 17pt title, white icons |
 /// | Leaving a modal (sheet, full-screen dialog, viewer) | trailing `OmiCloseButton` |
 /// | A bottom sheet | `showOmiSheet(context:, title:, builder:)`; an editing sheet `showOmiEditSheet` |
 /// | A row's long-press menu | `showOmiRowMenu(context, title:, actions:)` |
 /// | A text action | `OmiButton` (`.secondary`, `.destructive`, `.tertiary`; `size: OmiButtonSize.compact`) |
 /// | An icon-only action | `OmiIconButton(icon:, label:, onPressed:)` / `OmiIconButton.filled` |
+/// | Text with an action beside it | `OmiActionRow(child:, action:)` — the action goes below at large text sizes |
 /// | A spinner | `OmiSpinner` |
 /// | Live / background-work state on a glyph | `OmiLiveDot` (the accent while live, grey otherwise), `OmiActivityRing` (activity ring, no text; never around a device image) |
 /// | Words naming work still running ("Writing summary…") | `OmiLightSweepText`; `OmiLoop` for a placeholder that breathes |
@@ -32,6 +33,7 @@
 /// (white in dark mode, black in light mode).
 library;
 
+export 'components/omi_action_row.dart';
 export 'components/omi_button.dart';
 export 'components/omi_date_filter_chip.dart';
 export 'components/omi_edit_sheet.dart';

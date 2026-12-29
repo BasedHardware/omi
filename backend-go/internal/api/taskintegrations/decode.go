@@ -29,7 +29,8 @@ func decodeMutation(contract Contract) func(apix.Input) (Mutation, *apix.Error) 
 		}
 		doc, invalid := Validate(contract, input)
 		for _, item := range invalid {
-			issues = append(issues, apix.Issue{Type: item.Type, Loc: append([]any{"body"}, item.Path...), Msg: item.Message, Input: item.Input})
+			problem := apix.Issue{Type: item.Type, Loc: append([]any{"body"}, item.Path...), Msg: item.Message, Input: item.Input, Context: item.Context}
+			issues = append(issues, problem)
 		}
 		if len(issues) != 0 {
 			return Mutation{}, apix.Invalid(issues...)

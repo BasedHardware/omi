@@ -1,0 +1,1 @@
+When Finish runs out of retries, it now saves the [transcription job](../record-seal-and-scheduling.md#partial-finishes-for-retained-recordings) together with the failure. A recording with stored audio stays visible until transcription confirms silence. Earlier failures are unchanged.

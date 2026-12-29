@@ -1,8 +1,10 @@
-// Apps: the store, filters, app detail and data-access consent, submitting and managing an app,
-// MCP servers and the AI app generator.
+// Apps: Integrations, the store, filters, app detail and data-access consent, submitting and managing an
+// app, MCP servers and the AI app generator.
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/app.dart';
+import 'package:omi/backend/schema/connector_access.dart';
+import 'package:omi/backend/schema/lead_agent.dart';
 import 'package:omi/pages/apps/add_app.dart';
 import 'package:omi/pages/apps/add_mcp_server_page.dart';
 import 'package:omi/pages/apps/app_detail/app_detail.dart';
@@ -13,7 +15,9 @@ import 'package:omi/pages/apps/widgets/app_actions.dart';
 import 'package:omi/pages/apps/widgets/filter_sheet.dart';
 import 'package:omi/pages/settings/ai_app_generator_page.dart';
 import 'package:omi/pages/settings/integrations_page.dart';
+import 'package:omi/pages/settings/more_apps_page.dart';
 import 'package:omi/providers/app_provider.dart';
+import 'package:omi/services/agent_connect/agent_connections.dart';
 
 import '../../journeys/support/fixture_backend.dart';
 import '../fakes.dart';
@@ -51,17 +55,32 @@ AppProvider _catalog(List<App> apps) => AppProvider()
 final appsScenarios = <AuditScenario>[
   AuditScenario(
     id: 'apps-integrations',
-    title: 'Settings › Integrations: connected services, then the app catalog',
+    title: 'Settings › Integrations: agents, then apps',
     page: 'lib/pages/settings/integrations_page.dart (IntegrationsPage)',
-    state: 'Nothing connected; AppProvider catalog with three approved apps under Popular',
+    state: 'Nothing connected',
+    run: (a) async {
+      final service = AgentConnectService(
+        loadGrants: () async => const McpOauthGrants(grants: []),
+        loadKeys: () async => const [],
+        loadLeadAgent: () async => const LeadAgentStatus(),
+      );
+      await a.pump(IntegrationsPage(service: service), scaffold: false);
+      await a.scrollSeries('Open Settings › Integrations');
+    },
+  ),
+  AuditScenario(
+    id: 'apps-more',
+    title: 'Settings › Integrations › More Apps: other ways to connect, then the app catalog',
+    page: 'lib/pages/settings/more_apps_page.dart (MoreAppsPage)',
+    state: 'AppProvider catalog with three approved apps under Popular; none enabled',
     run: (a) async {
       final apps = [_app(id: 'asana'), _app(id: 'notion', name: 'Notion'), _app(id: 'slack', name: 'Slack summaries')];
       await primeNetworkImages(a.tester, apps.map((app) => app.getImageUrl()));
-      await a.pump(const IntegrationsPage(), scaffold: false, providers: [
+      await a.pump(const MoreAppsPage(), scaffold: false, providers: [
         ChangeNotifierProvider<AppProvider>.value(value: _catalog(apps)),
         ChangeNotifierProvider<AddAppProvider>(create: (_) => InertAddAppProvider()),
       ]);
-      await a.scrollSeries('Open Settings › Integrations and scroll to the apps');
+      await a.scrollSeries('Open Settings › Integrations › More Apps and scroll to the apps');
     },
   ),
   AuditScenario(

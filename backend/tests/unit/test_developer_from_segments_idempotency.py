@@ -253,6 +253,26 @@ def test_from_segments_keeps_transcript_shape_for_integration_sources(
     assert not hasattr(conversation, 'text_source')
 
 
+@pytest.mark.parametrize(
+    'alias, session_id',
+    [('client_session_id', 'a/b'), ('client_conversation_id', 'a/b/c'), ('session_id', '/a'), ('client_id', 'a/')],
+)
+def test_dev_from_segments_rejects_session_paths_before_ingestion(monkeypatch, segment_api_client, alias, session_id):
+    lookup = MagicMock()
+    create = MagicMock()
+    monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lookup)
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', create)
+
+    response = segment_api_client.post(
+        '/v1/dev/user/conversations/from-segments', json={'transcript_segments': [_segment()], alias: session_id}
+    )
+
+    assert response.status_code == 422
+    assert response.json()['detail'][0]['loc'] == ['body', alias]
+    lookup.assert_not_called()
+    create.assert_not_called()
+
+
 @pytest.mark.parametrize('alias', ['client_session_id', 'client_conversation_id', 'session_id', 'client_id'])
 @pytest.mark.parametrize('blank', ['', ' ', '   ', ' \t\n '])
 def test_blank_client_session_id_gets_server_derived_retry_identity(monkeypatch, alias, blank, segment_api_client):
@@ -1292,6 +1312,7 @@ def test_pre_persist_tombstone_check_suppresses_delete_race_winner(monkeypatch):
 
     monkeypatch.setattr('utils.conversations.deleted_upload.assert_account_deletion_permitted', lambda _uid: None)
     monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lookup)
+    monkeypatch.setattr(developer.conversation_tombstones, 'erases_voice_samples', lambda *_ids: False)
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
     persisted = MagicMock()
     purged = []

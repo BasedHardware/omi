@@ -37,7 +37,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get conversationDeleteCloudWarning => '클라우드 사본이 계정과 동기화된 모든 기기에서 삭제됩니다. 실행 취소 시간이 지나면 영구 삭제됩니다.';
 
   @override
-  String get deleteConversationMessage => '관련된 기억, 작업 및 오디오 파일도 삭제됩니다.';
+  String get deleteConversationMessage => '관련 작업, 오디오, 기억도 삭제됩니다. 직접 작성하거나 수정한 기억은 남습니다.';
 
   @override
   String get confirm => '확인';
@@ -1520,7 +1520,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get enterApiKey => 'API 키를 입력하세요';
 
   @override
-  String get storedLocallyNeverShared => '이 휴대폰에 저장돼요. 받아쓰기 제공업체로만 전송돼요.';
+  String get storedLocallyNeverShared => 'API 키는 이 휴대전화에 저장되며 이용 중인 녹취 서비스 제공업체로 전송됩니다.';
 
   @override
   String get host => '호스트';
@@ -9070,6 +9070,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get applyCodeToCurrentPlan => '현재 요금제에 적용';
 
   @override
+  String get monthlyProCodeOnly => '이 코드는 Omi Pro 월간 요금제용입니다.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -9649,7 +9652,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      '끄면 원본 오디오가 Omi로 전송되지 않습니다. 텍스트 변환 결과와 클라우드 기능에 필요한 데이터는 계속 Omi로 전송될 수 있습니다.';
+      '이 옵션을 끄면 사용 중인 제공업체의 전사문과 함께 실시간 오디오 사본을 보내지 않습니다. 음성 질문과 기타 기능은 여전히 Omi에 오디오를 보낼 수 있습니다.';
 
   @override
   String get findDevice => '찾기';
@@ -9874,7 +9877,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => '해당 기억, 작업 및 오디오 파일도 삭제됩니다.';
+  String get deleteConversationsMessage => '관련 작업, 오디오, 기억도 삭제됩니다. 직접 작성하거나 수정한 기억은 남습니다.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -13484,13 +13487,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT 연결';
 
   @override
-  String get connectChatGptStepOpen => 'ChatGPT에서 Omi를 엽니다';
-
-  @override
   String get connectChatGptStepApprove => '\'연결\'을 탭한 다음 Omi에 로그인하세요';
 
   @override
-  String get connectChatGptStepReturn => 'Omi로 돌아오세요';
+  String get connectChatGptStepSend => '미리 입력해 둔 메시지를 보내세요';
 
   @override
   String get openChatGpt => 'ChatGPT 열기';
@@ -13539,11 +13539,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get copyPrompt => '프롬프트 복사';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name 연결됨';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return '$name의 키를 취소할까요?';
   }
@@ -13558,11 +13553,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => '더 많은 액세스 권한이 필요합니다. 다시 연결하여 해결하세요.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name 아직 연결되지 않음';
-  }
 
   @override
   String get summaryNotSummarizedYet => '아직 요약되지 않음';
@@ -13855,7 +13845,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => '요약도 이 iPhone에서 작성됐어요.';
 
   @override
-  String get onDeviceWhyNoSummary => '모든 것을 이 휴대폰에만 보관하도록 설정해서 요약이 없어요.';
+  String get onDeviceWhyNoSummary => '기기에서 만든 녹취록의 요약 기능이 꺼져 있어 요약이 없습니다.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Omi Cloud가 이 요약을 작성한 이유';
@@ -13874,10 +13864,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get onDeviceRedoHint => '화자 분리와 더 높은 정확도를 위해 Omi Pro로 업그레이드하세요';
 
   @override
-  String get onDeviceKeepEverything => '모두 이 휴대폰에 보관';
+  String get onDeviceKeepEverything => '기기에서 만든 녹취록의 요약 건너뛰기';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => '텍스트만, 요약 없음';
+  String get onDeviceKeepEverythingSubtitle =>
+      '기기에서 만든 녹취록은 자동으로 요약되지 않습니다. Omi는 실시간 받아쓰기와 클라우드 동기화로 여전히 오디오를 받을 수 있으며, 채팅하거나 편집할 때 또는 이 설정을 끈 후에 텍스트를 받을 수 있습니다.';
 
   @override
   String get onDeviceAfterLiveHours => '한도에 도달하면';
@@ -14002,23 +13993,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get processingPaused => '처리가 일시 중지되었습니다. 이번 달 한도에 도달했습니다.';
 
   @override
-  String get processingStored => '녹음과 전사 내용이 저장되었습니다. 대기 중인 녹음은 처리를 선택할 때까지 대기합니다.';
+  String get processingStored => '녹음은 나중을 위해 저장됩니다.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration 대기 중 · 지금 처리하면 이번 달 할당량의 약 $percent%를 사용합니다';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return '약 $hours시간의 처리 · 이번 달 할당량의 $percent%.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, 이번 달 시간의 $percent%.';
   }
 
   @override
   String get processingNewestFirst => '남은 할당량에 맞춰 최신 녹음부터 처리합니다. 나머지는 대기 상태로 남습니다.';
-
-  @override
-  String get processingAction => '대기 중인 녹음 처리';
 
   @override
   String get processingProgress => '대기 중인 녹음을 처리하는 중…';
@@ -15065,6 +15048,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Omi 플랜이 시작되지 않았어요. 카드를 업데이트하면 켜집니다.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan 이용을 계속하려면 카드를 업데이트하세요';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan을 다시 이용하려면 카드를 업데이트하세요';
   }
@@ -15914,6 +15902,19 @@ class AppLocalizationsKo extends AppLocalizations {
   String get activityOnThisPhone => '이 휴대폰에만 있음';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '이 휴대전화의 녹음 $count개를 어느 계정에서 만들었는지 확인할 수 없습니다. 녹음은 이 휴대전화에 남아 있습니다.',
+      many: '이 휴대전화의 녹음 $count개를 어느 계정에서 만들었는지 확인할 수 없습니다. 녹음은 이 휴대전화에 남아 있습니다.',
+      few: '이 휴대전화의 녹음 $count개를 어느 계정에서 만들었는지 확인할 수 없습니다. 녹음은 이 휴대전화에 남아 있습니다.',
+      one: '이 휴대전화의 녹음 $count개를 어느 계정에서 만들었는지 확인할 수 없습니다. 녹음은 이 휴대전화에 남아 있습니다.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16025,9 +16026,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingHelpOtherDevices => '다른 기기를 사용하시나요? 지원되는 기기 모두 보기';
 
   @override
-  String get connectAgentChatApps => '채팅 앱';
-
-  @override
   String get connectClaudeTitle => 'Claude 연결';
 
   @override
@@ -16038,6 +16036,30 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => '추가를 누른 다음 연결을 누르고 Omi에 로그인하세요';
+
+  @override
+  String get connectClaudeStepRoutine => '이름을 Omi로 하고 복사된 내용을 붙여넣으세요';
+
+  @override
+  String get connectClaudeStepApi => 'API를 누른 다음 만들기를 누르세요';
+
+  @override
+  String get connectClaudeStepToken => '토큰을 복사하고 돌아와서 붙여넣으세요';
+
+  @override
+  String get connectClaudePasteEmpty => '붙여넣을 내용이 없습니다. 먼저 Claude에서 복사하세요.';
+
+  @override
+  String get connectClaudeTokenMissing => '토큰이 아닙니다. Claude에서 복사한 뒤 여기에 붙여넣으세요.';
+
+  @override
+  String get connectClaudeRejected => 'Claude가 이 토큰을 받아들이지 않았습니다. Claude에서 새로 만들어 붙여넣으세요.';
+
+  @override
+  String get connectClaudeStepLink => '완료를 누르고 API 링크를 복사한 다음 돌아와서 붙여넣으세요';
+
+  @override
+  String get connectClaudeLinkMissing => 'API 링크가 아닙니다. Claude에서 복사한 뒤 여기에 붙여넣으세요.';
 
   @override
   String get connectClaudeOpen => '링크 복사 후 Claude 열기';
@@ -16504,9 +16526,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get connectAgentKeyWhat => '키';
 
   @override
-  String get connectAgentYourAgents => '다른 에이전트';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return '$name의 연결을 끊을까요?';
   }
@@ -16534,6 +16553,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => '기타';
+
+  @override
+  String get moreAgents => '에이전트 더 보기';
+
+  @override
+  String get moreApps => '앱 더 보기';
 
   @override
   String get connectAgentAgents => '에이전트';
@@ -17683,18 +17708,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get leadAgentCopySetupPrompt => '음성 설정 프롬프트 복사';
 
   @override
-  String get leadAgentStatusListening => '리드 · 듣는 중';
-
-  @override
-  String get leadAgentStatusWebhook => '리드 · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => '리드 · 오프라인 대기 중';
-
-  @override
-  String get leadAgentStatusVoiceReady => '음성 준비 완료';
-
-  @override
   String leadAgentSentTo(String name) {
     return '$name에게 전송';
   }
@@ -17977,31 +17990,147 @@ class AppLocalizationsKo extends AppLocalizations {
   String get doubleTapAskOmi => 'Omi에게 질문 (한 번 탭 비활성화)';
 
   @override
-  String get pendantButtonTitle => '펜던트 버튼';
+  String get memoryOnlyYouCanSee => 'Only you can see this';
 
   @override
-  String get pendantButtonOmi => 'Omi(기본값)';
+  String get summaryEditChanged => '요약이 변경되어 수정 내용이 저장되지 않았습니다. 요약을 두 번 탭하면 작성한 텍스트를 볼 수 있습니다.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return '선택 사항이 저장되었지만 $appName에서 아직 작업을 받지 못하고 있습니다.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName에서 업데이트 완료를 확인해 주지 않았습니다. 잠시 기다린 후 다시 시도하여 버전을 확인하세요.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi가 아직 일시정지 상태예요';
+
+  @override
+  String get phoneCallNumberInvalid => '전화번호가 올바르지 않은 것 같습니다. 번호를 확인하거나 국가 코드를 추가해 주세요.';
+
+  @override
+  String get planChangedNowMessage => '새 플랜이 바로 적용되었습니다.';
+
+  @override
+  String get planChangedAfterTrialMessage => '무료 체험은 계속됩니다. 체험이 끝나면 새 플랜이 시작됩니다.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage => '변경이 예약되었습니다! 연간 플랜은 결제 주기가 끝날 때까지 유지되며, 이후 자동으로 월간 플랜으로 전환됩니다.';
+
+  @override
+  String get transcriptLineChanged => '편집하는 동안 이 줄이 변경되었습니다. 다시 열어 수정해 주세요.';
+
+  @override
+  String get aiGenIconFailedSendAgain => '앱이 준비되었지만 아이콘 생성에 실패했습니다. 프롬프트를 다시 보내면 아이콘만 다시 시도합니다.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => '텍스트 변환 실패';
+
+  @override
+  String get tasksLoadFailed => '작업을 불러오지 못했습니다.';
+
+  @override
+  String get couldNotLoadTask => '이 작업을 불러올 수 없습니다';
+
+  @override
+  String get homeLockedProcess => '탭하여 처리';
+
+  @override
+  String get processingLimitReached => '이번 달 한도 도달';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개를 처리할까요?',
+      one: '녹음 $count개를 처리할까요?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '약 $count분',
+      one: '약 $count분',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '약 $hours시간',
+      one: '약 $hours시간',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => '소리 대기 중';
+
+  @override
+  String get agentHandoffNotDelivered => '전달되지 않음';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => '확인되지 않음';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name에 이미 전달되었을 수 있습니다. 다시 요청하기 전에 $name을(를) 확인하세요.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name의 한도에 도달했습니다';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name이(가) 연결되어 있지 않습니다';
+  }
+
+  @override
+  String get agentHandoffDeclined => '보내지 않았습니다. Omi가 직접 할 수 없는 일입니다.';
+
+  @override
+  String get agentHandoffEarlierMessages => '최근 채팅 메시지도 함께 전송됩니다.';
+
+  @override
+  String get agentHandoffIncluded => '이후 요청에 포함되었습니다.';
+
+  @override
+  String get agentHandoffAsksOnce => '다음부터 Omi가 바로 전송하며, 필요하면 최근 메시지도 포함합니다.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '펜던트 버튼에도 Omi 대신 $name이(가) 응답합니다. 연동에서 변경할 수 있습니다.';
+  }
+
+  @override
+  String get pendantButtonTitle => '펜던트 버튼';
 
   @override
   String get pendantButtonOmiDetail => '펜던트 버튼에 응답합니다';
 
   @override
-  String get pendantButtonLiveWebhook => '라이브 · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => '라이브 · 수신 중';
-
-  @override
-  String get pendantButtonQueuing => '준비됨 · 오프라인 대기 중';
+  String pendantButtonPressOnce(String name) {
+    return '한 번 눌러 $name에게 말하기';
+  }
 
   @override
   String get pendantButtonNeedsSetup => '음성 설정 필요';
-
-  @override
-  String get pendantButtonSetUpAgent => '음성용 에이전트 설정…';
-
-  @override
-  String get pendantButtonSetUpHint => '목록에서 에이전트를 탭하여 연결하거나 음성 설정 프롬프트를 복사하세요.';
 
   @override
   String get pendantButtonSendTest => '테스트 보내기';
@@ -18039,4 +18168,24 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => '테스트를 보낼 수 없습니다. 다시 시도하세요.';
+
+  @override
+  String get updatePaymentMethod => '결제 방법 업데이트';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return '확인된 백업이 없는 오디오($duration)는 영구적으로 손실될 수 있습니다.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi에서 모든 데이터를 포함하지 못했습니다. 파일이 공유되지 않았습니다.';
+
+  @override
+  String get exportSaveFailed => '이 기기에서 내보내기를 저장하지 못했습니다. 사용 가능한 저장 공간을 확인하고 다시 시도해 주세요.';
+
+  @override
+  String get syncInvalidFile => 'Omi에서 이 형식의 파일을 업로드하지 못했습니다. 도움이 필요하면 지원팀에 문의해 주세요.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

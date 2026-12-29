@@ -353,6 +353,10 @@
     "Paywall Trial Terms Checkout",
     "Paywall Variant Fallback",
     "Paywall Variant Shown",
+    "Pendant Reconnect Nudge Dismissed",
+    "Pendant Reconnect Nudge Eligible",
+    "Pendant Reconnect Nudge Shown",
+    "Pendant Reconnect Nudge Tapped",
     "Pendant Stop Question Answered",
     "Pendant Stop Question Dismissed",
     "Pendant Stop Question Shown",
@@ -2397,6 +2401,15 @@
    "identified": true,
    "purpose": "debug"
   },
+  "Mobile CV1 Charging Health Daily": {
+   "est_events_per_day": 7750,
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "contracts/analytics/consumers/cv1-charging-health.sql"
+   ],
+   "note": "Use the existing device health daily estimate as an upper bound for observed CV1 days. Default 2% sample."
+  },
   "Mobile Device Health Daily": {
    "est_events_per_day": 7750,
    "identified": true,
@@ -4131,6 +4144,15 @@
    ],
    "note": "Pre-release sizing estimate. At most one event per phone and UTC day, only when a failed recording file is still on the phone."
   },
+  "WAL Refusal Recovery Daily": {
+   "est_events_per_day": 2000,
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/wal-refusal-recovery.sql"
+   ],
+   "note": "Pre-release sizing estimate. At most one event per phone and UTC day, only when the server refused one of its recording files with a 503. Only 2% of people send it, so the number of accounts is an estimate (times 50), and rare cases can be missing entirely."
+  },
   "WAL Reconcile Poll Summary": {
    "est_events_per_day": 177871,
    "identified": true,
@@ -4420,40 +4442,56 @@
    "note": "SCA-3665 Package A (2026-12-16): off the keep list, 2% default sample; zero insights and zero query_log reads. Readers weight by omi_sample_pct."
   },
   "Pendant Reconnect Nudge Eligible": {
-   "est_events_per_day": 500,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
    ],
-   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-28",
+    "reason": "SCA-4816: approved EXP-005 tracking under $10/month for full enrollment and reminder lifecycle coverage."
+   }
   },
   "Pendant Reconnect Nudge Shown": {
-   "est_events_per_day": 250,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
    ],
-   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-28",
+    "reason": "SCA-4816: approved EXP-005 tracking under $10/month for full enrollment and reminder lifecycle coverage."
+   }
   },
   "Pendant Reconnect Nudge Tapped": {
-   "est_events_per_day": 250,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
    ],
-   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-28",
+    "reason": "SCA-4816: approved EXP-005 tracking under $10/month for full enrollment and reminder lifecycle coverage."
+   }
   },
   "Pendant Reconnect Nudge Dismissed": {
-   "est_events_per_day": 250,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
    ],
-   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-28",
+    "reason": "SCA-4816: approved EXP-005 tracking under $10/month for full enrollment and reminder lifecycle coverage."
+   }
   },
   "Pendant Stop Question Shown": {
    "est_events_per_day": 170,
@@ -5541,6 +5579,56 @@
     "date": "2026-12-23",
     "reason": "SCA-6157 (R-20261223-01): waive to 100% sampling for free users until the 10% rollout finishes. Temporary."
    }
+  },
+  "Paused Omi Reminder Enrolled": {
+   "est_events_per_day": 100,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paused-pendant-reminder-presence.sql",
+    "contracts/analytics/consumers/paused-pendant-reminder.hogql"
+   ],
+   "note": "Not started. Pre-launch sizing bound, not a measurement. The default sample supports presence checks only: the readout needs 100%, which needs a keep-list entry and its waiver, before enrolment."
+  },
+  "Paused Omi Reminder Notified": {
+   "est_events_per_day": 50,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paused-pendant-reminder-presence.sql",
+    "contracts/analytics/consumers/paused-pendant-reminder.hogql"
+   ],
+   "note": "Not started. Pre-launch sizing bound, not a measurement. The default sample supports presence checks only: the readout needs 100%, which needs a keep-list entry and its waiver, before enrolment."
+  },
+  "Paused Omi Reminder Tapped": {
+   "est_events_per_day": 25,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paused-pendant-reminder-presence.sql",
+    "contracts/analytics/consumers/paused-pendant-reminder.hogql"
+   ],
+   "note": "Not started. Pre-launch sizing bound, not a measurement. The default sample supports presence checks only: the readout needs 100%, which needs a keep-list entry and its waiver, before enrolment."
+  },
+  "Paused Omi Reminder Resumed": {
+   "est_events_per_day": 100,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paused-pendant-reminder-presence.sql",
+    "contracts/analytics/consumers/paused-pendant-reminder.hogql"
+   ],
+   "note": "Not started. Pre-launch sizing bound, not a measurement. The default sample supports presence checks only: the readout needs 100%, which needs a keep-list entry and its waiver, before enrolment."
+  },
+  "Paused Omi Reminder Recorded": {
+   "est_events_per_day": 100,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paused-pendant-reminder-presence.sql",
+    "contracts/analytics/consumers/paused-pendant-reminder.hogql"
+   ],
+   "note": "Not started. Pre-launch sizing bound, not a measurement. The default sample supports presence checks only: the readout needs 100%, which needs a keep-list entry and its waiver, before enrolment."
   }
  }
 }

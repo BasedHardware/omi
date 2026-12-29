@@ -442,3 +442,9 @@ def test_sync_intake_size_label_never_accepts_arbitrary_input(mock_counter, capl
     assert 'omi_sync_intake outcome=created' in caplog.text
     assert 'not-a-bucket' not in caplog.text
     assert 'projected_size_bucket=' not in caplog.text
+
+
+def test_late_reason_never_logs_arbitrary_input(caplog):
+    with caplog.at_level('INFO', logger='utils.observability.transcription'):
+        record_sync_intake_outcome(created=True, late_audio_reason='unexpected-input')
+    assert caplog.messages == ['omi_sync_intake outcome=created late_audio_reason=unknown']

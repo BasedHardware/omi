@@ -10,10 +10,10 @@ from uuid import uuid4
 
 import pytest
 
-from database import conversation_merge_jobs, conversation_tombstones, conversations
+from database import conversation_batch_purge_jobs, conversation_merge_jobs, conversation_tombstones, conversations
 from database._client import get_firestore_client
 from tests.unit.test_merge_own_audio import RATE, CaptureSegment, Storage, World
-from utils import notification_dispatch
+from utils import cloud_tasks, notification_dispatch
 from utils.batch_pipeline import record_wal_erasure
 from utils.conversations import merge_conversations as merge
 from utils.conversations import merge_conversations_job as coordinator
@@ -48,6 +48,7 @@ def world(monkeypatch, tmp_path):
         pytest.skip('requires a loopback Firestore emulator')
     for name in ('BUCKET_CANONICAL_AUDIO', 'BUCKET_AUDIO_DERIVED'):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')  # Which upload links to read.
     client = Storage(tmp_path / 'objects')
     monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
     monkeypatch.setattr(merge, '_get_storage_client', lambda: client)
@@ -84,3 +85,71 @@ def test_two_merges_in_a_row_keep_and_later_erase_every_audio_file(world):
     assert world.stored(second) == []
     recording = world.documents.document('rec').get().to_dict()
     assert recording['claims'] == [] and recording['v3_audio_purge_pending'] is True
+
+
+FIRST_ERASE_STEPS = (
+    'utils.other.storage.delete_owner_prompt_embedding_cache',
+    'utils.screen_frames.store.delete_conversation_screen_frames',
+    'database.vector_db.delete_transcript_chunk_vectors',
+)
+
+
+@pytest.mark.parametrize('paused', [True, False])
+@pytest.mark.parametrize('order', ['old, new', 'new'])
+def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_moved_it_to(
+    world, monkeypatch, order, paused
+):
+    """x joins s. A merge of s and c into t moves x on, and stops for good before it removes s."""
+    from routers.conversations import erase_accepted_conversation
+
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', str(paused).lower())
+    monkeypatch.setattr(cloud_tasks, 'enqueue_listen_finalization_job', lambda *_args, **_kwargs: None)
+    for name in FIRST_ERASE_STEPS:
+        monkeypatch.setattr(name, lambda *_args: None)
+    world.ordinary('s', (0, 10, 1))
+    world.ordinary('c', (300, 10, 2))
+    world.seed()
+    joined = {'deleted': True, 'discarded': True, 'sync_merged_into': 's', 'sync_batch_session_id': 'session'}
+    world.documents.document('x').set({'id': 'x', **joined})
+    world.documents.document('s').update({'sync_merged_from': ['x']})
+    remove = merge._delete_document
+
+    def stop(uid, cid, merged_into, merge_claim=None):
+        if cid == 's':
+            raise RuntimeError('worker stopped')
+        remove(uid, cid, merged_into, merge_claim)
+
+    job = conversation_merge_jobs.admit(world.uid, ['s', 'c'], False)
+    with monkeypatch.context() as patched:
+        patched.setattr(merge, '_delete_document', stop)
+        asyncio.run(coordinator.run(job['job_id'], job['dispatch_generation']))
+    t = job['merge_target_id']
+    assert world.documents.document('x').get().to_dict()['sync_merged_into'] == t
+    assert world.documents.document(t).get().to_dict()['sync_merged_from'] == ['x']
+
+    uploads = {}
+    for path in ('raw-sync', 'raw-mobile-batch'):
+        for name, says in (('of-x', {'conversation_id': 'x'}), ('both', {'conversation_ids': '["s", "x"]'})):
+            uploads[path, name] = blob = world.bucket.blob(f'{path}/{world.uid}/{name}.opus')
+            blob.metadata = says
+            blob.upload_from_string(b'synthetic audio')
+
+    def delete(cid):
+        conversation_tombstones.accept_deletion(world.uid, cid, expected_exists=True)
+        client = get_firestore_client()
+        ref = conversation_batch_purge_jobs.erasure_job_ref(client, world.uid, cid)
+        generation = int(ref.get().to_dict().get('generation') or 0)
+        return conversation_batch_purge_jobs.run_erasure_job(ref.id, generation, erase=erase_accepted_conversation)
+
+    if order == 'old, new':
+        assert delete('s') == 'erased'
+        assert uploads['raw-sync', 'of-x'].exists() and uploads['raw-mobile-batch', 'of-x'].exists()
+        # x lives on in t, so an original they share stays, with the pause on or off.
+        assert all(uploads[path, 'both'].exists() for path in ('raw-sync', 'raw-mobile-batch'))
+    assert delete(t) == 'erased' and not world.documents.document(t).get().exists
+    if order == 'new':
+        # s still lists x, so x stays and is owed. It goes with s.
+        assert all(blob.exists() for blob in uploads.values())
+        assert delete('s') == 'erased'
+    expected = [('raw-sync', 'both'), ('raw-mobile-batch', 'both')]
+    assert [name for name, blob in uploads.items() if blob.exists()] == expected

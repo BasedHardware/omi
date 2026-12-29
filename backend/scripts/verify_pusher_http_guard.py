@@ -18,27 +18,35 @@ if __package__ in (None, ''):
 from pusher_request_guard import (
     CLUSTER,
     IncompletePodTelemetry,
+    METRIC,
     NAMESPACE,
     PROJECT,
     REGION,
+    SCRAPE_INTERVAL_SECONDS,
     SETTLE_SECONDS,
+    STATUS_CLASSES,
     WINDOW_MINUTES,
     WINDOW_SECONDS,
     WORKLOAD,
     PodCohortError,
     Prometheus,
     http_query,
+    pod_creation_times,
     pod_matcher,
     rollout_template,
     scalar,
     scrape_age,
     selector_for,
     status_counts,
+    status_counts_by_pod,
     vector,
     window_pods,
 )
 
-from pusher_release_receipt import DIGEST_RE, ReceiptError, validate_live_identity
+from pusher_release_receipt import DIGEST_RE, ReceiptError, ReceiptNotReady, validate_live_identity
+
+MAX_COUNTER_WAIT_SECONDS = 5 * 60
+MAX_STARTUP_SECONDS = 2 * MAX_COUNTER_WAIT_SECONDS
 
 
 def restarts_query(pods):
@@ -170,15 +178,45 @@ def container_error_count(project, end, pods):
     return len(entries)
 
 
-def window_end(rollout_completed_at, receipt_recorded_at=None):
-    now = time.time()
+def window_end(rollout_completed_at, receipt, project, serving_identity):
     if rollout_completed_at is None:
-        return int(now) - SETTLE_SECONDS
-    # Start after rollout completion and after the verified template was recorded.
-    recorded = datetime.fromisoformat(receipt_recorded_at).timestamp() if receipt_recorded_at else rollout_completed_at
-    end = int(max(rollout_completed_at, recorded)) + 1 + WINDOW_SECONDS
-    time.sleep(max(0, end + SETTLE_SECONDS - now))
-    return end
+        return int(time.time()) - SETTLE_SECONDS
+
+    recorded = datetime.fromisoformat(receipt['recorded_at']).timestamp()
+    earliest = int(max(rollout_completed_at, recorded)) + 1
+    created = pod_creation_times(receipt['live_identity'])
+    deadline = earliest + MAX_COUNTER_WAIT_SECONDS
+    for offset in range(0, MAX_STARTUP_SECONDS + 1, SCRAPE_INTERVAL_SECONDS):
+        start = earliest + offset
+        # Probe settled instants. GMP can report up before it exports the counters.
+        time.sleep(max(0, start + SETTLE_SECONDS - time.time()))
+        try:
+            identity = serving_identity()
+        except ReceiptNotReady:
+            if start >= deadline:
+                raise
+            continue
+        # Retain pods across scale-downs, including those too new for an earlier start.
+        created.update(pod_creation_times(identity))
+        pods = {pod for pod, timestamp in created.items() if timestamp <= start}
+        expression = f'sum by (pod, status_class) ({METRIC}{{{selector_for(pods)}}})'
+        # Each reader has a 30s deadline, shorter than the interval between probes.
+        counters = status_counts_by_pod(vector(Prometheus(project).query(expression, start)))
+        if counters.keys() - pods:
+            raise PodCohortError('Unexpected Pusher pod in startup counters')
+        missing = {pod for pod in pods if pod not in counters or counters[pod].keys() != STATUS_CLASSES}
+        if missing:
+            # A new replica gets its own discovery time, but cannot extend an
+            # older missing pod's deadline or keep the rollout waiting forever.
+            oldest = min(created[pod] for pod in missing)
+            deadline = max(earliest, oldest) + MAX_COUNTER_WAIT_SECONDS
+            if start >= deadline:
+                break
+            continue
+        end = start + WINDOW_SECONDS
+        time.sleep(max(0, end + SETTLE_SECONDS - time.time()))
+        return end
+    raise PodCohortError('Pusher HTTP counters did not cover every serving pod within the startup deadline')
 
 
 def main() -> int:
@@ -196,11 +234,16 @@ def main() -> int:
     try:
         receipt = json.loads(args.deployment_receipt.read_text()) if args.deployment_receipt else None
         image = '{repository}@{digest}'.format(**receipt['image']) if receipt else None
-        end = window_end(args.rollout_completed_at, receipt and receipt["recorded_at"])
-        identity = read_live_identity(image)
-        template = rollout_template(identity)
-        if receipt and template != rollout_template(receipt.get('live_identity') or {}):
-            raise PodCohortError('Pusher serving pod template changed during the rollout evidence window')
+
+        def serving_identity():
+            identity = read_live_identity(image)
+            template = rollout_template(identity)
+            if receipt and template != rollout_template(receipt.get('live_identity') or {}):
+                raise PodCohortError('Pusher serving pod template changed during the rollout evidence window')
+            return identity
+
+        end = window_end(args.rollout_completed_at, receipt, args.project, serving_identity)
+        identity = serving_identity()
         pods = window_pods(identity, end - WINDOW_SECONDS)
         prometheus = Prometheus(args.project)
         result = run_guard(

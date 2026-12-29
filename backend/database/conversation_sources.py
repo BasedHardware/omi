@@ -5,8 +5,9 @@ import re
 from collections.abc import Mapping
 from typing import TypeVar
 
-from database.conversation_markers import BATCH_READ_SECONDS, deleted_ids
+from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
+from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined
 
 T = TypeVar('T')
 
@@ -82,6 +83,55 @@ def names_a_document(key: str) -> bool:
     return not refused and 0 < len(key.encode()) <= 1500
 
 
+def deletions_carried_out(uid: str, ids: set[str], *, client=None) -> set[str]:
+    """The ids whose owner deleted the conversation for good.
+
+    An id without a record is not one of them, nor is a record that a merge wrote (its words live on in
+    another conversation) or that still waits on a legal hold.
+    """
+    if not uid or not names_a_document(uid):
+        raise ConversationMarkersUnavailable("Invalid owner")
+    keys = sorted(filter(names_a_document, ids))
+    deleted: set[str] = set()
+    if not keys:
+        return deleted
+    try:
+        if client is None:
+            from database._client import get_firestore_client
+
+            client = get_firestore_client()
+        user = client.collection('users').document(uid)
+        for start in range(0, len(keys), 100):
+            markers = client.get_all(
+                [user.collection('deleted_conversations').document(key) for key in keys[start : start + 100]],
+                field_paths=['sync_merged_into', 'kept_by_merge', 'legal_hold_deferred'],
+                timeout=BATCH_READ_SECONDS,
+                retry=FIRESTORE_NO_RETRY,
+            )
+            candidates = []
+            for doc in markers:
+                if not doc.exists:
+                    continue
+                marker = doc.to_dict() or {}
+                if any(marker.get(key) for key in ('sync_merged_into', 'kept_by_merge', 'legal_hold_deferred')):
+                    continue
+                candidates.append(user.collection('conversations').document(doc.id))
+            # A marker alone proves intent. Until the raw row is gone or retired it still backs shared rows.
+            if candidates:
+                for row in client.get_all(
+                    candidates,
+                    field_paths=['deleted', 'sync_merged_into'],
+                    timeout=BATCH_READ_SECONDS,
+                    retry=FIRESTORE_NO_RETRY,
+                ):
+                    data = row.to_dict() or {}
+                    if not row.exists or (data.get('deleted') is True and not data.get('sync_merged_into')):
+                        deleted.add(row.id)
+    except Exception as exc:
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+    return deleted
+
+
 def _tool_call_ids(row):
     """Ids a Mac tool call mentions. Some belong to a memory or a task."""
     for container in _block_containers(row):
@@ -94,7 +144,6 @@ def _tool_call_ids(row):
 
 def memory_conversation_ids(row):
     memory = getattr(row, 'memory', row)
-    yield _field(memory, 'source_conversation_id')
     for container in _block_containers(memory):
         for block in container['content_blocks']:
             yield _block_source(block)
@@ -110,6 +159,7 @@ def memory_conversation_ids(row):
     for item in (memory, _field(memory, 'candidate')):
         if item is None:
             continue
+        yield _field(item, 'source_conversation_id')
         yield from _evidence_sources(item)
         for key in ('evidence', 'evidence_set'):
             entries = _field(item, key) or ()
@@ -205,13 +255,16 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
         merged_into = set()
         refs = [conversations.document(key) for key in ids]
         rows = client.get_all(
-            refs, field_paths=['deleted', 'sync_merged_into'], timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY
+            refs,
+            field_paths=['deleted', 'sync_merged_into', QUARANTINE_FIELD, 'home_hidden_reason'],
+            timeout=BATCH_READ_SECONDS,
+            retry=FIRESTORE_NO_RETRY,
         )
         for doc in rows:
             row = (doc.to_dict() if doc.exists else None) or {}
             if row.get('sync_merged_into'):
                 merged_into.add(row['sync_merged_into'])
-            elif row.get('deleted') or (not doc.exists and doc.id in required):
+            elif row.get('deleted') or is_pre_pairing_quarantined(row) or (not doc.exists and doc.id in required):
                 return True
         required |= merged_into
         ids = merged_into - seen

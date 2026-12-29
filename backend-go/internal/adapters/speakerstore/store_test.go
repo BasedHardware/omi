@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
+	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -80,6 +81,9 @@ func expect(t *testing.T, got *httptest.ResponseRecorder, status int, body strin
 func TestPromptTransactionsAndEvent(t *testing.T) {
 	b := docstoretest.Open(t)
 	store := New(b.Store, true)
+	store.StageConversation = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, m map[string]any, _ time.Time) error {
+		return tx.Update(ref, m)
+	}
 	issued := fields{"prompt_id": "p1", "evidence_id": "e1", "speaker_id": 2, "segment_ids": []string{"a", "b"}, "unrelated": "preserve"}
 	path := ownerPath + "/conversations/recent"
 	seed(t, b, path, fields{"created_at": frozenTime().Add(-time.Hour), "discarded": false, confirmationField: issued})
@@ -191,6 +195,7 @@ func TestIgnoredVoicesVisibilityOrderAndCap(t *testing.T) {
 	}
 	hidden := map[string]fields{
 		"deleted": {"deleted": true}, "discarded": {"discarded": true}, "recording": {"recording": true},
+		"early":  {"pre_pairing_quarantined": true, "user_title": "x"},
 		"failed": {"status": "failed"}, "dream": {"dream_duplicate_of": "other"}, "floor": {"status": "completed", "summary_blocked_reason": "content_below_floor"},
 	}
 	for label, row := range hidden {
@@ -415,7 +420,7 @@ func TestTenantRelativeReads(t *testing.T) {
 	if err != nil || !settings.PromptsEnabled {
 		t.Fatalf("settings = %+v, err = %v", settings, err)
 	}
-	voices, err := store.IgnoredVoices(t.Context(), call, frozenTime())
+	voices, err := store.IgnoredVoices(t.Context(), call, frozenTime(), "", "")
 	if err != nil || len(voices) != 0 {
 		t.Fatalf("voices = %+v, err = %v", voices, err)
 	}

@@ -2,6 +2,17 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Batch vendor preference
+
+`BATCH_VENDOR_PAID_SONIOX_FIRST_ENABLED` defaults on. Within the vendor cohort, a current paid plan
+(including trials and cancelled plans still in period) prefers healthy, primary-capable Soniox when
+Parakeet cannot serve the language. Admission uses the subscription from the existing authorization.
+The preference requires a catalog paid plan, explicit active, trialing or inactive status and an open
+paid period. A promo grant alone or a legacy row missing status keeps the base route.
+Free or unknown owners and the literal value `false` keep upload table order and native defaults
+(Modulate for unsupported declarations except Hebrew, with explicit Finish retaining its own policy).
+GPU routing and provider-stage retry limits are unchanged. See the [rollout and rollback](changes/2026-12-28-paid-soniox-first.md).
+
 ## Dev GPU feed replay
 
 The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).

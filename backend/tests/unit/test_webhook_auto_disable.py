@@ -321,6 +321,7 @@ class TestDevWebhookAutoDisable:
                 "https://example.com/webhook",
                 json={"hello": "world"},
                 retry_delays=(0.1, 0.2),
+                dlq_uid="uid-1",
             )
 
         assert response.status_code == 200
@@ -399,6 +400,7 @@ class TestDevWebhookAutoDisable:
                 "https://example.com/webhook",
                 json={"hello": "world"},
                 retry_delays=(0.1, 0.2),
+                dlq_uid="uid-1",
             )
 
         assert response.status_code == 200
@@ -1856,7 +1858,7 @@ class TestDevWebhookIntegrationPaths:
 
     @pytest.fixture(autouse=True)
     def _stub_webhook_db_lookups(self, monkeypatch):
-        monkeypatch.setattr("utils.webhooks.deleted_ids", lambda uid, ids: set())
+        monkeypatch.setattr("utils.webhooks.as_sent", lambda uid, conversation: conversation)
         monkeypatch.setattr("utils.webhooks.user_webhook_status_db", MagicMock(return_value=True))
         monkeypatch.setattr("utils.webhooks.get_user_webhook_db", MagicMock(return_value="https://example.com/webhook"))
         monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [(2, 1, 6, "", ("8.8.8.8", 0))])

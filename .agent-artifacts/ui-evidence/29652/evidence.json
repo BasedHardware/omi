@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-transcription-settings.png",
+      "platform": "mobile-ios",
+      "description": "Migrated OpenAI Transcribe configuration.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-transcription-picker.png",
+      "platform": "mobile-ios",
+      "description": "OpenAI Transcribe and the separate diarization choice.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

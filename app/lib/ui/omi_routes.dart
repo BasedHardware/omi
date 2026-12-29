@@ -53,6 +53,30 @@ Route<T> omiPageRoute<T>({
   }
 }
 
+/// Covers a page that embeds a Superwall view on iOS. The plugin reloads the view when it leaves the
+/// window, which an opaque route causes: the reader's place in it is lost and the SDK counts another
+/// presentation. This route keeps the page below on stage, with the Cupertino transition and back swipe.
+class OmiSuperwallCoverRoute<T> extends PageRoute<T> with CupertinoRouteTransitionMixin<T> {
+  OmiSuperwallCoverRoute({required this.builder});
+
+  final WidgetBuilder builder;
+
+  @override
+  String? get title => null;
+
+  @override
+  bool get maintainState => true;
+
+  @override
+  bool get opaque => false;
+
+  @override
+  Widget buildContent(BuildContext context) => builder(context);
+
+  @override
+  DelegatedTransitionBuilder? get delegatedTransition => CupertinoPageTransition.delegatedTransition;
+}
+
 class _OmiCupertinoPageRoute<T> extends CupertinoPageRoute<T> with OmiPaneRoute<T> {
   _OmiCupertinoPageRoute({
     required super.builder,
@@ -72,6 +96,9 @@ class _OmiCupertinoPageRoute<T> extends CupertinoPageRoute<T> with OmiPaneRoute<
 
   @override
   Object? get paneKey => page?.paneKey;
+
+  @override
+  bool get sideRail => page?.sideRail ?? false;
 }
 
 class _OmiMaterialPageRoute<T> extends MaterialPageRoute<T> with OmiPaneRoute<T> {
@@ -93,4 +120,7 @@ class _OmiMaterialPageRoute<T> extends MaterialPageRoute<T> with OmiPaneRoute<T>
 
   @override
   Object? get paneKey => page?.paneKey;
+
+  @override
+  bool get sideRail => page?.sideRail ?? false;
 }

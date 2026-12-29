@@ -180,6 +180,28 @@ class TaskIntegrationStatus(BaseModel):
     app_key: str
     connected: bool
 
+    # Where tasks go. Null means nothing is chosen, so an app that needs one cannot receive tasks.
+    workspace_gid: Optional[str] = None
+    project_gid: Optional[str] = None
+    team_id: Optional[str] = None
+    space_id: Optional[str] = None
+    list_id: Optional[str] = None
+    default_list_id: Optional[str] = None
+
+
+DESTINATION_ID_FIELDS = tuple(
+    name for name in TaskIntegrationStatus.model_fields if name not in ('app_key', 'connected')
+)
+
+
+def _task_integration_status(app_key: str, stored: Dict[str, Any]) -> TaskIntegrationStatus:
+    ids = {name: stored.get(name) for name in DESTINATION_ID_FIELDS}
+    return TaskIntegrationStatus(
+        app_key=app_key,
+        connected=bool(stored.get('connected')),
+        **{name: value for name, value in ids.items() if value and isinstance(value, str)},
+    )
+
 
 class TaskIntegrationsResponse(BaseModel):
     """Response containing all task integrations"""
@@ -235,7 +257,7 @@ def get_task_integrations(uid: str = Depends(auth.get_current_user_uid)):
     """Get all task integration connections for the current user."""
     stored_integrations = users_db.get_task_integrations(uid)
     integrations = {
-        app_key: TaskIntegrationStatus(app_key=app_key, connected=bool(value.get('connected')))
+        app_key: _task_integration_status(app_key, value)
         for app_key, value in stored_integrations.items()
         if isinstance(value, dict)
     }
@@ -269,7 +291,12 @@ def save_task_integration(app_key: str, data: TaskIntegrationData, uid: str = De
         if field in data.model_fields_set and getattr(data, field) is None:
             integration_data[field] = firestore.DELETE_FIELD
 
-    users_db.set_task_integration(uid, app_key, integration_data)
+    try:
+        saved = users_db.set_task_integration(uid, app_key, integration_data)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if not saved:
+        raise HTTPException(status_code=404, detail="Task integration not found")
 
     return {"status": "ok", "app_key": app_key}
 

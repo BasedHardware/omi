@@ -22,7 +22,6 @@ import database.notifications as notification_db
 import database.redis_db as redis_db
 from database.redis_db import release_daily_summary_lock, try_acquire_daily_summary_lock
 from models.notification_message import NotificationMessage
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import mass_sends
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.summary_selection import select_primary_summary
@@ -59,6 +58,17 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def local_day_start(display_date, user_tz):
+    """Use the first midnight on a fold, keeping pytz's forward resolution for gaps."""
+    midnight = datetime.combine(display_date, time.min)
+    try:
+        return user_tz.localize(midnight, is_dst=None)
+    except pytz.AmbiguousTimeError:
+        return min(user_tz.localize(midnight, is_dst=True), user_tz.localize(midnight, is_dst=False))
+    except pytz.NonExistentTimeError:
+        return user_tz.localize(midnight)
+
+
 def local_day_bounds_utc(display_date, tz_name: Optional[str]):
     """Midnight-to-midnight of ``display_date`` in the user's timezone, as UTC datetimes.
 
@@ -67,7 +77,7 @@ def local_day_bounds_utc(display_date, tz_name: Optional[str]):
     if tz_name:
         try:
             user_tz = pytz.timezone(tz_name)
-            start_of_day = user_tz.localize(datetime.combine(display_date, time.min))
+            start_of_day = local_day_start(display_date, user_tz)
             end_of_day = user_tz.localize(datetime.combine(display_date, time.max))
             return start_of_day.astimezone(pytz.utc), end_of_day.astimezone(pytz.utc)
         except Exception as e:
@@ -206,14 +216,14 @@ def _generate_and_store_daily_summary(
             )
         else:
             conversations_data = conversations_db.get_conversations(
-                uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+                uid,
+                limit=recap_window.MAX_ROWS,
+                start_date=start_date_utc,
+                end_date=end_date_utc,
+                date_field='started_at',
             )
-        conversations_data = [
-            convo_data
-            for convo_data in (conversations_data or [])
-            if not convo_data.get('v3_quiet_repair') and not is_pre_pairing_quarantined(convo_data)
-        ]
-        if not conversations_data or len(conversations_data) == 0:
+            conversations_data = recap_window.as_shown(uid, conversations_data or [])
+        if not conversations_data:
             release_daily_summary_lock(uid, date_str)
             return None, False, _DECLINE_NO_CONVERSATIONS
 
@@ -824,12 +834,16 @@ async def _get_users_for_daily_summary(
 
 
 def _get_timezones_grouped_by_hour(at: Optional[datetime] = None) -> Dict[int, List[str]]:
-    """Group all timezones by their current local hour."""
+    """Also admit a skipped local hour on the first quarter after a forward jump."""
     now = at if at is not None else datetime.now(pytz.utc)
     timezones_by_hour: Dict[int, List[str]] = {}
+    previous = now - timedelta(minutes=15)
     for tz_name in pytz.all_timezones:
         tz = pytz.timezone(tz_name)
         current_hour = now.astimezone(tz).hour
+        previous_hour = previous.astimezone(tz).hour
+        if (current_hour - previous_hour) % 24 == 2:
+            timezones_by_hour.setdefault((previous_hour + 1) % 24, []).append(tz_name)
         if current_hour not in timezones_by_hour:
             timezones_by_hour[current_hour] = []
         timezones_by_hour[current_hour].append(tz_name)

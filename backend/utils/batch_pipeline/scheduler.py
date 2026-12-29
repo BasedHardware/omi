@@ -211,9 +211,6 @@ def _prefer_merge_head(
     try:
         for linked in (previous, head):
             tx.check_privacy(linked['owner_id'], job_privacy_conversation_ids(linked), linked.get('privacy_generation'))
-            check_journal = getattr(tx, 'check_journal', None)  # PullTransaction; see check_unit_privacy
-            if check_journal is not None:
-                check_journal(linked['owner_id'], linked.get('journal_generation'))
         if not stage_in_transaction(
             tx, head, 'scheduler', observations=observations, candidates=candidates
         ).head_priority:

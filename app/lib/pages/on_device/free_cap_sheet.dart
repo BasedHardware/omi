@@ -90,6 +90,7 @@ FreeCapOffer? freeCapUpgradeOffer(
 }) {
   final sub = usage.subscription?.subscription;
   if (sub == null ||
+      usage.codePending ||
       sub.plan.isPaid ||
       sub.plan.isUnknown ||
       sub.cancelAtPeriodEnd ||

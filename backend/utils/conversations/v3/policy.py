@@ -8,8 +8,9 @@ from config import historical_tier
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
+from utils.conversations.v3 import OWNER_DELETED
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
-from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
+from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS, MIN_TASK_WORDS, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.summary_quality import content_units
 
@@ -17,6 +18,37 @@ from utils.summary_quality import content_units
 ROTATION_PAUSE_SECONDS = 1.5
 LIVE_SUMMARY_FIELD = 'v3_live_summary'
 LIVE_TITLE_STATE = 'v3_live_title_state'
+EARLY_NAME = 'v3_early_name'
+QUIET_SECONDS = 60
+NAME_EXCLUSIONS = (
+    'deleted',
+    'is_deleted',
+    OWNER_DELETED,
+    'discarded',
+    'is_locked',
+    'backfilled',
+    'imported',
+    'sync_merged_into',
+    'home_hidden',
+    'hidden',
+    'home_content_invalidated',
+    'v3_audio_erased',
+    'v3_recording_text_erased',
+    'v3_silent_recovery',
+)
+NAME_SOURCE_FIELDS = [
+    *NAME_EXCLUSIONS,
+    'recording',
+    'processing_tier',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'data_protection_level',
+    'v3_manual_end',
+    'v3_manual_end_requested',
+    'v3_pending',
+    'sync_content_revision',
+    'v3_speech_landed_at',
+]
 # Reliability experiment end_open_conversation: True on a user-ended conversation the builder wrote from
 # its End's live words alone (utils/conversations/v3/end_record.py), until its first stored speech lands.
 END_RECORD = 'v3_end_record'
@@ -101,29 +133,89 @@ def needs_open_reconcile(row, *, promote_llm=False):
     )
 
 
+def name_allowed(row):
+    return (
+        not historical_tier.is_historical(row)
+        and not is_pre_pairing_quarantined(row)
+        and row.get('data_protection_level') not in {'private', 'e2ee'}
+        and not any(row.get(field) for field in NAME_EXCLUSIONS)
+    )
+
+
 def live_title_candidate(row):
     return (
         row.get('v3_derived') is True
-        and not historical_tier.is_historical(row)
-        and not is_pre_pairing_quarantined(row)
+        and name_allowed(row)
         and row.get('status') == 'in_progress'
         and row.get('tile_state') == 'live'
-        and row.get('data_protection_level') not in {'private', 'e2ee'}
-        and not any(
-            row.get(field)
-            for field in (
-                'deleted',
-                'discarded',
-                'is_locked',
-                'backfilled',
-                'title_locked',
-                'home_content_invalidated',
-                'home_hidden',
-            )
-        )
+        and not row.get('recording')
+        and not row.get('manual_end')
+        and not row.get('title_locked')
         and not str(row.get('user_title') or '').strip()
-        and not str((row.get('structured') or {}).get('title') or '').strip()
+        and (
+            row.get(LIVE_TITLE_STATE) == 'published'
+            or not str((row.get('structured') or {}).get('title') or '').strip()
+        )
     )
+
+
+def name_input(segments):
+    """Count the projected words once per timed line, including unspaced scripts."""
+    lines = {}
+    for segment in segments:
+        text = (segment.get('text') or '').strip()
+        if text:
+            key = (segment.get('start') or 0, segment.get('end') or 0, text)
+            lines[key] = text
+    transcript = '\n'.join(lines[k] for k in sorted(lines))
+    return transcript, text_word_count(transcript)
+
+
+def name_due(words, named):
+    """Name again once speech grew by half since the last saved name, and by the word minimum.
+
+    Every name reads the whole conversation, so naming on each small addition pays for it many times over.
+    """
+    return words - named >= max(MIN_TASK_WORDS, named / 2)
+
+
+def quiet_deadline(row):
+    return math.ceil(row['finished_at'].timestamp()) + QUIET_SECONDS
+
+
+def plan_name(row, recordings=None):
+    """Keep the first wake across appends. Only its handler can move it later."""
+    state = row.get(EARLY_NAME) or {}
+    revision = row.get('sync_content_revision')
+    if not live_title_candidate(row) or not revision or not isinstance(row.get('finished_at'), datetime):
+        return
+    covered = state.get('covered') == revision
+    if not covered and (state.get('attempt') or [None])[0] == revision:
+        return
+    if not state.get('words') and name_input(row.get('transcript_segments') or [])[1] < MIN_TASK_WORDS:
+        return
+    state = state.copy()
+    if not covered:
+        state.setdefault('wake', [revision, max(quiet_deadline(row), state.get('after', 0) + 1)])
+    if recordings is not None:
+        # A pending source can be waiting for its close deadline. Compare the actual speech instead.
+        state['sources'] = [
+            (
+                {k: recordings[rid].get(k) for k in ('sync_content_revision', 'v3_speech_landed_at')}
+                if rid in recordings
+                else None
+            )
+            for rid in row['v3_recording_ids']
+        ]
+    row[EARLY_NAME] = state
+
+
+def closed_name(state):
+    """A finished card keeps when its name was due and when it came. A wake that came due unanswered counts too."""
+    kept = {k: v for k, v in state.items() if k in ('first_due', 'first_at')}
+    if state.get('wake') and state['wake'][1] <= datetime.now(timezone.utc).timestamp():
+        kept.setdefault('first_due', state['wake'][1])
+    return kept
 
 
 def live_summary_target(row):
@@ -316,6 +408,7 @@ def builder_eligible(row):
         row
         and row.get('recording')
         and not row.get('deleted')
+        and not row.get(OWNER_DELETED)
         and not row.get('discarded')
         and not row.get('sync_merged_into')
         and row.get('data_protection_level') != 'private'

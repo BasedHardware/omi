@@ -39,9 +39,9 @@ func TestPrivacyPollPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	pgtest.CheckPlan(t, s.pool, "page", publicationPageSQL, now, "", "", time.Time{}, now)
+	pgtest.CheckPlan(t, s.pool, "page", publicationPageSQL, PublicationCursor{}.args(now)...)
 	pgtest.CheckPlan(t, s.pool, "purge", purgeDueSQL)
-	pgtest.CheckPlan(t, s.pool, "refresh", refreshOwnersSQL, int64(3))
+	pgtest.CheckPlan(t, s.pool, "refresh", refreshOwnersSQL, int64(3), s.locked.From, s.locked.Until)
 }
 
 func TestPurgeChunksPlan(t *testing.T) {

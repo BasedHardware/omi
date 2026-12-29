@@ -3,10 +3,11 @@
 from copy import deepcopy
 import json
 import os
+from typing import Any
 
 import pytest
 
-from routers.listen import receiver, transcripts
+from routers.listen import transcripts
 from database import conversations as db
 from utils.manual_speaker_assignments import acknowledged_teaching, apply_manual_assignments, teaching_segment_ids
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -14,7 +15,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
 
-def _flush_processor(host):
+def _flush_processor(host) -> Any:
     from types import SimpleNamespace
     from routers.listen.transcripts import TranscriptProcessor
 
@@ -57,7 +58,7 @@ def world(monkeypatch):
 def read(world):
     store, path, _ = world
     raw = deepcopy(store.rows[path])
-    raw['transcript_segments'] = db._decode_transcript_segments_strict(
+    raw['transcript_segments'] = db.decode_transcript_segments_verified(
         'u', raw['transcript_segments'], raw.get('transcript_segments_compressed', False)
     )
     raw['manual_speaker_assignments'] = db.decode_manual_speaker_assignments(
@@ -70,7 +71,7 @@ def test_selected_edit_survives_stale_snapshot_and_preserves_append(world):
     store, path, stale = world
     appended = dict(stale[1], id='later', start=2, end=3)
     store.rows[path]['transcript_segments'].append(appended)
-    raw, ids, removed, before = db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['s1'])
+    raw, ids, removed, _ = db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['s1'])
     assert ids == ['s1'] and removed == ['sample']
     assert len(raw['transcript_segments']) == 3
     assert raw['manual_speaker_assignments']['segments']['s1']['person_id'] == 'new'
@@ -124,7 +125,8 @@ def test_invalid_selection_is_atomic(world, selector, error):
 def test_legacy_completed_index_and_missing_person(world):
     world[0].rows[world[1]]['status'] = 'completed'
     world[0].rows[world[1]]['transcript_segments'][0].pop('id')
-    raw, ids, *_ = db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['#index:0'])
+    raw, ids, _, before = db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['#index:0'])
+    assert before[0]['is_user'] and before[0]['id'] == ids[0]
     assert ids[0] and raw['transcript_segments'][0]['person_id'] == 'new'
     with pytest.raises(LookupError):
         db.assign_conversation_speaker('u', 'c', person_id='foreign', segment_index=0)
@@ -221,7 +223,9 @@ def test_silent_flush_retries_dirty_write_and_publishes_acknowledged_identity(wo
             )
         )
         processor.cache = SimpleNamespace(
-            get=AsyncMock(return_value=snapshot), protection_level='standard', update_segments=lambda segments: None
+            get=AsyncMock(return_value=snapshot),
+            protection_level='standard',
+            update_segments=lambda conversation_id, segments: None,
         )
         processor._deliver_segments = AsyncMock()
         with patch.object(
@@ -281,7 +285,9 @@ def test_interleaved_flush_retries_newer_speaker_decision(monkeypatch):
             persistence=SimpleNamespace(call=persist),
         )
         processor = _flush_processor(host)
-        processor.cache = SimpleNamespace(get=load, protection_level='standard', update_segments=lambda _s: None)
+        processor.cache = SimpleNamespace(
+            get=load, protection_level='standard', update_segments=lambda conversation_id, segments: None
+        )
         monkeypatch.setattr(
             transcripts,
             'deserialize_conversation',
@@ -344,7 +350,9 @@ def test_silence_flush_payload_is_proportional_to_changed_identities():
             )
         )
         processor.cache = SimpleNamespace(
-            get=AsyncMock(return_value=raw), protection_level='standard', update_segments=lambda items: None
+            get=AsyncMock(return_value=raw),
+            protection_level='standard',
+            update_segments=lambda conversation_id, segments: None,
         )
         processor._deliver_segments = AsyncMock()
         with patch.object(
@@ -369,11 +377,8 @@ def test_socket_cannot_teach_without_persisted_manual_receipt(world):
     from routers.listen.receiver import ListenReceiver
 
     async def exercise():
-        receiver = object.__new__(ListenReceiver)
+        receiver: Any = object.__new__(ListenReceiver)
         sent = []
-
-        async def spawn_task(coro, **kwargs):
-            await coro
 
         tasks = []
 
@@ -428,11 +433,12 @@ def test_locked_conversation_and_all_selectors_invalidate_through_real_owner(wor
     with pytest.raises(PermissionError):
         db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['s1'])
     store.rows[path]['is_locked'] = False
-    for kwargs in (
+    selectors: tuple[dict[str, Any], ...] = (
         dict(segment_index=0),
         dict(segment_ids=['s1']),
         dict(speaker_id=4),
-    ):
+    )
+    for kwargs in selectors:
         store.rows[path]['client_processing'] = {'structure': {'title': 'old'}}
         db.assign_conversation_speaker('u', 'c', person_id='new', **kwargs)
         assert store.rows[path]['client_processing'] is db.firestore.DELETE_FIELD
@@ -508,7 +514,7 @@ def test_enhanced_receipt_has_no_plaintext_person_id(world):
 
 def test_speaker_wide_teaching_candidates_are_longest_first_and_bounded():
     durations = [1.0, 9.0, 3.0, 7.0, 2.0, 4.0]
-    segments = [
+    segments: list[dict[str, Any]] = [
         dict(
             id=f's{i}',
             speaker='SPEAKER_00',
@@ -601,7 +607,7 @@ def test_reviewed_evidence_is_retracted_for_every_positive_source(world, source,
 
 
 def test_range_assignment_preserves_history_and_future_cluster_segments(world):
-    store, path, segments = world
+    _, _, segments = world
     # First label the cluster; a range correction must cover only the second segment.
     db.assign_conversation_speaker('u', 'c', person_id='old', speaker_id=4)
     raw, ids, *_ = db.assign_conversation_speaker('u', 'c', person_id='new', speaker_id=4, time_range=(1, 2))
@@ -670,7 +676,7 @@ def _matcher_with_manual_mapping():
 
     from routers.listen.speakers import SpeakerMatcher
 
-    matcher = SpeakerMatcher(_NS())
+    matcher: Any = SpeakerMatcher(_NS())
     matcher.speaker_to_person[4] = ('old', 'Old Name')
     matcher._mapping_origin[4] = 'manual'
     matcher.voice_candidates[4] = ['p9']
@@ -693,7 +699,7 @@ def test_socket_rejection_clears_speaker_wide_inference_map(world):
     from routers.listen.receiver import ListenReceiver
 
     async def exercise():
-        receiver = object.__new__(ListenReceiver)
+        receiver: Any = object.__new__(ListenReceiver)
 
         def spawn_task(coro, **kwargs):
             raise AssertionError('no task may spawn for a rejection')
@@ -751,7 +757,7 @@ def test_socket_rejection_clears_per_segment_assignments(world):
         # s0 belongs to speaker 4 but is NOT in the payload below: its
         # pre-existing per-segment mapping must still retire with the voice.
         matcher.segment_assignments = {'s0': 'old', 'unrelated': 'keep'}
-        receiver = object.__new__(ListenReceiver)
+        receiver: Any = object.__new__(ListenReceiver)
 
         receiver.host = SimpleNamespace(
             state=SimpleNamespace(current_conversation_id='c', speaker_map_dirty=False),

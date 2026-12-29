@@ -52,6 +52,7 @@ def fakes(monkeypatch):
 
     monkeypatch.setattr(notif.conversations_db, 'get_conversations', index)
     monkeypatch.setattr(notif.conversations_db, 'get_conversations_by_id', lambda uid, ids: [{'id': i} for i in ids])
+    monkeypatch.setattr(notif.recap_window, 'app_cards', lambda _uid, rows: rows)
     monkeypatch.setattr(notif, 'deserialize_conversations', lambda rows: [_Convo(r['id'], previous_end) for r in rows])
     generated = []
 

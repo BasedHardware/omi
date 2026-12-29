@@ -95,6 +95,33 @@ void main() {
     await expectNoPartialFiles();
   });
 
+  test('an explicit false footer split across chunks never replaces an existing archive', () async {
+    await File(filePath).writeAsString('previous export');
+    final failures = <ExportDownloadFailure>[];
+    final result = await exportUserDataToFile(
+      filePath,
+      onFailure: failures.add,
+      request: () async => _response(_chunks(['{"profile": {},\n  "export_complete": fa', 'lse\n}', '\n'])),
+    );
+
+    expect(result, isNull);
+    expect(failures, [ExportDownloadFailure.incomplete]);
+    expect(await File(filePath).readAsString(), 'previous export');
+    await expectNoPartialFiles();
+  });
+
+  test('a missing destination directory reports storage failure', () async {
+    final failures = <ExportDownloadFailure>[];
+    final result = await exportUserDataToFile(
+      '${tempDir.path}/missing/omi-export.json',
+      onFailure: failures.add,
+      request: () async => _response(_chunks(['{"profile": {}$_suffix'])),
+    );
+
+    expect(result, isNull);
+    expect(failures, [ExportDownloadFailure.storage]);
+  });
+
   test('returns null on a silently truncated 200 without the marker', () async {
     final result = await exportUserDataToFile(
       filePath,
@@ -121,8 +148,10 @@ void main() {
 
   test('returns null when the stream stalls past the idle timeout', () async {
     final controller = StreamController<List<int>>();
+    final failures = <ExportDownloadFailure>[];
     final result = await exportUserDataToFile(
       filePath,
+      onFailure: failures.add,
       idleTimeout: const Duration(milliseconds: 100),
       request: () async {
         controller.add(utf8.encode('{\n  "profile": '));
@@ -131,6 +160,7 @@ void main() {
     );
 
     expect(result, isNull);
+    expect(failures, [ExportDownloadFailure.connection]);
     await expectNoPartialFiles();
     await controller.close();
   });

@@ -996,7 +996,8 @@ def test_the_claim_is_one_atomic_set_that_lasts_the_gap(monkeypatch: pytest.Monk
     assert push.claims.claim_account(UID, 604800) is True
     assert push.claims.claim_account(UID, 604800) is False
     assert push.claims.account_claimed(UID) is True
-    assert fake.calls[0] == ('set', f'users:{UID}:silent_device_push', '1', True, 604800)
+    name, key, _token, nx, ex = fake.calls[0]
+    assert (name, key, nx, ex) == ('set', f'users:{UID}:silent_device_push', True, 604800)
     assert int(push.MIN_GAP.total_seconds()) == 604800
 
 

@@ -86,7 +86,7 @@ func TestDeletedConversations(t *testing.T) {
 func TestNewestDeletion(t *testing.T) {
 	b := open(t)
 	store, reads := meteredStore(t, b)
-	newest := func() (paths []string) {
+	newest := func(want int) (paths []string) {
 		t.Helper()
 		clear(reads)
 		err := store.ReadTenant(t.Context(), &alive{tenant: "owner"}, func(tx docstore.TenantReadTx) error {
@@ -100,29 +100,53 @@ func TestNewestDeletion(t *testing.T) {
 		for _, count := range reads {
 			total += count
 		}
-		if err != nil || total != 2 {
-			t.Errorf("reads %v, err %v", reads, err)
+		if err != nil || total != want {
+			t.Errorf("reads %v, want %d, err %v", reads, want, err)
 		}
 		return paths
 	}
 	day := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
-	mark := func(owner, id string, at time.Time) {
+	mark := func(owner, id string, at time.Time, fields map[string]any) {
 		t.Helper()
-		if _, err := b.Raw.Doc("users/"+owner+"/deleted_conversations/"+id).Set(t.Context(), map[string]any{"deleted_at": at}); err != nil {
+		row := map[string]any{"deleted_at": at}
+		maps.Copy(row, fields)
+		if _, err := b.Raw.Doc("users/"+owner+"/deleted_conversations/"+id).Set(t.Context(), row); err != nil {
 			t.Fatal(err)
 		}
 	}
-	mark("other", "foreign", day.Add(time.Hour))
-	if got := newest(); got != nil {
+	mark("other", "foreign", day.Add(time.Hour), nil)
+	if got := newest(2); got != nil {
 		t.Errorf("no deletion: %v", got)
 	}
-	mark("owner", "a-newest", day)
-	mark("owner", "b-newest", day)
-	mark("owner", "z-older", day.Add(-time.Hour))
-	// Equal times follow the field's direction, as the index of deleted_at alone stores them.
-	if got, want := newest(), []string{"users/owner/deleted_conversations/b-newest"}; !slices.Equal(got, want) {
-		t.Errorf("newest = %v, want %v", got, want)
+	mark("owner", "merge", day.Add(time.Hour), map[string]any{"kept_by_merge": true})
+	mark("owner", "smart-merge", day.Add(time.Hour), map[string]any{"sync_merged_into": "target"})
+	if got := newest(3); got != nil {
+		t.Errorf("only merges: %v", got)
 	}
+	mark("owner", "a-newest", day, nil)
+	mark("owner", "b-newest", day, nil)
+	mark("owner", "z-older", day.Add(-time.Hour), nil)
+	// Equal times follow the field's direction, as the index of deleted_at alone stores them.
+	expect := func(reads int, id string) {
+		t.Helper()
+		if got, want := newest(reads), []string{"users/owner/deleted_conversations/" + id}; !slices.Equal(got, want) {
+			t.Errorf("newest = %v, want %v", got, want)
+		}
+	}
+	expect(6, "b-newest")
+	// A field that cannot be read is no proof of a merge.
+	mark("owner", "odd-kept", day.Add(2*time.Hour), map[string]any{"kept_by_merge": "yes"})
+	expect(7, "odd-kept")
+	mark("owner", "odd-into", day.Add(3*time.Hour), map[string]any{"kept_by_merge": true, "sync_merged_into": 7})
+	expect(8, "odd-into")
+	for i := range 10 {
+		mark("owner", fmt.Sprintf("later-%d", i), day.Add(time.Duration(4+i)*time.Hour), map[string]any{"sync_merged_into": "target"})
+		if i == 8 {
+			expect(11, "odd-into")
+		}
+	}
+	// Nothing past a full page is known, so its latest marker answers.
+	expect(11, "later-9")
 }
 
 func TestDeletedSet(t *testing.T) {

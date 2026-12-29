@@ -38,7 +38,8 @@ class AppLocalizationsSr extends AppLocalizations {
       'Копије у облаку бришу се са вашег налога и свих синхронизованих уређаја. Када истекне време за поништавање, брисање је трајно.';
 
   @override
-  String get deleteConversationMessage => 'Ово ће такође обрисати повезане успомене, задатке и аудио датотеке.';
+  String get deleteConversationMessage =>
+      'Бришу се и повезани задаци, аудио-снимци и успомене. Успомене које сте написали или уредили остају.';
 
   @override
   String get confirm => 'Потврди';
@@ -1539,7 +1540,8 @@ class AppLocalizationsSr extends AppLocalizations {
   String get enterApiKey => 'Унесите ваш API кључ';
 
   @override
-  String get storedLocallyNeverShared => 'Сачувано на овом телефону. Шаље се само вашем добављачу транскрипције.';
+  String get storedLocallyNeverShared =>
+      'API кључ се чува на овом телефону и шаље вашем пружаоцу услуге транскрипције.';
 
   @override
   String get host => 'Хост';
@@ -9209,6 +9211,9 @@ class AppLocalizationsSr extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Примени на тренутни план';
 
   @override
+  String get monthlyProCodeOnly => 'Овај код је за месечну претплату на Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -9810,7 +9815,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Искључите да бисте спречили слање необрађеног звука у Omi. Транскрипти и подаци потребни за функције у облаку и даље се могу слати у Omi.';
+      'Ако ово искључите, копија звука уживо више се неће слати уз транскрипт вашег добављача услуге. Гласовна питања и друге функције и даље могу да шаљу звук сервису Omi.';
 
   @override
   String get findDevice => 'Пронађи';
@@ -10038,7 +10043,8 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Ово ће обрисати и њихове успомене, задатке и аудио датотеке.';
+  String get deleteConversationsMessage =>
+      'Бришу се и повезани задаци, аудио-снимци и успомене. Успомене које сте написали или уредили остају.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -13680,13 +13686,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get connectChatGptTitle => 'Повежи ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Отварамо Omi у ChatGPT-у';
-
-  @override
   String get connectChatGptStepApprove => 'Додирните „Повежи“, затим се пријавите у Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Вратите се у Omi';
+  String get connectChatGptStepSend => 'Пошаљи поруку коју смо откуцали за тебе';
 
   @override
   String get openChatGpt => 'Отвори ChatGPT';
@@ -13735,11 +13738,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get copyPrompt => 'Копирај промпт';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name је повезан';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Опозвати кључ за $name?';
   }
@@ -13754,11 +13752,6 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Потребан је већи приступ. Поново повежи да бисте поправили.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name још није повезан';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Још није сажето';
@@ -14057,7 +14050,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'И резиме је написан на овом iPhone уређају.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Све чувате на овом телефону, па резимеа нема.';
+  String get onDeviceWhyNoSummary => 'Резимеи за транскрипте направљене на уређају су искључени, па нема резимеа.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Зашто је Omi Cloud написао овај резиме';
@@ -14077,10 +14070,11 @@ class AppLocalizationsSr extends AppLocalizations {
   String get onDeviceRedoHint => 'Надоградите на Omi Pro за раздвајање говорника и већу прецизност';
 
   @override
-  String get onDeviceKeepEverything => 'Чувај све на овом телефону';
+  String get onDeviceKeepEverything => 'Прескочи резимее транскрипата направљених на уређају';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Само преписи, без резимеа';
+  String get onDeviceKeepEverythingSubtitle =>
+      'За транскрипте на уређају се не праве аутоматски резимеи. Omi и даље може да прима звук при транскрипцији уживо и синхронизацији са облаком, а текст при ћаскању, изменама или након искључивања ове поставке.';
 
   @override
   String get onDeviceAfterLiveHours => 'Када достигнете ограничење';
@@ -14208,24 +14202,15 @@ class AppLocalizationsSr extends AppLocalizations {
   String get processingPaused => 'Обрада је паузирана. Достигли сте ограничење за овај месец.';
 
   @override
-  String get processingStored =>
-      'Ваши снимци и транскрипти су сачувани. Снимци на чекању ће чекати док не изаберете обраду.';
+  String get processingStored => 'Ваши снимци су сачувани за касније.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration на чекању · Обрада сада користи око $percent% овог месеца';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Око $hours сати обраде · $percent% месечне квоте.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% времена овог месеца.';
   }
 
   @override
   String get processingNewestFirst => 'Прво ћемо обрадити најновије снимке до доступне квоте. Остали остају на чекању.';
-
-  @override
-  String get processingAction => 'Обради снимке на чекању';
 
   @override
   String get processingProgress => 'Обрада ваших снимака на чекању…';
@@ -15291,6 +15276,11 @@ class AppLocalizationsSr extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Ваш Omi план није почео. Ажурирајте картицу да бисте га укључили.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Ажурирајте картицу да бисте задржали $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Ажурирајте картицу да бисте вратили $plan';
   }
@@ -16157,6 +16147,20 @@ class AppLocalizationsSr extends AppLocalizations {
   String get activityOnThisPhone => 'На овом телефону';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Нисмо успели да утврдимо са ког налога је направљено $count снимака на овом телефону. Остају на телефону.',
+      many: 'Нисмо успели да утврдимо са ког налога је направљено $count снимака на овом телефону. Остају на телефону.',
+      few: 'Нисмо успели да утврдимо са ког налога су направљена $count снимка на овом телефону. Остају на телефону.',
+      one: 'Нисмо успели да утврдимо са ког налога је направљен $count снимак на овом телефону. Остаје на телефону.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16271,9 +16275,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Користите други уређај? Погледајте све подржане уређаје';
 
   @override
-  String get connectAgentChatApps => 'Апликације за ћаскање';
-
-  @override
   String get connectClaudeTitle => 'Повежи Claude';
 
   @override
@@ -16284,6 +16285,30 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Додирни Додај, затим Повежи и пријави се на Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Назови га Omi и налепи оно што смо копирали';
+
+  @override
+  String get connectClaudeStepApi => 'Додирни API, затим Направи';
+
+  @override
+  String get connectClaudeStepToken => 'Копирај токен, врати се и налепи га';
+
+  @override
+  String get connectClaudePasteEmpty => 'Нема шта да се налепи. Прво копирај у Claude-у.';
+
+  @override
+  String get connectClaudeTokenMissing => 'То није токен. Копирај га у Claude-у и налепи овде.';
+
+  @override
+  String get connectClaudeRejected => 'Claude није прихватио тај токен. Направи нови у Claude-у и налепи га.';
+
+  @override
+  String get connectClaudeStepLink => 'Додирни Готово, копирај API везу, врати се и налепи је';
+
+  @override
+  String get connectClaudeLinkMissing => 'То није API веза. Копирај је у Claude-у и налепи овде.';
 
   @override
   String get connectClaudeOpen => 'Копирај везу и отвори Claude';
@@ -16760,9 +16785,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get connectAgentKeyWhat => 'Кључ';
 
   @override
-  String get connectAgentYourAgents => 'Остали агенти';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Прекинути везу са $name?';
   }
@@ -16790,6 +16812,12 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Друго';
+
+  @override
+  String get moreAgents => 'Још агената';
+
+  @override
+  String get moreApps => 'Још апликација';
 
   @override
   String get connectAgentAgents => 'Агенти';
@@ -17957,18 +17985,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Копирај упутство за подешавање гласа';
 
   @override
-  String get leadAgentStatusListening => 'Главни агент · Слуша';
-
-  @override
-  String get leadAgentStatusWebhook => 'Главни агент · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Главни агент · У реду ван мреже';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Спреман за пријем гласа';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Послато агенту $name';
   }
@@ -18254,32 +18270,153 @@ class AppLocalizationsSr extends AppLocalizations {
   String get doubleTapAskOmi => 'Питај Omi (један додир искључен)';
 
   @override
-  String get pendantButtonTitle => 'Дугме на пенданту';
+  String get memoryOnlyYouCanSee => 'Only you can see this';
 
   @override
-  String get pendantButtonOmi => 'Omi (подразумевано)';
+  String get summaryEditChanged =>
+      'Резиме је промењен, па ваша измена није сачувана. Двапут додирните резиме да бисте видели свој текст.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Ваш избор је сачуван, али $appName још не прима ваше задатке.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName није потврдио да је ажурирање завршено. Сачекајте мало, па покушајте поново да проверите верзију.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi је и даље паузиран';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Овај број телефона не изгледа тачно. Проверите га или додајте позивни број земље.';
+
+  @override
+  String get planChangedNowMessage => 'Ваш нови пакет је сада активан.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Ваше бесплатно пробно раздобље се наставља. Нови пакет почиње када се оно заврши.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Промена је заказана! Ваш годишњи пакет важи до краја периода наплате, а затим се аутоматски пребацује на месечни.';
+
+  @override
+  String get transcriptLineChanged =>
+      'Ова линија је промењена док сте је уређивали. Отворите је поново да је исправите.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Ваша апликација је спремна, али њена икона није направљена. Пошаљите поново исти промпт да бисте поново покушали да генеришете само икону.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Транскрипција није успела';
+
+  @override
+  String get tasksLoadFailed => 'Није успело учитавање ваших задатака.';
+
+  @override
+  String get couldNotLoadTask => 'Није успело учитавање овог задатка';
+
+  @override
+  String get homeLockedProcess => 'Додирните за обраду';
+
+  @override
+  String get processingLimitReached => 'Месечни лимит је достигнут';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Обрадити снимке ($count)?',
+      one: 'Обрадити $count снимак?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Око $count минута',
+      one: 'Око $count минута',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Око $hours h',
+      one: 'Око $hours сата',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Чекање на звук';
+
+  @override
+  String get agentHandoffNotDelivered => 'Није испоручено';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Није потврђено';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name је ово можда већ добио. Провери $name пре него што поново затражиш.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name је достигао ограничење';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name није повезан';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Није послато. Omi то не може сам да уради.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Шаљу се и недавне поруке из ћаскања.';
+
+  @override
+  String get agentHandoffIncluded => 'Укључено у каснији захтев.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Следећи пут Omi шаље одмах, по потреби са недавним порукама.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name ће одговарати и на дугме на пенданту уместо Omi-ја. То можеш да промениш у одељку Интеграције.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Дугме на пенданту';
 
   @override
   String get pendantButtonOmiDetail => 'Одговара на дугме на пенданту';
 
   @override
-  String get pendantButtonLiveWebhook => 'Уживо · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Уживо · Слуша';
-
-  @override
-  String get pendantButtonQueuing => 'Спремно · Чека у реду ван мреже';
+  String pendantButtonPressOnce(String name) {
+    return 'Притисни једном за разговор са $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Потребно подешавање гласа';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Подесите агента за глас…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Додирните агента на овој листи да га повежете или да копирате његов упит за подешавање гласа.';
 
   @override
   String get pendantButtonSendTest => 'Пошаљи тест';
@@ -18317,4 +18454,25 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Није успело слање теста. Покушајте поново.';
+
+  @override
+  String get updatePaymentMethod => 'Ажурирај начин плаћања';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Аудио без потврђене резервне копије ($duration) може бити трајно изгубљен.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi није успело да обухвати све ваше податке. Ниједна датотека није дељена.';
+
+  @override
+  String get exportSaveFailed =>
+      'Није било могуће сачувати извоз на овом уређају. Проверите расположиви простор за складиштење и покушајте поново.';
+
+  @override
+  String get syncInvalidFile => 'Omi није успело да отпреми датотеку у овом формату. Контактирајте подршку за помоћ.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

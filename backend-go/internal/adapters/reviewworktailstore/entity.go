@@ -8,6 +8,7 @@ import (
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/reviewworktail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 )
 
 func (s *Store) entity(ctx context.Context, c apix.Call, q request) (doc, error) {
@@ -96,7 +97,11 @@ func (t *transaction) entities(id string) (doc, error) {
 		return nil, api.Missing("Conversation not found")
 	}
 	ids := slices.Clone(array(conv["entity_ids"]))
-	for _, seg := range array(conv["transcript_segments"]) {
+	lines, err := transcriptparts.ReadSegments(t.tx, t.codec, t.owner, id, conv)
+	if err != nil {
+		return nil, &apix.Error{Status: 503, Reason: "tail_busy", Detail: "Transcript unavailable"}
+	}
+	for _, seg := range lines {
 		if pid := str(obj(seg)["person_id"]); pid != "" {
 			ids = append(ids, "person:"+pid)
 		}
@@ -107,6 +112,10 @@ func (t *transaction) entities(id string) (doc, error) {
 			ids = append(ids, rowID(r))
 		}
 	}
+	return t.entityRefs(ids), nil
+}
+
+func (t *transaction) entityRefs(ids []any) doc {
 	seen := map[string]bool{}
 	refs := []doc{}
 	for _, v := range ids {
@@ -129,7 +138,7 @@ func (t *transaction) entities(id string) (doc, error) {
 		}
 		return cmp.Or(cmp.Compare(strings.ToLower(str(a["name"])), strings.ToLower(str(b["name"]))), cmp.Compare(str(a["entity_id"]), str(b["entity_id"])))
 	})
-	return doc{"entities": refs[:min(4, len(refs))]}, nil
+	return doc{"entities": refs[:min(4, len(refs))]}
 }
 
 func (t *transaction) page(n doc) doc {

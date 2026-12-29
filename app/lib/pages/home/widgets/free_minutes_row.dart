@@ -70,6 +70,7 @@ class FreeMinutesWarning {
     final readAt = usage?.subscriptionReadAt;
     final age = usage?.subscriptionAge;
     if (usage == null || response == null || readAt == null || age == null || usage.subscriptionStale) return null;
+    if (usage.codePending) return null;
     final offer = response.freeMinutesWarning;
     if (offer == null || !response.trialEligible || response.cloudHeldAudio != null) return null;
     // A build that sells through Google Play shows Play's plans, where a code is entered below
@@ -110,11 +111,11 @@ class FreeMinutesWarning {
     return end.day == 1 && end.hour == 0 && end.minute == 0 && end.second == 0 ? end : null;
   }
 
-  /// An Omi is among the wearables saved on this phone, whichever one is selected now, or one of
+  /// An Omi is among the wearables this account saved on this phone, whichever one is selected now, or one of
   /// [conversations] came from an Omi (the same account on another phone). An account with
   /// neither is not a known owner.
   static bool ownsOmi(Iterable<ServerConversation>? conversations) =>
-      SharedPreferencesUtil().btDevices.any((device) => device.type.analyticsVendor == 'omi') ||
+      SharedPreferencesUtil().accountSavedDevices.any((device) => device.type.analyticsVendor == 'omi') ||
       (conversations?.any(ValueMomentPaywall.capturedByOmi) ?? false);
 
   static String _answeredKey(String uid) => 'freeMinutesWarningAnswered:$uid';

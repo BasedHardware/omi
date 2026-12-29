@@ -83,7 +83,8 @@ from config.batch_pipeline import (
 from config.batch_pipeline_finish import finish_socket_path, priority_finish_enabled
 from database.conversations import claim_record_lane_owner, is_soft_deleted
 from utils.batch_pipeline import go_native_record, live_receipt_overlap
-from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
+from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route, paid_vendor_language
+from utils.batch_pipeline.route_selection import vendor_tier
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
@@ -978,7 +979,11 @@ async def admit_recording(
         privacy_generation=pending['privacy_generation'],
     )
     _admission_stage.set('authorize')
-    protection, untrusted_pin = await authorize_record_language(store, artifacts, seed, row.get('language'))
+    subscription = {}
+    protection, untrusted_pin = await authorize_record_language(
+        store, artifacts, seed, row.get('language'), subscription_out=subscription
+    )
+    tier = vendor_tier(subscription)
     # These read hints belong to the encrypted worker manifest. Keep the
     # walker output for operator plans and partial continuations stable.
     # The hint is snapshot-owned, like the binding; the fresh barrier owns Finish intent and duration.
@@ -1079,6 +1084,7 @@ async def admit_recording(
             untrusted_pin=untrusted_pin,
             now=now,
             provider_finish=finish_route is not None,
+            paid_vendor=paid_vendor_language(row.get('language'), tier),
             **go_terminal,
         )
         if go_outcome is not None:
@@ -1193,6 +1199,7 @@ async def admit_recording(
         policy=policy,
         provider_outbox_factory=provider_outbox_factory,
         finish_route=finish_route,
+        tier=tier,
         **({'direct': True} if direct else {}),
         require_artifacts=True,
         **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
@@ -1410,6 +1417,10 @@ async def drain_recordings(
                 # The row left record_pending: it was admitted (by us or a peer). A
                 # peer's dead-letter is not an admission, so it is not progress.
                 return latest.get('state') != 'dead', False
+            # A successor may already have deferred its own claim. Its retry
+            # clock and refusal evidence belong to that attempt.
+            if latest.get('record_intake_claimed_at') != pending['record_intake_claimed_at']:
+                return False, False
             now = time.time()
             expired = False
             enqueued = latest.get('enqueued_at')

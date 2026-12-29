@@ -1654,6 +1654,14 @@ async def _run_websocket_util_trigger(
         async def finish_receive() -> None:
             nonlocal inline_finish_conversation, websocket_active, websocket_close_code
             nonlocal application_failed, durable_tail_has_receipt
+            # The end of the recording is shorter than a full interval; send it before the consumer drains.
+            leftovers: List[AudioBytesQueueItem] = [
+                {'type': 'app', 'sample_rate': sample_rate, 'data': trigger_audiobuffer.copy()},
+                {'type': 'webhook', 'sample_rate': sample_rate, 'data': audiobuffer.copy()},
+            ]
+            for leftover in leftovers:
+                if leftover['data']:
+                    await enqueue_audio_bytes(leftover)
             # Shutdown is the final commit opportunity. The client can replay an unacknowledged tail.
             if len(private_cloud_sync_buffer) > 0:
                 logger.info(f"Flushed final private cloud buffer: {len(private_cloud_sync_buffer)} bytes {uid}")
@@ -1874,7 +1882,7 @@ async def _run_websocket_util_trigger(
                                 status, base = close_protocol.prepare(
                                     conversation_id, request_id, record_close_requests
                                 )
-                                if status == 'prepared':
+                                if status == 'prepared' and conversation_id not in close_protocol.committed:
                                     await record_barrier.begin_recording(conversation_id)
                                     if conversation_id not in record_barrier.registered_sessions:
                                         status = 'producer_unavailable'

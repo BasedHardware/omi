@@ -15,7 +15,8 @@ class ConversationsLiveRead {
   final ServerConversation? conversation;
 
   /// The live row is checked against the generated compact-row contract before it becomes a
-  /// [ServerConversation].
+  /// [ServerConversation]. Structured.fromJson preserves the live gist in overview and
+  /// defaults it to an empty string on servers that only return a title and emoji.
   static ConversationsLiveRead fromGeneratedWireJson(Map<String, dynamic> json) {
     final v3 = json['v3'] == true;
     final conversation = json['conversation'];

@@ -29,6 +29,7 @@
 #include "dock_wake.h"
 #include "imu.h"
 #include "lib/core/sd_card.h"
+#include "nrf7002_park.h"
 #include "rtc.h"
 #include "safe_mode.h"
 #include "spi_flash.h"
@@ -137,6 +138,7 @@ static int suspend_unused_modules(void)
 int main(void)
 {
     int ret;
+    nrf7002_park_power_down();
     printk("Starting omi ...\n");
 
 #ifdef CONFIG_OMI_NATIVE_SIM

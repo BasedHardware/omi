@@ -37,12 +37,15 @@ def endpoint(request, db, monkeypatch):
     monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', Mock(return_value=False))
     monkeypatch.setattr(conversations.conversation_tombstones, 'record_deletion', Mock())
     monkeypatch.setattr(conversations, 'record_product_event', Mock())
+    monkeypatch.setattr(conversations.action_items_db, 'get_action_items', lambda *a, **k: [])
     for name in ('delete_vector', 'delete_transcript_chunk_vectors'):
         monkeypatch.setattr(developer.vector_db if dev else conversations, name, Mock())
     monkeypatch.setattr(
         conversation_frame_evidence if dev else conversations, 'delete_conversation_and_frame_evidence', Mock()
     )
 
+    monkeypatch.setattr(storage.audio_purge, '_left_before', lambda _: {})
+    monkeypatch.setattr(storage.audio_purge, '_is_needed_by', lambda uid, deleting, name: name != deleting)
     outer = []
 
     def untracked(*args):
@@ -55,6 +58,7 @@ def endpoint(request, db, monkeypatch):
 
     monkeypatch.setattr(storage if dev else conversations, 'delete_owner_prompt_embedding_cache', untracked)
     monkeypatch.setattr(storage, 'get_canonical_audio_bucket', Mock())
+    monkeypatch.setattr('database.merged_sources.claim', lambda uid, cid, listed, **_: list(dict.fromkeys(listed)))
     monkeypatch.setattr(storage.audio_packs, 'delete_conversation', untracked)
     frames = Mock(side_effect=untracked)
     monkeypatch.setattr(screen_frames if dev else conversations, 'delete_conversation_screen_frames', frames)
@@ -103,6 +107,7 @@ def test_route_loss_during_delete_recovers_before_late_return(endpoint, db, monk
 def test_route_hands_back_to_frame_owner_only_after_live_sweep(endpoint, db, monkeypatch):
     monkeypatch.setenv('BUCKET_CANONICAL_AUDIO', 'canonical')
     delete, bucket, frames, outer = endpoint
+    monkeypatch.setattr(storage.audio_purge, '_open_paths', lambda _: set())
     pending = [blob('chunks/owner/c/pack'), blob('record-wal/owner/c/wal'), blob('raw-sync/owner/shared')]
     tokens = set()
 

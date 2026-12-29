@@ -261,7 +261,6 @@ void main() {
     await shoot(tester, '10-settings-top-ios.png', home: settings(parakeetSettings()));
     expect(find.text('80% used · about 3 hours of recording left · resets Nov 1'), findsOneWidget);
     expect(find.text('Get more usage'), findsOneWidget);
-    expect(find.text('Installed · 443 MB'), findsOneWidget);
     expect(find.text('Always transcribe on this phone'), findsOneWidget);
     expect(find.text('Saves your usage. No speaker labels.'), findsOneWidget);
   });
@@ -271,6 +270,7 @@ void main() {
       await tester.drag(find.byType(ListView), const Offset(0, -500));
       await tester.pump();
     });
+    expect(find.text('Installed · 443 MB'), findsOneWidget);
     expect(find.text('Remove Speech Model'), findsOneWidget);
   });
 

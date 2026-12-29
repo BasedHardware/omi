@@ -220,6 +220,13 @@ class _ConversationsPageState extends State<ConversationsPage>
   int? _v3ProcessingSignature;
   String? _v3LiveId;
   DateTime? _v3LiveCreatedAt;
+
+  /// The named conversation in the live slot, and whose account it is.
+  (String, ServerConversation)? _lastLive;
+
+  /// Named conversations that left the live slot, by id: whose account, the row, and when it left. Home
+  /// lists each as being written until a list read sent after that time has answered for it.
+  final Map<String, (String, ServerConversation, DateTime)> _closing = {};
   DateTime? _v3EventRefreshAt;
 
   // Reliability experiment instant_live_text: while an End hides the live row, the phone's own
@@ -271,6 +278,7 @@ class _ConversationsPageState extends State<ConversationsPage>
         rowsPending: () =>
             mounted &&
             (_v3?.finishRow != null ||
+                _closing.isNotEmpty ||
                 ConversationsV3Provider.recentlyMidPipeline(
                   context.read<ConversationProvider>().conversations,
                   clock.now(),
@@ -321,6 +329,7 @@ class _ConversationsPageState extends State<ConversationsPage>
           if (_v3?.firstRecordingEndedAt case final at?) at.subtract(const Duration(minutes: 10)),
           for (final row in ConversationsV3Provider.recentlyMidPipeline(provider.conversations, now)) row.createdAt,
           for (final row in provider.processingConversations) row.createdAt,
+          for (final (_, row, _) in _closing.values) row.createdAt,
         ], now))
         .whenComplete(() => _quietReads--);
   }
@@ -776,8 +785,12 @@ class _ConversationsPageState extends State<ConversationsPage>
   Widget build(BuildContext context) {
     super.build(context);
     // The page shell rebuilds only for its own state; list changes rebuild the list below it.
-    return Selector2<ConversationProvider, LocalRecordingsProvider, _HomeSnapshot>(
-      selector: (_, conversations, recordings) => _homeSnapshot(conversations, recordings),
+    // A list read can answer for a closed card without changing a row: the server dropped it as too short.
+    return Selector2<ConversationProvider, LocalRecordingsProvider, (_HomeSnapshot, int)>(
+      selector: (_, conversations, recordings) => (
+        _homeSnapshot(conversations, recordings),
+        _closing.values.where((closed) => conversations.listAnsweredFor(closed.$2, since: closed.$3)).length,
+      ),
       builder: (context, _, __) => _buildHome(context),
     );
   }
@@ -860,7 +873,11 @@ class _ConversationsPageState extends State<ConversationsPage>
     // A cached account-wide live row can outlive a reconnect or a recording
     // rotation. A new pendant must earn its own status and transcript.
     final useLocal = context.select<CaptureProvider, bool>((capture) {
-      if (source == 'phone' || checking) return true;
+      if (checking) return true;
+      if (source == 'phone') {
+        // A fresh microphone recording must not inherit the account's previous live title.
+        return live == null || live.structured.title.trim().isEmpty || !capture.capturesLiveWindow(live);
+      }
       if (source == null) return false;
       if (!capture.pendantCaptureVerified || capture.isPaused || capture.pendantCaptureActionRequired) return true;
       final verified = capture.verifiedLiveServerRecordingId;
@@ -871,10 +888,30 @@ class _ConversationsPageState extends State<ConversationsPage>
       if (ids.every(capture.hasClosedServerRecording)) return true;
       return verified != null && !capture.hasClosedServerRecording(verified) && !ids.contains(verified);
     });
-    final liveRemoved = live != null &&
-        (live.discarded ||
-            convoProvider.memoriesToDelete.containsKey(live.id) ||
-            SharedPreferencesUtil().isConversationDeleteConfirmed(live.id));
+    final uid = SharedPreferencesUtil().uid;
+    // Between leaving the live slot and its own row in the list, a closed card must not blink away.
+    if (_lastLive case (final owner, final row) when row.id != live?.id) {
+      _closing[row.id] = (owner, row, clock.now());
+    }
+    _lastLive = live == null || live.structured.title.trim().isEmpty ? null : (uid, live);
+    _closing.removeWhere((id, closed) {
+      final (owner, row, at) = closed;
+      return owner != uid ||
+          id == live?.id ||
+          v3?.finishStandsFor(row, at) == true ||
+          convoProvider.listAnsweredFor(row, since: at);
+    });
+    bool removed(ServerConversation row) =>
+        row.discarded ||
+        convoProvider.memoriesToDelete.containsKey(row.id) ||
+        SharedPreferencesUtil().isConversationDeleteConfirmed(row.id);
+    final liveRemoved = live != null && removed(live);
+    final closing = [
+      if (defaultView)
+        for (final (_, row, _) in _closing.values)
+          if (!removed(row))
+            ServerConversation.fromJson({...row.toJson(), 'status': 'processing', 'tile_state': 'writing'}),
+    ];
 
     // The finish row after End, until the server's own row for it is visible on Home or it settles.
     final manualFinish = v3?.finishRow;
@@ -920,7 +957,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     final now = clock.now();
     final model = buildHome(HomeInputs(
       now: now,
-      listed: [...listedNow, ...processing],
+      listed: [...listedNow, ...processing, ...closing],
       showFiltered: convoProvider.showDiscardedConversations,
       defaultView: defaultView,
       live: liveRemoved ? null : live,
@@ -973,7 +1010,8 @@ class _ConversationsPageState extends State<ConversationsPage>
     final heldPresentation = _heldAllowancePresentation;
     // Flatten the model into list items: a header per day, then its rows.
     // List rows are built when the sliver lays them out, not all of history on every rebuild.
-    final todayLead = <Widget>[];
+    Widget? todayHeader;
+    final todayCapture = <Widget>[];
     final items = <Widget Function()>[];
     var lockedToday = false;
     for (final (dayIndex, day) in model.days.indexed) {
@@ -989,14 +1027,14 @@ class _ConversationsPageState extends State<ConversationsPage>
             )
           : DateListItem(key: ValueKey('date_${day.date.toIso8601String()}'), date: day.date, isFirst: isFirst);
       if (todaySection) {
-        todayLead.add(header);
+        todayHeader = header;
       } else {
         items.add(() => header);
       }
       for (final row in day.rows) {
         if (todaySection && row is HomeLockedRow) lockedToday = true;
         if (todaySection && (row is HomeLiveRow || row is HomeFinishingRow)) {
-          todayLead.add(_rowWidget(row, day.date));
+          todayCapture.add(_rowWidget(row, day.date));
           continue;
         }
         items.add(() {
@@ -1019,8 +1057,11 @@ class _ConversationsPageState extends State<ConversationsPage>
     // The sample conversation: drawn here only, never a conversation in any provider or count.
     final sampleUid = SharedPreferencesUtil().uid;
     var sampleRetired = HomeSampleConversation.retired(sampleUid);
-    final hasConversationRow =
-        model.rows.any((r) => r is HomeConversationRow || r is HomeLockedRow || r is HomeOlderNotesRow);
+    // A closing card does not count: the server may still drop it as too short.
+    final hasConversationRow = model.rows.any((r) =>
+        (r is HomeConversationRow && !_closing.containsKey(r.conversation.id)) ||
+        r is HomeLockedRow ||
+        r is HomeOlderNotesRow);
     _hasConversationRow = defaultView && !convoProvider.hasActiveHomeFilter ? hasConversationRow : null;
     if (!sampleRetired && hasConversationRow) {
       // A real conversation is on Home: the sample is gone for good on this account. The list alone does
@@ -1051,7 +1092,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     // both sit on top of the same system inset.
     final bottomClearance = convoProvider.isSelectionModeActive
         ? 160 + homeBottomInset(context)
-        : OmiPanes.askOmiBeside(context)
+        : OmiPanes.askOmiBeside(context) || OmiSideRail.shownIn(context)
             ? homeBottomClearance(context)
             : homeChatBarClearance(context);
 
@@ -1069,7 +1110,7 @@ class _ConversationsPageState extends State<ConversationsPage>
         !(v3?.suppressListeningAfterFinish(captureId) ?? false);
 
     final Widget body;
-    // The listening hint goes in Today's box, right under the row it explains (before any prompt).
+    // The listening hint goes in Today's box, right under the row it explains.
     var listeningHint = false;
     if (showSample) {
       listeningHint = omiCaptureOnly;
@@ -1174,19 +1215,20 @@ class _ConversationsPageState extends State<ConversationsPage>
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            // Keep the one prompt under Today, after live/finishing and before saved conversations.
+            // The prompt comes first under Today, followed by capture status and saved conversations.
             if (defaultView)
               SliverToBoxAdapter(
                 child: Column(children: [
-                  ...todayLead,
+                  if (todayHeader != null) todayHeader,
+                  HomePromptHeading(
+                    key: const ValueKey('today_prompt'),
+                    heading: todayHeader == null ? DateListItem(date: homeDay(now), isFirst: true) : null,
+                    child: lockedToday ? const HomePromptSlot(lockedToday: true) : const HomePromptSlot(),
+                  ),
+                  ...todayCapture,
                   // Not const: rebuilt with Home, so Home's one-minute rebuild can ask for its rule again.
                   // ignore: prefer_const_constructors
                   if (listeningHint) HomeListeningHint(),
-                  HomePromptHeading(
-                    key: const ValueKey('today_prompt'),
-                    heading: todayLead.isEmpty ? DateListItem(date: homeDay(now), isFirst: true) : null,
-                    child: lockedToday ? const HomePromptSlot(lockedToday: true) : const HomePromptSlot(),
-                  ),
                 ]),
               ),
             // The phone mic's explicit Start, only while nothing captures: the live row replaces it.

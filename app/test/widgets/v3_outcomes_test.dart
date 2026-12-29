@@ -288,8 +288,10 @@ void main() {
         cached: 'u1:1',
         streamFinish: false,
         summaryWaitEnabled: () => true,
-        summaryWait: (id, {untilOutline = false}) async =>
-            (result: (item: id == 'made' ? made : other, ok: true, inaccessible: false), settled: true),
+        summaryWait: (id, {untilOutline = false}) async => (
+          result: (item: id == 'made' ? made : other, ok: true, inaccessible: false, transcriptUnavailable: false),
+          settled: true
+        ),
       );
       addTearDown(v3.dispose);
       ServerConversation? opened;

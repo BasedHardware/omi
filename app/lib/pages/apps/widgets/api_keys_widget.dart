@@ -117,42 +117,39 @@ class _ApiKeysWidgetState extends State<ApiKeysWidget> {
         children: [
           Padding(
             padding: const EdgeInsets.only(left: 8.0, bottom: 12.0),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Text(l10n.apiKeys, style: OmiType.headline),
-                    OmiIconButton(
-                      icon: const Icon(Icons.info_outline, size: 20),
-                      color: OmiColors.textTertiary,
-                      label: l10n.aboutOmiApiKeys,
-                      onPressed: () {
-                        showDialog(
-                          context: context,
-                          builder: (dialogContext) => OmiAlertDialog(
-                            title: l10n.omiApiKeys,
-                            message: l10n.apiKeysDescription,
-                            actions: [
-                              OmiDialogAction(
-                                label: l10n.gotIt,
-                                isDefault: true,
-                                onPressed: () => Navigator.of(dialogContext).pop(),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-                OmiButton.secondary(
-                  label: l10n.createKey,
-                  icon: Icons.add,
-                  size: OmiButtonSize.compact,
-                  onPressed: _createApiKey,
-                ),
-              ],
+            child: OmiActionRow(
+              action: OmiButton.secondary(
+                label: l10n.createKey,
+                icon: Icons.add,
+                size: OmiButtonSize.compact,
+                onPressed: _createApiKey,
+              ),
+              child: Row(
+                children: [
+                  Flexible(child: Text(l10n.apiKeys, style: OmiType.headline)),
+                  OmiIconButton(
+                    icon: const Icon(Icons.info_outline, size: 20),
+                    color: OmiColors.textTertiary,
+                    label: l10n.aboutOmiApiKeys,
+                    onPressed: () {
+                      showDialog(
+                        context: context,
+                        builder: (dialogContext) => OmiAlertDialog(
+                          title: l10n.omiApiKeys,
+                          message: l10n.apiKeysDescription,
+                          actions: [
+                            OmiDialogAction(
+                              label: l10n.gotIt,
+                              isDefault: true,
+                              onPressed: () => Navigator.of(dialogContext).pop(),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
           if (_isLoading)
@@ -162,7 +159,9 @@ class _ApiKeysWidgetState extends State<ApiKeysWidget> {
                 child: OmiSpinner(),
               ),
             ),
-          if (provider.apiKeys.isEmpty)
+          if (provider.apiKeysFailed && !_isLoading)
+            OmiErrorState(message: l10n.couldNotLoadApiKeys, onRetry: _loadApiKeys)
+          else if (provider.apiKeys.isEmpty)
             Padding(
               padding: const EdgeInsets.all(OmiSpacing.md),
               child: Center(

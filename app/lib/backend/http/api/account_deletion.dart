@@ -15,21 +15,23 @@ int _count(Object? value) => value is num && value.isFinite && value >= 0 ? valu
 
 /// What the server said about the account itself. [unknown] for a status the app assumed (offline, an
 /// older server) or does not know. [billingFailed]: the account works, and its deletion may still finish.
-enum AccountStanding { unknown, active, deleting, billingFailed }
+/// [onHold]: the server must not delete it now, so nothing of it is erased on the phone either.
+enum AccountStanding { onHold, unknown, active, deleting, billingFailed }
 
 const _standingDeletions = {
   'pending',
   'deleting_auth',
   'running',
   'retrying',
-  'failed',
-  'blocked_operational_hold',
   'completed',
 };
 
 AccountStanding _standing(Map<String, dynamic> json) {
   final pending = json['pending_deletion'], status = json['status'];
   if (pending is! bool || !json.containsKey('status')) return AccountStanding.unknown;
+  // The two have to agree. Anything else is no clear word, and nothing may be erased for it.
+  if (pending != (status == 'pending_deletion')) return AccountStanding.unknown;
+  if (status == 'blocked_operational_hold') return AccountStanding.onHold;
   if (pending || _standingDeletions.contains(status)) return AccountStanding.deleting;
   if (status == 'billing_failed') return AccountStanding.billingFailed;
   return status == null || status == 'cancelled' ? AccountStanding.active : AccountStanding.unknown;
@@ -83,6 +85,14 @@ class AccountDeletionStatus {
       heldCount: _count(value.lossSummary.heldRecordings),
       processingCount: _count(value.lossSummary.backlogConversations),
     );
+  }
+
+  /// Whether the account is being deleted by the request that was answered with [wipeAt]. While a deletion can still be
+  /// undone, another date means another request. One that can't be undone counts whichever request it was.
+  bool confirmsDeletion(DateTime? wipeAt) {
+    if (standing != AccountStanding.deleting) return false;
+    final date = this.wipeAt;
+    return !pendingDeletion || (date != null && wipeAt != null && date.isAtSameMomentAs(wipeAt));
   }
 
   /// Round down: never promise more time than the authoritative deadline allows.

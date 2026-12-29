@@ -387,7 +387,8 @@ void main() {
           }
           ..conversationDetailsFetcherOverride = (_) async => held;
         final detail = ConversationDetailProvider(
-          fetchConversationResult: (_) async => (item: held, ok: true, inaccessible: false),
+          fetchConversationResult: (_) async =>
+              (item: held, ok: true, inaccessible: false, transcriptUnavailable: false),
         );
         final apps = AppProvider();
         detail.setProviders(apps, conversations);

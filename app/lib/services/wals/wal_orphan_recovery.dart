@@ -262,6 +262,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         census = await captureRecordingCensus(
             documents: documents.path,
             memoryBuckets: recordingInventorySnapshot,
+            workerReads: walWorkerEnabled(_workerMutationsOff),
             dryRunObservation: reclaimOff == null ? null : (at: _now(), reclaimOff: reclaimOff),
             cancellation: cancellation,
             freeBytes: freeBytes,
@@ -547,6 +548,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     int count(String group, String key, String unit) => (summary?[group]?[key]?[unit] as int?) ?? 0;
     final fields = <String, Object?>{
       'classification': summary,
+      'native_withheld': NativeWithheldCounts.snapshot,
       'counts': skips,
       'result': result,
       'census_complete': census?.complete ?? false

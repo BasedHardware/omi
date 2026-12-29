@@ -248,25 +248,14 @@ INTENTIONAL_BUDGET_CHANGES = {
     # iOS Compile Check: the 40-min ceiling sat below the measured cold path
     # (39:25 real steps + ~1 min post-job Post Setup Flutter cache save, run
     # 39634604539 attempt 1), cancelling a healthy cold job after every real
-    # step passed. 50 restores wedge headroom; budget_p50 stays 19.
-    ("mobile-app-checks.yml", "ios-compile-check", "timeout-minutes"): "50",
-    # Dart Analyze & Tests: the 30-min ceiling sat below the measured suite
-    # path — main's healthy runs took 27-29.6 min (run 41736391155: 29:36 for
-    # 8207 tests) — so run 41693050609 was cancelled at the cap with all 7842
-    # executed tests passing and ~360 unexecuted, failing Mobile Release
-    # Eligibility downstream. 40 restored wedge headroom; budget_p50 stays 17.
-    # 2026-12-02: the healthy path grew to 32:48-39:26 whole-job (suite alone
-    # 26:31-34:51 plus ~1 min far-timezone verification; runs 46847539169,
-    # 46850536550, 46883833443, 46948021123 attempt 2), so 40 sat at the
-    # observed maximum: four attempts were cancelled at 40:11-40:30 with
-    # "All tests passed!" already printed. 50 restores headroom above that
-    # path; budget_p50 stays 17.
-    # 2026-12-19: the healthy path measured 34:39-49:39 whole-job on main
-    # (runs 50502156136, 50494013606, 50506687855, 50494780449, 50507302246)
-    # and PR #29292 attempt 1 was cancelled at 50:14 with 14666 of 14679 tests
-    # run and none hung (attempt 2 passed in 35:43), so 50 sat at the observed
-    # maximum again. 65 restores headroom above that path; budget_p50 stays 17.
-    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "65",
+    # step passed. SCA-11555 adds a 10-min checkout cap and 10-min hydration
+    # recovery, so 65 admits both plus that cold path; budget_p50 stays 19.
+    ("mobile-app-checks.yml", "ios-compile-check", "timeout-minutes"): "65",
+    # The same full-suite runner now feeds a lightweight check with the original name.
+    ("mobile-app-checks.yml", "dart-shards", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "dart-shards", "timeout-minutes"): "65",
+    ("mobile-app-checks.yml", "analyze-and-test", "runs-on"): "ubuntu-slim",
+    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "2",
     # SCA-3899 splits the far-timezone pass into one job per zone so each suite
     # owns a 60-minute ceiling. The sequential pair spent 59m51s of steps on
     # top of a 2m36s prelude on the 2026-11-23 scheduled run (45113684750) and

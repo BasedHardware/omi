@@ -96,6 +96,7 @@ _SYS_MODULE_NAMES = [
     "database._client",
     "database.redis_db",
     "database.auth",
+    "database.conversation_markers",
     "database.conversations",
     "database.users",
     "database.memories",
@@ -116,8 +117,10 @@ _SYS_MODULE_NAMES = [
     "utils.conversations.history_gate",
     "utils.conversations.transcript_for_llm",
     "utils.conversations.layer",
+    "utils.conversations.list_rows",
     "utils.observability",
     "utils.observability.fallback",
+    "utils.observability.transcript_omissions",
     "utils.retrieval",
     "utils.retrieval.tools",
     "utils.retrieval.tools.calendar_tools",
@@ -131,9 +134,12 @@ _SYS_MODULE_NAMES = [
     "utils.task_intelligence",
     "utils.task_intelligence.task_source_validation",
     "utils.other",
+    "utils.other.list_budget",
+    "utils.action_item_visibility",
     "utils.other.endpoints",
     "utils.memory",
     "utils.memory.chat_memory_adapter",
+    "utils.memory.compatibility_reads",
     "utils.memory.default_read_rollout",
     "utils.memory.memory_system",
     "utils.memory.memory_service",
@@ -173,6 +179,9 @@ sys.modules["database.auth"].get_user_name = MagicMock(return_value="Test User")
 
 # Stub database packages
 _stub_package("database")
+markers = _stub_module("database.conversation_markers")
+markers.BATCH_READ_SECONDS = 2
+markers.deleted_ids = lambda *args, **kwargs: set()
 # Let the real task source validator import the storage-neutral exception.
 _stub_package("database.ports").__path__ = [str(BACKEND_DIR / "database" / "ports")]
 sys.modules["database._client"].db = MagicMock()
@@ -230,10 +239,12 @@ lexical_recall_stub.conversation_missing_words = MagicMock(return_value=[])
 lexical_recall_stub.keyword_result_header = lambda query, count, missing: f"{count} keyword matches"
 direct_transcript_svc.search_saved_transcripts_text = MagicMock(return_value="Direct transcript search result")
 _stub_package("utils.other")
+_stub_module("utils.other.list_budget").ListReadBudget = object
 _stub_package("utils.memory")
 transcript_for_llm_stub = _stub_module("utils.conversations.transcript_for_llm")
 transcript_for_llm_stub.owner_safe_transcript_segments = lambda segments, **_kwargs: (list(segments), "")
 
+_stub_module("utils.memory.compatibility_reads").memory_sort_key = MagicMock(return_value=(0.0, ""))
 memory_service_stub = _stub_module("utils.memory.memory_service")
 
 
@@ -468,7 +479,13 @@ memories_model_mod.MemoryDB = FakeMemoryDB
 # ---------------------------------------------------------------------------
 sys.path.insert(0, str(BACKEND_DIR))
 
-_stub_module("utils.observability.fallback").record_fallback = MagicMock()
+fallback_mod = _stub_module("utils.observability.fallback")
+fallback_mod.record_fallback = MagicMock()
+fallback_mod.bucket_outcome = fallback_mod.bucket_reason = fallback_mod.safe_label = str
+omissions_mod = _stub_module("utils.observability.transcript_omissions")
+omissions_mod.reader = lambda _site: lambda read: read
+omissions_mod.record_invalid_row = MagicMock()
+_stub_module("utils.conversations.list_rows").readable_list_transcript = lambda _row, _site=None: True
 
 # Now load the shared service modules
 _load_module_from_file("utils.model_text", BACKEND_DIR / "utils" / "model_text.py")

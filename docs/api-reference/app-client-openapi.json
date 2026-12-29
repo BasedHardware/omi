@@ -4620,6 +4620,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/AttentionItem"
@@ -6020,6 +6025,36 @@
           "status"
         ],
         "title": "BulkMoveConversationsResponse",
+        "type": "object"
+      },
+      "ButtonAgentSetup": {
+        "description": "What the person sends to the agent so that it answers the button, and the page to send it from.\n\n``app_url`` opens that page in the agent's own app. It is missing when only the browser can do this step.",
+        "properties": {
+          "app_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Url"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "url"
+        ],
+        "title": "ButtonAgentSetup",
         "type": "object"
       },
       "ButtonEventRequest": {
@@ -9410,6 +9445,22 @@
           "end"
         ],
         "title": "ChunkSpan",
+        "type": "object"
+      },
+      "ClaudeRoutine": {
+        "description": "What Claude shows for a routine's API trigger: the token and the example request.",
+        "properties": {
+          "pasted": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Pasted",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pasted"
+        ],
+        "title": "ClaudeRoutine",
         "type": "object"
       },
       "CleanerMemory": {
@@ -20619,6 +20670,11 @@
           "goal": {
             "$ref": "#/components/schemas/GoalResponse"
           },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "progress_events": {
             "items": {
               "$ref": "#/components/schemas/GoalProgressEvent"
@@ -21475,6 +21531,127 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HandoffAnswer": {
+        "description": "The answer to \"Send this to ChatGPT?\".",
+        "properties": {
+          "agent_key_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^/]+$",
+            "title": "Agent Key Id",
+            "type": "string"
+          },
+          "message_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^/]+$",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "send": {
+            "title": "Send",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message_id",
+          "agent_key_id",
+          "send"
+        ],
+        "title": "HandoffAnswer",
+        "type": "object"
+      },
+      "HandoffAnswerResponse": {
+        "description": "``took_button``: the yes gave this agent the pendant button, which Omi had until now.",
+        "properties": {
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
+          },
+          "delivery_status": {
+            "title": "Delivery Status",
+            "type": "string"
+          },
+          "routed_to_agent_key_id": {
+            "title": "Routed To Agent Key Id",
+            "type": "string"
+          },
+          "routed_to_agent_name": {
+            "title": "Routed To Agent Name",
+            "type": "string"
+          },
+          "took_button": {
+            "default": false,
+            "title": "Took Button",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "routed_to_agent_key_id",
+          "routed_to_agent_name",
+          "delivery_status"
+        ],
+        "title": "HandoffAnswerResponse",
+        "type": "object"
+      },
+      "HandoffRetry": {
+        "properties": {
+          "message_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^/]+$",
+            "title": "Message Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id"
+        ],
+        "title": "HandoffRetry",
+        "type": "object"
+      },
+      "HandoffRetryResponse": {
+        "description": "The same fields as on the chat message.",
+        "properties": {
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
+          },
+          "delivery_status": {
+            "title": "Delivery Status",
+            "type": "string"
+          },
+          "routed_to_agent_key_id": {
+            "title": "Routed To Agent Key Id",
+            "type": "string"
+          },
+          "routed_to_agent_name": {
+            "title": "Routed To Agent Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "routed_to_agent_key_id",
+          "routed_to_agent_name",
+          "delivery_status"
+        ],
+        "title": "HandoffRetryResponse",
+        "type": "object"
+      },
       "HarnessEdit": {
         "additionalProperties": false,
         "properties": {
@@ -22278,6 +22455,11 @@
             "title": "Has More",
             "type": "boolean"
           },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/HomeFeedCard"
@@ -22306,6 +22488,58 @@
           "generation"
         ],
         "title": "HomeFeedResponse",
+        "type": "object"
+      },
+      "HostedAgent": {
+        "description": "ChatGPT or Claude. ``ready`` once the person set up a chat or routine that takes the button.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivered At"
+          },
+          "last_delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivery Error"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "name",
+          "ready"
+        ],
+        "title": "HostedAgent",
         "type": "object"
       },
       "IgnoredVoice": {
@@ -22808,7 +23042,16 @@
         "type": "object"
       },
       "LeadAgentResponse": {
+        "description": "``lead_agent_key_id`` is an API key id or a hosted agent's ``id``; null while Omi answers the button.",
         "properties": {
+          "hosted_agents": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HostedAgent"
+            },
+            "title": "Hosted Agents",
+            "type": "array"
+          },
           "lead_agent_key_id": {
             "anyOf": [
               {
@@ -26036,6 +26279,17 @@
             ],
             "title": "Delivered At"
           },
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
+          },
           "delivery_status": {
             "anyOf": [
               {
@@ -28401,6 +28655,11 @@
           "home_processing_today": {
             "default": false,
             "title": "Home Processing Today",
+            "type": "boolean"
+          },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
             "type": "boolean"
           },
           "items": {
@@ -32451,6 +32710,17 @@
             ],
             "title": "Delivered At"
           },
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
+          },
           "delivery_status": {
             "anyOf": [
               {
@@ -33541,6 +33811,11 @@
       },
       "ReviewItemsResponse": {
         "properties": {
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ReviewItem"
@@ -33565,6 +33840,11 @@
       },
       "ReviewItemsResponseV2": {
         "properties": {
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ReviewItemV2"
@@ -40080,6 +40360,11 @@
       },
       "TaskConversationPageResponse": {
         "properties": {
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/Conversation"
@@ -40694,6 +40979,72 @@
           "connected": {
             "title": "Connected",
             "type": "boolean"
+          },
+          "default_list_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default List Id"
+          },
+          "list_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Id"
+          },
+          "project_gid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Gid"
+          },
+          "space_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Space Id"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Id"
+          },
+          "workspace_gid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Gid"
           }
         },
         "required": [
@@ -44775,6 +45126,11 @@
             "title": "Checkpoints",
             "type": "array"
           },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "recent_events": {
             "items": {
               "$ref": "#/components/schemas/WorkstreamEvent"
@@ -46461,7 +46817,7 @@
     },
     "/v1/action-items/ids": {
       "get": {
-        "description": "Return the user's action-item IDs (lightweight reconciliation).\n\nWithout ``completed``: returns every ID with no field reads — the cheapest\nway for a client to know which tasks it has without paging the full list.\n\nWith ``completed``: returns only non-deleted IDs in the requested bucket. The\n``completed`` bucket is filtered server-side; only documents in that bucket are\nstreamed (a two-field ``completed``, ``deleted`` projection), and the ``deleted``\nexclusion is still applied in Python since Firestore equality filters would drop\nundeleted rows that have no ``deleted`` field.\n\nDeclared before /v1/action-items/{action_item_id} so the static path is not\ncaptured as an action item id.",
+        "description": "Return the user's action-item IDs (lightweight reconciliation).\n\nWithout ``completed``: returns every ID, soft-deleted ones included — the cheapest\nway for a client to know which tasks it has without paging the full list.\n\nWith ``completed``: returns only non-deleted IDs in the requested bucket. The\n``completed`` bucket is filtered server-side; only documents in that bucket are\nstreamed (a ``completed``, ``deleted``, ``conversation_id`` projection), and the ``deleted``\nexclusion is still applied in Python since Firestore equality filters would drop\nundeleted rows that have no ``deleted`` field. Tasks whose source conversation was\ndeleted are left out.\n\nBoth forms answer 503 when the read is cut short, never a partial list.\n\nDeclared before /v1/action-items/{action_item_id} so the static path is not\ncaptured as an action item id.",
         "operationId": "list_action_item_ids_v1_action_items_ids_get",
         "parameters": [
           {
@@ -55054,7 +55410,7 @@
     },
     "/v1/conversations": {
       "get": {
-        "description": "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with home_list_transcript_evidence and no transcript_segments. Omitted transcript_segments means the transcript is unknown or unloaded. Pages up to 50 rows can return a partial newest-first array with X-Omi-List-Truncated: true. For larger pages, exhausting the read budget returns 429 with Retry-After. Retry the same offset or cursor.",
+        "description": "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with home_list_transcript_evidence and no transcript_segments. Omitted transcript_segments means the transcript is unknown or unloaded. Pages up to 50 rows can return a partial newest-first array with X-Omi-List-Truncated: true. For larger pages, send X-Omi-List-Resume: 1 to accept a verified prefix with X-Omi-List-Truncated: true and X-Omi-Has-More: true. Advance by X-Omi-Conversation-Page-Size even for an empty prefix and use X-Omi-Next-Cursor when present. On 429, wait for Retry-After and retry the same offset or cursor.",
         "operationId": "get_conversations_v1_conversations_get",
         "parameters": [
           {
@@ -55921,6 +56277,53 @@
         "summary": "Get Live Conversation"
       }
     },
+    "/v1/conversations/live/preview": {
+      "get": {
+        "operationId": "get_live_preview_v1_conversations_live_preview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationsLiveResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Live Preview"
+      }
+    },
     "/v1/conversations/merge": {
       "post": {
         "description": "Admit completed sources, merge into a new ID asynchronously, then notify the client.",
@@ -56450,7 +56853,7 @@
         ]
       },
       "get": {
-        "description": "Detail responses include transcript fields when available. Locked or redacted conversations may include an empty transcript_segments array even though transcript data exists.",
+        "description": "Detail responses include transcript fields when available. Locked or redacted conversations may include an empty transcript_segments array even though transcript data exists. A 503 transcript_unavailable may include read-only conversation details without transcript fields.",
         "operationId": "get_conversation_by_id_v1_conversations__conversation_id__get",
         "parameters": [
           {
@@ -70683,7 +71086,7 @@
     },
     "/v1/knowledge-graph/extract": {
       "post": {
-        "description": "Return-only KG extraction through the managed knowledge_graph feature (OpenRouter Luna).\n\nDoes not write Firestore. Desktop onboarding/file-index should call this instead of\ninventing nodes/edges via chat_agent, then persist locally via save_knowledge_graph.\n\n``strict_parse`` is on at this HTTP boundary so a malformed model response fails\nclosed (502) instead of returning 200 with an empty graph, which a client cannot\ntell apart from a genuine \"no entities\" answer.",
+        "description": "Return-only KG extraction through the managed knowledge_graph feature (OpenRouter Luna).\n\nDoes not write Firestore. Desktop onboarding/file-index should call this instead of\ninventing nodes/edges via chat_agent, then persist locally via save_knowledge_graph.\n\nThe endpoint still accepts ``include_existing`` for compatibility. Even when true,\nit no longer adds stored node labels or aliases to the model prompt.\n\n``strict_parse`` is on at this HTTP boundary so a malformed model response fails\nclosed (502) instead of returning 200 with an empty graph, which a client cannot\ntell apart from a genuine \"no entities\" answer.",
         "operationId": "extract_knowledge_graph_v1_knowledge_graph_extract_post",
         "parameters": [
           {
@@ -71679,7 +72082,7 @@
     },
     "/v1/mcp/conversations": {
       "get": {
-        "description": "Newest-first conversation cards. A page cut by the request read budget returns 200 with X-Omi-List-Truncated: true and X-Next-Cursor for the next position; an empty truncated page means the caller should retry the same position.",
+        "description": "Newest-first conversation cards. A page cut by the request read budget returns 200 with X-Omi-List-Truncated: true and X-Next-Cursor. Retry the same position on an empty truncated page. A failed visibility check returns 503 with Retry-After and a JSON detail message.",
         "operationId": "get_conversations_v1_mcp_conversations_get",
         "parameters": [
           {
@@ -73767,7 +74170,7 @@
     },
     "/v1/mcp/voice-inbox/wait": {
       "get": {
-        "description": "Return prompts that arrived after the cursor at once, or wait for the next one.",
+        "description": "Return prompts that arrived after the cursor at once, or wait for the next one. 0 seconds only looks.",
         "operationId": "wait_for_voice_prompts_v1_mcp_voice_inbox_wait_get",
         "parameters": [
           {
@@ -73788,7 +74191,7 @@
             "schema": {
               "default": 20,
               "maximum": 50,
-              "minimum": 1,
+              "minimum": 0,
               "title": "Wait Seconds",
               "type": "integer"
             }
@@ -83503,6 +83906,273 @@
         "summary": "Put Budget Choice"
       }
     },
+    "/v1/users/button-agents/claude": {
+      "put": {
+        "description": "Save the person's Claude routine once it accepts a first test prompt, which also shows them the answer.",
+        "operationId": "connect_claude_routine_v1_users_button_agents_claude_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaudeRoutine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Connect Claude Routine",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/v1/users/button-agents/{agent}": {
+      "delete": {
+        "operationId": "disconnect_button_agent_v1_users_button_agents__agent__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Disconnect Button Agent",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/v1/users/button-agents/{agent}/setup": {
+      "get": {
+        "description": "Served from here so that the words can follow ChatGPT and Claude without an app release.",
+        "operationId": "get_button_agent_setup_v1_users_button_agents__agent__setup_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ButtonAgentSetup"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Button Agent Setup",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/v1/users/client-state": {
       "post": {
         "description": "Explicit expiring human-surface intent; no user-document lookup.",
@@ -86120,6 +86790,190 @@
           }
         ],
         "summary": "Set Lead Agent",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/v1/users/lead-agent/answer": {
+      "post": {
+        "description": "Yes or no to \"Send this to ChatGPT?\". A yes sends the message and answers what became of it, a no answers null.",
+        "operationId": "answer_handoff_question_v1_users_lead_agent_answer_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HandoffAnswerResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Answer Handoff Question V1 Users Lead Agent Answer Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Answer Handoff Question",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/v1/users/lead-agent/retry": {
+      "post": {
+        "description": "Send a chat message again that ChatGPT or Claude did not take.",
+        "operationId": "retry_failed_handoff_v1_users_lead_agent_retry_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffRetry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffRetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Retry Failed Handoff",
         "tags": [
           "users"
         ]
@@ -88863,6 +89717,24 @@
             "schema": {
               "title": "Sample Index",
               "type": "integer"
+            }
+          },
+          {
+            "description": "File name of the sample in its signed URL. Refused with 409 when another sample holds the index.",
+            "in": "query",
+            "name": "sample_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "File name of the sample in its signed URL. Refused with 409 when another sample holds the index.",
+              "title": "Sample Id"
             }
           },
           {
@@ -97117,6 +97989,22 @@
           },
           {
             "in": "header",
+            "name": "X-Omi-Agent-Question",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Agent-Question"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -97381,6 +98269,18 @@
                 }
               ],
               "title": "As Of"
+            }
+          },
+          {
+            "description": "When true, also list the signed-in owner's own sensitive memories. Every such row carries owner_only: true. Ignored for any other caller.",
+            "in": "query",
+            "name": "include_own_sensitive",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "When true, also list the signed-in owner's own sensitive memories. Every such row carries owner_only: true. Ignored for any other caller.",
+              "title": "Include Own Sensitive",
+              "type": "boolean"
             }
           },
           {

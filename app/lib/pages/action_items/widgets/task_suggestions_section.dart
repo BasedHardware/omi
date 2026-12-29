@@ -5,6 +5,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 /// The same server-owned suggestions reviewed on desktop, reachable even with zero tasks.
+/// Suggestions are an extra: a failed load shows nothing, and the next Tasks refresh asks again.
 class TaskSuggestionsSection extends StatelessWidget {
   const TaskSuggestionsSection({super.key, required this.controller});
 
@@ -17,7 +18,7 @@ class TaskSuggestionsSection extends StatelessWidget {
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
-        if (state.items.isEmpty && state.loadProblem == null) return const SizedBox.shrink();
+        if (state.items.isEmpty) return const SizedBox.shrink();
         final l10n = context.l10n;
         return Padding(
           key: const ValueKey('task_suggestions'),
@@ -26,14 +27,6 @@ class TaskSuggestionsSection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               OmiSectionHeader(l10n.reviewTitle),
-              if (state.loading && state.loadProblem != null) const LinearProgressIndicator(),
-              if (state.loadProblem != null && !state.loading) ...[
-                Text(l10n.reviewLoadFailed, style: OmiType.subhead),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: OmiButton.secondary(label: l10n.tryAgain, onPressed: state.load),
-                ),
-              ],
               for (final item in state.items)
                 Padding(
                   key: ValueKey('task_suggestion_${item.candidateId}'),
