@@ -991,9 +991,15 @@ def test_a_new_key_of_the_lead_agent_takes_over_from_its_old_key(client, db, han
     db.docs[f'users/{UID}']['lead_agent_chosen'] = chosen
     if repeated:
         db.docs[f'mcp_api_keys/{KEY}']['voice_inbox'] = {'mode': 'long_poll'}
+    _add_prompt(db, 'waiting', key_id=OTHER_KEY)
+    _add_prompt(db, 'done', key_id=OTHER_KEY, status='delivered')
     assert _configure(client) == {'mode': 'long_poll', 'ready': True, 'is_lead_agent': True}
     assert voice_inbox.resolve_lead_agent(UID).key_id == KEY
     assert db.docs[f'users/{UID}']['lead_agent_chosen'] is chosen
+    # The app deletes the old key later, so a prompt left on it would be lost.
+    assert [call.args[2] for call in handed_off.await_args_list] == ['waiting']
+    assert db.docs[f'users/{UID}/messages/waiting']['routed_to_agent_key_id'] == KEY
+    assert db.docs[f'users/{UID}/messages/done']['routed_to_agent_key_id'] == OTHER_KEY
 
 
 @pytest.mark.parametrize(

@@ -226,18 +226,21 @@ def switch_lead_agent(
 
     ``keep='chosen'`` leaves a different working one that the person chose, ``keep='working'`` any working one.
     Either way a newer key of the same agent takes over from its old key, and the person's choice stays theirs.
-    Returns the replaced agent when it could not receive prompts, because its pending ones must move.
+    Returns the replaced agent when its pending prompts must move: it could not receive them, or this is its new key.
     """
     old = read_stored_lead_agent(uid, firestore_client=firestore_client)
     if keep and old.agent_id == agent_id:
         return None
-    chosen = keep is None
-    if keep and old.agent_id and old.works and (keep == 'working' or old.chosen):
-        if not _is_replacement_key(uid, old.agent_id, agent_id, firestore_client):
-            return None
-        chosen = old.chosen
+    rotated = bool(
+        keep and old.agent_id and old.works and _is_replacement_key(uid, old.agent_id, agent_id, firestore_client)
+    )
+    if keep and old.works and not rotated and (keep == 'working' or old.chosen):
+        return None
+    chosen = old.chosen if rotated else keep is None
     set_lead_agent_key_id(uid, agent_id, chosen=chosen, firestore_client=firestore_client)
-    return None if old.works or old.agent_id == agent_id else old.agent_id
+    if old.agent_id == agent_id or (old.works and not rotated):
+        return None
+    return old.agent_id
 
 
 def save_voice_inbox_config(
