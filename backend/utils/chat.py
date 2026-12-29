@@ -82,6 +82,16 @@ def _log_skipped_message(record, exc) -> None:
     )
 
 
+def conversation_chat_session_id(conversation_id: str | None, chat_session_id: str | None) -> str | None:
+    """Route all v2 operations through the same owner-checked explicit session path."""
+    if conversation_id is None:
+        return chat_session_id
+    session_id = chat_db.CONVERSATION_SESSION_PREFIX + conversation_id
+    if chat_session_id is not None and chat_session_id != session_id:
+        raise HTTPException(status_code=400, detail='Conflicting chat session and conversation')
+    return session_id
+
+
 def acquire_chat_session(uid: str, app_id: Optional[str] = None):
     chat_session = chat_db.get_chat_session(uid, app_id=app_id)
     if chat_session is None:

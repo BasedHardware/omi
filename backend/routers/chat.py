@@ -79,6 +79,7 @@ from utils.device_tools import UnknownDeviceToolCall, store_device_tool_result
 from utils.conversation_helpers import extract_memory_ids
 from utils.chat import (
     acquire_chat_session,
+    conversation_chat_session_id,
     emit_stream_error_fallback,
     initial_message_util,
     process_voice_message_segment_stream,
@@ -248,7 +249,9 @@ def send_message(
     chat_session_id: Optional[str] = None,
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "chat:send_message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
+    conversation_id: str | None = None,
 ):
+    chat_session_id = conversation_chat_session_id(conversation_id, chat_session_id)
     data.text = drop_screen_text(data.text)
     return run_chat_turn(
         uid,
@@ -318,7 +321,9 @@ def clear_chat_messages(
     plugin_id: Optional[str] = None,
     chat_session_id: Optional[str] = None,
     uid: str = Depends(auth.get_current_user_uid),
+    conversation_id: str | None = None,
 ):
+    chat_session_id = conversation_chat_session_id(conversation_id, chat_session_id)
     explicit = bool(chat_session_id)
     compat_app_id = app_id or plugin_id
     if compat_app_id in ['null', '']:
@@ -364,7 +369,9 @@ def get_messages(
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     uid: str = Depends(auth.get_current_user_uid),
+    conversation_id: str | None = None,
 ):
+    chat_session_id = conversation_chat_session_id(conversation_id, chat_session_id)
     compat_app_id = app_id or plugin_id
     if compat_app_id in ['null', '']:
         compat_app_id = None
