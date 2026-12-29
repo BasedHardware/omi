@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,4 +44,9 @@ Future<LocalWalSyncImpl> custodyLedger(
       jobStatusFetcher: fetch);
   await ledger.loadForOnDeviceWorker();
   return ledger;
+}
+
+/// A sealed native file that the writer has attributed to its capture account.
+Future<void> nativeReceipt(File file, {String owner = 'owner'}) async {
+  await File('${file.path}.owner.json').writeAsString(jsonEncode({'uid': owner}));
 }

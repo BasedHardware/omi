@@ -42,18 +42,27 @@ _SETUP_MESSAGES = {
 def setup_step(agent: str) -> Dict[str, str]:
     """The message the person sends to the agent and the page it goes in.
 
-    ``no_universal_links`` keeps the phone's browser: routines get their token on the web only, and chats in the
-    ChatGPT app cannot take events. ``surface=work`` with ``prompt`` types the message into a Work chat, which can
-    subscribe with its first message. ``q`` would send it to Instant, which cannot subscribe at all.
+    ``url`` is for the phone's browser and starts at the agent's login page. Their apps claim the links to a chat and
+    to a routine, but not the login page, which opens the next page at once for a signed-in person. Claude shows the
+    routine's token on the web only, and ChatGPT lets a signed-out person send the message, and then no plugin gets
+    it. ``no_universal_links`` is the mark both sites use to keep an iPhone in the browser.
 
-    ``auth/login`` opens ``next`` at once for a signed-in person and asks everybody else to log in first. Without it
-    ChatGPT lets a signed-out person send the message, and then no plugin gets it.
+    ``app_url`` opens the same chat in the ChatGPT app. A chat there takes events as well, and no web login is needed.
+
+    ``surface=work`` with ``prompt`` types the message into a Work chat, which can subscribe with its first message.
+    ``q`` would send it to Instant, which cannot subscribe at all.
     """
     message = _SETUP_MESSAGES[agent]
     if agent == 'claude':
-        return {'message': message, 'url': 'https://claude.ai/code/routines/new#no_universal_links'}
-    chat = quote(f"/?no_universal_links=1&surface=work&prompt={quote(message, safe='')}", safe='')
-    return {'message': message, 'url': f'https://chatgpt.com/auth/login?no_universal_links=1&next={chat}'}
+        form = quote('/code/routines/new#no_universal_links', safe='')
+        return {'message': message, 'url': f'https://claude.ai/login?returnTo={form}#no_universal_links'}
+    chat = f"surface=work&prompt={quote(message, safe='')}"
+    browser_chat = quote(f'/?no_universal_links=1&{chat}', safe='')
+    return {
+        'message': message,
+        'url': f'https://chatgpt.com/auth/login?no_universal_links=1&next={browser_chat}',
+        'app_url': f'https://chatgpt.com/?{chat}',
+    }
 
 
 class RoutineTrigger(NamedTuple):

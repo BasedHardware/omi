@@ -9,14 +9,13 @@ if [[ -x "$repo_root/backend/.venv/bin/python" ]]; then
   python_command=("$repo_root/backend/.venv/bin/python")
 elif command -v uv >/dev/null 2>&1; then
   python_version="$(tr -d '[:space:]' < "$repo_root/backend/.python-version")"
-  python_command=(
-    uv run --no-project --python "$python_version"
-    --with "google-cloud-firestore==2.20.0"
-    --with "fastapi==0.121.0"
-    --with "prometheus-client==0.21.1"
-    --with "redis==5.0.8"
-    --with "cachetools==5.5.0" -- python
-  )
+  # Keep the emulator environment small and take its pins from the backend.
+  python_command=(uv run --no-project --python "$python_version")
+  for package in google-cloud-firestore fastapi prometheus-client redis cachetools httpx; do
+    pin="$(grep "^${package}==" "$repo_root/backend/requirements.txt")"
+    python_command+=(--with "$pin")
+  done
+  python_command+=(-- python)
 else
   echo "Missing backend/.venv and uv. Run backend/scripts/sync-python-deps.sh first." >&2
   exit 1

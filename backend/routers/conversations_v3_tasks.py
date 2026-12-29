@@ -8,6 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
 
+from database import conversations_v3 as store, early_name_budget
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_write_probe import count_delivery_writes
 from utils.cloud_tasks import verify_cloud_tasks_oidc
@@ -15,17 +16,20 @@ from utils.conversations.v3 import (
     Conflict,
     backfill,
     bind_request_log_trace,
+    delivery_origin,
     card_trace,
     handoff,
     memory,
     metrics,
+    models,
     pass_budget,
     recovery_sweep,
     service,
     triggers,
     wake_attribution,
 )
-from utils.executors import db_executor, run_blocking
+from utils.executors import db_executor, llm_executor, run_blocking
+from utils.llm.gateway_client import is_gateway_model_not_found
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import exhausted_transaction_retry_class, retry_response
@@ -33,7 +37,7 @@ from utils.llm.gateway_error_contract import (
     is_retryable_processing_http_exception,
     retryable_provider_failure_http_exception,
 )
-from config.conversations_v3 import backfill_enabled, settle_older_enabled
+from config.conversations_v3 import backfill_enabled, live_title_enabled, settle_older_enabled
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -47,6 +51,7 @@ class ReconcileRequest(BaseModel):
     speech timestamp for a held End's post-commit wake."""
 
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    origin: Literal['sweep'] | None = None
     trigger: Literal['native_manual_ready'] | None = None
     stage: Literal['summary', 'outline_open'] | None = None
     cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
@@ -131,6 +136,56 @@ async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
     return {'outcome': outcome}
 
 
+class EarlyNameRequest(BaseModel):
+    uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    cid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    revision: int = Field(gt=0)
+    due: int = Field(gt=0)
+
+
+@router.post('/v1/conversations-v3/early-name', include_in_schema=False)
+async def early_name(body: EarlyNameRequest, _retry: int = Depends(verify_cloud_tasks_oidc)):
+    if not live_title_enabled():
+        return {}
+    metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('delivered').inc())
+    retried = _retry > 0
+    if retried and not await run_blocking(db_executor, early_name_budget.reserve, early_name_budget.TASK_USD):
+        metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('budget').inc())
+        return {}
+    args = body.uid, body.cid, [body.revision, body.due]
+    try:
+        rewrites = await run_blocking(db_executor, early_name_budget.rewrites_allowed)
+        claim = await run_blocking(db_executor, store.update_early_name, *args, retry=retried, rewrites=rewrites)
+        if claim.get('held'):
+            metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('rewrite_held').inc())
+        elif 'wake' in claim:
+            await run_blocking(db_executor, triggers.enqueue_early_name, body.uid, body.cid, claim['wake'])
+        elif 'attempt' in claim and live_title_enabled():
+            try:
+                result = await run_blocking(llm_executor, models.early_name, body.uid, claim['transcript'])
+            except Exception as error:
+                if is_gateway_model_not_found(error):
+                    await run_blocking(
+                        db_executor, store.update_early_name, *args, attempt=claim['attempt'], refund=True
+                    )
+                    return retry_response(RetryReason.DEPENDENCY_WARMING)
+                # An ambiguous transport failure may already have been charged.
+                metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('model_error').inc())
+                return {}
+            if result and live_title_enabled():
+                saved = await run_blocking(
+                    db_executor, store.update_early_name, *args, attempt=claim['attempt'], result=result
+                )
+                if 'delay' in saved:
+                    metrics.safe_metric(lambda: metrics.EARLY_NAME_DELAY.observe(saved['delay']))
+                    outcome = 'first' if saved['first'] else 'rewrite'
+                    metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels(outcome).inc())
+    except Exception:
+        metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('retry').inc())
+        raise HTTPException(status_code=500, detail='early_name_unavailable') from None
+    return {}
+
+
 @router.post('/v1/conversations-v3/reconcile', include_in_schema=False)
 async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
     # SCA-6050 Phase 0: count each delivery by its class, how it was answered, and whether it
@@ -194,7 +249,7 @@ async def _continue_now(
 async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen: dict):
     budget = None
     try:
-        with bind_request_log_trace(dict(request.headers.raw)), card_trace.delivery(
+        with delivery_origin(body.origin), bind_request_log_trace(dict(request.headers.raw)), card_trace.delivery(
             body.uid, request.headers, _retry, body.card_wake_ms
         ):
             if os.getenv('CONVERSATIONS_V3_PASS_BUDGET', 'on').strip().lower() == 'off':

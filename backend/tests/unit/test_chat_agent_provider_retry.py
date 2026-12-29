@@ -378,6 +378,9 @@ def _chat_message(text, sender='human'):
         text=text,
         created_at=datetime(2026, 7, 28, 8, 53, tzinfo=timezone.utc),
         files_id=[],
+        content_blocks=[],
+        routed_to_agent_name=None,
+        delivery_error=None,
     )
 
 

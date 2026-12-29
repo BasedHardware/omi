@@ -28,8 +28,11 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  Future<File> writeAudio(String name, {List<int> bytes = const [1, 0, 0, 0, 5]}) =>
-      File('${dir.path}/$name').writeAsBytes(bytes);
+  Future<File> writeAudio(String name, {List<int> bytes = const [1, 0, 0, 0, 5]}) async {
+    final file = await File('${dir.path}/$name').writeAsBytes(bytes);
+    await nativeReceipt(file, owner: SharedPreferencesUtil().uid);
+    return file;
+  }
 
   group('overflowFileBasename', () {
     test('extracts basename for valid overflow paths without false positives', () {
@@ -248,8 +251,8 @@ void main() {
 
       // 5. UID change.
       const f5 = 'audio_omibatchoverflow_opus_16000_1_fs320_1720000500.bin';
-      await writeAudio(f5);
       SharedPreferencesUtil().uid = 'other';
+      await writeAudio(f5);
       await run();
       expect(listCalls, 6);
       expect(ledger.nativeWalForFileName(f5)?.ownerUid, 'other');
@@ -381,7 +384,7 @@ void main() {
       const ownOverflow = 'audio_omibatchoverflow_opus_16000_1_fs320_1720001000.bin';
       const foreignOverflow = 'audio_omibatchoverflow_opus_16000_1_fs320_1720001060.bin';
       await writeAudio(ownOverflow);
-      await writeAudio(foreignOverflow);
+      await File('${dir.path}/$foreignOverflow').writeAsBytes([1, 0, 0, 0, 5]);
       await File('${dir.path}/omibatch_owners.json').writeAsString(jsonEncode({foreignOverflow: 'other'}));
 
       var ownersReadCalls = 0;

@@ -22,6 +22,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
+import 'package:omi/pages/paywall/code_check_page.dart';
 import 'package:omi/pages/settings/fair_use_page.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/pages/settings/transcription/cloud_balance.dart';
@@ -380,7 +381,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         // Matches the "Plan & Usage" row that opens this page.
         title: Text(context.l10n.planAndUsage),
@@ -693,6 +694,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
       return;
     }
     if (!mounted) return;
+    if (context.read<UsageProvider>().codePending && (await CodeCheckPage.holdsOffer(context) || !mounted)) return;
     if (trackOpen) {
       final plan = context.read<UsageProvider>().subscription?.subscription.plan.wireName ?? 'unknown';
       PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);

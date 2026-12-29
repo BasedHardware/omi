@@ -276,6 +276,7 @@ def _drive_day_summary_endpoint(monkeypatch, memories_learned):
     monkeypatch.setattr(
         users_router.conversations_db, 'get_conversations', lambda *a, **k: [{'id': 'c1', 'is_locked': False}]
     )
+    monkeypatch.setattr(users_router.recap_window, 'app_cards', lambda _uid, rows: rows)
     monkeypatch.setattr(users_router, 'deserialize_conversations', lambda data: [object()])
     # The endpoint owns the memory read and hands it to the generator; stub the
     # read at that seam and let the fake generator echo it back, so the test

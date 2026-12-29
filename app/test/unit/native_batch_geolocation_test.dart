@@ -32,6 +32,7 @@ void main() {
     test('$marker sidecar survives discovery and reaches SyncUploadGate', () async {
       final file = File('${directory.path}/audio_${marker}_opus_fs320_16000_1_fs320_1720000000.bin');
       await file.writeAsBytes([1]);
+      await nativeReceipt(file);
       await File(nativeBatchGeolocationSidecarPath(file.path)).writeAsString(
         jsonEncode({
           'latitude': 37.7749,

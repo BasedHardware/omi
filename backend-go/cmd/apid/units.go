@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/apid/reviewwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
@@ -140,12 +141,23 @@ func (b *batch) integrations() (apix.Unit, error) {
 
 func (b *batch) memories() (apix.Unit, error) { return memories.Unit(memorystore.New(b.docs)), nil }
 
-func (b *batch) review() (apix.Unit, error) {
-	c := clock.System{}
+func reviewSettings() (bool, bool) {
 	enabled := strings.EqualFold(strings.TrimSpace(os.Getenv("REVIEW_SURFACE_MODE")), "on")
 	spaces := strings.EqualFold(os.Getenv("SPACES_SYNC_API_ENABLED"), "true")
-	u := review.Unit(reviewstore.New(b.docs, c, b.secret, nil), enabled, true)
-	changes := review.ChangesUnit(reviewstore.NewChanges(b.docs, c, b.secret, reviewstore.DreamAudience{}), reviewstore.NewSpaces(nil, nil, c), enabled, spaces)
+	return enabled, spaces
+}
+
+func (b *batch) review() (apix.Unit, error) {
+	enabled, spaces := reviewSettings()
+	c := clock.System{}
+	u := review.Unit(reviewstore.New(b.docs, c, b.secret, nil), enabled, func() bool { return review.OpenLoopsEnabled(os.Getenv("OPEN_LOOPS_ENABLED")) })
+	journal := reviewwire.Changes(b.docs, c, b.secret)
+	if b.metrics != nil {
+		if err := journal.CountHidden(b.metrics); err != nil {
+			return apix.Unit{}, err
+		}
+	}
+	changes := review.ChangesUnit(journal, reviewstore.NewSpaces(nil, nil, c), enabled, spaces)
 	u.Routes = append(u.Routes, changes.Routes...)
 	u.Reasons = review.Reasons()
 	return u, nil
@@ -304,9 +316,10 @@ func (b *batch) notifications() (apix.Unit, error) {
 func (b *batch) content() (apix.Unit, error) {
 	c := clock.System{}
 	s := usercontentstore.New(b.docs, b.redis, c, rand.Text)
-	b.bindPeople(s)
-	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: s, Profiles: s, People: s}, c)
-	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{})
+	people := usercontentstore.New(b.docs, b.redis, c, nil)
+	b.bindPeople(people)
+	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: people, Profiles: s, People: people}, c)
+	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{ShareIndex: usercontentstore.RedisRecapShareIndex{Cache: b.redis}})
 	v := usercontent.SliceBUnit(extra, extra)
 	u.Routes = append(u.Routes, v.Routes...)
 	for _, reason := range v.Reasons {
@@ -323,6 +336,9 @@ func (b *batch) frames() (apix.Unit, error) {
 }
 
 func (b *batch) workIntents() (apix.Unit, error) {
+	if err := b.requireTaskIndexOff(); err != nil {
+		return apix.Unit{}, err
+	}
 	return workstreams.IntentUnit(workstreamstore.Intents{Store: workstreamstore.New(b.docs, clock.System{}, nil), Items: b.itemStore().Invalidator()}), nil
 }
 

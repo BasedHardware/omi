@@ -20,6 +20,7 @@ from llm_gateway.gateway.validator import (
     ValidatedSystemOneRequest,
     validate_chat_completion_request,
     validate_embedding_request,
+    validate_response_request,
     validate_systemone_request,
 )
 
@@ -68,12 +69,22 @@ def resolve_chat_completion_route(
     config: GatewayConfig,
     request: Mapping[str, Any],
 ) -> ResolvedRoute:
+    return _resolve_generation_route(config, request, responses=False)
+
+
+def resolve_response_route(config: GatewayConfig, request: Mapping[str, Any]) -> ResolvedRoute:
+    return _resolve_generation_route(config, request, responses=True)
+
+
+def _resolve_generation_route(config: GatewayConfig, request: Mapping[str, Any], *, responses: bool) -> ResolvedRoute:
     model = request.get('model')
     if not isinstance(model, str) or not model.strip():
         raise GatewayInvalidRequestError('model is required', param='model')
 
-    lane = resolve_lane(config, model.strip())
-    validated_request = validate_chat_completion_request(request, lane)
+    lane = resolve_lane(config, model.strip(), responses=responses)
+    validated_request = (
+        validate_response_request(request, lane) if responses else validate_chat_completion_request(request, lane)
+    )
     active_route = _route_by_id(config, lane.active_route, pointer_name='active_route')
     lkg_route = _route_by_id(config, lane.last_known_good, pointer_name='last_known_good')
 
@@ -92,7 +103,7 @@ def resolve_chat_completion_route(
     )
 
 
-def resolve_lane(config: GatewayConfig, model: str) -> LaneConfig:
+def resolve_lane(config: GatewayConfig, model: str, *, responses: bool = False) -> LaneConfig:
     if not is_auto_lane_id(model):
         raise GatewayUnsupportedModelError(
             f'provider model names are not direct routes in gateway v1: {model}',
@@ -101,7 +112,7 @@ def resolve_lane(config: GatewayConfig, model: str) -> LaneConfig:
     lane = config.lanes.get(model)
     if lane is None:
         raise GatewayModelNotFoundError(f'auto lane not found: {model}')
-    if lane.surface != Surface.OPENAI_CHAT_COMPLETIONS:
+    if lane.surface != Surface.OPENAI_CHAT_COMPLETIONS and not (responses and lane.surface == Surface.OPENAI_RESPONSES):
         raise GatewayCapabilityMismatchError(f'unsupported lane surface: {lane.surface.value}', param='model')
     return lane
 

@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from typing import Any, Callable, Dict, Iterator, List, Optional, cast
+from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, cast
 
 from fastapi import HTTPException
 from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition
@@ -28,6 +28,7 @@ from utils.conversations.search import keyword_search_conversation_ids, conversa
 from utils.observability import transcript_omissions
 from utils.observability.fallback import record_fallback
 from utils.conversations.render import redact_conversation_for_list
+from utils.conversations.list_rows import has_transcript_list, readable_list_transcript
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.external_read_contract import utc_window
 from utils.memory.product_authorization import ProductAuthorizationContext
@@ -106,9 +107,7 @@ def _visible_cards(
 ) -> List[Dict[str, Any]]:
     """Apply the rule of the conversation page in the app, for its owner. ``listed`` rows were read without lines."""
     # Paging state of a read, not content: a cut card keeps it.
-    paging = {
-        row.get('id'): {k: v for k, v in row.items() if k == 'arrival_at' or k.startswith('_mcp_')} for row in rows
-    }
+    paging = {r.get('id'): {k: v for k, v in r.items() if k == 'arrival_at' or k.startswith('_mcp_')} for r in rows}
 
     def load(ids: List[str]) -> List[Dict[str, Any]]:
         with transcript_multipart.use_document_budget(budget):
@@ -121,8 +120,10 @@ def _visible_cards(
     if standalone:
         budget = ListReadBudget.for_request(None, route='mcp_conversation_detail', owner_uid=uid)
     try:
-        with _retry_if_unreadable():
-            cards = media_disclosure.visible_cards(uid, rows, owner=True, load=load if listed else None, budget=budget)
+        with _retry_if_unreadable(), search_timing.step('privacy_disclosure'):
+            cards = media_disclosure.visible_cards(
+                uid, rows, owner=True, load=load if listed else None, budget=budget, allow_claimed_sources=True
+            )
     except ListReadBudgetExhausted as exc:
         if not standalone:
             raise
@@ -178,6 +179,7 @@ def conversation_cards_page_core(
     verification: Optional[_ListVerification] = None,
     extra_field_paths: Optional[List[str]] = None,
     budget: Optional[ListReadBudget] = None,
+    marker_timeout_limit: Optional[float] = None,
     hide_home: bool = False,
     kind: Optional[str] = None,
 ) -> tuple[List[Dict[str, Any]], Optional[str]]:
@@ -201,12 +203,14 @@ def conversation_cards_page_core(
         else:
             after = conversation_keyset_position(position)
 
+    marker_timeout_options = {'marker_timeout_limit': marker_timeout_limit} if marker_timeout_limit is not None else {}
     options: Dict[str, Any] = {
         'start_date': start_dt,
         'end_date': end_dt,
         'categories': valid_categories,
         'extra_field_paths': extra_field_paths,
         **({'budget': budget} if budget is not None else {}),
+        **marker_timeout_options,
         **_listing_options(hide_home, kind),
     }
 
@@ -241,7 +245,10 @@ def conversation_cards_page_core(
 
     next_cursor = None
     if budget is not None and budget.truncated and resume == after:
-        next_cursor = cursor_token or rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
+        if cursor_token is not None:
+            next_cursor = cursor_token
+        elif cursor_kind == 'rest_get_conversations':
+            next_cursor = rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
     elif resume is not None:
         next_cursor = encode_cursor(
             kind=cursor_kind,
@@ -344,7 +351,9 @@ class CardTranscripts:
         budget: Optional[ListReadBudget] = None,
         extra_field_paths: Optional[List[str]] = None,
         verification: Optional[_ListVerification] = None,
+        site: transcript_omissions.Site = 'mcp_list',
     ):
+        self._site: transcript_omissions.Site = site
         self._verification = verification
         self._extra_field_paths = extra_field_paths
         self._uid = uid
@@ -381,7 +390,11 @@ class CardTranscripts:
 
             with transcript_multipart.use_document_budget(self._budget):
                 rows = self._verification.read(batch, hydrate) if self._verification else hydrate(batch)
-            found = {str(row.get("id")): transcribing_hold.project(row) for row in rows}
+            found = {
+                str(row.get("id")): transcribing_hold.project(row)
+                for row in rows
+                if readable_list_transcript(row, self._site)
+            }
             if self._on_batch is not None and found:
                 self._on_batch(list(found.values()))
             if self._budget is not None:
@@ -439,7 +452,11 @@ def fetch_conversation_for_detail(
 
 def require_available_transcript(conversation: Dict[str, Any]) -> None:
     deadline = conversation.get('_mcp_multipart_read_deadline')
-    if conversation.get('_mcp_transcript_unavailable') or (deadline is not None and deadline.expired()):
+    if (
+        conversation.get('_mcp_transcript_unavailable')
+        or (deadline is not None and deadline.expired())
+        or not has_transcript_list(conversation)
+    ):
         raise ToolExecutionError('Transcript revision is temporarily unavailable.', code=-32603, http_status=503)
 
 
@@ -1146,6 +1163,8 @@ def get_conversations_by_ids(
                     'message': 'A paid plan is required to access this conversation.',
                 },
             }
+        if not has_transcript_list(conversation):
+            return {'id': cid, 'error': {'code': 'transcript_unavailable', 'message': 'Transcript unavailable.'}}
         item: Dict[str, Any] = {
             'id': cid,
             **_conversation_detail_page(
@@ -1205,6 +1224,8 @@ def get_conversations_by_ids(
             break
         items.append(candidate)
     for item in items:
+        if item.get('error', {}).get('code') == 'transcript_unavailable':
+            transcript_omissions.record_undecodable('mcp_batch')
         if 'total_segments' in item and not detail_filters['summary_only']:
             detail_views.count_page(
                 'get_conversations_by_ids',
@@ -1240,7 +1261,7 @@ def search_conversations_core(
         end_dt=end_dt,
         extra_field_paths=extra_field_paths,
         include_transcript=include_transcript,
-        mcp_search=True,
+        mcp_search='rest',
     ).conversations
 
 
@@ -1275,7 +1296,7 @@ def search_conversation_hits(
     end_dt: Optional[Any],
     extra_field_paths: Optional[List[str]] = None,
     include_transcript: bool = True,
-    mcp_search: bool = False,
+    mcp_search: Literal['tool', 'rest'] | None = None,
 ) -> ConversationSearchHits:
     """Merge both indexes and hydrate. Keyword search gets one five-second attempt, without retries."""
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
@@ -1334,10 +1355,11 @@ def search_conversation_hits(
         keyword_ids, keyword_ok = [], False
     vector_ids = [str(cid) for cid in vector_ids or []]
     keyword_ids = [str(cid) for cid in keyword_ids or []]
-
-    budget = ListReadBudget(deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS)
+    route = 'mcp-search-conversations' if mcp_search == 'tool' else ''
+    budget = ListReadBudget(route=route, deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS)
 
     # Recheck hydrated dates so stale indexes cannot widen the authorized window.
+    @search_timing.timed_hydration
     def hydrate(ids: List[str]) -> List[Dict[str, Any]]:
         if not ids:
             return []
@@ -1348,13 +1370,14 @@ def search_conversation_hits(
                 )
         except ListReadBudgetExhausted as exc:
             raise ToolExecutionError('Search temporarily unavailable.', code=-32009, http_status=503) from exc
-        with _retry_if_unreadable():
+        with _retry_if_unreadable(), search_timing.step('privacy_disclosure'):
             # Both indexes rank titles and overviews, and a cut card has neither.
             rows = media_disclosure.uncut(rows)
         return [
             c
             for c in rows
-            if conversation_matches_date_range(
+            if readable_list_transcript(c)
+            and conversation_matches_date_range(
                 c, start_dt.timestamp() if start_dt else None, end_dt.timestamp() if end_dt else None
             )
         ]
@@ -1362,8 +1385,7 @@ def search_conversation_hits(
     ranked = search_views.merge_search_ids(vector_ids, keyword_ids, len(vector_ids) + len(keyword_ids))
     conversations = hydrate(ranked[:limit])
     if len(conversations) < limit and len(ranked) > limit:
-        # Stale index ids (deleted or moved records) leave room for the next hits.
-        # ranked holds at most 2*limit ids, so this second read stays bounded.
+        # Backfill stale index hits from at most another limit ids.
         conversations += hydrate(ranked[limit:])
     # Degraded when either index could not be asked, or no semantic hit survived hydration.
     if not keyword_ok or (
@@ -1415,7 +1437,7 @@ def search_conversations(
         uid, start_date, end_date, arguments.get('timezone'), allow_datetime=True
     )
 
-    hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt, mcp_search=True)
+    hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt, mcp_search='tool')
     with search_timing.phase('result_work'):
         return _search_result(hits, arguments, query, zone)
 

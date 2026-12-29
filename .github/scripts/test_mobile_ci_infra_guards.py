@@ -19,8 +19,9 @@ Infrastructure failures on mobile-app-checks.yml:
 * iOS Compile Check ceiling. The 40-minute timeout sat below the measured
   cold path — 39:25 of real steps plus the ~1 min post-job "Post Setup
   Flutter" cache save (run 39634604539 attempt 1) — cancelling a healthy
-  job after every real step passed. 50 is the asserted budget: above that
-  cold path with wedge headroom, while the CI budget check counts p50
+  job after every real step passed. 50 restored headroom; SCA-11555 then added
+  a 10-minute checkout cap plus a 10-minute hydration recovery, so 65 admits
+  both plus that cold path (~60:25 worst case). The CI budget check counts p50
   (19), not the ceiling.
 * Dart Analyze & Tests ceiling. The analyzer ratchet plus the full Flutter
   suite plus the ~1 min far-timezone verification measured 32:48-39:26 on
@@ -95,7 +96,7 @@ GRADLE_WRAPPER_INSTALL_RUN = "python3 .github/scripts/install_gradle_wrapper_dis
 # Steps that make the wrapper install its distribution: a direct `./gradlew`
 # call, or Flutter's build, which shells out to `./gradlew` itself.
 GRADLE_WRAPPER_INVOCATION_RE = re.compile(r"\./gradlew|flutter build apk")
-IOS_COLD_PATH_TIMEOUT_MINUTES = 50
+IOS_COLD_PATH_TIMEOUT_MINUTES = 65
 ANALYZE_AND_TEST_TIMEOUT_MINUTES = 65
 
 BUILD_GRADLE_NDK_PIN_RE = re.compile(
@@ -659,9 +660,9 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         self.assertEqual(
             IOS_COLD_PATH_TIMEOUT_MINUTES,
             timeout,
-            "iOS Compile Check's ceiling must stay above the measured cold path (39:25 real "
-            "steps + ~1 min post-job cache save, run 39634604539 attempt 1) or a healthy "
-            "cold job is cancelled after every real step passes; re-measure before changing",
+            "iOS Compile Check's ceiling must admit the measured cold path (39:25 real "
+            "steps + ~1 min post-job cache save, run 39634604539 attempt 1) plus the "
+            "10-minute checkout cap and 10-minute hydration recovery; re-measure before changing",
         )
 
     def test_analyze_and_test_timeout_covers_the_measured_ceiling(self) -> None:

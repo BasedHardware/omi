@@ -83,7 +83,7 @@ func TestSessionPollPlans(t *testing.T) {
 	pgtest.CheckPlan(t, s.pool, "receipt", replayReceiptSQL, session.Soniox)
 	pgtest.CheckPlan(t, s.pool, "recovery", replayReceiptSQL, "")
 	// Session 63 has an authorized Soniox reservation for owner 64.
-	pgtest.CheckPlan(t, s.pool, "settle", settleSQL, "64", "63-0", "1", session.Complete, []byte("{}"), 1.0, true, false, "", false)
+	pgtest.CheckPlan(t, s.pool, "settle", settleSQL, "64", "63-0", "1", session.Complete, []byte("{}"), 1.0, true, false, "", false, false)
 	for _, tc := range []struct {
 		name, sql string
 		args      []any

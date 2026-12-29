@@ -1565,7 +1565,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Αποθηκεύεται σε αυτό το τηλέφωνο. Αποστέλλεται μόνο στον πάροχο μεταγραφής σας.';
+      'Το κλειδί API αποθηκεύεται σε αυτό το τηλέφωνο και αποστέλλεται στον πάροχο απομαγνητοφώνησής σας.';
 
   @override
   String get host => 'Διακομιστής';
@@ -13779,13 +13779,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get connectChatGptTitle => 'Σύνδεση ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Ανοίγουμε το Omi στο ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Πατήστε «Σύνδεση» και μετά συνδεθείτε στο Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Επιστρέψτε στο Omi';
+  String get connectChatGptStepSend => 'Στείλτε το μήνυμα που γράψαμε για εσάς';
 
   @override
   String get openChatGpt => 'Άνοιγμα ChatGPT';
@@ -13836,11 +13833,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get copyPrompt => 'Αντιγραφή prompt';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return 'Το $name είναι συνδεδεμένο';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Ανάκληση του κλειδιού του $name;';
   }
@@ -13855,11 +13847,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Χρειάζεται περισσότερη πρόσβαση. Επανασυνδέστε για διόρθωση.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return 'Το $name δεν έχει συνδεθεί ακόμη';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Δεν έχει γίνει ακόμα σύνοψη';
@@ -14163,7 +14150,8 @@ class AppLocalizationsEl extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Και η περίληψη γράφτηκε σε αυτό το iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Κρατάτε τα πάντα σε αυτό το τηλέφωνο, οπότε δεν υπάρχει περίληψη.';
+  String get onDeviceWhyNoSummary =>
+      'Δεν υπάρχει περίληψη επειδή οι περιλήψεις για απομαγνητοφωνήσεις στη συσκευή είναι απενεργοποιημένες.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Γιατί το Omi Cloud έγραψε αυτή την περίληψη';
@@ -14183,10 +14171,11 @@ class AppLocalizationsEl extends AppLocalizations {
   String get onDeviceRedoHint => 'Αναβαθμίστε σε Omi Pro για διαχωρισμό ομιλητών και μεγαλύτερη ακρίβεια';
 
   @override
-  String get onDeviceKeepEverything => 'Διατήρηση όλων σε αυτό το τηλέφωνο';
+  String get onDeviceKeepEverything => 'Παράλειψη περιλήψεων για απομαγνητοφωνήσεις στη συσκευή';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Μόνο μεταγραφές, χωρίς περιλήψεις';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Δεν δημιουργείται αυτόματα περίληψη για απομαγνητοφωνήσεις στη συσκευή. Το Omi μπορεί ακόμα να λαμβάνει ήχο κατά τη ζωντανή απομαγνητοφώνηση και τον συγχρονισμό με το cloud, καθώς και κείμενο όταν συνομιλείτε, κάνετε αλλαγές ή απενεργοποιείτε αυτή τη ρύθμιση.';
 
   @override
   String get onDeviceAfterLiveHours => 'Όταν φτάσετε το όριό σας';
@@ -16280,6 +16269,23 @@ class AppLocalizationsEl extends AppLocalizations {
   String get activityOnThisPhone => 'Σε αυτό το τηλέφωνο';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Δεν μπορέσαμε να βρούμε με ποιον λογαριασμό έγιναν $count εγγραφές σε αυτό το τηλέφωνο. Παραμένουν στο τηλέφωνο.',
+      many:
+          'Δεν μπορέσαμε να βρούμε με ποιον λογαριασμό έγιναν $count εγγραφές σε αυτό το τηλέφωνο. Παραμένουν στο τηλέφωνο.',
+      few:
+          'Δεν μπορέσαμε να βρούμε με ποιον λογαριασμό έγιναν $count εγγραφές σε αυτό το τηλέφωνο. Παραμένουν στο τηλέφωνο.',
+      one:
+          'Δεν μπορέσαμε να βρούμε με ποιον λογαριασμό έγινε $count εγγραφή σε αυτό το τηλέφωνο. Παραμένει στο τηλέφωνο.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16395,9 +16401,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Χρησιμοποιείτε άλλη συσκευή; Δείτε όλες τις υποστηριζόμενες συσκευές';
 
   @override
-  String get connectAgentChatApps => 'Εφαρμογές συνομιλίας';
-
-  @override
   String get connectClaudeTitle => 'Σύνδεση Claude';
 
   @override
@@ -16408,6 +16411,33 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Πατήστε «Προσθήκη» και μετά «Σύνδεση» και συνδεθείτε στο Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Ονομάστε το Omi και επικολλήστε αυτό που αντιγράψαμε';
+
+  @override
+  String get connectClaudeStepApi => 'Πατήστε «API» και μετά «Δημιουργία»';
+
+  @override
+  String get connectClaudeStepToken => 'Αντιγράψτε το διακριτικό, επιστρέψτε και επικολλήστε το';
+
+  @override
+  String get connectClaudePasteEmpty => 'Δεν υπάρχει τίποτα για επικόλληση. Αντιγράψτε το πρώτα στο Claude.';
+
+  @override
+  String get connectClaudeTokenMissing =>
+      'Αυτό δεν είναι το διακριτικό. Αντιγράψτε το στο Claude και επικολλήστε το εδώ.';
+
+  @override
+  String get connectClaudeRejected =>
+      'Το Claude δεν δέχτηκε αυτό το διακριτικό. Δημιουργήστε νέο στο Claude και επικολλήστε το.';
+
+  @override
+  String get connectClaudeStepLink => 'Πατήστε «Τέλος», αντιγράψτε τον σύνδεσμο API, επιστρέψτε και επικολλήστε τον';
+
+  @override
+  String get connectClaudeLinkMissing =>
+      'Αυτός δεν είναι ο σύνδεσμος API. Αντιγράψτε τον στο Claude και επικολλήστε τον εδώ.';
 
   @override
   String get connectClaudeOpen => 'Αντιγραφή συνδέσμου και άνοιγμα Claude';
@@ -16888,9 +16918,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get connectAgentKeyWhat => 'Κλειδί';
 
   @override
-  String get connectAgentYourAgents => 'Άλλοι πράκτορες';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Αποσύνδεση $name;';
   }
@@ -16918,6 +16945,12 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Άλλο';
+
+  @override
+  String get moreAgents => 'Περισσότεροι πράκτορες';
+
+  @override
+  String get moreApps => 'Περισσότερες εφαρμογές';
 
   @override
   String get connectAgentAgents => 'Πράκτορες';
@@ -18105,18 +18138,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Αντιγραφή εντολής ρύθμισης φωνής';
 
   @override
-  String get leadAgentStatusListening => 'Κύριος πράκτορας · Ακούει';
-
-  @override
-  String get leadAgentStatusWebhook => 'Κύριος πράκτορας · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Κύριος πράκτορας · Αναμονή εκτός σύνδεσης';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Φωνή έτοιμη';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Στάλθηκε στο $name';
   }
@@ -18500,32 +18521,56 @@ class AppLocalizationsEl extends AppLocalizations {
   String get waitingForSound => 'Αναμονή για ήχο';
 
   @override
-  String get pendantButtonTitle => 'Κουμπί μενταγιόν';
+  String get agentHandoffNotDelivered => 'Δεν παραδόθηκε';
 
   @override
-  String get pendantButtonOmi => 'Omi (Προεπιλογή)';
+  String get agentHandoffUnconfirmedTitle => 'Δεν επιβεβαιώθηκε';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Το $name ίσως το έχει ήδη λάβει. Ελέγξτε το $name πριν το ζητήσετε ξανά.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'Το $name έφτασε στο όριό του';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return 'Το $name δεν είναι συνδεδεμένο';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Δεν στάλθηκε. Το Omi δεν μπορεί να το κάνει μόνο του.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Στέλνονται και τα πρόσφατα μηνύματα της συνομιλίας.';
+
+  @override
+  String get agentHandoffIncluded => 'Συμπεριλήφθηκε σε μεταγενέστερο αίτημα.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Την επόμενη φορά το Omi στέλνει αμέσως, με πρόσφατα μηνύματα αν χρειάζεται.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Το $name θα απαντά και στο κουμπί του μενταγιόν σας αντί για το Omi. Μπορείτε να το αλλάξετε στις Ενσωματώσεις.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Κουμπί μενταγιόν';
 
   @override
   String get pendantButtonOmiDetail => 'Απαντά στο κουμπί του μενταγιόν σας';
 
   @override
-  String get pendantButtonLiveWebhook => 'Ζωντανά · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Ζωντανά · Ακούει';
-
-  @override
-  String get pendantButtonQueuing => 'Έτοιμο · Σε ουρά εκτός σύνδεσης';
+  String pendantButtonPressOnce(String name) {
+    return 'Πατήστε μία φορά για να μιλήσετε στο $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Χρειάζεται ρύθμιση φωνής';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Ρύθμιση πράκτορα για φωνή…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Πατήστε έναν πράκτορα σε αυτή τη λίστα για να τον συνδέσετε ή να αντιγράψετε την προτροπή ρύθμισης φωνής του.';
 
   @override
   String get pendantButtonSendTest => 'Αποστολή Δοκιμής';
@@ -18566,4 +18611,30 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Ενημέρωση μεθόδου πληρωμής';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Ο ήχος χωρίς επιβεβαιωμένο αντίγραφο ασφαλείας ($duration) ενδέχεται να χαθεί οριστικά.';
+  }
+
+  @override
+  String get exportIncomplete =>
+      'Το Omi δεν μπόρεσε να συμπεριλάβει όλα τα δεδομένα σας. Δεν κοινοποιήθηκε κανένα αρχείο.';
+
+  @override
+  String get exportSaveFailed =>
+      'Δεν ήταν δυνατή η αποθήκευση της εξαγωγής σε αυτή τη συσκευή. Ελέγξτε τον διαθέσιμο χώρο αποθήκευσης και δοκιμάστε ξανά.';
+
+  @override
+  String get syncInvalidFile =>
+      'Το Omi δεν μπόρεσε να ανεβάσει αρχείο σε αυτή τη μορφή. Επικοινωνήστε με την υποστήριξη για βοήθεια.';
+
+  @override
+  String get transcriptReadUnavailable => 'Δεν μπορούμε να φορτώσουμε αυτή την απομαγνητοφώνηση προς το παρόν.';
+
+  @override
+  String get connectDotStepPaste => 'Επικολλήστε το αντιγραμμένο μήνυμα στο Dot σας.';
+
+  @override
+  String get connectDotSetUp => 'Ρύθμιση στο Dot';
 }

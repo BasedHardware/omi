@@ -37,12 +37,15 @@ def endpoint(request, db, monkeypatch):
     monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', Mock(return_value=False))
     monkeypatch.setattr(conversations.conversation_tombstones, 'record_deletion', Mock())
     monkeypatch.setattr(conversations, 'record_product_event', Mock())
+    monkeypatch.setattr(conversations.action_items_db, 'get_action_items', lambda *a, **k: [])
     for name in ('delete_vector', 'delete_transcript_chunk_vectors'):
         monkeypatch.setattr(developer.vector_db if dev else conversations, name, Mock())
     monkeypatch.setattr(
         conversation_frame_evidence if dev else conversations, 'delete_conversation_and_frame_evidence', Mock()
     )
 
+    monkeypatch.setattr(storage.audio_purge, '_left_before', lambda _: {})
+    monkeypatch.setattr(storage.audio_purge, '_is_needed_by', lambda uid, deleting, name: name != deleting)
     outer = []
 
     def untracked(*args):

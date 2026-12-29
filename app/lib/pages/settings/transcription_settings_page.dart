@@ -779,7 +779,9 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        // With a Save bar this is a form: no tab that would leave it and drop the edits.
+        isStep: _currentMode == TranscriptionMode.cloudProvider,
         leading: const OmiBackButton(),
         title: Text(context.l10n.transcription),
         actions: [
@@ -836,7 +838,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
                       context.l10n.omiTranscriptionOptimized,
                       style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.5),
                     ),
-                  const SizedBox(height: 100),
+                  SizedBox(height: OmiPanes.scrollEnd(context, 100)),
                 ],
               ),
             ),
@@ -1593,7 +1595,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
             if (parsed['url'] != null) _urlController.text = parsed['url'].toString();
             if (parsed['params'] is Map) {
               final params = parsed['params'] as Map;
-              if (params['language'] != null) newLanguage = params['language'].toString();
+              newLanguage = (params['languages[]'] ?? params['language'])?.toString() ?? newLanguage;
               if (params['model'] != null) newModel = params['model'].toString();
             }
           } catch (_) {}

@@ -21,7 +21,7 @@ class _TranscriptionPreference {
 
   CustomSttConfig? _leavingPhone;
   Future<void>? _sttWrites;
-  bool get writePending => _sttWrites != null;
+  final writing = ValueNotifier(false);
   int _sttRevision = 0;
   int get revision => _sttRevision;
 
@@ -30,6 +30,8 @@ class _TranscriptionPreference {
     final prior = _sttWrites;
     final done = Completer<void>();
     _sttWrites = done.future;
+    // Stop the display stream before route preparation or disk I/O can yield.
+    writing.value = true;
     try {
       if (prior != null) await prior;
       if (owner != _prefs.uid) throw StateError('Transcription owner changed');
@@ -62,7 +64,10 @@ class _TranscriptionPreference {
         _leavingPhone = null;
       }
     } finally {
-      if (identical(_sttWrites, done.future)) _sttWrites = null;
+      if (identical(_sttWrites, done.future)) {
+        _sttWrites = null;
+        writing.value = false;
+      }
       done.complete();
     }
   }

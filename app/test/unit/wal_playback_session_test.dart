@@ -101,12 +101,12 @@ void main() {
     final player = AudioPlayerUtils.instance;
     final wal = Wal(timerStart: 1000, codec: BleAudioCodec.pcm16, seconds: 1, filePath: 'qa.wav');
     final start = player.togglePlayback(wal);
-    expect(player.isPlaying(wal.id), isTrue);
+    expect(player.isPlaying(wal), isTrue);
     expect(player.isProcessingAudio, isTrue);
     // The detail screen uses this same call in dispose() for its selected recording.
     final stop = player.togglePlayback(wal);
     await Future.wait([start, stop]);
-    expect(player.currentPlayingId, isNull);
+    expect(player.isPlaying(wal), isFalse);
     expect(player.isProcessingAudio, isFalse);
   });
 
@@ -115,7 +115,7 @@ void main() {
     final wal = Wal(timerStart: 1000, codec: BleAudioCodec.pcm16, seconds: 1, filePath: 'qa.wav');
     final start = player.togglePlayback(wal);
     final stop = player.stopForConversationPlayback();
-    expect(player.currentPlayingId, isNull);
+    expect(player.isPlaying(wal), isFalse);
     expect(player.isProcessingAudio, isTrue);
     expect(identical(player.stopForConversationPlayback(), stop), isTrue);
     await Future.wait([start, stop]);

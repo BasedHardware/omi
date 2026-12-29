@@ -2,7 +2,6 @@ package memorystore
 
 import (
 	"cmp"
-	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -153,20 +152,8 @@ func (s *Product) readLegacy(w *listWalk, at memoryPoint, f fields) (productRow,
 	if !ok {
 		return nil, nil
 	}
-	if f["data_protection_level"] == "enhanced" {
-		b, err := s.Codec.Open(w.uid, f.text("content"))
-		if err != nil {
-			return nil, nil
-		}
-		f["content"] = string(b)
-		if encoded, ok := f["evidence"].(string); ok {
-			raw, openErr := s.Codec.Open(w.uid, encoded)
-			var evidence []any
-			if openErr != nil || json.Unmarshal(raw, &evidence) != nil {
-				return nil, nil
-			}
-			f["evidence"] = evidence
-		}
+	if !DecodeStoredMemory(s.Codec, w.uid, f) {
+		return nil, nil
 	}
 	if !matchesDevice(f, w.q, true) {
 		return nil, nil
@@ -175,9 +162,6 @@ func (s *Product) readLegacy(w *listWalk, at memoryPoint, f fields) (productRow,
 }
 
 func legacyWire(uid string, at memoryPoint, f fields, created time.Time) (productRow, []string) {
-	if !validLegacy(f) {
-		return nil, nil
-	}
 	if f["updated_at"] == nil {
 		at.Stamp = created
 	}

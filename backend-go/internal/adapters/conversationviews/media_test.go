@@ -98,3 +98,19 @@ func TestPhotoProtection(t *testing.T) {
 		t.Errorf("protected photo: %v", err)
 	}
 }
+
+func TestSharedUnreadableInline(t *testing.T) {
+	b := docstoretest.Open(t)
+	store := New(b.Store, crypt.New("")).WithMedia(shareIndexStub(ownerID), nil)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}})
+	for _, fields := range []map[string]any{
+		{"data_protection_level": "enhanced", "transcript_segments": "bm90IGNpcGhlcnRleHQgYXQgYWxsIGJ1dCBsb25nIGVub3VnaA=="},
+		{"transcript_segments_compressed": true, "transcript_segments": []byte("not zlib")},
+	} {
+		fields["visibility"] = "shared"
+		seedDetail(t, b, "note", fields)
+		if row, err := store.Shared(t.Context(), call, "note"); !errors.Is(err, ErrUnsupported) || row.ID != "" {
+			t.Errorf("unreadable inline: %v, %v", row, err)
+		}
+	}
+}

@@ -1553,7 +1553,8 @@ class AppLocalizationsNo extends AppLocalizations {
   String get enterApiKey => 'Skriv inn API-nøkkelen din';
 
   @override
-  String get storedLocallyNeverShared => 'Lagret på denne telefonen. Sendes bare til transkripsjonstjenesten din.';
+  String get storedLocallyNeverShared =>
+      'API-nøkkelen lagres på denne telefonen og sendes til leverandøren av transkripsjonstjenesten din.';
 
   @override
   String get host => 'Vert';
@@ -13691,13 +13692,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get connectChatGptTitle => 'Koble til ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Vi åpner Omi i ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Trykk på «Koble til», og logg deretter på Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Gå tilbake til Omi';
+  String get connectChatGptStepSend => 'Send meldingen vi har skrevet for deg';
 
   @override
   String get openChatGpt => 'Åpne ChatGPT';
@@ -13747,11 +13745,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get copyPrompt => 'Kopier ledetekst';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name er tilkoblet';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Tilbakekall nøkkelen til $name?';
   }
@@ -13766,11 +13759,6 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Trenger mer tilgang. Koble til på nytt for å fikse det.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name er ikke tilkoblet ennå';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Ikke oppsummert ennå';
@@ -14070,7 +14058,8 @@ class AppLocalizationsNo extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Sammendraget ble også skrevet på denne iPhonen.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Du beholder alt på denne telefonen, så det finnes ikke noe sammendrag.';
+  String get onDeviceWhyNoSummary =>
+      'Det finnes ikke noe sammendrag fordi sammendrag for transkripsjoner på enheten er slått av.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Hvorfor Omi Cloud skrev dette sammendraget';
@@ -14090,10 +14079,11 @@ class AppLocalizationsNo extends AppLocalizations {
   String get onDeviceRedoHint => 'Oppgrader til Omi Pro for å skille talere og få høyere nøyaktighet';
 
   @override
-  String get onDeviceKeepEverything => 'Behold alt på denne telefonen';
+  String get onDeviceKeepEverything => 'Hopp over sammendrag av transkripsjoner laget på enheten';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Bare transkripsjoner, ingen sammendrag';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Transkripsjoner på enheten får ikke automatisk sammendrag. Omi kan fortsatt motta lyd fra direktetranskripsjon og skysynkronisering, og tekst når du chatter, redigerer eller slår av denne innstillingen.';
 
   @override
   String get onDeviceAfterLiveHours => 'Når du når grensen din';
@@ -16167,6 +16157,19 @@ class AppLocalizationsNo extends AppLocalizations {
   String get activityOnThisPhone => 'På denne telefonen';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Vi kunne ikke avgjøre hvilken konto som gjorde $count opptak på denne telefonen. De blir på telefonen.',
+      many: 'Vi kunne ikke avgjøre hvilken konto som gjorde $count opptak på denne telefonen. De blir på telefonen.',
+      few: 'Vi kunne ikke avgjøre hvilken konto som gjorde $count opptak på denne telefonen. De blir på telefonen.',
+      one: 'Vi kunne ikke avgjøre hvilken konto som gjorde $count opptak på denne telefonen. Det blir på telefonen.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16279,9 +16282,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Bruker du en annen enhet? Se alle støttede enheter';
 
   @override
-  String get connectAgentChatApps => 'Chat-apper';
-
-  @override
   String get connectClaudeTitle => 'Koble til Claude';
 
   @override
@@ -16292,6 +16292,30 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Trykk på Legg til, deretter Koble til, og logg inn på Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Gi den navnet Omi, og lim inn det vi kopierte';
+
+  @override
+  String get connectClaudeStepApi => 'Trykk på API og deretter Opprett';
+
+  @override
+  String get connectClaudeStepToken => 'Kopier tokenet, kom tilbake og lim det inn';
+
+  @override
+  String get connectClaudePasteEmpty => 'Det er ingenting å lime inn. Kopier det i Claude først.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Det er ikke tokenet. Kopier det i Claude, og lim det inn her.';
+
+  @override
+  String get connectClaudeRejected => 'Claude godtok ikke dette tokenet. Lag et nytt i Claude, og lim det inn.';
+
+  @override
+  String get connectClaudeStepLink => 'Trykk på Ferdig, kopier API-lenken, kom tilbake og lim den inn';
+
+  @override
+  String get connectClaudeLinkMissing => 'Det er ikke API-lenken. Kopier den i Claude, og lim den inn her.';
 
   @override
   String get connectClaudeOpen => 'Kopier lenken og åpne Claude';
@@ -16768,9 +16792,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get connectAgentKeyWhat => 'Nøkkel';
 
   @override
-  String get connectAgentYourAgents => 'Andre agenter';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Koble fra $name?';
   }
@@ -16798,6 +16819,12 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Annet';
+
+  @override
+  String get moreAgents => 'Flere agenter';
+
+  @override
+  String get moreApps => 'Flere apper';
 
   @override
   String get connectAgentAgents => 'Agenter';
@@ -17962,18 +17989,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopier prompt for stemmeoppsett';
 
   @override
-  String get leadAgentStatusListening => 'Hovedagent · Lytter';
-
-  @override
-  String get leadAgentStatusWebhook => 'Hovedagent · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Hovedagent · Offline, meldinger i kø';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Klar til å ta imot stemme';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Sendt til $name';
   }
@@ -18354,32 +18369,56 @@ class AppLocalizationsNo extends AppLocalizations {
   String get waitingForSound => 'Venter på lyd';
 
   @override
-  String get pendantButtonTitle => 'Pendant-knappen';
+  String get agentHandoffNotDelivered => 'Ikke levert';
 
   @override
-  String get pendantButtonOmi => 'Omi (standard)';
+  String get agentHandoffUnconfirmedTitle => 'Ikke bekreftet';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name har kanskje allerede fått dette. Sjekk $name før du spør igjen.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name har nådd grensen';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name er ikke koblet til';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Ikke sendt. Omi kan ikke gjøre dette selv.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Nylige chatmeldinger sendes med.';
+
+  @override
+  String get agentHandoffIncluded => 'Tatt med i en senere forespørsel.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Neste gang sender Omi med en gang, om nødvendig med nylige meldinger.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name svarer også på Pendant-knappen i stedet for Omi. Du kan endre dette under Integrasjoner.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Pendant-knappen';
 
   @override
   String get pendantButtonOmiDetail => 'Svarer når du trykker på Pendant-knappen';
 
   @override
-  String get pendantButtonLiveWebhook => 'Live · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Live · Lytter';
-
-  @override
-  String get pendantButtonQueuing => 'Klar · Setter i kø frakoblet';
+  String pendantButtonPressOnce(String name) {
+    return 'Trykk én gang for å snakke med $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Krever stemmeoppsett';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Sett opp en agent for stemme…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Trykk på en agent i denne listen for å koble den til, eller kopier prompten for stemmeoppsett.';
 
   @override
   String get pendantButtonSendTest => 'Send test';
@@ -18420,4 +18459,28 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Oppdater betalingsmetode';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Lyd uten en bekreftet sikkerhetskopi ($duration) kan gå tapt permanent.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi kunne ikke inkludere alle dataene dine. Ingen fil ble delt.';
+
+  @override
+  String get exportSaveFailed =>
+      'Kunne ikke lagre eksporten på denne enheten. Sjekk tilgjengelig lagringsplass og prøv igjen.';
+
+  @override
+  String get syncInvalidFile => 'Omi kunne ikke laste opp en fil i dette formatet. Kontakt support for hjelp.';
+
+  @override
+  String get transcriptReadUnavailable => 'Vi kan ikke laste inn denne transkripsjonen akkurat nå.';
+
+  @override
+  String get connectDotStepPaste => 'Lim inn den kopierte meldingen i din Dot';
+
+  @override
+  String get connectDotSetUp => 'Konfigurer i Dot';
 }

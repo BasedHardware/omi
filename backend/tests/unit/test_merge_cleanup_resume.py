@@ -17,6 +17,8 @@ JOB = {
     'merge_target_id': 'target',
     'conversation_ids': ['a', 'b'],
 }
+# What the delete of the merged card covers, and so the delete of its sources.
+COVERS = {'owes': conversation_tombstones.DeleteScope.WITH_MEMORIES, 'follows': ()}
 
 
 @pytest.fixture(autouse=True)
@@ -24,6 +26,7 @@ def deleted_by_owner(monkeypatch):
     marks = set()
     monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda _owner, cid: cid in marks)
     monkeypatch.setattr(conversation_tombstones, 'marked_by_merge', lambda *_: False)
+    monkeypatch.setattr(conversation_tombstones, 'owner_scope', lambda *_: COVERS['owes'])
     return marks
 
 
@@ -120,19 +123,19 @@ def merged_card_deleted(monkeypatch, deleted_by_owner):
 def test_the_sources_of_a_deleted_merged_card_are_deleted_with_it(merged_card_deleted):
     _rows, accept = merged_card_deleted
     assert coordinator.resume_source_cleanup(JOB)
-    assert accept.call_args_list == [call('owner', 'a'), call('owner', 'b')]
+    assert accept.call_args_list == [call('owner', 'a', **COVERS), call('owner', 'b', **COVERS)]
 
 
 def test_under_a_legal_hold_the_sources_are_hidden_and_kept(merged_card_deleted):
     _rows, accept = merged_card_deleted
 
-    def held(_owner, _cid, legal_hold_deferred=False):
+    def held(_owner, _cid, legal_hold_deferred=False, **_covers):
         if not legal_hold_deferred:
             raise LegalHoldActive('held')
 
     accept.side_effect = held
     assert coordinator.resume_source_cleanup(JOB)
-    assert accept.call_args_list[-1] == call('owner', 'b', legal_hold_deferred=True)
+    assert accept.call_args_list[-1] == call('owner', 'b', legal_hold_deferred=True, **COVERS)
 
 
 @pytest.mark.parametrize('rebound', [{'merge_job_id': 'new-job'}, {'transcript_corrections_moved_to': 'other-card'}])
@@ -148,7 +151,7 @@ def test_a_source_that_is_only_a_redirect_by_now_is_left_alone(merged_card_delet
     rows, accept = merged_card_deleted
     rows['a'].update(deleted=True, sync_merged_into='target')
     assert coordinator.resume_source_cleanup(JOB)
-    assert accept.call_args_list == [call('owner', 'b')]
+    assert accept.call_args_list == [call('owner', 'b', **COVERS)]
 
 
 def test_a_merged_card_removed_by_another_merge_keeps_its_sources(monkeypatch, merged_card_deleted):
@@ -221,7 +224,7 @@ def test_a_rolled_back_merge_deletes_its_sources_when_the_owner_deleted_the_merg
         rows[CARD] = dict(card, deleted=True)
     assert reconcile() == 'rolled_back'
     assert steps(order) == ['accept', 'accept', 'release'], 'hidden before they are released'
-    assert order.accept.call_args_list == [call('owner', 'a'), call('owner', 'b')]
+    assert order.accept.call_args_list == [call('owner', 'a', **COVERS), call('owner', 'b', **COVERS)]
     assert (CARD in rows) is (card is not None), "the delete's own erasure takes the card"
 
 
@@ -236,7 +239,7 @@ def test_a_failed_delete_keeps_the_sources_claimed_and_the_next_try_still_knows_
     del rows[CARD], sources['a']
     order.reset_mock(side_effect=True)
     assert reconcile() == 'rolled_back'
-    assert steps(order) == ['accept', 'release'] and order.accept.call_args == call('owner', 'b')
+    assert steps(order) == ['accept', 'release'] and order.accept.call_args == call('owner', 'b', **COVERS)
 
 
 @pytest.mark.parametrize('card', [None, {}, {'merge_target_job_id': 'other'}, {'merge_target_job_id': 'job'}])

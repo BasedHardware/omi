@@ -35,7 +35,7 @@ import traceback
 from typing import Any, Callable, Optional, Protocol, Sequence
 
 from testing.pipeline_lab.v3.feed import Arrival
-from testing.pipeline_lab.v3.tasks import MEMORY_PATH, RECONCILE_PATH, LoopbackTasks, Task
+from testing.pipeline_lab.v3.tasks import EARLY_NAME_PATH, MEMORY_PATH, RECONCILE_PATH, LoopbackTasks, Task
 
 SWEEP_EVERY = timedelta(minutes=5)
 
@@ -68,8 +68,8 @@ class V3Ops(Protocol):
 
 
 def staged(task: Task) -> bool:
-    """The memory route, or a reconcile payload naming a stage, a lane or a landing wake (``finish_landed_at``)."""
-    return task.path == MEMORY_PATH or (
+    """The memory or early name route, or a reconcile payload naming a stage, a lane or a landing wake (``finish_landed_at``)."""
+    return task.path in (MEMORY_PATH, EARLY_NAME_PATH) or (
         task.path == RECONCILE_PATH
         and bool(task.payload.get('stage') or task.payload.get('lane') or task.payload.get('finish_landed_at'))
     )

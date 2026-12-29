@@ -174,6 +174,12 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'additionalSpeechSampleRemoved',
     'advanced',
     'advancedSettings',
+    'agentHandoffAsksOnce',
+    'agentHandoffDeclined',
+    'agentHandoffEarlierMessages',
+    'agentHandoffIncluded',
+    'agentHandoffNotDelivered',
+    'agentHandoffUnconfirmedTitle',
     'agreeAndContinue',
     'agreeToContributeData',
     'aiAppGeneratorBannerTitle',
@@ -856,7 +862,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'connectAgentAddNameReserved',
     'connectAgentAddTitle',
     'connectAgentAgents',
-    'connectAgentChatApps',
     'connectAgentCopyKey',
     'connectAgentCopyKeyQuestion',
     'connectAgentDevelopers',
@@ -868,23 +873,31 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'connectAgentNewLinkShort',
     'connectAgentPrepareFailed',
     'connectAgentWaitingToConnect',
-    'connectAgentYourAgents',
     'connectAiAssistantsToData',
     'connectAiAssistantsToYourData',
     'connectAiPromptGearHint',
     'connectAnAgent',
     'connectChatGptStepApprove',
-    'connectChatGptStepOpen',
-    'connectChatGptStepReturn',
+    'connectChatGptStepSend',
     'connectChatGptTitle',
+    'connectClaudeLinkMissing',
     'connectClaudeOpen',
+    'connectClaudePasteEmpty',
+    'connectClaudeRejected',
     'connectClaudeStepAdd',
+    'connectClaudeStepApi',
     'connectClaudeStepApprove',
     'connectClaudeStepCopy',
+    'connectClaudeStepLink',
+    'connectClaudeStepRoutine',
+    'connectClaudeStepToken',
     'connectClaudeTitle',
+    'connectClaudeTokenMissing',
     'connectDevice',
     'connectDeviceForOfflineSync',
     'connectDeviceMessage',
+    'connectDotSetUp',
+    'connectDotStepPaste',
     'connectExternalAiTools',
     'connectLater',
     'connectMacOsCalendar',
@@ -1568,6 +1581,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'exportConversationsToJson',
     'exportDataDesc',
     'exportFailedTryAgain',
+    'exportIncomplete',
+    'exportSaveFailed',
     'exportShared',
     'exportStarted',
     'exportStartedMayTakeFewSeconds',
@@ -2127,10 +2142,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'latest',
     'latestVersion',
     'leadAgentCopySetupPrompt',
-    'leadAgentStatusListening',
-    'leadAgentStatusQueuing',
-    'leadAgentStatusVoiceReady',
-    'leadAgentStatusWebhook',
     'learnMore',
     'learnMoreAtOmiTraining',
     'learnMoreLink',
@@ -2335,6 +2346,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'monthlySwitchDoneTitle',
     'monthlySwitchTitle',
     'monthlySwitchUnavailable',
+    'moreAgents',
+    'moreApps',
     'moreOptions',
     'morePaymentMethodsComingSoon',
     'moreWaysToRecord',
@@ -2957,15 +2970,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pdfConversationExport',
     'pdfFormat',
     'pdfTranscriptExport',
-    'pendantButtonLiveListening',
-    'pendantButtonLiveWebhook',
     'pendantButtonNeedsSetup',
-    'pendantButtonOmi',
     'pendantButtonOmiDetail',
-    'pendantButtonQueuing',
     'pendantButtonSendTest',
-    'pendantButtonSetUpAgent',
-    'pendantButtonSetUpHint',
     'pendantButtonTestDelivered',
     'pendantButtonTestFailed',
     'pendantButtonTestNotConfigured',
@@ -4031,6 +4038,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'syncHealthAlerts',
     'syncHealthAlertsDescription',
     'syncInProgress',
+    'syncInvalidFile',
     'syncKeepOnPhone',
     'syncNow',
     'syncPhoneReviewFailed',
@@ -4207,6 +4215,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'transcriptLineChanged',
     'transcriptLoadFailed',
     'transcriptPlaceholder',
+    'transcriptReadUnavailable',
     'transcriptReceived',
     'transcriptTab',
     'transcription',
@@ -4693,6 +4702,10 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'addedToService': ['serviceName'],
     'addingToService': ['serviceName'],
     'additionalSampleIndex': ['index'],
+    'agentHandoffAtLimit': ['name'],
+    'agentHandoffNotConnected': ['name'],
+    'agentHandoffTakesButton': ['name'],
+    'agentHandoffUnconfirmed': ['name'],
     'aiGenErrorOccurredWithDetails': ['message'],
     'alreadyExportedTo': ['platform'],
     'annualBillingSummary': ['months', 'price'],
@@ -4802,14 +4815,12 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'confidenceSummaryConfirmed': ['name'],
     'confidenceSummaryLikely': ['name'],
     'confidenceSummaryUnverified': ['name'],
-    'connectAgentActiveTitle': ['name'],
     'connectAgentAddNameTaken': ['name'],
     'connectAgentAddNameTooLong': ['max'],
     'connectAgentCopyKeyMessage': ['name'],
     'connectAgentKeyCreated': ['name'],
     'connectAgentLastUsed': ['time'],
     'connectAgentNamed': ['name'],
-    'connectAgentWaitingTitle': ['name'],
     'connectClaudeClientIdHint': ['clientId'],
     'connectTo': ['appName'],
     'connectToAppTitle': ['appName'],
@@ -5081,6 +5092,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'paywallTrialSavePercent': ['percent'],
     'paywallTrialStarted': ['days'],
     'pdfTitleLabel': ['title'],
+    'pendantButtonPressOnce': ['name'],
     'pendantButtonTestDeliveredIn': ['latencyMs'],
     'pendantButtonTestStatus': ['code'],
     'pendantMinutesStored': ['minutes'],
@@ -5190,6 +5202,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'storageDeleteAllBackupsNote': ['duration'],
     'storageDeleteAllMessage': ['duration'],
     'storageDeleteAllTitle': ['duration'],
+    'storageDeleteAllUnconfirmedNote': ['duration'],
     'storageDeleteBackupsTitle': ['duration'],
     'storageDeleteOmiTitle': ['duration'],
     'storageDeletePendingTitle': ['duration'],
@@ -5295,6 +5308,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'activityLogMoreChanges',
     'activityLogTidiedPeople',
     'activityOnThisPhoneSummary',
+    'activityUnlinkedRecordings',
     'appRatingCount',
     'billingRecurringPrice',
     'billingTrialPrice',
@@ -5880,6 +5894,46 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get advancedSettings => RemoteCopy.active?.text('advancedSettings', localeName) ?? super.advancedSettings;
+
+  @override
+  String get agentHandoffAsksOnce =>
+      RemoteCopy.active?.text('agentHandoffAsksOnce', localeName) ?? super.agentHandoffAsksOnce;
+
+  @override
+  String agentHandoffAtLimit(String name) =>
+      RemoteCopy.active?.format('agentHandoffAtLimit', localeName, [name]) ?? super.agentHandoffAtLimit(name);
+
+  @override
+  String get agentHandoffDeclined =>
+      RemoteCopy.active?.text('agentHandoffDeclined', localeName) ?? super.agentHandoffDeclined;
+
+  @override
+  String get agentHandoffEarlierMessages =>
+      RemoteCopy.active?.text('agentHandoffEarlierMessages', localeName) ?? super.agentHandoffEarlierMessages;
+
+  @override
+  String get agentHandoffIncluded =>
+      RemoteCopy.active?.text('agentHandoffIncluded', localeName) ?? super.agentHandoffIncluded;
+
+  @override
+  String agentHandoffNotConnected(String name) =>
+      RemoteCopy.active?.format('agentHandoffNotConnected', localeName, [name]) ?? super.agentHandoffNotConnected(name);
+
+  @override
+  String get agentHandoffNotDelivered =>
+      RemoteCopy.active?.text('agentHandoffNotDelivered', localeName) ?? super.agentHandoffNotDelivered;
+
+  @override
+  String agentHandoffTakesButton(String name) =>
+      RemoteCopy.active?.format('agentHandoffTakesButton', localeName, [name]) ?? super.agentHandoffTakesButton(name);
+
+  @override
+  String agentHandoffUnconfirmed(String name) =>
+      RemoteCopy.active?.format('agentHandoffUnconfirmed', localeName, [name]) ?? super.agentHandoffUnconfirmed(name);
+
+  @override
+  String get agentHandoffUnconfirmedTitle =>
+      RemoteCopy.active?.text('agentHandoffUnconfirmedTitle', localeName) ?? super.agentHandoffUnconfirmedTitle;
 
   @override
   String get agreeAndContinue => RemoteCopy.active?.text('agreeAndContinue', localeName) ?? super.agreeAndContinue;
@@ -8802,10 +8856,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('connectAgentActionFailed', localeName) ?? super.connectAgentActionFailed;
 
   @override
-  String connectAgentActiveTitle(String name) =>
-      RemoteCopy.active?.format('connectAgentActiveTitle', localeName, [name]) ?? super.connectAgentActiveTitle(name);
-
-  @override
   String get connectAgentAdd => RemoteCopy.active?.text('connectAgentAdd', localeName) ?? super.connectAgentAdd;
 
   @override
@@ -8836,10 +8886,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get connectAgentAgents =>
       RemoteCopy.active?.text('connectAgentAgents', localeName) ?? super.connectAgentAgents;
-
-  @override
-  String get connectAgentChatApps =>
-      RemoteCopy.active?.text('connectAgentChatApps', localeName) ?? super.connectAgentChatApps;
 
   @override
   String get connectAgentCopyKey =>
@@ -8899,16 +8945,8 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('connectAgentPrepareFailed', localeName) ?? super.connectAgentPrepareFailed;
 
   @override
-  String connectAgentWaitingTitle(String name) =>
-      RemoteCopy.active?.format('connectAgentWaitingTitle', localeName, [name]) ?? super.connectAgentWaitingTitle(name);
-
-  @override
   String get connectAgentWaitingToConnect =>
       RemoteCopy.active?.text('connectAgentWaitingToConnect', localeName) ?? super.connectAgentWaitingToConnect;
-
-  @override
-  String get connectAgentYourAgents =>
-      RemoteCopy.active?.text('connectAgentYourAgents', localeName) ?? super.connectAgentYourAgents;
 
   @override
   String get connectAiAssistantsToData =>
@@ -8930,12 +8968,8 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('connectChatGptStepApprove', localeName) ?? super.connectChatGptStepApprove;
 
   @override
-  String get connectChatGptStepOpen =>
-      RemoteCopy.active?.text('connectChatGptStepOpen', localeName) ?? super.connectChatGptStepOpen;
-
-  @override
-  String get connectChatGptStepReturn =>
-      RemoteCopy.active?.text('connectChatGptStepReturn', localeName) ?? super.connectChatGptStepReturn;
+  String get connectChatGptStepSend =>
+      RemoteCopy.active?.text('connectChatGptStepSend', localeName) ?? super.connectChatGptStepSend;
 
   @override
   String get connectChatGptTitle =>
@@ -8947,11 +8981,27 @@ mixin RemoteCopyOverrides on AppLocalizations {
       super.connectClaudeClientIdHint(clientId);
 
   @override
+  String get connectClaudeLinkMissing =>
+      RemoteCopy.active?.text('connectClaudeLinkMissing', localeName) ?? super.connectClaudeLinkMissing;
+
+  @override
   String get connectClaudeOpen => RemoteCopy.active?.text('connectClaudeOpen', localeName) ?? super.connectClaudeOpen;
+
+  @override
+  String get connectClaudePasteEmpty =>
+      RemoteCopy.active?.text('connectClaudePasteEmpty', localeName) ?? super.connectClaudePasteEmpty;
+
+  @override
+  String get connectClaudeRejected =>
+      RemoteCopy.active?.text('connectClaudeRejected', localeName) ?? super.connectClaudeRejected;
 
   @override
   String get connectClaudeStepAdd =>
       RemoteCopy.active?.text('connectClaudeStepAdd', localeName) ?? super.connectClaudeStepAdd;
+
+  @override
+  String get connectClaudeStepApi =>
+      RemoteCopy.active?.text('connectClaudeStepApi', localeName) ?? super.connectClaudeStepApi;
 
   @override
   String get connectClaudeStepApprove =>
@@ -8962,8 +9012,24 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('connectClaudeStepCopy', localeName) ?? super.connectClaudeStepCopy;
 
   @override
+  String get connectClaudeStepLink =>
+      RemoteCopy.active?.text('connectClaudeStepLink', localeName) ?? super.connectClaudeStepLink;
+
+  @override
+  String get connectClaudeStepRoutine =>
+      RemoteCopy.active?.text('connectClaudeStepRoutine', localeName) ?? super.connectClaudeStepRoutine;
+
+  @override
+  String get connectClaudeStepToken =>
+      RemoteCopy.active?.text('connectClaudeStepToken', localeName) ?? super.connectClaudeStepToken;
+
+  @override
   String get connectClaudeTitle =>
       RemoteCopy.active?.text('connectClaudeTitle', localeName) ?? super.connectClaudeTitle;
+
+  @override
+  String get connectClaudeTokenMissing =>
+      RemoteCopy.active?.text('connectClaudeTokenMissing', localeName) ?? super.connectClaudeTokenMissing;
 
   @override
   String get connectDevice => RemoteCopy.active?.text('connectDevice', localeName) ?? super.connectDevice;
@@ -8975,6 +9041,13 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get connectDeviceMessage =>
       RemoteCopy.active?.text('connectDeviceMessage', localeName) ?? super.connectDeviceMessage;
+
+  @override
+  String get connectDotSetUp => RemoteCopy.active?.text('connectDotSetUp', localeName) ?? super.connectDotSetUp;
+
+  @override
+  String get connectDotStepPaste =>
+      RemoteCopy.active?.text('connectDotStepPaste', localeName) ?? super.connectDotStepPaste;
 
   @override
   String get connectExternalAiTools =>
@@ -11937,6 +12010,12 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('exportFailedTryAgain', localeName) ?? super.exportFailedTryAgain;
 
   @override
+  String get exportIncomplete => RemoteCopy.active?.text('exportIncomplete', localeName) ?? super.exportIncomplete;
+
+  @override
+  String get exportSaveFailed => RemoteCopy.active?.text('exportSaveFailed', localeName) ?? super.exportSaveFailed;
+
+  @override
   String get exportShared => RemoteCopy.active?.text('exportShared', localeName) ?? super.exportShared;
 
   @override
@@ -14206,22 +14285,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.format('leadAgentSentTo', localeName, [name]) ?? super.leadAgentSentTo(name);
 
   @override
-  String get leadAgentStatusListening =>
-      RemoteCopy.active?.text('leadAgentStatusListening', localeName) ?? super.leadAgentStatusListening;
-
-  @override
-  String get leadAgentStatusQueuing =>
-      RemoteCopy.active?.text('leadAgentStatusQueuing', localeName) ?? super.leadAgentStatusQueuing;
-
-  @override
-  String get leadAgentStatusVoiceReady =>
-      RemoteCopy.active?.text('leadAgentStatusVoiceReady', localeName) ?? super.leadAgentStatusVoiceReady;
-
-  @override
-  String get leadAgentStatusWebhook =>
-      RemoteCopy.active?.text('leadAgentStatusWebhook', localeName) ?? super.leadAgentStatusWebhook;
-
-  @override
   String get learnMore => RemoteCopy.active?.text('learnMore', localeName) ?? super.learnMore;
 
   @override
@@ -15054,6 +15117,12 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String monthsAgo(int count) => RemoteCopy.active?.format('monthsAgo', localeName, [count]) ?? super.monthsAgo(count);
+
+  @override
+  String get moreAgents => RemoteCopy.active?.text('moreAgents', localeName) ?? super.moreAgents;
+
+  @override
+  String get moreApps => RemoteCopy.active?.text('moreApps', localeName) ?? super.moreApps;
 
   @override
   String get moreOptions => RemoteCopy.active?.text('moreOptions', localeName) ?? super.moreOptions;
@@ -17673,39 +17742,20 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pdfTranscriptExport', localeName) ?? super.pdfTranscriptExport;
 
   @override
-  String get pendantButtonLiveListening =>
-      RemoteCopy.active?.text('pendantButtonLiveListening', localeName) ?? super.pendantButtonLiveListening;
-
-  @override
-  String get pendantButtonLiveWebhook =>
-      RemoteCopy.active?.text('pendantButtonLiveWebhook', localeName) ?? super.pendantButtonLiveWebhook;
-
-  @override
   String get pendantButtonNeedsSetup =>
       RemoteCopy.active?.text('pendantButtonNeedsSetup', localeName) ?? super.pendantButtonNeedsSetup;
-
-  @override
-  String get pendantButtonOmi => RemoteCopy.active?.text('pendantButtonOmi', localeName) ?? super.pendantButtonOmi;
 
   @override
   String get pendantButtonOmiDetail =>
       RemoteCopy.active?.text('pendantButtonOmiDetail', localeName) ?? super.pendantButtonOmiDetail;
 
   @override
-  String get pendantButtonQueuing =>
-      RemoteCopy.active?.text('pendantButtonQueuing', localeName) ?? super.pendantButtonQueuing;
+  String pendantButtonPressOnce(String name) =>
+      RemoteCopy.active?.format('pendantButtonPressOnce', localeName, [name]) ?? super.pendantButtonPressOnce(name);
 
   @override
   String get pendantButtonSendTest =>
       RemoteCopy.active?.text('pendantButtonSendTest', localeName) ?? super.pendantButtonSendTest;
-
-  @override
-  String get pendantButtonSetUpAgent =>
-      RemoteCopy.active?.text('pendantButtonSetUpAgent', localeName) ?? super.pendantButtonSetUpAgent;
-
-  @override
-  String get pendantButtonSetUpHint =>
-      RemoteCopy.active?.text('pendantButtonSetUpHint', localeName) ?? super.pendantButtonSetUpHint;
 
   @override
   String get pendantButtonTestDelivered =>
@@ -21390,6 +21440,11 @@ mixin RemoteCopyOverrides on AppLocalizations {
       super.storageDeleteAllTitle(duration);
 
   @override
+  String storageDeleteAllUnconfirmedNote(String duration) =>
+      RemoteCopy.active?.format('storageDeleteAllUnconfirmedNote', localeName, [duration]) ??
+      super.storageDeleteAllUnconfirmedNote(duration);
+
+  @override
   String get storageDeleteAllUploadedMessage =>
       RemoteCopy.active?.text('storageDeleteAllUploadedMessage', localeName) ?? super.storageDeleteAllUploadedMessage;
 
@@ -22116,6 +22171,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get syncInProgress => RemoteCopy.active?.text('syncInProgress', localeName) ?? super.syncInProgress;
+
+  @override
+  String get syncInvalidFile => RemoteCopy.active?.text('syncInvalidFile', localeName) ?? super.syncInvalidFile;
 
   @override
   String get syncKeepOnPhone => RemoteCopy.active?.text('syncKeepOnPhone', localeName) ?? super.syncKeepOnPhone;
@@ -22866,6 +22924,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get transcriptPlaceholder =>
       RemoteCopy.active?.text('transcriptPlaceholder', localeName) ?? super.transcriptPlaceholder;
+
+  @override
+  String get transcriptReadUnavailable =>
+      RemoteCopy.active?.text('transcriptReadUnavailable', localeName) ?? super.transcriptReadUnavailable;
 
   @override
   String get transcriptReceived =>

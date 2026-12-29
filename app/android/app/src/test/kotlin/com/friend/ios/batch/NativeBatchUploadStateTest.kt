@@ -14,16 +14,16 @@ class NativeBatchUploadStateTest {
         val recovered = JSONObject(sidecar.toString())
         assertEquals("bp_job-a", NativeBatchUploadState.persistedJob(recovered))
         assertEquals("bp_job-a", recovered.getString("syncJobId"))
-        assertFalse(NativeBatchUploadState.mayDelete("processing"))
-        assertTrue(NativeBatchUploadState.mayDelete("completed"))
-        assertTrue(NativeBatchUploadState.mayDelete("synced"))
+        assertFalse(NativeBatchUploadState.mayDelete(JSONObject().put("status", "processing")))
+        assertFalse(NativeBatchUploadState.mayDelete(JSONObject().put("status", "completed")))
+        assertFalse(NativeBatchUploadState.mayDelete(JSONObject().put("status", "synced")))
     }
 
     @Test fun `kept on device never produces a job or deletion authority`() {
         val receipt = NativeBatchUploadState.receipt(JSONObject()
             .put("status", "kept_on_device").put("reason_code", "keep_on_device"))
         assertEquals(NativeBatchUploadState.StartReceipt.KeptOnDevice, receipt)
-        assertFalse(NativeBatchUploadState.mayDelete("kept_on_device"))
+        assertFalse(NativeBatchUploadState.mayDelete(JSONObject().put("status", "kept_on_device")))
     }
 
     @Test fun `every identity authority must match the journal owner`() {
@@ -60,5 +60,21 @@ class NativeBatchUploadStateTest {
         assertTrue(AndroidBackgroundBatchUploadWorker.uploadPermitted(prefs(validGrantMs), "owner-a", "owner-a", token, nowMs))
         assertFalse(AndroidBackgroundBatchUploadWorker.uploadPermitted(prefs(expiredGrantMs), "owner-a", "owner-a", token, nowMs))
         assertFalse(AndroidBackgroundBatchUploadWorker.uploadPermitted(prefs(nowMs), "owner-a", "owner-a", token, nowMs))
+    }
+
+    @Test fun `frozen persisted-job handover fixtures preserve job identity before polling without inferring completion`() {
+        val fixtureFile = AndroidBatchJournalHandoverFixtures.fixtureFile()
+        assertTrue("Missing frozen handover fixture at ${fixtureFile.path}", fixtureFile.isFile)
+        val cases = JSONObject(fixtureFile.readText()).getJSONObject("cases")
+        for (caseId in listOf("opus_fs160_persisted_job", "opus_fs320_persisted_job")) {
+            val journal = cases.getJSONObject(caseId).getJSONObject("journal")
+            val persisted = NativeBatchUploadState.persistedJob(journal)
+            assertTrue("Expected non-blank job id for $caseId", persisted.isNotBlank())
+            assertEquals(persisted, journal.getString("job_id"))
+            assertEquals(persisted, journal.getString("syncJobId"))
+            assertEquals("uploaded", journal.getString("status"))
+            assertTrue(journal.getLong("uploaded_at") > 0L)
+            assertFalse(NativeBatchUploadState.mayDelete(JSONObject().put("status", journal.getString("status"))))
+        }
     }
 }

@@ -301,7 +301,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
     final l10n = context.l10n;
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.yourDaysTitle)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.yourDaysTitle)),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

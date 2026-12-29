@@ -79,7 +79,8 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
     if (widget.gate case final gate?) return _gatePage(gate);
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        isStep: true,
         leading: const OmiBackButton(),
         title: Text(context.l10n.connect),
         actions: [

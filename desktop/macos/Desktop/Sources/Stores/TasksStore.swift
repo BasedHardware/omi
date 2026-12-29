@@ -3595,6 +3595,7 @@ class TasksStore: ObservableObject {
         goalId: task.goalId,
         workstreamId: task.workstreamId,
         completed: task.completed ? true : nil,
+        conversationId: task.conversationId,
         idempotencyKey: creationKey,
         expectedOwnerId: lease.ownerID,
         authorizationSnapshot: lease.authorizationSnapshot

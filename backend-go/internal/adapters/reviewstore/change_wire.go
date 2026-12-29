@@ -155,7 +155,15 @@ func truthy(value any) bool {
 	return pyvalue.WithNumber(value)
 }
 
+func wireDateUTC(value any) (string, bool) {
+	return formatDate(value, true, true)
+}
+
 func wireDate(value any, assumeUTC bool) (string, bool) {
+	return formatDate(value, assumeUTC, false)
+}
+
+func formatDate(value any, assumeUTC, normalize bool) (string, bool) {
 	const base = "2006-01-02T15:04:05"
 	var stamp time.Time
 	aware := true
@@ -179,6 +187,9 @@ func wireDate(value any, assumeUTC bool) (string, bool) {
 	default:
 		return "", false
 	}
+	if normalize {
+		stamp = stamp.UTC()
+	}
 	layout := base
 	if stamp.Nanosecond()/1000 != 0 {
 		layout += ".000000"
@@ -189,7 +200,7 @@ func wireDate(value any, assumeUTC bool) (string, bool) {
 	return stamp.Format(layout), true
 }
 
-func projectChange(row map[string]any) (review.Change, error) {
+func projectChange(row map[string]any, withDiff bool) (review.Change, error) {
 	raw := asObject(row["change"])
 	created, dateOK := wireDate(raw["created_at"], false)
 	_, idOK := raw["change_id"].(string)
@@ -217,8 +228,10 @@ func projectChange(row map[string]any) (review.Change, error) {
 	if err := json.Unmarshal(buf, &change); err != nil || !validChange(change, normalized) {
 		return review.Change{}, review.MalformedProjection()
 	}
-	if diff := extractChangeDiff(row, raw); diff != nil {
-		change.Diff = diff
+	if withDiff {
+		if diff := extractChangeDiff(row, raw); diff != nil {
+			change.Diff = diff
+		}
 	}
 	return change, nil
 }

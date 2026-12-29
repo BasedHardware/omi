@@ -131,8 +131,7 @@ class ConversationDetailHeader extends StatelessWidget {
       valueListenable: TranscriptionPendingConversations.ids,
       builder: (context, _, __) {
         final transcriptTitle = transcriptFallbackTitle(conversation);
-        // An empty display shows the hint: "Listening" while the conversation awaits its name
-        // (always, with the reliability experiment title_at_end, until it ends).
+        // An empty display shows the hint: "Listening" while the conversation awaits its name.
         String display(String stored) {
           final canonical = TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
                   awaitsLiveTitle(conversation, title: stored) ||
@@ -207,6 +206,10 @@ class ConversationDetailHeader extends StatelessWidget {
       }
       return tag(context, conversationDurationLabel(conversation, context.l10n));
     }
+    return dateChip(context, conversation);
+  }
+
+  static Widget dateChip(BuildContext context, ServerConversation conversation) {
     final dates = OmiDateFormat.of(context);
     final start = conversation.startedAt ?? conversation.createdAt;
     final duration = conversationDurationLabel(conversation, context.l10n);

@@ -8,8 +8,10 @@ import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_cold_history.dart' show walRowKey;
 import 'package:omi/utils/audio/pcm_wav_header.dart';
 import 'package:omi/utils/audio/wal_wav_worker.dart';
 
@@ -45,7 +47,15 @@ Future<File?> decodeWalToWav(Wal wal, String tempDirectory) async {
 class LocalWalWavCache {
   LocalWalWavCache({WalWavDecoder? decoder, Future<String> Function()? tempDirectory})
       : _decoder = decoder ?? decodeWalToWav,
-        _tempDirectory = tempDirectory ?? (() async => (await getTemporaryDirectory()).path);
+        _tempDirectory = tempDirectory ?? (() async => (await getTemporaryDirectory()).path) {
+    _ownerChanges = SharedPreferencesUtil().accountBtDeviceChanges.listen((_) {
+      if (_session != SharedPreferencesUtil().accountSession) unawaited(dispose());
+    });
+  }
+
+  final _session = SharedPreferencesUtil().accountSession;
+  late final StreamSubscription<void> _ownerChanges;
+  bool get _retired => _disposed || _session != SharedPreferencesUtil().accountSession;
 
   final WalWavDecoder _decoder;
   final Future<String> Function() _tempDirectory;
@@ -53,10 +63,10 @@ class LocalWalWavCache {
   bool _disposed = false;
 
   Future<File?> wavFor(Wal wal) {
-    if (_disposed) return Future.value(null);
-    return _decoded[wal.id] ??= () async {
+    if (_retired) return Future.value(null);
+    return _decoded[walRowKey(wal)] ??= () async {
       final file = await _decoder(wal, await _tempDirectory());
-      if (_disposed && file != null) {
+      if (_retired && file != null) {
         unawaited(file.delete().then((_) {}, onError: (_) {}));
         return null;
       }
@@ -68,7 +78,9 @@ class LocalWalWavCache {
   void prefetch(Wal wal) => unawaited(wavFor(wal));
 
   Future<void> dispose() async {
+    if (_disposed) return;
     _disposed = true;
+    unawaited(_ownerChanges.cancel());
     final pending = List.of(_decoded.values);
     _decoded.clear();
     for (final future in pending) {

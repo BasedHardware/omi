@@ -21,6 +21,10 @@ import 'package:omi/backend/schema/geolocation.dart';
 part 'wal_sync_display.dart';
 part 'wal_processing.dart';
 
+/// Both UUID and content-addressed receipts use this name. Older rows may store a full path.
+bool isRingMarkerName(String name) =>
+    name.endsWith('.ring-empty') && name.startsWith('custody_empty_', name.lastIndexOf('/') + 1);
+
 const chunkSizeInSeconds = 60;
 
 /// The app-cache folder (relative `filePath` prefix) holding pendant playback copies.
@@ -277,6 +281,7 @@ class Wal implements CustodyIndexRow {
     // A row that returns to custody is no longer released by its transcript; the next release decides.
     if (value != WalStatus.synced && _audioEvidence == WalAudioEvidence.transcriptOnly) _audioEvidence = null;
     if (value != WalStatus.miss) {
+      _autoJobRetryAt = 0;
       _recordWaitCopy = false;
       _recordWaitLongAnswers = 0;
       _recordWaitUntil = 0;
@@ -415,6 +420,10 @@ class Wal implements CustodyIndexRow {
 
   String? _filePath;
   String? get filePath => _filePath;
+
+  /// A pendant custody receipt can hold the only copy of an undecodable record. It is never audio.
+  bool get isRingMarker => isRingMarkerName(_filePath ?? '');
+
   String? _basenameOf;
   String _basename = '';
 
@@ -567,6 +576,10 @@ class Wal implements CustodyIndexRow {
     _conversationId = value;
     _changed();
   }
+
+  /// Dart kept capturing on the original device after the live handoff.
+  /// Only capture time can reconcile these files, even after an index reload.
+  final bool parkedWithoutSession;
 
   /// Client recording id (`activeRecordingId` / `external_data.recording_session_id`).
   /// Stamped when the WAL is created so a safety copy that misses
@@ -793,6 +806,18 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
+  // Only automatic retries wait after exhausted processing failures. Reopening
+  // the app or reconnecting resets the network budget, not this per-file clock.
+  int _autoJobRetryAt;
+  int get autoJobRetryAt => _autoJobRetryAt;
+  static const _jobPause = 30 * 60;
+  bool jobRetryPaused(int now) => _autoJobRetryAt > now && _autoJobRetryAt - now <= _jobPause;
+  void deferAutomaticJobRetry(int now) {
+    _changing();
+    _autoJobRetryAt = now + _jobPause;
+    _changed();
+  }
+
   /// Number of sync retry attempts for this WAL.
   int _retryCount;
   int get retryCount => _retryCount;
@@ -817,16 +842,16 @@ class Wal implements CustodyIndexRow {
   String? _lastDiagnosticReceipt;
   String? get lastDiagnosticReceipt => _lastDiagnosticReceipt;
 
-  /// Server job id assigned when this recording's audio was uploaded (HTTP 202).
-  /// The reconciler polls this to resolve [WalStatus.uploaded] → synced / miss /
-  /// corrupted. Null until uploaded. Multiple WALs in one upload batch share it.
+  /// Shared HTTP 202 job handle. Detaching a completed job preserves its evidence.
   String? _jobId;
   String? get jobId => _jobId;
   set jobId(String? value) {
     if (_jobId == value) return;
     _changing();
     _lastDiagnosticReceipt = value ?? _jobId ?? lastDiagnosticReceipt;
-    if (_audioEvidence != WalAudioEvidence.serverAudio) _custodyDigest = null;
+    if (_audioEvidence != WalAudioEvidence.serverAudio && (value != null || _status != WalStatus.synced)) {
+      _custodyDigest = null;
+    }
     _jobId = value;
     _changed();
   }
@@ -1251,6 +1276,11 @@ class Wal implements CustodyIndexRow {
 
   /// Fresh budget for transient failures. Refusals use their separate clock.
   void prepareManualRetry() {
+    if (_autoJobRetryAt != 0) {
+      _changing();
+      _autoJobRetryAt = 0;
+      _changed();
+    }
     retryCount = 0;
     lastRetryAt = 0;
   }
@@ -1284,6 +1314,7 @@ class Wal implements CustodyIndexRow {
     WalStorage? originalStorage,
     String? conversationId,
     String? recordingSessionId,
+    this.parkedWithoutSession = false,
     String? ownerUid,
     String? captureRoot,
     int? sourceFrameStart,
@@ -1307,6 +1338,7 @@ class Wal implements CustodyIndexRow {
     Geolocation? geolocation,
     int retryCount = 0,
     int lastRetryAt = 0,
+    int autoJobRetryAt = 0,
     String? lastDiagnosticReceipt,
     String? jobId,
     int uploadedAt = 0,
@@ -1377,6 +1409,7 @@ class Wal implements CustodyIndexRow {
         _geolocation = geolocation,
         _retryCount = retryCount,
         _lastRetryAt = lastRetryAt,
+        _autoJobRetryAt = autoJobRetryAt,
         _lastDiagnosticReceipt = lastDiagnosticReceipt,
         _jobId = jobId,
         _uploadedAt = uploadedAt,
@@ -1440,6 +1473,7 @@ class Wal implements CustodyIndexRow {
           json['original_storage'] != null ? WalStorage.values.asNameMap()[json['original_storage']] : null,
       conversationId: json['conversation_id'],
       recordingSessionId: json['recording_session_id'],
+      parkedWithoutSession: json['parked_without_session'] == true,
       ownerUid: json['owner_uid'],
       captureRoot: json['capture_root'],
       sourceFrameStart: json['source_frame_start'],
@@ -1477,6 +1511,7 @@ class Wal implements CustodyIndexRow {
           : null,
       retryCount: json['retry_count'] ?? 0,
       lastRetryAt: json['last_retry_at'] ?? 0,
+      autoJobRetryAt: json['auto_job_retry_at'] ?? 0,
       lastDiagnosticReceipt: json['last_diagnostic_receipt'] as String?,
       jobId: json['job_id'] ?? json['syncJobId'],
       uploadedAt: json['uploaded_at'] ?? 0,
@@ -1544,6 +1579,7 @@ class Wal implements CustodyIndexRow {
       'original_storage': originalStorage?.name,
       'conversation_id': conversationId,
       'recording_session_id': recordingSessionId,
+      if (parkedWithoutSession) 'parked_without_session': true,
       'owner_uid': ownerUid,
       if (captureRoot != null) 'capture_root': captureRoot,
       if (sourceFrameStart != null) 'source_frame_start': sourceFrameStart,
@@ -1572,6 +1608,7 @@ class Wal implements CustodyIndexRow {
       'geolocation': geolocation?.toJson(),
       'retry_count': retryCount,
       'last_retry_at': lastRetryAt,
+      if (autoJobRetryAt > 0) 'auto_job_retry_at': autoJobRetryAt,
       if (lastDiagnosticReceipt != null) 'last_diagnostic_receipt': lastDiagnosticReceipt,
       'job_id': jobId,
       'uploaded_at': uploadedAt,
@@ -1642,6 +1679,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, originalStorage?.index ?? -1);
     h = _mixFingerprint(h, conversationId?.hashCode ?? 0);
     h = _mixFingerprint(h, recordingSessionId?.hashCode ?? 0);
+    if (parkedWithoutSession) h = _mixFingerprint(h, 1);
     h = _mixFingerprint(h, ownerUid?.hashCode ?? 0);
     h = _mixFingerprint(h, captureRoot?.hashCode ?? 0);
     h = _mixFingerprint(h, sourceFrameStart ?? -1);
@@ -1664,6 +1702,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, identityHashCode(geolocation));
     h = _mixFingerprint(h, retryCount);
     h = _mixFingerprint(h, lastRetryAt);
+    h = _mixFingerprint(h, autoJobRetryAt);
     h = _mixFingerprint(h, lastDiagnosticReceipt?.hashCode ?? 0);
     h = _mixFingerprint(h, jobId?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadedAt);
