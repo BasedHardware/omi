@@ -1,24 +1,23 @@
 """Exercise notes with real card writes and synthetic source and model data."""
 
 import asyncio
-from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import fakeredis
 import pytest
 from fastapi import BackgroundTasks
 
-from database import conversations as db, conversations_v3 as store, conversations_v3_leases as leases
-from database import helpers, processing_attention as attention
+from database import _client, processing_attention as attention, redis_db
 from models.structured import Structured
 from routers import conversations as router, pending_work
 from tests.unit import test_held_local_replay as replay
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot, _field_mask
 from tests.unit.test_summary_auto_retry import CONV_PATH, UID, database, dead_letter
-from utils.conversations import lifecycle, media_disclosure as media, process_conversation as processor
+from utils.conversations import media_disclosure as media, process_conversation as processor
 from utils.conversations import summary_auto_retry as sweep
 from utils.conversations.v3 import processing, service
 
@@ -76,34 +75,35 @@ def rejoin(monkeypatch):
 def notes(monkeypatch, database):
     with monkeypatch.context() as replay_patches:
         database.rows[SOURCE] = rejoin(replay_patches)
-    for module in (store, leases):
-        monkeypatch.setattr(module, 'get_firestore_client', lambda: database)
 
-    # Supply only the fields requested by the source and deletion marker reads.
-    def get_all(refs, field_paths):
+    # The strict client knows the marker masks. Add the recording mask for paired source reads.
+    get_all = database.get_all
+
+    def batch_get(refs, *, field_paths=None, **kwargs):
+        if field_paths != media._SOURCE_FIELDS:
+            return get_all(refs, field_paths=field_paths, **kwargs)
+        snapshots = []
         for ref in refs:
             source = database.rows.get(ref.path)
-            snap = StrictFirestoreSnapshot(source and {k: source[k] for k in field_paths if k in source})
-            snap.reference, snap.update_time = ref, AT
-            yield snap
+            snap = StrictFirestoreSnapshot(source and _field_mask(source, field_paths))
+            snap.reference = ref
+            snapshots.append(snap)
+        return snapshots
 
-    monkeypatch.setattr(
-        media, 'get_firestore_client', lambda: SimpleNamespace(collection=database.collection, get_all=get_all)
-    )
-    monkeypatch.setattr(helpers.redis_db, 'get_user_data_protection_level', lambda uid: 'enhanced')
-    monkeypatch.setattr(db, 'db', database)
-    monkeypatch.setattr(db, 'run_transactional', attention.run_transactional)
-    monkeypatch.setattr(db, 'stop_quiet_check_for_conversation', Mock())
-    monkeypatch.setattr(db, 'invalidate_people_stats_cache', Mock())
-    monkeypatch.setattr(db, 'serving_for', lambda *a: False)
-    monkeypatch.setattr(db.terminal_settled, 'serving', lambda *a: False)
-    monkeypatch.setattr(lifecycle.bridge_wake, 'wake_waiters', Mock())
-    monkeypatch.setattr(processing.models, 'notes_mode', lambda *a, **kw: nullcontext())
-    monkeypatch.setattr(leases, 'keepalive', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(database, 'get_all', batch_get)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', AT, raising=False)
+    # Leases, readers and writers use the same Firestore and Redis state.
+    monkeypatch.setattr(_client, '_firestore_client', database)
+    cache = fakeredis.FakeRedis()
+    cache.set(f'user:{UID}:data_protection_level', 'enhanced')
+    monkeypatch.setattr(redis_db, 'r', cache)
+    monkeypatch.setattr(redis_db, '_REQUEST_DEADLINE_REDIS_CLIENT', cache)
+    monkeypatch.setattr(router.v3_first_open, 'note', Mock())
     database.rows[CONV_PATH] = dict(
         id='c1',
         v3_recording_ids=['source'],
         v3_derived=True,
+        has_photos=False,
         status='processing',
         sync_content_revision=1,
         created_at=AT,
@@ -115,21 +115,10 @@ def notes(monkeypatch, database):
         v3_process_pending=True,
         tile_state='writing',
     )
-    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', AT, raising=False)
     row = database.rows[CONV_PATH]
     row['transcript_segments'].append(dict(LINE, id='last', text='Return by noon.', start=6.0, end=8.0))
-    monkeypatch.setattr(db, 'get_conversation', lambda *a, **kw: deepcopy(database.rows[CONV_PATH]))
-    monkeypatch.setattr(media.conversation_tombstones, 'is_deleted', lambda *a: False)
-    monkeypatch.setattr(router.history_gate, 'require_readable', Mock())
-    monkeypatch.setattr(router.v3_first_open, 'note', Mock())
-    monkeypatch.setattr(router, '_present_detail', lambda uid, cid, row: row)
-    monkeypatch.setattr(service.summary_wake, 'publish', Mock())
-    monkeypatch.setattr(store, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
     monkeypatch.setattr(processor, '_enrich_meeting_context', lambda *a: None)
     monkeypatch.setattr(processor, 'resolve_speakers_for_processing', lambda *a, **kw: False)
-    monkeypatch.setattr(processor, '_conversation_people', lambda *_: [])
-    monkeypatch.setattr(processor, 'save_structured_vector', Mock())
-    monkeypatch.setattr(processor, 'submit_with_context', Mock())
     generate = Mock(return_value=(Structured(title='Outing', overview='Meet for lunch.'), False))
     monkeypatch.setattr(processor, '_get_structured', generate)
     run = partial(processor.process_conversation, defer_derived_effects=True)
@@ -235,14 +224,6 @@ def test_reprocess(database, notes, monkeypatch, action):
         v3_process_failed=True,
         summary_retryable=True,
     )
-    monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', lambda *a, **kw: False)
-    monkeypatch.setattr(sweep, 'read_product', lambda *a: deepcopy(database.rows[CONV_PATH]))
-    monkeypatch.setattr(pending_work, 'read_product_conversation', lambda *a: deepcopy(database.rows[CONV_PATH]))
-    monkeypatch.setattr(router, '_release_reprocess_slot', Mock())
-    monkeypatch.setattr(router, 'deleted_ids', lambda *a: set())
-    monkeypatch.setattr(router, 'schedule_reprocessed_learning', lambda uid, conversation, *a, **kw: conversation)
-    monkeypatch.setattr(router.historical_projection, 'admit_reprocess', lambda *a: [])
-    monkeypatch.setattr(router.historical_projection, 'release', Mock())
     monkeypatch.setattr(processing, 'enqueue', Mock())
     external = Mock(wraps=processing.run_external)
     monkeypatch.setattr(processing, 'run_external', external)
