@@ -5,7 +5,9 @@ from unittest.mock import ANY, MagicMock
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import DeadlineExceeded
+from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import firestore
 import pytest
 
 import database.conversations as conversations_db
@@ -912,6 +914,32 @@ def test_client_session_id_aliases_and_trimming():
     assert desktop_request.client_session_id == 'local-conversation-1'
 
 
+@pytest.mark.parametrize('path', ['/v1/conversations/from-segments', '/v1/dev/user/conversations/from-segments'])
+@pytest.mark.parametrize('reserved', ['.', ' .. ', '__reserved__'])
+def test_a_session_id_that_firestore_reserves_is_refused_before_any_read(monkeypatch, segment_api_app, path, reserved):
+    lookup = MagicMock(side_effect=InvalidArgument('Resource id is invalid because it is reserved.'))
+    create = MagicMock()
+    monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lookup)
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', create)
+
+    response = TestClient(segment_api_app, raise_server_exceptions=False).post(
+        path, json={'transcript_segments': [_segment()], 'client_session_id': reserved}
+    )
+
+    assert response.status_code == 422
+    assert 'client_session_id cannot be "." or ".."' in response.json()['detail'][0]['msg']
+    lookup.assert_not_called()
+    create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'usable',
+    ['0b7e1a52-3c4d-4e5f-8a9b-1c2d3e4f5a6b', '__draft', 'draft__', '...', 'zoom_2026.12.28 #4?x=%2F', 'x' * 200],
+)
+def test_a_session_id_that_can_be_looked_up_is_kept_as_sent(usable):
+    assert _request(client_session_id=usable).client_session_id == usable
+
+
 def test_from_segments_renews_processing_lease_during_live_processing(monkeypatch):
     """A from-segments conversation admitted to processing must keep its admission
     lease fresh while process_conversation runs, so the crash-orphan sweep never
@@ -1378,6 +1406,48 @@ def test_unknown_folder_id_is_rejected_before_processing(monkeypatch):
     assert exc.value.status_code == 422
     get_folder.assert_called_once_with('uid1', 'not-mine')
     process.assert_not_called()
+
+
+@pytest.fixture
+def folder_read(monkeypatch):
+    """The real folder lookup and the real client, which refuses a path with a "/"; only the read itself is replaced."""
+    client = firestore.Client(project='ids-only', credentials=AnonymousCredentials())
+    read = MagicMock(return_value=SimpleNamespace(exists=False))
+    monkeypatch.setattr(developer.folders_db, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(developer.folders_db.FirestoreFolders, '_read', lambda _self, ref: read(ref.path))
+    return read
+
+
+@pytest.mark.parametrize('path', ['/v1/conversations/from-segments', '/v1/dev/user/conversations/from-segments'])
+@pytest.mark.parametrize('folder_id', ['work/2026', '/work', 'work/', 'a//b', '.', '..', '__reserved__'])
+def test_a_folder_id_that_cannot_be_looked_up_is_refused_before_any_read(
+    monkeypatch, segment_api_app, folder_read, path, folder_id
+):
+    folder_read.side_effect = InvalidArgument('Resource id is invalid because it is reserved.')
+    lookup, create = MagicMock(return_value=False), MagicMock()
+    monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lookup)
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', create)
+
+    response = TestClient(segment_api_app, raise_server_exceptions=False).post(
+        path, json={'transcript_segments': [_segment()], 'client_session_id': 'call-42', 'folder_id': folder_id}
+    )
+
+    assert response.status_code == 422
+    assert 'folder_id does not match any of your folders' in response.json()['detail'][0]['msg']
+    folder_read.assert_not_called()
+    lookup.assert_not_called()
+    create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'folder_id', ['0b7e1a52-3c4d-4e5f-8a9b-1c2d3e4f5a6b', 'work', ' work ', '__draft', 'réunion #4']
+)
+def test_a_folder_id_that_can_be_looked_up_is_read_as_before(folder_read, folder_id):
+    with pytest.raises(HTTPException) as refused:
+        developer._create_conversation_from_segments('uid1', _request(folder_id=folder_id))
+
+    assert (refused.value.status_code, refused.value.detail) == (422, 'folder_id does not match any of your folders')
+    folder_read.assert_called_once_with(f'users/uid1/folders/{folder_id}')
 
 
 def test_folder_and_calendar_reach_create_conversation(monkeypatch, segment_api_client):
