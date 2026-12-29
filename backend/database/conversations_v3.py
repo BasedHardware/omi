@@ -4278,13 +4278,11 @@ def update_early_name(
             if words < policy.MIN_TASK_WORDS:
                 return {}
             state.pop('wake')
-            named = state.get('words', 0)
-            due_again = policy.name_due(words, named)
-            if not due_again or (named and not rewrites):
+            if not policy.name_due(words, state.get('words', 0), rewrites):
                 # Count from the last saved name, even across several additions.
                 state['covered'] = revision
                 tx.update(ref, {policy.EARLY_NAME: state})
-                return {'held': True} if due_again else {}
+                return {'held': policy.name_due(words, state.get('words', 0))}
             state['attempt'] = [revision, words]
             state.setdefault('first_due', due)
             tx.update(ref, {policy.EARLY_NAME: state})
