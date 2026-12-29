@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -27,6 +29,12 @@ func newPlaybackCollector() playbackCollector {
 		notKept: prometheus.NewDesc("omi_go_batch_session_audio_copy_not_kept", "Sampled pieces settled before staged copies were retained.", nil, nil),
 		waiting: prometheus.NewDesc("omi_go_batch_session_audio_pull_waiting", "Sampled eligible marked pieces in pull mode, including outstanding leases.", nil, nil),
 	}
+}
+
+// sample starts the leader's two gauge passes.
+func (s *sessionRuntime) sample(ctx context.Context, logger *slog.Logger, group *sync.WaitGroup) {
+	group.Go(func() { s.tick(ctx, logger, "playback_sample", playbackInterval, s.ages.refreshPlayback) })
+	group.Go(func() { s.tick(ctx, logger, "age_sample", 30*time.Second, s.ages.refresh) })
 }
 
 func (c *ageCollector) refreshPlayback(ctx context.Context) error {
