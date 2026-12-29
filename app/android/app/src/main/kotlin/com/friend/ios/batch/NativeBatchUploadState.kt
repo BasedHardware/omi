@@ -16,7 +16,7 @@ internal object NativeBatchUploadState {
             return StartReceipt.KeptOnDevice
         }
         if (code == 200) {
-            return if (body.optString("status", "completed") in terminal && proven(body)) StartReceipt.Proven
+            return if (body.optString("status", "completed") in terminal && acknowledged(body)) StartReceipt.Proven
             else StartReceipt.Retry
         }
         if (code != 202) return StartReceipt.Retry
@@ -39,17 +39,20 @@ internal object NativeBatchUploadState {
             (!body.has("failed_segments") || body.opt("failed_segments") == 0) &&
             (!body.has("errors") || body.optJSONArray("errors")?.length() == 0)
 
-    private fun proven(body: JSONObject): Boolean {
+    private fun acknowledged(body: JSONObject): Boolean {
         if (!clean(body)) return false
         val result = body.optJSONObject("result")
         if (result == null && !body.isNull("result")) return false
         if (result != null && !clean(result)) return false
+        // A terminal deletion ends custody without asserting that the server stored audio.
+        if (body.optString("reason_code") == "conversation_deleted" ||
+            (body.isNull("reason_code") && result?.optString("reason_code") == "conversation_deleted")) return true
         val key = "audio_disposition"
         if (body.has(key) && result?.has(key) == true && body.opt(key) != result.opt(key)) return false
         return (if (body.has(key)) body.opt(key) else result?.opt(key)) in proofs
     }
 
-    fun mayDelete(body: JSONObject): Boolean = body.optString("status") in terminal && proven(body)
+    fun mayDelete(body: JSONObject): Boolean = body.optString("status") in terminal && acknowledged(body)
 
     fun deferConflict(metadata: JSONObject, code: Int, body: JSONObject, nowMs: Long): Boolean {
         if (code != 409 || body.optString("code") != "record_capture_conflict") return false

@@ -40,6 +40,18 @@ void main() {
   });
 
   group('synchronous sync upload policy', () {
+    test('zero frames and terminal deletion acknowledge without retry', () {
+      final empty = {'new_memories': [], 'updated_memories': []};
+      expect(decodeCompletedSyncUpload(jsonEncode({...empty, 'audio_disposition': 'silence_proved'})).canAcknowledge,
+          isTrue);
+      final deleted = {...empty, 'reason_code': 'conversation_deleted'};
+      final result = decodeCompletedSyncUpload(jsonEncode(deleted));
+      expect(result.conversationDeleted, isTrue);
+      expect(result.audioProved, isFalse);
+      expect(() => decodeCompletedSyncUpload(jsonEncode({...deleted, 'status': 'processing'})),
+          throwsA(isA<SyncUploadIncompleteException>()));
+    });
+
     test('empty legacy and unrecognized 200 keep audio', () {
       for (final body in [
         '{}',

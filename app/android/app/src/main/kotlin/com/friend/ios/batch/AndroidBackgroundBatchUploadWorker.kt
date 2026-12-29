@@ -135,7 +135,7 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                         return false
                     }
                     when (val receipt = NativeBatchUploadState.receipt(body, it.code)) {
-                        NativeBatchUploadState.StartReceipt.Proven -> return deleteProven(file, journal)
+                        NativeBatchUploadState.StartReceipt.Proven -> return AndroidBackgroundBatchJournal.deleteAcknowledged(file, journal)
                         NativeBatchUploadState.StartReceipt.KeptOnDevice -> {
                             metadata.put("on_device_only", true).put("captured_on_device_only", false)
                                 .put("kept_for_allowance", true)
@@ -195,7 +195,7 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                     (jwtExpiryMs(token, owner) ?: 0L) <= System.currentTimeMillis()) return false
                 if (body != null && body.has("job_id") && body.optString("job_id") != jobId) return false
                 if (body != null && body.optString("job_id") == jobId && NativeBatchUploadState.mayDelete(body)) {
-                    return deleteProven(file, journal)
+                    return AndroidBackgroundBatchJournal.deleteAcknowledged(file, journal)
                 }
                 if (NativeBatchUploadState.dropFinishedJob(metadata, code, body)) {
                     AndroidBackgroundBatchJournal.persist(journal, metadata)
@@ -206,14 +206,6 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 Thread.sleep(delayMs)
             }
             return false
-        }
-
-        // The file lock fences Dart recovery through the terminal receipt and delete.
-        private fun deleteProven(file: File, journal: File): Boolean {
-            if (!file.delete()) return false
-            journal.delete()
-            File(file.path + ".lock").delete()
-            return true
         }
     }
 

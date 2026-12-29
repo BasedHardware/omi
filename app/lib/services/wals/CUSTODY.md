@@ -20,7 +20,7 @@ format. Both native (Android JNI) and Flutter (Dart FFI) acquire OS `flock(2)` o
 locks on `<file_path>.lock` before upload, recovery, or deletion and on `.budget.lock` for shared
 budget admission, so only one engine owns a batch at a time even within the same Android process.
 The native worker parks files when owner, token, cached sync policy, or network checks fail. It
-deletes only on an explicit audio proof from HTTP 200 or a completed/synced poll. `android_bg_batch_journal_enabled`
+deletes on an explicit audio proof or terminal user deletion from HTTP 200 or a completed/synced poll. `android_bg_batch_journal_enabled`
 starts off pending David's Dec 16 battery gate and real-device Android measurement.
 
 ### Upload receipts (SCA-7843)
@@ -32,12 +32,16 @@ or the job's `result`. Conflicting fields, errors, partial failures and held aud
 | --- | --- |
 | `stored` | The server retained the originals. Allow cleanup. |
 | `covered` | Committed evidence covers the upload. Allow cleanup. |
-| `silence_proved` | Every unit was proven silent. Allow cleanup without claiming storage. |
+| `silence_proved` | Every unit was proven silent or the clip contained zero frames. Allow cleanup without claiming storage. |
 | `unproved`, explicit null, unknown | Retain and retry, even with conversation IDs. |
 | Missing, no conversation IDs | Retain and retry, including empty completed jobs. |
 | Missing, nonblank new or updated conversation IDs | Flutter acknowledges legacy transcription only. Both clients keep the original. |
 
-Flutter still verifies the dispatched digest and applies retention before deleting. Native Android
+A clean HTTP 200 result or completed job with `reason_code: conversation_deleted` is a terminal
+user deletion. Both clients remove the matching local audio immediately and stop retrying.
+This reason is independent of audio disposition and makes no storage claim.
+
+For ordinary receipts Flutter still verifies the dispatched digest and applies retention before deleting. Native Android
 deletes under the batch lock. A 409 `record_capture_conflict` stores the next permitted attempt
 in that file's journal, 24 hours later. A dead or expired job, 404/410 or unproved terminal
 answer clears both native job handles and leaves the audio for a fresh upload.

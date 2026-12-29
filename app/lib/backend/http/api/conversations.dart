@@ -1553,9 +1553,10 @@ class SyncUploadIncompleteException implements Exception {
 
 @visibleForTesting
 SyncLocalFilesResponse decodeCompletedSyncUpload(String body) {
-  final result = wire.GeneratedSyncLocalFilesResultResponse.fromJson(
-      normalizeAudioDisposition(jsonDecode(body) as Map<String, dynamic>));
-  if (result.newMemories == null || result.updatedMemories == null) {
+  final json = jsonDecode(body) as Map<String, dynamic>;
+  final result = wire.GeneratedSyncLocalFilesResultResponse.fromJson(normalizeAudioDisposition(json));
+  final terminal = !json.containsKey('status') || json['status'] == 'completed';
+  if (!terminal || result.newMemories == null || result.updatedMemories == null) {
     throw SyncUploadIncompleteException(result.failedSegments);
   }
   return requireCompleteSyncUpload(SyncLocalFilesResponse.fromGenerated(result));

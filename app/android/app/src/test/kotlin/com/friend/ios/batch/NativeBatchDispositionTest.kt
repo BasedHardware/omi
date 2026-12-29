@@ -7,6 +7,31 @@ import org.junit.Test
 class NativeBatchDispositionTest {
     private val state = NativeBatchUploadState
 
+    @Test fun terminalDeletionAndZeroFramesReleaseAudioButUnprovedEmptyKeepsIt() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            for (reason in listOf("conversation_deleted", "silence_proved", "unproved", null)) {
+                val audio = java.io.File(dir, "audio.bin").apply { writeBytes(ByteArray(4)) }
+                val journal = java.io.File(dir, "journal").apply { writeText("{}") }
+                val result = JSONObject("""{"new_memories":[],"updated_memories":[]}""")
+                result.put(if (reason == "conversation_deleted") "reason_code" else "audio_disposition", reason)
+                val job = JSONObject().put("result", result).put("status", "processing")
+                assertFalse(state.mayDelete(job))
+                val release = reason == "conversation_deleted" || reason == "silence_proved"
+                assertEquals(release, state.receipt(result, 200) == NativeBatchUploadState.StartReceipt.Proven)
+                assertEquals(release, state.mayDelete(job.put("status", "completed")))
+                if (state.mayDelete(job)) assertTrue(AndroidBackgroundBatchJournal.deleteAcknowledged(audio, journal))
+                assertEquals(!release, audio.exists())
+                assertEquals(!release, journal.exists())
+            }
+            val deleted = JSONObject("""{"status":"completed","reason_code":"conversation_deleted"}""")
+            assertTrue(state.mayDelete(deleted))
+            assertFalse(state.mayDelete(deleted.put("failed_segments", 1)))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun onlyExplicitProofReleasesImmediateAndPolledAudio() {
         for (value in listOf("stored", "covered", "silence_proved", "unproved", "future", JSONObject.NULL, null)) {
             val result = JSONObject().put("audio_disposition", value)

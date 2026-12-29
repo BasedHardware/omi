@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"testing"
@@ -25,7 +26,7 @@ func TestSilentUploadStatusIsTerminalAndTenantScoped(t *testing.T) {
 	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
 		status, err := s.Status(ctx, sc.Admitting(), receipt.Handle)
 		if err != nil || status.Status != "completed" || status.Files != 4 || status.Total != 2 ||
-			status.Processed != 2 || status.Lane != "backfill" || status.Result == nil || status.Result.New == nil {
+			status.Processed != 2 || status.Lane != "backfill" || status.Result == nil || status.Result.New == nil || status.AudioDisposition != "silence_proved" {
 			t.Fatalf("status: %+v %v", status, err)
 		}
 		return err
@@ -110,7 +111,7 @@ func TestStatusReportsAllowanceExpiry(t *testing.T) {
 	}
 	for name, want := range map[string][2]string{
 		"expired": {"failed", "allowance_expired"}, "mixed": {"partial_failure", ""},
-		"deleted": {"failed", ""}, "plain": {"failed", ""},
+		"deleted": {"completed", "conversation_deleted"}, "plain": {"failed", ""},
 	} {
 		if err := q.Tenant(ctx, name, func(sc *queue.Scope) error {
 			st, err := s.Status(ctx, sc.Admitting(), "bp_go_"+name)
@@ -165,5 +166,68 @@ func TestFinishedSharedChunks(t *testing.T) {
 	}
 	if got, err := s.Finished(ctx, waited); err != nil || !slices.Equal(got, want) {
 		t.Fatalf("finished = %v, %v; want %v", got, err, want)
+	}
+}
+
+func TestUploadAudioProof(t *testing.T) {
+	for _, tc := range []struct {
+		saved, text, noSpeech, heard bool
+		want                         string
+	}{
+		{false, false, false, false, "unproved"},
+		{false, false, true, true, "unproved"},
+		{false, false, true, false, "silence_proved"},
+		{true, false, false, false, "stored"},
+		{false, true, false, false, "covered"},
+	} {
+		var p uploadProof
+		p.add(session.Complete, tc.saved, tc.text, tc.noSpeech, tc.heard)
+		s := UploadStatus{Status: "completed", Total: 1, Result: &UploadResult{}}
+		p.apply(&s)
+		if s.AudioDisposition != tc.want || s.Result.AudioDisposition != tc.want {
+			t.Fatalf("%+v: %+v", tc, s)
+		}
+		s.Total++
+		p.apply(&s)
+		if s.AudioDisposition != "unproved" {
+			t.Fatal("unproved sibling released")
+		}
+	}
+}
+
+func TestDeletedUploadHasNoStorageClaim(t *testing.T) {
+	var s UploadStatus
+	r := &UploadResult{}
+	s.addChunk(r, session.Failed, true, false, false, "", false, false)
+	s.finalize(r, 0, 0, 0)
+	uploadProof{}.apply(&s)
+	if s.Status != "completed" || s.Reason != "conversation_deleted" || s.Failed != 0 || r.Failed != 0 || s.AudioDisposition != "" || r.AudioDisposition != "" {
+		t.Fatalf("%+v %+v", s, r)
+	}
+}
+
+func TestSettledSilenceNeedsWorkerEvidence(t *testing.T) {
+	s, q := testStore(t)
+	for i, tc := range []struct {
+		result session.Result
+		want   string
+	}{
+		{session.Result{SilenceProved: true}, "silence_proved"},
+		{session.Result{}, "unproved"},
+		{session.Result{SpeechDetectedNoText: true}, "unproved"},
+	} {
+		start := float64(100 + i*10)
+		admitWithMetadata(t, s, "owner", start, 2, "{}", nil)
+		settleNext(t, s, "owner", tc.result)
+		key := session.Key("owner", start, sha256.Sum256([]byte("clip")))
+		if err := q.Tenant(t.Context(), "owner", func(sc *queue.Scope) error {
+			status, err := s.Status(t.Context(), sc.Admitting(), key.UploadID())
+			if err != nil || status.AudioDisposition != tc.want || status.Result == nil || status.Result.AudioDisposition != tc.want {
+				t.Fatalf("want %s, got %+v, %v", tc.want, status, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

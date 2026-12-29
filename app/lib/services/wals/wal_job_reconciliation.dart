@@ -253,12 +253,14 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 heldChanged |= w.holdForUser;
                 if (s.result?.speechDetectedNoText == true) w.markSpeechDetectedNoText();
                 w.status = WalStatus.synced;
-                applyUploadReceipt(w, verifiedBundle ? w.custodyDigest : null);
+                final digest = w.custodyDigest;
+                applyUploadReceipt(w, verifiedBundle ? digest : null, conversationDeleted: s.conversationDeleted);
                 w.holdForUser = false;
                 w.jobId = null;
                 if (w.syncedAt == 0) w.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
                 unawaited(_uploadGate.settleFailedHold(w.filePath));
                 if (_isCurrent(generation)) listener.onWalSynced(w);
+                if (s.conversationDeleted) await _deleteWal(w, generation: generation, deletionDigest: digest);
               }
             } else {
               // status='failed' with totalSegments==0 can only come from the

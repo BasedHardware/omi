@@ -26,6 +26,14 @@ internal class AndroidBackgroundBatchJournal(
     private val postHandoff: Boolean = false,
 ) {
     companion object {
+        // The file lock fences Dart recovery through the terminal receipt and delete.
+        fun deleteAcknowledged(file: File, journal: File): Boolean {
+            if (!file.delete()) return false
+            journal.delete()
+            File(file.path + ".lock").delete()
+            return true
+        }
+
         fun persist(journal: File, metadata: JSONObject) {
             val temp = File(journal.path + ".tmp")
             FileOutputStream(temp).use { out ->

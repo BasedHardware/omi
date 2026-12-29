@@ -47,3 +47,13 @@ def test_legacy_empty_status_is_unproved_without_mutating_the_ledger():
     assert 'audio_disposition' not in status
     for result in [{'updated_memories': ['c']}, {'audio_disposition': 'stored'}]:
         assert 'audio_disposition' not in status_receipt({**status, 'result': result})
+
+
+def test_user_deletion_is_terminal_without_audio_proof():
+    from utils.sync.deleted_conversation import deleted_conversation_result
+
+    result = deleted_conversation_result(2)
+    assert SyncLocalFilesResultResponse(**result).reason_code == 'conversation_deleted'
+    assert completed_disposition(result, []) is None
+    for status in [{'result': result}, {'reason_code': 'conversation_deleted', 'result': {}}]:
+        assert 'audio_disposition' not in status_receipt({'status': 'completed', **status})

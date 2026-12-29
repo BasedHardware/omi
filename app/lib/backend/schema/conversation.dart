@@ -948,6 +948,8 @@ Map<String, dynamic> normalizeAudioDisposition(Map<String, dynamic> json) =>
         : json;
 
 class SyncLocalFilesResponse {
+  final String? reasonCode;
+  bool get conversationDeleted => reasonCode == 'conversation_deleted';
   final String? audioDisposition;
   bool get audioProved => _audioProved(audioDisposition);
   bool get hasConversations => [...newConversationIds, ...updatedConversationIds].any((id) => id.trim().isNotEmpty);
@@ -955,7 +957,7 @@ class SyncLocalFilesResponse {
       !heldAudio &&
       failedSegments == 0 &&
       errors.isEmpty &&
-      (audioProved || (audioDisposition == null && hasConversations));
+      (conversationDeleted || audioProved || (audioDisposition == null && hasConversations));
 
   final bool heldAudio;
   final List<wire.GeneratedFrameProcessingRange>? frameOutcomes;
@@ -979,6 +981,7 @@ class SyncLocalFilesResponse {
   bool localUploadHeldOnly;
 
   SyncLocalFilesResponse({
+    this.reasonCode,
     this.audioDisposition,
     this.heldAudio = false,
     this.frameOutcomes,
@@ -1003,6 +1006,7 @@ class SyncLocalFilesResponse {
 
   factory SyncLocalFilesResponse.fromGenerated(wire.GeneratedSyncLocalFilesResultResponse generated) {
     return SyncLocalFilesResponse(
+      reasonCode: generated.reasonCode,
       audioDisposition: generated.audioDisposition,
       heldAudio: generated.heldAudio == true,
       frameOutcomes: generated.frameOutcomesV1,
@@ -1055,6 +1059,10 @@ class SyncJobStatusResponse {
     return _audioProved(audioDisposition ?? nested);
   }
 
+  bool get conversationDeleted =>
+      isSuccess &&
+      (reasonCode == 'conversation_deleted' || (reasonCode == null && result?.conversationDeleted == true));
+
   bool get canAcknowledgeAudio =>
       isSuccess &&
       failedSegments == 0 &&
@@ -1062,7 +1070,8 @@ class SyncJobStatusResponse {
       result?.heldAudio != true &&
       (result?.failedSegments ?? 0) == 0 &&
       result?.errors.isNotEmpty != true &&
-      (audioProved ||
+      (conversationDeleted ||
+          audioProved ||
           (audioDisposition == null && result?.audioDisposition == null && result?.hasConversations == true));
 
   final String jobId;

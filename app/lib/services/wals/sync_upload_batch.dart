@@ -176,7 +176,13 @@ Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
   return _encodeCaptureEvidenceClaims([claim]) == null ? legacy : claim;
 }
 
-void applyUploadReceipt(Wal wal, String? digest) {
+// User deletion authorizes immediate removal, never server storage evidence.
+void applyUploadReceipt(Wal wal, String? digest, {bool conversationDeleted = false}) {
+  if (conversationDeleted) {
+    wal.audioEvidence = null;
+    wal.custodyDigest = null;
+    return;
+  }
   wal.audioEvidence = digest?.length == 64 ? WalAudioEvidence.serverAudio : null;
   wal.custodyDigest = digest;
 }

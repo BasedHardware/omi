@@ -160,7 +160,7 @@ func TestIncidentReplay(t *testing.T) {
 func TestMissingRetryFences(t *testing.T) {
 	for _, name := range []string{"disabled", "mid_stop", "bound_during_write", "live", "prior_device", "new_device", "empty_target", "switch_off", "refunded", "refund_during_write", "wrong_keys", "cancelled", "purge", "deleted", "revocation", "corrupt", "allowance", "privacy", "epoch", "tombstone", "other_generation"} {
 		t.Run(name, func(t *testing.T) {
-			f, item, _ := missingUpload(t, "pcm")
+			f, item, handle := missingUpload(t, "pcm")
 			exec := func(sql string) {
 				if _, err := f.b.audioPool.Exec(t.Context(), sql); err != nil {
 					t.Fatal(err)
@@ -222,7 +222,13 @@ func TestMissingRetryFences(t *testing.T) {
 				t.Fatalf("binding race status %d", r.Code)
 			}
 			var v map[string]any
-			if r.Code == 202 && (json.Unmarshal(r.Body.Bytes(), &v) != nil || v["status"] != "failed") {
+			if name == "deleted" {
+				// The failed chunk stays fenced. Return the original handle so
+				// the phone can poll its terminal deletion instead of retrying.
+				if r.Code != 202 || json.Unmarshal(r.Body.Bytes(), &v) != nil || v["status"] != "completed" || v["job_id"] != handle {
+					t.Fatalf("deletion receipt: %d %s", r.Code, r.Body)
+				}
+			} else if r.Code == 202 && (json.Unmarshal(r.Body.Bytes(), &v) != nil || v["status"] != "failed") {
 				t.Fatalf("unexpected reply %s", r.Body)
 			}
 			var n int
