@@ -17,6 +17,7 @@ from utils.batch_pipeline.language_metrics import record_route
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue, resolve_route
 from utils.batch_pipeline.route_selection import VendorTier, log_vendor_start, route_allowed, select_route
 from utils.batch_pipeline.vendor_route_contracts import GPU, route_capable
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,13 @@ def admit_record_units(
     elif paid_vendor and not route_allowed(route.provider_service):
         # Explicit Finish already chose Soniox. Keep its chunking but respect the admission breaker.
         route = resolve_route(language, byok=policy.provider_reason == 'byok')
+        record_fallback(
+            component='stt_selection',
+            from_mode='soniox',
+            to_mode=route.provider_service,
+            reason='unavailable',
+            outcome='degraded',
+        )
     log_vendor_start('native', tier, route)
     if policy.provider_reason == 'byok' and route.provider_reason != 'byok':
         route = replace(route, provider_reason='byok')

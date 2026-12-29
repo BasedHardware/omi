@@ -16,6 +16,7 @@ import logging
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -474,6 +475,8 @@ def test_paid_period_routes_upload_and_full_and_partial_native(monkeypatch, full
         {'plan': 'future', 'status': 'active', 'current_period_end': 4102444800},
         {'plan': 'plus', 'status': 'trialing', 'current_period_end': 1},
         {'plan': 'plus', 'status': 'active'},
+        {'plan': 'plus', 'current_period_end': 4102444800},
+        {'plan': 'plus', 'status': 'active', 'current_period_end': float('inf')},
         {'plan': 'plus', 'status': 'active', 'current_period_end': 'bad'},
         {'plan': 'plus', 'status': 'past_due', 'current_period_end': 4102444800},
     ],
@@ -510,9 +513,16 @@ def test_paid_preference_respects_health_finish_and_gpu(monkeypatch, full_ramp):
     _serve(monkeypatch, down={'soniox'})
     assert _upload_service('ja', tier) == 'modulate'
     assert _record_route(monkeypatch, 'ko', tier=tier).provider_service == 'modulate'
+    fallback = Mock()
+    monkeypatch.setattr(record_provider, 'record_fallback', fallback)
     finish = SttRoute('provider', 'none', 'soniox', 'ja')
     assert _record_route(monkeypatch, 'ja', tier=tier, finish_route=finish).provider_service == 'modulate'
+    fallback.assert_called_once_with(
+        component='stt_selection', from_mode='soniox', to_mode='modulate', reason='unavailable', outcome='degraded'
+    )
     _serve(monkeypatch)
+    assert _record_route(monkeypatch, 'ja', tier=tier, finish_route=finish).provider_service == 'soniox'
+    assert fallback.call_count == 1
     for code in ['en', 'de', 'multi', 'auto', '']:
         assert not record_provider.paid_vendor_language(code, tier)
     assert (

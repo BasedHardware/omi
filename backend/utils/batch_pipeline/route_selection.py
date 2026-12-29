@@ -63,7 +63,8 @@ def vendor_tier(subscription: Any) -> VendorTier:
         isinstance(plan, str)
         and plan in PAID_PLAN_IDS
         and status in ('active', 'trialing', 'inactive')
-        and type(end) in (int, float)
+        and isinstance(end, (int, float))
+        and not isinstance(end, bool)
         and time.time() < end < float('inf')
     ):
         return VendorTier.PAID_TRIAL
