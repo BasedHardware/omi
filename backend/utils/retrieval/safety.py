@@ -88,6 +88,8 @@ class AgentSafetyGuard:
         # Tracking
         self.tool_call_count = 0
         self.tool_call_history: List[Tuple[str, Dict[str, Any], float]] = []  # (tool_name, params, timestamp)
+        # One guard per answer. Only opaque keys of fully read pages, never results.
+        self.completed_transcript_pages: set[str] | None = None
         self.estimated_tokens = 0
         self.start_time = time.time()
 
