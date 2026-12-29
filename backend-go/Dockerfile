@@ -28,8 +28,8 @@ COPY cmd/maintd ./cmd/maintd
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -mod=readonly -trimpath -o /maintd ./cmd/maintd
 
-FROM mirror.gcr.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
-RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates ffmpeg && rm -rf /var/lib/apt/lists/*
+FROM mirror.gcr.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+RUN apt-get update && apt-get upgrade -y && apt-get install --no-install-recommends -y ca-certificates ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY --from=build /libopus.so.0 /usr/local/lib/libopus.so.0
 RUN ldconfig && ffmpeg -hide_banner -version
 COPY --from=build /workerd /workerd
