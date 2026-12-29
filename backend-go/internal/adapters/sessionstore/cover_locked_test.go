@@ -70,6 +70,32 @@ func TestALockedCopyOutlivesTheAgeRule(t *testing.T) {
 	}
 }
 
+func TestPaymentSpendsLimitedAllowanceOnFirstNamedFile(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 6)
+	admitRecording(t, f.Store, "owner", 2000, 6)
+	f.expireThrough("owner", 2000)
+	f.exec(`UPDATE sessions SET target_conversation_id='recording' WHERE session_id IN (SELECT session_id FROM session_chunks WHERE capture_start_s=1000);
+ INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at,capture_start_s,capture_end_s)
+ VALUES ('owner','bss_distinct',now(),now(),1071,1077)`)
+	got := f.release("limited", session.AllowanceClaim{Seconds: 6}, false)
+	if got.Chunks != 1 || got.OverLimit != 1 || f.one("SELECT capture_start_s FROM session_chunks WHERE state='pending'") != 1000 {
+		t.Fatalf("limited payment = %+v", got)
+	}
+}
+
+func TestAnotherHoldCannotReleaseACopyOrConsumeTheAllowance(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	admitRecording(t, f.Store, "owner", 2000, 40)
+	f.expireThrough("owner", 2000)
+	f.bucket.barred = clipKey(1000)
+	got := f.release("paid", session.AllowanceClaim{Seconds: 40}, false)
+	if got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 40, Reopened: 1, Barred: 1}) || f.one(monthlyReserved) != 40 || f.one(`SELECT capture_start_s FROM session_chunks WHERE state='failed'`) != 1000 {
+		t.Fatalf("release = %+v", got)
+	}
+}
+
 // Other audio goes sooner, so it takes the owner's allowance first, however old the locked audio is.
 func TestLockedAudioWaitsForTheRest(t *testing.T) {
 	f := newCoverFixture(t)
@@ -227,6 +253,7 @@ type stagingBucket struct {
 	mu      sync.Mutex
 	changed map[session.IdempotencyKey]int64
 	held    map[session.IdempotencyKey]bool
+	barred  session.IdempotencyKey
 	fail    error
 	during  func()
 	lookups int
@@ -244,6 +271,8 @@ func (b *stagingBucket) Stored(_ context.Context, _ queue.Admitting, chunks []se
 		generation, changed := b.changed[c.Key]
 		switch {
 		case changed && generation != c.Object.Generation:
+		case b.barred == c.Key:
+			stored[i] = session.CopyBarred
 		case b.held[c.Key]:
 			stored[i] = session.CopyHeld
 		default:

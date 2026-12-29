@@ -24,6 +24,21 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+func TestSessionPaidReleaseRejectsOlderBeforeReadingThePlan(t *testing.T) {
+	for _, body := range []string{
+		`{"key":"paid","older":true}`, `{"key":"paid","older":true,"dry_run":true}`,
+		`{"key":"paid","older":false}`, `{"key":"paid","OLDer":null}`,
+		`{"key":"paid","older":true,"Older":false}`, `{"key":"paid","older":true,"older":null}`,
+	} {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPaidRelease, strings.NewReader(body))
+		response := httptest.NewRecorder()
+		sessionHTTP{}.paidRelease(response, request, sessionOwnerProof{uid: "owner"})
+		if response.Code != http.StatusUnprocessableEntity || !strings.Contains(response.Body.String(), "older audio releases are disabled") {
+			t.Fatalf("%s = %d %s", body, response.Code, response.Body)
+		}
+	}
+}
+
 func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 	ctx := t.Context()
 	h := queuetest.Open(t, queuetest.Policy())
