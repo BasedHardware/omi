@@ -37,6 +37,7 @@ def count(reason):
 )
 def test_a_failed_handback_counts_one_bounded_reason(monkeypatch, error, reason):
     monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
+    monkeypatch.setattr(go_session_intake, 'external_intake_open', lambda: False)
     monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', MagicMock(side_effect=error))
     before = count(reason)
     with pytest.raises(type(error)):
