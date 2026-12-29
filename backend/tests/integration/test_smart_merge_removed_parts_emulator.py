@@ -96,3 +96,33 @@ def test_check_precedes_transcript_resolution(pair, monkeypatch, cid):
     monkeypatch.setattr(db, 'decode_transcript_segments_blob', lambda *a, **kw: calls.append(a))
     assert not finish(pair, False)
     assert not calls and not pair.asked
+
+
+@pytest.mark.parametrize('stage', ['offer', 'write'])
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+def test_prior_part_with_flatten_off(pair, monkeypatch, stage, field):
+    monkeypatch.setenv('CONVERSATION_SMART_MERGE_FLATTEN_ENABLED', 'off')
+    pair.row(EARLIER).update({'sync_merged_from': ['part']})
+    part = pair.row('part')
+    part.set({'sync_merged_into': EARLIER, 'deleted': True, 'discarded': True})
+
+    def mark():
+        part.update({field: [{}]})
+
+    if stage == 'offer':
+        mark()
+    else:
+        pair.on_ask = mark
+    assert not finish(pair, True)
+    assert pair.asked == int(stage == 'write')
+    assert not pair.stored()[NEWER].get('sync_merged_into')
+    assert not pair.user.collection('smart_merge_audit').document(NEWER).get().exists
+
+
+def test_projected_ancestry_precedes_refresh(pair, monkeypatch):
+    pair.row('part').set({'deleted': True, 'discarded': True, 'deleted_spans': [{}]})
+    pair.row(EARLIER).update({'smart_merge': {'revision': 1}, 'sync_merged_from': ['part']})
+    refreshes = []
+    monkeypatch.setattr(smart_merge, 'refresh_survivor', lambda *a, **kw: refreshes.append(a))
+    assert not finish(pair, True)
+    assert not refreshes and not pair.asked

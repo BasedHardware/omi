@@ -354,7 +354,6 @@ def _pair_state(
     survivor: Mapping[str, Any],
     survivor_segments: Sequence[Mapping[str, Any]],
     rows: Sequence[Mapping[str, Any]],
-    survivor_id: str,
     *,
     same_recording: bool,
     last_fragment_row: Optional[Mapping[str, Any]],
@@ -391,8 +390,7 @@ def _pair_state(
         candidates = list(fragments[:-1])
         a_segments = fragment_segments(survivor, survivor_segments, a)
     for row in rows:
-        if str(row.get('id')) != survivor_id and not smart_merge_db.has_removed_parts(row):
-            candidates.extend(ledger_fragments(row))
+        candidates.extend(ledger_fragments(row))
     stretch = stretch_before(a, candidates)
     state = build_state(
         source=str(new_row['source']),
@@ -415,6 +413,28 @@ def _normalize_p_same(p_same: Any) -> Optional[float]:
     ):
         return None
     return p_same
+
+
+def _check_parts(uid, pair, rows, *, recheck=()):
+    """Read each referenced part once. A context row can be left out independently."""
+    required = set(recheck)
+    for row in pair:
+        reason, ids = smart_merge_db.part_ids(row['id'], row)
+        if reason:
+            return reason, []
+        required.update(ids)
+    context = []
+    all_ids = required.copy()
+    for row in rows:
+        if smart_merge_db.has_removed_parts(row):
+            continue
+        reason, ids = smart_merge_db.part_ids(row['id'], row)
+        if not reason:
+            context.append((row, ids))
+            all_ids.update(ids)
+    skips = smart_merge_db.part_skips(uid, all_ids)
+    reason = next((skips[cid] for cid in required if cid in skips), None)
+    return reason, [row for row, ids in context if ids.isdisjoint(skips)]
 
 
 def _decide(
@@ -470,7 +490,20 @@ def _decide(
         # The user deleted one of them; its row may not say so yet. Before any refresh or model call.
         _skip(mode, SkipReason.CONVERSATION_NOT_ELIGIBLE, uid, conversation_id)
         return None
-    if refresh_owed(survivor_meta) and mode is SmartMergeMode.MERGE:
+
+    def skip_parts(reason):
+        if reason == SmartMergeSkipReason.OFFER:
+            _skip_removed(mode, uid, conversation_id, SmartMergeSkipReason.OFFER)
+        else:
+            _skip(mode, reason, uid, conversation_id)
+
+    refreshing = refresh_owed(survivor_meta) and mode is SmartMergeMode.MERGE
+    if refreshing:
+        # The refresh can take time. Check its sources first and recheck the donor afterward.
+        reason, _ = _check_parts(uid, (survivor_meta, new_row), ())
+        if reason:
+            skip_parts(reason)
+            return None
         # A refresh a crashed or dead-lettered job still owes: pay it before deciding.
         try:
             refresh_survivor(uid, survivor_id, owner=owner)
@@ -524,6 +557,15 @@ def _decide(
         _skip(mode, check.reason, uid, conversation_id, check.gap_seconds)
         return None
 
+    reason, rows = _check_parts(
+        uid,
+        (survivor, new_row),
+        (row for row in rows if row['id'] != survivor_id),
+        recheck=(conversation_id,) if refreshing else (),
+    )
+    if reason:
+        skip_parts(reason)
+        return None
     stored = new_row.get(DECISION_FIELD)
     prior: Mapping[str, Any] = stored if isinstance(stored, Mapping) else {}
     reuse = prior.get('candidate_id') == survivor_id and prior.get('question_version') == QUESTION_VERSION
@@ -555,7 +597,6 @@ def _decide(
             survivor,
             survivor_segments,
             rows,
-            survivor_id,
             same_recording=check.same_recording,
             last_fragment_row=last_fragment_row,
         )

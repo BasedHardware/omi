@@ -43,11 +43,11 @@ from database.people_stats_cache import invalidate_people_stats_cache
 from config.record_wal_duplicate import has_device_original, has_retained_custody
 from config.sync_live_dedupe import sync_live_dedupe_active_for
 from utils.conversations.index_delete_reason import delete_for
-from utils.conversations.smart_merge_policy import rebase_donor_segments
+from utils.conversations.smart_merge_policy import rebase_donor_segments, smart_merge_state, valid_fragment_id
 from utils.conversations.summary_delivery import rearm_on_revision_change
 from utils.sync.bridge_observation import log_bridge_observation
 from config import merge_ancestry
-from config.conversation_smart_merge import smart_merge_flatten_enabled
+from config.conversation_smart_merge import MAX_FRAGMENTS, smart_merge_flatten_enabled
 from config.firestore_quick_reads import smart_merge_partition_enabled, indexed_string_value_safe
 from database.firestore_read_origin import read_origin
 from utils.conversations.size_limit import (
@@ -58,6 +58,7 @@ from utils.conversations.size_limit import (
 from utils.sync.assignment import run_with_size_limit_backstop
 from utils.sync.size_telemetry import log_size_rollover, remember_size_payload, size_fields
 from utils.observability.fallback import record_fallback
+from utils.observability.reasons import SmartMergeSkipReason
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_FIELD, OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD
 
 logger = logging.getLogger(__name__)
@@ -94,6 +95,7 @@ _PRECEDING_FIELDS = (
     'external_data.duplicate_capture_of',
     'relevance_decision.trigger',
     'sync_merged_into',
+    'sync_merged_from',
     'v3_derived',
     'recording',
     SMART_MERGE_FIELD,
@@ -135,6 +137,44 @@ def has_removed_parts(row: Mapping[str, Any]) -> bool:
 
 def _collection(client: Any, uid: str) -> Any:
     return client.collection('users').document(uid).collection(_CONVERSATIONS)
+
+
+def part_ids(cid: str, row: Mapping[str, Any]) -> tuple[Optional[str], set[str]]:
+    """A bounded union of the sync ancestry and the smart merge ledger, excluding the row itself."""
+    reason, ancestors = merge_ancestry.ancestry_ids(row)
+    if reason:
+        return reason, set()
+    ids = set(ancestors)
+    entries = smart_merge_state(row).get('fragments')
+    if entries is not None:
+        if not isinstance(entries, list) or len(entries) > MAX_FRAGMENTS:
+            return merge_ancestry.INVALID, set()
+        for entry in entries:
+            if not isinstance(entry, Mapping) or not valid_fragment_id(entry.get('id')):
+                return merge_ancestry.INVALID, set()
+            ids.add(entry['id'])
+    ids.discard(cid)
+    if len(ids) > merge_ancestry.MAX_UNION_ANCESTORS:
+        return merge_ancestry.CAP, set()
+    return None, ids
+
+
+def part_skips(uid: str, ids: set[str], *, transaction=None, firestore_client=None) -> dict[str, str]:
+    """Only an existing snapshot with an empty range projection clears a part."""
+    if not ids:
+        return {}
+    client = firestore_client or get_firestore_client()
+    coll = _collection(client, uid)
+    refs = [coll.document(cid) for cid in sorted(ids)]
+    skipped = dict.fromkeys(ids, merge_ancestry.INVALID)
+    for snap in client.get_all(refs, field_paths=list(_SPAN_FIELDS), transaction=transaction):
+        row = snap.to_dict()
+        if snap.exists and row is not None:
+            if has_removed_parts(row):
+                skipped[snap.id] = SmartMergeSkipReason.WRITE if transaction is not None else SmartMergeSkipReason.OFFER
+            else:
+                skipped.pop(snap.id, None)
+    return skipped
 
 
 def find_preceding_conversations(
@@ -451,12 +491,25 @@ def absorb_conversation(
                 ancestor_id: collection.document(ancestor_id).get(transaction=transaction).to_dict()
                 for ancestor_id in union_ancestors
             }
-            if any(row and has_removed_parts(row) for row in ancestor_rows.values()):
+            if any(row is None for row in ancestor_rows.values()):
+                return AbsorbResult('rejected', merge_ancestry.INVALID)
+            if any(row is not None and has_removed_parts(row) for row in ancestor_rows.values()):
                 return AbsorbResult('rejected', 'removed_parts_write')
             if any(has_retained_custody(row) or has_device_original(row) for row in ancestor_rows.values()):
                 return AbsorbResult('rejected', 'conversation_not_eligible')
         else:
             ancestor_rows = {}
+        parts = set()
+        for cid, raw in ((survivor_id, survivor_raw), (donor_id, donor_raw)):
+            reason, ids = part_ids(cid, raw)
+            if reason:
+                return AbsorbResult('rejected', reason)
+            parts.update(ids)
+        # Reuse the full reads for flattening and the wall-clock fragment.
+        remaining = parts.difference(ancestor_rows, (survivor_id, donor_id, last_fragment_id))
+        skipped = part_skips(uid, remaining, transaction=transaction, firestore_client=client)
+        if skipped:
+            return AbsorbResult('rejected', next(iter(skipped.values())))
         try:
             survivor, survivor_segments = _decode_row(uid, dict(survivor_raw, id=survivor_id))
         except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
@@ -475,6 +528,8 @@ def absorb_conversation(
                     if last_fragment_id in ancestor_rows
                     else collection.document(last_fragment_id).get(transaction=transaction).to_dict()
                 )
+                if fragment_raw is None and last_fragment_id in parts:
+                    return AbsorbResult('rejected', merge_ancestry.INVALID)
                 if fragment_raw is not None:
                     if has_removed_parts(fragment_raw):
                         return AbsorbResult('rejected', 'removed_parts_write')

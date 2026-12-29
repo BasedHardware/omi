@@ -127,8 +127,9 @@ def test_flatten_keeps_ancestry(monkeypatch, repair):
     monkeypatch.setenv('CONVERSATION_SMART_MERGE_FLATTEN_CHAIN_REPAIR', repair)
     if repair == 'on':
         world.raw('g1')['sync_merged_into'] = 'g2'
-    world.raw('g1')['send_blocked_spans'] = [{}]
+    world.on_ask = lambda: world.raw('g1').update(send_blocked_spans=[{}])
     before = deepcopy(world.store.rows)
+    before[_path('g1')]['send_blocked_spans'] = [{}]
     assert not world.finish('n')
     after = deepcopy(world.store.rows)
     assert after[_path('n')].pop('smart_merge_decision')['reason'] == 'removed_parts_write'
@@ -182,3 +183,136 @@ def test_survivor_changes_after_selection(halves, monkeypatch):
     monkeypatch.setattr(smart_merge, 'find_preceding_conversations', select)
     assert not halves.finish('later')
     assert not halves.jev_calls
+
+
+@pytest.mark.parametrize('flatten', ['on', 'off'])
+@pytest.mark.parametrize('part', ['middle', 'recent'])
+@pytest.mark.parametrize('stage', ['offer', 'write'])
+def test_survivor_parts(monkeypatch, flatten, part, stage):
+    monkeypatch.setenv('CONVERSATION_SMART_MERGE_FLATTEN_ENABLED', flatten)
+    group = World(monkeypatch)
+    group.add('first', 0, 10)
+    group.add('middle', 15, 10)
+    assert group.finish('middle')
+    group.add('recent', 30, 10)
+    assert group.finish('recent')
+    group.add('later', 45, 10)
+    group.jev_calls.clear()
+
+    def mark():
+        group.raw(part)['deleted_spans'] = [{}]
+
+    if stage == 'offer':
+        mark()
+    else:
+        group.on_ask = mark
+    assert not group.finish('later')
+    assert len(group.jev_calls) == int(stage == 'write')
+    assert not group.raw('later').get('sync_merged_into')
+
+
+@pytest.mark.parametrize('value', [[{}], False, 'pending'])
+def test_donor_parts(monkeypatch, value):
+    group = World(monkeypatch)
+    _setup_pair(group)
+    group.raw('g1')['send_blocked_spans'] = value
+    assert not group.finish('n')
+    assert not group.jev_calls
+
+
+@pytest.mark.parametrize('ledger_only', [False, True])
+def test_context_parts(monkeypatch, ledger_only):
+    group = World(monkeypatch)
+    group.add('context', -40, 10)
+    group.add('part', -25, 10)
+    assert group.finish('part')
+    if ledger_only:
+        group.raw('context').pop('sync_merged_from')
+    group.raw('part')['send_blocked_spans'] = [{}]
+    group.add('earlier', 0, 10)
+    group.add('later', 15, 10)
+    assert group.finish('later')
+    state = group.jev_calls[-1]['state']
+    assert 'overview context' not in state and 'overview part' not in state
+
+
+def test_recheck_after_refresh(halves, monkeypatch):
+    from utils.conversations import smart_merge as joins
+
+    halves.raw('earlier')['smart_merge'] = {'revision': 1, 'refreshed_revision': 0}
+
+    def process(*args, **kwargs):
+        halves.raw('later')['deleted_spans'] = [{}]
+        return halves.process(*args, **kwargs)
+
+    monkeypatch.setattr(joins, 'process_conversation', process)
+    assert not halves.finish('later')
+    assert halves.processed and not halves.jev_calls
+
+
+def test_plain_pair_needs_no_part_lookup(halves, monkeypatch):
+    read = Mock(wraps=halves.store.get_all)
+    monkeypatch.setattr(halves.store, 'get_all', read)
+    assert halves.finish('later')
+    read.assert_not_called()
+
+
+def test_part_lookup_is_batched(monkeypatch):
+    group = World(monkeypatch)
+    _setup_pair(group)
+    read = Mock(wraps=group.store.get_all)
+    monkeypatch.setattr(group.store, 'get_all', read)
+    assert group.finish('n')
+    read.assert_called_once()
+    assert {ref.id for ref in read.call_args.args[0]} == {'g1', 'g2'}
+    assert read.call_args.kwargs['field_paths'] == list(FIELDS)
+
+
+@pytest.mark.parametrize('flatten', ['on', 'off'])
+@pytest.mark.parametrize('count', [1, 12])
+@pytest.mark.parametrize('role', ['earlier', 'later'])
+def test_part_coverage_required(halves, monkeypatch, flatten, count, role):
+    monkeypatch.setenv('CONVERSATION_SMART_MERGE_FLATTEN_ENABLED', flatten)
+    halves.raw(role)['sync_merged_from'] = [f'part{i}' for i in range(count)]
+    read = Mock(wraps=halves.store.get_all)
+    monkeypatch.setattr(halves.store, 'get_all', read)
+    assert not halves.finish('later')
+    assert not halves.jev_calls
+    if count > 1:
+        read.assert_not_called()
+
+
+@pytest.mark.parametrize('stage', ['offer', 'write'])
+def test_ledger_part_without_sync_reference(monkeypatch, stage):
+    group = World(monkeypatch)
+    group.add('first', 0, 10)
+    group.add('middle', 15, 10)
+    assert group.finish('middle')
+    group.add('recent', 30, 10)
+    assert group.finish('recent')
+    group.raw('first')['sync_merged_from'] = ['recent']
+    group.add('later', 45, 10)
+    group.jev_calls.clear()
+
+    def mark():
+        group.raw('middle')['send_blocked_spans'] = [{}]
+
+    if stage == 'offer':
+        mark()
+    else:
+        group.on_ask = mark
+    assert not group.finish('later')
+    assert len(group.jev_calls) == int(stage == 'write')
+
+
+def test_prior_part_precedes_refresh(halves):
+    halves.add('part', -15, 10, deleted=True, discarded=True, send_blocked_spans=[{}])
+    halves.raw('earlier').update(smart_merge={'revision': 1}, sync_merged_from=['part'])
+    assert not halves.finish('later')
+    assert not halves.processed and not halves.jev_calls
+
+
+def test_missing_context_part_leaves_the_pair_eligible(halves):
+    halves.add('context', -15, 10, sync_merged_from=['missing'])
+    assert halves.finish('later')
+    assert 'overview context' not in halves.jev_calls[-1]['state']
