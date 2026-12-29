@@ -2397,6 +2397,15 @@
    "identified": true,
    "purpose": "debug"
   },
+  "Mobile CV1 Charging Health Daily": {
+   "est_events_per_day": 7750,
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "contracts/analytics/consumers/cv1-charging-health.sql"
+   ],
+   "note": "Use the existing device health daily estimate as an upper bound for observed CV1 days. Default 2% sample."
+  },
   "Mobile Device Health Daily": {
    "est_events_per_day": 7750,
    "identified": true,

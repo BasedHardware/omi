@@ -5532,5 +5532,6 @@
     "storageDeleteAllUnconfirmedNote": "Audio bez potwierdzonej kopii zapasowej ({duration}) może zostać trwale utracone.",
     "exportIncomplete": "Omi nie mogło uwzględnić wszystkich Twoich danych. Żaden plik nie został udostępniony.",
     "exportSaveFailed": "Nie udało się zapisać eksportu na tym urządzeniu. Sprawdź dostępną pamięć i spróbuj ponownie.",
-    "syncInvalidFile": "Omi nie mogło przesłać pliku w tym formacie. Skontaktuj się z pomocą techniczną."
+    "syncInvalidFile": "Omi nie mogło przesłać pliku w tym formacie. Skontaktuj się z pomocą techniczną.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

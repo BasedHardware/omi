@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "Аудиото без потвърдено резервно копие ({duration}) може да бъде безвъзвратно загубено.",
     "exportIncomplete": "Omi не можа да включи всички ваши данни. Не беше споделен нито един файл.",
     "exportSaveFailed": "Експортът не можа да бъде запазен на това устройство. Проверете наличното място и опитайте отново.",
-    "syncInvalidFile": "Omi не можа да качи файл в този формат. Свържете се с поддръжката за помощ."
+    "syncInvalidFile": "Omi не можа да качи файл в този формат. Свържете се с поддръжката за помощ.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

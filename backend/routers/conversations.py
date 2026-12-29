@@ -56,6 +56,7 @@ from database.legal_holds import (
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.review_projection import retry_user_segment_vectors
 from database.firestore_read_metrics import FirestoreReadSite
+from database.transcript_pointer import MultipartTranscriptUnreadable
 from database.firestore_transaction_retry import is_transaction_retry_failure
 from utils.client_device import delete_was_tapped
 from utils.conversations import end_checkpoint, speaker_budget
@@ -378,6 +379,34 @@ def _get_valid_conversation_by_id(
     conversation = conversations_db.get_conversation(
         uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
     )
+    conversation = _validate_conversation_access(
+        uid,
+        conversation_id,
+        conversation,
+        follow_sync_bridge=follow_sync_bridge,
+        allow_recording=allow_recording,
+        allow_hidden_history=allow_hidden_history,
+    )
+
+    if follow_sync_bridge:
+        card = read_card(uid, conversation['id'], conversation).view
+        if card is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if card is not conversation:
+            _assert_detail_visible(conversation, None)
+            return card
+    return conversation
+
+
+def _validate_conversation_access(
+    uid: str,
+    conversation_id: str,
+    conversation: dict | None,
+    *,
+    follow_sync_bridge: bool,
+    allow_recording: bool = False,
+    allow_hidden_history: bool = False,
+) -> dict:
     if conversation is None or is_pre_pairing_quarantined(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
 
@@ -415,13 +444,6 @@ def _get_valid_conversation_by_id(
     if not allow_recording and not allow_hidden_history:
         history_gate.require_readable(uid, conversation)
 
-    if follow_sync_bridge:
-        card = read_card(uid, conversation['id'], conversation).view
-        if card is None:
-            raise HTTPException(status_code=404, detail="Conversation not found")
-        if card is not conversation:
-            _assert_detail_visible(conversation, None)
-            return card
     return conversation
 
 
@@ -468,6 +490,17 @@ def _emit_speaker_identity_confirmed(
         event='Speaker Identity Confirmed',
         properties=properties,
     )
+
+
+def _assert_detail_request(conversation: dict, source: str | None, include_discarded: bool | None) -> None:
+    if source is not None:
+        if source != 'omi':
+            raise HTTPException(
+                status_code=400, detail="Only source=omi is supported for provenance-constrained detail reads"
+            )
+        if conversation.get('source') != 'omi':
+            raise HTTPException(status_code=404, detail="Conversation not found")
+    _assert_detail_visible(conversation, include_discarded)
 
 
 def _assert_detail_visible(conversation: dict, include_discarded: bool | None) -> None:
@@ -2316,7 +2349,8 @@ async def _recover_detail_outline(uid: str, conversation_id: str) -> None:
     tags=['conversations'],
     description=(
         "Detail responses include transcript fields when available. Locked or redacted conversations "
-        "may include an empty transcript_segments array even though transcript data exists."
+        "may include an empty transcript_segments array even though transcript data exists. "
+        "A 503 transcript_unavailable may include read-only conversation details without transcript fields."
     ),
 )
 def get_conversation_by_id(
@@ -2330,7 +2364,6 @@ def get_conversation_by_id(
     request: Request = None,
     background_tasks: BackgroundTasks = None,
 ):
-    logger.info(f'get_conversation_by_id {uid} {conversation_id}')
     if source is None and conversation_id == v3_pending_audio.card_id(uid) and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: the unstored Home row, read back by the app that listed it.
         try:
@@ -2341,15 +2374,55 @@ def get_conversation_by_id(
         if pending_card is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         return pending_card
-    conversation = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
-    if source is not None:
-        if source != 'omi':
-            raise HTTPException(
-                status_code=400, detail="Only source=omi is supported for provenance-constrained detail reads"
-            )
-        if conversation.get('source') != 'omi':
-            raise HTTPException(status_code=404, detail="Conversation not found")
-    _assert_detail_visible(conversation, include_discarded)
+    try:
+        conversation = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
+    except MultipartTranscriptUnreadable:
+        # Pointer decoding precedes access checks. Prepare the owner's metadata through the
+        # normal read path, without the unreadable pointer. Never enrich or persist this row.
+        raw = conversations_db.get_conversation_raw_snapshot(uid, conversation_id)
+        if raw and (raw.get('id') != conversation_id or raw.get('sync_merged_into')):
+            # The failed read could belong to the bridge target. Never invalidate a cached donor.
+            raise
+        if not raw or conversations_db.is_soft_deleted(raw):
+            raise HTTPException(status_code=404, detail="Conversation not found") from None
+        raw.pop('transcript_segments', None)
+        raw.pop('transcript_segments_compressed', None)
+        prepared = conversations_db.prepare_conversation_for_read(raw, uid)
+        visible = _validate_conversation_access(uid, conversation_id, prepared, follow_sync_bridge=True)
+        _assert_detail_request(visible, source, include_discarded)
+        if (
+            request is None
+            or request.headers.get('X-Omi-Transcript-Preview') != '1'
+            or not media_disclosure.preview_allowed(uid, conversation_id, visible)
+        ):
+            # Older clients may log error bodies. A cut card cannot disclose the original note.
+            raise HTTPException(status_code=503, detail='transcript_unavailable') from None
+        projected = _present_detail(uid, conversation_id, visible)
+        try:
+            model = Conversation.model_validate(projected)
+        except ValidationError:
+            raise HTTPException(status_code=503, detail='transcript_unavailable') from None
+        preview = model.model_dump(
+            mode='json',
+            include={
+                'id',
+                'created_at',
+                'started_at',
+                'finished_at',
+                'source',
+                'status',
+                'discarded',
+                'structured',
+                'apps_results',
+            },
+        )
+        preview['transcript_unavailable'] = True
+        return JSONResponse(
+            status_code=503,
+            headers={'Cache-Control': 'no-store'},
+            content={'detail': 'transcript_unavailable', 'conversation': preview},
+        )
+    _assert_detail_request(conversation, source, include_discarded)
     if isinstance(conversation, media_disclosure.IntervalView):
         return conversation
     polling = request is not None and request.query_params.get('status_poll') == '1'
@@ -2391,6 +2464,10 @@ def get_conversation_by_id(
             response.headers['X-Translation-Status'] = translation_status
             if next_cursor is not None:
                 response.headers['X-Translation-Cursor'] = next_cursor
+    return _present_detail(uid, conversation_id, conversation)
+
+
+def _present_detail(uid: str, conversation_id: str, conversation: dict) -> dict:
     preview = None
     if conversation.get('id') == conversation_id and live_recap_enabled(uid):
         preview = conversations_v3_processing.read_live_summary(uid, conversation)
