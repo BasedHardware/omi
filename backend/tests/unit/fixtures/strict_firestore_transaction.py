@@ -920,7 +920,6 @@ class StrictFirestoreIdQuery:
         return result
 
     def where_any(self, filter: Or) -> StrictFirestoreIdQuery:
-        """Flat equality-only disjunction; test_early_session_conflict_emulator.py proves the shape."""
         for leaf in filter.filters:
             if not isinstance(leaf, FieldFilter) or leaf.op_string != '==':
                 raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')

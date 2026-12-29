@@ -49,7 +49,6 @@ def test_landed_speech_without_debt_and_the_same_blank_card_are_two_signals(now)
     )
     assert {'transcript_expected', 'notes_expected', 'ready_cards'} <= metrics
     assert {'notes_not_scheduled', 'ready_card_blank', 'ready_title_missing'} <= findings
-    assert 'transcript_wait_expired' not in findings
     assert 'ready_emoji_default' not in findings  # quality denominator is summarized cards
 
 
@@ -78,11 +77,6 @@ def test_legacy_review_treats_a_kept_sync_piece_held_for_notes_as_pending(now):
     'status,updates,expected',
     [
         ('in_progress', {}, 'capture_not_completed'),
-        (
-            'completed',
-            {'record_projection_revision': 0, 'structured': {}, 'home_transcription_deadline_at': timedelta(hours=-30)},
-            'transcript_wait_expired',
-        ),
         ('completed', {'summary_due_at': -1}, 'notes_overdue'),
         (
             'completed',
@@ -627,7 +621,8 @@ def test_completed_scan_reads_only_curation_evidence_before_fetching_visible_car
         call([visible, curated], field_paths=review.CARD_FIELDS, transaction=transaction),
     ]
     assert 'hidden_by_design' in review.inspect_row(rows[1][2], now=now)[0]
-    assert 'display_unknown' in review.inspect_row(rows[5][2], now=now)[0]
+    # A settling capture has no retired transcription hold to show it, so the list hides it.
+    assert 'hidden_by_design' in review.inspect_row(rows[5][2], now=now)[0]
 
 
 def test_review_mask_preserves_partial_audio_visibility(now, monkeypatch):

@@ -22,7 +22,7 @@ const expiredHold = `(c.state='failed' AND NOT ` + finalTry + ` AND c.settled_at
 	AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
 	AND NOT COALESCE(c.metadata ?| ` + serverHeldKeys + `,false) AND NOT ` + alreadyRecorded + `)`
 
-const serverHeldKeys = "ARRAY['journal_generation','journal_content','hold_content']"
+const serverHeldKeys = "ARRAY['journal_content','hold_content']"
 
 // replaceCopySQL picks an expired hold whose copy is old. A newer copy belongs to
 // an upload that may still be on its way to admission, and an older worker may

@@ -1,7 +1,7 @@
 """Run the real four FastAPI routes with offline auth/storage dependencies."""
 
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
@@ -694,7 +694,7 @@ def test_real_route_cache_separates_effective_read_limits_and_owner(routes, monk
     assert len(storage.entries) == 3
 
 
-def test_transcription_gate_projects_developer_list_and_bypasses_cache(routes, monkeypatch):
+def test_an_untranscribed_capture_stays_listed_untitled_and_bypasses_cache(routes, monkeypatch):
     client, state, calls, storage = routes
     monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', 'on')
     now = datetime.now(timezone.utc)
@@ -708,7 +708,7 @@ def test_transcription_gate_projects_developer_list_and_bypasses_cache(routes, m
             'finished_at': now,
             'status': 'completed',
             'record_lane_owner': 'batch_live_v1',
-            'home_transcription_deadline_at': now + timedelta(hours=2),
+            'go_recording_state': 'transcribing',
             'structured': {'title': '', 'overview': '', 'category': 'other'},
             'transcript_segments': [],
         }
@@ -716,7 +716,8 @@ def test_transcription_gate_projects_developer_list_and_bypasses_cache(routes, m
     for _ in range(2):
         result = client.get('/v1/dev/user/conversations', headers={'Authorization': 'Bearer synthetic-key'})
         assert result.status_code == 200, result.text
-        assert result.json()[0]['structured']['title'] == 'Transcribing…'
+        assert result.json()[0]['id'] == 'capture'
+        assert result.json()[0]['structured']['title'] == ''
     assert calls.cards.call_count == 2
     assert not storage.entries
 

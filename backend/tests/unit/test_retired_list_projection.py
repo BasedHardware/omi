@@ -104,9 +104,9 @@ def test_real_conversation_route_preserves_locked_allowance_recovery(monkeypatch
 
     def wire(source_rows):
         # The default-on Home row contract stamps the wire copy (both gate
-        # modes). This bare completed capture has no title, transcript, batch
-        # receipt, or 2h bound, so it reads as still transcribing.
-        return [{**row, 'home_step': 'transcribing'} for row in source_rows] if home_gate == 'on' else source_rows
+        # modes). This bare completed capture has no title, transcript or Go
+        # recording checkpoint, so nothing is still working on it.
+        return [{**row, 'home_step': 'noise'} for row in source_rows] if home_gate == 'on' else source_rows
 
     calls = []
 

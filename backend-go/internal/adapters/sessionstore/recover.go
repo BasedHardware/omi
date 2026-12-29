@@ -83,8 +83,8 @@ const recoveryFences = commonRecoveryFences + " AND " + expiredFence
 const commonRecoveryFences = `c.object_uri IS NOT NULL AND c.object_uri<>''
  AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
  AND NOT ` + parkedChunk + ` AND t.entitlement_check_at IS NULL
- AND s.journal_generation IS NULL AND c.backfill_revision IS NULL
- AND NOT COALESCE(c.metadata ?| ARRAY['journal_generation','journal_content','hold_content'],false)
+ AND c.backfill_revision IS NULL
+ AND NOT COALESCE(c.metadata ?| ARRAY['journal_content','hold_content'],false)
  AND ` + visibleSession + `
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.deleting)
  AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid AND e.sealed_through>=COALESCE((c.metadata->>'engine_epoch')::bigint,1))

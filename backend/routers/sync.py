@@ -61,7 +61,7 @@ from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
-from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics
+from utils.batch_pipeline import go_session_intake, completed_record_audio
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -221,11 +221,7 @@ from utils.sync import playback as sync_playback
 from utils.sync.input_limits import BackfillInputLimitExceeded, validate_backfill_uploads, validate_backfill_paths
 from config.rollout_cohorts import warm_rollout_cohorts
 from utils.sync.recording_lineage import parse_s1_upload_claims
-from utils.batch_pipeline import early_session_conflict
-from utils.batch_pipeline.early_session_conflict import route_skip
 from utils.batch_pipeline.record_wal_positions import observe_upload
-from utils.batch_pipeline.record_wal_rollover import strict_s1
-from utils.batch_pipeline import record_wal_unsigned
 from utils.sync.files import (
     decode_files_to_wav,
     detect_source_from_filenames,
@@ -1293,32 +1289,11 @@ async def sync_local_files_v2(
     byok_enabled = has_byok_keys()
 
     measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
-    # Snapshot the response policy before either admission path can answer.
+    # Snapshot the response policy before admission can answer.
     legacy_wait = kill_switch('SYNC_LEGACY_CONFLICT_WAIT_ENABLED')
 
     def pace_conflict(response):
         return pace_legacy_conflict(response, x_app_platform, x_app_build, enabled=legacy_wait)
-
-    # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
-    refusal = await early_session_conflict.refusal(
-        request_skip=route_skip(
-            repair_identity, manifest_claims, x_omi_wal_coverage_recovery, recovery_hint, end_id, byok_enabled
-        ),
-        scope=request.scope if request else None,
-        uid=uid,
-        conversation_id=conversation_id,
-        recording_session_id=recording_session_id,
-        source=source.value,
-        client_device_id=client_device_context.client_device_id,
-        names=filenames,
-        evidence_header=x_omi_capture_evidence,
-        capture_claims=capture_claims,
-        resolve_policy=resolve_batch_policy,
-        trailing_slack=SESSION_CLAIM_TRAILING_SLACK_SECONDS,
-    )
-    if refusal is not None:
-        record_wal_metrics.observe_phone_clock(measurement_clock)
-        return pace_conflict(refusal)
 
     # Create job_id early so we have it for the directory
     job_id = str(_uuid.uuid4())
@@ -1593,8 +1568,6 @@ async def sync_local_files_v2(
             return response
 
         async def annotate_coverage_wait(response: JSONResponse) -> None:
-            if recording_session_id:
-                await late_rollover.erase_left_behind(uid, paths, response)
             # Batch intake can discover a registered owner after the direct lookup
             # declined. Only an actual coverage wait from that owner carries proof.
             if response.status_code != 503 or not getattr(response, 'coverage_wait', False):
@@ -1747,33 +1720,9 @@ async def sync_local_files_v2(
             )
         ):
             return go_session_intake.record_refusal(owner, 'go_record_snapshot')
-        unsigned = None
-        if (
-            not has_server_capture_proof
-            and x_omi_sync_capture_manifest is None
-            and x_omi_capture_evidence is not None
-            and supplied_conversation_id
-            and recording_session_id
-            and batch_policy.live_admission_enabled
-        ):
-            unsigned = record_wal_unsigned.candidate(uid, request, routing_pin, record_end)
-        rollover_s1 = bool(
-            x_omi_capture_evidence is not None
-            and (has_server_capture_proof or unsigned is not None)
-            and request is not None
-            and strict_s1(request, capture_claims, manifest_claims)
-        )
-        # Only let this exact candidate reach the per-recording ownership check.
-        moved_original = (
-            session_pin is not None
-            and not owner
-            and rollover_s1
-            and unsigned is not None
-            and unsigned.moved_pin is not None
-        )
         if (
             repair_identity is not None
-            or (session_pin and not owner and not moved_original and park_start is None)
+            or (session_pin and not owner and park_start is None)
             or (wal_route and owner == 'batch_sync_v1')
         ):
             record_response = RecordUploadRoute.BATCH
@@ -1787,81 +1736,68 @@ async def sync_local_files_v2(
             except go_session_intake.GoAdmissionUnavailable:
                 return sync_unavailable_response('go_status_missing')
         else:
-            # Only the first lookup knows the original target and complete multipart.
-            # Carry the first exclusion to the mismatch branch, without re-running any gate.
-            # Classify the evidence envelope even when an earlier gate excludes this request.
-            rollover_skip = None
-            if not supplied_conversation_id or supplied_conversation_id != conversation_id or not recording_session_id:
-                rollover_skip = 'skip_target'
-            elif end_id or (session_pin and not moved_original):
-                rollover_skip = 'skip_pin_or_checkpoint'
-            elif recovery_hint or recovery_source_id:
-                rollover_skip = 'skip_recovery'
-            elif ledger or should_lock or (routing_pin.engine != 'python' and not moved_original):
-                rollover_skip = 'skip_routing'
-            elif custody_lease.upload_session(uid, conversation_id):
-                rollover_skip = 'skip_lease'
-            elif (
-                x_omi_wal_coverage_recovery is not None
-                or x_omi_upload_recovered not in (None, '0')
-                or x_omi_upload_journal_recovery not in (None, 'fresh')
+            signed = bool(
+                x_omi_capture_evidence is not None
+                and has_server_capture_proof
+                and request is not None
+                and completed_record_audio.strict_s1(request, capture_claims, manifest_claims)
+            )
+            eligible = (
+                not session_pin
+                and routing_pin.engine == 'python'
+                and not custody_lease.upload_session(uid, conversation_id)
+                and x_omi_wal_coverage_recovery is None
+                and x_omi_upload_recovered in (None, '0')
+                and x_omi_upload_journal_recovery in (None, 'fresh')
+                and filenames == upload_filenames
+                and len(paths) == len(set(filenames)) == len(filenames)
+                and not (should_lock or ledger or end_id or recovery_hint or recovery_source_id)
+            )
+            record_response = await route_record(
+                uid=uid,
+                conversation_id=conversation_id if isinstance(conversation_id, str) else None,
+                content_id=content_id,
+                paths=paths,
+                source=source.value,
+                client_device_id=client_device_context.client_device_id,
+                byok_enabled=byok_enabled,
+                policy=batch_policy,
+                loaded_conversation=record_snapshot if owner else None,
+                **({'park_start': park_start} if park_start is not None else {}),
+                late_funded=has_credits is True and eligible and (signed or x_omi_capture_evidence is None),
+                completed_target=(
+                    supplied_conversation_id
+                    if eligible and recording_session_id and (signed or x_omi_capture_evidence is None)
+                    else None
+                ),
+                signed_claims=signed,
+                evidence=intake_evidence,
+                **({'replay_pin': routing_pin} if routing_pin.engine != 'python' else {}),
+            )
+            if (
+                eligible
+                and x_omi_capture_evidence is not None
+                and not signed
+                and isinstance(record_response, JSONResponse)
             ):
-                rollover_skip = 'skip_recovery'
-            elif x_omi_capture_evidence is not None and not rollover_s1:
-                rollover_skip = 'skip_capture_evidence'
-            elif filenames != upload_filenames or not len(paths) == len(set(filenames)) == len(filenames):
-                rollover_skip = 'skip_multipart'
-            # An unsigned request has no preloaded owner. Let intake perform
-            # its normal privacy and routing checks and only extend its existing
-            # callback for a previously owned Record conversation.
-            if moved_original:
-                record_response = RecordUploadRoute.BATCH
-                if rollover_skip is None:
-                    route_record = partial(
-                        route_record,
-                        rollover_target=supplied_conversation_id,
-                        rollover_s1=True,
-                        rollover_unsigned=unsigned,
-                    )
-            else:
-                record_response = await route_record(
-                    uid=uid,
-                    conversation_id=conversation_id if isinstance(conversation_id, str) else None,
-                    content_id=content_id,
-                    paths=paths,
-                    source=source.value,
-                    client_device_id=client_device_context.client_device_id,
-                    byok_enabled=byok_enabled,
-                    policy=batch_policy,
-                    loaded_conversation=record_snapshot if owner else None,
-                    rollover_target=supplied_conversation_id if rollover_skip is None else None,
-                    rollover_skip=rollover_skip,
-                    **({'park_start': park_start} if park_start is not None else {}),
-                    late_funded=has_credits is True
-                    and not (should_lock or ledger or end_id or recovery_hint or recovery_source_id),
-                    rollover_s1=rollover_s1,
-                    rollover_unsigned=unsigned if rollover_s1 else None,
-                    evidence=intake_evidence,
-                    **({'replay_pin': routing_pin} if routing_pin.engine != 'python' else {}),
+                upload_response_attribution.mark_rollover(record_response, 'skip_capture_evidence')
+                upload_response_attribution.mark_capture_skip(
+                    record_response,
+                    supplied=x_omi_sync_capture_manifest is not None,
+                    verified=manifest_claims is not None,
+                    bound=has_server_capture_proof,
+                    parsed=bool(capture_claims),
                 )
-                if rollover_skip == 'skip_capture_evidence' and isinstance(record_response, JSONResponse):
-                    upload_response_attribution.mark_capture_skip(
-                        record_response,
-                        supplied=x_omi_sync_capture_manifest is not None,
-                        verified=manifest_claims is not None,
-                        bound=has_server_capture_proof,
-                        parsed=bool(capture_claims),
-                    )
-                if (
-                    session_pin
-                    and park_start is not None
-                    and not owner
-                    and (intake_evidence.detached_record or record_response is RecordUploadRoute.BATCH)
-                ):
-                    # The sealed target is a privacy source only. Keep the Go pin and journal.
-                    record_response = RecordUploadRoute.BATCH
-                elif routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
-                    return go_session_intake.record_refusal(owner, 'go_record_snapshot')
+            if (
+                session_pin
+                and park_start is not None
+                and not owner
+                and (intake_evidence.detached_record or record_response is RecordUploadRoute.BATCH)
+            ):
+                # The sealed target is a privacy source only. Keep the Go pin and journal.
+                record_response = RecordUploadRoute.BATCH
+            elif routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
+                return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
             # Only this branch has both checked the signed manifest against

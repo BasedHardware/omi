@@ -33,7 +33,7 @@ type oracleFile struct {
 }
 
 // minRaiseCases is how many recorded calls Python raises on: each raising input, list and detail.
-const minRaiseCases = 35
+const minRaiseCases = 18 // The other 17 exercised retired wait clocks and admission reads.
 
 // minListTaps is the lane's done-check floor for homeproject list rows.
 const minListTaps = 35

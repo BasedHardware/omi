@@ -5,9 +5,27 @@ import hashlib
 import math
 import time
 
+from config.record_wal_duplicate import MERGE_TARGET_FIELD
 from config.refactor_modes import default_on
-from database.recording_part_reads import COLLECTION, deletion_markers, due_reviews
+from database.recording_part_reads import COLLECTION, DELETION_PAGE, deletion_markers, due_reviews
 from models.sync_job_status import RECORDING_PART_PREFIX as PREFIX
+
+OWNER = 'batch_live_v1'
+# A conversation in any of these states cannot authorize a stored part.
+RESTRICTED = (
+    'discarded',
+    'is_locked',
+    'sync_merged_from',
+    'smart_merge',
+    MERGE_TARGET_FIELD,
+    'record_audio_removal_pending',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+)
+
+
+def is_closed_live(row: dict) -> bool:
+    return row.get('record_lane_owner') == OWNER and bool(row.get('record_audio_closed'))
 
 
 def _job(client, uid, handle):
@@ -83,8 +101,6 @@ def _touching(client, tx, uid, start, end):
 
 def _authority(client, tx, uid, context):
     from database.batch_pipeline_privacy import read_batch_owner_snapshot
-    from database.late_rollover_reads import DELETION_PAGE
-    from utils.batch_pipeline.late_rollover import RESTRICTED, is_closed_live
 
     ids = _touching(client, tx, uid, context['start'], context['end'])
     if not ids or len(ids) > 16 or ids != context.get('ids', ids):

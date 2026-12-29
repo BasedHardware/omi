@@ -157,7 +157,7 @@ async def test_late_words_reach_the_cards_python_gives_and_a_repeated_publish_ch
 async def test_the_card_of_an_upload_over_three_days_old_reaches_nobody(
     passes, monkeypatch, name, age, loud
 ):  # noqa: F811
-    """No notes, tasks, push, app or webhook for it (late_rollover sends old speech only because of this)."""
+    """No notes, tasks, push, app or webhook for it (recording_part_intake sends old speech only because of this)."""
     run, prompts, _ = passes
     words = (0, 60, 'planning words of the meeting ' * 40, 'final:batch:a')
     (card,) = (await run({'go': _go_row(name, datetime.now(timezone.utc) - age, words)}))[4]

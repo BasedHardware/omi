@@ -141,7 +141,6 @@ def test_no_historical_grant(closed):
         'no_original',
         'unlinked',
         'unfunded',
-        'claimed',
     ],
 )
 async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode, projected):
@@ -193,7 +192,6 @@ async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode,
             audio_end_seconds=END.timestamp(),
             before_coverage=archive,
             late_funded=mode != 'unfunded',
-            rollover_skip='skip_routing' if mode == 'claimed' else None,
             policy=SimpleNamespace(live_admission_enabled=True, live_record_enabled=True),
         )
 

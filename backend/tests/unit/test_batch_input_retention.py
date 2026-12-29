@@ -376,23 +376,24 @@ def test_staging_age_scan_fails_sample_instead_of_publishing_false_zero():
         )
 
 
-@pytest.mark.parametrize('queue_hold', ['true', 'false'])
 @pytest.mark.parametrize('clock', [None, 'created_at', 'home_transcription_pending_at'])
-def test_existing_record_conversation_failure_presentation_at_terminal_day(monkeypatch, queue_hold, clock):
+def test_a_legacy_capture_without_a_recording_state_is_noise_at_any_age(monkeypatch, clock):
     from utils.conversations import home_step
 
     monkeypatch.setattr(home_step, 'home_step_projection_enabled', lambda: True)
-    monkeypatch.setenv('HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED', queue_hold)
     arrived = datetime.now(timezone.utc) - timedelta(days=29)
     server_clock = {clock: arrived} if clock else {}
-    assert home_step.classify(
-        {
-            'status': 'completed',
-            'record_lane_owner': 'batch_sync_v1',
-            'finished_at': datetime.now(timezone.utc) - timedelta(days=29),
-            **server_clock,
-        }
-    ) == ('transcribing' if queue_hold == 'true' and clock is None else 'failed')
+    assert (
+        home_step.classify(
+            {
+                'status': 'completed',
+                'record_lane_owner': 'batch_sync_v1',
+                'finished_at': datetime.now(timezone.utc) - timedelta(days=29),
+                **server_clock,
+            }
+        )
+        == 'noise'
+    )
 
 
 def test_digest_requires_exact_approval_before_any_writer_and_binds_whole_snapshot(setup, monkeypatch):

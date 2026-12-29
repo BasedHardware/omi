@@ -34,7 +34,6 @@ def client_for(uid, monkeypatch):
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: uid
     monkeypatch.setattr(routes.redis_db, 'get_conversation_uid', lambda _: uid)
     monkeypatch.setattr(routes, 'live_recap_enabled', lambda _: False)
-    monkeypatch.setattr(routes.transcribing_hold, 'read_admissions', lambda *args, **kwargs: {})
     monkeypatch.setattr(routes.v3_first_open, 'note', Mock())
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test')
 
@@ -969,7 +968,7 @@ def test_home_keeps_withdrawal_checks(pair, monkeypatch, case):
 
 
 @pytest.mark.asyncio
-async def test_home_checks_deletion_committed_during_admissions(pair, monkeypatch):
+async def test_home_checks_deletion_committed_after_page_read(pair, monkeypatch):
     arm = pair.old
     row: dict = recording(
         'card',
@@ -988,12 +987,15 @@ async def test_home_checks_deletion_committed_during_admissions(pair, monkeypatc
         recording('source', DAY, 3, v3_pending=False, claims=[span(8, 22, 'card'), span(0, 8, 'neighbor')])
     )
 
-    def admit(*args, **kwargs):
+    gate = routes.history_gate.HistoryGate
+
+    def delete_neighbor(uid):
+        # Opened after the page rows are read and before their disclosure.
         arm.user.collection('deleted_conversations').document('neighbor').set({'id': 'neighbor'})
-        return {}
+        return gate(uid)
 
     async with client_for(arm.user.id, monkeypatch) as client:
-        monkeypatch.setattr(routes.transcribing_hold, 'read_admissions', admit)
+        monkeypatch.setattr(routes.history_gate, 'HistoryGate', delete_neighbor)
         response = await client.get('/v1/conversations?limit=50')
     assert response.status_code == 200
     [card] = response.json()

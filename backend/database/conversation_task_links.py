@@ -22,7 +22,7 @@ from models.conversation import Conversation
 from models.conversation_tasks import TaskConversationPageRequest
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor
-from utils.conversations import transcribing_hold
+from utils.conversations import home_titles
 from utils.conversations.fragment_visibility import SETTLING_FIELDS
 from utils.other.list_budget import ListReadBudget, budgeted_stream_iter
 
@@ -136,7 +136,7 @@ def browse_candidate_page(
             'user_corrections_compressed',
             'folder_user_set',
             *SETTLING_FIELDS,
-            *transcribing_hold.READ_FIELDS,
+            *home_titles.READ_FIELDS,
             'deleted',
             'dream_duplicate_of',
             'sync_bridge_pending',

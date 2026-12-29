@@ -22,7 +22,7 @@ from prometheus_client import Counter, Histogram
 from database._client import get_firestore_client, run_transactional
 from database import conversations
 from database.account_deletion_policy import account_deletion_marker_blocks_access
-from utils.conversations import transcribing_hold
+from utils.conversations import home_titles
 from utils.conversations.fragment_visibility import SETTLING_FIELDS, is_relevance_discarded
 from utils.conversations.home_titles import SUMMARY_DEBT_FIELDS, display_title
 from database.home_feed_writer import CONTROL, SCHEMA
@@ -115,7 +115,7 @@ CONVERSATION_FIELDS = [
     *home_step.WAIT_FIELDS,
     *SETTLING_FIELDS,
     *SUMMARY_DEBT_FIELDS,
-    *transcribing_hold.READ_FIELDS,
+    *home_titles.READ_FIELDS,
 ]
 WORK = Counter('omi_home_feed_preparation_documents_total', 'Explicit preparation reads and writes', ['kind'])
 FEED_WORK = Counter('omi_home_feed_work_total', 'Compact feed units', ['kind'])

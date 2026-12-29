@@ -166,7 +166,7 @@ func (s Store) lease(ctx context.Context, c apix.Call, ref docstore.Ref, candida
 			return e
 		}
 		item := row{}
-		for field := range strings.FieldsSeq("segment_id owner_id capture_at audio_uri duration_seconds priority unit_kind conversation_id privacy_generation requires_compute_admission shadow timing_store language_receipt_enabled capture_time_trust capture_source_conversation_id source_reuse_key source_alias_of source_conversation_ids receipt_clock_group live_receipt_overlap_samples journal_generation") {
+		for field := range strings.FieldsSeq("segment_id owner_id capture_at audio_uri duration_seconds priority unit_kind conversation_id privacy_generation requires_compute_admission shadow timing_store language_receipt_enabled capture_time_trust capture_source_conversation_id source_reuse_key source_alias_of source_conversation_ids receipt_clock_group live_receipt_overlap_samples") {
 			if m[field] != nil {
 				item[field] = m[field]
 			}

@@ -1,4 +1,4 @@
-"""Check an expired WAL stamped with the first Listen session before replay or separate retention."""
+"""Verify byte-exact replay or separate signed original storage for a completed recording."""
 
 import json
 import math
@@ -8,19 +8,14 @@ from datetime import datetime, timezone
 
 from config import listen_reconnect, server_batch
 from config.account_cloud_sync import account_cloud_sync_setting
-from config.capture_retention import RETAINED_AT
-from config.record_wal_packet_diff import selected_unsigned_owner, selected_original_owner
+from config.record_wal_packet_diff import selected_original_owner
 from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_wal_duplicate import (
-    MERGE_PLAN_FIELD,
     ORIGINAL_FIELD,
     ORIGINAL_IDS_FIELD,
     RECEIPT_FIELD,
     SOURCE_FIELD,
-    has_duplicate_custody,
 )
-from database import privacy_check_metrics
-from database.batch_account_authority_schema import PRIVACY_COLLECTION
 from database import record_wal_duplicate as ledger, record_wal_handoff as receipts
 from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key, read_batch_owner_snapshot
@@ -29,7 +24,8 @@ from utils.batch_pipeline import record_wal_packet_diff as packets
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.record_wal_sample import read_staged_packets
 from utils.batch_pipeline.record_wal_original import Original
-from utils.batch_pipeline.record_wal_unsigned import RetainedProof, unambiguous
+from utils.batch_pipeline.record_wal_device_shadow import lifecycle_blocked
+
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
 from utils.conversations.v3.policy import NATIVE_MANUAL_INPUT_REVISION, NATIVE_MANUAL_READY
 from utils.sync import capture_end
@@ -120,34 +116,6 @@ def _producer_closed(row, origin, session):
     )
 
 
-def lifecycle_blocked(row) -> bool:
-    """Merge, deletion, retention or lock state under which a record may not release an upload's phone copy."""
-    return (
-        RETAINED_AT in row
-        or receipts.original_blocked(row)
-        or has_duplicate_custody(row)
-        or any(
-            row.get(k)
-            for k in (
-                'deleted',
-                'discarded',
-                'smart_merge',
-                'is_locked',
-                'deferred',
-                'uses_custom_stt',
-                'record_audio_removal_pending',
-                'v3_audio_purge_pending',
-                'v3_audio_purge_intakes',
-                'sync_merged_into',
-                'sync_merged_from',
-                'merge_job_id',
-                'v3_claims_transferred_to',
-                MERGE_PLAN_FIELD,
-            )
-        )
-    )
-
-
 def _closed(row, cid, source, device, origin, session):
     try:
         require_record_audio_barrier(row)
@@ -176,26 +144,7 @@ def _closed(row, cid, source, device, origin, session):
     )
 
 
-def _owner_allows(view, uid, owner, unsigned):
-    pin = read_pin(owner)
-    if unsigned is None or unsigned.moved_pin is None:
-        return pin.engine == 'python' and EXTERNAL_PIN not in owner
-    if owner.get(EXTERNAL_PIN) is not True or not unsigned.matches_moved_owner(uid, pin):
-        return False
-    # Account and conversation authority is always read live. Refusal markers
-    # are additional vetoes only. The completed Python ledger, intake and every
-    # committed unit below must independently agree on the recording.
-    ref = view.client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
-    privacy = (
-        privacy_check_metrics.read_snapshot(
-            'batch', ref, transaction=view.transaction, read_budget=view.read_budget
-        ).to_dict()
-        or {}
-    )
-    return not any(privacy.get(k) for k in ('go_deleting', 'go_user_refused', 'go_deletion_refused'))
-
-
-def read_rollover_snapshot(view, uid, cid, source, device, content_id, origin, first, files, unsigned=None):
+def read_signed_snapshot(view, uid, cid, source, device, content_id, origin, first, files):
     # Use a live privacy walk exporting both complete rows, never the HTTP projection or owner memo.
     authority = {}
     generation = read_batch_owner_snapshot(
@@ -216,7 +165,7 @@ def read_rollover_snapshot(view, uid, cid, source, device, content_id, origin, f
         or requires_python_byok(user)
         or owner.get('owner_id', uid) != uid
         or 'batch_engine' not in owner
-        or not _owner_allows(view, uid, owner, unsigned)
+        or (read_pin(owner).engine != 'python' or EXTERNAL_PIN in owner)
         or 'go_batch_handback_cursor' in owner
     ):
         return None
@@ -230,15 +179,9 @@ def read_rollover_snapshot(view, uid, cid, source, device, content_id, origin, f
         or latest == origin
         or not _closed(previous, first, source, device, origin, initial)
         or not _closed(row, cid, source, device, origin, current)
-        or (unsigned and not unsigned.permits(row, read_pin(owner).epoch, files))
     ):
         return None
     record, _ = record_identity(uid, cid)
-    if unsigned is not None and unsigned.moved_pin is not None:
-        # Both sides of the rollover must be free of a Go recording fence.
-        first_record, _ = record_identity(uid, first)
-        if not receipts.python_owns_recording(view, uid, first_record, content_id):
-            return None
     job = 'bp_' + record
     canonical = view.get('content', f'{uid}/{record}')
     intake = view.get('intakes', job)
@@ -388,6 +331,13 @@ def _unclaimed(view, uid, cid, generation, files):
     return True
 
 
+def unambiguous(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate field')
+    return result
+
+
 def strict_s1(request, claims, manifest):
     """The legacy parser normalizes away extensions. Only accept its complete, exact wire schema."""
     evidence = request.headers.getlist('X-Omi-Capture-Evidence')
@@ -409,8 +359,7 @@ def strict_s1(request, claims, manifest):
             return False
         receipt = json.loads(receipts[0], object_pairs_hook=unambiguous)
         if manifest is None:
-            # The unsigned candidate compares the receipt to the exact archived coordinates.
-            return True
+            return False
         claim = claims[manifest[0]['name']]
         return all(type(receipt[k]) is int for k in ('hour', 'epoch', 'first', 'count')) and receipt == dict(
             **manifest[0],
@@ -438,19 +387,12 @@ async def completed(
     artifacts,
     *,
     claims=None,
-    unsigned=None,
     proof=None,
 ):
     if not all(
         isinstance(key, str) and key.strip() and key != '-' and '/' not in key for key in (first, cid, origin, device)
     ):
         return None, 'invalid_identity'
-
-    old_original = unsigned if unsigned is not None and unsigned.original_only else None
-    if old_original is not None and (
-        not claims or len(paths) != 1 or old_original.receipt is not None or not old_original.selected(uid)
-    ):
-        return None, 'unsupported'
 
     def check(budget: ArtifactReadBudget):
         descriptors = {}
@@ -482,7 +424,7 @@ async def completed(
                     return packets.PacketDiff('unsupported'), None
 
         def snapshot(view):
-            return read_rollover_snapshot(view, uid, cid, source, device, content_id, origin, first, files, unsigned)
+            return read_signed_snapshot(view, uid, cid, source, device, content_id, origin, first, files)
 
         before = store.run_read_only(snapshot, deadline=budget.deadline)
         if not before:
@@ -499,21 +441,14 @@ async def completed(
             jobs=before.jobs,
             files=staged,
             source_claims=claims,
-            retained=(
-                RetainedProof(uid, unsigned, descriptors, before.authority['conversations'][cid])
-                if unsigned and old_original is None
-                else None
-            ),
             artifacts=artifacts,
             allow_chunk_windows=False,
-            original_only=old_original is not None,
             proof=proof,
             attestation=before.intake.get(SOURCE_FIELD),
         )
         if (
             result.only_processed_chunks
             and result.state == 'not_attested'
-            and (unsigned is None or old_original is not None)
             and claims
             and len(files) == 1
             and selected_original_owner(uid)
@@ -525,8 +460,6 @@ async def completed(
                 return packets.PacketDiff('authority_refused'), None
 
             def authorized(view, reserved):
-                if old_original is not None and not old_original.selected(uid):
-                    return False
                 current = snapshot(view)
                 if current is None:
                     return False
@@ -564,9 +497,6 @@ async def completed(
                 ),
                 authorized,
             )
-        # A separate copy is the only permitted success. Even a match cannot release this file.
-        if old_original is not None:
-            return result, None
         duration = sum(packet.ticks for _, _, frames in staged for packet in frames) / CLOCK_RATE
         if (
             result.state != 'matched'
@@ -579,8 +509,6 @@ async def completed(
         if store.run_read_only(snapshot, deadline=budget.deadline) != before or before.canonical[
             'expires_at'
         ] <= datetime.now(timezone.utc):
-            return packets.PacketDiff('authority_refused'), None
-        if unsigned and not selected_unsigned_owner(uid):
             return packets.PacketDiff('authority_refused'), None
         budget.timeout(1)
         return result, before.status

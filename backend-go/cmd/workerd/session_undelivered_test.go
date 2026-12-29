@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -118,34 +117,5 @@ func TestARecordingIsGivenBackOnceWhenTheReplyIsLost(t *testing.T) {
 	}
 	if leases, err := gpu.Pull(t.Context(), req); err != nil || len(leases) != 0 {
 		t.Fatalf("duplicate delivery returned %d leases: %v", len(leases), err)
-	}
-}
-
-func TestRetiredJournalExhaustsOnlyItsOwnAttempts(t *testing.T) {
-	store, _, pool, q := openSessionHTTPTestStores(t)
-	gpu := sessionGPU{store: store, queue: q, lease: time.Minute, maxAttempts: 2}
-	seedVendorWork(t, &gpu, []session.Route{session.GPU, session.GPU, session.GPU})
-	if _, err := pool.Exec(t.Context(), `UPDATE session_chunks SET metadata=metadata||'{"journal_generation":1}' WHERE capture_start_s=101`); err != nil {
-		t.Fatal(err)
-	}
-	req := batch.PullRequest{Limit: 3, BackfillSlots: 3, MaxItemSeconds: 10}
-	for attempt := 1; attempt <= gpu.maxAttempts; attempt++ {
-		if leases, err := gpu.Pull(t.Context(), req); !errors.Is(err, session.ErrInvalid) || len(leases) != 0 {
-			t.Fatalf("attempt %d delivered %d leases: %v", attempt, len(leases), err)
-		}
-		if _, err := pool.Exec(t.Context(), `UPDATE session_chunks SET ready_at=statement_timestamp()`); err != nil {
-			t.Fatal(err)
-		}
-	}
-	leases, err := gpu.Pull(t.Context(), req)
-	if err != nil || len(leases) != 2 || leases[0].Item.CaptureAt != 100 || leases[1].Item.CaptureAt != 102 {
-		t.Fatalf("expected both valid recordings after the attempt cap, got %d leases: %v", len(leases), err)
-	}
-	var rows string
-	if err := pool.QueryRow(t.Context(), `SELECT string_agg(state||' '||attempts,', ' ORDER BY capture_start_s) FROM session_chunks`).Scan(&rows); err != nil {
-		t.Fatal(err)
-	}
-	if rows != "reserved 1, failed 2, reserved 1" {
-		t.Fatalf("after retry: %s", rows)
 	}
 }

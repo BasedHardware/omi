@@ -38,7 +38,7 @@ func (s sessionHTTP) validBackfill(w sessionAdmissionWire) bool {
 		if m.HoldContent != first.HoldContent || m.HoldRelease != first.HoldRelease || m.HoldPeriod != first.HoldPeriod {
 			return false
 		}
-		if m.JournalGeneration != nil || !validHold(w, m) {
+		if !validHold(w, m) {
 			return false
 		}
 		if m.HoldContent != "" && (w.Lane != "backfill" || w.ContentID == "" || m.Fresh) {

@@ -58,7 +58,7 @@ _REGIONAL_PURPOSES = {
     'utils.batch_pipeline.record_lease_append': 'repair',
     'utils.batch_pipeline.no_speech': 'close',
     'utils.conversations.quiet_finalization': 'close',
-    'utils.batch_pipeline.late_rollover': 'late_upload',
+    'utils.batch_pipeline.recording_part_intake': 'late_upload',
     'utils.batch_pipeline.recording_coverage': 'late_upload',
     'utils.batch_pipeline.record_retained_ack': 'ack',
     'utils.conversations.merge_conversations': 'merge',

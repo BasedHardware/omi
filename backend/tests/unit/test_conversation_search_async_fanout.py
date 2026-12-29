@@ -206,7 +206,7 @@ def test_exact_public_search_applies_lock_gate_and_projection_with_budget(monkey
     monkeypatch.setattr(conv, 'parse_exact_conversation_reference', lambda _query: conversation_id)
     monkeypatch.setattr(conv.conversations_db, 'get_conversations_by_id_without_photos', get_by_id)
     monkeypatch.setattr(conv, '_heal_locked_conversations_if_eligible', healed)
-    monkeypatch.setattr(conv.transcribing_hold, 'project', project)
+    monkeypatch.setattr(conv.home_titles, 'placeholder_title_wire', project)
     monkeypatch.setattr(conv, 'redact_conversations_for_list', redact)
 
     result = asyncio.run(
@@ -238,7 +238,7 @@ def test_exact_candidate_search_keeps_locked_row_raw_without_access_writes(monke
     monkeypatch.setattr(conv, 'parse_exact_conversation_reference', lambda _query: conversation_id)
     monkeypatch.setattr(conv.conversations_db, 'get_conversations_by_id_without_photos', lambda *_a, **_kw: [row])
     monkeypatch.setattr(conv, '_heal_locked_conversations_if_eligible', healed)
-    monkeypatch.setattr(conv.transcribing_hold, 'project', projected)
+    monkeypatch.setattr(conv.home_titles, 'placeholder_title_wire', projected)
     monkeypatch.setattr(conv, 'redact_conversations_for_list', redacted)
 
     result = asyncio.run(

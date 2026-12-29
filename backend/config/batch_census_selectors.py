@@ -151,15 +151,6 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Replace with a keyed read once each original records every pending owner',
         'caf46e10b4b26a4922e4f3359119eb042bea37ed8cc725f6abe9eaff6d25b236',
     ),
-    'database.late_upload_receipts.has_deciding_receipt': SelectorException(
-        'sync intake / SCA-3376',
-        'One late upload asks whether any receipt could change its refusal; a full page takes the full route',
-        4,
-        'once per qualifying late upload; no recurring selector or cursor',
-        date(2027, 1, 31),
-        'delete with SYNC_EARLY_SESSION_CONFLICT_ENABLED',
-        'b5ffebb360319169c82daeb37e3a561eee9d220b3ef278144a5cc683a95e855a',
-    ),
     'database.missing_target_placement_reads.committed_between': SelectorException(
         'omi-pipeline',
         'One owner\'s committed units in the 18 minutes either side of a held unit: a grouping read, not a due selector',

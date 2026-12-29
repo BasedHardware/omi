@@ -2160,14 +2160,6 @@ _add(
 )
 _add(
     DriverEntry(
-        'database.late_upload_receipts.has_deciding_receipt',
-        base={'uid': UID, 'record_content_id': 'a' * 64},
-        neutrals={'transaction': (None, 'transaction binding only')},
-        patchers=(_stub('database.sync_content_documents.collection_name', 'sync_content_ledger'),),
-    )
-)
-_add(
-    DriverEntry(
         'database.sync_capture_clock.retained_offsets',
         base={'uid': UID, 'scopes': ['a' * 64, 'b' * 64]},
     )
@@ -2248,12 +2240,6 @@ _add(
 )
 _add(DriverEntry('database.backlog_release_reads.first_recordings', base={'uid': UID, 'limit': 20}))
 _add(DriverEntry('database.backlog_release_reads.deletion_markers', base={'uid': UID, 'limit': 2000}))
-_add(
-    DriverEntry(
-        'database.late_rollover_reads.deletions_since',
-        base={'uid': UID, 'since': T0},
-    )
-)
 _add(
     DriverEntry(
         'database.recording_speakers.scope_conversation_ids',

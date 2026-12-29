@@ -13,7 +13,7 @@ from utils.conversations.layer import read_product as read_product_conversation
 from fastapi import HTTPException
 from typing import Any, Callable
 from utils import external_polling_cache as polling_cache
-from utils.conversations import history_gate, media_disclosure, search_disclosure, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, search_disclosure, home_titles
 from utils.conversations.structured_defaults import project_structured_defaults
 from utils.daily_summary_read_contract import redact_daily_summary_memories_dict
 
@@ -106,7 +106,7 @@ def read_conversation_item(
         conversation.update(conversation_participants(conversation, include_display=False))
         conversation['transcript_included'] = include_transcript
 
-        conversation = transcribing_hold.project(conversation)
+        conversation = home_titles.placeholder_title_wire(conversation)
         conversation = project_structured_defaults(conversation)
 
         # Remove transcript_segments if not requested

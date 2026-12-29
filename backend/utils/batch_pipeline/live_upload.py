@@ -77,10 +77,10 @@ from utils.batch_pipeline.retention import RECEIPT_RETENTION
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
-from utils.batch_pipeline import go_record_wal, go_session, go_session_intake, late_rollover
+from utils.batch_pipeline import go_record_wal, go_session, go_session_intake
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
-from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, refused_speech
+from utils.batch_pipeline import record_wal_packet_diff, recording_part_intake, refused_speech, completed_record_audio
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -758,18 +758,16 @@ async def _registered_record_response(
     coverage_recovery_handle: str | None = None,
     recovery_file_ids: list[str] | None = None,
     replay_pin=None,
-    rollover_target=None,
-    rollover_skip=None,
     park_start=None,
     late_funded=False,
-    rollover_s1=False,
-    rollover_unsigned=None,
+    completed_target=None,
+    signed_claims=False,
     measurement_clock=None,
     late_admit=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     async def offer_parts():
-        return await late_rollover.accept_parts(
+        return await recording_part_intake.accept(
             store,
             uid,
             conversation_id,
@@ -891,7 +889,6 @@ async def _registered_record_response(
         and not coverage_recovery_handle
         and before_coverage is not None
         and late_funded is True
-        and (rollover_skip is None or (rollover_skip == 'skip_target' and not rollover_target))
         and mobile_late_upload.enabled()
         and (not row or row.get('closed_batch_lease_review_at'))
     ):
@@ -1180,47 +1177,31 @@ async def _registered_record_response(
         if not binding or binding['conversation_id'] != conversation_id:
             if go_park:
                 return _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
-            # A rollover never authorizes an append. Either replay the already completed
-            # native job for byte-proven input or keep the original mismatch response.
             proof = None
-            if not binding:
-                outcome = 'skip_missing_binding'
-            elif not rollover_target or rollover_target != conversation_id:
-                outcome = rollover_skip or 'skip_target'
-            elif replay_pin is not None and not (
-                rollover_s1 and rollover_unsigned is not None and rollover_unsigned.matches_moved_owner(uid, replay_pin)
+            if (
+                binding
+                and completed_target
+                and completed_target == conversation_id
+                and bool(claims) == signed_claims
+                and not positioned
+                and replay_pin is None
+                and not prior
+                and jobs
+                and not coalesced
+                and coverage_recovery_handle is None
+                and not recovery_file_ids
+                and client_device_id
+                and source in ('omi', 'phone')
+                and (packet_diff_mode(uid) == 'enforce' or (signed_claims and selected_s1_owner(uid)))
             ):
-                outcome = 'skip_pin_or_checkpoint'
-            elif prior:
-                outcome = 'skip_prior'
-            elif not jobs:
-                outcome = 'skip_no_jobs'
-            elif coalesced:
-                outcome = 'skip_coalesced'
-            elif positioned or bool(claims) != rollover_s1:
-                outcome = 'skip_capture_evidence'
-            elif coverage_recovery_handle is not None or recovery_file_ids:
-                outcome = 'skip_recovery'
-            elif not client_device_id or source not in ('omi', 'phone'):
-                outcome = 'skip_source_or_device'
-            elif rollover_unsigned is not None and not (rollover_s1 and rollover_unsigned.selected(uid)):
-                outcome = 'skip_not_selected'
-            elif (
-                rollover_unsigned is None
-                and packet_diff_mode(uid) != 'enforce'
-                and not (rollover_s1 and selected_s1_owner(uid))
-            ):
-                outcome = 'skip_not_selected'
-            else:
-                if rollover_s1 and rollover_unsigned is None:
-                    proof = record_wal_rollover.ProofDiagnostics()
-                status, outcome = await record_wal_rollover.completed(
+                # A signed original can only be retained separately or replayed, never appended.
+                proof = completed_record_audio.ProofDiagnostics()
+                status, outcome = await completed_record_audio.completed(
                     *proof_args,
                     binding['conversation_id'],
                     paths,
                     lambda: artifacts_for(store),
                     claims=claims or None,
-                    unsigned=rollover_unsigned,
                     proof=proof,
                 )
                 if outcome == 'privacy_blocked':
@@ -1231,42 +1212,22 @@ async def _registered_record_response(
                     response = start_response(status)
                     if outcome == 'stored':
                         handoff_committed()
-                        upload_response_attribution.mark_rollover(
-                            response, 'stored', s1=True, unsigned=rollover_unsigned is not None
-                        )
-                        return response
-                    receipt_replayed()
+                    else:
+                        receipt_replayed()
                     upload_response_attribution.mark_rollover(
-                        response, 'replayed', s1=rollover_s1, unsigned=rollover_unsigned is not None
+                        response, 'stored' if outcome == 'stored' else 'replayed', s1=signed_claims
                     )
                     return response
-            if binding and not (prior or coalesced or coverage_recovery_handle or recovery_file_ids):
-                accepted = await late_rollover.accept(
-                    store=store,
-                    uid=uid,
-                    sid=recording_session_id,
-                    cid=conversation_id,
-                    source=source,
-                    device=client_device_id,
-                    content_id=content_id,
-                    clock=measurement_clock,
-                    paths=paths,
-                    pin=replay_pin,
-                    admit=late_admit,
-                )
-                if accepted is not None:
-                    return accepted
             if binding and part_candidate:
                 accepted = await offer_parts()
                 if accepted is not None:
                     return accepted
             record_wal_metrics.observe_phone_clock(measurement_clock)
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
-            if proof is not None and outcome == 'not_attested':
-                setattr(response, 's1_proof', proof.reason)
-            upload_response_attribution.mark_rollover(
-                response, outcome, s1=rollover_s1, unsigned=rollover_unsigned is not None
-            )
+            if proof is not None:
+                if signed_claims and outcome == 'not_attested':
+                    setattr(response, 's1_proof', proof.reason)
+                upload_response_attribution.mark_rollover(response, outcome, s1=signed_claims)
             if binding:
                 refused_speech.launch(
                     clock=measurement_clock,

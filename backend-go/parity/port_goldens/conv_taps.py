@@ -59,7 +59,6 @@ ORACLES: list[tuple[str, str, str]] = [
     ('rowvisible', 'utils.conversations.fragment_visibility', 'is_completed_rule_discard'),
     ('rowvisible', 'utils.sync.bridge_pending', 'hidden'),
     ('rowvisible', 'utils.sync.bridge_pending', 'hidden_from_default_detail'),
-    ('rowvisible', 'utils.conversations.transcribing_hold', 'applies'),
     ('rowvisible', 'routers.conversations', '_assert_detail_visible'),
     # C5 pagecursor
     ('pagecursor', 'utils.conversation_page_cursor', 'encode_cursor'),
@@ -87,11 +86,8 @@ ORACLES: list[tuple[str, str, str]] = [
     ('homemode', 'utils.conversations.beta_client_marker', 'client_seen_cached'),
     ('homemode', 'utils.conversations.v3.client_capability', 'capable_cached'),
     # C10 homeproject
+    ('homeproject', 'utils.conversations.home_titles', 'placeholder_title_wire'),
     ('homeproject', 'utils.conversations.home_step', 'project'),
-    ('homeproject', 'utils.conversations.transcribing_hold', 'project'),
-    ('homeproject', 'utils.conversations.transcribing_hold', 'retry_wire'),
-    ('homeproject', 'utils.conversations.transcribing_hold', 'deadline'),
-    ('homeproject', 'utils.conversations.transcribing_hold', 'read_admissions'),
     ('homeproject', 'utils.conversations.historical_projection', 'project'),
     ('homeproject', 'utils.conversations.render', 'redact_conversation_for_list'),
     ('homeproject', 'utils.conversations.render', 'redact_conversations_for_list'),

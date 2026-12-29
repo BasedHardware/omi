@@ -8,6 +8,7 @@ from typing import Any, Callable, Optional
 from config.home import home_neutral_minimum_titles_enabled
 from config.historical_tier import STAND_IN_TITLE_PROVENANCES, TITLE_PROVENANCE
 
+from utils.conversations import recording_state
 from utils.conversations.deterministic_minimum import fallback_title, first_sentence, truncate_on_word_boundary
 from utils.conversations.summary_delivery import field, present
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
@@ -105,11 +106,13 @@ def display_title(title: Any, preview: Any, *, label_recording: bool = False) ->
 
 
 def placeholder_title_wire(row: dict[str, Any], *, label_recording: bool = False) -> dict[str, Any]:
-    """Hide a bare fallback label and keep ready recordings identifiable.
+    """Apply the Go recording checkpoint, else hide a bare fallback label and keep ready recordings identifiable.
 
     The legacy Home list first applies home_step.project. Other readers
     that do not project a step still serve a bare fallback as untitled.
     """
+    if recording_state.state(row) in recording_state.STEPS:
+        return recording_state.project(row)
     structured = row.get('structured')
     if not isinstance(structured, Mapping):
         return row
@@ -257,3 +260,46 @@ def project_home(
         return row
     titled = neutralize_minimum_title(row, tz_name_provider=user_zone_provider(uid, read_budget=read_budget))
     return project(uid, titled, firestore_client=firestore_client, read_budget=read_budget)
+
+
+# Indexed list reads omit the transcript. Its projection receipt is evidence
+# of landed text when only the list fields are available. The pending stamp
+# validates an empty-transcription receipt (empty_transcription.terminal).
+# The rest feed shared visibility, title and review rules: masking one out
+# reads as "absent" and silently changes their answer.
+READ_FIELDS = (
+    'status',
+    'user_title',
+    'record_lane_owner',
+    'record_projection_revision',
+    'go_recording_state',
+    'home_transcription_pending_at',
+    'created_at',
+    'record_upload_failed',
+    'finalization_status',
+    'has_content',
+    'sync_content_revision',
+    'is_locked',
+    'episode_transcription_pending_at',
+    'server_batch_audio_closed',
+)
+
+
+def hidden_legacy_recording(row):
+    if (
+        row.get('go_recording_state')
+        or row.get('status') != 'completed'
+        or row.get('record_lane_owner') not in ('batch_live_v1', 'batch_sync_v1')
+    ):
+        return False
+    structured = row.get('structured') or {}
+    return not (
+        str(row.get('user_title') or '').strip()
+        or str(structured.get('title') or '').strip()
+        or str(structured.get('overview') or '').strip()
+        or row.get('record_projection_revision')
+        or any(
+            isinstance(seg, dict) and str(seg.get('text') or '').strip()
+            for seg in (row.get('transcript_segments') or ())
+        )
+    )

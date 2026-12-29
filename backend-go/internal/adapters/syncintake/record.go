@@ -214,7 +214,7 @@ func (r *recordView) validJob(j row, segment string) bool {
 	sourceID := j["capture_source_conversation_id"]
 	return j["segment_id"] == segment && j["owner_id"] == r.uid && j["conversation_id"] == r.cid &&
 		(sourceID == nil || sourceID == r.cid) && j["source_conversation_ids"] == nil && j["privacy_generation"] == r.generation &&
-		j["audio_erased_at"] == nil && j["journal_generation"] == nil && !denied(j, "shadow") && field[row](j, "artifact_disposition")["state"] != "missing"
+		j["audio_erased_at"] == nil && !denied(j, "shadow") && field[row](j, "artifact_disposition")["state"] != "missing"
 }
 
 func (r *recordView) recheck(tx *docstore.Tx, b api.Batch) error {

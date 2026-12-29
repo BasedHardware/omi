@@ -80,7 +80,6 @@ tests/unit/test_pipeline_characterization.py	27.1
 tests/unit/test_conversations_v3_live_passes.py	26.8
 tests/unit/test_capture_window_merge_union_r7.py	26.8
 tests/unit/test_conversations_v3_fast_finish_chunked.py	26.7
-tests/unit/test_record_wal_unsigned.py	26.4
 tests/unit/test_messaging_channels.py	26.1
 tests/unit/test_stale_processing_periodic_scheduling.py	26.0
 tests/unit/test_duplicate_capture_policy.py	25.7
@@ -203,7 +202,6 @@ tests/unit/test_mobile_task_push_pipeline.py	11.5
 tests/unit/test_pusher_storage_pcm_saturation.py	11.5
 tests/unit/test_chat_video.py	11.3
 tests/unit/test_pinecone_partition_migration.py	11.1
-tests/unit/test_home_transcribing_hold.py	11.1
 tests/unit/test_daily_summary_job_resilience.py	11.1
 tests/unit/test_monitoring_notification_contract.py	11.0
 tests/unit/test_batch_pipeline_lock_jobstore.py	11.0
@@ -228,7 +226,6 @@ tests/unit/test_external_list_routes.py	9.8
 tests/unit/test_batch_ramp_deploy.py	9.7
 tests/unit/test_reliability_experiment_live_words.py	9.7
 tests/unit/test_jobstore_protocol_parity.py	9.7
-tests/unit/test_record_wal_unsigned_routing.py	9.6
 tests/unit/test_soniox_streaming.py	9.6
 tests/unit/test_batch_pipeline_timeliness.py	9.5
 tests/unit/test_cloud_run_service_selection.py	9.5
@@ -285,7 +282,6 @@ tests/unit/test_provision_monitoring_alerts.py	7.9
 tests/unit/test_share_email_routes.py	7.8
 tests/unit/test_batch_pipeline_scheduler.py	7.8
 tests/unit/test_batch_pipeline_protected_share.py	7.8
-tests/unit/test_record_wal_rollover_pauses.py	7.7
 tests/unit/test_owner_removal_evidence.py	7.7
 tests/unit/test_speaker_match_scores.py	7.7
 tests/unit/test_speaker_learning_round2.py	7.7
@@ -495,7 +491,6 @@ tests/unit/test_conversations_v3_settle_sync_window.py	4.6
 tests/unit/test_listen_stt_rollout.py	4.6
 tests/unit/test_llm_gateway_systemone_route.py	4.6
 tests/unit/test_ramp_controller.py	4.6
-tests/unit/test_transcription_pending_retry.py	4.6
 tests/unit/test_redis_pointer_writes_fail_open.py	4.6
 tests/unit/test_account_gate_busy_http.py	4.5
 tests/unit/test_config_refactor_w6.py	4.5
@@ -750,7 +745,6 @@ tests/unit/test_batch_pipeline_boundary_geometry.py	3.3
 tests/unit/test_pinecone_partition_state.py	3.3
 tests/unit/test_speaker_sample_migration_async.py	3.3
 tests/unit/test_diarizer_batch_prereqs.py	3.3
-tests/unit/test_home_transcribing_readers.py	3.3
 tests/unit/test_wait_cloud_run_candidate_readiness.py	3.3
 tests/unit/test_batch_record_dead_letter.py	3.3
 tests/unit/test_batch_result_protocol.py	3.3

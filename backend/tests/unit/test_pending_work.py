@@ -1078,6 +1078,7 @@ def test_home_pending_projection_uses_steps_and_drops_completed_items(monkeypatc
         'batch': {
             'status': 'completed',
             'record_lane_owner': 'batch_sync_v1',
+            'go_recording_state': 'transcribing',
             'home_transcription_deadline_at': now + timedelta(hours=1),
             'structured': {},
         },

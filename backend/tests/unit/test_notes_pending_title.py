@@ -14,16 +14,36 @@ import pytest
 from database import conversations as db
 from tests.unit.test_batch_pipeline_live import incoming, recording
 from tests.unit.test_conversation_persistence_transaction_expiry import _FakeFirestoreClient
-from tests.unit.test_home_transcribing_hold import capture
-from tests.unit.test_stale_empty_capture import placeholder
+
+
 from utils.batch_pipeline.live_projection import replace_record
-from utils.conversations import empty_capture, home_step, home_titles, summary_delivery, transcribing_hold
+from utils.conversations import home_step, home_titles, summary_delivery
 from utils.conversations.home_titles import display_title, is_fallback_title, notes_pending
 from utils.summary_quality import title_or_fallback
 
 NOW = datetime.now(timezone.utc)
 FALLBACK = title_or_fallback('')
 EMPTY_NOTES = {'title': '', 'overview': '', 'emoji': '🧠', 'category': 'other', 'action_items': [], 'events': []}
+
+
+def capture(**changes):
+    return {
+        'id': 'capture',
+        'created_at': NOW - timedelta(minutes=4),
+        'started_at': NOW - timedelta(minutes=4),
+        'finished_at': NOW - timedelta(minutes=1),
+        'status': 'completed',
+        'source': 'desktop',
+        'discarded': False,
+        'deleted': False,
+        'has_content': True,  # Closed raw audio, not a transcript receipt.
+        'record_lane_owner': 'batch_live_v1',
+        'home_transcription_pending_at': NOW,
+        'home_transcription_deadline_at': NOW + timedelta(hours=2),
+        'transcript_segments': [],
+        'structured': {'title': '', 'overview': '', 'emoji': '', 'category': 'other'},
+        **changes,
+    }
 
 
 def stub(**changes):
@@ -152,29 +172,6 @@ def test_projection_still_leaves_titled_or_summarized_rows_alone(structured):
     assert 'summary_due_at' not in result and 'summary_first_pending_at' not in result
 
 
-def test_home_presents_a_stamped_capture_as_transcribing_not_as_a_finished_row():
-    row = capture(structured={'title': FALLBACK, 'overview': '', 'emoji': '', 'category': 'other'})
-    before = deepcopy(row)
-    assert transcribing_hold.applies(row)
-    assert home_step.classify(row) == home_step.TRANSCRIBING
-    wire = transcribing_hold.project(home_step.project(row), home_list=True)
-    assert wire['structured']['title'] == 'Transcribing…'
-    assert wire['status'] == 'processing' and wire['home_step'] == home_step.TRANSCRIBING
-    assert row == before  # presentation only
-
-
-def test_stamped_capture_keeps_the_bounded_wait():
-    late = NOW - timedelta(days=3)
-    row = capture(
-        structured={'title': FALLBACK},
-        created_at=late,
-        home_transcription_pending_at=late,
-        home_transcription_deadline_at=late + timedelta(hours=2),
-    )
-    assert home_step.classify(row) == home_step.FAILED
-    assert transcribing_hold.project(row)['structured']['title'] == "Couldn't transcribe"
-
-
 def test_processing_row_with_only_a_placeholder_is_transcribing():
     row = capture(status='processing', structured={'title': FALLBACK})
     assert home_step.classify(row) == home_step.TRANSCRIBING
@@ -186,7 +183,7 @@ def test_processing_row_with_only_a_placeholder_is_transcribing():
 def test_wire_serves_a_bare_placeholder_as_untitled_on_live_rows():
     row = stub(structured={**EMPTY_NOTES, 'title': FALLBACK}, record_lane_owner='batch_live_v1')
     before = deepcopy(row)
-    wire = transcribing_hold.project(row)
+    wire = home_titles.placeholder_title_wire(row)
     assert wire['structured']['title'] == '' and wire['status'] == 'in_progress'
     assert wire['structured']['emoji'] == '🧠'
     assert row == before
@@ -213,7 +210,9 @@ def test_wire_rule_touches_nothing_else(changes):
 def test_list_wire_labels_ready_captures_with_projection_receipt(fallback):
     row = capture(record_projection_revision=2, structured={'title': fallback, 'overview': ''})
     before = deepcopy(row)
-    wire = transcribing_hold.project(home_step.project(row), home_list=True)
+    wire = home_titles.placeholder_title_wire(
+        home_step.project(row), label_recording=home_step.classify(row) == home_step.READY
+    )
     assert wire['home_step'] == home_step.READY
     assert wire['structured']['title'] == 'Recording'
     assert wire['structured']['overview'] == ''
@@ -224,40 +223,44 @@ def test_list_wire_labels_ready_captures_with_projection_receipt(fallback):
 def test_list_wire_does_not_label_a_ready_capture_without_a_receipt():
     row = capture(structured={'title': FALLBACK})
     row.pop('home_transcription_deadline_at', None)
-    wire = transcribing_hold.project(home_step.project(row), home_list=True)
+    wire = home_titles.placeholder_title_wire(
+        home_step.project(row), label_recording=home_step.classify(row) == home_step.READY
+    )
     assert wire['home_step'] == home_step.READY
     assert wire['structured']['title'] == ''
 
 
 def test_list_wire_does_not_label_a_processing_capture_with_a_receipt():
     row = capture(status='processing', record_projection_revision=2, structured={'title': FALLBACK})
-    wire = transcribing_hold.project(home_step.project(row), home_list=True)
+    wire = home_titles.placeholder_title_wire(
+        home_step.project(row), label_recording=home_step.classify(row) == home_step.READY
+    )
     assert wire['home_step'] == home_step.TRANSCRIBING
     assert wire['structured']['title'] == ''
 
 
 def test_list_wire_does_not_label_a_locked_capture():
     row = capture(record_projection_revision=2, is_locked=True, structured={'title': FALLBACK})
-    wire = transcribing_hold.project(home_step.project(row), home_list=True)
+    wire = home_titles.placeholder_title_wire(
+        home_step.project(row), label_recording=home_step.classify(row) == home_step.READY
+    )
     assert wire['structured']['title'] == ''
 
 
 def test_other_reader_cannot_label_a_row_with_a_saved_ready_step():
     row = capture(record_projection_revision=2, home_step='ready', structured={'title': FALLBACK})
-    assert transcribing_hold.project(row)['structured']['title'] == ''
+    assert home_titles.placeholder_title_wire(row)['structured']['title'] == ''
 
 
 def test_list_with_home_projection_off_ignores_a_saved_ready_step(monkeypatch):
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'off')
     row = capture(record_projection_revision=2, home_step='ready', structured={'title': FALLBACK})
-    assert transcribing_hold.project(home_step.project(row), home_list=True)['structured']['title'] == ''
-
-
-def test_expired_empty_capture_is_noise_even_when_stamped():
-    row = placeholder(structured={'title': FALLBACK, 'overview': ''})
-    assert empty_capture.applies(row, now=NOW)
-    assert home_step.classify(row) == home_step.NOISE
-    assert transcribing_hold.project(row)['structured']['title'] == 'No summary'
+    assert (
+        home_titles.placeholder_title_wire(
+            home_step.project(row), label_recording=home_step.classify(row) == home_step.READY
+        )['structured']['title']
+        == ''
+    )
 
 
 def test_pending_write_is_sanitized_like_generated_notes_and_records_no_title_fallback(store, monkeypatch):
@@ -289,14 +292,6 @@ def test_home_card_title_rule(title, preview, served):
     assert display_title(title, preview) == served
 
 
-@pytest.mark.parametrize('title', ['Transcribing…', 'Untitled'])
-def test_expired_empty_capture_with_any_placeholder_is_noise(title):
-    row = placeholder(structured={'title': title, 'overview': ''})
-    assert empty_capture.applies(row, now=NOW)
-    assert home_step.classify(row) == home_step.NOISE
-    assert transcribing_hold.project(row)['structured']['title'] == 'No summary'
-
-
 @pytest.mark.parametrize(
     'notes',
     [
@@ -308,9 +303,10 @@ def test_expired_empty_capture_with_any_placeholder_is_noise(title):
 def test_placeholder_title_beside_real_notes_is_a_finished_row_not_a_transcription_wait(notes):
     """Generated notes with an unusable headline, on a batch capture whose transcript receipt has not landed."""
     row = capture(structured=notes)
-    assert not transcribing_hold.applies(row)
     assert home_step.classify(row) == home_step.READY
-    wire = transcribing_hold.project(home_step.project(row), home_list=True)
+    wire = home_titles.placeholder_title_wire(
+        home_step.project(row), label_recording=home_step.classify(row) == home_step.READY
+    )
     assert wire['structured'] == notes and wire['status'] == 'completed'
     assert home_step.classify(capture(status='processing', structured=notes)) == home_step.WRITING_NOTES
 

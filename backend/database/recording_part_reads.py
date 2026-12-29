@@ -4,9 +4,8 @@ from datetime import datetime
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from database.late_rollover_reads import DELETION_PAGE
-
 COLLECTION = 'recording_part_jobs'
+DELETION_PAGE = 64
 
 
 def deletion_markers(client, uid: str, since: datetime, transaction):

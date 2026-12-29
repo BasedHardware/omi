@@ -63,7 +63,6 @@ def custody_identity(item) -> tuple:
         item.conversation_id,
         getattr(item, 'capture_source_conversation_id', None),
         item.privacy_generation,
-        getattr(item, 'journal_generation', None),
     )
 
 

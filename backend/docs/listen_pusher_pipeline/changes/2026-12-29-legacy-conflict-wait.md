@@ -6,7 +6,7 @@ Older phones treat the 409 as an unexpected failure. A 400 would eventually exha
 automatic retries and a 413 would stop them immediately.
 
 The handler adapts only a final 409 marked internally as `record_capture_conflict`.
-It preserves the original reason and branch for metrics, including early refusals.
+It preserves the original reason and branch for metrics.
 A 503 with that reason is a designed recording wait. Compare both statuses together
 in `omi_sync_upload_responses_total`, along with accepted uploads. A lower 409
 share alone cannot establish recovery.
@@ -19,5 +19,4 @@ Changing that cohort would shorten the patched client's wait. Daily retry is als
 present in iOS 1898-r1. Unknown clients keep the original response.
 
 Set `SYNC_LEGACY_CONFLICT_WAIT_ENABLED=false` on backend-sync to restore 409.
-Exercise both routes and rollback with `tests/unit/test_early_session_conflict.py`
-filtered to `legacy or daily_retry`.
+Exercise both routes and rollback with `tests/unit/test_legacy_conflict_wait.py`.

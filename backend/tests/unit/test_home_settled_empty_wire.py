@@ -125,8 +125,8 @@ def test_stt_empty_receipt_needs_no_summary_failure_to_fix_both_wires():
     assert not old_awaiting(home_step.project(row))
 
 
-def test_stt_only_noise_classification_rolls_back_with_wire_switch(monkeypatch):
+def test_stt_only_empty_row_is_noise_with_either_wire_switch(monkeypatch):
     row = empty(summary_blocked_reason=None)
     monkeypatch.setenv('HOME_SETTLED_EMPTY_WIRE_ENABLED', 'false')
-    assert home_step.classify(row) == 'transcribing'
+    assert home_step.classify(row) == 'noise'
     assert old_awaiting(home_step.project(row))

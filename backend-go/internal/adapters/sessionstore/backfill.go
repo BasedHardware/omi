@@ -68,7 +68,7 @@ func unfundedBackfill(plan *AudioPlan, lane string, chunks []session.Chunk) bool
 	}
 	for _, c := range chunks {
 		var m session.Metadata
-		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &m) == nil && (m.JournalGeneration != nil || m.HoldContent != "") {
+		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &m) == nil && (m.HoldContent != "") {
 			return true
 		}
 	}
