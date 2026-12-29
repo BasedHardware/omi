@@ -109,6 +109,14 @@ def renewal_invoice(subscription: Mapping[str, Any], invoice: Mapping[str, Any])
     return reason == 'subscription_cycle' or (reason == 'subscription_update' and bool(subscription.get('schedule')))
 
 
+def trial_charge_period(subscription: Mapping[str, Any]) -> bool:
+    """The first billed period after a trial, including item-level period dates."""
+    items = (subscription.get('items') or {}).get('data') or []
+    trial_end = subscription.get('trial_end')
+    period_start = subscription.get('current_period_start') or (items[0].get('current_period_start') if items else None)
+    return bool(trial_end and period_start and period_start <= trial_end)
+
+
 def payment_issue_from_stripe(
     uid: str, subscription: Mapping[str, Any], invoice: Optional[Mapping[str, Any]]
 ) -> Optional[PaymentIssue]:
@@ -142,9 +150,7 @@ def payment_issue_from_stripe(
         return None
     # The first period after a free trial starts at trial_end. Keep its open invoice
     # payable as a trial decline even after Stripe stops retrying it.
-    trial_end = subscription.get('trial_end')
-    period_start = subscription.get('current_period_start') or items[0].get('current_period_start')
-    if trial_end and period_start and period_start <= trial_end:
+    if trial_charge_period(subscription):
         trial_start, start_date = subscription.get('trial_start'), subscription.get('start_date')
         # A trial added to a subscription that already ran is not a first charge: say nothing, as before.
         if not trial_start or not start_date or trial_start - start_date > 86400:

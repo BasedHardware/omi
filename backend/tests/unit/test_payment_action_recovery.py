@@ -111,6 +111,7 @@ def test_actionable_events_use_live_owner_shared_claim_and_safe_tap(lane, kind, 
     push = lane.sent[0]
     assert push.user_id == 'private-owner'
     assert push.title == 'Verify your payment'
+    assert 'Settings → Plan & Usage' in push.body
     assert push.data == {'type': 'payment_issue', 'navigate_to': '/conversations'}
     assert not recovery.redis_db.claim_payment_recovery_notification('private-owner', 'in_live')
     assert 'outcome=accepted' in caplog.text and 'outcome=duplicate' in caplog.text
@@ -186,11 +187,11 @@ def test_account_fences(lane, reason):
 @pytest.mark.parametrize('change', ['none', 'paid', 'cancel', 'deleting', 'disabled', 'no_action'])
 def test_quiet_hours_defer_unclaimed_then_recheck_live_state(lane, change, monkeypatch):
     lane.hour = 22
-    assert lane.post() == lane.post() == 200
+    assert lane.post() == lane.post(ACTION) == 200
     assert not lane.sent
     assert not recovery.redis_db.payment_recovery_notification_claimed('private-owner', 'in_live')
-    assert lane.redis.zrange(recovery._PENDING, 0, -1) == [b'0:in_live']
-    lane.redis.zadd(recovery._PENDING, {'0:in_live': int(recovery.time.time()) - 1})
+    assert lane.redis.zrange(recovery._PENDING, 0, -1) == [b'in_live']
+    lane.redis.zadd(recovery._PENDING, {'in_live': int(recovery.time.time()) - 1})
     lane.hour = 10
     if change == 'paid':
         lane.invoice['status'] = 'paid'
@@ -207,8 +208,18 @@ def test_quiet_hours_defer_unclaimed_then_recheck_live_state(lane, change, monke
     assert lane.redis.zcard(recovery._PENDING) == int(change == 'disabled')
 
 
-def test_switch_off_reads_nothing(lane, monkeypatch):
-    monkeypatch.setenv('STRIPE_PAYMENT_ACTION_RECOVERY_ENABLED', 'false')
+@pytest.mark.parametrize('mode', ['off', 'dry_run', 'on'])
+def test_invoice_events_respect_first_trial_charge_mode(lane, monkeypatch, mode):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', mode)
+    lane.sub.update(trial_end=1000, current_period_start=1000)
+    assert lane.post(ACTION) == lane.post(FAILED) == 200
+    assert len(lane.sent) == int(mode == 'on')
+    assert bool(lane.redis.keys()) == (mode == 'on')
+
+
+@pytest.mark.parametrize('switch', ['PAYMENT_RECOVERY_NOTIFICATION_ENABLED', 'STRIPE_PAYMENT_ACTION_RECOVERY_ENABLED'])
+def test_switch_off_reads_nothing(lane, monkeypatch, switch):
+    monkeypatch.setenv(switch, 'false')
     assert lane.post(ACTION) == lane.post(FAILED) == 200
     assert not lane.sent and not lane.redis.keys()
     lane.read.assert_not_called()

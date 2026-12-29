@@ -432,19 +432,38 @@ def recovery_lane(monkeypatch):
     return state
 
 
-def test_monthly_authentication_yields_the_generic_decline_claim(recovery_lane, monkeypatch):
+@pytest.mark.parametrize(
+    'outcome',
+    [
+        'accepted',
+        'deferred',
+        'deleting',
+        'duplicate',
+        'undelivered',
+        'ineligible',
+        'not_owner',
+        'unavailable',
+        'unknown_zone',
+    ],
+)
+def test_monthly_authentication_reserves_or_preserves_decline(recovery_lane, monkeypatch, outcome):
     recovery_lane.invoice['payment_intent'] = {'status': 'requires_action'}
     routed = []
 
     async def recover(invoice_id, explicit, guard):
         routed.append((invoice_id, explicit, guard))
+        return outcome
 
     monkeypatch.setattr(payment.payment_action_recovery, 'handle', recover)
     tasks = BackgroundTasks()
     asyncio.run(payment._handle_stripe_event(_recovery_event(), tasks))
     asyncio.run(tasks())
     assert routed == [('in-recovery', False, payment._deletion_webhook_blocks_entitlement)]
-    assert not recovery_lane.claims and not recovery_lane.notifications
+    if outcome in ('unavailable', 'unknown_zone'):
+        assert recovery_lane.claims == {('user-fixture', 'in-recovery')}
+        assert [row['title'] for row in recovery_lane.notifications] == ['Payment declined']
+    else:
+        assert not recovery_lane.claims and not recovery_lane.notifications
 
 
 def test_payment_recovery_push_defaults_on_and_is_scheduled_after_persistence(recovery_lane):
@@ -814,6 +833,7 @@ def test_trial_decline_stamps_grace_even_with_both_pushes_off(trial_lane, monkey
 
 
 def test_trial_decline_dry_run_claims_and_sends_nothing(trial_lane, monkeypatch, caplog):
+    trial_lane.invoice['payment_intent'] = {'status': 'requires_action'}
     monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'dry_run')
 
     async def run():

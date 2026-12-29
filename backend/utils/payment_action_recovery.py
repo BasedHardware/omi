@@ -22,6 +22,7 @@ from prometheus_client import Counter
 from database import redis_db, users
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils import billing_recovery, payment_recovery_push as push
+from utils.billing_flags import payment_recovery_notification_enabled, trial_decline_push_mode
 from utils.executors import db_executor, run_blocking, stripe_executor
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
 
@@ -36,7 +37,9 @@ _OUTCOMES = Counter(
 
 
 def enabled() -> bool:
-    return os.getenv('STRIPE_PAYMENT_ACTION_RECOVERY_ENABLED', 'true').strip().lower() not in {
+    return payment_recovery_notification_enabled() and os.getenv(
+        'STRIPE_PAYMENT_ACTION_RECOVERY_ENABLED', 'true'
+    ).strip().lower() not in {
         '0',
         'false',
         'off',
@@ -86,21 +89,20 @@ def _hosted_invoice(url: object) -> bool:
     return parsed.scheme == 'https' and parsed.netloc == 'invoice.stripe.com' and bool(parsed.path.strip('/'))
 
 
-def _retrieve(invoice_id: str, explicit: bool) -> tuple[str, str, str] | None:
+def _retrieve(invoice_id: str, explicit: bool) -> tuple[str, str, str] | str:
     invoice = _read_invoice(invoice_id, expand=True)
     if (
         invoice.get('id') != invoice_id
         or invoice.get('status') != 'open'
         or (invoice.get('amount_due') or 0) <= 0
         or (invoice.get('amount_remaining', invoice['amount_due']) or 0) <= 0
-        or not _hosted_invoice(invoice.get('hosted_invoice_url'))
         or not (explicit or requires_action(invoice))
     ):
-        return None
+        return 'ineligible'
     details = (invoice.get('parent') or {}).get('subscription_details') or {}
     sub_id = invoice.get('subscription') or details.get('subscription')
     if not isinstance(sub_id, str) or not sub_id:
-        return None
+        return 'ineligible'
     sub = stripe.Subscription.retrieve(sub_id).to_dict()
     metadata = sub.get('metadata') or {}
     uid = metadata.get('uid')
@@ -112,30 +114,32 @@ def _retrieve(invoice_id: str, explicit: bool) -> tuple[str, str, str] | None:
         or not customer
         or customer != invoice.get('customer')
         or metadata.get('app_id')
-        or not isinstance(uid, str)
-        or not uid.strip()
         or sub.get('status') not in ('active', 'past_due', 'unpaid')
         or sub.get('cancel_at_period_end') is not False
         or sub.get('cancel_at')
         or not billing_recovery.renewal_invoice(sub, invoice)
         or sub.get('collection_method') != 'charge_automatically'
     ):
-        return None
+        return 'ineligible'
+    if billing_recovery.trial_charge_period(sub) and trial_decline_push_mode() != 'on':
+        return 'trial_silent'
+    if not isinstance(uid, str) or not uid.strip() or not _hosted_invoice(invoice.get('hosted_invoice_url')):
+        return 'unavailable'
     return uid, sub_id, customer
 
 
-def _defer(invoice_id: str, explicit: bool, zone: str) -> None:
+def _defer(invoice_id: str, zone: str) -> None:
     now = datetime.now(ZoneInfo(zone))
     morning = now.replace(hour=10, minute=0, second=0, microsecond=0)
     if morning <= now:
         morning += timedelta(days=1)
     pipe = redis_db.r.pipeline()
-    pipe.zadd(_PENDING, {f'{int(explicit)}:{invoice_id}': int(morning.timestamp())})
+    pipe.zadd(_PENDING, {invoice_id: int(morning.timestamp())})
     pipe.expire(_PENDING, 48 * 3600)
     pipe.execute()
 
 
-def _notify(uid: str, sub_id: str, customer: str, invoice_id: str, explicit: bool) -> str:
+def _notify(uid: str, sub_id: str, customer: str, invoice_id: str) -> str:
     stored, fields = users.get_existing_user_subscription_and_fields(uid, ('stripe_customer_id', 'time_zone'))
     if (
         not stored
@@ -150,7 +154,7 @@ def _notify(uid: str, sub_id: str, customer: str, invoice_id: str, explicit: boo
     if push.in_quiet_hours(hour):
         if hour is None or not isinstance(zone, str):
             return 'unknown_zone'
-        _defer(invoice_id, explicit, zone)
+        _defer(invoice_id, zone)
         return 'deferred'
     if not redis_db.claim_payment_recovery_notification(uid, invoice_id):
         return 'duplicate'
@@ -158,7 +162,7 @@ def _notify(uid: str, sub_id: str, customer: str, invoice_id: str, explicit: boo
         NotificationIntent(
             user_id=uid,
             title='Verify your payment',
-            body='Your bank needs a quick confirmation to keep your Omi plan active.',
+            body='Your bank needs confirmation. Open Settings → Plan & Usage to verify your payment.',
             source=push.PAYMENT_RECOVERY_NOTIFICATION_SOURCE,
             kind=NotificationKind.PAYMENT_RECOVERY,
             data=dict(push.PAYMENT_RECOVERY_NOTIFICATION_DATA),
@@ -178,8 +182,8 @@ async def _recover(invoice_id: object, explicit: bool, deletion_guard: DeletionG
         if error.code == 'resource_missing':
             return 'ineligible'
         raise
-    if not owner:
-        return 'ineligible'
+    if isinstance(owner, str):
+        return owner
     uid, sub_id, customer = owner
     # A notification has no authority to cancel a subscription. Check the fence only.
     if deletion_guard is not None:
@@ -188,16 +192,27 @@ async def _recover(invoice_id: object, explicit: bool, deletion_guard: DeletionG
         blocked = await run_blocking(db_executor, account_deletion_blocks_user_work, uid)
     if blocked:
         return 'deleting'
-    return await run_blocking(db_executor, _notify, uid, sub_id, customer, invoice_id, explicit)
+    return await run_blocking(db_executor, _notify, uid, sub_id, customer, invoice_id)
 
 
-async def handle(invoice_id: object, explicit: bool, deletion_guard: DeletionGuard) -> None:
+async def handle(invoice_id: object, explicit: bool, deletion_guard: DeletionGuard) -> str:
     try:
         outcome = await _recover(invoice_id, explicit, deletion_guard)
     except Exception:
         _record('error')
         raise HTTPException(503, 'Payment verification notification must be retried') from None
     _record(outcome)
+    return outcome
+
+
+async def replaces_decline(invoice_id: str, invoice: Mapping[str, Any], trial: bool, guard: DeletionGuard) -> bool:
+    # The original scheduler has already confirmed the billing owner, invoice and
+    # transition. Preserve its own policy if the verification push lacks metadata.
+    # Never fall through on a stale invoice, ownership mismatch or deletion fence.
+    if not enabled() or not requires_action(invoice) or (trial and trial_decline_push_mode() != 'on'):
+        return False
+    outcome = await handle(invoice_id, False, guard)
+    return outcome not in ('disabled', 'unavailable', 'unknown_zone')
 
 
 def _due() -> list[str]:
@@ -213,13 +228,13 @@ def _due() -> list[str]:
 async def drain() -> None:
     if not enabled():
         return
-    for marker in await run_blocking(db_executor, _due):
-        explicit, _, invoice_id = marker.partition(':')
+    for invoice_id in await run_blocking(db_executor, _due):
         try:
-            outcome = await _recover(invoice_id, explicit == '1')
+            # The original event is stale by morning. Require a live challenge.
+            outcome = await _recover(invoice_id, explicit=False)
             _record(outcome)
             if outcome not in ('disabled', 'deferred'):
-                await run_blocking(db_executor, redis_db.r.zrem, _PENDING, marker)
+                await run_blocking(db_executor, redis_db.r.zrem, _PENDING, invoice_id)
         except Exception:
             _record('retry_error')
 

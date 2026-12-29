@@ -1821,11 +1821,10 @@ async def _schedule_payment_recovery_notification(
         issue, renewal_enabled, trial_mode
     ):
         return
-    # A subscription update can arrive first. Reserve the claim for bank confirmation.
-    if payment_action_recovery.enabled() and invoice and payment_action_recovery.requires_action(invoice):
-        await payment_action_recovery.handle(invoice_id, False, _deletion_webhook_blocks_entitlement)
+    trial = issue.kind == billing_recovery.TRIAL_CHARGE_DECLINED
+    if await payment_action_recovery.replaces_decline(invoice_id, invoice, trial, _deletion_webhook_blocks_entitlement):
         return
-    if issue.kind == billing_recovery.TRIAL_CHARGE_DECLINED:
+    if trial:
         try:
             time_zone = await run_blocking(db_executor, notification_db.get_user_time_zone, uid)
         except Exception:
