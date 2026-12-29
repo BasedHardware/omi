@@ -2737,17 +2737,15 @@ def delete_conversation(
             wider = deleted and cascade and wider_delete.adds(uid, conversation_id, everything)
             asked_again = asked_again or (wider and observed_row is None)
         except Exception as error:
-            raise HTTPException(
-                status_code=503, detail='Conversation storage deletion is busy, please retry'
-            ) from error
-        if (deleted and observed_row is None and not asked_again) or (
-            observed_row and observed_row.get('sync_merged_into')
-        ):
+            raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
+        if observed_row and observed_row.get('sync_merged_into'):
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
 
     try:
         if deleted and condition is not None:
             conversation_tombstones.check_delete_replay(uid, conversation_id, condition)
+        elif deleted and observed_row is None and not asked_again:
+            raise conversation_tombstones.DeleteAlreadyAccepted
         response = _delete_observed_conversation(
             uid,
             conversation_id,
@@ -2764,6 +2762,8 @@ def delete_conversation(
             wider_delete.accept_sources(uid, conversation_id, everything)
         return response
     except conversation_tombstones.DeleteAlreadyAccepted:
+        if cascade and observed_row is None:
+            wider_delete.finish_history(uid, conversation_id, everything)
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
     except conversation_tombstones.RecordingInUse:
         # As for a merged source: the words and audio belong to conversations that are still here.

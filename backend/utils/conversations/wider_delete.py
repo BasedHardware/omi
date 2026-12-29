@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from database import conversation_tombstones as tombstones
+from database import conversation_tombstones as tombstones, review_history
 from database.conversation_tombstones import DeleteScope
-from database.legal_holds import LegalHoldActive
+from database.legal_holds import LegalHoldActive, destructive_gate_active
 from database.merged_sources import erased_with, merged_from
 
 
@@ -43,3 +43,25 @@ def accept_sources(uid: str, conversation_id: str, scope: DeleteScope) -> None:
                 in_use = True
     if in_use:
         raise tombstones.SourcesUndecided(conversation_id)
+
+
+def clear_history_and_get_scope(uid: str, conversation_id: str, sources: list[str]) -> DeleteScope | None:
+    """Use only sources claimed by this delete, including an interrupted attempt."""
+    cascade = destructive_gate_active(uid, kind='explicit_memory_deletion')
+    if not sources and not cascade:
+        return None
+    scope = tombstones.owner_scope(uid, conversation_id, firestore_client=tombstones.db)
+    if cascade and scope in (DeleteScope.EVERYTHING, DeleteScope.WITH_MEMORIES):
+        review_history.clear(uid, {conversation_id, *sources, *erased_with(uid, conversation_id)})
+    return scope
+
+
+def finish_history(uid: str, conversation_id: str, scope: DeleteScope) -> bool:
+    """A replay with no parent may still cover Review receipts. Merge redirects are never deletes."""
+    if tombstones.deletion_of(tombstones.db, uid, conversation_id) is None:
+        return False
+    try:
+        return bool(review_history.clear(uid, {conversation_id, *erased_with(uid, conversation_id)}))
+    except LegalHoldActive:
+        accept(uid, conversation_id, scope)
+        return True

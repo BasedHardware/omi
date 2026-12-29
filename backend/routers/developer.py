@@ -2855,7 +2855,7 @@ def _widen_delete(uid: str, conversation_id: str) -> bool:
     scope = conversation_tombstones.DeleteScope.WITH_MEMORIES
     try:
         if not wider_delete.adds(uid, conversation_id, scope):
-            return False
+            return wider_delete.finish_history(uid, conversation_id, scope)
         wider_delete.accept(uid, conversation_id, scope)
         wider_delete.accept_sources(uid, conversation_id, scope)
     except Exception as error:

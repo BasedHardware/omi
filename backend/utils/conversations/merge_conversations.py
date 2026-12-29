@@ -55,7 +55,7 @@ from utils.conversations.merge_skipped_audio import (
     stored_chunk_pcm,
 )
 from utils.conversations.projection_payload import omit_null_processing_state
-from utils.conversations import lifecycle as lifecycle_service
+from utils.conversations import lifecycle as lifecycle_service, wider_delete
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_audit import record_survivor_deleted
 from utils.speech_profile_deletion import delete_voice_samples_taught_from
@@ -1340,10 +1340,7 @@ def delete_conversation_with_sync_sources(
     voice_samples_too = None if merged_into else conversation_tombstones.erases_voice_samples(uid, conversation_id)
     sources = [source_id for source_id in claimed_sources if source_id != conversation_id]
     # Read before the row goes: a repeat finds the same answer until the erasure is settled.
-    scope = None
-    if sources and not merged_into:
-        store = conversation_tombstones.db
-        scope = conversation_tombstones.owner_scope(uid, conversation_id, firestore_client=store)
+    scope = None if merged_into else wider_delete.clear_history_and_get_scope(uid, conversation_id, sources)
     for source_id in sources:
         erase_claimed_source(uid, source_id, voice_samples_too, merged_into, scope=scope)
     if voice_samples_too:
