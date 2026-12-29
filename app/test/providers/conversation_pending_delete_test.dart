@@ -162,6 +162,16 @@ void main() {
     });
   }
 
+  DateTime at(int minute) => DateTime(2026, 9, 20, 10, minute);
+  double seconds(int minute) => at(minute).millisecondsSinceEpoch / 1000;
+  ServerConversation row(String id, int start, int? end, ConversationSource? source) => ServerConversation(
+      id: id,
+      createdAt: at(start),
+      startedAt: at(start),
+      finishedAt: end == null ? null : at(end),
+      source: source,
+      structured: Structured(id, ''));
+
   // Minutes of 10:00-11:00. The saved time holds back the recordings that name no conversation.
   for (final (name, source, start, end, kept, expected) in [
     ('its own time', ConversationSource.omi, 10, 30, <_Kept>[], (10, 30, null, null)),
@@ -208,15 +218,6 @@ void main() {
     ),
   ]) {
     test('a confirmed delete saves when the pendant recorded it: $name', () async {
-      DateTime at(int minute) => DateTime(2026, 9, 20, 10, minute);
-      double seconds(int minute) => at(minute).millisecondsSinceEpoch / 1000;
-      ServerConversation row(String id, int start, int? end, ConversationSource? source) => ServerConversation(
-          id: id,
-          createdAt: at(start),
-          startedAt: at(start),
-          finishedAt: end == null ? null : at(end),
-          source: source,
-          structured: Structured(id, ''));
       final deletedRow = row('a', start, end, source);
       final provider = makeProvider([deletedRow, for (final (i, k) in kept.indexed) row('k$i', k.$1, k.$2, k.$3)]);
       await provider.deleteConversationLocally(deletedRow);
@@ -235,6 +236,49 @@ void main() {
       expect(SharedPreferencesUtil().deletedConversationTimes('other-owner'), isEmpty);
     });
   }
+
+  // Minutes of 10:00-11:00: the deleted conversation is 10-30, and each load brings a neighbour of it.
+  test('a conversation that loads after a deletion next to it moves the edge of the saved time', () async {
+    final prefs = SharedPreferencesUtil();
+    final released = <String>[];
+    SharedPreferencesUtil.releaseKeptConversationAudio = (owner) async => released.add(owner);
+    addTearDown(() => SharedPreferencesUtil.releaseKeptConversationAudio = null);
+    final page = [
+      row('before', 0, 8, ConversationSource.omi),
+      for (var i = 0; i < 49; i++) row('desktop-$i', 5, 32, ConversationSource.desktop),
+    ];
+    final provider = makeProvider(page);
+    await provider.fetchConversations();
+    await pumpEventQueue();
+    expect(released, isEmpty);
+
+    Future<void> expectEdges(int after, int? before) async {
+      await pumpEventQueue();
+      await SharedPreferencesUtil.init();
+      expect(prefs.deletedConversationTimes('fixture-owner')['a'], (
+        start: seconds(10),
+        end: seconds(30),
+        after: seconds(after),
+        before: before == null ? double.infinity : seconds(before),
+      ));
+    }
+
+    await prefs.recordConfirmedConversationDelete('a',
+        time: (start: seconds(10), end: seconds(30), after: 0, before: double.infinity));
+    await provider.fetchConversations();
+    await expectEdges(8, null);
+
+    provider.conversationPageFetcherOverride =
+        () async => (items: [row('older', 35, 40, ConversationSource.friend)], ok: true, truncated: false);
+    await provider.getMoreConversationsFromServer();
+    await expectEdges(8, 35);
+    provider.conversationPageFetcherOverride = null;
+
+    page.add(row('new', 33, 50, ConversationSource.omi));
+    await provider.forceRefreshConversations();
+    await expectEdges(8, 33);
+    expect(released, ['fixture-owner', 'fixture-owner', 'fixture-owner']);
+  });
 
   test('only the newest deletions keep their time', () async {
     final prefs = SharedPreferencesUtil();

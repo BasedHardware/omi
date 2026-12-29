@@ -1039,6 +1039,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         searchedConversations = searchedConversations.map(reconcileHeldRow).whereType<ServerConversation>().toList();
       }
       conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+      _releaseRecordingsNextToDeleted();
 
       if (hasActiveSearch) {
         _groupSearchConvosByDateWithoutNotify();
@@ -1262,6 +1263,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         if (!conversations.any((c) => c.id == row.id) && _matchesActiveConversationFilters(row)) conversations.add(row);
       }
       if (conversations.isNotEmpty) clearEmptyRecordingExplanation();
+      _releaseRecordingsNextToDeleted();
       if (!hasActiveSearch && searchedConversations.isEmpty) {
         searchedConversations = conversations;
       }
@@ -1682,6 +1684,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
           .where((conversation) => !existingIds.contains(conversation.id))
           .map(_withHomeProcessingProjection));
       conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+      _releaseRecordingsNextToDeleted();
       _groupConversationsByDateWithoutNotify();
       final siriFetchIsUnfiltered = selectedFolderId == null &&
           selectedStartDate == null &&
@@ -2035,16 +2038,29 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     ConversationSource.sdcard,
   };
 
+  static ({double start, double end})? _recordedTime(ServerConversation? row) {
+    final start = row?.startedAt, end = row?.finishedAt;
+    if (start == null || end == null || !_omiSources.contains(row?.source)) return null;
+    return (start: start.millisecondsSinceEpoch / 1000, end: end.millisecondsSinceEpoch / 1000);
+  }
+
+  /// A conversation can load after the one next to it was deleted. The recordings that reach it are then let go.
+  void _releaseRecordingsNextToDeleted() => unawaited(SharedPreferencesUtil().keepConversationsNextToDeleted({
+        for (final row in conversations)
+          if (_recordedTime(row) case final time?) row.id: time,
+      }));
+
   /// When the pendant recorded [deleted], for the recordings that name no conversation. Null when that is unknown
   /// or another pendant conversation lies inside it, as after a merge: those recordings are then sent as before.
   DeletedConversationTime? _deletedRecordingTime(ServerConversation? deleted) {
-    double? seconds(DateTime? at) => at == null ? null : at.millisecondsSinceEpoch / 1000;
-    final start = seconds(deleted?.startedAt), end = seconds(deleted?.finishedAt);
-    if (start == null || end == null || !_omiSources.contains(deleted?.source)) return null;
+    final time = _recordedTime(deleted);
+    if (time == null) return null;
+    final (:start, :end) = time;
     var after = 0.0, before = double.infinity;
     for (final kept in [...conversations, ...processingConversations]) {
-      final from = seconds(kept.startedAt), to = seconds(kept.finishedAt);
-      if (from == null || to == null || kept.id == deleted?.id || !_omiSources.contains(kept.source)) continue;
+      final other = _recordedTime(kept);
+      if (other == null || kept.id == deleted?.id) continue;
+      final (start: from, end: to) = other;
       if (from <= start) {
         after = max(after, to);
       } else if (to >= end) {

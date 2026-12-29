@@ -403,6 +403,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   var _conversationWalReservations = _ConversationWalReservations();
   final _listenIntervals = <_ListenInterval>[];
   late final Future<bool> Function(String, String) _settleDeletedAudio = _settleDeletedCard;
+  late final Future<void> Function(String) _releaseKeptAudio = _releaseKeptRecordings;
 
   // Snapshot the presence of the persisted hold at load, independently of
   // the mutable recovery label used to group and report uploads.
@@ -1161,6 +1162,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       _onNativeRecordingFinalized,
     );
     SharedPreferencesUtil.settleDeletedConversationAudio = _settleDeletedAudio;
+    SharedPreferencesUtil.releaseKeptConversationAudio = _releaseKeptAudio;
     _runNativeIntake();
     _chunkingTimer = _periodic(
       const Duration(seconds: chunkSizeInSeconds + newFrameSyncDelaySeconds),
@@ -1518,6 +1520,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     );
     if (identical(SharedPreferencesUtil.settleDeletedConversationAudio, _settleDeletedAudio)) {
       SharedPreferencesUtil.settleDeletedConversationAudio = null;
+    }
+    if (identical(SharedPreferencesUtil.releaseKeptConversationAudio, _releaseKeptAudio)) {
+      SharedPreferencesUtil.releaseKeptConversationAudio = null;
     }
     _chunkingTimer?.cancel();
     _orphanReclaimDue = null;

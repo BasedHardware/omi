@@ -30,8 +30,14 @@ enum WalProcessing {
 extension WalProcessingPolicy on Wal {
   static const conversationDeleted = 'conversation_deleted';
 
+  /// The same, for a waiting recording: the deletion kept it from being uploaded.
+  static const conversationDeletedUnsent = 'conversation_deleted_unsent';
+
+  bool get ofDeletedConversation =>
+      onDeviceUploadFailure == conversationDeleted || onDeviceUploadFailure == conversationDeletedUnsent;
+
   /// The runner is finished with this recording: it has a conversation, or the user deleted it.
-  bool get onDeviceSettled => onDeviceConversation != null || onDeviceUploadFailure == conversationDeleted;
+  bool get onDeviceSettled => onDeviceConversation != null || ofDeletedConversation;
 
   // The index writes the reviewed decision. Readers retain the privacy
   // barrier until the durable write succeeds, including manual Sync.

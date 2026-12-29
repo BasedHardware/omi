@@ -46,10 +46,53 @@ extension _WalDiscard on LocalWalSyncImpl {
   }
 
   void _markCardDeleted(Wal wal) {
-    wal.onDeviceUploadFailure = WalProcessingPolicy.conversationDeleted;
-    if (wal.status != WalStatus.miss || wal.isSyncing || !wal.canAttemptCloudUpload) return;
+    if (wal.status != WalStatus.miss || wal.isSyncing || !wal.canAttemptCloudUpload) {
+      if (!wal.ofDeletedConversation) wal.onDeviceUploadFailure = WalProcessingPolicy.conversationDeleted;
+      return;
+    }
+    wal.onDeviceUploadFailure = WalProcessingPolicy.conversationDeletedUnsent;
     wal.status = WalStatus.synced;
     if (wal.syncedAt == 0) wal.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
+  }
+
+  /// Undoes [_markCardDeleted] on the files that a deletion held by its time alone, once a conversation next to it
+  /// has loaded. A file linked to a card, one the server took, and one whose saved time is gone keep the mark.
+  Future<void> _releaseKeptRecordings(String owner) async {
+    final generation = _sessionGeneration;
+    await _walReady.future;
+    if (!_isCurrent(generation)) return;
+    bool unsent(Wal wal) =>
+        wal.onDeviceUploadFailure == WalProcessingPolicy.conversationDeletedUnsent ||
+        wal.ofDeletedConversation && wal.status != WalStatus.synced && wal.status != WalStatus.uploaded;
+    List<Wal> released() {
+      final times = SharedPreferencesUtil().deletedConversationTimes(owner).values;
+      return [
+        for (final wal in _ledgerRows)
+          if (unsent(wal) &&
+              !wal.audioReclaimed &&
+              _walOwnedBy(wal, owner) &&
+              times.any((time) => _recordedDuring(wal, time, nextToKept: true)) &&
+              !times.any((time) => _recordedDuring(wal, time)))
+            wal,
+      ];
+    }
+
+    if (released().isEmpty) return;
+    try {
+      await _enqueueBuffer(() async {
+        if (!_isCurrent(generation)) return;
+        for (final wal in released()) {
+          wal.onDeviceUploadFailure = null;
+          if (wal.status != WalStatus.synced) continue;
+          wal.status = WalStatus.miss;
+          wal.syncedAt = 0;
+        }
+        await _saveWalsToFile(generation);
+        _notifyUpdated(generation);
+      });
+    } catch (error) {
+      Logger.debug('Kept recording release failed: ${error.runtimeType}');
+    }
   }
 
   bool _isDiscardedRecording(Wal wal) {

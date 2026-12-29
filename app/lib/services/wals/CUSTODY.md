@@ -466,7 +466,8 @@ again, keep the capture session.
 
 A confirmed conversation deletion leaves a marker in preferences until its cached copy is gone. Before
 the marker goes, each row linked to that conversation is saved with
-`on_device_upload_failure: conversation_deleted`, and a waiting row becomes `synced`. A row counts as the
+`on_device_upload_failure: conversation_deleted`. A waiting row becomes `synced` with
+`conversation_deleted_unsent` instead, because the server never took it. A row counts as the
 account's by the rule that admits it for upload (`_walOwnedBy`), so rows without an owner and `legacy`
 rows are marked too. If that write fails, the marker stays. Neither upload path sends such a row,
 including after a restart or when its accepted job later disappears. The mark and a discarded recording
@@ -478,7 +479,15 @@ from it. So a deletion also saves when the pendant recorded the card (`deletedCo
 such a file is held and marked the same way when it shares any time with it. A file that also reaches the
 card before or after it is sent. So is every such file when the card's time is unknown, it was not recorded by
 a pendant, or another pendant card lies inside it. The time outlives the marker, because an open or native
-file joins the ledger later. Not covered: a file the server took before the deletion, a deletion made on
+file joins the ledger later.
+
+The card next to a deleted one may load only later, for example after a restart or from an older page.
+Then the saved time gets the edge it lacked (`keepConversationsNextToDeleted`), and a file held by its time
+alone becomes waiting again, once, if it lies partly outside the deleted time and reaches the loaded card. A
+file linked to the deleted card, a file wholly inside the deleted time and a file the server took are never
+released. Neither is a file whose saved time is gone: only the newest 200 deletions keep one.
+
+Not covered: a file the server took before the deletion, a deletion made on
 another device, and audio outside the time the card had when it was deleted. Guard:
 `unit/conversation_wal_snapshot_test.dart` and `providers/conversation_pending_delete_test.dart`.
 

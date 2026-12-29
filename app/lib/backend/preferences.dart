@@ -8,7 +8,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 
 import 'package:collection/collection.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
@@ -1661,6 +1661,9 @@ class SharedPreferencesUtil {
   /// must not be sent again; while it answers false the persisted deletion marker stays and fences them.
   static Future<bool> Function(String ownerUid, String conversationId)? settleDeletedConversationAudio;
 
+  /// Set by the phone's recording ledger. Lets go of the recordings that no saved deletion holds any more.
+  static Future<void> Function(String ownerUid)? releaseKeptConversationAudio;
+
   int get conversationCacheSession => _conversationCacheReadSession;
 
   /// Invalidates queued work even on a rapid sign-out and sign-in to the same uid.
@@ -1890,8 +1893,33 @@ class SharedPreferencesUtil {
 
   Future<bool> _saveDeletedConversationTime(String ownerUid, String id, DeletedConversationTime time) {
     final key = _deletedTimesKey(ownerUid);
-    final entries = [...getStringList(key), '$id ${time.start} ${time.end} ${time.after} ${time.before}'];
+    final entries = [...getStringList(key), _deletedTimeEntry(id, time)];
     return saveStringList(key, entries.sublist(max(0, entries.length - _deletedTimesKept)));
+  }
+
+  String _deletedTimeEntry(String id, DeletedConversationTime time) =>
+      '$id ${time.start} ${time.end} ${time.after} ${time.before}';
+
+  /// [kept] conversations are loaded now. One that loaded after a deletion next to it lets go of the recordings that
+  /// reach it and lie partly outside the deleted time. A recording wholly inside that time stays held.
+  Future<void> keepConversationsNextToDeleted(Map<String, ({double start, double end})> kept) async {
+    final ownerUid = uid;
+    final saved = deletedConversationTimes(ownerUid);
+    if (saved.isEmpty) return;
+    final times = saved.map((id, time) {
+      var (:start, :end, :after, :before) = time;
+      for (final MapEntry(key: other, value: card) in kept.entries) {
+        if (saved.containsKey(other)) continue;
+        if (card.start < start) after = max(after, min(card.end, start));
+        if (card.end > end) before = min(before, max(card.start, end));
+      }
+      return MapEntry(id, (start: start, end: end, after: after, before: before));
+    });
+    if (times.entries.any((entry) => saved[entry.key] != entry.value)) {
+      await saveStringList(
+          _deletedTimesKey(ownerUid), [for (final entry in times.entries) _deletedTimeEntry(entry.key, entry.value)]);
+    }
+    await releaseKeptConversationAudio?.call(ownerUid);
   }
 
   List<ServerConversation> _excludeConfirmedConversationDeletes(List<ServerConversation> rows) {

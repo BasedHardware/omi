@@ -5,7 +5,7 @@ typedef _CloseKey = (int generation, String owner, String? recording, int start)
 // A confirmed card deletion must also fence a retry after a lost upload response.
 // The mark on the row outlives the deletion marker, which goes with the conversation cache.
 bool _uploadTargetDeleted(Wal wal) {
-  if (wal.onDeviceUploadFailure == WalProcessingPolicy.conversationDeleted) return true;
+  if (wal.ofDeletedConversation) return true;
   final card = wal.conversationId ?? '';
   if (card.isEmpty && !_namesNoRecording(wal)) return false;
   final owner = _currentWalOwnerUid();
@@ -23,10 +23,11 @@ bool _namesNoRecording(Wal wal) =>
 
 /// [wal] names neither a recording nor a card, and shares time with the deleted card and no card kept next to it.
 /// Any shared time counts: a file starts before the card's first word and records silence after its last.
-bool _recordedDuring(Wal wal, DeletedConversationTime card) {
+/// [nextToKept]: also when it does reach a kept card.
+bool _recordedDuring(Wal wal, DeletedConversationTime card, {bool nextToKept = false}) {
   if (wal.conversationId != null || wal.onDeviceConversation != null || !_namesNoRecording(wal)) return false;
   final (:start, :end) = syncUploadAudioBounds([wal]);
-  return start < card.end && end > card.start && start >= card.after && end <= card.before;
+  return start < card.end && end > card.start && (nextToKept || start >= card.after && end <= card.before);
 }
 
 /// A frame's place in its capture. The epoch grows whenever the source restarts its frame count.

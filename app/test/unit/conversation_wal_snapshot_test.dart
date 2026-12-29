@@ -446,7 +446,7 @@ void main() {
         if (jsonEncode(before.last[key]) != jsonEncode(after.last[key])) key: after.last[key],
     };
     expect(changed.keys, unorderedEquals(['status', 'synced_at', 'on_device_upload_failure']));
-    expect((changed['status'], changed['on_device_upload_failure']), ('synced', 'conversation_deleted'));
+    expect((changed['status'], changed['on_device_upload_failure']), ('synced', 'conversation_deleted_unsent'));
   });
 
   test('split preserves source, stores a rollback-readable pair and freezes each cut before awaits', () async {
@@ -1463,7 +1463,7 @@ void main() {
       final audio = await audioOf(parkedRow());
       await deleteCard('second', time: around(parkedRow()));
       final saved = (await WalFileManager.loadIndexedWals()).singleWhere((w) => w.parkedWithoutSession);
-      expect((saved.status, saved.onDeviceUploadFailure), (WalStatus.synced, 'conversation_deleted'));
+      expect((saved.status, saved.onDeviceUploadFailure), (WalStatus.synced, 'conversation_deleted_unsent'));
       if (restart) await reopen();
       await expectParkedFileHeld(audio, [s1c1]);
     });
@@ -1501,7 +1501,7 @@ void main() {
     await reopen();
     expect(parkedRow().onDeviceUploadFailure, isNull);
     await expectParkedFileHeld(audio, [s1c1]);
-    expect(parkedRow().onDeviceUploadFailure, 'conversation_deleted');
+    expect(parkedRow().onDeviceUploadFailure, 'conversation_deleted_unsent');
   });
 
   // The card is deleted while the file is still being written, so its row does not exist yet.
@@ -1592,9 +1592,162 @@ void main() {
       await sendAll(manual: false);
       await sendAll(manual: true);
       expect(posts.where((p) => p.body.contains(row().filePath!)), hasLength(held ? 0 : 1));
-      expect(row().onDeviceUploadFailure, held ? 'conversation_deleted' : null);
+      expect(row().onDeviceUploadFailure, held ? 'conversation_deleted_unsent' : null);
     });
   }
+
+  // Seconds from the start of a 150 s file: the deleted card and a card that loads only after the deletion.
+  for (final (name, start, end, from, to, released) in [
+    ('ends inside the file, before the deleted card', 40, 400, -300, 10, true),
+    ('shares time with the file and the deleted card', 40, 400, -300, 60, true),
+    ('starts inside the file, after the deleted card', -400, 110, 120, 500, true),
+    ('starts inside the deleted card and outlasts the file', -400, 110, 100, 500, true),
+    ('is around the deleted card', 40, 110, -300, 500, true),
+    ('ends before the file', 40, 400, -300, -5, false),
+    ('starts after the file', -400, 110, 160, 500, false),
+    ('shares the start of a file wholly inside the deleted card', -10, 400, -300, 100, false),
+    ('shares the end of a file wholly inside the deleted card', -400, 160, 100, 500, false),
+    ('lies inside the deleted card', 10, 140, 50, 60, false),
+    ('has the time of the deleted card', 40, 110, 40, 110, false),
+  ]) {
+    for (final restart in [false, true]) {
+      test('a held file and a loaded card that $name: sent $released, restart $restart', () async {
+        final row = await nativeFile('omibatchpark');
+        final zero = row().timerStart.toDouble();
+        await deleteCard('second', time: (start: zero + start, end: zero + end, after: 0, before: double.infinity));
+        if (restart) await reopen();
+        expect((row().status, row().onDeviceUploadFailure), (WalStatus.synced, 'conversation_deleted_unsent'));
+        final audio = await audioOf(row());
+
+        await SharedPreferencesUtil().keepConversationsNextToDeleted({'living': (start: zero + from, end: zero + to)});
+        final disk = (await WalFileManager.loadIndexedWals()).singleWhere((w) => w.filePath == row().filePath);
+        for (final wal in [row(), disk]) {
+          expect((wal.status, wal.onDeviceUploadFailure, wal.syncedAt > 0),
+              released ? (WalStatus.miss, null, false) : (WalStatus.synced, 'conversation_deleted_unsent', true));
+        }
+        final posts = await peer({s1c1, parkedPair});
+        for (var pass = 0; pass < 2; pass++) {
+          await sendAll(manual: false);
+          await sendAll(manual: true);
+          await SharedPreferencesUtil()
+              .keepConversationsNextToDeleted({'living': (start: zero + from, end: zero + to)});
+          if (restart) await reopen();
+        }
+        final sent = posts.where((p) => p.body.contains(row().filePath!)).toList();
+        expect(sent.map((p) => (p.pair, p.body.contains(audio))), [if (released) (parkedPair, true)]);
+        expect((row().status, await audioOf(row())), (released ? WalStatus.uploaded : WalStatus.synced, audio));
+      });
+    }
+  }
+
+  test('a card that loads next to a deleted one releases no file linked to the deleted card', () async {
+    await parkInsideSplitCard(parked: true);
+    final time = around(parkedRow(), before: -1);
+    await deleteCard('second', time: time);
+    await SharedPreferencesUtil().keepConversationsNextToDeleted({
+      'living': (start: time.start - 60, end: time.start + 1),
+      'second': (start: time.start - 60, end: time.end + 60),
+    });
+    expect(parkedRow().onDeviceUploadFailure, isNull);
+    expect(
+        [for (final w in sync.testWals.where((w) => w.conversationId == 'second')) (w.status, w.ofDeletedConversation)],
+        [for (var i = 0; i < 3; i++) (WalStatus.synced, true)]);
+    final posts = await peer({s1c1, s1c2, s2c2, parkedPair});
+    for (var pass = 0; pass < 2; pass++) {
+      await sendAll(manual: false);
+      await sendAll(manual: true);
+      await reopen();
+    }
+    expect(posts.map((p) => p.pair), unorderedEquals([s1c1, parkedPair]));
+  });
+
+  for (final (name, status, jobId) in [
+    ('in a job', WalStatus.uploaded, 'job'),
+    ('at once', WalStatus.synced, null),
+  ]) {
+    test('a file the server took $name before the deletion is not sent again when a card loads', () async {
+      final row = await nativeFile('omibatchpark');
+      final zero = row().timerStart.toDouble();
+      row()
+        ..status = status
+        ..jobId = jobId
+        ..syncedAt = jobId == null ? 1 : 0;
+      await sync.persistRetryMetadata(row());
+      // A second deletion there does not make it look unsent.
+      for (final id in ['second', 'another']) {
+        await deleteCard(id, time: (start: zero + 40, end: zero + 400, after: 0, before: double.infinity));
+      }
+      await SharedPreferencesUtil().keepConversationsNextToDeleted({'living': (start: zero - 300, end: zero + 60)});
+      expect((row().status, row().onDeviceUploadFailure), (status, 'conversation_deleted'));
+      final posts = await peer({s1c1, parkedPair});
+      await sendAll(manual: false);
+      expect(posts.where((p) => p.body.contains(row().filePath!)), isEmpty);
+    });
+  }
+
+  test('a held file stays while another deletion holds it, and for the account that deleted the card', () async {
+    final row = await nativeFile('omibatchpark');
+    final zero = row().timerStart.toDouble(), prefs = SharedPreferencesUtil();
+    final living = {'living': (start: zero - 300, end: zero + 60)};
+    final time = (start: zero + 40, end: zero + 400, after: 0.0, before: double.infinity);
+    await deleteCard('second', time: time);
+    await deleteCard('whole', time: (start: zero - 5, end: zero + 200, after: 0, before: double.infinity));
+    await prefs.keepConversationsNextToDeleted(living);
+    expect(row().status, WalStatus.synced);
+
+    prefs.uid = 'owner-b';
+    await deleteCard('other', time: time);
+    await prefs.keepConversationsNextToDeleted(living);
+    prefs.uid = 'owner-a';
+    expect((await WalFileManager.loadIndexedWals()).singleWhere((w) => w.filePath == row().filePath).status,
+        WalStatus.synced);
+  });
+
+  test('a held file is still released after a second deletion there', () async {
+    final row = await nativeFile('omibatchpark');
+    final zero = row().timerStart.toDouble();
+    for (final id in ['second', 'another']) {
+      await deleteCard(id, time: (start: zero + 40, end: zero + 400, after: 0, before: double.infinity));
+    }
+    await SharedPreferencesUtil().keepConversationsNextToDeleted({'living': (start: zero - 300, end: zero + 60)});
+    expect((row().status, row().onDeviceUploadFailure), (WalStatus.miss, null));
+  });
+
+  test('a held file stays when only the deleted card itself loads, or its saved time is gone', () async {
+    final row = await nativeFile('omibatchpark');
+    final zero = row().timerStart.toDouble(), prefs = SharedPreferencesUtil();
+    await deleteCard('second', time: (start: zero + 40, end: zero + 110, after: 0, before: double.infinity));
+    await prefs.keepConversationsNextToDeleted({'second': (start: zero - 300, end: zero + 500)});
+    expect(row().status, WalStatus.synced);
+    for (var i = 0; i < 200; i++) {
+      await prefs.recordConfirmedConversationDelete('later-$i', time: (start: 1, end: 2, after: 0, before: 3));
+    }
+    expect(prefs.deletedConversationTimes('owner-a'), isNot(contains('second')));
+    await prefs.keepConversationsNextToDeleted({'living': (start: zero - 300, end: zero + 60)});
+    expect((row().status, row().onDeviceUploadFailure), (WalStatus.synced, 'conversation_deleted_unsent'));
+  });
+
+  test('a held file whose audio was removed from the phone is not offered again when a card loads', () async {
+    final row = await nativeFile('omibatchpark');
+    final zero = row().timerStart.toDouble(), held = row();
+    await deleteCard('second', time: (start: zero + 40, end: zero + 400, after: 0, before: double.infinity));
+    held.markAudioReclaimed();
+    await SharedPreferencesUtil().keepConversationsNextToDeleted({'living': (start: zero - 300, end: zero + 60)});
+    expect((held.status, held.ofDeletedConversation), (WalStatus.synced, true));
+  });
+
+  test('a card that loads while the ledger is closed releases the file at the next load', () async {
+    final row = await nativeFile('omibatchpark');
+    final zero = row().timerStart.toDouble(), prefs = SharedPreferencesUtil();
+    final living = {'living': (start: zero - 300, end: zero + 60)};
+    await deleteCard('second', time: (start: zero + 40, end: zero + 400, after: 0, before: double.infinity));
+    await sync.stop();
+    await prefs.keepConversationsNextToDeleted(living);
+    await reopen();
+    expect(row().status, WalStatus.synced);
+    await prefs.keepConversationsNextToDeleted(living);
+    expect((row().status, row().onDeviceUploadFailure), (WalStatus.miss, null));
+  });
 
   test('retrying a failed close keeps its exact audio, including after a second failure', () async {
     capture(0, 3);
