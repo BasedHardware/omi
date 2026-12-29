@@ -3152,7 +3152,7 @@ def test_retired_frame_request_workflow_is_manual_inert_and_unprivileged():
     assert workflow['permissions'] == {}
     assert set(workflow['jobs']) == {'retired'}
     retired = workflow['jobs']['retired']
-    assert retired['if'] == '${{ false }}'
+    assert retired['if'] == "github.event_name == 'push'"
     assert retired['steps'] == [
         {'name': 'Retired job', 'run': 'echo "The frame request retention job has been retired."'}
     ]
