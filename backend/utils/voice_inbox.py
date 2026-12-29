@@ -3,7 +3,7 @@
 The routed chat row is the durable record. The Redis wake and the signed webhook only make
 delivery fast: whatever they miss stays ``pending`` for ``GET /v1/mcp/voice-inbox``.
 
-ChatGPT and Claude have no such pull path. When one of them does not take a prompt, the person gets a push.
+ChatGPT and Claude have no pull path. A receiver failure triggers a push. A check failure alone allows resend.
 """
 
 import asyncio
@@ -37,6 +37,7 @@ from utils.http_client import (
     pinned_request,
 )
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification_async
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
 
 logger = logging.getLogger(__name__)
 
@@ -146,10 +147,41 @@ def sign_webhook(secret: str, timestamp: int, body: bytes) -> str:
     return f't={timestamp},v1={digest}'
 
 
-async def post_checked(url: str, body: bytes, headers: Dict[str, str], timeout_seconds: float) -> httpx.Response:
+class _CheckCancelled(asyncio.CancelledError):
+    """No POST to this address. An earlier address may already have failed to connect."""
+
+    def __init__(self, last_error: Exception | None):
+        super().__init__()
+        self.last_error = last_error
+
+
+async def _check_voice_delivery(uid: str, last_error: Exception | None = None) -> None:
+    try:
+        await check_delivery(uid)
+    except asyncio.CancelledError as exc:
+        raise _CheckCancelled(last_error) from exc
+    except DeliveryCheckUnavailable as exc:
+        if last_error is not None:
+            raise last_error from exc
+        raise
+
+
+async def post_checked(
+    url: str, body: bytes, headers: Dict[str, str], timeout_seconds: float, *, uid: str | None = None
+) -> httpx.Response:
     """POST to a public address. It is resolved and checked again here, then connected to as checked."""
+    loop = asyncio.get_running_loop()
+
+    async def before_attempt(last_error: Exception | None):
+        if uid is not None:
+            # Pause the shared receiver deadline only for this independently bounded check.
+            remaining = cast(float, deadline.when()) - loop.time()
+            deadline.reschedule(None)
+            await _check_voice_delivery(uid, last_error)
+            deadline.reschedule(loop.time() + remaining)
+
     async with get_webhook_semaphore():
-        async with asyncio.timeout(timeout_seconds):
+        async with asyncio.timeout(timeout_seconds) as deadline:
             return await pinned_request(
                 get_pinned_delivery_client(),
                 'POST',
@@ -157,10 +189,11 @@ async def post_checked(url: str, body: bytes, headers: Dict[str, str], timeout_s
                 headers=headers,
                 content=body,
                 timeout=httpx.Timeout(timeout_seconds, connect=2.0),
+                before_attempt=before_attempt,
             )
 
 
-async def post_webhook(agent: LeadAgent, event: str, delivery_id: str, prompt: Dict[str, Any]) -> int:
+async def post_webhook(uid: str, agent: LeadAgent, event: str, delivery_id: str, prompt: Dict[str, Any]) -> int:
     """Send one signed event and return the HTTP status. Raises on an unsafe target."""
     if not agent.webhook_url or not agent.webhook_secret:
         raise UnsafeWebhookURLError('Webhook is not configured')
@@ -171,7 +204,7 @@ async def post_webhook(agent: LeadAgent, event: str, delivery_id: str, prompt: D
             body, headers = signed_event(
                 agent.webhook_secret, agent.receiver_id, delivery_id, button_event(delivery_id, prompt)
             )
-        return (await post_checked(agent.webhook_url, body, headers, HOSTED_AGENT_TIMEOUT_SECONDS)).status_code
+        return (await post_checked(agent.webhook_url, body, headers, HOSTED_AGENT_TIMEOUT_SECONDS, uid=uid)).status_code
     body = json.dumps({'event': event, 'id': delivery_id, **prompt}, ensure_ascii=False).encode()
     timestamp = int(time.time())
     headers = {
@@ -181,7 +214,7 @@ async def post_webhook(agent: LeadAgent, event: str, delivery_id: str, prompt: D
         'X-Omi-Signature': sign_webhook(agent.webhook_secret, timestamp, body),
         'X-Omi-Delivery-Id': delivery_id,
     }
-    return (await post_checked(agent.webhook_url, body, headers, WEBHOOK_TIMEOUT_SECONDS)).status_code
+    return (await post_checked(agent.webhook_url, body, headers, WEBHOOK_TIMEOUT_SECONDS, uid=uid)).status_code
 
 
 def delivery_error(error: Exception) -> str:
@@ -333,7 +366,7 @@ async def _in_context(uid: str, agent: LeadAgent, message_id: str, prompt: Dict[
 
 
 async def _deliver_to_hosted_agent(uid: str, agent: LeadAgent, message_id: str, prompt: Dict[str, Any]) -> None:
-    """Try ChatGPT or Claude up to three times, then tell the person: nothing picks this prompt up later."""
+    """Retry hosted delivery, keeping the last receiver result if a later check fails."""
     brand = cast(str, button_agent_for_id(agent.key_id))
     waits = list(RETRY_DELAYS_SECONDS[1:])
     error: Optional[str] = 'interrupted'  # Stays when the server stops or storage fails on the way.
@@ -344,16 +377,34 @@ async def _deliver_to_hosted_agent(uid: str, agent: LeadAgent, message_id: str, 
         while True:
             # Looked up for each try: the person may have removed it, and an older chat may take over from a closed one.
             target = await run_blocking(db_executor, resolve_hosted_agent, uid, brand)
-            if target is None or (reached and target.receiver_id != reached):
-                error = NOT_CONNECTED
-                break
-            receiver_id = cast(str, target.receiver_id)
+            before, previous_receiver = reached, receiver_id
             status, failure = 0, None
-            before, reached = reached, receiver_id  # Also when the server stops during the request.
             try:
-                status = await post_webhook(target, 'voice_prompt', message_id, prompt)
+                if target is None or (reached and target.receiver_id != reached):
+                    await _check_voice_delivery(uid)
+                    error = NOT_CONNECTED
+                    break
+                receiver_id = cast(str, target.receiver_id)
+                reached = receiver_id  # Also when the server stops during the request.
+                status = await post_webhook(uid, target, 'voice_prompt', message_id, prompt)
+            except (DeliveryCheckUnavailable, _CheckCancelled) as exc:
+                reached, receiver_id = before, previous_receiver
+                if receiver_id is None:
+                    error = 'failed'
+                if isinstance(exc, _CheckCancelled):
+                    if exc.last_error is not None and target is not None:
+                        receiver_id, error = target.receiver_id, delivery_error(exc.last_error)
+                    raise
+                if not waits:
+                    break
+                await asyncio.sleep(waits.pop(0))
+                continue
+            except DeliveryBlocked:
+                error = None
+                return
             except Exception as e:
                 failure = e
+            assert receiver_id is not None  # Only a receiver attempt reaches this point.
             if not _may_have_arrived(brand, status, failure):
                 reached = before
             if 200 <= status < 300:
@@ -370,7 +421,11 @@ async def _deliver_to_hosted_agent(uid: str, agent: LeadAgent, message_id: str, 
             else:
                 break
     finally:
-        if error:
+        if error == 'failed' and receiver_id is None:
+            await asyncio.shield(
+                run_blocking(db_executor, voice_inbox_db.mark_failed, uid, agent.key_id, message_id, error)
+            )
+        elif error:
             reason = UNCONFIRMED if reached else _failure_reason(error)
             await _report_hosted_failure(uid, agent, message_id, receiver_id, error, reason)
 
@@ -409,7 +464,15 @@ async def deliver_voice_prompt(uid: str, agent: LeadAgent, message_id: str, text
         if not breaker.allow_request():
             continue
         try:
-            status = await post_webhook(agent, 'voice_prompt', message_id, prompt)
+            status = await post_webhook(uid, agent, 'voice_prompt', message_id, prompt)
+        except DeliveryBlocked:
+            breaker.release_unused_probe()
+            return
+        except DeliveryCheckUnavailable:
+            breaker.release_unused_probe()
+            if error == 'circuit_open':
+                error = None
+            continue
         except Exception as e:
             breaker.record_failure()
             error = delivery_error(e)
@@ -421,6 +484,8 @@ async def deliver_voice_prompt(uid: str, agent: LeadAgent, message_id: str, text
             return
         breaker.record_failure()
         error = f'HTTP {status}'
+    if error is None:
+        return
     logger.warning('voice prompt webhook failed uid=%s message_id=%s error=%s', uid, message_id, error)
     await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, error)
 
