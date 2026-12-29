@@ -2794,7 +2794,7 @@ def delete_conversation(
     condition = None
     voice_samples_too = cascade and delete_was_tapped(http_request)
     everything = conversation_tombstones.DeleteScope.EVERYTHING
-    asked_again = wider = False
+    asked_again = wider = already_deleted = False
     if values:
         condition = conversation_tombstones.DeleteCondition(_parse_delete_revision(values), cascade, voice_samples_too)
     else:

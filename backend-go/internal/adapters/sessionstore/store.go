@@ -157,6 +157,10 @@ func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) erro
 			if _, writeErr := apply.Exec(ctx, "INSERT INTO schema_sessionstore VALUES ($1,$2)", file.Name(), checksum); writeErr != nil {
 				return writeErr
 			}
+		case errors.Is(err, pgx.ErrNoRows) && file.Name() == "028_recording.sql":
+			// Readiness of the live session log does not depend on the optional
+			// projection. Manual installation and checksum validation remain strict.
+			continue
 		case err != nil:
 			return fmt.Errorf("session schema %s: %w", file.Name(), err)
 		case got != checksum:

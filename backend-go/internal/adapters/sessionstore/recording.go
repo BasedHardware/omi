@@ -117,3 +117,12 @@ func (s *Store) commitEmpty(ctx context.Context, tx pgx.Tx, a queue.Admitting, r
 	s.observePublication(ctx, a, row, row.LastChunkAt, rules.Silent)
 	return nil
 }
+
+// RecordingInstalled gates shadow observers at startup, after Ready checks the ledger.
+func (s *Store) RecordingInstalled(ctx context.Context) bool {
+	var installed bool
+	err := s.pool.QueryRow(ctx, `SELECT to_regclass('recordings') IS NOT NULL
+ AND to_regclass('recording_facts_applied') IS NOT NULL
+ AND EXISTS (SELECT FROM schema_sessionstore WHERE name='028_recording.sql')`).Scan(&installed)
+	return err == nil && installed
+}

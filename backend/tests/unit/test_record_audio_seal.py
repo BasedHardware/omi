@@ -64,13 +64,16 @@ async def test_reconnect_finalize_without_audio_seals_persisted_batch_owner(reco
     assert records.rows[PATH]['opaque_content'] == 'preserved'
     # The in-flight ledger may join the seal transaction; the conversation row
     # itself must still be updated, never replaced or recreated. Every
-    # non-conversation set/create must target the sibling ledger collection.
+    # non-conversation set/create must target the sibling ledger or immutable recording outbox.
     assert all(
         not any(path == PATH for path, _ in tx.sets) and not any(path == PATH for path, _ in tx.creates)
         for tx in records.transactions
     )
     non_path_writes = [path for tx in records.transactions for path, _ in (*tx.sets, *tx.creates) if path != PATH]
-    assert all(path[:3] == ('users', 'uid-at', 'pipeline_ledger') for path in non_path_writes)
+    assert all(
+        path[:2] == ('users', 'uid-at') and path[2] in ('pipeline_ledger', 'recording_facts')
+        for path in non_path_writes
+    )
 
 
 @pytest.mark.parametrize('owner', [None, 'legacy_final_pass_v1'])

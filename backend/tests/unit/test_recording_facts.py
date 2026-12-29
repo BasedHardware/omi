@@ -8,10 +8,10 @@ def test_facts_are_content_free_immutable_siblings(monkeypatch):
     db = StrictFirestore()
     ref = db.document('users/owner/conversations/c')
     tx = db.transaction()
-    monkeypatch.delenv('GO_RECORDING_SHADOW', raising=False)
+    monkeypatch.setenv('GO_RECORDING_SHADOW', 'false')
     recording_facts.emit(tx, ref, 'open')
     assert not tx.has_written
-    monkeypatch.setenv('GO_RECORDING_SHADOW', 'true')
+    monkeypatch.delenv('GO_RECORDING_SHADOW', raising=False)
     before = datetime.now(timezone.utc)
     tx.create(ref, {'private': 'never in the outbox'})
     recording_facts.emit(tx, ref, 'open', origin_id='capture')

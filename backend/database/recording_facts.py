@@ -1,19 +1,19 @@
 """Immutable recording checkpoints. The producer owns the Firestore transaction."""
 
-import os
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from config.refactor_modes import default_on
 from database._client import get_firestore_client, run_transactional
 from database.legal_holds import assert_legal_hold_inactive_transaction
 
 
 def enabled() -> bool:
     # Release installs migration 028 and TTL before enabling producers.
-    return os.getenv('GO_RECORDING_SHADOW') == 'true'
+    return default_on('GO_RECORDING_SHADOW')
 
 
 def emit(transaction, conversation_ref, state: str, *, origin_id: str = '') -> None:

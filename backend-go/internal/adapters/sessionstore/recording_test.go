@@ -118,7 +118,7 @@ func (c *chunkCopier) CopyHeld(_ context.Context, _ queue.Admitting, k session.I
 }
 
 func TestHeldCopyHonorsStorageAndPurge(t *testing.T) {
-	s, _ := testStore(t)
+	s, q := testStore(t)
 	b := docstoretest.Open(t)
 	s.NativeDocs = b.Store
 	ctx := t.Context()
@@ -165,4 +165,27 @@ func TestHeldCopyHonorsStorageAndPurge(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, "SELECT object_generation=8 AND ready_at='infinity' AND allowance_deadline IS NULL AND ("+parkDeadline+") IS NULL FROM session_chunks c").Scan(&pinned); err != nil || !pinned {
 		t.Fatal("held copy not pinned", err)
 	}
+
+	// The preserved generation remains usable for speaker evidence long after staging expires.
+	exe(`UPDATE sessions SET revision=1,flushed=1;
+ UPDATE session_chunks SET state='complete',result='{}',received_at=now()-interval '90 days'`)
+	check := func(expired, refused bool) {
+		t.Helper()
+		if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+			got, err := s.Evidence(ctx, sc.Admitting(), []string{"key"})
+			if err == nil && (len(got) != 1 || got[0].Expired != expired || got[0].Refused != refused) {
+				t.Errorf("evidence=%+v, want expired=%v refused=%v", got, expired, refused)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(false, false)
+	exe("UPDATE session_chunks SET staging_purge_at=now()")
+	check(true, false)
+	exe("UPDATE session_chunks SET staging_purge_at=NULL; UPDATE sessions SET deleted_at=now()")
+	check(false, true)
+	exe("UPDATE sessions SET deleted_at=NULL; UPDATE session_chunks SET object_uri='gs://fixture/staged'")
+	check(true, false)
 }

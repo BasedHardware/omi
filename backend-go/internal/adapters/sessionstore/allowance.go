@@ -23,7 +23,8 @@ import (
 // creation time in microseconds, so it bounds the staging age. A copy under a hold
 // is not deleted by age and does not count (reopenExpiredSQL).
 const parkedChunk = "(c.ready_at='infinity' OR c.allowance_deadline IS NOT NULL)"
-const parkDeadline = `CASE WHEN c.object_uri LIKE '%/session-held/owners/%' THEN NULL ELSE
+const preservedChunk = `c.object_uri LIKE '%/session-held/owners/%'`
+const parkDeadline = `CASE WHEN ` + preservedChunk + ` THEN NULL ELSE
  LEAST(statement_timestamp()+interval '6 days',
  CASE WHEN c.object_generation>1000000000000000 AND NOT COALESCE(c.metadata ? 'held_copy',false) THEN to_timestamp(c.object_generation/1000000.0)+interval '6 days' END) END`
 const heldChunk = `c.state='pending' AND NOT ` + byokChunk + ` AND

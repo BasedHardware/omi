@@ -1229,7 +1229,7 @@ When a deletion hides a reopened upload, and when it does not: [deletion rule an
 
 ## Recording shadow
 
-Only the literal `true` enables `GO_RECORDING_SHADOW`. Install session migration 028 manually
+`GO_RECORDING_SHADOW` defaults on. Install session migration 028 manually
 and enable the seven-day `recording_facts.expires_at` TTL first. Producers create immutable
 `users/{uid}/recording_facts/{fact_id}` siblings in the conversation transaction. Each carries
 the conversation ID, optional origin, engine, state and expiry. The drain commits a tenant-scoped
@@ -1237,7 +1237,8 @@ receipt and projection together before deleting the exact document version. Go p
 observes the session revision after commit. Replay reads the projection and computes the
 Home step without affecting serving. Stop producers first on rollback, then the drain.
 
-`GO_ALLOWANCE_COLDLINE_COPY_ENABLED` separately enables copies only at `true`. The worker checks
+`GO_ALLOWANCE_COLDLINE_COPY_ENABLED` also defaults on. Set either switch to `false`, `off`, `no` or `0`
+to disable it. Before session migration 028 the worker skips both loops until restart. It checks
 cloud storage, retention, deletion and chunk ownership before copying a staged generation to
 `session-held/owners/{owner_hash}/{chunk_key}/audio` in the same namespace. Keep that prefix
 outside staging TTL. Disabling copies keeps reads and gated purges of existing copies available.

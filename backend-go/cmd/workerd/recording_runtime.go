@@ -11,7 +11,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
-func configureRecording(cfg config, store *sessionstore.Store, objects sessionstore.HeldCopier, logger *slog.Logger) {
+func configureRecording(ctx context.Context, cfg config, store *sessionstore.Store, objects sessionstore.HeldCopier, logger *slog.Logger) {
+	if !cfg.allowanceColdline && !cfg.recordingShadow {
+		return
+	}
+	if !store.RecordingInstalled(ctx) {
+		logger.Warn("recording migration unavailable, shadow and allowance copying disabled until restart")
+		return
+	}
 	if cfg.allowanceColdline {
 		store.HeldCopies = objects
 	}

@@ -433,7 +433,13 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 	return len(keys) < pageSize, nil
 }
 
-func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
+func purgeRecordings(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
+	// Older installations have neither table. A partial installation must fail closed.
+	var installed bool
+	err := tx.QueryRow(ctx, `SELECT to_regclass('recordings') IS NOT NULL OR to_regclass('recording_facts_applied') IS NOT NULL`).Scan(&installed)
+	if err != nil || !installed {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM recordings WHERE uid=$1 AND ($2='' OR conversation_id=$2 OR session_id=$2
  OR session_id IN (SELECT session_id FROM sessions WHERE `+matchesPurge+`))`, uid, conversation); err != nil {
 		return err
@@ -442,6 +448,13 @@ func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error
 		if _, err := tx.Exec(ctx, "DELETE FROM recording_facts_applied WHERE uid=$1", uid); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
+	if err := purgeRecordings(ctx, tx, uid, conversation); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE "+matchesPurge, uid, conversation); err != nil {
 		return err
