@@ -2551,6 +2551,24 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "gcp_frame_request_retention_job.yml/retired": {
+      "budget_p50_minutes": 5,
+      "display_name": "retired",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'push'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "Goal: Margin",
+      "rationale": "SCA-7990 / David decision 2026-12-29: preserve this path as workflow_dispatch-only with a push-only condition, so every allowed dispatch skips the retired job; no scheduled trigger, runner execution, or recurring spend.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "gcp_frontend.yml/deploy": {
       "budget_p50_minutes": 7,
       "display_name": "deploy",
@@ -6855,6 +6873,14 @@
             }
           }
         }
+      }
+    },
+    "gcp_frame_request_retention_job.yml": {
+      "name": "Retired Frame Request Retention Job",
+      "owner": "Goal: Margin",
+      "rationale": "SCA-7990 / David decision 2026-12-29: preserve this path as workflow_dispatch-only with a push-only condition, so every allowed dispatch skips the retired job; no scheduled trigger, runner execution, or recurring spend.",
+      "triggers": {
+        "workflow_dispatch": ""
       }
     },
     "gcp_frontend.yml": {
