@@ -839,13 +839,7 @@ class StrictFirestoreIdQuery:
             if transaction._database is not self._database:
                 raise ForeignTransactionError('Firestore transaction and query must belong to the same store')
             transaction._assert_read_allowed()
-        elif self._projection != ('conversation_id',) and not (
-            self._path[-1] == 'recording_facts'
-            and self._projection == []
-            and self._limit == 100
-            and len(self._filters) == 1
-            and self._filters[0][:2] == ('conversation_id', '==')
-        ):
+        elif self._projection != ('conversation_id',):
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         rows = []
         for path, value in sorted(self._database.rows.items()):

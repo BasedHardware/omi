@@ -105,8 +105,8 @@ func (s *Store) preserveChunk(ctx context.Context, a queue.Admitting, key sessio
 	}
 	// Keep ready_at=infinity. The existing allowance release owns that decision.
 	// A crash before this write retries the same destination under the purge key.
-	_, err = tx.Exec(ctx, `UPDATE session_chunks SET object_uri=$3,object_generation=$4,allowance_deadline=NULL,
- metadata=COALESCE(metadata,'{}')||'{"held_copy":true}'::jsonb WHERE uid=$1 AND chunk_key=$2`, uid, key, dst.URI, dst.Generation)
+	_, err = tx.Exec(ctx, `UPDATE session_chunks SET object_uri=$3,object_generation=$4,allowance_deadline=NULL
+ WHERE uid=$1 AND chunk_key=$2`, uid, key, dst.URI, dst.Generation)
 	if err != nil {
 		return err
 	}

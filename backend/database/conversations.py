@@ -4425,7 +4425,6 @@ def delete_conversation_photos(uid: str, conversation_id: str) -> int:
 
 def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
     """Idempotently delete both sibling stores. Propagate failures so the caller retries."""
-    db.collection('users').document(uid).collection('pipeline_ledger').document(conversation_id).delete()
     recording_facts.delete_for_conversation(uid, conversation_id, firestore_client=db)
 
 

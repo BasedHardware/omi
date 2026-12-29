@@ -162,7 +162,7 @@ func TestHeldCopyHonorsStorageAndPurge(t *testing.T) {
 	pass(1)
 	pass(1)
 	var pinned bool
-	if err := s.pool.QueryRow(ctx, "SELECT object_generation=8 AND ready_at='infinity' AND allowance_deadline IS NULL FROM session_chunks").Scan(&pinned); err != nil || !pinned {
+	if err := s.pool.QueryRow(ctx, "SELECT object_generation=8 AND ready_at='infinity' AND allowance_deadline IS NULL AND ("+parkDeadline+") IS NULL FROM session_chunks c").Scan(&pinned); err != nil || !pinned {
 		t.Fatal("held copy not pinned", err)
 	}
 }

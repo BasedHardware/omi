@@ -2806,12 +2806,12 @@ def delete_conversation(
             if taken_over:
                 voice_samples_too = None  # the voices live on in the merged conversation
             # An app removed it by itself and left the voice samples. Now a person asks.
-            if deleted and observed_row is None and voice_samples_too:
+            gone = deleted and observed_row is None
+            if gone and voice_samples_too:
                 asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
-            # The delete on record covered less than this one does.
             wider = deleted and cascade and wider_delete.adds(uid, conversation_id, everything)
             asked_again = asked_again or (wider and observed_row is None)
-            if already_deleted := deleted and observed_row is None and not asked_again:
+            if (already_deleted := gone and not asked_again) and not _legal_hold_defers_delete(uid):
                 conversations_db.delete_pipeline_ledger_row(uid, conversation_id)
         except Exception as error:
             raise HTTPException(
