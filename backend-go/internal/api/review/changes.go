@@ -19,7 +19,9 @@ type Capture struct {
 	Cut bool
 	// Removed tells a cut by a removed recording from a card that cannot be verified.
 	Removed bool
-	Keeps   func([]map[string]any) bool
+	// Keeps reports whether every correction still has its line. moved says that lines may have
+	// changed places since.
+	Keeps func(corrections []map[string]any, moved bool) bool
 }
 
 // ChangesReader pages the owner journal in a deletion-fenced snapshot.

@@ -114,7 +114,7 @@ func TestJournalRecordingAnchors(t *testing.T) {
 				t.Fatal("intact projection changed")
 			}
 			b.card(t, "card", sid, sid)
-			b.seed(t, journalRoot+"deleted_conversations/card-one", map[string]any{"deleted_at": b.now})
+			b.seed(t, journalRoot+"deleted_conversations/card-one", map[string]any{"deleted_at": b.now.Add(-48 * time.Hour)})
 			body := b.answer(t)
 			if strings.Contains(body, "Red") || strings.Contains(body, "multiple") || strings.Contains(body, "shifted") || strings.Contains(body, "removed") {
 				t.Error("a missing, ambiguous or undone target survived")
@@ -340,7 +340,7 @@ func TestJournalRecordingUnverifiable(t *testing.T) {
 func TestJournalRecordingLegacyAndSpeaker(t *testing.T) {
 	b := openJournal(t)
 	b.card(t, "card", "", "")
-	b.seed(t, journalRoot+"deleted_conversations/card-one", map[string]any{"deleted_at": b.now})
+	b.seed(t, journalRoot+"deleted_conversations/card-one", map[string]any{"deleted_at": b.now.Add(-48 * time.Hour)})
 	for i := range 2 {
 		sid := uuid.NewSHA1(uuid.NameSpaceURL, []byte(fmt.Sprintf("omi/conversations/card/transcript-segments/%d", i))).String()
 		id := fmt.Sprintf("speaker-%d", i)

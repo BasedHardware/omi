@@ -10,10 +10,11 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// RecordingReader checks every named card in the same snapshot as its journal.
+// RecordingReader checks every named card in the same snapshot as its journal. The last argument is
+// how many documents the request may still read, and ReviewLines takes what it read from it.
 type RecordingReader interface {
 	ReviewFields() []string
-	ReviewLines(context.Context, docstore.TenantReadTx, string, map[string]docstore.Snapshot, docstore.DeletedSet, map[string]bool) (map[string]review.Capture, error)
+	ReviewLines(context.Context, docstore.TenantReadTx, string, map[string]docstore.Snapshot, docstore.DeletedSet, map[string]bool, *int) (map[string]review.Capture, error)
 }
 
 type recordingPage struct {
@@ -24,7 +25,7 @@ type recordingPage struct {
 
 // A reconstruction can change both the source list and the card clock.
 // Recheck even a seemingly intact capture after a recent deletion.
-func (s *ChangesStore) projectRows(ctx context.Context, tx docstore.TenantReadTx, uid string, p recordingPage, rows []map[string]any, newest func() ([]docstore.ScanRow, error), hidden *[]string) ([]review.Change, error) {
+func (s *ChangesStore) projectRows(ctx context.Context, tx docstore.TenantReadTx, uid string, p recordingPage, rows []map[string]any, read *journalRead) ([]review.Change, error) {
 	recent := make([]bool, len(rows))
 	verify := map[string]bool{}
 	for i, row := range rows {
@@ -36,7 +37,7 @@ func (s *ChangesStore) projectRows(ctx context.Context, tx docstore.TenantReadTx
 		if !p.marked.Names(ids) && !quoted && !ownText {
 			continue
 		}
-		since, err := deletedSince(row, newest)
+		since, err := deletedSince(row, read.newest)
 		if err != nil {
 			return nil, err
 		}
@@ -45,7 +46,7 @@ func (s *ChangesStore) projectRows(ctx context.Context, tx docstore.TenantReadTx
 			verify[id] = verify[id] || since
 		}
 	}
-	captures, err := s.recordings.ReviewLines(ctx, tx, uid, p.cards, p.marked, verify)
+	captures, err := s.recordings.ReviewLines(ctx, tx, uid, p.cards, p.marked, verify, &read.documents)
 	if err != nil {
 		return nil, errors.Join(docstore.ErrDeletionsUnread, err)
 	}
@@ -53,7 +54,7 @@ func (s *ChangesStore) projectRows(ctx context.Context, tx docstore.TenantReadTx
 	for i, row := range rows {
 		cut, show := selectChange(row, captures, recent[i], p.live)
 		if !show {
-			*hidden = append(*hidden, hiddenCause(changeConversations(row), captures))
+			read.hidden = append(read.hidden, hiddenCause(changeConversations(row), captures))
 			continue
 		}
 		change, projectErr := projectChange(row, !cut)
@@ -81,7 +82,7 @@ func selectChange(row map[string]any, cards map[string]review.Capture, recent bo
 	}
 	if overlay != nil {
 		id := text(overlay["conversation_id"])
-		if !validTargets(overlay, id, cards[id]) || slices.ContainsFunc(ids, func(other string) bool { return other != id && cards[other].Cut }) {
+		if !validTargets(overlay, id, cards[id], recent) || slices.ContainsFunc(ids, func(other string) bool { return other != id && cards[other].Cut }) {
 			return true, false
 		}
 	} else if !independentChange(row, live) {
@@ -91,11 +92,14 @@ func selectChange(row map[string]any, cards map[string]review.Capture, recent bo
 	for _, key := range []string{"context", "reason", "snippet", "diff"} {
 		delete(change, key)
 	}
+	if refs, ok := change["refs"].([]any); ok {
+		change["refs"] = plainLabels(refs)
+	}
 	row["change"] = change
 	return true, true
 }
 
-func validTargets(overlay map[string]any, id string, card review.Capture) bool {
+func validTargets(overlay map[string]any, id string, card review.Capture, recent bool) bool {
 	var entries []map[string]any
 	for _, raw := range list(overlay["corrections"]) {
 		entry := asObject(raw)
@@ -104,7 +108,7 @@ func validTargets(overlay map[string]any, id string, card review.Capture) bool {
 		}
 		entries = append(entries, entry)
 	}
-	return overlay["conversation_id"] == id && card.Keeps != nil && card.Keeps(entries)
+	return overlay["conversation_id"] == id && card.Keeps != nil && card.Keeps(entries, recent)
 }
 
 func independentChange(row map[string]any, live map[string]bool) bool {
@@ -126,4 +130,18 @@ func independentChange(row map[string]any, live map[string]bool) bool {
 		}
 	}
 	return len(ids) > 0 && !slices.ContainsFunc(ids, func(id string) bool { return !live[id] })
+}
+
+// plainLabels drops the stored titles of conversations. A title can retell what a removed recording
+// said. This is the label of an edit to a conversation without a title.
+func plainLabels(refs []any) []any {
+	refs = slices.Clone(refs)
+	for i, value := range refs {
+		if ref := asObject(value); ref["type"] == "conversation" {
+			ref = maps.Clone(ref)
+			ref["label"] = "Conversation"
+			refs[i] = ref
+		}
+	}
+	return refs
 }

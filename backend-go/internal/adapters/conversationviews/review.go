@@ -20,10 +20,12 @@ func (s *Store) ReviewFields() []string { return disclosure.ReviewFields() }
 
 // ReviewLines returns a check for each reduced card. A nil check means
 // no anchor can be vouched for. Intact cards need no matching at all.
-func (s *Store) ReviewLines(ctx context.Context, tx docstore.TenantReadTx, uid string, rows map[string]docstore.Snapshot, marked docstore.DeletedSet, verify map[string]bool) (map[string]review.Capture, error) {
+// Every document read here comes out of allowance, which the request's pages share.
+func (s *Store) ReviewLines(ctx context.Context, tx docstore.TenantReadTx, uid string, rows map[string]docstore.Snapshot, marked docstore.DeletedSet, verify map[string]bool, allowance *int) (map[string]review.Capture, error) {
 	ctx, cancel, b := s.viewContext(ctx)
 	defer cancel()
-	b.MaxDocuments = 500
+	b.MaxDocuments = *allowance
+	defer func() { *allowance -= b.Charged }()
 	reader := speechReader{tx, b, pageMarkers{}}
 	for id, gone := range marked {
 		reader.markers[id] = markerState{gone, true}
