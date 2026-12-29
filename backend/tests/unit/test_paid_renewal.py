@@ -160,13 +160,18 @@ def _billing(monkeypatch, plan='month', regular=2999, amount=100, price_id='pric
     monkeypatch.setattr(renewal, 'time', SimpleNamespace(time=lambda: _date(2, 1)))
     monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda *a, **kw: copy.deepcopy(sub))
     monkeypatch.setattr(stripe.Customer, 'retrieve', lambda *a: copy.deepcopy(customer))
-    monkeypatch.setattr(stripe.Charge, 'list', lambda **kw: charges)
-    monkeypatch.setattr(stripe.Coupon, 'retrieve', lambda *a: coupon)
+    bill.list_charges = Mock(side_effect=lambda **kw: charges)
+    monkeypatch.setattr(stripe.Charge, 'list', bill.list_charges)
+    bill.load_coupon = Mock(side_effect=lambda *a: coupon)
+    monkeypatch.setattr(stripe.Coupon, 'retrieve', bill.load_coupon)
     monkeypatch.setattr(stripe.Invoice, 'create_preview', preview)
-    monkeypatch.setattr(stripe.Customer, 'modify', claim)
-    monkeypatch.setattr(stripe.Subscription, 'modify', apply)
+    bill.update_customer = Mock(side_effect=claim)
+    monkeypatch.setattr(stripe.Customer, 'modify', bill.update_customer)
+    bill.update_sub = Mock(side_effect=apply)
+    monkeypatch.setattr(stripe.Subscription, 'modify', bill.update_sub)
     monkeypatch.setattr(claims, 'acquire_lock', acquire)
-    monkeypatch.setattr(claims, 'hold_lock', hold)
+    bill.renew_lock = Mock(side_effect=hold)
+    monkeypatch.setattr(claims, 'hold_lock', bill.renew_lock)
     monkeypatch.setattr(claims, 'release_lock', release)
     bill.claim, bill.apply = claim, apply
     return bill
@@ -294,7 +299,7 @@ def test_ineligibility_after_preview_never_claims_or_writes(bill, field, changes
     assert not bill.writes and not bill.locked
 
 
-def test_complete_page_history_required(bill, monkeypatch):
+def test_complete_page_history_required(bill):
     bill.charges['has_more'] = True
     last = dict(bill.charge, id='other_charge', invoice='other_invoice', disputed=True)
 
@@ -304,7 +309,7 @@ def test_complete_page_history_required(bill, monkeypatch):
         assert params['starting_after'] == 'ch_test'
         return {'object': 'list', 'data': [last], 'has_more': False}
 
-    monkeypatch.setattr(stripe.Charge, 'list', charges)
+    bill.list_charges.side_effect = charges
     assert _get() is None and not bill.previews
 
 
@@ -326,20 +331,20 @@ def test_stale_valid_quote_wrong_owner_and_feature_disabled(bill):
     assert not bill.writes
 
 
-def test_loss_of_lease_prevents_both_writes(bill, monkeypatch):
+def test_loss_of_lease_prevents_both_writes(bill):
     quote = _get()
-    monkeypatch.setattr(claims, 'hold_lock', Mock(side_effect=ValueError('lease_lost')))
+    bill.renew_lock.side_effect = ValueError('lease_lost')
     with pytest.raises(ValueError):
         _accept(quote.quote_id)
     assert not bill.writes and not bill.locked
 
 
-def test_claim_without_discount_resumes_only_the_identical_quote(bill, monkeypatch):
+def test_claim_without_discount_resumes_only_the_identical_quote(bill):
     q = _get()
-    with monkeypatch.context() as patch:
-        patch.setattr(stripe.Subscription, 'modify', Mock(side_effect=stripe.APIConnectionError('no response')))
-        with pytest.raises(ValueError):
-            _accept(q.quote_id)
+    bill.update_sub.side_effect = stripe.APIConnectionError('no response')
+    with pytest.raises(ValueError):
+        _accept(q.quote_id)
+    bill.update_sub.side_effect = bill.apply
     assert _get() == q
     with pytest.raises(ValueError):
         _accept('changed')
@@ -348,20 +353,20 @@ def test_claim_without_discount_resumes_only_the_identical_quote(bill, monkeypat
     assert bill.writes == ['claim', 'discount']
 
 
-def test_claim_racing_cancellation_stops_before_discount(bill, monkeypatch):
+def test_claim_racing_cancellation_stops_before_discount(bill):
     q = _get()
 
     def claim(*args, **kwargs):
         bill.claim(*args, **kwargs)
         bill.sub['cancel_at_period_end'] = True
 
-    monkeypatch.setattr(stripe.Customer, 'modify', claim)
+    bill.update_customer.side_effect = claim
     with pytest.raises(ValueError):
         _accept(q.quote_id)
     assert bill.sub['cancel_at_period_end'] and bill.writes == ['claim']
 
 
-def test_lost_responses_are_reconciled_by_actual_receipts(bill, monkeypatch):
+def test_lost_responses_are_reconciled_by_actual_receipts(bill):
     q = _get()
 
     def claim(*args, **kwargs):
@@ -372,20 +377,20 @@ def test_lost_responses_are_reconciled_by_actual_receipts(bill, monkeypatch):
         bill.apply(*args, **kwargs)
         raise stripe.APIConnectionError('lost apply')
 
-    monkeypatch.setattr(stripe.Customer, 'modify', claim)
-    monkeypatch.setattr(stripe.Subscription, 'modify', apply)
+    bill.update_customer.side_effect = claim
+    bill.update_sub.side_effect = apply
     assert _accept(q.quote_id) == _accept(q.quote_id) == q
     assert bill.writes == ['claim', 'discount']
 
 
-def test_uncertain_claim_for_a_different_quote_cannot_apply(bill, monkeypatch):
+def test_uncertain_claim_for_a_different_quote_cannot_apply(bill):
     q = _get()
 
     def claim(*args, **kwargs):
         bill.customer['metadata'] = {claims.CANCEL_CLAIM: 'sub_test', claims.PAID_RENEWAL_CLAIM: 'another'}
         raise stripe.APIConnectionError('lost claim')
 
-    monkeypatch.setattr(stripe.Customer, 'modify', claim)
+    bill.update_customer.side_effect = claim
     with pytest.raises(ValueError):
         _accept(q.quote_id)
     assert _get() is None and not bill.writes
@@ -426,9 +431,9 @@ def test_flag_changed_after_claim_and_pending_item_reject(bill):
     assert bill.writes == ['claim']
 
 
-def test_valid_preview_unavailable_when_coupon_missing(bill, monkeypatch):
+def test_valid_preview_unavailable_when_coupon_missing(bill):
     q = _get()
-    monkeypatch.setattr(stripe.Coupon, 'retrieve', Mock(side_effect=stripe.InvalidRequestError('missing', 'coupon')))
+    bill.load_coupon.side_effect = stripe.InvalidRequestError('missing', 'coupon')
     assert _get() is None
     with pytest.raises(ValueError):
         _accept(q.quote_id)
