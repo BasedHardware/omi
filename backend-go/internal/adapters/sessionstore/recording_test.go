@@ -11,7 +11,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/recording"
+	projection "github.com/BasedHardware/omi/backend-go/internal/recording"
 	"github.com/BasedHardware/omi/backend-go/internal/recording/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -20,13 +20,13 @@ func TestRecordingConcurrentDeliveryAndCascade(t *testing.T) {
 	s, q := testStore(t)
 	ctx := t.Context()
 	at := time.Unix(100, 0)
-	deliver := func(f recording.Fact) error {
-		return q.Tenant(ctx, "owner", func(sc *queue.Scope) error { return recording.Deliver(ctx, s, sc.Admitting(), "c", f) })
+	deliver := func(f projection.Fact) error {
+		return q.Tenant(ctx, "owner", func(sc *queue.Scope) error { return projection.Deliver(ctx, s, sc.Admitting(), "c", f) })
 	}
 	var wg sync.WaitGroup
 	for range 2 {
 		wg.Go(func() {
-			if err := deliver(recording.Fact{ID: "first", State: rules.Open, At: at}); err != nil {
+			if err := deliver(projection.Fact{ID: "first", State: rules.Open, At: at}); err != nil {
 				t.Error(err)
 			}
 		})
@@ -70,12 +70,12 @@ func TestRecordingConcurrentDeliveryAndCascade(t *testing.T) {
 	}
 	check(1, 0)
 	exec("DELETE FROM recordings; INSERT INTO session_privacy_purges(uid,conversation_id,finished_at) VALUES ('owner','c',now())")
-	if err := deliver(recording.Fact{ID: "late", State: rules.Open, At: at}); err != nil {
+	if err := deliver(projection.Fact{ID: "late", State: rules.Open, At: at}); err != nil {
 		t.Fatal(err)
 	}
 	check(0, 0)
 	exec("DELETE FROM session_privacy_purges")
-	if err := deliver(recording.Fact{ID: "new", State: rules.Open, At: at}); err != nil {
+	if err := deliver(projection.Fact{ID: "new", State: rules.Open, At: at}); err != nil {
 		t.Fatal(err)
 	}
 	check(1, 1)

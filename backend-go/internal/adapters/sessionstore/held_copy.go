@@ -74,37 +74,43 @@ const heldSource = `SELECT c.object_uri,c.object_generation,COALESCE(s.conversat
  AND ` + recordPermission + `
  FOR UPDATE OF c SKIP LOCKED`
 
-func (s *Store) preserveChunk(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, copier HeldCopier) error {
+func (s *Store) preserveChunk(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, copier HeldCopier) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	uid := a.Tenant()
-	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var locked bool
-		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", uid).Scan(&locked); err != nil || !locked {
-			return err
-		}
-		var src session.ObjectRef
-		var cid string
-		err := tx.QueryRow(ctx, heldSource, uid, key).Scan(&src.URI, &src.Generation, &cid)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if ok, e := s.permitsHeld(ctx, a, cid); e != nil || !ok {
-			return e
-		}
-		dst, err := copier.CopyHeld(ctx, a, key, src)
-		if err != nil {
-			return err
-		}
-		// Keep ready_at=infinity. The existing allowance release owns that decision.
-		// A crash before this write retries the same destination under the purge key.
-		_, err = tx.Exec(ctx, `UPDATE session_chunks SET object_uri=$3,object_generation=$4,allowance_deadline=NULL,
- metadata=COALESCE(metadata,'{}')||'{"held_copy":true}'::jsonb WHERE uid=$1 AND chunk_key=$2`, uid, key, dst.URI, dst.Generation)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
 		return err
-	})
+	}
+	defer rollbackSession(ctx, tx, &err)
+	var locked bool
+	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", uid).Scan(&locked); err != nil || !locked {
+		return err
+	}
+	var src session.ObjectRef
+	var cid string
+	err = tx.QueryRow(ctx, heldSource, uid, key).Scan(&src.URI, &src.Generation, &cid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if ok, e := s.permitsHeld(ctx, a, cid); e != nil || !ok {
+		return e
+	}
+	dst, err := copier.CopyHeld(ctx, a, key, src)
+	if err != nil {
+		return err
+	}
+	// Keep ready_at=infinity. The existing allowance release owns that decision.
+	// A crash before this write retries the same destination under the purge key.
+	_, err = tx.Exec(ctx, `UPDATE session_chunks SET object_uri=$3,object_generation=$4,allowance_deadline=NULL,
+ metadata=COALESCE(metadata,'{}')||'{"held_copy":true}'::jsonb WHERE uid=$1 AND chunk_key=$2`, uid, key, dst.URI, dst.Generation)
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // HeldCursor belongs to a single worker loop. A refused or unavailable owner

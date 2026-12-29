@@ -9,7 +9,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/recording"
+	projection "github.com/BasedHardware/omi/backend-go/internal/recording"
 	"github.com/BasedHardware/omi/backend-go/internal/recording/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	sessionrules "github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -17,7 +17,7 @@ import (
 
 // ApplyRecordingFact runs inside queue.Tenant. Privacy purge takes the exclusive
 // side of this lock, so a prefetched document cannot recreate a purged span.
-func (s *Store) ApplyRecordingFact(ctx context.Context, a queue.Admitting, span recording.SpanID, f recording.Fact) error {
+func (s *Store) ApplyRecordingFact(ctx context.Context, a queue.Admitting, span projection.SpanID, f projection.Fact) error {
 	if err := a.Err(); err != nil {
 		return err
 	}
@@ -45,7 +45,7 @@ func (s *Store) ApplyRecordingFact(ctx context.Context, a queue.Admitting, span 
 	})
 }
 
-func foldRecording(ctx context.Context, tx pgx.Tx, uid string, span recording.SpanID, f recording.Fact) error {
+func foldRecording(ctx context.Context, tx pgx.Tx, uid string, span projection.SpanID, f projection.Fact) error {
 	// Serialize even the first two observations of a span.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))`, uid, span); err != nil {
 		return err
@@ -83,7 +83,7 @@ func (s *Store) observePublication(ctx context.Context, a queue.Admitting, row s
 	call, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	fact := rules.Fact{CaptureStart: row.CaptureStart, CaptureEnd: row.CaptureEnd, Session: row.ID, Engine: "go", State: state, At: at, PartsRev: row.Revision, WordsRev: at.UnixMicro()}
-	if err := s.ApplyRecordingFact(call, a, recording.SpanID(row.ConversationID), fact); err != nil {
+	if err := s.ApplyRecordingFact(call, a, projection.SpanID(row.ConversationID), fact); err != nil {
 		s.RecordingFailure()
 	}
 }

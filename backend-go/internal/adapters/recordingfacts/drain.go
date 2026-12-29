@@ -72,21 +72,30 @@ func (d *Drain) apply(ctx context.Context, item docstore.ScanRow) error {
 	fact := recording.Fact{ID: recording.FactID(id), State: rules.State(state), At: item.UpdateTime, Engine: engine, Origin: rules.OriginID(origin), WordsRev: item.UpdateTime.UnixMicro()}
 	return d.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		a := sc.Admitting()
-		// Read the current fact and deletion marker inside the tenant fence. A
-		// Firestore retry may call Deliver again, always with the same receipt.
+		// Keep the SQL call outside Firestore's retryable callbacks. The queue
+		// fence spans all three steps and SQL rechecks conversation purges.
+		var present, deleted bool
+		err := d.Docs.FencedRead(ctx, a, uid, func(tx *docstore.Tx) error {
+			version, readErr := tx.GetVersion(ref, &struct{}{})
+			present = version.Equal(item.UpdateTime)
+			if readErr != nil || !present {
+				return readErr
+			}
+			deleted, readErr = tx.Get(tombstone, &struct{}{})
+			return readErr
+		})
+		if err != nil || !present {
+			return err
+		}
+		if !deleted && expires.After(d.Clock.Now()) {
+			if err := recording.Deliver(ctx, d.Store, a, recording.SpanID(cid), fact); err != nil {
+				return err
+			}
+		}
 		return d.Docs.Fenced(ctx, a, uid, func(tx *docstore.Tx) error {
 			version, err := tx.GetVersion(ref, &struct{}{})
 			if err != nil || !version.Equal(item.UpdateTime) {
 				return err
-			}
-			deleted, err := tx.Get(tombstone, &struct{}{})
-			if err != nil {
-				return err
-			}
-			if !deleted && expires.After(d.Clock.Now()) {
-				if err := recording.Deliver(ctx, d.Store, a, recording.SpanID(cid), fact); err != nil {
-					return err
-				}
 			}
 			return tx.DeleteAtVersion(ref, version)
 		})
