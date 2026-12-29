@@ -1,7 +1,7 @@
 # CV1 weak-RF qualification
 
-Draft only. Keep 3.0.27 on hold. Do not publish, enqueue or flash a customer
-device. Use an empty bench card and synthetic numbered 20 ms frames.
+Use a lab device with a working, empty card. Keep the overlays out of release
+builds. These trials do not qualify changes to audio storage or delivery.
 
 ## Build
 
@@ -15,7 +15,7 @@ app=$PWD
 out=$(mktemp -d "${TMPDIR:-/tmp}/cv1-rf.XXXXXX")
 cd "$NCS"
 export ZEPHYR_BASE="$NCS/zephyr"
-for v in control phy-1m param-timeout-1500 param-timeout-2000 celt-24k; do
+for v in control param-timeout-1500 param-timeout-2000 celt-24k; do
     tag=${v#param-timeout-}
     extra="$out/$v.conf"
     printf 'CONFIG_BT_DIS_FW_REV_STR="3.0.28+%s"\n' "$tag" > "$extra"
@@ -25,7 +25,7 @@ for v in control phy-1m param-timeout-1500 param-timeout-2000 celt-24k; do
     west build -b omi/nrf5340/cpuapp "$app" --sysbuild -d "$out/$v" -p always \
         -o="-j${OMI_HEAVY_CPUS:-2}" -- -DBOARD_ROOT="$(dirname "$app")" \
         -Domi_CONF_FILE="$app/omi.conf" -Domi_EXTRA_CONF_FILE="$extra"
-    grep -E 'BT_DIS_FW_REV_STR|IMGTOOL_SIGN_VERSION|PHY_UPDATE|PREFER_PHY|PARAM_UPDATE_TIMEOUT|PREF_TIMEOUT|OPUS_BITRATE' \
+    grep -E 'BT_DIS_FW_REV_STR|IMGTOOL_SIGN_VERSION|PARAM_UPDATE_TIMEOUT|PREF_TIMEOUT|OPUS_BITRATE' \
         "$out/$v/omi/zephyr/.config"
 done
 echo "$out"
@@ -45,24 +45,15 @@ distance, orientation, battery voltage, audio, SD contents and phone fixed.
 Use the jig for current. Record mean and peaks over equal windows after warm-up
 for idle, live capture and concurrent backlog drain. Compare control with
 the pre-change build for SD writes and current under healthy streaming.
-The control link left only 192 bytes of unallocated application RAM. Measure
-stack high-water marks for the pusher and BLE worker during concurrent sync,
-repeated stalls and shutdown. Hold on overflow or inadequate stack headroom.
+Check the linker report and measure stack high-water
+marks under concurrent streaming and sync, repeated stalls and shutdown.
+Verify that new recordings survive disconnect and read back intact. Replaying
+older records alone does not establish that the card can store new audio.
 
-* **Capture** — With live persistence enabled, fade for 3 s and recover, then
-  fade through the negotiated timeout and reconnect. Repeat during backlog
-  drain, CCC withdrawal and mute. Compare decoded phone plus SD ordinals after
-  deduplication. Require zero missing unmuted frames, no muted frames, no
-  failed/ambiguous frame reclaimed, no extra healthy writes and the same 4 s
-  live dirty deadline. Include a failed notify in the host replay.
 * **TX power** — Read telemetry 19B10041 from offset zero at connect and after
   two 10 s samples. Compare signed byte 44 with the current-level HCI response.
   Require a fresh matching value per connection. Treat -128 or a short packet
   as unavailable. Record the network-core build and PHY.
-* **Range** — Use OTA on a covered CV1 pendant. The bare jig near -100 dBm
-  cannot qualify RF range. Verify bytes 36–37 both equal 1 or both equal 2
-  for the intended arm. Log RSSI, distance to first gap, timeouts, recovery
-  and current separately. Exclude runs where the peer chose a different PHY.
 * **Parameters** — Trace first request from connection at 1500/2000 ms versus
   5000 ms. These early requests depart from the usual 5 s recommendation.
   Require phone acceptance, 45–60 ms interval, zero latency and 600 × 10 ms

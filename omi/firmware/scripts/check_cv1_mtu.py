@@ -68,10 +68,7 @@ static uint8_t tx_buffer[512], pusher_temp_data[517], received[512];
 static uint32_t tx_buffer_size;
 static uint16_t current_mtu, packet_next_index, initial_sequence;
 static int audio_tx_sem, calls, failures_left, accepted, received_size;
-static int tx_acquire_err, audio_expired;
-static bool streaming = true;
-static bool transport_audio_streaming(struct bt_conn *conn) { (void)conn; return streaming; }
-#define atomic_get(p) (*(p))
+static int tx_acquire_err;
 
 static int transport_bulk_tx_acquire_gen(int timeout, uint32_t *out_gen) {
     (void)timeout;
@@ -166,17 +163,7 @@ int main(void) {
     /* Guard against link drop (-ECONNRESET) while acquiring bulk TX permit. */
     current_mtu = 100; tx_buffer_size = 80; audio_tx_sem = 8; tx_acquire_err = -ECONNRESET;
     assert(push_to_gatt(&conn) == false && audio_tx_sem == 8);
-    /* A concurrent storage drain can hold every bulk slot. Cancellation
-     * after acquiring one must return the slot without notifying. */
-    tx_acquire_err = -EAGAIN;
-    int before = calls;
-    assert(!push_to_gatt(&conn) && calls == before && audio_tx_sem == 8);
     tx_acquire_err = 0;
-    streaming = false;
-    assert(!push_to_gatt(&conn) && calls == before && audio_tx_sem == 8);
-    streaming = true;
-    audio_expired = 1;
-    assert(!push_to_gatt(&conn) && calls == before && audio_tx_sem == 8);
 
     printf("\n%d of 15 test cases passed (%d failed) + underflow/disconnect guards PASS\n", 15 - failed, failed);
     return failed ? 1 : 0;

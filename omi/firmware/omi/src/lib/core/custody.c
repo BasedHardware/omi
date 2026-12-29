@@ -10,23 +10,18 @@ void omi_live_pack_init(omi_live_pack_t *p, uint8_t *buf, uint16_t capacity)
     p->capacity = capacity;
 }
 
-omi_live_pack_t omi_live_pack_admit(omi_live_pack_t *p, const uint8_t *frame, uint16_t size)
+static void pack_note_frame(omi_live_pack_t *p, bool first_frame, uint32_t session, uint16_t frame_end_index)
 {
-    omi_live_pack_t prior = *p;
-    p->record_session = 0U;
-    p->buf[p->offset++] = (uint8_t) size;
-    memcpy(p->buf + p->offset, frame, size);
-    p->offset += size;
-    return prior;
-}
-
-void omi_live_pack_resolve(omi_live_pack_t *p, omi_live_pack_t prior, uint32_t session, uint16_t boundary)
-{
-    if (!prior.invalidate_next && (prior.offset == 0U || prior.record_session == session)) {
-        p->record_session = session;
-    }
+    uint32_t effective = p->invalidate_next ? 0U : session;
     p->invalidate_next = false;
-    p->record_boundary = boundary;
+
+    if (first_frame) {
+        p->record_session = effective;
+    } else if (effective != p->record_session) {
+        p->record_session = 0U;
+    }
+
+    p->record_boundary = frame_end_index;
 }
 
 /* A record always keeps its last byte zero: the app-side parser stops when a
@@ -69,8 +64,11 @@ bool omi_live_pack_frame(omi_live_pack_t *p,
         produced = true;
     }
 
-    omi_live_pack_t prior = omi_live_pack_admit(p, frame, frame_size);
-    omi_live_pack_resolve(p, prior, session, frame_end_index);
+    bool first_frame = (p->offset == 0U);
+    p->buf[p->offset] = (uint8_t) frame_size;
+    memcpy(p->buf + p->offset + 1U, frame, frame_size);
+    p->offset += (uint16_t) entry;
+    pack_note_frame(p, first_frame, session, frame_end_index);
 
     if (p->offset == limit && !produced) {
         pack_emit(p, out_record, out_session, out_boundary);

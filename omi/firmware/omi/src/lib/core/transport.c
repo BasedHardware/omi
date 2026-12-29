@@ -1605,11 +1605,11 @@ static struct bt_conn_cb _callback_references = {
 static void update_phy(struct bt_conn *conn)
 {
     int err = 0;
-    const uint8_t phy = IS_ENABLED(CONFIG_OMI_PREFER_PHY_1M) ? BT_GAP_LE_PHY_1M : BT_GAP_LE_PHY_2M;
+    // Prefer 2M PHY for higher throughput
     const struct bt_conn_le_phy_param preferred_phy = {
         .options = BT_CONN_LE_PHY_OPT_NONE,
-        .pref_rx_phy = phy,
-        .pref_tx_phy = phy,
+        .pref_rx_phy = BT_GAP_LE_PHY_2M,
+        .pref_tx_phy = BT_GAP_LE_PHY_2M,
     };
 
     LOG_INF("Requesting PHY update...");
@@ -1791,7 +1791,7 @@ static bool write_to_tx_queue(uint8_t *data, size_t size, uint32_t frame)
     monitor_inc_tx_queue_write();
 #endif
 
-    if (size == 0U || size > CODEC_OUTPUT_MAX_BYTES) {
+    if (size > CODEC_OUTPUT_MAX_BYTES) {
         omi_diagnostics_inc_ble_tx_drop();
         return false;
     }
@@ -1816,17 +1816,21 @@ static bool write_to_tx_queue(uint8_t *data, size_t size, uint32_t frame)
     }
 }
 
-/* Storage owns the dequeued frame, including during a blocked notify.
- * The BLE worker gets a separate copy and cannot delay reuse of this slot. */
-static uint8_t storage_frame[sizeof(tx_buffer)];
-static uint32_t storage_frame_size;
-
-static bool read_from_tx_queue(void)
+static bool read_from_tx_queue()
 {
-    if (ring_buf_get(&ring_buf, storage_frame, sizeof(storage_frame)) != sizeof(storage_frame)) {
+
+    // Read from ring buffer
+    // memset(tx_buffer, 0, sizeof(tx_buffer));
+    uint32_t package_size = CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE;
+    tx_buffer_size = ring_buf_get(&ring_buf, tx_buffer, package_size); // It always fits completely or not at all
+    if (tx_buffer_size != package_size) {
+        // LOG_ERR("Failed to read from ring buffer. not enough data %d", tx_buffer_size);
         return false;
     }
-    storage_frame_size = sys_get_le16(storage_frame);
+
+    // Adjust size
+    tx_buffer_size = tx_buffer[0] + (tx_buffer[1] << 8);
+
     return true;
 }
 
@@ -1928,8 +1932,6 @@ bool transport_audio_streaming(struct bt_conn *conn)
            bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
 }
 
-static atomic_t audio_expired;
-
 static bool push_to_gatt(struct bt_conn *conn)
 {
     uint8_t *buffer = tx_buffer + RING_BUFFER_HEADER_SIZE;
@@ -1949,7 +1951,7 @@ static bool push_to_gatt(struct bt_conn *conn)
         // Wait for a bulk TX permit; returns -ECONNRESET immediately if the
         // link drops so pusher never hangs holding a bt_conn reference.
         uint32_t tx_gen = 0U;
-        if (transport_bulk_tx_acquire_gen(K_MSEC(80), &tx_gen) != 0) {
+        if (transport_bulk_tx_acquire_gen(K_FOREVER, &tx_gen) != 0) {
             return false;
         }
 
@@ -1974,10 +1976,6 @@ static bool push_to_gatt(struct bt_conn *conn)
                 .func = on_audio_tx_done,
                 .user_data = (void *) (uintptr_t) tx_gen,
             };
-            if (!transport_audio_streaming(conn) || atomic_get(&audio_expired)) {
-                transport_bulk_tx_release_gen(tx_gen);
-                return false;
-            }
             int err = bt_gatt_notify_cb(conn, &params);
 #ifdef CONFIG_OMI_ENABLE_MONITOR
             monitor_inc_gatt_notify();
@@ -2066,81 +2064,65 @@ static void storage_pack_drain(void)
     }
 }
 
-/* Reserve the frame in the SD pack before handing a copy to BLE. Only
- * the pusher can flush it. Until resolved, the record has no live proof. */
-static omi_live_pack_t storage_admit(void)
+static void write_to_storage(uint32_t session, uint16_t boundary)
 {
     storage_pack_init();
-    if (live_pack.offset + 1U + storage_frame_size >= live_pack.capacity) {
-        storage_pack_drain();
-    }
-    return omi_live_pack_admit(&live_pack, storage_frame + RING_BUFFER_HEADER_SIZE, storage_frame_size);
-}
 
-static void storage_resolve(omi_live_pack_t prior, uint32_t session, uint16_t boundary)
-{
-    omi_live_pack_resolve(&live_pack, prior, session, boundary);
-    if (live_pack.offset == live_pack.capacity - 1U) {
-        storage_pack_drain();
+    uint32_t record_session;
+    uint16_t record_boundary;
+    if (omi_live_pack_frame(&live_pack,
+                            tx_buffer + RING_BUFFER_HEADER_SIZE,
+                            (uint16_t) tx_buffer_size,
+                            session,
+                            boundary,
+                            storage_record_buf,
+                            &record_session,
+                            &record_boundary)) {
+        storage_submit_record(record_session, record_boundary);
     }
+
     last_pack_activity_ms = k_uptime_get();
+    last_pack_session = session;
+
 #ifdef CONFIG_OMI_ENABLE_MONITOR
     monitor_inc_storage_write();
 #endif
 }
-
-BUILD_ASSERT(CODEC_OUTPUT_MAX_BYTES <= UINT8_MAX && CODEC_OUTPUT_MAX_BYTES + 2 <= MAX_WRITE_SIZE,
-             "An encoded frame must fit a terminated storage record");
 #endif
 
-/* One borrowed BLE slot. Only the worker touches packet_next_index while
- * outstanding. A late completion releases the slot but never proves custody
- * for this or a later frame. Keep the worker off the system workqueue. */
-static K_SEM_DEFINE(audio_request, 0, 1);
-static K_SEM_DEFINE(audio_done, 0, 1);
-static struct bt_conn *audio_conn;
-static bool audio_sent;
-static bool audio_outstanding;
+#define MAX_FILES 10
+#define MAX_AUDIO_FILE_SIZE 300000
 
-static void audio_worker(void *a, void *b, void *c)
+void test_pusher(void)
 {
-    ARG_UNUSED(a);
-    ARG_UNUSED(b);
-    ARG_UNUSED(c);
-    for (;;) {
-        k_sem_take(&audio_request, K_FOREVER);
-        audio_sent = push_to_gatt(audio_conn);
-        bt_conn_unref(audio_conn);
-        k_sem_give(&audio_done);
+    uint32_t runs_count = 0;
+    while (1) {
+        k_sleep(K_MSEC(1));
+        struct bt_conn *conn = current_connection;
+        if (conn) {
+            conn = bt_conn_ref(conn);
+        }
+        bool valid = true;
+        if (current_mtu < MINIMAL_PACKET_SIZE) {
+            valid = false;
+        } else if (!conn) {
+            valid = false;
+        } else if (runs_count % 100 == 0) {
+            valid = bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY); // Check if subscribed
+        }
+        if (valid) {
+            // Expected 100 packages per seconds
+            bool sent = push_to_gatt(conn);
+            if (!sent) {
+                // k_sleep(K_MSEC(50));
+            }
+        }
+        if (conn) {
+            bt_conn_unref(conn);
+        }
+        runs_count++;
+        k_yield();
     }
-}
-
-K_THREAD_DEFINE(audio_thread, 3072, audio_worker, NULL, NULL, NULL, 7, 0, 0);
-
-static bool send_storage_frame(struct bt_conn *conn, uint16_t *boundary)
-{
-    if (audio_outstanding && k_sem_take(&audio_done, K_NO_WAIT) != 0) {
-        omi_diagnostics_inc_ble_tx_drop();
-        return false;
-    }
-    audio_outstanding = true;
-    atomic_clear(&audio_expired);
-    audio_conn = bt_conn_ref(conn);
-    tx_buffer_size = storage_frame_size;
-    memcpy(tx_buffer, storage_frame, RING_BUFFER_HEADER_SIZE + storage_frame_size);
-    k_sem_give(&audio_request);
-
-    /* Allow transient contention with backlog drain. Once eight frames
-     * accumulate, spend less than one 20 ms capture period per decision. */
-    bool behind = ring_buf_size_get(&ring_buf) >= 8U * sizeof(storage_frame);
-    if (k_sem_take(&audio_done, K_MSEC(behind ? 10 : 100)) != 0) {
-        atomic_set(&audio_expired, 1);
-        omi_diagnostics_inc_ble_tx_drop();
-        return false;
-    }
-    audio_outstanding = false;
-    *boundary = packet_next_index;
-    return audio_sent && transport_audio_streaming(conn);
 }
 
 #define STORAGE_PACK_IDLE_FLUSH_MS 1000
@@ -2155,60 +2137,6 @@ void transport_flush_storage_pack(void)
     atomic_set(&storage_pack_flush_req, 1);
     k_sem_give(&tx_queue_sem);
     (void) k_sem_take(&storage_pack_flushed_sem, K_MSEC(500));
-#endif
-}
-
-static void push_storage_frame(struct bt_conn *conn)
-{
-    bool is_subscribed = false;
-    if (conn && current_mtu >= MINIMAL_PACKET_SIZE) {
-        is_subscribed = bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
-    }
-
-#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
-    uint32_t session_before = storage_live_session();
-    if (session_before != last_pack_session) {
-        storage_pack_init();
-        storage_pack_drain();
-        last_pack_session = session_before;
-    }
-    bool capture = capture_mute_should_capture();
-    bool admit = capture && (is_subscribed ? session_before != 0U : is_sd_on());
-    omi_live_pack_t prior = {0};
-    if (admit) {
-        prior = storage_admit();
-    }
-#endif
-    uint16_t boundary = 0;
-    bool sent = is_subscribed && capture_mute_should_capture() && send_storage_frame(conn, &boundary);
-    button_audio_frame(conn, sys_get_le32(storage_frame + 2), sent, boundary);
-#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
-    uint32_t session_after = storage_live_session();
-    if (!capture || !capture_mute_should_capture()) {
-        if (admit) {
-            live_pack = prior;
-        }
-    } else if (admit) {
-        storage_full_warned = false;
-        storage_resolve(prior, sent && session_before == session_after ? session_before : 0U, boundary);
-    } else if (is_subscribed && session_after != 0U) {
-        /* Live persistence started during TX. Never credit the new session. */
-        storage_resolve(storage_admit(), 0U, 0U);
-    } else if (!sent) {
-        storage_pack_init();
-        live_pack.invalidate_next = true;
-        if (!is_subscribed) {
-            atomic_inc(&omi_live_persist_frames_dropped);
-            if (!storage_full_warned) {
-                LOG_WRN("Offline storage unavailable");
-                storage_full_warned = true;
-            }
-        }
-    }
-#else
-    if (conn && !is_subscribed) {
-        k_sleep(K_MSEC(10));
-    }
 #endif
 }
 
@@ -2234,7 +2162,68 @@ void pusher(void)
         while (read_from_tx_queue()) {
             omi_wdog_supervisor_beat(OMI_WDOG_SUBSYS_PUSHER);
             struct bt_conn *conn = get_current_connection_ref();
-            push_storage_frame(conn);
+            bool is_subscribed = false;
+            if (conn && current_mtu >= MINIMAL_PACKET_SIZE) {
+                is_subscribed = bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
+            }
+
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+            uint32_t session_before = storage_live_session();
+#endif
+
+            bool sent = false;
+            /* Issue #5054: a mute also stops frames already queued from reaching the phone. */
+            if (conn && is_subscribed && capture_mute_should_capture()) {
+                sent = push_to_gatt(conn);
+            }
+
+            button_audio_frame(conn, sys_get_le32(tx_buffer + 2), sent, packet_next_index);
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+            uint32_t live_session = storage_live_session();
+            if (live_session != last_pack_session) {
+                storage_pack_init();
+                storage_pack_drain();
+                last_pack_session = live_session;
+            }
+
+            /* Issue #5054: muted packets are dropped, not stored, even offline. */
+            if (!capture_mute_should_capture()) {
+                if (conn) {
+                    bt_conn_unref(conn);
+                }
+                continue;
+            }
+
+            if (conn && is_subscribed) {
+                if (live_session != 0U) {
+                    uint32_t frame_session = (sent && session_before == live_session) ? live_session : 0U;
+                    write_to_storage(frame_session, packet_next_index);
+                } else if (session_before != 0U) {
+                    write_to_storage(0U, packet_next_index);
+                } else if (!sent) {
+                    storage_pack_init();
+                    live_pack.invalidate_next = true;
+                }
+            } else {
+                if (is_sd_on()) {
+                    storage_full_warned = false;
+                    write_to_storage(0U, packet_next_index);
+                } else {
+                    storage_pack_init();
+                    live_pack.invalidate_next = true;
+                    atomic_inc(&omi_live_persist_frames_dropped);
+                    if (!storage_full_warned) {
+                        LOG_WRN("Offline storage unavailable");
+                        storage_full_warned = true;
+                    }
+                }
+            }
+#else
+            if (conn && !is_subscribed) {
+                k_sleep(K_MSEC(10));
+            }
+#endif
+
             if (conn) {
                 bt_conn_unref(conn);
             }
@@ -2264,7 +2253,7 @@ void pusher(void)
         bool persist_tail = (drain_session != 0U) || !drain_subscribed;
         while (persist_tail && read_from_tx_queue()) {
             if (capture_mute_should_capture()) {
-                storage_resolve(storage_admit(), 0U, 0U);
+                write_to_storage(0U, packet_next_index);
             }
         }
     }
@@ -2348,7 +2337,6 @@ int transport_off()
 
     // Stop pusher thread when transport is turned off
     atomic_set(&pusher_stop_flag, 1);
-    atomic_set(&audio_expired, 1);
     k_sem_give(&tx_queue_sem);
     int ret = k_thread_join(&pusher_thread, K_MSEC(500));
     if (ret != 0) {

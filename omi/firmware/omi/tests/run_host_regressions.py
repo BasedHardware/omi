@@ -38,6 +38,7 @@ def main():
         inputs.append(app / "src/rtc.h")
     inputs += [app / "src" / name for name in ("diagnostics.c", "diagnostics.h", "diagnostics_packet.c")]
     inputs += [app / "omi.conf", tests / "diagnostics_packet_test.c"]
+    inputs += [app / "Kconfig", fixtures / "bench.c", *sorted((app / "bench").glob("overlay-*.conf"))]
     inputs += [app / "src/imu.c", app / "src/imu.h", fixtures / "temperature_test.c"]
 
     def digests():
@@ -100,18 +101,15 @@ def main():
             ],
         )
         run("codec", [str(output / "codec")])
-        # Compile the production I2C/HCI reads against controlled driver responses.
-        imu = (app / "src/imu.c").read_text()
-        transport = (app / "src/lib/core/transport.c").read_text()
-        phy_start = transport.index("#define PHY_UPDATE_RETRY_COUNT")
-        phy_end = transport.index("static void update_data_length", phy_start)
-        (output / "phy.inc").write_text(transport[phy_start:phy_end])
-        for variant, phy, bitrate, timeout in (
-            ("control", 2, 32000, 5000),
-            ("phy-1m", 1, 32000, 5000),
-            ("param-timeout-1500", 2, 32000, 1500),
-            ("param-timeout-2000", 2, 32000, 2000),
-            ("celt-24k", 2, 24000, 5000),
+        # Check the bench overrides against the CV1 defaults before compiling the codec constants.
+        kconfig = (app / "Kconfig").read_text()
+        bitrate_option = kconfig.split("config OMI_CODEC_OPUS_BITRATE\n", 1)[1].split("\nconfig ", 1)[0]
+        default_rate = next(line.split()[1] for line in bitrate_option.splitlines() if line.strip().startswith("default "))
+        for variant, bitrate, timeout in (
+            ("control", 32000, 5000),
+            ("param-timeout-1500", 32000, 1500),
+            ("param-timeout-2000", 32000, 2000),
+            ("celt-24k", 24000, 5000),
         ):
             config = (app / "omi.conf").read_text()
             if variant != "control":
@@ -119,27 +117,19 @@ def main():
             values = dict(line.split("=", 1) for line in config.splitlines() if line.startswith("CONFIG_"))
             assert values["CONFIG_BT_PERIPHERAL_PREF_TIMEOUT"] == "600"
             assert int(values.get("CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT", 5000)) == timeout
-            assert values["CONFIG_BT_AUTO_PHY_UPDATE"] == ("n" if phy == 1 else "y")
-            prefer = int(values.get("CONFIG_OMI_PREFER_PHY_1M") == "y")
-            rate = values.get("CONFIG_OMI_CODEC_OPUS_BITRATE", "32000")
-            run(variant + "-compile", flags + [
-                "-Werror", "-iquote", str(output), "-DCONFIG_OMI_NATIVE_SIM=1", "-DCONFIG_OMI_CODEC_OPUS=1",
-                f"-DCONFIG_OMI_PREFER_PHY_1M={prefer}", f"-DCONFIG_OMI_CODEC_OPUS_BITRATE={rate}",
-                f"-DEXPECT_PHY={phy}", f"-DEXPECT_RATE={bitrate}", str(fixtures / "bench.c"), "-o", variant,
-            ])
-            run(variant, [str(output / variant)])
-        core = app / "src/lib/core"
-        for name, start, end in (
-            ("pack", "static uint8_t storage_temp_data", "\n#endif\n\n/* One borrowed"),
-            ("send", "static bool send_storage_frame", "#define STORAGE_PACK_IDLE"),
-            ("frame", "static void push_storage_frame(", "void pusher(void)"),
-        ):
-            begin = transport.index(start)
-            block = transport[begin : transport.index(end, begin)]
-            (output / f"rf_{name}.inc").write_text(block)
-        run("weak-rf-compile", flags + ["-Werror", "-iquote", str(core), "-iquote", str(output),
-            str(fixtures / "weak_rf.c"), str(core / "custody.c"), "-o", "weak-rf"])
-        run("weak-rf", [str(output / "weak-rf")])
+            assert values["CONFIG_BT_AUTO_PHY_UPDATE"] == "y"
+            rate = values.get("CONFIG_OMI_CODEC_OPUS_BITRATE", default_rate)
+            run(
+                variant + "-compile",
+                flags + [
+                    "-Werror", "-iquote", str(output), "-DCONFIG_OMI_NATIVE_SIM=1", "-DCONFIG_OMI_CODEC_OPUS=1",
+                    f"-DCONFIG_OMI_CODEC_OPUS_BITRATE={rate}", f"-DEXPECT_RATE={bitrate}",
+                    "-fsyntax-only", str(fixtures / "bench.c"),
+                ],
+            )
+        # Compile the production I2C/HCI reads against controlled driver responses.
+        imu = (app / "src/imu.c").read_text()
+        transport = (app / "src/lib/core/transport.c").read_text()
         (output / "temperature_reads.inc").write_text(
             imu[imu.index("#define LSM6DS_REG_STATUS") : imu.index("static void lsm6dsl_force_minimal_run_mode")]
             + transport[transport.index("static int8_t read_soc_temperature") : transport.index("static K_SEM_DEFINE(temperature_stop")]

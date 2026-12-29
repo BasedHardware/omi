@@ -60,11 +60,6 @@ typedef struct {
 
 void omi_live_pack_init(omi_live_pack_t *p, uint8_t *buf, uint16_t capacity);
 
-/* Caller ensures room for the entry and terminator. Restore the returned
- * state to cancel on mute, or resolve before admitting another frame. */
-omi_live_pack_t omi_live_pack_admit(omi_live_pack_t *p, const uint8_t *frame, uint16_t size);
-void omi_live_pack_resolve(omi_live_pack_t *p, omi_live_pack_t prior, uint32_t session, uint16_t boundary);
-
 bool omi_live_pack_frame(omi_live_pack_t *p,
                          const uint8_t *frame,
                          uint16_t frame_size,
