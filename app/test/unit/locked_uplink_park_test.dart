@@ -1181,6 +1181,34 @@ void main() {
       expect(world.controller.systemSurfaceBatchCapture, isFalse);
     });
 
+    for (final seconds in [35, 120, 4 * 3600]) {
+      test('park for $seconds seconds scopes the next listen identity to the conversation window', () async {
+        final original = world.controller.activeRecordingId;
+        expect(original, isNotNull);
+        await lockAndPark();
+        await world.elapse(Duration(seconds: seconds));
+        final sockets = world.sockets.length;
+        world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+        await world.elapse(const Duration(seconds: 2));
+        expect(world.sockets.length, sockets + 1);
+        expect(world.socketRecordingIds.last, isNotNull);
+        expect(world.socketRecordingIds.last, seconds < 120 ? equals(original) : isNot(original));
+        expect(world.socketRecordingIds.last, world.controller.activeRecordingId);
+        expect(link.openAudioSubscriptions, 1);
+      });
+    }
+
+    test('longer conversation timeout keeps the live identity across a short park', () async {
+      SharedPreferencesUtil().conversationSilenceDuration = 300;
+      addTearDown(() => SharedPreferencesUtil().conversationSilenceDuration = 120);
+      final original = world.controller.activeRecordingId;
+      await lockAndPark();
+      await world.elapse(const Duration(seconds: 180));
+      world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+      await world.elapse(const Duration(seconds: 2));
+      expect(world.socketRecordingIds.last, original);
+    });
+
     test('resume unparks, reconnects and uploads the parked tail', () async {
       await lockAndPark();
       final sockets = world.sockets.length;

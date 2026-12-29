@@ -445,6 +445,7 @@ class CaptureController extends ChangeNotifier
   Timer? _keepAliveTimer;
   final _liveRecovery = _LiveRecoveryState();
   late final _lockedPark = _newLockedUplinkPark();
+  ({String id, DateTime at})? _parkedRecording;
 
   /// One closure per controller, so an unpark clears only the hold this controller installed.
   late final bool Function() _parkedUplinkBacklogHold = _parkHoldsHistoricalUploads;
@@ -5183,6 +5184,7 @@ class CaptureController extends ChangeNotifier
       : switch (stage) {
           UpdateRecordingDeviceStage() => Future.sync(() => _updateRecordingDeviceBody(stage.device)),
           ReconnectObservationStage() => Future.sync(() => _recordingTelemetry.reconnectOutcome(stage.outcome)),
+          BindUnparkedRecordingStage() => _bindUnparkedRecording(stage.previousId),
           ResolveDeviceMuteStage() => _resolveDeviceMute(),
           StartDeviceSessionStage() => _startDeviceSessionBody(
               deviceRequested: stage.deviceRequested,

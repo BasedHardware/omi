@@ -397,8 +397,12 @@ class NativeRecordingIntake {
           if (await meta.length() > _maxStampBytes) continue;
           stamp = jsonDecode(await meta.readAsString()) as Map;
           if (stamp['uid'] != uid) continue;
-          recording = stamp['recordingSessionId'] as String;
-          if (recording.isEmpty) continue;
+          // Only an explicit post-handoff stamp permits time-based binding.
+          // Missing or malformed legacy metadata remains unclaimed.
+          if (stamp['postHandoff'] != true || stamp.containsKey('recordingSessionId')) {
+            recording = stamp['recordingSessionId'] as String;
+            if (recording.isEmpty) continue;
+          }
         } catch (_) {
           continue; // Never assign an unstamped native cut to the current login.
         }
@@ -525,7 +529,9 @@ class NativeRecordingIntake {
 Future<bool> finishInterruptedPublication(File file) async {
   if ((!Platform.isAndroid && !Platform.isLinux) ||
       file.parent.path != (await getApplicationDocumentsDirectory()).path ||
-      !file.path.endsWith('.bin')) return false;
+      !file.path.endsWith('.bin')) {
+    return false;
+  }
   final hold = File('${file.path}.hold');
   Future<bool> ready() async =>
       !recordingPublicationActive(file.path) &&
