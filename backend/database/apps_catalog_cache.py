@@ -10,12 +10,14 @@ always clears both. Every helper fails open (errors are logged, readers fall bac
 import base64
 import json
 import zlib
+from uuid import uuid4
 from typing import Any, Dict, List, Optional, Union, cast
 
 from database import redis_db
 from database.redis_db import PUBLIC_APPROVED_APPS_CACHE_KEY, try_catch_decorator
 
 PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY = 'cache:public_approved_apps:v3:zlib'
+_CATALOG_GENERATION = 'cache:public_approved_apps:generation'
 _ZLIB_JSON_MAGIC = b'omi-zlib-json:1:'
 
 
@@ -50,7 +52,17 @@ def set_public_approved_apps_cache(apps: List[Dict[str, Any]], ttl: int) -> None
 
 
 @try_catch_decorator
+def public_catalog_generation() -> bytes:
+    """An empty generation predates the first invalidation. None means Redis is unavailable."""
+    return redis_db.request_deadline_redis_client().get(_CATALOG_GENERATION) or b''
+
+
+@try_catch_decorator
 def delete_public_approved_apps_cache() -> None:
     """Drop the compressed catalog and the legacy JSON entry older revisions still read."""
     legacy_key = base64.b64encode(PUBLIC_APPROVED_APPS_CACHE_KEY.encode('utf-8')).decode('utf-8')
-    redis_db.r.delete(PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY, f'cache:{legacy_key}')
+    # A process can miss pub/sub or be halfway through a fill when the write commits.
+    with redis_db.r.pipeline() as pipe:
+        pipe.delete(PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY, f'cache:{legacy_key}')
+        pipe.set(_CATALOG_GENERATION, uuid4().hex)
+        pipe.execute()

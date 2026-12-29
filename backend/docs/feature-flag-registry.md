@@ -868,6 +868,7 @@ and an explicit empty literal renders as `''`.
 | `PROJECTION_DRAIN_LIVE_TARGET_BACKOFF` | Default on; only off disables zero-progress awaiting-live-target owner drain backoff capped at 300 seconds | backend | env | open | — | — | — | — | keep | keep | — | omi-pipeline |
 | `PROJECTION_DRAIN_PRIVACY_BACKOFF` | Default on; defer zero-progress privacy-blocked owner drains until TTL expiry or a head result row change | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `PROJECTION_PRIVACY_REFUSAL_RESUME` | Default on; retry a projection after its hinted privacy refusal no longer applies, using fenced replay for stored refusals | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
+| `PUBLIC_APPS_VIEW_CACHE_ENABLED` | Default on. Reuse the validated public app catalog for up to ten minutes and check creator deletion separately on each request. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `PUSHER_ABANDON_EVICTED_TOKENS` | On unless off; capacity-evicted pusher drains attest token abandonment only after worker and executor settlement | backend | env | open | — | — | on (pusher (chart)); {value: 'on', category: ops_kill} (gke/pusher) | — | keep | keep | — | two-lane lead |
 | `PUSHER_AUDIO_FILE_INCREMENTAL_ENABLED` | Default on; refresh the live pusher audio_files projection from exact uploaded-object metadata between full prefix rebuilds; 0 restores per-flush listing | backend | env | open | — | — | — | — | keep | keep | — | planscost |
 | `PUSHER_CLOSE_REFRESH_RETRY_ENABLED` | Default on; run a failed closing playback refresh again up to three times over about four minutes | backend | env | open | — | — | — | — | keep | keep | — | Goal: Margin |
@@ -2072,6 +2073,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `PROJECTION_DRAIN_LIVE_TARGET_BACKOFF` — Default on; only off disables zero-progress awaiting-live-target owner drain backoff capped at 300 seconds (fail: open)
 - `PROJECTION_DRAIN_PRIVACY_BACKOFF` — Default on; defer zero-progress privacy-blocked owner drains until TTL expiry or a head result row change (fail: open)
 - `PROJECTION_PRIVACY_REFUSAL_RESUME` — Default on; retry a projection after its hinted privacy refusal no longer applies, using fenced replay for stored refusals (fail: open)
+- `PUBLIC_APPS_VIEW_CACHE_ENABLED` — Default on. Reuse the validated public app catalog for up to ten minutes and check creator deletion separately on each request. (fail: open)
 - `PUSHER_AUDIO_FILE_INCREMENTAL_ENABLED` — Default on; refresh the live pusher audio_files projection from exact uploaded-object metadata between full prefix rebuilds; 0 restores per-flush listing (fail: open)
 - `PUSHER_CLOSE_REFRESH_RETRY_ENABLED` — Default on; run a failed closing playback refresh again up to three times over about four minutes (fail: open)
 - `PUSHER_PROJECTION_DEBT_DURABLE_ENABLED` — Default on; persist playback recovery debt at original archive commit and exhausted pusher projection handoff (fail: open)

@@ -246,9 +246,9 @@ def invalidate_public_approved_apps_cache() -> None:
     """Drop the catalog and the list views built from it here, in Redis, and on every other instance."""
     keys = [PUBLIC_APPROVED_APPS_CACHE_KEY, *PUBLIC_APPROVED_APPS_REVIEW_KEYS]
     memory_cache = get_memory_cache()
+    delete_public_approved_apps_cache()
     for key in keys:
         memory_cache.delete(key)
-    delete_public_approved_apps_cache()
     get_pubsub_manager().publish_invalidation(keys)
 
 

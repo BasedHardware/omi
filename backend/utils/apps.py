@@ -12,6 +12,9 @@ from typing import List, Tuple, Dict, Any, Optional, Set, cast
 import httpx
 from fastapi import HTTPException
 from pydantic import ValidationError
+from config.refactor_modes import default_on
+from database.apps_catalog_cache import public_catalog_generation
+from database.fsr_read_cache import cached_catalog_creators
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
@@ -22,6 +25,7 @@ from database.apps import (
     resolve_marketplace_app,
     username_owner_db,
     PUBLIC_APPROVED_APPS_CACHE_KEY,
+    PUBLIC_APPROVED_APPS_MEMORY_TTL_SECONDS,
     get_private_apps_db,
     get_public_unapproved_apps_db,
     get_public_approved_apps_cached_db,
@@ -134,17 +138,20 @@ def is_app_creator_deletion_blocked(
         return True
 
 
+def _active_creators(owners: set[str]) -> set[str]:
+    if len(owners) == 1:
+        owner = next(iter(owners))
+        return set() if account_deletion_blocks_user_work(owner, fresh=True) else owners
+    return active_creator_ids(owners)
+
+
 def active_app_creator_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Filter current parents against the creator deletion authority."""
     owners = {uid for record in records if isinstance((uid := record.get('uid')), str)}
     if not owners:
         return records
     try:
-        if len(owners) == 1:
-            owner = next(iter(owners))
-            allowed: set[str] = set() if account_deletion_blocks_user_work(owner, fresh=True) else owners
-        else:
-            allowed = active_creator_ids(owners)
+        allowed = _active_creators(owners)
     except Exception as error:
         logger.warning('marketplace deletion authority unavailable type=%s', type(error).__name__)
         return []
@@ -415,12 +422,14 @@ def invalidate_popular_apps_cache() -> None:
     pubsub_manager.publish_invalidation([cache_key])
 
 
+def _current_public_records(ids: list[str]) -> list[dict[str, Any]]:
+    return [app for app in current_app_records(ids) if app.get('approved') is True and is_listable_popular_app(app)]
+
+
 def current_public_apps(hits: list[App], uid: str | None = None) -> list[App]:
     """Reuse order and aggregate metrics only. Rebuild the public response from live documents."""
     by_id = {hit.id: hit for hit in hits}
-    records = current_app_records(list(by_id))
-    public = [app for app in records if app.get('approved') is True and is_listable_popular_app(app)]
-    active = active_app_creator_records(public)
+    active = active_app_creator_records(_current_public_records(list(by_id)))
     views = viewer_projections(active, uid) if uid else [App.reduce_dict(app) for app in active]
     result: list[App] = []
     for view in views:
@@ -734,25 +743,46 @@ def invalidate_approved_apps_cache() -> None:
     invalidate_public_approved_apps_cache()
 
 
+class _PublicCatalog(list[App]):
+    """Validated public parents. Creator eligibility is always checked separately."""
+
+    def __init__(self, generation: bytes | None):
+        super().__init__()
+        self.generation = generation
+
+
+def _visible_catalog_apps(apps: list[App]) -> list[App]:
+    owners = {app.uid for app in apps if app.uid is not None}
+    if not owners:
+        return list(apps)
+    try:
+        allowed = cached_catalog_creators(owners, active_creator_ids if len(owners) > 1 else _active_creators)
+    except Exception as error:
+        logger.warning('marketplace deletion authority unavailable type=%s', type(error).__name__)
+        return []
+    return [app for app in apps if app.uid is None or app.uid in allowed]
+
+
 def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
-    # Use separate cache keys for with/without reviews
     cache_key = f'{PUBLIC_APPROVED_APPS_CACHE_KEY}:reviews={int(include_reviews)}'
     memory_cache = get_memory_cache()
+    reuse = default_on('PUBLIC_APPS_VIEW_CACHE_ENABLED')
 
-    def fetch_and_process() -> List[App]:
-        """Build the listing from the shared catalog (called only once with singleflight).
-
-        The catalog itself stays cached for minutes; this view keeps a 30s TTL so installs and
-        ratings stay as fresh as before.
-        """
+    def fetch_and_process() -> _PublicCatalog:
+        apps = _PublicCatalog(public_catalog_generation() if reuse else None)
         usable_apps = _records_with_ids(get_public_approved_apps_cached_db())
+        if apps.generation is not None:
+            # The shared catalog supplies discovery order only. Validate live parents once,
+            # before enrichment, so we never build a second set of models on a cold miss.
+            ids = list(dict.fromkeys(app['id'] for app in usable_apps if not app.get('disabled')))
+            logger.info('public_catalog_refresh app_ids=%d include_reviews=%s', len(ids), include_reviews)
+            usable_apps = [App.reduce_dict(record) for record in _current_public_records(ids)]
 
         # Process apps (add installs, reviews, etc.)
         app_ids = [app['id'] for app in usable_apps]
         apps_installs = get_apps_installs_count(app_ids)
         apps_reviews = get_apps_reviews(app_ids) if include_reviews else {}
 
-        apps: List[App] = []
         for app in usable_apps:
             if app.get('disabled'):
                 continue
@@ -776,8 +806,31 @@ def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
             apps.sort(key=weighted_rating, reverse=True)
         return apps
 
-    # Singleflight: only ONE request fetches, others wait
-    return current_public_apps(memory_cache.get_or_fetch(cache_key, fetch_and_process, ttl=30) or [])
+    def load() -> _PublicCatalog:
+        return memory_cache.get_or_fetch(
+            cache_key, fetch_and_process, ttl=PUBLIC_APPROVED_APPS_MEMORY_TTL_SECONDS if reuse else 30
+        )
+
+    apps = load()
+    if not reuse:
+        return current_public_apps(apps)
+
+    # A write during singleflight (or a lost pub/sub message) must not revive a private app.
+    # Retry once, then use the original live filter if invalidations continue or Redis fails.
+    for attempt in range(2):
+        if apps.generation is None:
+            memory_cache.delete(cache_key)
+            break
+        visible = _visible_catalog_apps(apps)
+        generation = public_catalog_generation()
+        if apps.generation == generation:
+            return visible
+        memory_cache.delete(PUBLIC_APPROVED_APPS_CACHE_KEY)
+        memory_cache.delete(cache_key)
+        if generation is None or attempt:
+            break
+        apps = load()
+    return current_public_apps(apps)
 
 
 def set_app_review(app_id: str, uid: str, review: Dict[str, Any]) -> Dict[str, str]:
@@ -1495,11 +1548,9 @@ def sort_apps_by_installs(apps: List[App]) -> List[App]:
     Score formula: ((rating_avg / 5) ** 2) * log(1 + rating_count) * sqrt(log(1 + installs))
     This balances review quality, review quantity, and popularity.
     """
-    # Compute and assign scores to each app
-    for app in apps:
-        app.score = compute_app_score(app)
-
-    return sorted(apps, key=lambda a: (a.score or 0, max(0, a.installs or 0)), reverse=True)
+    # A scored page must not mutate the shared models used by unscored sections.
+    scored = [app.model_copy(update={'score': compute_app_score(app)}) for app in apps]
+    return sorted(scored, key=lambda a: (a.score or 0, max(0, a.installs or 0)), reverse=True)
 
 
 def paginate_apps(apps: List[App], offset: int, limit: int) -> List[App]:

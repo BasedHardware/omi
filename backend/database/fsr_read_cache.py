@@ -19,7 +19,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache, wraps
-from typing import Any
+from typing import Any, Callable
 
 import redis
 
@@ -247,6 +247,66 @@ def _generation_ttl(family):
 def _root(family, uid):
     # JSON encoding prevents delimiter collisions in externally supplied UIDs.
     return 'fsr:s4:v2:' + json.dumps([family, uid], separators=(',', ':'))
+
+
+_catalog_marker_lock = threading.Lock()
+
+
+def cached_catalog_creators(owners: set[str], fetch: Callable[[set[str]], set[str]]) -> set[str]:
+    """Share one short-lived allowlist across catalog readers, fenced by the normal marker writers.
+
+    Check all generations and writer sets in one Redis transaction. A late fill carries its
+    original generations and expires relative to the start of the read, never its completion.
+    """
+    family = 'deletion_marker_cache'
+    ids = sorted(owners)
+    roots = [_root(family, uid) for uid in ids]
+    generation_keys = [root + ':generation' for root in roots]
+    key = 'apps:active_creators:' + hashlib.sha256(json.dumps(ids).encode()).hexdigest()
+    with _catalog_marker_lock:
+        try:
+            client = redis_db.request_deadline_redis_client()
+            with client.pipeline() as pipe:
+                pipe.exists(*(root + ':writers' for root in roots))
+                pipe.mget(generation_keys)
+                pipe.get(key)
+                pipe.time()
+                writing_now, tokens, raw, (seconds, micros) = pipe.execute()
+            generations = [_decode(token) for token in tokens]
+            deadline = (seconds + ttl('FSR_DELETION_NEGATIVE_TTL_SECONDS', 30)) * 1000 + micros // 1000
+            refresh = owners
+            allowed: set[str] = set()
+            if not writing_now and raw:
+                cached = json.loads(raw)
+                # Ordinary auth reads also create/expire generation keys. Refresh only changed
+                # owners and retain the original deadline for everyone else.
+                refresh = {
+                    uid for uid, old, new in zip(ids, cached['generations'], generations, strict=True) if old != new
+                }
+                allowed = set(cached['allowed']) - refresh
+                if not refresh:
+                    return allowed
+                deadline = min(deadline, cached['deadline'])
+        except Exception:
+            _failure(family, 'read')
+            return fetch(owners)
+
+        logger.info('public_catalog_marker_refresh creators=%d', len(refresh))
+        allowed.update(fetch(refresh))
+        try:
+            # A marker can change while the batches are in flight. Never serve those owners
+            # on the strength of a pre-write read, even to the request doing the refresh.
+            current = client.mget(generation_keys)
+            if current != tokens:
+                return {
+                    uid for uid, old, new in zip(ids, tokens, current, strict=True) if old == new and uid in allowed
+                }
+            if not writing_now:
+                payload = json.dumps({'generations': generations, 'allowed': sorted(allowed), 'deadline': deadline})
+                client.set(key, payload, pxat=deadline)
+        except Exception:
+            _failure(family, 'publish')
+        return allowed
 
 
 # Returns {} while a writer is active, else {generation, data or '', Redis now in ms or ''}.

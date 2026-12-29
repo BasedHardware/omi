@@ -18,9 +18,11 @@ import os
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
+import fakeredis  # noqa: E402
 import pytest  # noqa: E402
 
 from database import apps as apps_db  # noqa: E402
+from database import redis_db  # noqa: E402
 from utils import apps as apps_utils  # noqa: E402
 from routers import apps as apps_router  # noqa: E402
 
@@ -60,6 +62,7 @@ def _unreachable_db():
 def _patch_public_set(monkeypatch, records, *, from_cache):
     """Serve `records` from Redis or from Firestore, never both, so each branch is proven alone."""
     monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [dict(r) for r in records if r.get('id') in ids])
+    monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
     monkeypatch.setattr(apps_utils, 'get_memory_cache', _PassThroughCache)
     monkeypatch.setattr(apps_db, 'get_memory_cache', _PassThroughCache)
     monkeypatch.setattr(apps_db, 'set_public_approved_apps_cache', lambda *a, **kw: None)

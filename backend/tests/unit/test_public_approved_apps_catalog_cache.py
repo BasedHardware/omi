@@ -14,18 +14,25 @@ import base64
 import fnmatch
 import os
 import zlib
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from unittest.mock import Mock
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
 import fakeredis  # noqa: E402
 import pytest  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 
 import database.cache as cache_module  # noqa: E402
 from database import apps as apps_db  # noqa: E402
 from database import apps_catalog_cache as catalog_cache  # noqa: E402
+from database import fsr_read_cache  # noqa: E402
 from database import redis_db  # noqa: E402
 from database.cache_manager import InMemoryCacheManager  # noqa: E402
+from routers import apps as apps_router  # noqa: E402
 from utils import apps as apps_utils  # noqa: E402
 
 KEY = redis_db.PUBLIC_APPROVED_APPS_CACHE_KEY
@@ -245,7 +252,8 @@ def test_review_view_only_invalidation_keeps_the_compressed_copy(catalog, redis,
     assert redis.get(catalog_cache.PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY)
 
 
-def test_installed_and_public_reads_recheck_warm_catalog(catalog, redis, monkeypatch):
+def test_installed_and_rollback_public_reads_recheck_warm_catalog(catalog, redis, monkeypatch):
+    monkeypatch.setenv('PUBLIC_APPS_VIEW_CACHE_ENABLED', 'false')
     parents = {'a1': _app('a1')}
     testers = {'tester'}
     redis.sadd('users:tester:enabled_plugins', 'a1')
@@ -268,3 +276,177 @@ def test_installed_and_public_reads_recheck_warm_catalog(catalog, redis, monkeyp
     assert apps_utils.get_available_apps('creator') == []
     assert redis.sismember('users:tester:enabled_plugins', 'a1')
     assert len(catalog[1]) == 1
+
+
+@pytest.fixture
+def browse(catalog, monkeypatch):
+    monkeypatch.delenv('PUBLIC_APPS_VIEW_CACHE_ENABLED', raising=False)
+    rows = {'a1': _app('a1'), 'a2': _app('a2', uid='second')}
+    reads = Mock(side_effect=lambda ids: [dict(rows[key]) for key in ids if key in rows])
+    markers = Mock(side_effect=lambda owners: owners)
+    builds = Mock(wraps=apps_utils._safe_build_app)
+    monkeypatch.setattr(apps_utils, 'current_app_records', reads)
+    monkeypatch.setattr(apps_utils, 'active_creator_ids', markers)
+    monkeypatch.setattr(apps_utils, '_safe_build_app', builds)
+    monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {'a1': 7, 'a2': 25})
+    monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {})
+    monkeypatch.setattr(apps_db, 'get_pubsub_manager', Mock())
+    monkeypatch.setattr(cache_module, '_memory_cache', catalog[0])
+    return rows, reads, markers, builds
+
+
+def test_v2_pages_share_one_live_build_and_marker_read(browse, catalog):
+    rows, reads, markers, builds = browse
+    memory, queries = catalog
+    api = FastAPI()
+    api.include_router(apps_router.router)
+    client = TestClient(api)
+    for query in ('', '&capability=chat', '&category=productivity'):
+        response = client.get('/v2/apps?offset=1&limit=1' + query)
+        assert response.status_code == 200
+        body = response.json()
+        if not query:
+            assert body['meta']['groupCount'] == 1
+            body = body['groups'][0]
+        assert [app['id'] for app in body['data']] == ['a1']
+        assert body['pagination']['total'] == 2
+        assert body['pagination']['count'] == 1
+        assert body['pagination']['hasPrevious'] and not body['pagination']['hasNext']
+        assert len(queries) == reads.call_count == markers.call_count == 1
+        assert builds.call_count == len(rows)
+
+    entry = memory.cache[f'{KEY}:reviews=0']
+    assert entry.ttl == 600
+    assert all(app.score is None for app in entry.data)
+    entry.timestamp -= 601
+    assert len(apps_utils.get_approved_available_apps()) == 2
+    assert reads.call_count == 2
+    assert builds.call_count == 4
+    assert markers.call_count == 1
+
+
+def test_marker_expiry_and_writer_fence_on_warm_v2_view(browse, redis):
+    _, reads, markers, builds = browse
+    api = FastAPI()
+    api.include_router(apps_router.router)
+    client = TestClient(api)
+
+    def listed():
+        return [item['id'] for item in client.get('/v2/apps?capability=chat').json()['data']]
+
+    assert listed() == ['a2', 'a1']
+    (marker_key,) = redis.keys('apps:active_creators:*')
+    assert 0 < redis.pttl(marker_key) <= 30_000
+    markers.side_effect = lambda owners: owners - {'second'}
+    # The same generation change as a completed deletion_marker_cache writer.
+    root = fsr_read_cache._root('deletion_marker_cache', 'second')
+    redis.set(root + ':generation', 'deleted')
+    assert listed() == ['a1']
+    assert listed() == ['a1']
+    assert markers.call_count == 2
+    markers.assert_called_with({'second'})
+    redis.delete(marker_key)
+    markers.side_effect = RuntimeError('marker plane unavailable')
+    assert listed() == []
+    assert not redis.exists(marker_key)
+    markers.side_effect = lambda owners: owners - {'second'}
+    assert listed() == ['a1']
+    assert reads.call_count == 1
+    assert builds.call_count == 2
+
+
+def test_approval_disable_and_missed_pubsub_on_warm_views(browse, monkeypatch):
+    rows, reads, _, _ = browse
+    rows['a2']['approved'] = False
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
+    for reviews in (False, True):
+        assert [app.id for app in apps_utils.get_approved_available_apps(reviews)] == ['a1']
+    rows['a2']['approved'] = True
+    apps_utils.invalidate_approved_apps_cache()
+    for reviews in (False, True):
+        assert [app.id for app in apps_utils.get_approved_available_apps(reviews)] == ['a1', 'a2']
+    rows['a1']['disabled'] = True
+    cache_module._invalidate_catalog_keys([KEY, *apps_db.PUBLIC_APPROVED_APPS_REVIEW_KEYS])
+    assert [app.id for app in apps_utils.get_approved_available_apps()] == ['a2']
+    rows['a2']['private'] = True
+    catalog_cache.delete_public_approved_apps_cache()  # peer wrote, local pub/sub missed it
+    assert apps_utils.get_approved_available_apps() == []
+    assert reads.call_count == 6
+
+
+def test_invalidation_while_loading_cannot_republish_a_private_app(browse, monkeypatch):
+    rows, reads, _, _ = browse
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
+    fetch = reads.side_effect
+
+    def during_write(ids):
+        result = fetch(ids)
+        if reads.call_count == 1:
+            rows['a1']['private'] = True
+            apps_utils.invalidate_approved_apps_cache()
+        return result
+
+    reads.side_effect = during_write
+    for _ in range(2):
+        assert [app.id for app in apps_utils.get_approved_available_apps()] == ['a2']
+    assert reads.call_count == 2
+
+
+def test_concurrent_cold_requests_share_catalog_and_marker_refresh(browse):
+    _, reads, markers, builds = browse
+    entered, release = Event(), Event()
+    fetch = reads.side_effect
+
+    def wait_for_readers(ids):
+        entered.set()
+        assert release.wait(timeout=5)
+        return fetch(ids)
+
+    reads.side_effect = wait_for_readers
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(apps_utils.get_approved_available_apps) for _ in range(4)]
+        assert entered.wait(timeout=5)
+        release.set()
+        for future in futures:
+            assert [app.id for app in future.result(timeout=5)] == ['a1', 'a2']
+    assert reads.call_count == markers.call_count == 1
+    assert builds.call_count == 2
+
+
+def test_deletion_during_marker_refresh_hides_creator_immediately(browse, redis):
+    _, reads, markers, _ = browse
+
+    def deleting(owners):
+        redis.set(fsr_read_cache._root('deletion_marker_cache', 'second') + ':generation', 'changed')
+        return owners
+
+    markers.side_effect = deleting
+    assert [app.id for app in apps_utils.get_approved_available_apps()] == ['a1']
+    assert not redis.keys('apps:active_creators:*')
+    markers.side_effect = lambda owners: owners - {'second'}
+    assert [app.id for app in apps_utils.get_approved_available_apps()] == ['a1']
+    assert reads.call_count == 1
+
+
+def test_generation_outage_uses_live_visibility_once_per_request(browse, monkeypatch):
+    rows, reads, markers, _ = browse
+    monkeypatch.setattr(apps_utils, 'public_catalog_generation', lambda: None)
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
+    assert len(apps_utils.get_approved_available_apps()) == 2
+    rows['a1']['private'] = True
+    assert [app.id for app in apps_utils.get_approved_available_apps()] == ['a2']
+    assert reads.call_count == 2
+    assert markers.call_count == 1
+
+
+def test_v2_excludes_personas_and_keeps_reviews_separate(browse, monkeypatch):
+    rows, _, _, _ = browse
+    rows['a2']['capabilities'] = ['persona', 'chat']
+    monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {'a1': {'reviewer': {'score': 5}}})
+    api = FastAPI()
+    api.include_router(apps_router.router)
+    client = TestClient(api)
+    for reviews, count in ((True, 1), (False, 0), (True, 1)):
+        response = client.get('/v2/apps', params={'category': 'productivity', 'include_reviews': reviews})
+        assert response.status_code == 200
+        assert [(app['id'], app['rating_count']) for app in response.json()['data']] == [('a1', count)]
