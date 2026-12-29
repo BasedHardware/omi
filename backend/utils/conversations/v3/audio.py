@@ -11,7 +11,7 @@ from database import conversations as conversations_db
 from utils.conversations.media_disclosure import audio_allowed
 from utils.conversations.v3.outline import utc, playback_origin
 from models.playback_spans import unpack_audio_file
-from models.pre_pairing_quarantine import utc_datetime
+from database.conversation_disclosure import own_windows
 from utils.other.gcs_read_reuse import ReadMemo
 
 # The merge joins two chunks up to 1 ms apart without that gap, so a file can come out this much shorter per join
@@ -94,17 +94,8 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
             stamps = original.get('chunk_timestamps') or []
             origin = playback_origin(original, recording)
             if origin is not None and stamps:
-                deleted = []
-                spans = recording.get('deleted_spans', [])
-                if not isinstance(spans, list):
-                    raise HTTPException(404)
-                for span in spans:
-                    if not isinstance(span, dict):
-                        raise HTTPException(404)
-                    start, end = utc_datetime(span.get('start')), utc_datetime(span.get('end'))
-                    if start is None or end is None or end <= start:
-                        raise HTTPException(404)
-                    deleted.append(((start - origin).total_seconds(), (end - origin).total_seconds()))
+                own = own_windows(recording, owner['id'])
+                deleted = [((a - origin).total_seconds(), (b - origin).total_seconds()) for a, b in own]
                 part.update(
                     recording_id=rid,
                     source=original,

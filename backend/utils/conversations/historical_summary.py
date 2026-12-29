@@ -246,7 +246,12 @@ def _reread(uid: str, conversation_id: str, operation: dict, slots: list) -> dic
         attention_db.finish(uid, operation, 'failed')
         release(slots)
         raise _retry(error) from error
-    if current is None or conversations_db.is_soft_deleted(current) or is_pre_pairing_quarantined(current):
+    if (
+        current is None
+        or current.get('recording')
+        or conversations_db.is_soft_deleted(current)
+        or is_pre_pairing_quarantined(current)
+    ):
         attention_db.finish(uid, operation, 'failed')
         release(slots)
         raise _refuse(Outcome.NOT_FOUND, 404, 'not_found', 'Conversation not found')

@@ -10,7 +10,13 @@ from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError, Ret
 from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
-from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
+from database.conversation_disclosure import (
+    cut_windows,
+    disclose,
+    project_intervals,
+    recorded_no_speech,
+    transcript_fits_card,
+)
 from database.conversation_markers import (
     BATCH_READ_SECONDS,
     ConversationMarkersUnavailable,
@@ -21,7 +27,9 @@ from database.conversation_markers import (
 from database.conversation_revisions import firestore_revision_datetime
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from utils.conversations import pre_pairing_quarantine as pairing
-from utils.other.list_budget import ListReadBudget
+from database import conversation_disclosure as recording_intervals
+from database.recording_cuts import SEND_BLOCKED, shows_deletion
+from utils.other.list_budget import ListReadBudget, budgeted_get_all
 
 # A read that failed. It never means that the conversation is gone.
 READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
@@ -107,6 +115,7 @@ _SOURCE_FIELDS = [
     'is_locked',
     'claims',
     'deleted_spans',
+    SEND_BLOCKED,
     *PAIRING_FIELDS,
 ]
 
@@ -192,10 +201,9 @@ def _windows(
     reach: list[_Window],
 ) -> bool:
     claims = source.get('claims', [])
-    deleted = source.get('deleted_spans', [])
-    if not isinstance(claims, list) or not isinstance(deleted, list):
+    if not isinstance(claims, list):
         raise ValueError
-    removed.extend(_interval(span) for span in deleted)
+    removed.extend(recording_intervals.own_windows(source, cid))
     mine: list[_Window] = []
     for claim in claims:
         if not isinstance(claim, dict) or not _valid_id(claim.get('conversation_id')):
@@ -557,7 +565,7 @@ def _resolve_source(
                 if (
                     not _valid_id(target)
                     or not source.get('deleted')
-                    or source.get('deleted_spans')
+                    or shows_deletion(source)
                     or source.get('v3_claims_transferred_to', target) != target
                 ):
                     raise ValueError
@@ -615,10 +623,19 @@ def project_card(
     firestore_client: Any = None,
     owner: bool = False,
     resolved_merges: dict[str, str] | None = None,
+    exporting: bool = False,
 ) -> dict[str, Any] | None:
     """What may be shown of a card. None also when that cannot be read now (``read_card`` tells the two apart)."""
     try:
-        card = read_card(uid, cid, row, firestore_client=firestore_client, owner=owner, resolved_merges=resolved_merges)
+        card = read_card(
+            uid,
+            cid,
+            row,
+            firestore_client=firestore_client,
+            owner=owner,
+            resolved_merges=resolved_merges,
+            exporting=exporting,
+        )
     except CardUnreadable:
         return None
     return card.view
@@ -651,7 +668,7 @@ def _preview_origins_kept(uid: str, cid: str, row: dict, sources: dict[str, _Sou
             or source.get('id', rid) != rid
             or source.get('owner_uid', uid) != uid
             or source.get('deleted')
-            or source.get('deleted_spans')
+            or shows_deletion(source)
             or source.get('sync_merged_into')
             or source.get('v3_claims_transferred_to')
             or _withdrawn(uid, source, client)
@@ -684,6 +701,7 @@ def read_card(
     preview: bool = False,
     allow_claimed_sources: bool = False,
     for_notes: bool = False,
+    exporting: bool = False,
 ) -> CardRead:
     """Verify live reciprocal sources with masked reads, then check each card segment.
 
@@ -697,8 +715,17 @@ def read_card(
     owner_notes = for_notes and owner and row.get('v3_derived') is True and row.get('id') == cid
     # A page has asked by now what was merged into its cards.
     asks_origins = page is None and not owner
+    own = cut_windows(row)
+    claims = row.get('claims', [])
+    if not isinstance(claims, list):
+        return CardRead(None, holds_deleted=True)
     if ids is None or ids == []:
-        if not preview and (not asks_origins or _merged_from(row) == [] and not row.get('sync_merged_from')):
+        if (
+            not own
+            and not claims
+            and not preview
+            and (not asks_origins or _merged_from(row) == [] and not row.get('sync_merged_from'))
+        ):
             return CardRead(row)
         ids = []
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
@@ -713,13 +740,20 @@ def read_card(
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
         deleted: list[_Window] = []
+        prior = []
+        protected = []
+        for claim in claims:
+            if not isinstance(claim, dict) or not _valid_id(claim.get('conversation_id')):
+                raise ValueError
+            others.setdefault(claim['conversation_id'], []).append(claim)
         unavailable: list[_Window] = []
         reach: list[_Window] = []
         shared: list[_Window] = []
         elsewhere: list[dict[str, Any]] = []
         redirects: dict[str, str] = {}
         reads: list[datetime | None] = []
-        withheld = uncertain = missing = withdrawn = listed_source = False
+        withheld = False
+        uncertain = missing = withdrawn = listed_source = False
         for rid in dict.fromkeys(ids):
             source, blocked, gone = _resolve_source(
                 uid, rid, client, user, sources, anchors, claimant=cid if allow_claimed_sources or owner_notes else None
@@ -729,6 +763,7 @@ def read_card(
                 continue
             if owner_notes and source.get('recording') is not True:
                 listed_source = True
+            prior.extend(cut_windows(source)[: len(source.get('deleted_spans', []))])
             if blocked:
                 # An unavailable source can only be isolated with authoritative bounds.
                 bounds = _interval(dict(start=source.get('started_at'), end=source.get('finished_at')))
@@ -748,10 +783,6 @@ def read_card(
         if preview:
             if uncertain or withheld or not _preview_origins_kept(uid, cid, row, sources, client, user):
                 return CardRead(None)
-            if not ids:
-                return CardRead(row)
-        if not ids:
-            return CardRead(row if _merge_kept(uid, cid, row, sources, client, user, markers) else None)
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
@@ -763,13 +794,39 @@ def read_card(
             for ref in refs:
                 if intents[ref.path]:
                     deleted.extend(_interval(claim) for claim in others[ref.id])
+                    if ids:
+                        prior.extend(_interval(claim) for claim in others[ref.id])
                     continue
                 for claim in others[ref.id]:
+                    if any(claim is local for local in claims):
+                        if own:
+                            protected.append(_claim_window(claim))
+                        continue
                     # A line can straddle two live conversations. That hides nothing from the person who owns both.
                     if owner and not listed_source and claim.get('start') and claim.get('end'):
                         shared.append(_claim_window(claim))
                     else:
                         elsewhere.append(claim)
+        if own:
+            deleted.extend(recording_intervals.protected_windows(row, protected))
+        if not ids:
+            if asks_origins and not _merge_kept(uid, cid, row, sources, client, user, markers):
+                return CardRead(None)
+            if not deleted:
+                return CardRead(row)
+            if listed and 'transcript_segments' not in row:
+                return CardRead(None, needs_lines=True)
+            if preview:
+                return CardRead(None)
+            result = project_intervals(row, [dict(start=a, end=b) for a, b in deleted])
+            if not result.row:
+                return CardRead(None, holds_deleted=True)
+            view = IntervalView(result.row, structured={'title': '', 'overview': ''})
+            view.update({k: row[k] for k in ('visibility', 'source', 'discarded', *STATE_FIELDS) if k in row})
+            _stamp(view, row, reads)
+            if allow_claimed_sources:
+                retain_content(view, row, deleted, owner=owner, whole=True)
+            return CardRead(view, True, True)
         if preview and elsewhere:
             return CardRead(None)
         if page and not owner:
@@ -815,6 +872,17 @@ def read_card(
                 _stamp(view, row, [])
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
+        if (
+            cuts
+            and isinstance(view, IntervalView)
+            and not withheld
+            and not uncertain
+            and (allow_claimed_sources or exporting)
+        ):
+            whole = (
+                not _reaching(row, prior)[0] and _project(row, [*allowed, *shared], [], False, reach, elsewhere) is row
+            )
+            retain_content(view, row, cuts, owner=owner or exporting, whole=whole)
         return CardRead(view, bool(cuts), holds_deleted, releasing, listed_source=listed_source)
     except (*READ_ERRORS, KeyError, ConversationMarkersUnavailable) as error:
         raise CardUnreadable from error
@@ -944,7 +1012,7 @@ def visible_cards(
         if (
             budget is None
             and len(listed) == len(rows)
-            and all('v3_recording_ids' not in row for row in rows)
+            and all('v3_recording_ids' not in row and not row.get('claims') and not shows_deletion(row) for row in rows)
             and not has_markers(uid, client=client)
         ):
             return [row for row in rows if is_visible(uid, row.get('id'), row, marked=False, anchors=anchors)]
@@ -967,7 +1035,7 @@ def visible_cards(
             # The claims of a merged recording are on the one it was merged into.
             wanted = _ids([source for source, _ in sources.values()], 'sync_merged_into')
         found = [source for source, _ in sources.values() if source]
-        cids = _ids(rows, 'id').union(*(_ids(source.get('claims'), 'conversation_id') for source in found))
+        cids = _ids(rows, 'id').union(*(_ids(source.get('claims'), 'conversation_id') for source in [*found, *rows]))
         cids.update(*(_ids(item.get('sync_merged_from')) for item in [*rows, *found] if not owner))
         try:
             deleted = deleted_ids(uid, cids, client=client, budget=budget)
@@ -1002,6 +1070,118 @@ def visible_cards(
     except (*READ_ERRORS, KeyError) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
     return [card for row in shown if (card := cards[row['id']]) is not None]
+
+
+def outside_ranges(photo, ranges):
+    at = pairing.utc_datetime(photo.get('created_at')) if isinstance(photo, dict) else None
+    return at is not None and not any(a <= at < b for a, b in ranges)
+
+
+def retain_content(view, row, ranges, *, owner, whole):
+    if row.get('is_locked'):
+        return
+    if whole and row.get('status') == 'completed' and 'structured' in row:
+        view['structured'] = row['structured']
+    if owner:
+        view.update({k: row[k] for k in ('user_overview', 'user_corrections') if k in row})
+        if isinstance(view, IntervalView):
+            view.photo_ranges = ranges
+        if 'photos' in row:
+            view['photos'] = [p for p in row.get('photos') or () if outside_ranges(p, ranges)]
+
+
+def capture_view(row, marked):
+    from database.conversations import effective_user_title
+
+    claims = row.get('claims') or []
+    try:
+        ranges = cut_windows(row)
+        if not isinstance(claims, list) or not all(
+            isinstance(c, dict) and _valid_id(c.get('conversation_id')) for c in claims
+        ):
+            raise ValueError('Invalid claims')
+        removed = [_interval(c) for c in claims if c['conversation_id'] in marked]
+        if not ranges and not removed:
+            return row
+        protected = [_claim_window(c) for c in claims if c['conversation_id'] not in marked]
+        cuts = [*recording_intervals.protected_windows(row, protected), *removed]
+        result = project_intervals(row, [dict(start=a, end=b) for a, b in cuts], translations=True)
+        kept = (result.row or {}).get('transcript_segments', [])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        recording_intervals.DECISIONS.labels('malformed').inc()
+        kept = []
+    view = {
+        k: row[k]
+        for k in (
+            'id',
+            'created_at',
+            'started_at',
+            'finished_at',
+            'updated_at',
+            'recording',
+            'source',
+            'language',
+            'status',
+            'record_lane_owner',
+            *STATE_FIELDS,
+        )
+        if k in row
+    }
+    return dict(
+        view,
+        transcript_segments=kept,
+        structured={'title': effective_user_title(row.get('user_title')) or '', 'overview': ''},
+    )
+
+
+def has_ranges(row):
+    return any(row.get(k, []) != [] for k in ('deleted_spans', SEND_BLOCKED))
+
+
+def page_views(uid, rows, budget, load, *, capture=False):
+    """Only recheck affected list entries, retaining the original page checkpoints."""
+    if capture:
+        claimants = set().union(*(_ids(row.get('claims'), 'conversation_id') for row in rows))
+        marked = deleted_ids(uid, claimants, budget=budget) if claimants else set()
+        return {r['id']: capture_view(r, marked) for r in rows if not r.get('is_locked')}
+    candidates = [r for r in rows if not r.get('is_locked')]
+    # The usual Home page needs no claimant or source-marker recheck. A partial
+    # batch is never clearance. Follow redirects with the normal reader.
+    ids = set().union(*(_ids(r.get('v3_recording_ids')) for r in candidates))
+    affected_sources = set(ids)
+    if ids:
+        client = get_firestore_client()
+        coll = client.collection('users').document(uid).collection('conversations')
+        fields = ['deleted_spans', SEND_BLOCKED, 'sync_merged_into', 'claims']
+        docs = budgeted_get_all(client, [coll.document(rid) for rid in sorted(ids)], budget, field_paths=fields)
+        listed = _ids(candidates, 'id')
+        for doc in docs:
+            source = doc.to_dict() or {}
+            if (
+                doc.exists
+                and not source.get('sync_merged_into')
+                and not has_ranges(source)
+                and not (_ids(source.get('claims'), 'conversation_id') - listed)
+            ):
+                affected_sources.discard(doc.id)
+    affected = [
+        row
+        for row in candidates
+        if has_ranges(row) or row.get('claims') or affected_sources.intersection(_ids(row.get('v3_recording_ids')))
+    ]
+    views = {row['id']: None for row in affected}
+    for view in visible_cards(uid, affected, owner=True, allow_claimed_sources=True, load=load, budget=budget):
+        views[view['id']] = view
+    for row in affected:
+        view = views[row['id']]
+        if (
+            isinstance(view, IntervalView)
+            and not isinstance(view, UnreadView)
+            and row.get('status') == 'completed'
+            and 'structured' in row
+        ):
+            view['structured'] = row['structured']
+    return views
 
 
 def uncut(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:

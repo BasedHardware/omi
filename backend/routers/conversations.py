@@ -2103,8 +2103,20 @@ def get_conversations(
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
         history = history_gate.HistoryGate(uid)
-        for row in rows:
+        views = media_disclosure.page_views(
+            uid,
+            rows,
+            budget,
+            lambda ids: conversations_db.get_conversations_by_id_without_photos(
+                uid, ids, include_discarded, read_budget=budget
+            ),
+            capture=status_filter == ['in_progress'],
+        )
+        for stored in rows:
             check_finish_deadline()
+            row = views.get(stored.get('id'), stored)
+            if row is None:
+                continue
             projected = history.row(
                 historical_projection.project(
                     transcribing_hold.project(
@@ -2117,7 +2129,7 @@ def get_conversations(
             if wall_budget:
                 redact_conversations_for_list([projected])
                 check_finish_deadline()
-            finished.append((projected, checkpoints.get(id(row))))
+            finished.append((projected, checkpoints.get(id(stored))))
         if not wall_budget:
             redact_conversations_for_list([row for row, _ in finished])
 

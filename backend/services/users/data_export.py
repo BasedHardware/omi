@@ -10,7 +10,7 @@ from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, 
 from database import chat as chat_db
 from database.conversation_disclosure import Disclosure, disclose
 from utils.conversations.list_rows import readable_list_transcript
-from utils.conversations.media_disclosure import pairing_allows, project_card
+from utils.conversations.media_disclosure import outside_ranges, pairing_allows, project_card, retain_content
 from database import conversations as conversations_db
 from database.action_item_refresh_policy import RECEIPT
 from database.action_items import iter_all_action_items
@@ -340,6 +340,10 @@ def _iter_user_data_export_from_spool(
     claim_status_cache: dict[str, str] = {}
     anchor_by_device: dict[str, datetime | None] = {}
     whole_conv_ids: list[str] = []
+    photo_ranges = {}
+
+    def allowed_photo(cid, photo):
+        return cid not in quarantined_conv_ids or (cid in photo_ranges and outside_ranges(photo, photo_ranges[cid]))
 
     def _anchor_for_row(row: Mapping[str, Any]) -> datetime | None:
         raw_device = row.get("client_device_id") or row.get("device_key")
@@ -411,6 +415,7 @@ def _iter_user_data_export_from_spool(
                 visible = disclose(uid, conv)
             else:
                 visible = Disclosure(None, True)
+            ranges = list(visible.ranges)
             if visible.row is not conv:
                 restricted = True
             if visible.row is not None and conv.get('v3_recording_ids') not in (None, []) and not conv.get('recording'):
@@ -421,11 +426,17 @@ def _iter_user_data_export_from_spool(
                     candidate = dict(candidate, v3_recording_ids=conv['v3_recording_ids'])
                 projected = (
                     project_card(
-                        uid, conv_id, candidate, firestore_client=conversations_db.db, resolved_merges=redirects
+                        uid,
+                        conv_id,
+                        candidate,
+                        firestore_client=conversations_db.db,
+                        resolved_merges=redirects,
+                        exporting=True,
                     )
                     if isinstance(conv_id, str) and conv_id
                     else None
                 )
+                ranges.extend(getattr(projected, 'photo_ranges', ()))
                 visible = Disclosure(projected, visible.incomplete or projected is None)
                 if audio is not None and projected is conv:
                     audio.resolve_merges(conv_id, redirects)
@@ -438,6 +449,17 @@ def _iter_user_data_export_from_spool(
                 audio.observe(conv, whole=visible.row is conv and not visible.incomplete)
             incomplete |= visible.incomplete
             if visible.row is not conv:
+                if visible.row and ranges and not conv.get('is_locked') and conv_id not in quarantined_conv_ids:
+                    photo_ranges[conv_id] = ranges
+                    retain_content(
+                        visible.row,
+                        conv,
+                        ranges,
+                        owner=True,
+                        whole=not conv.get('deleted_spans')
+                        and not conv.get('v3_recording_ids')
+                        and not conv.get('v3_pending'),
+                    )
                 if isinstance(conv_id, str) and conv_id:
                     quarantined_conv_ids.add(conv_id)
                     sources.shortened(conv)
@@ -551,9 +573,7 @@ def _iter_user_data_export_from_spool(
         photo_rows = (
             _export_photo_manifest(uid, str(conversation_id), photo, require_bytes=False)
             for conversation_id, photo in photo_source
-            if isinstance(photo, Mapping)
-            and str(conversation_id) not in quarantined_conv_ids
-            and not is_withheld(photo)
+            if isinstance(photo, Mapping) and allowed_photo(str(conversation_id), photo) and not is_withheld(photo)
         )
         try:
             first_photo = next(photo_rows, None)
@@ -573,7 +593,11 @@ def _iter_user_data_export_from_spool(
         photo_source = iter_portability_guarded(conversations_db.iter_all_conversation_photos(uid))
         try:
             for conversation_id, photo in photo_source:
-                if not isinstance(photo, Mapping) or str(conversation_id) in quarantined_conv_ids or is_withheld(photo):
+                if (
+                    not isinstance(photo, Mapping)
+                    or not allowed_photo(str(conversation_id), photo)
+                    or is_withheld(photo)
+                ):
                     continue
                 if photo_count:
                     photo_spool.write(",\n")
