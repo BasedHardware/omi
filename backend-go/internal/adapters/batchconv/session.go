@@ -111,9 +111,7 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 	version, err := s.txVersion(ctx, a, path, func(tx *docstore.Tx) error {
 		attempts++
 		target = session.Conversation{}
-		if row.Metadata.JournalGeneration != nil {
-			return session.ErrInvalid
-		}
+
 		if deletionErr := s.checkNeverDeleted(tx, path, row); deletionErr != nil {
 			return deletionErr
 		}

@@ -9,9 +9,6 @@ handler in routers/sync.py.
 
 from types import SimpleNamespace
 
-from routers import (
-    enrichment as real_enrichment_adapter,
-)  # noqa: F401 - retain the canonical adapter across package stubs
 from utils.batch_pipeline import upload_entitlement as real_upload_entitlement  # noqa: F401 - CPU boundary dependency
 
 from utils.sync import size_telemetry  # noqa: F401 - retain real scoped telemetry across legacy package stubs
@@ -48,7 +45,6 @@ import pytest
 # Keep additive batch imports real before legacy fixtures replace package roots.
 from utils.batch_pipeline import intake as _batch_intake  # noqa: F401
 from utils.batch_pipeline import live_projection as _batch_live_projection  # noqa: F401
-from utils.batch_pipeline import early_session_conflict as _early_session_conflict  # noqa: F401
 from utils.batch_pipeline import live_upload as _batch_live_upload  # noqa: F401
 from routers import batch_pipeline as _batch_router  # noqa: F401
 from models import sync_job_status as _sync_job_status  # noqa: F401
@@ -1394,7 +1390,6 @@ def _load_sync_router_for_fast_path():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
-    module.early_session_conflict = SimpleNamespace(refusal=AsyncMock(return_value=None))  # Full route.
 
     module.run_blocking = _passthrough_run_blocking
     module._retrieve_file_paths_v2 = MagicMock(return_value=['syncing/test-uid/job-1/file.bin'])

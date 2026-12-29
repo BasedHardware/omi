@@ -29,7 +29,7 @@ from database import redis_db
 from database import users as users_db
 from database.firestore_read_metrics import FirestoreReadSite
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
-from utils.conversations import history_gate, transcribing_hold
+from utils.conversations import history_gate, home_titles
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.process_conversation import process_conversation, save_structured_vector
@@ -274,7 +274,7 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
         raise _refuse(Outcome.NOT_HISTORICAL, 409, 'not_historical', 'Use reprocess for this conversation')
     if present(row.get('structured')):
         _count(Outcome.EXISTING)
-        return transcribing_hold.project(row), Outcome.EXISTING.value
+        return home_titles.placeholder_title_wire(row), Outcome.EXISTING.value
     if not python_owns_finalization(row):
         raise _retry(outcome=Outcome.FENCED)
     slots = admit(uid, conversation_id)
@@ -283,7 +283,7 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
     if present(current.get('structured')):
         # Another open landed the summary between our read and our claim.
         _count(Outcome.EXISTING)
-        return transcribing_hold.project(current), Outcome.EXISTING.value
+        return home_titles.placeholder_title_wire(current), Outcome.EXISTING.value
     started = time.monotonic()
     try:
         if not python_owns_finalization(current):

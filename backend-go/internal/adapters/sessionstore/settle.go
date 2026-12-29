@@ -148,7 +148,7 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
 		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,
-		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
+		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata->>'free_period',''),
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),

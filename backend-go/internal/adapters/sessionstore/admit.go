@@ -416,10 +416,9 @@ func (s *Store) admitChunk(ctx context.Context, tx pgx.Tx, handle string, c sess
 	err = tx.QueryRow(ctx, `INSERT INTO session_chunks AS c
 		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details,kind)
 		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),
-        CASE WHEN $10::jsonb ? 'journal_generation' THEN $10::jsonb || jsonb_build_object('journal_content',$15::text)
-             ELSE $10::jsonb END,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),$14)
+        $10::jsonb,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),$14)
 		RETURNING `+chunkColumns, c.UID, c.Key, c.SessionID, c.CaptureStart, c.CaptureEnd,
-		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane, details.Kind, details.ContentID).Scan(chunkFields(&out)...)
+		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane, details.Kind).Scan(chunkFields(&out)...)
 	return out, err == nil, err
 }
 
@@ -445,7 +444,7 @@ func (s *Store) bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, ki
 	}
 	gap := session.CaptureGap.Seconds()
 	rows, err := tx.Query(ctx, sessionCandidatesSQL,
-		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind, meta.JournalGeneration,
+		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind,
 		meta.Source, meta.ClientDeviceID, meta.Locked, meta.UntrustedCapture, meta.RecoveryID)
 	if err != nil {
 		return err
@@ -477,22 +476,22 @@ func (s *Store) bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, ki
 	var deleted bool
 	// Postgres checks every UPDATE column even on a fresh insert. The apid
 	// upload login can widen a capture range but cannot write cohort evidence.
-	args := []any{c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration, c.Key.SessionID(), c.Key.ReplayFence()}
+	args := []any{c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, c.Key.SessionID(), c.Key.ReplayFence()}
 	var stamp string
 	if s.SummaryRevision != "" {
-		stamp = strings.ReplaceAll(keepOriginalClose, "$6", "$10")
+		stamp = strings.ReplaceAll(keepOriginalClose, "$6", "$9")
 		args = append(args, s.SummaryRevision)
 	}
 	reopenBoundSessionSQL := strings.ReplaceAll(reopenEmptySQL, "sessions.", "s.")
-	err = tx.QueryRow(ctx, `INSERT INTO sessions AS s(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind,journal_generation)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)
+	err = tx.QueryRow(ctx, `INSERT INTO sessions AS s(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind)
+		VALUES ($1,$2,$3,$4,$5,$6)
 		ON CONFLICT (uid,session_id) DO UPDATE SET `+stamp+`
 		  capture_start_s=LEAST(s.capture_start_s,excluded.capture_start_s),
 		  capture_end_s=GREATEST(s.capture_end_s,excluded.capture_end_s),
 		  last_chunk_at=clock_timestamp(),
 		  `+reopenBoundSessionSQL+`
 		RETURNING deleted_at IS NOT NULL OR ($6='external_upload' AND EXISTS (
-            SELECT FROM session_privacy_purges WHERE uid=$1 AND conversation_id IN ($8,$9)))`, args...).Scan(&deleted)
+            SELECT FROM session_privacy_purges WHERE uid=$1 AND conversation_id IN ($7,$8)))`, args...).Scan(&deleted)
 	if err == nil && deleted {
 		return session.ErrDeleted
 	}

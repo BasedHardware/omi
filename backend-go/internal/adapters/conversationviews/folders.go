@@ -292,7 +292,6 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 	detail, err := s.decodeListRow(owner, row, candidate.UpdateTime, opts.archive)
 	if err == nil {
 		row.ownerFields(&detail, wait)
-		err = emptyCaptureNoise(&detail, fields, row, opts.now)
 	}
 	if enhanced {
 		detail.Protection = "enhanced"
@@ -308,18 +307,6 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 		opts.pending[id] = row.UserTitle
 	}
 	return detail, err
-}
-
-// emptyCaptureNoise presents an expired empty capture as Python's home_step projection does.
-func emptyCaptureNoise(d *Detail, fields map[string]any, row storedDetail, now time.Time) error {
-	noise, unsure := staleEmptyCapture(fields, row, len(d.Segments), now)
-	if unsure {
-		return ErrUnsupported
-	}
-	if noise {
-		d.Status, d.Title, d.Noise, d.SummaryRetryable = "completed", "No summary", true, new(false)
-	}
-	return nil
 }
 
 // openEnhanced decrypts a sealed transcript as Python's list read does: a transcript it

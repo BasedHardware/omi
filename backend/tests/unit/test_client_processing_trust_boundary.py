@@ -769,7 +769,7 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         # projection-family — it must survive the integration redactor so
         # clients receive it; the model serializer omits it when unset.
         'home_step',
-        # Server read projection (utils/conversations/transcribing_hold.py): the
+        # Server read projection (utils/conversations/home_titles.py): the
         # transcription wait ran out with no failure receipt. Never stored and
         # never client-authored; NOT projection-family, clients need it to tell a
         # held recording from a failed one. Omitted when unset.

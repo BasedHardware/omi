@@ -31,7 +31,7 @@ const retrySQL = `SELECT c.chunk_key,COALESCE(c.session_id,''),COALESCE(s.conver
  AND r.handle=ANY(c.upload_ids) AND r.keys=$5::text[] AND c.kind='external_upload'
  AND NOT EXISTS (SELECT FROM session_engine_seals WHERE uid=r.uid AND sealed_through>=r.epoch)
  AND NOT EXISTS (SELECT FROM session_owner_privacy WHERE uid=r.uid AND (refused OR deleting OR purge_staging))
- AND (s.session_id IS NOT NULL AND s.journal_generation IS NULL
+ AND (s.session_id IS NOT NULL
  AND s.kind='external_upload' AND s.closed_at IS NULL AND NOT s.live AND COALESCE(s.target_conversation_id,'')=''
  AND s.revision=s.flushed AND NOT EXISTS (
  SELECT FROM session_chunks d WHERE d.uid=c.uid AND d.session_id=s.session_id AND
@@ -41,7 +41,7 @@ const retrySQL = `SELECT c.chunk_key,COALESCE(c.session_id,''),COALESCE(s.conver
  AND ` + visibleSession + `
  AND (c.state='complete' OR (` + reopenable + ` AND c.result IS NULL AND c.allowance_deadline IS NULL
  AND NOT c.paid AND c.speech_seconds=0 AND c.attempts>0 AND c.authorized_at IS NULL
- AND NOT ` + byokChunk + ` AND NOT c.metadata ?| ARRAY['free_settled','journal_content','hold_content','journal_generation']
+ AND NOT ` + byokChunk + ` AND NOT c.metadata ?| ARRAY['free_settled','journal_content','hold_content']
  AND c.object_generation IS NOT NULL AND c.staging_purge_at IS NULL AND NOT ` + handedOver + `
  AND c.metadata->>'engine_epoch'=$3::bigint::text AND c.metadata->>'privacy_generation'=$6::bigint::text
  AND COALESCE(c.metadata->>'conversation_id','')=$7)))

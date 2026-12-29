@@ -3,7 +3,7 @@ from utils.conversations.layer import read_live_product, read_product as read_pr
 import logging
 
 from utils.observability import transcript_omissions
-from utils.conversations import history_gate, transcribing_hold
+from utils.conversations import history_gate, home_titles
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional
@@ -164,7 +164,7 @@ def get_folder_conversations(
         try:
             prepared = conversations_db.prepare_listed_conversation(conv, uid, defer_home_title=True)
             if prepared is not None:
-                projected = history.row(transcribing_hold.project(prepared))
+                projected = history.row(home_titles.placeholder_title_wire(prepared))
                 valid_conversations.append(Conversation.model_validate(redact_conversation_for_list(projected)))
         except ValidationError as e:
             transcript_omissions.record_invalid_row('folder', e)

@@ -20,28 +20,28 @@ import (
 // readers and of every writer: a writer sets each field a reader uses, or says here why not.
 var metadataWriters = map[string]map[string]string{
 	"backend-go/internal/adapters/syncintake": {
-		"Geolocation":       "the location header sends the upload to Python",
-		"UntrustedCapture":  "an estimated clock sends the upload to Python",
-		"JournalGeneration": "only Python's phone journal has one",
-		"PhoneRetry":        "stamped by workerd's session HTTP edge",
-		"HoldContent":       heldPython, "HoldAcceptedAt": heldPython,
+		"Geolocation":      "the location header sends the upload to Python",
+		"UntrustedCapture": "an estimated clock sends the upload to Python",
+
+		"PhoneRetry":  "stamped by workerd's session HTTP edge",
+		"HoldContent": heldPython, "HoldAcceptedAt": heldPython,
 	},
 	"backend-go/cmd/batchreplayd": {
 		"Geolocation": replay, "ClientPlatform": replay, "Locked": replay, "Language": replay,
-		"V3": replay, "JournalGeneration": replay, "PhoneRetry": replay,
+		"V3": replay, "PhoneRetry": replay,
 		"HoldContent": replay, "HoldAcceptedAt": replay,
 	},
 	"backend/utils/batch_pipeline/go_session_intake.py": {
-		"JournalGeneration": "added by go_backfill for a journal upload",
-		"PhoneRetry":        "stamped by workerd's session HTTP edge",
-		"HoldContent":       "added by go_backfill for a held upload",
-		"HoldAcceptedAt":    "no sender has it yet; without it released words count as ordinary ones",
+
+		"PhoneRetry":     "stamped by workerd's session HTTP edge",
+		"HoldContent":    "added by go_backfill for a held upload",
+		"HoldAcceptedAt": "no sender has it yet; without it released words count as ordinary ones",
 	},
 	"backend/utils/batch_pipeline/go_native_record.py": {
 		"Geolocation": liveRow, "ClientPlatform": liveRow, "V3": liveRow,
-		"JournalGeneration": "only Python's phone journal has one",
-		"PhoneRetry":        "the phone does not hold this audio",
-		"HoldContent":       heldPython, "HoldAcceptedAt": heldPython,
+
+		"PhoneRetry":  "the phone does not hold this audio",
+		"HoldContent": heldPython, "HoldAcceptedAt": heldPython,
 	},
 }
 

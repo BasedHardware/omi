@@ -85,7 +85,7 @@ const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation,` + only
 const coveredSQL = `SELECT c.chunk_key,c.state='failed',` + canWait + `,c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
  COALESCE(NULLIF(c.metadata->>'source',''),'omi'),COALESCE(c.metadata->>'client_device_id',''),
  c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
- AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false)` +
+ AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_content','hold_content'],false)` +
 	ownerCoverable + waitersLast
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A

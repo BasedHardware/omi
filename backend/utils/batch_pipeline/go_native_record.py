@@ -635,7 +635,6 @@ def _claim(
             and not fence
             and latest.get(MARKER) == {'lookup': True}
             and not latest.get('capture_source_conversation_id')
-            and latest.get('journal_generation') is None
         )
         snapshots = _claim_authority(tx, uid, cid, latest['privacy_generation']) if lookup else {}
         row = snapshots.get('conversations', {}).get(cid)

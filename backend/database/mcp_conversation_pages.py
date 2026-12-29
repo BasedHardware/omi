@@ -37,7 +37,7 @@ from .mcp_read_queries import (
     MCP_CONVERSATION_INGEST_QUERY,
 )
 from .helpers import prepare_for_read
-from utils.conversations import transcribing_hold
+from utils.conversations import home_titles
 
 # Upper bound on raw documents a single page may scan while skipping
 # soft-deleted tombstones between visible rows (an offset page counts the rows
@@ -169,8 +169,7 @@ def is_listed_card(conversation: Dict[str, Any], *, hide_home: bool = False, kin
 
 def _card_field_paths(extra_field_paths: Optional[Sequence[str]]) -> List[str]:
     paths: List[str] = list(MCP_CONVERSATION_CARD_FIELD_PATHS)
-    if transcribing_hold.home_transcription_presentation_gate_enabled():
-        paths.extend(transcribing_hold.READ_FIELDS)
+    paths.extend(home_titles.READ_FIELDS)
     if extra_field_paths:
         paths.extend(extra_field_paths)
     # Firestore masks must not contain both a parent and its nested fields.

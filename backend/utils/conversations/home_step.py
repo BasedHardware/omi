@@ -36,12 +36,8 @@ from config.home import (
     home_empty_output_noise_enabled,
     home_processing_max_age_seconds,
     home_step_projection_enabled,
-    home_transcription_max_age_seconds,
-    home_transcription_queue_hold_enabled,
 )
-from utils.conversations import transcribing_hold
 from utils.conversations import home_latency, legacy_empty_wire
-from utils.conversations import empty_capture
 from utils.conversations.fragment_visibility import held_for_notes, is_completed_below_floor, is_user_curated
 from utils.conversations.home_titles import summary_owed, untitled_pending
 from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS, present, repair_window_closed
@@ -83,15 +79,11 @@ def _value(value: Any) -> Any:
 def classify(row: Mapping[str, Any], *, show_held: bool = False, count_processing_age: bool = True) -> str | None:
     """The row's Home step, or None for live rows and when the projection is off.
 
-    Call on the stored read copy, before ``transcribing_hold.project`` rewrites
-    status and title for the wire. ``show_held`` is the legacy Home list's
-    opt-in for sync pieces held for notes (``held_for_notes``). Disable
+    The legacy Home list uses ``show_held`` to include sync pieces held for notes (``held_for_notes``). Disable
     ``count_processing_age`` for synthetic processing states on the wire.
     """
     if not home_step_projection_enabled():
         return None
-    if empty_capture.applies(row):
-        return NOISE
     status = _value(row.get('status'))
     structured = row.get('structured') or {}
     title = str(structured.get('title') or '').strip()
@@ -124,12 +116,6 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False, count_processin
         return None
     if str(row.get('user_title') or '').strip() or is_user_curated(row):
         return READY
-    if transcribing_hold.applies(row):
-        _, presented = transcribing_hold.transcription_presentation(
-            transcribing_hold.deadline(row),
-            failed=transcribing_hold.failed(row),
-        )
-        return FAILED if presented == 'failed' else TRANSCRIBING
     if (
         row.get('finalization_status') == 'dead_letter'
         or row.get('summary_retryable')
@@ -173,15 +159,7 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False, count_processin
         # The stand-in title is final: nothing will ever summarize this row.
         return NOISE
     if not title and not str(structured.get('overview') or '').strip() and not row.get('transcript_segments'):
-        # A capture whose speech has not landed. Unstamped legacy rows get the same
-        # bound the stamped ones have, so none can stay Processing forever.
-        if home_transcription_queue_hold_enabled():
-            seconds = home_transcription_max_age_seconds()
-            anchor = transcribing_hold.wait_started_at(row)
-        else:
-            seconds = LEGACY_TRANSCRIPTION_SECONDS
-            anchor = row.get('finished_at')
-        return FAILED if _older_than(anchor, seconds) else TRANSCRIBING
+        return NOISE
     return READY
 
 
@@ -215,4 +193,4 @@ def project(row: dict[str, Any], *, show_held: bool = False) -> dict[str, Any]:
     if step == READY:
         home_latency.observe(row)
     wire = row if step is None else {**row, 'home_step': step}
-    return legacy_empty_wire.project(empty_capture.project(wire), noise=step == NOISE)
+    return legacy_empty_wire.project(wire, noise=step == NOISE)

@@ -257,3 +257,28 @@ def project_home(
         return row
     titled = neutralize_minimum_title(row, tz_name_provider=user_zone_provider(uid, read_budget=read_budget))
     return project(uid, titled, firestore_client=firestore_client, read_budget=read_budget)
+
+
+# Indexed list reads omit the transcript. Its projection receipt is evidence
+# of landed text when only the list fields are available.
+READ_FIELDS = ('status', 'user_title', 'record_lane_owner', 'record_projection_revision', 'recording_state')
+
+
+def hidden_legacy_recording(row):
+    if (
+        row.get('recording_state')
+        or row.get('status') != 'completed'
+        or row.get('record_lane_owner') not in ('batch_live_v1', 'batch_sync_v1')
+    ):
+        return False
+    structured = row.get('structured') or {}
+    return not (
+        str(row.get('user_title') or '').strip()
+        or str(structured.get('title') or '').strip()
+        or str(structured.get('overview') or '').strip()
+        or row.get('record_projection_revision')
+        or any(
+            isinstance(seg, dict) and str(seg.get('text') or '').strip()
+            for seg in (row.get('transcript_segments') or ())
+        )
+    )

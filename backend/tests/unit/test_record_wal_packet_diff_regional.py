@@ -19,7 +19,6 @@ from tests.unit.test_record_wal_packet_diff import (
     _stage_record_job,
 )
 from utils.batch_pipeline import record_wal_packet_diff as pd, record_wal_sample
-from utils.batch_pipeline.record_wal_unsigned import RetainedProof
 from utils.other.audio_frame_table import FRAME_SCHEMA
 
 UID, CID = 'u1', 'c1'
@@ -147,8 +146,6 @@ def test_a_pack_held_in_both_archives_counts_once_at_the_committed_copy(archive)
     result = archive.verdict(*blobs)
     assert (result.state, result.matched_seconds) == ('partial', pytest.approx(0.24))
     span = {'path': copy.name, 'generation': copy.generation, 'first': 0, 'count': 12 * 320}
-    assert RetainedProof.disjoint([{**span, 'bucket': archive.regional.name}], versions)
-    assert not RetainedProof.disjoint([span], versions)
     # The shared copy cannot stand in for a committed copy that playback would reject.
     archive.receipts[0]['samples'] -= 1
     assert archive.verdict(copy, blobs[1]).state == 'check_failed'

@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 import database.conversations as conversations_db
 from database.transcript_search import InvalidTranscriptCursor, read_transcript_search_page
-from utils.conversations import history_gate, transcribing_hold
+from utils.conversations import history_gate, home_titles
 from utils.conversations.mcp_transcript_search import build_transcript_match_snippets
 from utils.conversations.search import conversation_matches_date_range
 from utils.mcp_dates import local_date_window, localize_timestamps
@@ -149,7 +149,7 @@ def search_transcripts(
             examined += 1
             next_cursor = row_cursor or next_cursor
             continue
-        match = _conversation_match(transcribing_hold.project(row), query)
+        match = _conversation_match(home_titles.placeholder_title_wire(row), query)
         if match is not None:
             if matches and _serialized_chars(matches + [match]) > _RESPONSE_BUDGET_CHARS:
                 # Not examined: the cursor still points before this conversation.

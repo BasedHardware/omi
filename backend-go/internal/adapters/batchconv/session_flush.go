@@ -51,9 +51,7 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 // flushIn is one attempt of the fenced flush transaction. It reports whether the written
 // revision waits for v3 processing.
 func (s SessionWriter) flushIn(tx *docstore.Tx, ref docstore.Ref, row session.Session, chunks []session.Chunk, spans []rules.SessionSpan, added map[string]bool) (bool, error) {
-	if row.Metadata.JournalGeneration != nil {
-		return false, session.ErrInvalid
-	}
+
 	clear(added)
 	stored, err := s.readBoundSession(tx, ref, row)
 	if err != nil {
@@ -138,7 +136,7 @@ func (s SessionWriter) joinsCard(tx *docstore.Tx, uid string, recording map[stri
 
 func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, spans []rules.SessionSpan, added map[string]bool) (bool, error) {
 	update, ok := any(s.Docs).(sessionUpdater)
-	if row.Metadata.JournalGeneration != nil || !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
+	if !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
 		return false, nil
 	}
 	if historicalUpload(row, s.Clock.Now()) {

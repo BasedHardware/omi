@@ -45,9 +45,10 @@ def _read(monkeypatch, row, *, header=None, query=None):
     monkeypatch.setattr(conversations_router, 'live_recap_enabled', lambda _uid: False)
     monkeypatch.setattr(conversations_router.v3_first_open, 'note', lambda *a, **k: None)
     monkeypatch.setattr(conversations_router, 'background_outline_flex_enabled', lambda: False)
-    monkeypatch.setattr(conversations_router.transcribing_hold, 'read_admissions', lambda *a, **k: {})
     monkeypatch.setattr(conversations_router, '_assert_detail_visible', lambda *a, **k: None)
-    monkeypatch.setattr(conversations_router.transcribing_hold, 'project', lambda conversation, **_: conversation)
+    monkeypatch.setattr(
+        conversations_router.home_titles, 'placeholder_title_wire', lambda conversation, **_: conversation
+    )
     monkeypatch.setattr(conversations_router.historical_projection, 'project', lambda conversation: conversation)
     monkeypatch.setattr(conversations_router, 'present_generated_note_sections', lambda conversation: conversation)
     request = SimpleNamespace(headers=header or {}, query_params=query or {})
