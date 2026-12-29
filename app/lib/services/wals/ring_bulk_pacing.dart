@@ -37,7 +37,8 @@ class RingBulkPacing {
       if (received == 0) _limit = 8;
       _resume = now.add(Duration(milliseconds: (received == 0 ? 200 : 100) << (_failures - 1)));
     } else if (liveGap) {
-      _limit = math.min(32, math.max(1, requested ~/ 2));
+      // The last hole may have clipped requested to a single record.
+      _limit = math.min(32, math.max(1, window(maximum) ~/ 2));
       _resume = now.add(const Duration(milliseconds: 200));
     } else {
       _failures = 0;

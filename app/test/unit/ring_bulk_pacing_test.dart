@@ -46,6 +46,13 @@ void main() {
     expect(pacing.window(maximum), maximum);
   });
 
+  test('a live gap during a clipped one-record hole paces the configured window', () {
+    pacing.beforeRead(1, now);
+    pacing.finish(now: now, requested: 1, received: 1, confirmed: true, liveGap: true, maximum: maximum);
+    expect(pacing.beforeRead(1, now), const Duration(milliseconds: 200));
+    expect(pacing.window(maximum), 32);
+  });
+
   test('partial data, missing reclaim ACK and a live gap pace the same link', () {
     pacing.beforeRead(1, now);
     finish(20, confirmed: false);

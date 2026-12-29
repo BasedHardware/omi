@@ -343,6 +343,22 @@ void main() {
     return custody;
   }
 
+  test('a broken live counter before READ does not shrink every healthy window', () async {
+    final ring = _RingModel(readSeq: 100, writeSeq: 460);
+    final custody = newCustody();
+    await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+    custody.setLivePersistEnabled('pendant-1', ring.epoch, true);
+    custody.observeLiveFrame('pendant-1', ring.epoch, 0, 1);
+    expect(custody.liveGaps('pendant-1', ring.epoch), 1);
+    ring.beforeRead = () {
+      expect(custody.observeLiveFrame('pendant-1', ring.epoch, 1, 0), isNull);
+    };
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring), custody: custody);
+    await sync.syncAll();
+    expect(custody.liveGaps('pendant-1', ring.epoch), 1);
+    expect(ring.reads, [(100, 120), (220, 120), (340, 120)]);
+  });
+
   test('observed CELT records move the 10 second discovery boundary from 250 to 72 records', () async {
     final ring = _RingModel(readSeq: 100, writeSeq: 110)..codec = BleAudioCodec.opusFS320;
     final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring))..independentDiscovery = true;

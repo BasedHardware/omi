@@ -775,7 +775,7 @@ class PendantRingCustody with RingCustodyProgress {
 
   LiveFrameObservation observeLiveFrame(String deviceId, int epoch, int packetCounter, int fragmentIndex) {
     final state = _state(deviceId, epoch);
-    if (state == null || !state.liveEnabled) return null;
+    if (state == null || !state.liveEnabled || state.ordinals.isBroken) return null;
     final expected = state.ordinals.nextOrdinal;
     final first = state.ordinals.lastCounter == null;
     final ordinal = state.ordinals.observe(packetCounter, fragmentIndex);
