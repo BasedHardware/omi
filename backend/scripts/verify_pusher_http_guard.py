@@ -75,39 +75,56 @@ class GuardResult:
     findings: tuple[str, ...] = ()
 
 
-def evaluate_http(query, pods, *, max_5xx_rate):
+def departed_http_query(pods):
+    # Two samples suffice for increase(). A departed target has no fresh scrape at window end.
+    window = f'{METRIC}{{{selector_for(pods)}}}[{WINDOW_MINUTES}m]'
+    return f'sum by (pod, status_class) (increase({window}) and (count_over_time({window}) >= 2))'
+
+
+def evaluate_http(query, pods, *, departed, max_5xx_rate):
     selector = selector_for(pods)
     try:
         rows = vector(query(http_query(selector)))
         if not rows:
             return GuardResult('UNAVAILABLE', findings=('Pusher HTTP request series are missing',))
+        departed_rows = vector(query(departed_http_query(departed))) if departed else []
     except READ_ERRORS:
         return GuardResult('UNAVAILABLE', findings=('Managed Prometheus HTTP query failed',))
 
     try:
         by_class = status_counts(rows, pods)
+        measured = {row['metric']['pod'] for row in departed_rows}
+        partial = status_counts(departed_rows, departed & measured)
     except IncompletePodTelemetry as error:
         return GuardResult('UNAVAILABLE', findings=(str(error),))
     except READ_ERRORS:
         return GuardResult('FAIL', findings=('Pusher HTTP request telemetry is malformed',))
+    # Partial traffic cannot substitute for evidence from full-window pods.
     requests = sum(by_class.values())
     if requests <= 0:
         return GuardResult('UNAVAILABLE', requests=requests, findings=('Pusher HTTP request denominator is zero',))
 
-    errors = by_class['5xx']
+    findings = tuple(
+        f'Excluded departed Pusher pod {pod}: fewer than two in-window counter samples'
+        for pod in sorted(departed - measured)
+    )
+    requests += sum(partial.values())
+    errors = by_class['5xx'] + partial['5xx']
     error_rate = errors / requests
-    result = GuardResult('PASS', requests=requests, errors_5xx=errors, error_rate=error_rate)
+    result = GuardResult('PASS', requests=requests, errors_5xx=errors, error_rate=error_rate, findings=findings)
     if error_rate > max_5xx_rate:
-        return replace(result, verdict='FAIL', findings=('Pusher HTTP 5xx rate exceeds the rollout cap',))
+        return replace(result, verdict='FAIL', findings=('Pusher HTTP 5xx rate exceeds the rollout cap', *findings))
 
     try:
         return replace(result, oldest_scrape_age_seconds=scrape_age(query, selector, pods))
     except READ_ERRORS:
-        return replace(result, verdict='UNAVAILABLE', findings=('Pusher scrape coverage is incomplete or stale',))
+        return replace(
+            result, verdict='UNAVAILABLE', findings=('Pusher scrape coverage is incomplete or stale', *findings)
+        )
 
 
-def run_guard(query, pods, readiness, container_error_count, *, max_5xx_rate=0.01):
-    primary = evaluate_http(query, pods, max_5xx_rate=max_5xx_rate)
+def run_guard(query, pods, readiness, container_error_count, *, departed=frozenset(), max_5xx_rate=0.01):
+    primary = evaluate_http(query, pods, departed=departed, max_5xx_rate=max_5xx_rate)
     if primary.verdict != 'UNAVAILABLE':
         return primary
 
@@ -179,8 +196,9 @@ def container_error_count(project, end, pods):
 
 
 def window_end(rollout_completed_at, receipt, project, serving_identity):
+    """Return the settled end and the pods with counters at the selected start."""
     if rollout_completed_at is None:
-        return int(time.time()) - SETTLE_SECONDS
+        return int(time.time()) - SETTLE_SECONDS, set()
 
     recorded = datetime.fromisoformat(receipt['recorded_at']).timestamp()
     earliest = int(max(rollout_completed_at, recorded)) + 1
@@ -215,7 +233,7 @@ def window_end(rollout_completed_at, receipt, project, serving_identity):
             continue
         end = start + WINDOW_SECONDS
         time.sleep(max(0, end + SETTLE_SECONDS - time.time()))
-        return end
+        return end, pods
     raise PodCohortError('Pusher HTTP counters did not cover every serving pod within the startup deadline')
 
 
@@ -242,7 +260,7 @@ def main() -> int:
                 raise PodCohortError('Pusher serving pod template changed during the rollout evidence window')
             return identity
 
-        end = window_end(args.rollout_completed_at, receipt, args.project, serving_identity)
+        end, initial = window_end(args.rollout_completed_at, receipt, args.project, serving_identity)
         identity = serving_identity()
         pods = window_pods(identity, end - WINDOW_SECONDS)
         prometheus = Prometheus(args.project)
@@ -251,6 +269,7 @@ def main() -> int:
             pods,
             lambda: (identity['ready_replicas'], identity['replicas']),
             lambda: container_error_count(args.project, end, pods),
+            departed=initial - pods,
             max_5xx_rate=args.max_5xx_rate,
         )
     except (PodCohortError, ReceiptError) as error:

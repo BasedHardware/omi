@@ -105,6 +105,44 @@ def test_measured_http_5xx_fails_without_diagnostics(guard):
     assert result.error_rate == 0.02
 
 
+@pytest.mark.parametrize('live_http', [_http(total=0), _http(pods={'pusher-one'})])
+def test_departed_traffic_cannot_replace_missing_live_evidence(guard, live_http):
+    departed = {'pusher-removed'}
+    queries = _queries(guard, live_http, scrapes=None, restarts=0)
+    queries[guard.departed_http_query(departed)] = _http(pods=departed)
+
+    result = guard.run_guard(queries.__getitem__, PODS, lambda: (2, 2), lambda: 0, departed=departed)
+
+    assert result.verdict == 'UNAVAILABLE'
+
+
+def test_early_departure_does_not_discard_other_departed_pods(guard):
+    departed = {'pusher-early', 'pusher-late'}
+    queries = _queries(guard, _http(), scrapes=None, restarts=0)
+    queries[guard.departed_http_query(departed)] = _http(pods={'pusher-late'}, total=200, errors=12)
+
+    result = guard.run_guard(queries.__getitem__, PODS, lambda: (2, 2), lambda: 0, departed=departed)
+
+    assert result.verdict == 'PASS'
+    assert result.error_rate == 0.01
+    assert len(result.findings) == 1
+    assert 'pusher-early' in result.findings[0]
+
+
+@pytest.mark.parametrize(
+    'response',
+    [_vector([], status='error'), _vector([_sample(20, pod='pusher-removed', status_class='2xx')])],
+)
+def test_failed_query_or_incomplete_status_classes_are_not_early_departures(guard, response):
+    departed = {'pusher-removed'}
+    queries = _queries(guard, _http(), scrapes=None, restarts=0)
+    queries[guard.departed_http_query(departed)] = response
+
+    result = guard.run_guard(queries.__getitem__, PODS, lambda: (2, 2), lambda: 0, departed=departed)
+
+    assert result.verdict == 'UNAVAILABLE'
+
+
 @pytest.mark.parametrize(
     'http',
     [
@@ -301,7 +339,9 @@ def test_continuous_scale_up_cannot_extend_startup_past_ten_minutes(guard, monke
         ('pods-lag-deployment', 'PASS', None),
         ('never-ready', 'UNAVAILABLE', 'not fully ready'),
         ('final-not-ready', 'UNAVAILABLE', 'not fully ready'),
-        ('scale-down', 'PASS', None),
+        ('scale-down-healthy', 'PASS', None),
+        ('scale-down-5xx', 'FAIL', '5xx rate exceeds'),
+        ('scale-down-too-few', 'PASS', 'Excluded departed Pusher pod pusher-removed: fewer than two'),
         ('zero-replicas', 'UNAVAILABLE', 'not fully ready'),
         ('changed-template', 'UNAVAILABLE', 'template changed'),
         ('missing-receipt-template', 'UNAVAILABLE', 'template is missing or mixed'),
@@ -343,7 +383,8 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
 
     original_pods = [ready_pod(name, NOW - 30, 'candidate') for name in sorted(PODS)]
     live_pods = original_pods.copy()
-    if scenario == 'scale-down':
+    scale_down = scenario.startswith('scale-down-')
+    if scale_down:
         original_pods.append(ready_pod('pusher-removed', NOW - 30, 'candidate'))
     identity = guard.validate_live_identity(
         deployment(len(original_pods), 1),
@@ -356,7 +397,7 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
         identity.pop('pod_template_hash')
     if scenario == 'zero-replicas':
         live_pods = []
-    elif scenario not in {'empty-http', 'scale-down'}:
+    elif scenario != 'empty-http' and not scale_down:
         created = NOW + 150 if scenario == 'late-scale-up' else NOW + 90
         live_pods.append(ready_pod('pusher-added', created, 'candidate'))
     if scenario == 'changed-template':
@@ -400,6 +441,16 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
         measured = PODS | {'pusher-added'}
     http = _vector([]) if scenario == 'empty-http' else _http(pods=measured)
     queries = _queries(guard, http, scrapes=None, restarts=0, pods=measured)
+    if scale_down:
+        departed = {'pusher-removed'}
+        window = f'omi_pusher_http_requests_total{{{guard.selector_for(departed)}}}[15m]'
+        partial = f'sum by (pod, status_class) (increase({window}) and (count_over_time({window}) >= 2))'
+        # GMP returns no increase for a pod with only one in-window scrape.
+        queries[partial] = (
+            _vector([])
+            if scenario == 'scale-down-too-few'
+            else _http(pods=departed, total=100, errors=12 if scenario == 'scale-down-5xx' else 0)
+        )
     seen_ends = []
 
     def sleep(seconds):
@@ -409,7 +460,7 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
         first = state['time'] == initial_start + guard.SETTLE_SECONDS
         final = state['time'] >= start + guard.WINDOW_SECONDS
         if args[6] == 'deployment':
-            if first and scenario == 'late-scale-up':
+            if first and (scenario == 'late-scale-up' or scale_down):
                 return deployment(len(original_pods), 1)
             if (
                 (first and scenario == 'replica-pending')
@@ -420,7 +471,7 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
                 pending['status']['readyReplicas'] -= 1
                 return pending
             return live_deployment
-        if first and scenario in {'pods-lag-deployment', 'late-scale-up'}:
+        if first and (scenario in {'pods-lag-deployment', 'late-scale-up'} or scale_down):
             return {'items': original_pods}
         if first and scenario == 'pod-not-ready':
             pending = ready_pod('pusher-added', NOW + 90, 'candidate')
@@ -463,7 +514,13 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
         assert state['time'] == initial_start + 300 + guard.SETTLE_SECONDS
     if scenario in {'wrong-digest', 'changed-template', 'mixed-template'}:
         assert state['time'] == initial_start + guard.SETTLE_SECONDS
-    if scenario == 'empty-http' or verdict == 'PASS':
+    if scale_down:
+        assert seen_ends == [end] * (2 if verdict == 'FAIL' else 3)
+        assert not diagnostic_windows
+        assert result['requests'] == (1000 if scenario == 'scale-down-too-few' else 1100)
+        assert result['errors_5xx'] == (12 if scenario == 'scale-down-5xx' else 0)
+        assert result['error_rate'] == result['errors_5xx'] / result['requests']
+    elif scenario == 'empty-http' or verdict == 'PASS':
         assert seen_ends == [end, end]
         assert diagnostic_windows == ([(end, PODS)] if scenario == 'empty-http' else [])
     else:
