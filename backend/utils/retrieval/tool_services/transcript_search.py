@@ -15,7 +15,9 @@ from database.transcript_search import (
     TranscriptScanPage,
     TranscriptScanRow,
     read_transcript_search_page,
+    transcript_bookmark,
     transcript_read_stop,
+    transcript_scope,
 )
 from models.conversation import Conversation
 from utils.conversations import history_gate
@@ -68,6 +70,8 @@ def search_saved_transcripts_text(
     clock: DisplayClock = DisplayClock.utc(),
     source_sink: list[dict[str, Any]] | None = None,
     citation_for: Callable[[Conversation], str] | None = None,
+    completed_pages: set[str] | None = None,
+    page_key: str | None = None,
 ) -> str:
     """Search literal words in current authorized transcripts, without any index.
 
@@ -92,6 +96,15 @@ def search_saved_transcripts_text(
         None, route='chat_transcript_search', seconds=4.0, max_documents=50 + (MAX_PARTS if conversation_id else 0)
     )
     try:
+        if completed_pages is not None and page_key is not None and page_key in completed_pages:
+            # Always recheck signed cursors. A moving visibility floor requires a fresh read.
+            if cursor is not None:
+                transcript_bookmark(cursor, transcript_scope(uid, query, start_date, end_date))
+            if history.cutoff() is None:
+                return (
+                    'This page was already searched in this answer. Use the earlier evidence or change the search. '
+                    'This reminder supplies no new evidence.'
+                )
         if conversation_id:
             owned = conversations_db.get_conversations_by_id_without_photos(
                 uid, [conversation_id], include_discarded=True, read_budget=read_budget
@@ -249,6 +262,8 @@ def search_saved_transcripts_text(
             log=logger,
         )
     _record_page(found=bool(blocks), stop=stop, more=more)
+    if completed_pages is not None and page_key is not None and not more and stop is None and history.cutoff() is None:
+        completed_pages.add(page_key)
     return (
         coverage
         + '\n\n'

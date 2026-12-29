@@ -66,6 +66,18 @@ class TranscriptScanPage:
     stop: TranscriptReadStop | None = None
 
 
+def transcript_bookmark(cursor: str, scope: str) -> BookmarkDict:
+    try:
+        stamp, doc_id = decode_cursor(cursor, scope)
+    except ValueError as error:
+        raise InvalidTranscriptCursor('invalid transcript cursor') from error
+    return BookmarkDict({'created_at': stamp, '__name__': doc_id})
+
+
+def transcript_scope(uid: str, query: str, start_date: datetime | None, end_date: datetime | None) -> str:
+    return query_scope(dict(surface='transcript-search-v1', uid=uid, query=query, start=start_date, end=end_date))
+
+
 @transcript_multipart.bounded_read_attempt
 def read_transcript_search_page(
     uid: str,
@@ -83,14 +95,8 @@ def read_transcript_search_page(
 
     ``not_before`` narrows what the caller may read. It moves with the clock, so the cursor is not bound to it.
     """
-    scope = query_scope(dict(surface='transcript-search-v1', uid=uid, query=query, start=start_date, end=end_date))
-    bookmark = None
-    if cursor is not None:
-        try:
-            stamp, doc_id = decode_cursor(cursor, scope)
-        except ValueError as error:
-            raise InvalidTranscriptCursor('invalid transcript cursor') from error
-        bookmark = BookmarkDict({'created_at': stamp, '__name__': doc_id})
+    scope = transcript_scope(uid, query, start_date, end_date)
+    bookmark = transcript_bookmark(cursor, scope) if cursor is not None else None
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations')
     if not_before is not None and (start_date is None or start_date < not_before):

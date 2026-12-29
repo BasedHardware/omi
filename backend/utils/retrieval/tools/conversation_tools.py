@@ -18,6 +18,7 @@ from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.other import Person
+from utils.conversation_page_cursor import query_scope
 from utils.conversations import history_gate
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.summary_selection import select_primary_summary
@@ -40,6 +41,7 @@ from utils.observability.fallback import record_fallback
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
 from utils.retrieval.turn_refs import register_record_ref
 from utils.retrieval.lexical_recall import conversation_missing_words, keyword_result_header
+from utils.retrieval.safety import AgentSafetyGuard
 from utils.retrieval.tool_services.transcript_search import search_saved_transcripts_text
 from utils.retrieval.transcript_recall import begin_transcript_recall
 import logging
@@ -700,6 +702,26 @@ def search_conversations_tool(
     exact_conversation_id = _parse_exact_search_reference(query)
 
     scope = chat_scope_from_config(configurable)
+    # Compare the original arguments before scope intersection and clamping.
+    guard = configurable.get('safety_guard')
+    pages = guard.completed_transcript_pages if isinstance(guard, AgentSafetyGuard) else None
+    page_key = None
+    if transcript_query is not None and pages is not None:
+        page_key = query_scope(
+            dict(
+                uid=uid,
+                scope=scope,
+                query=query,
+                transcript_query=transcript_query,
+                cursor=transcript_cursor,
+                start=start_date,
+                end=end_date,
+                limit=limit,
+                segments=max_transcript_segments,
+                transcript=include_transcript,
+                timestamps=include_timestamps,
+            )
+        )
     start_date, end_date, scope_err = apply_chat_scope_dates(scope, start_date, end_date)
     if scope_err:
         return f"Error: {scope_err}"
@@ -777,6 +799,8 @@ def search_conversations_tool(
             conversation_id=str(scoped_id or exact_conversation_id) if (scoped_id or exact_conversation_id) else None,
             clock=display_clock,
             citation_for=cite_transcript,
+            completed_pages=pages,
+            page_key=page_key,
         )
 
     conversations_data: List[Dict[str, Any]] = []

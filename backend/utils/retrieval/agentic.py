@@ -516,6 +516,16 @@ async def execute_independent_tool_calls(
             await callback.end()
             return None
 
+    # An intervening tool may change the records or their visibility. Disable
+    # reuse throughout mixed batches, including reads concurrent with a write.
+    if any(
+        name_of(call) != 'search_conversations_tool' or input_of(call).get('transcript_query') is None
+        for call in validated
+    ):
+        safety_guard.completed_transcript_pages = None
+    elif safety_guard.completed_transcript_pages is None:
+        safety_guard.completed_transcript_pages = set()
+
     for call in validated:
         tool_name = name_of(call)
         await callback.put_thought(

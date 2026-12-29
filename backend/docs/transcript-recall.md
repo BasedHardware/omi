@@ -84,6 +84,17 @@ a document cap as `document_limit`, and a failed or unreadable page as
 Only a clean, exhausted page without a match counts as `not_found`. This says
 nothing about hits on previous pages. The counter has no text or ID labels.
 
+Within one answer, a repeated literal search for the same fully read page
+gets a reminder to use earlier evidence or change the search. The turn guard
+keeps only a fingerprint of the owner, scope and arguments. A skipped read
+produces no excerpt, citation or page count. It still consumes a tool attempt
+under the existing 25-call limit. The short-loop check still runs first.
+New cursors and changed arguments get separate reads. Signed cursors are
+checked again even for a repeat. A partial page, an unreadable record, a
+timeout or a moving history cutoff prevents reuse. A batch containing another
+kind of tool clears the remembered pages and disables reuse for that batch.
+Direct API requests do not share turn state.
+
 `omi_chat_transcript_recall_miss_total{outcome}` counts the replies as
 `answered_other_evidence`, `honest_not_found`, `unknown_source`, `blanked_line`
 or `fixed_sentence`; it carries no text. Tool continuations still run, so a later page can supply evidence. The
