@@ -1745,3 +1745,21 @@ def test_delivery_checks_reach_managed_prometheus():
     assert pusher['bulkInterval'] and not re.fullmatch(pusher['fastMetrics'], name)
     assert not re.fullmatch(pusher['dropMetrics'], name)
     assert name.removesuffix('_total') not in pusher['unreadFamilies']
+
+
+@pytest.mark.parametrize('profile', ['sidecar', 'backend_sync', 'backend_integration', 'sync'])
+def test_transcript_reference_checks_reach_managed_prometheus(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    for rule in config['spec']['endpoints'][0]['metricRelabeling']:
+        labels = {'__name__': 'omi_transcript_reference_refusals_total'}
+        value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
+        assert bool(re.fullmatch(rule['regex'], value)) == (rule['action'] == 'keep'), rule['action']
+
+
+def test_transcript_reference_checks_reach_the_pusher_scrape():
+    values = yaml.safe_load((SCRIPT.parents[1] / 'charts/pusher/prod_omi_pusher_values.yaml').read_text())
+    pusher = values['podMonitoring']
+    name = 'omi_transcript_reference_refusals_total'
+    assert pusher['bulkInterval'] and not re.fullmatch(pusher['fastMetrics'], name)
+    assert not re.fullmatch(pusher['dropMetrics'], name)
+    assert name.removesuffix('_total') not in pusher['unreadFamilies']
