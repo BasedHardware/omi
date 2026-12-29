@@ -12971,5 +12971,6 @@
     "storageDeleteAllUnconfirmedNote": "নিশ্চিত করা ব্যাকআপ ছাড়া অডিও ({duration}) চিরতরে হারিয়ে যেতে পারে।",
     "exportIncomplete": "Omi আপনার সব ডেটা অন্তর্ভুক্ত করতে পারেনি। কোনো ফাইল শেয়ার করা হয়নি।",
     "exportSaveFailed": "এই ডিভাইসে এক্সপোর্ট সংরক্ষণ করা যায়নি। উপলব্ধ স্টোরেজ পরীক্ষা করুন এবং আবার চেষ্টা করুন।",
-    "syncInvalidFile": "Omi এই ফরম্যাটের ফাইল আপলোড করতে পারেনি। সাহায্যের জন্য সাপোর্টের সাথে যোগাযোগ করুন।"
+    "syncInvalidFile": "Omi এই ফরম্যাটের ফাইল আপলোড করতে পারেনি। সাহায্যের জন্য সাপোর্টের সাথে যোগাযোগ করুন।",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

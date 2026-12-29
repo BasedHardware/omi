@@ -87,13 +87,22 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 	query := readmodel.DetailQuery{ID: q.ID, Source: q.Source, IncludeDiscarded: q.IncludeDiscarded, StatusPoll: q.StatusPoll}
 	history := s.freeHistory(ctx, call, q)
 	var row readmodel.Row
+	var unreadable bool
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
-		row, err = s.detailRow(ctx, tx, owner, query, history)
+		row, unreadable, err = s.detailRow(ctx, tx, owner, query, history, q.TranscriptPreview)
 		return err
 	})
 	if err != nil {
 		return nil, detailAnswer(err)
+	}
+	if unreadable {
+		// Only emit a preview after the tenant read and all disclosure checks succeeded.
+		preview, err := convwire.EncodePreview(readmodel.Served(row))
+		if err != nil {
+			return nil, refusal{reasonTranscript, conversations.TranscriptUnavailableError{}}
+		}
+		return nil, refusal{reasonTranscript, conversations.TranscriptUnavailableError{Preview: preview}}
 	}
 	if q.CanForwardDetail && mayRepeatSync(row) {
 		return nil, apix.ErrForwardDetail
@@ -183,7 +192,7 @@ func historyApplies(tx docstore.TenantReadTx, history *historyRule, now time.Tim
 
 // detailRow is the read and projection inside one snapshot. Python's detail path has no read
 // budget, so its budget cannot run out and rowfacts and voicefacts get none.
-func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery, history *historyRule) (readmodel.Row, error) {
+func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery, history *historyRule, preview bool) (readmodel.Row, bool, error) {
 	l := s.list
 	now := l.clk.Now()
 	b := &readmodel.Budget{MaxDocuments: math.MaxInt}
@@ -199,15 +208,21 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	cards := disclosure.New(tx, owner)
 	stored, err := detailread.Resolve(sub, owner, q, now, blobAbsent, cards.Allowed)
 	if err != nil {
-		return nil, sub.lockAnswer(err)
+		return nil, false, sub.lockAnswer(err)
 	}
 	if hiddenHistory(tx, history, stored.Fields, now) {
-		return nil, conversations.ErrHistory
+		return nil, false, conversations.ErrHistory
 	}
-	t := storedcodec.Transcript(s.codec, owner, stored.Fields, s.parts(ctx, tx, stored.ID, b, new(error)))
-	if t.Outcome == "unavailable" {
-		// Python raises here (a multipart part missing or corrupt, a lake pointer): 500.
-		return nil, raise(reasonTranscript)
+	var readErr error
+	t := storedcodec.Transcript(s.codec, owner, stored.Fields, s.parts(ctx, tx, stored.ID, b, &readErr))
+	unreadable := t.Outcome == "unavailable"
+	if unreadable {
+		// A storage failure says nothing about the parts. Only failed multipart
+		// verification can continue through normal presentation without the pointer.
+		if t.Form != "multipart" || readErr != nil {
+			return nil, false, raise(reasonTranscript)
+		}
+		t = readmodel.Transcript{Outcome: "dropped"}
 	}
 	facts := rowfacts.New(tx, owner, s.codec, l.clk, l.cfg.Zones, nil)
 	facts.SuggestableVoices = voicefacts.New(tx, owner, s.codec, l.clk, nil)
@@ -222,38 +237,54 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	row, ok, err := rowprep.Prepare(stored, t, owner, s.codec, reveal, facts, now)
 	switch {
 	case err != nil && !errors.Is(err, readmodel.ErrUnprovable):
-		return nil, raise(reasonRowprepRaises)
+		return nil, false, raise(reasonRowprepRaises)
 	case err != nil:
-		return nil, err
+		return nil, false, err
 	case !ok:
-		return nil, conversations.ErrMissing
+		return nil, false, conversations.ErrMissing
 	}
-	card, reduced, err := shownCard(cards, row, q, now)
-	if err != nil || reduced {
-		return card, err
+	card, reduced, err := shownCard(cards, row, q, now, unreadable)
+	if err != nil {
+		return nil, false, err
 	}
-	if detailread.OwesEnrichment(row, q) {
-		return nil, refusal{reasonEnrichmentOwed, conversations.ErrUnsupported}
+	if unreadable && (!preview || stored.ID != q.ID || row["id"] != any(q.ID) || !cards.PreviewAllowed(row)) {
+		return nil, false, refusal{reasonTranscript, conversations.TranscriptUnavailableError{}}
 	}
+	if reduced {
+		return card, false, nil
+	}
+	if !unreadable && detailread.OwesEnrichment(row, q) {
+		return nil, false, refusal{reasonEnrichmentOwed, conversations.ErrUnsupported}
+	}
+	return s.presentDetail(tx, owner, q, row, now, unreadable)
+}
+
+func (s *Store) presentDetail(tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery, row readmodel.Row, now time.Time, unreadable bool) (readmodel.Row, bool, error) {
+	l := s.list
 	recap := row["id"] == any(q.ID) && detailread.LiveRecap(owner, l.cfg.LiveRecapCohort)
 	if !l.cfg.LiveRecapSet && row["id"] == any(q.ID) && cohortDecides(row, s.codec, owner) {
-		return nil, refuse(reasonLiveRecapUnset)
+		return nil, false, refuse(reasonLiveRecapUnset)
 	}
 	var admit func(readmodel.Row) (readmodel.Admission, error)
 	// read_admissions reads jobs only on the prod and dev stages (utils/sync/stage.py, OMI_ENV_STAGE).
 	if s.batchStage == "prod" || s.batchStage == "dev" {
 		admit = func(r readmodel.Row) (readmodel.Admission, error) { return s.readAdmission(tx, r, now, l.cfg.Home) }
 	}
-	return detailTail(row, s.codec, owner, recap, admit, func(r readmodel.Row, a *readmodel.Admission) (readmodel.Row, error) {
+	row, err := detailTail(row, s.codec, owner, recap, admit, func(r readmodel.Row, a *readmodel.Admission) (readmodel.Row, error) {
 		return homeproject.DetailHold(r, a, now, l.cfg.Home)
 	})
+	return row, unreadable, err
 }
 
 // shownCard is what the row may still show, past the source check and detail visibility: the row
 // itself, or a reduced card, which goes to the wire with nothing stored about the whole card added.
-func shownCard(cards *disclosure.Cards, row readmodel.Row, q readmodel.DetailQuery, now time.Time) (card readmodel.Row, reduced bool, err error) {
-	if card, reduced, err = cards.Project(row); err != nil {
-		return nil, false, err
+func shownCard(cards *disclosure.Cards, row readmodel.Row, q readmodel.DetailQuery, now time.Time, unreadable bool) (card readmodel.Row, reduced bool, err error) {
+	// Without lines the caller must prove the whole span before using any of the row.
+	card = row
+	if !unreadable {
+		if card, reduced, err = cards.Project(row); err != nil {
+			return nil, false, err
+		}
 	}
 	if reduced {
 		// Python asks whether the whole row is shown before it returns the reduced one.

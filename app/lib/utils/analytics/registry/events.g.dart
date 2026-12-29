@@ -4338,6 +4338,19 @@ final class MobileDeviceHealthDailyRingRead extends RegisteredEvent {
   Map<String, Object> get properties => {"disconnects_during_ring_read": disconnectsDuringRingRead, "disconnects_with_ring_read_state": disconnectsWithRingReadState, "ring_read_disconnect_rssi_below_minus90": rssiBelowMinus90, "ring_read_disconnect_rssi_minus90_to_minus80": rssiMinus90ToMinus80, "ring_read_disconnect_rssi_minus80_to_minus60": rssiMinus80ToMinus60, "ring_read_disconnect_rssi_at_least_minus60": rssiAtLeastMinus60, "ring_read_disconnect_rssi_unknown": rssiUnknown};
 }
 
+final class MobileCv1ChargingHealthDaily extends RegisteredEvent {
+  const MobileCv1ChargingHealthDaily({required this.chargingSocDropCount, required this.rapidSocDropCount, required this.stuckLowWhileChargingCount, required this.disconnectSoonAfterUndockCount, required this.legacyWifiCharPresent});
+  final int chargingSocDropCount;
+  final int rapidSocDropCount;
+  final int stuckLowWhileChargingCount;
+  final int disconnectSoonAfterUndockCount;
+  final bool legacyWifiCharPresent;
+  @override
+  String get wireName => "Mobile CV1 Charging Health Daily";
+  @override
+  Map<String, Object> get properties => {"charging_soc_drop_count": chargingSocDropCount, "rapid_soc_drop_count": rapidSocDropCount, "stuck_low_while_charging_count": stuckLowWhileChargingCount, "disconnect_soon_after_undock_count": disconnectSoonAfterUndockCount, "legacy_wifi_char_present": legacyWifiCharPresent};
+}
+
 enum WalStopDrainResult {
   drained("drained"),
   pending("pending"),

@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "尚未确认备份的音频（{duration}）可能会永久丢失。",
     "exportIncomplete": "Omi 无法包含您的所有数据。未分享任何文件。",
     "exportSaveFailed": "无法在此设备上保存导出的文件。请检查可用存储空间，然后重试。",
-    "syncInvalidFile": "Omi 无法上传此格式的文件。如需帮助，请联系客服。"
+    "syncInvalidFile": "Omi 无法上传此格式的文件。如需帮助，请联系客服。",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

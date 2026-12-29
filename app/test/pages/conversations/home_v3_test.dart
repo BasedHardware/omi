@@ -489,9 +489,15 @@ class _Home {
   bool detailDenied = false;
   bool detailHidden = false;
 
-  Future<({ServerConversation? item, bool ok, bool inaccessible})> detailResult(String id) async {
+  Future<({ServerConversation? item, bool ok, bool inaccessible, bool transcriptUnavailable})> detailResult(
+      String id) async {
     final item = await detailRead(id);
-    return (item: detailDenied ? null : item, ok: item != null, inaccessible: detailDenied);
+    return (
+      item: detailDenied ? null : item,
+      ok: item != null,
+      inaccessible: detailDenied,
+      transcriptUnavailable: false
+    );
   }
 
   Future<ServerConversation?> detailRead(String id) async {

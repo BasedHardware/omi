@@ -5532,5 +5532,6 @@
     "storageDeleteAllUnconfirmedNote": "Onaylanmış yedeği olmayan ses kaydı ({duration}) kalıcı olarak kaybolabilir.",
     "exportIncomplete": "Omi, verilerinizin tamamını dahil edemedi. Hiçbir dosya paylaşılmadı.",
     "exportSaveFailed": "Dışa aktarılan dosya bu cihaza kaydedilemedi. Kullanılabilir depolama alanını kontrol edin ve tekrar deneyin.",
-    "syncInvalidFile": "Omi bu biçimdeki bir dosyayı yükleyemedi. Yardım için destek ekibiyle iletişime geçin."
+    "syncInvalidFile": "Omi bu biçimdeki bir dosyayı yükleyemedi. Yardım için destek ekibiyle iletişime geçin.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

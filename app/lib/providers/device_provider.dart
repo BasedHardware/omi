@@ -1109,6 +1109,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     final changed = _observedChargingStatus != charging;
     _observedChargingStatus = charging;
     final deviceId = connectedDevice?.id;
+    DeviceHealthTelemetry.observeCharging(capabilityNormalizedDevice, charging, at: _clock());
     if (deviceId != null) _batteryDisplay.onCharging(deviceId, charging);
     isCharging = charging;
     final displayChanged = _noteBatteryDisplay();
@@ -1170,6 +1171,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       _isCurrent(generation) && session == _batterySession && connectedDevice?.id == deviceId;
 
   void _resetBatteryState() {
+    DeviceHealthTelemetry.resetBatterySession(connectedDevice?.id);
     _batterySession++;
     _batteryDisplayTimer?.cancel();
     _batteryDisplayTimer = null;
@@ -1190,6 +1192,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     final levelChanged = value != batteryLevel;
     batteryLevel = value;
     final currentTime = now ?? DateTime.now();
+    DeviceHealthTelemetry.observeBattery(capabilityNormalizedDevice, value, at: currentTime);
 
     // Throttle notifyListeners to reduce battery drain from excessive UI rebuilds
     // Always publish unknown readings and crossings of the shared firmware or low-battery thresholds.
