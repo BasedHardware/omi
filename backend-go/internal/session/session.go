@@ -280,6 +280,8 @@ type Metadata struct {
 	// vendor now owns. Only the store sets it. It is separate from VendorSpans so
 	// that a worker built before handovers finds no spans and sends nothing.
 	GPUHandover []SpeechSpan `json:"gpu_handover,omitempty"`
+	// GPUWordsSeen records ASR word candidates before ownership filtering. VAD alone never sets it.
+	GPUWordsSeen bool `json:"gpu_words_seen,omitempty"`
 	// VendorJob is the Soniox job already paid for this chunk. Only the store sets it.
 	VendorJob string `json:"vendor_job,omitempty"`
 	// VendorResend is why the chunk got its second vendor send. Only the store sets it.
@@ -296,7 +298,7 @@ const ResendFinal = "second_error"
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
 func (m Metadata) StoreOnly() bool {
-	return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != ""
+	return m.PhoneRetry || m.GPUHandover != nil || m.GPUWordsSeen || m.VendorJob != "" || m.VendorResend != ""
 }
 
 // Geolocation mirrors backend/models/geolocation.py after Python validated and resolved it.

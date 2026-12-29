@@ -76,6 +76,8 @@ type Store struct {
 	speechAfter   string // where the next ResolveOverdueSpeech pass starts
 	// crowded is when ResolveOverdueSpeech last read an owner past recordedReads.
 	crowded map[string]time.Time
+	// ObserveWordLoss runs only after a terminal vendor no-words transition commits.
+	ObserveWordLoss func(context.Context, session.Chunk)
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)

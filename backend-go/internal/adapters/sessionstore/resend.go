@@ -125,6 +125,9 @@ func (s *Store) FailVendor(ctx context.Context, a queue.Admitting, held Lease, c
 	changed, err := s.Settle(ctx, a, key, token, session.Result{Paid: paid, Failed: true, FailureReason: string(cause), VendorError: vendorError && cause != VendorNoWords})
 	if changed && err == nil {
 		s.observeInterruptedChunks(held.Chunk.Route, cause, false, 1)
+		if cause == VendorNoWords && s.ObserveWordLoss != nil {
+			s.ObserveWordLoss(ctx, held.Chunk)
+		}
 	}
 	return false, err
 }

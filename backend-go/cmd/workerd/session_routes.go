@@ -14,6 +14,7 @@ import (
 // routeCollector serves the leader's last depth sample. The count reads every outstanding chunk,
 // so it runs once a minute for the fleet and never on a scrape.
 type routeCollector struct {
+	losses                         *wordLossWindow
 	store                          *sessionstore.Store
 	leader                         *leader
 	now                            func() time.Time
@@ -102,6 +103,9 @@ func (c *routeCollector) refresh(ctx context.Context) error {
 	c.mu.Lock()
 	c.last, c.observed = rows, c.now()
 	c.mu.Unlock()
+	if c.losses != nil {
+		return c.losses.refresh(ctx, c.now())
+	}
 	return nil
 }
 

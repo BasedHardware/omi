@@ -358,8 +358,12 @@ func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held s
 		return err
 	}
 	// Match the phone retention threshold in batch_pipeline_projection.
-	if _, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: speechSeconds >= 2}); err != nil {
+	changed, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: speechSeconds >= 2})
+	if err != nil {
 		return err
+	}
+	if changed && s.store.ObserveWordLoss != nil {
+		s.store.ObserveWordLoss(ctx, c)
 	}
 	return s.releaseStaged(ctx, a, c)
 }
