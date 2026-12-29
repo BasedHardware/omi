@@ -705,6 +705,41 @@ class _ConflictBranch(StrEnum):
     REPLAY_NOT_READY = 'replay_not_ready'
 
 
+# These store builds understand recording-scoped waits but lack daily conflict retries.
+# Android 1877-r6 already paces 409s and shares its build header with earlier patches.
+_SCOPED_WAIT_BUILDS = {
+    'android': {'1789', '1795', '1815', '1841', '1851'},
+    'ios': {'1790', '1792', '1844', '1854', '1870', '1874'},
+}
+
+
+def pace_legacy_conflict(response, platform, build, *, enabled: bool):
+    """Adapt only the final Record refusal, after custody, coverage and archive decisions."""
+    if (
+        getattr(response, 'status_code', None) != 409
+        or getattr(response, capture_receipt_telemetry.MARKER_ATTR, (None,))[0] != 'record_capture_conflict'
+        or not isinstance(platform, str)
+        or not isinstance(build, str)
+        or build.strip() not in _SCOPED_WAIT_BUILDS.get(platform.strip().lower(), ())
+        or not enabled
+    ):
+        return response
+
+    # Preserve response-local branch and rollover evidence. The body paces this recording
+    # at the released client's maximum. An integer Retry-After can pause the entire account.
+    seconds = 1800
+    response.status_code = 503
+    response.body = response.render(
+        {'code': 'record_capture_pending', 'detail': 'Retain local audio', 'retry_after_seconds': seconds}
+    )
+    response.headers['Content-Length'] = str(len(response.body))
+    response.headers['Retry-After'] = format_datetime(
+        datetime.now(timezone.utc) + timedelta(seconds=seconds), usegmt=True
+    )
+    designed_refusal.mark_designed_refusal('record_capture_conflict')
+    return response
+
+
 def _custody_conflict(branch: RecordUploadWait | _ConflictBranch):
     response = JSONResponse(
         status_code=409,
