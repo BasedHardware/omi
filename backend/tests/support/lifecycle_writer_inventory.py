@@ -1957,6 +1957,29 @@ FIELD_SITES = {
         ('scan_in_progress_conversations', 'status', "'in_progress'", ('finished_before', 'status')),
     ],
     'database/finalization_queue_age.py': [('_walk', 'status', 'status', ('status',))],
+    'database/merge_cleanup.py': [
+        ('_release', 'status', "'completed'", ('merge_job_id', 'relevance_decision', 'status')),
+        ('_release', 'status', "'completed'", ('status',)),
+        ('end.commit', 'status', "OWED; literal aliases=[('OWED', ('cleanup_owed',))]", ('result_state', 'status')),
+        (
+            'end.commit',
+            'status',
+            "status; literal aliases=[('status', ('completed', 'dead_letter'))]",
+            ('changed', 'result_id', 'result_state', 'returned', 'status'),
+        ),
+        (
+            'end.commit',
+            'status',
+            "status; literal aliases=[('status', ('completed', 'dead_letter'))]",
+            ('expires_at', 'phase', 'reconcile_after_at', 'status', 'updated_at'),
+        ),
+        (
+            'reserve',
+            'status',
+            "OWED; literal aliases=[('OWED', ('cleanup_owed',))]",
+            ('cleanup_reason', 'lease_epoch', 'phase', 'reconcile_after_at', 'status', 'updated_at'),
+        ),
+    ],
     'database/conversation_merge_jobs.py': [
         ('admit.commit', 'status', "'merging'", ('merge_job_id', 'status')),
         (
@@ -5140,6 +5163,8 @@ KNOWN_TERMINAL_WRITERS = {
             '_dead_letter_finalization_job',
         ): 'known_extra_writer: dead_letter',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',
+        ('database/merge_cleanup.py', '_release'): 'known_extra_writer: merge_source_review',
+        ('database/merge_cleanup.py', 'end.commit'): 'known_extra_writer: merge_source_review',
         ('database/conversation_tombstones.py', 'hide_row'): 'known_extra_writer: deletion_tombstone',
         # Keeps a merged Go source as a deleted redirect. It copies identity and merge fields, never a status.
         (
