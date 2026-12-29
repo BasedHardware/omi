@@ -32,6 +32,9 @@ const ServerTimestamp = firestore.ServerTimestamp
 var (
 	// ErrOwnerDeleting means the owner's deletion marker forbids the write.
 	ErrOwnerDeleting = errors.New("docstore: owner is being deleted")
+	// ErrOwnerPendingDeletion is the cancellable grace period. It remains
+	// an ErrOwnerDeleting for every caller enforcing the deletion fence.
+	ErrOwnerPendingDeletion = fmt.Errorf("%w: pending deletion", ErrOwnerDeleting)
 	// ErrExists means Create found a document already there.
 	ErrExists = errors.New("docstore: document exists")
 	// ErrMissing means Update found no document to update.
@@ -334,6 +337,9 @@ func (t *Tx) checkOwner(marker Ref) error {
 		return err
 	}
 	if Blocks(exists, fields[markerStatusField]) {
+		if status, _ := fields[markerStatusField].(string); strings.TrimSpace(status) == "pending_deletion" {
+			return ErrOwnerPendingDeletion
+		}
 		return ErrOwnerDeleting
 	}
 	return nil

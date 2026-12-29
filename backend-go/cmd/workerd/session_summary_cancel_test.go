@@ -13,6 +13,12 @@ import (
 )
 
 func TestExternalSummaryAfterCancelledDeletion(t *testing.T) {
+	t.Run("pending", func(t *testing.T) { checkCancelledSummary(t, "pending", time.Minute, false) })
+	t.Run("grace", func(t *testing.T) { checkCancelledSummary(t, "pending_deletion", 5*time.Minute, true) })
+	t.Run("graceUnmeasured", func(t *testing.T) { checkCancelledSummary(t, "pending_deletion", 5*time.Minute, false) })
+}
+
+func checkCancelledSummary(t *testing.T, status string, delay time.Duration, measured bool) {
 	f := openRecordFixture(t, nil)
 	ctx := t.Context()
 	wire := recordAdmission(f.audio, sessionRecordWire{})
@@ -26,6 +32,9 @@ func TestExternalSummaryAfterCancelledDeletion(t *testing.T) {
 		f.scope(func(a queue.Admitting) error {
 			return f.store.Publish(ctx, a, f.sid, now, f.runtime.writer)
 		})
+	}
+	if measured {
+		f.store.SummaryRevision = "first"
 	}
 	targets, err := f.store.SummaryTargets(ctx, now, 10)
 	if err != nil || len(targets) != 1 || targets[0].ID != f.sid {
@@ -53,7 +62,7 @@ func TestExternalSummaryAfterCancelledDeletion(t *testing.T) {
 		})
 		return result
 	}
-	f.db.Mark(t, f.uid, map[string]any{"wipe_status": "pending"})
+	f.db.Mark(t, f.uid, map[string]any{"wipe_status": status})
 	err = summarize(now)
 	if !errors.Is(err, docstore.ErrOwnerDeleting) || calls != 0 ||
 		f.count("SELECT count(*) FROM sessions WHERE deleted_at IS NULL AND summary_at IS NULL AND summary_retry_at IS NOT NULL") != 1 ||
@@ -61,11 +70,11 @@ func TestExternalSummaryAfterCancelledDeletion(t *testing.T) {
 		t.Errorf("expected deferred summary, got %v, calls=%d", err, calls)
 	}
 	f.db.Mark(t, f.uid, map[string]any{"wipe_status": "cancelled"})
-	if err := summarize(now); err != nil || calls != 0 {
+	if err := summarize(now.Add(delay - time.Second)); err != nil || calls != 0 {
 		t.Fatalf("early dispatch: %v, calls=%d", err, calls)
 	}
 	for range 2 {
-		if err := summarize(now.Add(time.Minute)); err != nil {
+		if err := summarize(now.Add(delay)); err != nil {
 			t.Fatal(err)
 		}
 	}
