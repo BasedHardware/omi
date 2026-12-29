@@ -1074,7 +1074,7 @@ struct OmiMark: View {
     VStack(alignment: .leading, spacing: 26) {
         Text("i notice things").inkStyle(InkType.introHero, color: Ink.primary)
         Text("First, a few permissions").inkStyle(InkType.firstTitle, color: Ink.primary)
-        Text("I listen, I watch, and I remember — all of it stays on this Mac.")
+        Text("I listen, I watch, and I remember.")
             .inkStyle(InkType.prose, color: Ink.secondary)
     }
     .padding(45)

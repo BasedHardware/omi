@@ -385,9 +385,11 @@ extension SettingsContentView {
               .cornerRadius(OmiChrome.stripRadius)
           }
 
-          Text("Your data is encrypted and stored securely with Google Cloud infrastructure.")
-            .scaledFont(size: OmiType.caption)
-            .foregroundColor(Ink.secondary)
+          Text(
+            "Your data, including text from your screen, is encrypted and stored securely with Google Cloud infrastructure."
+          )
+          .scaledFont(size: OmiType.caption)
+          .foregroundColor(Ink.secondary)
         }
       }
 
@@ -421,6 +423,8 @@ extension SettingsContentView {
 
           if isTrackingExpanded {
             VStack(alignment: .leading, spacing: OmiSpacing.xs) {
+              trackingItem("Text on your screen, sent to Omi's servers")
+              trackingItem("Some screen pictures, sent for memories, tasks, suggestions and meeting notes")
               trackingItem("Onboarding steps completed")
               trackingItem("Settings changes")
               trackingItem("App installations and usage")
@@ -454,7 +458,7 @@ extension SettingsContentView {
           VStack(alignment: .leading, spacing: OmiSpacing.xs) {
             privacyBullet("Anonymous tracking with randomly generated IDs")
             privacyBullet("No personal info stored in analytics")
-            privacyBullet("Data is never sold or shared with third parties")
+            privacyBullet("Data is never sold. AI providers process it to run Omi")
             privacyBullet("Opt out of tracking at any time")
           }
         }

@@ -300,21 +300,18 @@ final class SBPostOnboardingGuidanceWiringTests: XCTestCase {
     XCTAssertTrue(message.contains("turn it off"), "a capability this consequential must be presented as reversible")
   }
 
-  /// The local claim is scoped to the images on purpose: `RewindStorage` keeps them under
-  /// Application Support and nothing uploads them, but `ScreenActivitySyncService` does sync their
-  /// OCR text and embeddings to the backend. An unqualified "it stays on this Mac" would be false,
-  /// and a false reassurance here is worse than none.
-  func testTheScreenStepDoesNotClaimEverythingStaysLocal() {
+  /// `ScreenActivitySyncService` syncs the text of the screen, and meeting screenshots and the
+  /// screen assistants send pictures. The step says so, and makes no claim that either stays local.
+  func testTheScreenStepSaysWhatIsSentAndToWhom() {
     let model = makeModel()
 
-    let message = model.message(for: .screen)
+    let message = model.message(for: .screen).lowercased()
 
-    XCTAssertFalse(message.contains("Nothing leaves"))
-    XCTAssertFalse(message.contains("stays private"))
-    if message.contains("stay on this Mac") {
-      XCTAssertTrue(
-        message.contains("pictures stay on this Mac"),
-        "only the images are local; the claim has to name what it covers")
+    XCTAssertTrue(message.contains("the text on your screen and some pictures go to"))
+    XCTAssertTrue(message.contains("omi's servers"))
+    XCTAssertTrue(message.contains("ai providers"))
+    for claim in ["on this mac", "nothing leaves", "stays private"] {
+      XCTAssertFalse(message.contains(claim), "the step must not promise that the screen stays local")
     }
   }
 
