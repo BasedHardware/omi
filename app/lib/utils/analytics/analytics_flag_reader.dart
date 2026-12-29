@@ -4,6 +4,18 @@ extension AnalyticsFlagReader on AnalyticsManager {
   static final _refreshRevision = ValueNotifier<int>(0);
   Listenable get featureFlagRefreshes => _refreshRevision;
 
+  // A refresh listener must inspect the new snapshot without yielding to queued work.
+  Object? cachedFeatureFlagPayload(String key) {
+    final adapter = AnalyticsManager._adapter;
+    if (!AnalyticsManager._trackingEnabled ||
+        AnalyticsManager._settledDistinctId == null ||
+        adapter is! PostHogAnalyticsAdapter ||
+        !adapter.isInitialized) {
+      return null;
+    }
+    return adapter.cachedPayload(key);
+  }
+
   // Every reload replaces the entire snapshot, even when a caller asks for just one key.
   Future<bool> _reloadFlags(AnalyticsFeatureFlagAdapter adapter) async {
     final refreshed = await adapter.reloadFeatureFlags();

@@ -294,7 +294,7 @@ final conversationsScenarios = <AuditScenario>[
       expect(find.byKey(const Key('keep_audio_current')), findsOneWidget);
       await a.shot('The current 30-day setting, read-only, above the two choices');
       await a.tap(find.byKey(const Key('keep_audio_recent')));
-      expect(find.text('Keep only the last 7 days?'), findsOneWidget);
+      expect(find.text('Switch to Last 7 days?'), findsOneWidget);
       await a.shot('Choosing Last 7 days asks first', step: 'confirm');
     },
   ),

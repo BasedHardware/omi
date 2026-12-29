@@ -4721,7 +4721,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'authAccessMessage': ['appName'],
     'authorizeOmiForTasks': ['appName'],
     'autoClosingInSeconds': ['seconds'],
-    'autoRemoveSyncedCopiesDays': ['days'],
     'autoRemoveSyncedCopiesDescription': ['days'],
     'availableSpace': ['space'],
     'availableSpaceWithValue': ['space'],
@@ -4988,7 +4987,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'livePreviewBehind': ['duration'],
     'liveTranscribedUpTo': ['time'],
     'loadMoreRemaining': ['count'],
-    'localAudioKeepDays': ['days'],
     'lowBatteryAlertBody': ['level'],
     'makeItemPrivateExplanation': ['item'],
     'makeItemPrivateQuestion': ['item'],
@@ -5304,6 +5302,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'activityOnThisPhoneSummary',
     'activityUnlinkedRecordings',
     'appRatingCount',
+    'autoRemoveSyncedCopiesDays',
     'billingRecurringPrice',
     'billingTrialPrice',
     'captureRecordingsCount',
@@ -5353,6 +5352,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'homeOlderNotesTitle',
     'homeUnresolvedTasks',
     'itemLinkListTitle',
+    'localAudioKeepDays',
     'lockedTasksKept',
     'memoriesCount',
     'monthsFreeBadge',
@@ -6666,11 +6666,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get autoLanguageDetection =>
       RemoteCopy.active?.text('autoLanguageDetection', localeName) ?? super.autoLanguageDetection;
-
-  @override
-  String autoRemoveSyncedCopiesDays(int days) =>
-      RemoteCopy.active?.format('autoRemoveSyncedCopiesDays', localeName, [days]) ??
-      super.autoRemoveSyncedCopiesDays(days);
 
   @override
   String autoRemoveSyncedCopiesDescription(int days) =>
@@ -14468,10 +14463,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get localAudioKeepCurrentSubtitle =>
       RemoteCopy.active?.text('localAudioKeepCurrentSubtitle', localeName) ?? super.localAudioKeepCurrentSubtitle;
-
-  @override
-  String localAudioKeepDays(int days) =>
-      RemoteCopy.active?.format('localAudioKeepDays', localeName, [days]) ?? super.localAudioKeepDays(days);
 
   @override
   String get localAudioKeepRecent =>
