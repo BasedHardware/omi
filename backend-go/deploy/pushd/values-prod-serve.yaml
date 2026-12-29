@@ -1,6 +1,4 @@
 GO_RECORDING_SHADOW: "false"
-SYNC_PART_CUSTODY: "false"
-SYNC_PART_TRANSCRIBE: "false"
 # Serve step of the pushd cutover (margin-50 row 22E), layered on values-prod.yaml:
 #   -f values-prod.yaml -f values-prod-serve.yaml --set-string image.digest=sha256:...
 # Dark by construction: it renders nothing until the approvals below are true, and Listen

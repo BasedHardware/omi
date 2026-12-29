@@ -14,7 +14,7 @@ import (
 )
 
 func TestRecordingOfferSignedPrivacy(t *testing.T) {
-	store, privacy, _, _ := openSessionHTTPTestStores(t)
+	store, privacy, pool, _ := openSessionHTTPTestStores(t)
 	t.Setenv("SYNC_PART_CUSTODY", "true")
 	edge := sessionHTTP{store: store, secret: []byte("synthetic-edge-key-at-least-32-bytes"), clock: clock.Fixed{T: time.Unix(100, 0)}}
 	mux := http.NewServeMux()
@@ -32,9 +32,23 @@ func TestRecordingOfferSignedPrivacy(t *testing.T) {
 			t.Fatalf("got %d want %d", w.Code, want)
 		}
 	}
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at)
+    VALUES ('owner','chunk/' || repeat('a',64),now(),now())`)
 	post(200)
 	if err := privacy.EnqueueConversation(t.Context(), "owner", "other"); err != nil {
 		t.Fatal(err)
 	}
 	post(409)
+	exec(`UPDATE session_privacy_purges SET fenced_at=now(),finished_at=now() WHERE conversation_id='other'`)
+	post(409) // Unknown conversation bounds still fail closed.
+	exec(`UPDATE session_privacy_purges SET capture_start_s=1.01,capture_end_s=2 WHERE conversation_id='other'`)
+	post(409)
+	exec(`UPDATE session_privacy_purges SET capture_start_s=3,capture_end_s=4 WHERE conversation_id='other'`)
+	post(200)
 }

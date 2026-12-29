@@ -396,6 +396,15 @@ func RecordingCuts(edges []float64, rows, deleted []RecordingWindow, trusted boo
 			}
 		}
 	}
+	// A frame may straddle a shared boundary, but never bridge a real
+	// gap or overlap. Only the outermost frames may overhang the file's windows.
+	rows = slices.Clone(rows)
+	slices.SortFunc(rows, func(a, b RecordingWindow) int { return cmp.Compare(a.Start, b.Start) })
+	for i := 1; i < len(rows); i++ {
+		if rows[i-1].End != rows[i].Start {
+			return nil, false
+		}
+	}
 	var cuts []RecordingCut
 	seen := map[string]bool{}
 	for i, a := range edges[:len(edges)-1] {
@@ -403,15 +412,13 @@ func RecordingCuts(edges []float64, rows, deleted []RecordingWindow, trusted boo
 		if !(a > 0 && a < b && b-a <= 0.121) {
 			return nil, false
 		}
-		id := ""
+		// Greatest overlap wins. At an exact tie the earlier window wins.
+		id, best := "", 0.0
 		for _, r := range rows {
-			if r.End <= a || r.Start >= b {
-				continue
+			overlap := min(b, r.End) - max(a, r.Start)
+			if overlap > best {
+				id, best = r.ID, overlap
 			}
-			if id != "" || r.Start > a || r.End < b {
-				return nil, false
-			}
-			id = r.ID
 		}
 		if id == "" {
 			return nil, false

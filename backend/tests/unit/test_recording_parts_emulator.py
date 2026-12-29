@@ -70,7 +70,7 @@ def upload(tmp_path, monkeypatch):
 
     monkeypatch.setattr(go_session, 'recording_offer', plan)
 
-    def post(samples=(1, 2, 3)):
+    def post(samples=(1, 2, 3), ahead=0):
         path = tmp_path / f'audio_omimobilebatch_pcm16_16000_1_fs160_{start}.bin'
         path.write_bytes(b''.join(struct.pack('<I', 320) + struct.pack('<h', x) * 160 for x in samples))
         paths = [str(path)]
@@ -81,7 +81,7 @@ def upload(tmp_path, monkeypatch):
             'origin',
             'omi',
             'phone',
-            (start + 2, start + 2),
+            (start + 2 + ahead, start + 2),
             compute_sync_content_id(uid, paths),
             paths,
         )[0]
@@ -179,3 +179,64 @@ def test_durable_budget(upload):
     assert parts.reserve(client, uid, job, 11)
     assert not parts.reserve(client, uid, job, 11)
     assert ref.get().to_dict()['total'] == 11
+
+
+@pytest.mark.parametrize('ahead', [-0.3, 0.4])
+def test_frame_times_use_server_clock(upload, ahead, monkeypatch):
+    _, user, _, post = upload
+    start = 1700000000 - ahead
+    boundaries = [start + offset for offset in (0.002, 0.011, 0.019, 0.028)]
+    for i in range(3):
+        user.collection('conversations').document(str(i)).update(
+            dict(
+                started_at=datetime.fromtimestamp(boundaries[i], timezone.utc),
+                finished_at=datetime.fromtimestamp(boundaries[i + 1], timezone.utc),
+            )
+        )
+    plan = go_session.recording_offer
+
+    def check(owner, offer):
+        assert offer['edges'] == pytest.approx([start + i * 0.01 for i in range(4)], abs=1e-6)
+        return plan(owner, offer)
+
+    monkeypatch.setattr(go_session, 'recording_offer', check)
+    receipt = post(ahead=ahead)
+    row = user.collection(parts.COLLECTION).document(receipt['job_id']).get().to_dict()
+    assert [part['start'] for part in row['parts']] == pytest.approx([start + i * 0.01 for i in range(3)], abs=1e-6)
+
+
+@pytest.mark.parametrize('change', ['before_write', 'before_commit', 'bounds', 'delete'])
+def test_changed_overlap_withdraws_pending_parts(upload, monkeypatch, change):
+    uid, user, bucket, post = upload
+    rows = user.collection('conversations')
+    plan = go_session.recording_offer
+
+    def race(owner, offer):
+        if ('readback' in offer) == (change != 'before_write'):
+            row = rows.document('0')
+            if change == 'bounds':
+                row.update({'started_at': datetime.fromtimestamp(1700000000.001, timezone.utc)})
+            elif change == 'delete':
+                row.update({'deleted': True})
+            else:
+                rows.document('new').set(dict(row.get().to_dict(), client_device_id='another'))
+        return plan(owner, offer)
+
+    monkeypatch.setattr(go_session, 'recording_offer', race)
+    with pytest.raises((ValueError, RuntimeError)):
+        post()
+    assert not list(bucket.list_blobs())
+    jobs = list(user.collection(parts.COLLECTION).stream())
+    assert len(jobs) == (0 if change == 'before_write' else 1)
+    for job in jobs:
+        assert job.to_dict()['state'] == 'cancelled'
+        assert parts.status(uid, job.id) is None
+
+
+@pytest.mark.parametrize('ahead', [-1.01, 1.01])
+def test_untrusted_clock_never_stages(upload, ahead):
+    _, user, bucket, post = upload
+    with pytest.raises(ValueError, match='untrusted clock'):
+        post(ahead=ahead)
+    assert not list(user.collection(parts.COLLECTION).stream())
+    assert not list(bucket.list_blobs())

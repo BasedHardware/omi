@@ -1,6 +1,4 @@
 GO_RECORDING_SHADOW: "false"
-SYNC_PART_CUSTODY: "false"
-SYNC_PART_TRANSCRIBE: "false"
 # Explicit Release overlay only, after confirming the reader KSA binding.
 enabled: true
 mode: mirror

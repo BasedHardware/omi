@@ -27,3 +27,25 @@ func TestRecordingCuts(t *testing.T) {
 		t.Fatal("overlap")
 	}
 }
+
+func TestRecordingCutsServerTime(t *testing.T) {
+	rows := []RecordingWindow{{"later", 100.016, 100.039}, {"first", 100.002, 100.016}}
+	for _, ahead := range []float64{-0.3, 0.4} {
+		edges := []float64{100, 100.01, 100.02, 100.03, 100.04}
+		for i, server := range edges {
+			phone := server + ahead
+			edges[i] = phone - ahead
+		}
+		got, ok := RecordingCuts(edges, rows, nil, true)
+		if !ok || len(got) != 2 || got[0] != (RecordingCut{"first", 0, 2}) || got[1] != (RecordingCut{"later", 2, 4}) {
+			t.Fatal(got)
+		}
+		if _, ok := RecordingCuts(edges, rows, []RecordingWindow{{"gone", 100.015, 100.016}}, true); ok {
+			t.Fatal("deleted boundary")
+		}
+		broken := []RecordingWindow{rows[0], {"first", 100.002, 100.015}}
+		if _, ok := RecordingCuts(edges, broken, nil, true); ok {
+			t.Fatal("gap")
+		}
+	}
+}

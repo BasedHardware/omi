@@ -59,3 +59,33 @@ func TestPurgeWithRecordingShadowOff(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordingOnlyPurgeKeepsKnownBounds(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');
+        INSERT INTO recordings(uid,span_id,origin_id,conversation_id,capture_start_s,capture_end_s,engine,state,observed_at)
+        VALUES ('owner','a','origin','gone',10,12,'python','silent',now()),
+               ('owner','b','origin','gone',12,14,'python','silent',now())`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnqueueConversation(ctx, "owner", "gone"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if worked, err := s.Purge(ctx, noHold(func(context.Context, string, string) error { return nil })); !worked || err != nil {
+			t.Fatalf("purge: %t %v", worked, err)
+		}
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := CheckRecordingParts(ctx, tx, "owner", []Capture{{Start: 15, End: 16}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRecordingParts(ctx, tx, "owner", []Capture{{Start: 13, End: 13.5}}); err == nil {
+		t.Fatal("accepted erased audio")
+	}
+}

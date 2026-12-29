@@ -48,13 +48,38 @@ def split(uid, handle, frames, cuts, speech):
     return parts, payloads
 
 
+class _RecordingChanged(ValueError):
+    """The planned conversation set can no longer authorize the staged audio."""
+
+
 def _window(cid, row):
     if row.get('has_merged_sources'):
-        raise ValueError('unknown deleted interval')
+        raise _RecordingChanged('unknown deleted interval')
     start, end = row['started_at'].timestamp(), row['finished_at'].timestamp()
     if not 0 < start < end:
-        raise ValueError('unknown recording interval')
+        raise _RecordingChanged('unknown recording interval')
     return dict(id=cid, start=start, end=end)
+
+
+def _touching(client, tx, uid, start, end):
+    from database.missing_target_placement_reads import rows_touching
+
+    rows = rows_touching(
+        client,
+        uid,
+        datetime.fromtimestamp(start, timezone.utc),
+        datetime.fromtimestamp(end, timezone.utc),
+        transaction=tx,
+    )
+    if rows is None:
+        raise _RecordingChanged('unbounded recording')
+    return sorted(
+        {
+            r['id']
+            for r in rows
+            if not r.get('v3_derived') and r['started_at'].timestamp() < end and r['finished_at'].timestamp() > start
+        }
+    )
 
 
 def _authority(client, tx, uid, context):
@@ -63,7 +88,9 @@ def _authority(client, tx, uid, context):
     from database.late_rollover_reads import DELETION_PAGE
     from utils.batch_pipeline.late_rollover import RESTRICTED, _closed_live
 
-    ids = context['ids']
+    ids = _touching(client, tx, uid, context['start'], context['end'])
+    if not ids or len(ids) > 16 or ids != context.get('ids', ids):
+        raise _RecordingChanged('recording changed')
     snapshots = {}
     generation = read_batch_owner_snapshot(
         client,
@@ -97,8 +124,10 @@ def _authority(client, tx, uid, context):
                 row.get('recording_session_id'),
             )
         ):
-            raise ValueError('unproven conversation')
+            raise _RecordingChanged('unproven conversation')
         windows.append(_window(cid, row))
+    if windows != context.get('windows', windows):
+        raise _RecordingChanged('recording bounds changed')
     query = (
         client.collection('users')
         .document(uid)
@@ -111,7 +140,7 @@ def _authority(client, tx, uid, context):
     if len(deleted) >= DELETION_PAGE or any(
         d['id'] in ids or d['start'] < context['end'] and d['end'] > context['start'] for d in deleted
     ):
-        raise ValueError('recording erased')
+        raise _RecordingChanged('recording erased')
     return dict(generation=generation, windows=windows, deleted=deleted)
 
 
@@ -140,8 +169,8 @@ def disposition(handle, parts):
 
 def take(store, uid, cid, sid, source, device, clock, content_id, paths):
     from database._client import run_in_transaction
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
     from database.legal_holds import external_write_fence
-    from database.missing_target_placement_reads import rows_touching
     from utils.batch_pipeline import go_session, record_wal_handoff
     from utils.batch_pipeline.recording_coverage import phone_clock_ahead
     from utils.other.storage import store_recording_part
@@ -150,29 +179,20 @@ def take(store, uid, cid, sid, source, device, clock, content_id, paths):
     ahead = phone_clock_ahead(clock)
     if not sid or not device or ahead is None or not abs(ahead) <= 1:
         raise ValueError('untrusted clock')
-    frames = record_wal_handoff.recording_frames(uid, content_id, paths)
-    edges = frames[3]
+    entry, raw, offsets, phone_edges, decoded = record_wal_handoff.recording_frames(uid, content_id, paths)
+    # Use server time for the query, deletion fences, cuts and stored part bounds.
+    edges = [edge - ahead for edge in phone_edges]
+    frames = entry, raw, offsets, edges, decoded
     client = store.client
     start, end = edges[0], edges[-1]
     if end > clock[1] + 1:
         raise ValueError('future recording')
-    rows = rows_touching(
-        client, uid, datetime.fromtimestamp(start, timezone.utc), datetime.fromtimestamp(end, timezone.utc)
-    )
-    if rows is None:
-        raise ValueError('unbounded recording')
-    ids = sorted(
-        {
-            r['id']
-            for r in rows
-            if not r.get('v3_derived') and r['started_at'].timestamp() < end and r['finished_at'].timestamp() > start
-        }
-    )
-    if cid not in ids or len(ids) > 16:
-        raise ValueError('unbound recording')
-    context = dict(ids=ids, start=start, end=end, device=device, source=source, sid=sid)
+    context = dict(start=start, end=end, device=device, source=source, sid=sid)
     authority = run_in_transaction(client, lambda tx: _authority(client, tx, uid, context))
-    context.update(generation=authority['generation'])
+    ids = [window['id'] for window in authority['windows']]
+    if cid not in ids:
+        raise ValueError('unbound recording')
+    context.update(ids=ids, generation=authority['generation'], windows=authority['windows'])
     offer = dict(edges=edges, windows=authority['windows'], deleted=authority['deleted'], trusted=True)
     plan = go_session.recording_offer(uid, offer)
     handle = PREFIX + hashlib.sha256(f'{uid}:{content_id}'.encode()).hexdigest()
@@ -193,7 +213,7 @@ def take(store, uid, cid, sid, source, device, clock, content_id, paths):
     def checked(tx, state=None, part=None, raw=None):
         with external_write_fence(uid, firestore_client=client, transaction=tx):
             if _authority(client, tx, uid, context) != authority:
-                raise ValueError('recording changed')
+                raise _RecordingChanged('recording changed')
             old = ref.get(transaction=tx).to_dict()
             if old and (
                 old.get('expired')
@@ -240,7 +260,21 @@ def take(store, uid, cid, sid, source, device, clock, content_id, paths):
             raise ValueError('plan changed')
         run_in_transaction(client, checked, 'stored')
 
-    persist(parts, payloads, lambda: run_in_transaction(client, checked, 'pending'), write, commit)
+    try:
+        persist(parts, payloads, lambda: run_in_transaction(client, checked, 'pending'), write, commit)
+    except (_RecordingChanged, BatchPrivacyBlocked):
+        # Under the owner gate, withdraw only this pending intent. A concurrent
+        # replay may already own a stored receipt for the same content.
+        from database import legal_holds
+
+        with legal_holds.destructive_operation_gate(uid, kind=legal_holds.AUDIO_GATE_KIND, firestore_client=client):
+            old = ref.get().to_dict()
+            if old and old['state'] == 'pending' and all(old.get(k) == v for k, v in manifest.items()):
+                ref.update(dict(state='cancelled'))
+                for part in parts:
+                    if 'path' in part:
+                        remove(uid, part, client)
+        raise
     return disposition(handle, parts), plan['transcribe'], parts, payloads
 
 
