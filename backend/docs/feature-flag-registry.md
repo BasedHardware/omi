@@ -273,7 +273,7 @@ and an explicit empty literal renders as `''`.
 | `HELD_CONTENT_COHORT` | Fallback tokens uid:<uid>,pct:<0-100> or explicit all, used only after rollout_cohorts/held-content is confirmed absent; empty, unset, or malformed admits nobody | backend | env | closed | — | — | — | — | pending | undecided | 2026-11-12 | auditfix |
 | `HELD_CONTENT_ENABLED` | Default-off at-cap choice API; additionally requires X-Omi-Held-Content: 1. Capture custody and recovery must ship before enablement. | backend | env | closed | — | — | — | — | graduate | on | 2026-11-12 | auditfix |
 | `LADDER_V1_LANE_METERING_ENABLED` | Default-off live/batch/on-device shadow attribution; no new budget or charge | backend | env | closed | — | — | — | — | pending | undecided | 2026-11-13 | auditfix |
-| `LADDER_V1_MCP_DAILY_CAPS_ENABLED` | Default-off shared per-UID daily MCP/developer API reservations; legacy bypass | backend | env | closed | — | — | — | — | pending | undecided | 2026-11-13 | auditfix |
+| `LADDER_V1_MCP_DAILY_CAPS_ENABLED` | Default-off shared per-UID daily MCP/developer API reservations; legacy bypass | backend | env | closed | — | — | {value: 'true', category: rollout} | — | pending | undecided | 2026-11-13 | auditfix |
 | `LADDER_V1_PRO_GATES_ENABLED` | Default-off ladder proactive and screen Pro gates; legacy prices unchanged | backend | env | closed | — | — | — | — | pending | undecided | 2026-11-13 | auditfix |
 | `LADDER_V1_RETIRE_PRO_ALIAS_ENABLED` | Default-off pro-as-Architect alias retirement; requires old-client and stored-record audit | backend | env | closed | — | — | — | — | pending | undecided | 2026-11-13 | auditfix |
 | `LADDER_V1_WIRE_IDENTITY_ENABLED` | Default-off approved mobile/Windows decoder floors; old installed clients preserve remap | backend | env | closed | — | — | — | — | pending | undecided | 2026-11-13 | auditfix |
@@ -1935,7 +1935,6 @@ their code default (`fail` tells you which way a missing value resolves).
 - `JOBSTORE_SHADOW_QUERY_PARITY` — Default off; literal on observes actual serving-query results on the dark PG copy without claiming or waking (fail: closed)
 - `JOBSTORE_SHADOW_WRITES` — Default on unless 0/false/off/no; off stops the A2 Postgres shadow mirror (and its parity reads) while BATCH_JOBSTORE_MODE=shadow (fail: open)
 - `LADDER_V1_LANE_METERING_ENABLED` — Default-off live/batch/on-device shadow attribution; no new budget or charge (fail: closed)
-- `LADDER_V1_MCP_DAILY_CAPS_ENABLED` — Default-off shared per-UID daily MCP/developer API reservations; legacy bypass (fail: closed)
 - `LADDER_V1_PRO_GATES_ENABLED` — Default-off ladder proactive and screen Pro gates; legacy prices unchanged (fail: closed)
 - `LADDER_V1_RETIRE_PRO_ALIAS_ENABLED` — Default-off pro-as-Architect alias retirement; requires old-client and stored-record audit (fail: closed)
 - `LADDER_V1_WIRE_IDENTITY_ENABLED` — Default-off approved mobile/Windows decoder floors; old installed clients preserve remap (fail: closed)
