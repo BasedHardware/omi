@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-cancel-unpaid-period.png",
+      "platform": "mobile-ios",
+      "description": "Last cancel step while the running period is unpaid: the server's sentence replaces the renewal date.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-cancel-started-payment.png",
+      "platform": "mobile-ios",
+      "description": "After a cancel while a payment is under way: the message stays 8 seconds and can be closed.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
