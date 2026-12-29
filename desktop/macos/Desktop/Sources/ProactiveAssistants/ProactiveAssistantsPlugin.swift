@@ -1016,15 +1016,14 @@ public class ProactiveAssistantsPlugin: NSObject {
       applyHeartbeatForApp()
     }
 
-    // Skip excluded apps, and private windows before even a preview; the context switch has
-    // already been recorded above so assistant state stays correct.
+    // Skip capturing excluded apps; the context switch has already been recorded
+    // above so assistant state stays correct.
     if isRewindExcluded {
       return
     }
-    if let appName, ScreenTaskPrivacy.isPrivateWindow(app: appName, title: windowTitle) { return }
 
-    // Event-driven capture trigger: skip when idle, capture on context change,
-    // and heartbeat only when the user is active.
+    // Event-driven capture trigger: skip private windows and idle time, capture on
+    // context change, and heartbeat only when the user is active.
     switch captureTrigger.nextDecision(
       app: appName ?? "",
       windowTitle: currentWindowTitle,
