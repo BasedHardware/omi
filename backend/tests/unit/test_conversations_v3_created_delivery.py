@@ -13,7 +13,8 @@ import yaml
 from database import conversations_v3 as store, conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 from utils.app_integrations import ExternalIntegrationFanoutError
-from utils.conversations.v3 import created, outline, planner, processing, service
+from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.v3 import created, delivery_origin, outline, planner, policy, processing, service
 from utils.conversations.v3.finish_stamp import FINALIZATION_FINISH_OBSERVED_AT, FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.other.request_deadline import RequestDeadlineExceeded
@@ -56,7 +57,7 @@ def delivery(strict, monkeypatch):
         'pending_created',
         lambda uid: [
             key[-1] for key, row in strict.rows.items() if key[2] == 'conversations' and row.get('v3_created_pending')
-        ],
+        ][: writers.CREATED_PAGE],
     )
     monkeypatch.setattr(created, 'stored_row', lambda uid, cid: dict(strict.rows[C]))
     monkeypatch.setattr(created, 'visible_cards', lambda _uid, rows, budget: rows)
@@ -72,6 +73,60 @@ def delivery(strict, monkeypatch):
     monkeypatch.setattr(created, 'trigger_external_integrations', trigger)
     monkeypatch.setattr(created, 'enqueue', lambda uid, at=None, **_: wakes.append(at))
     return SimpleNamespace(sent=sent, wakes=wakes, failures=failures)
+
+
+@pytest.mark.parametrize('on_open', [False, True])
+@pytest.mark.parametrize(
+    'fields, quiet, armed',
+    [
+        ({}, True, False),
+        ({'v3_speech_landed_at': None}, False, True),
+        ({'v3_notes_written': True}, False, True),
+        ({'v3_created_delivered_at': AT}, False, False),
+        ({'v3_created_withheld': True}, False, False),
+        ({'backfilled': True}, False, False),
+        ({'processing_tier': 'historical'}, False, False),
+    ],
+)
+def test_first_notes_on_old_words(strict, on_open, fields, quiet, armed):
+    strict.rows[C] = derived(**{'finished_at': AT, 'v3_speech_landed_at': AT, **fields})
+    if on_open:
+        token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+        notes = {'title': 'Plan', 'overview': 'Notes'}
+        result = writers.store_summary('synthetic', 'c', token, 1, notes, AT, firestore_client=strict)
+        assert strict.rows[C]['structured']['overview'] == 'Notes'
+    else:
+        result = settle(strict)
+    saved = strict.rows[C]
+    assert bool(saved.get('v3_quiet_repair')) is quiet
+    assert saved['v3_notes_written'] and saved['tile_state'] == 'done' and not saved['home_hidden']
+    assert result is armed and bool(saved.get('v3_created_pending')) is armed
+    if quiet:
+        if on_open:
+            leases.release('synthetic', 'summary-c', token, firestore_client=strict)
+        assert not settle(strict)
+        assert strict.rows[C]['v3_quiet_repair'] and not strict.rows[C].get('v3_created_pending')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fresh', [False, True])
+async def test_recovery_of_native_notes_uses_the_newest_source_clock(builder, monkeypatch, fresh):
+    committed, _ = builder
+    prior = _prior(
+        home_hidden=False,
+        v3_notes_written=False,
+        v3_process_pending=True,
+        v3_speech_landed_at=AT,
+        **{policy.NATIVE_MANUAL_NOTES_VISIBILITY: {'finished_at': AT}},
+    )
+    recording = {**source(), 'v3_speech_landed_at': datetime.now(timezone.utc) if fresh else AT}
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {'c': prior}, []))
+    _visible_rebuild(monkeypatch, prior)
+    assert await service.reconcile('u') == 'committed'
+    (saved,) = committed[0][4]
+    assert saved['v3_notes_written'] and not saved['home_hidden']
+    assert bool(saved.get('v3_created_pending')) is fresh
+    assert bool(saved.get('v3_quiet_repair')) is not fresh
 
 
 def test_notes_settle_arms_one_delivery_for_a_visible_completed_row(strict):
@@ -487,6 +542,67 @@ async def test_hidden_window_with_notes_owes_delivery_when_it_first_shows(builde
     assert bool(rows[0].get('v3_created_pending')) is owed
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'trigger, fields',
+    [
+        (
+            ProcessingTrigger.MERGE,
+            {'merge_target_job_id': 'job', 'v3_recording_ids': ['a', 'b'], 'v3_speech_landed_at': AT},
+        ),
+        (ProcessingTrigger.USER_REPROCESS, {'v3_speech_landed_at': AT, 'v3_recording_ids': ['a']}),
+        (
+            ProcessingTrigger.FIRST_OPEN,
+            {'source': 'desktop', 'v3_recording_ids': ['a', 'b'], 'v3_speech_landed_at': AT},
+        ),
+    ],
+)
+async def test_first_notes_by_request_on_old_speech_deliver_once(strict, delivery, monkeypatch, trigger, fields):
+    # A merge creates its own stub. A retry can finish a visible card without another builder pass.
+    strict.rows[C] = derived(finished_at=AT, structured={}, **fields)
+    monkeypatch.setattr(processing.models, 'notes_mode', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(processing, 'enqueue', Mock())
+    conversation = SimpleNamespace(id='c', is_locked=False, finished_at=AT, model_dump=lambda: dict(strict.rows[C]))
+
+    def write(uid, language, conversation, *, persistence_observer, **kwargs):
+        strict.rows[C].update(status='completed', structured={'title': 'Plan', 'overview': 'Notes'})
+        persistence_observer(True)
+        return SimpleNamespace(status='completed', home_hidden=False, structured=SimpleNamespace(title='Plan'))
+
+    processing.run_external(write, 'synthetic', 'en', conversation, trigger=trigger)
+    assert strict.rows[C]['v3_created_pending'] and not strict.rows[C].get('v3_quiet_repair')
+    assert await created.deliver('synthetic') == 1
+    processing.run_external(write, 'synthetic', 'en', conversation, trigger=ProcessingTrigger.USER_REPROCESS)
+    assert await created.deliver('synthetic') == 0
+    assert len(delivery.sent) == 1
+
+
+@pytest.mark.parametrize('late', [False, True])
+@pytest.mark.parametrize('trigger, asked', [(ProcessingTrigger.CAPTURE_END, False), (ProcessingTrigger.MERGE, True)])
+def test_quiet_first_notes_wake_the_memory_stage(strict, delivery, monkeypatch, trigger, asked, late):
+    strict.rows[C] = derived(finished_at=AT, structured={}, v3_speech_landed_at=AT)
+    monkeypatch.setattr(processing.models, 'notes_mode', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(processing, 'enqueue', Mock())
+    wake = Mock(side_effect=RuntimeError)  # A lost wake must not fail notes that are already stored.
+    monkeypatch.setattr(processing, 'enqueue_memory', wake)
+    conversation = SimpleNamespace(id='c', is_locked=False, finished_at=AT, model_dump=lambda: dict(strict.rows[C]))
+
+    def write(uid, language, conversation, *, persistence_observer, **kwargs):
+        notes = {'status': 'completed', 'structured': {'title': 'Plan', 'overview': 'Notes'}}
+        quiet = processing.fence.stage_quiet_notes(strict.rows[C], notes, [])
+        strict.rows[C].update(notes)
+        processing.fence.record_persistence_outcome(uid, 'c', None, quiet=quiet)
+        persistence_observer(True)
+        if late:
+            raise RequestDeadlineExceeded('memory')
+        return SimpleNamespace(status='completed', home_hidden=False, structured=SimpleNamespace(title='Plan'))
+
+    with pytest.raises(RequestDeadlineExceeded) if late else nullcontext():
+        processing.run_external(write, 'synthetic', 'en', conversation, trigger=trigger)
+    assert bool(strict.rows[C].get('v3_memory_pending')) is not asked
+    assert wake.call_count == (0 if asked else 1)
+
+
 def test_explicit_retry_settle_wakes_the_owner_to_deliver(monkeypatch):
     monkeypatch.setattr(processing.leases, 'acquire', lambda *a: 'token')
     monkeypatch.setattr(processing.leases, 'keepalive', lambda *a: nullcontext())
@@ -813,3 +929,32 @@ def test_worker_that_read_before_repair_cannot_begin_even_on_retry(strict):
     strict.rows[C] = dict(row, v3_quiet_repair=True)
     token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
     assert not writers.begin_processing('synthetic', row, token, force=True, firestore_client=strict)
+
+
+@pytest.mark.asyncio
+async def test_sweep_continues_after_a_page_it_withheld(strict, delivery):
+    for i in range(writers.CREATED_PAGE):
+        strict.rows[(*C[:-1], str(i))] = derived(
+            v3_created_pending=True, v3_notes_written=True, finished_at=datetime.now(timezone.utc) - timedelta(days=2)
+        )
+    strict.rows[C] = derived(
+        v3_created_pending=True, v3_notes_written=True, finished_at=datetime.now(timezone.utc) - timedelta(minutes=5)
+    )
+    with delivery_origin('sweep'):
+        assert await created.deliver('synthetic') == 0
+        assert not delivery.sent and len(delivery.wakes) == 1
+        assert await created.deliver('synthetic') == 1
+    assert len(delivery.sent) == len(delivery.wakes) == 1
+    assert not any(row['v3_created_pending'] for row in strict.rows.values())
+
+
+@pytest.mark.asyncio
+async def test_sweep_skips_a_full_page_of_expired_deliveries_without_chaining(strict, delivery):
+    for i in range(writers.CREATED_PAGE):
+        strict.rows[(*C[:-1], str(i))] = derived(
+            v3_created_pending=True, v3_notes_written=True, finished_at=datetime.now(timezone.utc) - timedelta(days=8)
+        )
+    with delivery_origin('sweep'):
+        assert await created.deliver('synthetic') == 0
+    assert not delivery.sent and not delivery.wakes
+    assert all(row['v3_created_pending'] for row in strict.rows.values())

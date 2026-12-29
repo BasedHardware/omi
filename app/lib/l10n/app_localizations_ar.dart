@@ -18346,4 +18346,13 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'لم يتمكن Omi من رفع ملف بهذه الصيغة. تواصل مع الدعم للحصول على مساعدة.';
+
+  @override
+  String get transcriptReadUnavailable => 'لا يمكننا تحميل هذا النص المكتوب حاليًا.';
+
+  @override
+  String get connectDotStepPaste => 'الصق الرسالة المنسوخة في Dot الخاص بك.';
+
+  @override
+  String get connectDotSetUp => 'الإعداد في Dot';
 }

@@ -1369,6 +1369,13 @@ EXTERNAL_ALERT_METRICS = {
     "omi_go_batch_route_chunks_total": "backend-go/internal/adapters/sessionstore/routes.go",
     "omi_go_batch_route_oldest_runnable_age_seconds": "backend-go/cmd/workerd/session_routes.go",
     "omi_go_batch_session_audio_oldest_owed_seconds": "backend-go/cmd/workerd/session_audio.go",
+    "omi_go_batch_session_audio_unmarked": "backend-go/cmd/workerd/playback_sample.go",
+    "omi_go_batch_session_audio_expiring": "backend-go/cmd/workerd/playback_sample.go",
+    "omi_go_batch_session_audio_sample_age_seconds": "backend-go/cmd/workerd/playback_sample.go",
+    "omi_go_batch_session_audio_copy_not_kept": "backend-go/cmd/workerd/playback_sample.go",
+    "omi_go_batch_session_audio_pull_waiting": "backend-go/cmd/workerd/playback_sample.go",
+    "omi_go_batch_unpublished_sessions_over_1h": "backend-go/cmd/workerd/ages.go",
+    "omi_go_batch_sampler_leader": "backend-go/cmd/workerd/leader.go",
     "omi_session_privacy_pending_age_seconds": "backend-go/cmd/workerd/session_privacy_purge.go",
     "omi_session_privacy_purge_failures_total": "backend-go/cmd/workerd/session_privacy_purge.go",
     # Cloud Logging declarations, queried directly through GMP (never the local exporter).

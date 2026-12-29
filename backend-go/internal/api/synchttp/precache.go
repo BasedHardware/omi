@@ -126,9 +126,17 @@ func (p AudioPorts) resolve(ctx context.Context, c apix.Call, owner, file fields
 	if rid == "" {
 		return id, file, owner, output{}, nil
 	}
-	record, err := p.Row(ctx, c, rid, trim)
-	if err != nil || !heldOrigin(record["recording"]) || heldOrigin(record["is_locked"]) || !claimedBy(record, id) {
+	// A source read checks every claimant, including for whole-file precache.
+	record, err := p.Row(ctx, c, rid, true)
+	if err != nil || heldOrigin(record["is_locked"]) || !claimedBy(record, id) ||
+		(record["v3_audio_erased"] != nil && record["v3_audio_erased"] != false) ||
+		(record["v3_audio_purge_pending"] != nil && record["v3_audio_purge_pending"] != false) {
 		return "", nil, nil, detail(404, "Audio file not found in conversation"), err
+	}
+	if raw, present := record["deleted_spans"]; present {
+		if spans, ok := raw.([]any); !ok || !trim && len(spans) != 0 {
+			return "", nil, nil, detail(404, "Audio file not found in conversation"), nil
+		}
 	}
 	source := plain(file["recording_file_id"])
 	if source == "" {

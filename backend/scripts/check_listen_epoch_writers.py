@@ -216,7 +216,7 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/database/conversation_merge_jobs.py::finish_recovery': _writer(
         NOT_LIVE,
-        "Writes only sources with status=='merging' and a matching merge_job_id (conversation_merge_jobs.py:281)",
+        "Sets status only on sources with status=='merging' and a matching merge_job_id. From any other it removes only that claim",
     ),
     'backend/database/conversation_mutations.py::apply_conversation_sync_mutation': _writer(
         NOT_LIVE,
@@ -630,6 +630,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/speaker_tag_prompts.py::restore_ignored_voice': _writer(
         NOT_LIVE,
         'The transaction writes only manual_speaker_assignments on the row (database/voice_profiles.py:449) plus the voice-profile state doc.',
+    ),
+    'backend/utils/batch_pipeline/archive_followup.py::settle': _writer(
+        NOT_LIVE,
+        'Writes archive delivery receipts and owner purge jobs only. Conversation and deletion evidence is read only.',
     ),
     'backend/utils/batch_pipeline/backlog_release_checks.py::next_piece': _writer(
         NOT_LIVE,

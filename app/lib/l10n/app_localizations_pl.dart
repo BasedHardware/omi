@@ -18517,4 +18517,13 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi nie mogło przesłać pliku w tym formacie. Skontaktuj się z pomocą techniczną.';
+
+  @override
+  String get transcriptReadUnavailable => 'Nie możemy teraz wczytać tej transkrypcji.';
+
+  @override
+  String get connectDotStepPaste => 'Wklej skopiowaną wiadomość do swojego Dota';
+
+  @override
+  String get connectDotSetUp => 'Skonfiguruj w aplikacji Dot';
 }

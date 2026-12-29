@@ -18494,4 +18494,13 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi nepavyko įkelti šio formato failo. Jei reikia pagalbos, susisiekite su pagalbos centru.';
+
+  @override
+  String get transcriptReadUnavailable => 'Šiuo metu nepavyksta įkelti šios transkripcijos.';
+
+  @override
+  String get connectDotStepPaste => 'Įklijuokite nukopijuotą pranešimą į savo Dot';
+
+  @override
+  String get connectDotSetUp => 'Nustatyti programoje Dot';
 }

@@ -18134,4 +18134,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi 无法上传此格式的文件。如需帮助，请联系客服。';
+
+  @override
+  String get transcriptReadUnavailable => '我们暂时无法加载此文字记录。';
+
+  @override
+  String get connectDotStepPaste => '将已复制的消息粘贴到您的 Dot 中';
+
+  @override
+  String get connectDotSetUp => '在 Dot 中设置';
 }

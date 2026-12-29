@@ -362,7 +362,7 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
       );
     }
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l.activityLogTitle)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l.activityLogTitle)),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

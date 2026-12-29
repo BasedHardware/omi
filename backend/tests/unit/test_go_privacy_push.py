@@ -211,12 +211,25 @@ def test_close_is_true_only_when_workerd_says_nothing_waits(destination, monkeyp
         ('https://fixture.invalid/internal/batch/privacy/conversation-close', 'fixture-audience'),
         {'uid': 'fixture', 'conversation_id': 'conv'},
     )
-    send.side_effect = batch_go_privacy.NoticeRejected('409')
+    send.side_effect = batch_go_privacy.NoticeRejected(409)
     assert batch_go_privacy.close_conversation('fixture', 'conv') is False
     assert batch_go_privacy.close_conversation('fixture', 'x' * 257) is True  # Go holds nothing it would refuse.
     monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
     assert batch_go_privacy.close_conversation('fixture', 'conv') is False
     assert send.call_count == 2
+
+
+def test_only_a_workerd_reply_can_defer_the_purge_notice(destination, monkeypatch):
+    send = MagicMock(
+        side_effect=[requests.ConnectionError(), requests.ReadTimeout(), batch_go_privacy.NoticeRejected(503)]
+    )
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    monkeypatch.setattr(batch_go_privacy, 'in_privacy_scope', lambda _: True)
+    for _ in range(2):
+        assert batch_go_privacy.push_conversation_deletion('fixture', 'conv') is False
+    with pytest.raises(batch_go_privacy.NoticeRejected) as refused:
+        batch_go_privacy.push_conversation_deletion('fixture', 'conv')
+    assert refused.value.status_code == 503
 
 
 def test_a_workerd_that_does_not_answer_holds_up_one_close_not_every_one(destination, monkeypatch):

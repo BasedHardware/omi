@@ -1428,6 +1428,8 @@ def test_sealed_cleanup_failure_recovers_same_target_through_real_coordinator(wo
         monkeypatch.setattr(
             conversations, reader, lambda _uid, cid: user.collection('conversations').document(cid).get().to_dict()
         )
+    bucket = Mock(spec=['list_blobs'], list_blobs=Mock(return_value=[]))
+    monkeypatch.setattr('utils.other.storage.get_private_cloud_sync_bucket', lambda: bucket)
     fail_once = True
 
     def delete_source(_uid, cid, target_id):
@@ -1456,6 +1458,7 @@ def test_sealed_cleanup_failure_recovers_same_target_through_real_coordinator(wo
     assert target.get().to_dict() == before
     assert all(not user.collection('conversations').document(cid).get().exists for cid in ('a', 'b'))
     reprocess.assert_not_called()
+    bucket.list_blobs.assert_called()
     notify.assert_called_once_with(owner, target.id, ['a', 'b'])
     assert client.collection(merges.COLLECTION).document(job['job_id']).get().to_dict()['status'] == 'completed'
 

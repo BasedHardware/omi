@@ -2719,6 +2719,8 @@ def commit_projection(
         checked = row.get(CHECKED_ENCODING)
         if checked is not None:
             encoded = copy.deepcopy(checked)
+            if transcript_pointer.count_reference_mismatch(uid, encoded['id'], encoded, 'builder'):
+                raise Conflict('recording_decode_unavailable')
         elif admit_parts or stored_multipart is not None:
             encoded = encode_row(uid, row, prior, allow_offload=False)
         else:
@@ -2757,6 +2759,15 @@ def commit_projection(
             ) != prior.get('data_protection_level', 'standard'):
                 # Rollback leaves changed speech pending and the stored manifest readable.
                 raise Conflict('v3_multipart_writer_disabled')
+            if prior.get('_v3_multipart_parent_id') != row['id']:
+                raise Conflict('source_changed')  # Read from one document, written to another.
+            # The revision fence retains the same manifest on the same document. Observe only.
+            transcript_pointer.count_reference_mismatch(
+                uid,
+                prior.get('_v3_multipart_parent_id'),
+                {'transcript_segments': stored_multipart},
+                'builder',
+            )
             encoded[transcript_multipart.STAGED_FIELD] = {'manifest': stored_multipart, 'writes': {}}
         return encoded
 
@@ -4196,7 +4207,9 @@ def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', pr
     return run_preloaded_transaction_with_contention_retry(client, begin)
 
 
-def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False, retry=False, firestore_client=None):
+def update_early_name(
+    uid, cid, wake, *, attempt=None, result=None, refund=False, retry=False, rewrites=True, firestore_client=None
+):
     """Only the waiting task may claim. Only its exact input may publish or refund."""
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
@@ -4265,11 +4278,11 @@ def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False
             if words < policy.MIN_TASK_WORDS:
                 return {}
             state.pop('wake')
-            if not policy.name_due(words, state.get('words', 0)):
+            if not policy.name_due(words, state.get('words', 0), rewrites):
                 # Count from the last saved name, even across several additions.
                 state['covered'] = revision
                 tx.update(ref, {policy.EARLY_NAME: state})
-                return {}
+                return {'held': policy.name_due(words, state.get('words', 0))}
             state['attempt'] = [revision, words]
             state.setdefault('first_due', due)
             tx.update(ref, {policy.EARLY_NAME: state})

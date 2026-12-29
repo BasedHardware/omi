@@ -18446,4 +18446,13 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi এই ফরম্যাটের ফাইল আপলোড করতে পারেনি। সাহায্যের জন্য সাপোর্টের সাথে যোগাযোগ করুন।';
+
+  @override
+  String get transcriptReadUnavailable => 'আমরা এখন এই প্রতিলিপি লোড করতে পারছি না।';
+
+  @override
+  String get connectDotStepPaste => 'কপি করা বার্তাটি আপনার Dot-এ পেস্ট করুন।';
+
+  @override
+  String get connectDotSetUp => 'Dot-এ সেটআপ করুন';
 }

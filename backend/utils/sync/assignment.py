@@ -430,6 +430,7 @@ def assign_in_transaction(
             record_span = {**record_span, 'preserve_existing': True}
         obligations = record_obligations() if current.get('discarded') and record_obligations is not None else ()
         result, survivors = replace_record(current, incoming, record_span, obligations=obligations)
+        result['id'] = target_id  # Offload must use the document path even if the stored id is stale.
         apply_idle_contribution(result, incoming, [current], survivors)
         if result.get('transcript_segments') != current.get('transcript_segments'):
             rearm_on_revision_change(current, result)

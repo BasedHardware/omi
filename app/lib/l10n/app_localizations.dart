@@ -32180,6 +32180,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Omi couldn’t upload a file in this format. Contact support for help.'**
   String get syncInvalidFile;
+
+  /// Shown with Try Again when the saved transcript cannot be read.
+  ///
+  /// In en, this message translates to:
+  /// **'We can\'t load this transcript right now.'**
+  String get transcriptReadUnavailable;
+
+  /// Second step of connecting OpenAI Dot: Omi copies the subscribe message and opens Dots so the user pastes it into their Dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste the copied message into your Dot'**
+  String get connectDotStepPaste;
+
+  /// Secondary button on the Dot page to open the Dot setup sheet again (for example, to move the pendant button from a ChatGPT chat to a Dot). Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Set Up in Dot'**
+  String get connectDotSetUp;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -690,7 +690,8 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       canPop: !busy,
       child: Scaffold(
         backgroundColor: OmiColors.surface0,
-        appBar: AppBar(
+        appBar: OmiPageBar(
+          isStep: true,
           automaticallyImplyLeading: false,
           // No way back while the device is being written; the PopScope blocks system back too.
           leading: busy ? null : const OmiBackButton(),

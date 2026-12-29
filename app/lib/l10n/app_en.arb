@@ -23038,5 +23038,17 @@
     },
     "@storedLocallyNeverShared": {
         "description": "Where the transcription API key is stored and sent."
+    },
+    "transcriptReadUnavailable": "We can't load this transcript right now.",
+    "@transcriptReadUnavailable": {
+        "description": "Shown with Try Again when the saved transcript cannot be read."
+    },
+    "connectDotStepPaste": "Paste the copied message into your Dot",
+    "@connectDotStepPaste": {
+        "description": "Second step of connecting OpenAI Dot: Omi copies the subscribe message and opens Dots so the user pastes it into their Dot."
+    },
+    "connectDotSetUp": "Set Up in Dot",
+    "@connectDotSetUp": {
+        "description": "Secondary button on the Dot page to open the Dot setup sheet again (for example, to move the pendant button from a ChatGPT chat to a Dot). Title Case."
     }
 }

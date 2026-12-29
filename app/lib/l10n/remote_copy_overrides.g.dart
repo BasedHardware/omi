@@ -896,6 +896,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'connectDevice',
     'connectDeviceForOfflineSync',
     'connectDeviceMessage',
+    'connectDotSetUp',
+    'connectDotStepPaste',
     'connectExternalAiTools',
     'connectLater',
     'connectMacOsCalendar',
@@ -4209,6 +4211,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'transcriptLineChanged',
     'transcriptLoadFailed',
     'transcriptPlaceholder',
+    'transcriptReadUnavailable',
     'transcriptReceived',
     'transcriptTab',
     'transcription',
@@ -9034,6 +9037,13 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get connectDeviceMessage =>
       RemoteCopy.active?.text('connectDeviceMessage', localeName) ?? super.connectDeviceMessage;
+
+  @override
+  String get connectDotSetUp => RemoteCopy.active?.text('connectDotSetUp', localeName) ?? super.connectDotSetUp;
+
+  @override
+  String get connectDotStepPaste =>
+      RemoteCopy.active?.text('connectDotStepPaste', localeName) ?? super.connectDotStepPaste;
 
   @override
   String get connectExternalAiTools =>
@@ -22892,6 +22902,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get transcriptPlaceholder =>
       RemoteCopy.active?.text('transcriptPlaceholder', localeName) ?? super.transcriptPlaceholder;
+
+  @override
+  String get transcriptReadUnavailable =>
+      RemoteCopy.active?.text('transcriptReadUnavailable', localeName) ?? super.transcriptReadUnavailable;
 
   @override
   String get transcriptReceived =>

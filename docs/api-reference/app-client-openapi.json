@@ -26149,6 +26149,18 @@
             "title": "Conversation Ids",
             "type": "array"
           },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Durable job ID for polling. Absent on older servers.",
+            "title": "Job Id"
+          },
           "merged_conversation_id": {
             "anyOf": [
               {
@@ -26190,6 +26202,100 @@
           "conversation_ids"
         ],
         "title": "MergeConversationsResponse",
+        "type": "object"
+      },
+      "MergeJobStatusResponse": {
+        "properties": {
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "merged_conversation_id": {
+            "title": "Merged Conversation Id",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "success",
+              "rolled_back",
+              "held",
+              "failed",
+              "unknown"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settled At"
+          },
+          "source_conversation_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Conversation Ids",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "rolled_back",
+              "held",
+              "dead_letter"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "terminal": {
+            "title": "Terminal",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "job_id",
+          "state",
+          "terminal",
+          "outcome",
+          "failure_code",
+          "source_conversation_ids",
+          "merged_conversation_id",
+          "updated_at",
+          "settled_at"
+        ],
+        "title": "MergeJobStatusResponse",
         "type": "object"
       },
       "Message": {
@@ -55410,7 +55516,7 @@
     },
     "/v1/conversations": {
       "get": {
-        "description": "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with home_list_transcript_evidence and no transcript_segments. Omitted transcript_segments means the transcript is unknown or unloaded. Pages up to 50 rows can return a partial newest-first array with X-Omi-List-Truncated: true. For larger pages, exhausting the read budget returns 429 with Retry-After. Retry the same offset or cursor.",
+        "description": "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with home_list_transcript_evidence and no transcript_segments. Omitted transcript_segments means the transcript is unknown or unloaded. Pages up to 50 rows can return a partial newest-first array with X-Omi-List-Truncated: true. For larger pages, send X-Omi-List-Resume: 1 to accept a verified prefix with X-Omi-List-Truncated: true and X-Omi-Has-More: true. Advance by X-Omi-Conversation-Page-Size even for an empty prefix and use X-Omi-Next-Cursor when present. On 429, wait for Retry-After and retry the same offset or cursor.",
         "operationId": "get_conversations_v1_conversations_get",
         "parameters": [
           {
@@ -56412,6 +56518,96 @@
         ]
       }
     },
+    "/v1/conversations/merge/{job_id}": {
+      "get": {
+        "description": "Poll a manual merge independently of the visibility of its sources or target.",
+        "operationId": "get_merge_job_status_v1_conversations_merge__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeJobStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Merge Job Status",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
     "/v1/conversations/search": {
       "post": {
         "operationId": "search_conversations_endpoint_v1_conversations_search_post",
@@ -56853,7 +57049,7 @@
         ]
       },
       "get": {
-        "description": "Detail responses include transcript fields when available. Locked or redacted conversations may include an empty transcript_segments array even though transcript data exists.",
+        "description": "Detail responses include transcript fields when available. Locked or redacted conversations may include an empty transcript_segments array even though transcript data exists. A 503 transcript_unavailable may include read-only conversation details without transcript fields.",
         "operationId": "get_conversation_by_id_v1_conversations__conversation_id__get",
         "parameters": [
           {

@@ -18372,4 +18372,13 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi ไม่สามารถอัปโหลดไฟล์ในรูปแบบนี้ได้ กรุณาติดต่อฝ่ายสนับสนุนเพื่อขอความช่วยเหลือ';
+
+  @override
+  String get transcriptReadUnavailable => 'เราไม่สามารถโหลดบทถอดความนี้ได้ในขณะนี้';
+
+  @override
+  String get connectDotStepPaste => 'วางข้อความที่คัดลอกแล้วลงใน Dot ของคุณ';
+
+  @override
+  String get connectDotSetUp => 'ตั้งค่าใน Dot';
 }

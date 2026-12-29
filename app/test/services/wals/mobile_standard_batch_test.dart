@@ -573,6 +573,14 @@ void main() {
     expect(published, isEmpty, reason: 'the observer never seals or publishes');
   });
 
+  test('a time-bound Android journal is not pending audio of the live handoff', () async {
+    final journal = File('${directory.path}/audio.bin.batch-journal');
+    await journal.writeAsString('{"owner_uid":"owner","timer_start":123,"post_handoff":true}');
+    expect(await buffer.pendingJournalCount('rec'), 0);
+    await journal.writeAsString('{"owner_uid":"owner","timer_start":123}');
+    expect(await buffer.pendingJournalCount('rec'), 1, reason: 'an unexplained missing session still fails closed');
+  });
+
   test('unreadable journal metadata over-counts and unreadable directory omits the end marker', () async {
     await File('${directory.path}/unknown.batch-journal').writeAsString('{');
     expect(await buffer.pendingJournalCount('rec'), 1);

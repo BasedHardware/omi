@@ -27,6 +27,7 @@ type ageCollector struct {
 	unpublished *prometheus.GaugeVec
 
 	mu       sync.Mutex
+	playback playbackCollector
 	last     sessionstore.Ages
 	observed time.Time
 
@@ -34,7 +35,7 @@ type ageCollector struct {
 }
 
 func newAgeCollector(store *sessionstore.Store, l *leader, gpuAttempts int) *ageCollector {
-	return &ageCollector{store: store, leader: l, now: time.Now, gpuAttempts: gpuAttempts,
+	return &ageCollector{playback: newPlaybackCollector(), store: store, leader: l, now: time.Now, gpuAttempts: gpuAttempts,
 		unpublished: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "omi_go_batch_unpublished_sessions_over_1h",
 			Help: "Sessions whose finished text has waited over an hour to reach a conversation, by owed step."}, []string{"step"}),
 		samples: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_age_samples_total",
@@ -68,6 +69,11 @@ func (c *ageCollector) refresh(ctx context.Context) error {
 }
 
 func (c *ageCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- c.playback.age
+	ch <- c.playback.gaps
+	ch <- c.playback.expiry
+	ch <- c.playback.waiting
+	ch <- c.playback.notKept
 	ch <- c.age
 	ch <- c.held
 	ch <- c.truncated
@@ -78,9 +84,14 @@ func (c *ageCollector) Describe(ch chan<- *prometheus.Desc) {
 func (c *ageCollector) Collect(ch chan<- prometheus.Metric) {
 	c.samples.Collect(ch)
 	c.mu.Lock()
-	v, observed := c.last, c.observed
+	v, observed, playback := c.last, c.observed, c.playback
 	c.mu.Unlock()
-	if !c.leader.Leading() || observed.IsZero() || c.now().Sub(observed) > ageFresh {
+	if !c.leader.Leading() {
+		return
+	}
+	now := c.now()
+	playback.collect(ch, now)
+	if observed.IsZero() || now.Sub(observed) > ageFresh {
 		return
 	}
 	for stage, seconds := range map[string]float64{"unpublished_session": v.UnpublishedSession, "ready_chunk": v.ReadyChunk, "held_chunk": v.HeldChunk} {

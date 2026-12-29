@@ -378,7 +378,8 @@ void main() {
       expect(tail, findsOneWidget);
       final context = tester.element(find.byType(ConversationDetailPage));
       final detail = context.read<ConversationDetailProvider>();
-      await detail.refreshConversation(read: (_) async => (item: _open(end: 22), ok: true, inaccessible: false));
+      await detail.refreshConversation(
+          read: (_) async => (item: _open(end: 22), ok: true, inaccessible: false, transcriptUnavailable: false));
       expect(detail.conversation.transcriptSegments.last.end, 22);
       await tester.pump();
       expect(catchingUp, findsNothing);

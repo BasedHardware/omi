@@ -1,7 +1,7 @@
 {
-  "floor": "b5750edb95ceef9d1af6ce06f5f8c0b0bf2b5c4a",
-  "reason": "#29923 persona owner choices; pre-floor binaries ignore them (also keeps the #25608 conversation purge floor)",
-  "since": "2026-12-24",
+  "floor": "a9b56debdbe38d92747bb492d6339a9f4aeb7a67",
+  "reason": "#31393 reviews archive destinations; pre-floor binaries do not (also keeps the #29923 and #25608 floors)",
+  "since": "2026-12-29",
   "workerd": {
     "floor": "d8bdbcea1cbf0a9853022a63960bf4dae1a14707",
     "reason": "Keeps publication and holds readable",

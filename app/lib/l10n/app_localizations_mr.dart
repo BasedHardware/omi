@@ -18463,4 +18463,13 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi या फॉरमॅटमधील फाइल अपलोड करू शकला नाही. मदतीसाठी सपोर्टशी संपर्क साधा.';
+
+  @override
+  String get transcriptReadUnavailable => 'सध्या हा प्रतिलेख लोड होऊ शकत नाही.';
+
+  @override
+  String get connectDotStepPaste => 'कॉपी केलेला संदेश आपल्या Dot मध्ये पेस्ट करा';
+
+  @override
+  String get connectDotSetUp => 'Dot मध्ये सेटअप करा';
 }

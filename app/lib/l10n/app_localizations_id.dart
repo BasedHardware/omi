@@ -18491,4 +18491,13 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi tidak dapat mengunggah file dalam format ini. Hubungi dukungan untuk bantuan.';
+
+  @override
+  String get transcriptReadUnavailable => 'Kami tidak dapat memuat transkrip ini saat ini.';
+
+  @override
+  String get connectDotStepPaste => 'Tempelkan pesan yang disalin ke Dot Anda';
+
+  @override
+  String get connectDotSetUp => 'Siapkan di Dot';
 }

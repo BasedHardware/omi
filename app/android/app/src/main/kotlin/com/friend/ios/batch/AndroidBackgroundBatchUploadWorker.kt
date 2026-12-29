@@ -77,6 +77,13 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 values.string("nativeLocalPreviewGrantUid") == owner &&
                 values.long("nativeLocalPreviewGrantExpiresAtMs", 0L) > nowMs
 
+        internal fun uploadPath(metadata: JSONObject): String? {
+            if (!metadata.has("recording_session_id") && metadata.opt("post_handoff") == true) return "/v2/sync-local-files"
+            val session = metadata.optString("recording_session_id")
+            if (session.isBlank()) return null
+            return "/v2/sync-local-files?recording_session_id=${java.net.URLEncoder.encode(session, "UTF-8")}"
+        }
+
         /** Shared by the connected fast path and WorkManager. `false` means keep/retry the file. */
         internal fun upload(context: Context, file: File): Boolean {
             val lockFile = File(file.path + ".lock")
@@ -86,9 +93,9 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 val journal = File(file.path + ".batch-journal")
                 val metadata = try { JSONObject(journal.readText()) } catch (_: Exception) { return false }
                 val owner = metadata.optString("owner_uid")
-                val session = metadata.optString("recording_session_id")
                 val jobId = NativeBatchUploadState.persistedJob(metadata)
-                if (owner.isBlank() || session.isBlank() || metadata.optString("file_path") != file.name) return false
+                val path = uploadPath(metadata) ?: return false
+                if (owner.isBlank() || metadata.optString("file_path") != file.name) return false
                 val prefs = context.getSharedPreferences(BaseBatchAudioWriter.FLUTTER_PREFS, Context.MODE_PRIVATE)
                 val values = SharedPreferencesValues(prefs)
                 fun permitted(token: String): Boolean =
@@ -107,7 +114,7 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 val base = config.optString("apiBaseUrl").trimEnd('/')
                 if (!base.startsWith("https://")) return false
                 val request = Request.Builder()
-                    .url("$base/v2/sync-local-files?recording_session_id=${java.net.URLEncoder.encode(session, "UTF-8")}")
+                    .url(base + path)
                     .header("Authorization", "Bearer $token")
                     .header("X-App-Platform", "android")
                     .header("X-Device-Id-Hash", values.string("deviceIdHash"))

@@ -18185,4 +18185,13 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi에서 이 형식의 파일을 업로드하지 못했습니다. 도움이 필요하면 지원팀에 문의해 주세요.';
+
+  @override
+  String get transcriptReadUnavailable => '지금은 이 녹취록을 불러올 수 없습니다.';
+
+  @override
+  String get connectDotStepPaste => '복사한 메시지를 Dot에 붙여넣으세요';
+
+  @override
+  String get connectDotSetUp => 'Dot에서 설정';
 }

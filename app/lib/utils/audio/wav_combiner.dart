@@ -14,20 +14,22 @@ class WavMetadata {
 }
 
 class WavCombiner {
-  static Future<File> combineWavFiles(List<File> wavFiles, String outputPath) async {
+  static Future<File> combineWavFiles(List<File> wavFiles, String outputPath, {bool requireAllParts = false}) async {
     if (wavFiles.isEmpty) {
       throw Exception('No WAV files to combine');
     }
 
-    // Skip parts that aren't valid WAV so one corrupt artifact doesn't fail the
-    // whole export; combine the parts that do parse.
+    // Best-effort recovery can skip a corrupt cache. A complete share must fail instead.
     final validFiles = <File>[];
     final metadataList = <WavMetadata>[];
     for (final file in wavFiles) {
       try {
-        metadataList.add(await getMetadata(file));
+        final metadata = await getMetadata(file);
+        if (requireAllParts && metadata.dataSize == 0) throw const FormatException('Empty recording part');
+        metadataList.add(metadata);
         validFiles.add(file);
       } catch (e) {
+        if (requireAllParts) rethrow;
         Logger.debug('Skipping unreadable WAV part ${file.path}: $e');
       }
     }

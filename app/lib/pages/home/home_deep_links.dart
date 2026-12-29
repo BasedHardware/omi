@@ -22,6 +22,8 @@ import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
 import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/conversation_detail/transcript_unavailable.dart';
+import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
 import 'package:omi/pages/home/item_list_sheet.dart';
 import 'package:omi/pages/memories/page.dart';
@@ -321,6 +323,21 @@ Future<bool> openHomeDeepLink(
         case ConversationOpenLocked():
           OmiMissingTarget.conversationLocked.show(context);
           return false;
+        case ConversationOpenTranscriptUnavailable(:final preview):
+          final cached = context.read<ConversationProvider?>()?.conversations.where((row) => row.id == id).firstOrNull;
+          if (cached != null && !cached.isLocked) {
+            unawaited(routeToPage(context, ConversationDetailPage(conversation: cached)));
+            return true;
+          }
+          unawaited(routeToPage(
+              context,
+              TranscriptUnavailablePage(
+                preview: preview,
+                id: id,
+                read: conversationById ?? openConversationById,
+                canOpen: () => readUid() == uid && (canOpen?.call() ?? true),
+              )));
+          return true;
         case ConversationOpenUnreachable():
           OmiMissingTarget.offline.show(context, onRetry: () {
             if (context.mounted) {

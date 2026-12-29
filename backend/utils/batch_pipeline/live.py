@@ -82,7 +82,8 @@ from config.batch_pipeline import (
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
 from utils.batch_pipeline import go_native_record, live_receipt_overlap
-from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
+from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route, paid_vendor_language
+from utils.batch_pipeline.route_selection import vendor_tier
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
@@ -975,7 +976,11 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         privacy_generation=pending['privacy_generation'],
     )
     _admission_stage.set('authorize')
-    protection, untrusted_pin = await authorize_record_language(store, artifacts, seed, row.get('language'))
+    subscription = {}
+    protection, untrusted_pin = await authorize_record_language(
+        store, artifacts, seed, row.get('language'), subscription_out=subscription
+    )
+    tier = vendor_tier(subscription)
     # These read hints belong to the encrypted worker manifest. Keep the
     # walker output for operator plans and partial continuations stable.
     # The hint is snapshot-owned, like the binding; the fresh barrier owns Finish intent and duration.
@@ -1063,6 +1068,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             untrusted_pin=untrusted_pin,
             now=now,
             provider_finish=finish_route is not None,
+            paid_vendor=paid_vendor_language(row.get('language'), tier),
             **go_terminal,
         )
         if go_outcome is not None:
@@ -1176,6 +1182,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         policy=policy,
         provider_outbox_factory=provider_outbox_factory,
         finish_route=finish_route,
+        tier=tier,
         require_artifacts=True,
         **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
         record_barrier=record_barrier,

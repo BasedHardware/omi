@@ -111,7 +111,7 @@ class OnDeviceSettingsView extends StatelessWidget {
     final l10n = context.l10n;
     final controller = this.controller ?? OnDeviceTranscriptionController.instance;
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.onDeviceTranscription)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.onDeviceTranscription)),
       body: ListenableBuilder(
         listenable: Listenable.merge([controller, controller.model]),
         builder: (context, _) {

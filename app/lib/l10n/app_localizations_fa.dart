@@ -18452,4 +18452,13 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi نتوانست فایلی با این قالب را بارگذاری کند. برای راهنمایی با پشتیبانی تماس بگیرید.';
+
+  @override
+  String get transcriptReadUnavailable => 'در حال حاضر نمی‌توانیم این متن مکالمه را بارگذاری کنیم.';
+
+  @override
+  String get connectDotStepPaste => 'پیام کپی‌شده را در Dot خود بچسبانید';
+
+  @override
+  String get connectDotSetUp => 'راه‌اندازی در Dot';
 }

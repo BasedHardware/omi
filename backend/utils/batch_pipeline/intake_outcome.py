@@ -43,6 +43,7 @@ class IntakeRouteEvidence:
     language_excluded: bool = False
     batch_accepted: bool = False
     final_pass_owner_followed: bool = False
+    detached_record: str | None = None
 
 
 def record_upload_outcome(outcome: BatchIntakeOutcome | str) -> None:
