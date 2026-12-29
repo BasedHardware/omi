@@ -7,7 +7,7 @@ With the routes off, existing claims still settle.
 Custody is one durable fact: the record's sync content ledger row. Python's
 ``admit`` answers ``busy`` for any non-empty row, so a Go fence there keeps the
 Python lane out whatever any switch says. The fence is written before workerd
-sees the audio, so a crash after an accepted admission can never let Python
+can admit audio, so a crash after an accepted admission can never let Python
 admit the same recording too.
 
 Handback to Python happens only when workerd proves it holds nothing that can
@@ -597,7 +597,7 @@ def _claim(
     enroll=False,
     declared_server_batch=False,
 ):
-    """Write the Go fence with a durable job marker before workerd sees audio.
+    """Write the Go fence with a durable job marker before workerd can admit audio.
 
     ``lease_until`` is stored as ``submit_lease_until``; the caller derives its
     send cutoff from this same value.

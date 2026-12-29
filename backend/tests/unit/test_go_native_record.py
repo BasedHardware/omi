@@ -2213,6 +2213,8 @@ def declared_drains(external_record, monkeypatch):
         store=store, hourly=hourly, monthly=monthly, fair_use=fair_use, posts=[], polls=0, now=SEALED.timestamp()
     )
 
+    run.audio = 'original'
+
     def drain(status='completed'):
         run.now = max(run.now + 1, store.rows[JOB]['available_at'] + 1)
         monkeypatch.setattr(live, 'time', SimpleNamespace(time=lambda: run.now, monotonic=live.time.monotonic))
@@ -2235,7 +2237,7 @@ def declared_drains(external_record, monkeypatch):
             revision = source['revision']
             if source.get('prepare'):
                 return {
-                    'chunk_keys': [hashlib.sha256(str(revision).encode()).hexdigest()],
+                    'chunk_keys': [hashlib.sha256(f'{revision}-{run.audio}'.encode()).hexdigest()],
                     'record_ranges': [{'start': 100, 'end': 102, 'revision': revision}],
                 }
             if status == 'refused':
@@ -2329,9 +2331,7 @@ def test_billed_retry_rechecks_current_authority_and_same_upload(declared_drains
     elif change == 'pin':
         store.rows[PIN]['batch_engine'] = 'to_python'
     else:
-        from utils.batch_pipeline import live
-
-        monkeypatch.setattr(live, 'retained_record_units', lambda *a, **k: (unit for unit in units()))
+        run.audio = 'replaced'
     run.drain()
     assert store.rows[FENCE] == original
     assert store.rows[JOB]['state'] == 'record_pending'
