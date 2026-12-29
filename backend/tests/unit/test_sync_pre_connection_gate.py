@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import PreconditionFailed
 
 from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
 from routers import sync as router
@@ -85,18 +86,32 @@ def test_deleting_the_conversation_reaches_its_originals(owner, tmp_path):
     assert [details['conversation_id'] for _, _, details in state['stored']] == ['named']
 
 
-def test_an_original_written_while_its_conversation_is_deleted_is_erased(owner, tmp_path, monkeypatch):
+@pytest.mark.parametrize('previous', [None, 'named', 'other'])
+def test_deletion_during_upload_only_erases_its_own_original(owner, tmp_path, monkeypatch, previous):
     http, state = owner
-    blob = Mock(generation=7, metadata=None)
+    path = recording(tmp_path, BEFORE)
+    blob = Mock(generation=7, metageneration=3 if previous else 1)
     monkeypatch.setattr(gate, 'archive_capture_bytes', storage.archive_capture_bytes)
     monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: SimpleNamespace(blob=lambda path: blob))
     monkeypatch.setattr(storage.users_db, 'get_data_protection_level', lambda uid: 'standard')
     monkeypatch.setattr(storage, 'owner_storage_write_gate', lambda *a: nullcontext())
     monkeypatch.setattr(storage, 'invalidate_pack_index', lambda *a: None)
+    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *a: False)
+    if previous:
+        assert send(http, path, conversation_id=previous).status_code == 200
+        stored = dict(blob.metadata)
+        blob.upload_from_string.side_effect = PreconditionFailed('exists')
+        blob.reload.side_effect = lambda: setattr(blob, 'metadata', stored)
     monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', Mock(side_effect=[False, True]))
-    assert send(http, recording(tmp_path, BEFORE), conversation_id='named').status_code == 503
-    blob.upload_from_string.assert_called_once()
-    assert blob.delete.call_args.kwargs['if_generation_match'] == 7
+    response = send(http, path, conversation_id='named')
+    assert response.status_code == 503 and response.headers['Retry-After'] == '30'
+    assert response.json()['code'] == 'sync_batch_unavailable' and not state['staged']
+    if previous == 'other':
+        blob.delete.assert_not_called()
+    else:
+        blob.delete.assert_called_once_with(
+            if_generation_match=7, if_metageneration_match=3 if previous else 1, timeout=10, retry=None
+        )
 
 
 def test_nothing_is_stored_for_a_deleted_conversation(owner, tmp_path):

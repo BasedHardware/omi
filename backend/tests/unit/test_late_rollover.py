@@ -1310,14 +1310,13 @@ def test_a_deletion_during_the_write_leaves_an_older_original(late, ordinary):
     row['metadata'].update(conversation_id='kept', conversation_ids='["kept"]')
     late.claims.clear()
     late.bucket.on_upload = lambda: deleted(late, CID, 0)
-    if ordinary:  # as before this change
+    if ordinary:
         details = {'conversation_id': CID, 'custody_schema': 'audio_custody_v1'}
         with pytest.raises(storage.audio_packs.CaptureDeleted):
             storage.archive_capture_bytes(UID, late.files[0][1], 'raw-sync', late.files[0][0], details)
-        assert not late.originals()
     else:
         refused(late, 'failed')
-        assert late.originals() == {path: row} and row['metadata']['conversation_ids'] == '["kept"]'
+    assert late.originals() == {path: row} and row['metadata']['conversation_ids'] == '["kept"]'
 
 
 def lose_the_answer(case, how):
