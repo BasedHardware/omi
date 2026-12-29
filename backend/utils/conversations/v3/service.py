@@ -302,7 +302,7 @@ def _backfill_runs(window, recordings):
     return found
 
 
-def historical_stretches(eligible, now, *, since, until, internal_end=False):
+def historical_stretches(eligible, now, *, since, until, internal_end=False, owner=None):
     """Build settled stretches and verify the partition edge using actual speech bounds."""
     silence_gap, lock_delay = (timedelta(seconds=value) for value in HISTORICAL_SITDOWN_TIMING)
     for row in eligible:
@@ -317,6 +317,7 @@ def historical_stretches(eligible, now, *, since, until, internal_end=False):
         lock_delay=lock_delay,
         settle_on_landing=True,
         max_window=timedelta(seconds=max_window_seconds()),
+        owner=owner,
     )
     # Metadata finished_at can lag a late transcript. Reserve a full silence gap on the left
     # of an internal seam and verify the right side starts at or after it.
@@ -2192,7 +2193,7 @@ async def reconcile(
         owner_cuts = []
         continuity = capture_continuity_enabled() and not derive if historical_timing is None else False
         if historical_timing is not None:
-            groups = historical_stretches(eligible, now, since=since, until=until, internal_end=internal_end)
+            groups = historical_stretches(eligible, now, since=since, until=until, internal_end=internal_end, owner=uid)
         else:
             # Experiment end_open_conversation: owner-level End instants cut the live builder's stretches.
             # Off (the baseline) this reads nothing and passes no cuts. Backfill and re-derive do not read them.
@@ -2211,6 +2212,7 @@ async def reconcile(
                 # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
                 continuity=continuity,
                 settle_older=settles_older,
+                owner=uid,
                 **settle_clock,
             )
             if settles_older and any(row.get(outline.SETTLE_LANDING_UNREADABLE) for row in eligible):

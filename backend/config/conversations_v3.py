@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+import re
 
 from config.flag_evaluations import record as record_evaluation
 from config.refactor_modes import default_off, default_on
@@ -412,6 +413,21 @@ def owner_perspective_guard_enabled() -> bool:
 
 def memory_hygiene_enabled() -> bool:
     return default_on(MEMORY_HYGIENE_ENV)
+
+
+DELETED_EDGE_EXCEPT_ENV = 'CONVERSATIONS_V3_DELETED_EDGE_EXCEPT'
+
+
+def deleted_edge_enabled(uid) -> bool:
+    """Whether words on the edge of a conversation this owner deleted are left out too (``outline._deleted``).
+
+    The list names the owners who keep the plain comparison: full sha256(uid), by comma, or ``none`` for nobody.
+    Without a list, or with one entry of another shape, everybody keeps it: a list that did not arrive whole must
+    not act on an owner it was to name. Read per pass."""
+    listed = [entry.strip().lower() for entry in os.getenv(DELETED_EDGE_EXCEPT_ENV, '').split(',')]
+    if not uid or listed != ['none'] and not all(re.fullmatch('[0-9a-f]{64}', entry) for entry in listed):
+        return False
+    return hashlib.sha256(str(uid).encode()).hexdigest() not in listed
 
 
 def settle_older_owner(uid) -> bool:

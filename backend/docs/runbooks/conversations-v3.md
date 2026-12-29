@@ -571,6 +571,12 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   continues to prevent publication under the deleted id. The allowlist does
   not apply. A held head that feeds a deleted id again after a load pulled it back in is released as
   `pulled_back`. A set-aside clears the backoff so the next seed runs on the post-park wake.
+- **Words on the edge of a deleted interval.** The builder also leaves out a word without a length on either edge,
+  except for the owners named in the Secret Manager secret `CONVERSATIONS_V3_DELETED_EDGE_EXCEPT`, pinned to one
+  version on the four loaders: full `sha256(uid)`, by comma, or `none`. To add or remove an owner, add a version with
+  the whole new list and pin its number in `deploy/runtime_env/prod.overlay.yaml`; never put an entry in Git. A list
+  that is missing, empty or malformed turns the rule off for everybody, and so does a version that holds `off`, which
+  is the undo. The secret and the accessor grant for `backend-runtime` must exist before a revision that binds it.
 - **Indirect size failures.** If direct quarantine cannot attribute a named oversized derived
   document, the builder checks whether the only pending seed loaded that document through
   stored claims, sources or time neighbours. All loaded rows must be complete and readable,

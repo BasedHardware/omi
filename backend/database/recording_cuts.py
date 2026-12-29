@@ -22,6 +22,7 @@ CUT_FIELDS = [
     'v3_backfill_run',
     'v3_backfill_deleted_copies',
     'v3_audio_purge_pending',
+    'v3_audio_purge_retry_after',
     'v3_audio_erased',
 ]
 
@@ -79,6 +80,9 @@ def _cut_patch(recording, conversation_id, row):
             and not recording.get('v3_backfill_run')
             and recording.get('status') == 'completed'
         )
+    if recording.get('v3_audio_purge_retry_after'):
+        # No earlier date may delay this deletion, also when the builder arms the erasure later.
+        patch['v3_audio_purge_retry_after'] = None
     return patch
 
 
