@@ -139,7 +139,7 @@ from database.conversations_v3_source_fence import (
     sync_landing_changed,
 )
 from config.firestore_read_levers import lever_enabled
-from utils.conversations import terminal_settled
+from utils.conversations import recording_intervals, terminal_settled
 from utils.conversations.home_step import PROCESS_STARTED_FIELD
 from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
 from utils.conversations.v3 import (
@@ -2815,7 +2815,7 @@ def commit_projection(
             raise Conflict('account_deletion')
         if lease.get('token') != token or not lease.get('until') or lease['until'] <= now:
             raise Conflict('lease_lost')
-        # Firestore requires every read before every write, including tombstones.
+        recording_intervals.check_builder_evidence(uid, recordings, client, tx)
         inputs = {**recordings, **existing}
         watch.phase('documents')
         for rid, snapshot in _projection_snapshots(client, coll, tx, list(inputs), batch_reads=batch_reads):

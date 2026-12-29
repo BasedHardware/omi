@@ -11,8 +11,8 @@ from database import conversation_tombstones as tombstones
 from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import get_firestore_client
 from database.conversation_disclosure import DECISIONS, cut_windows, own_windows, instant
-from database.recording_cuts import SEND_BLOCKED
-from utils.conversations.v3 import sync_repeats
+from database.recording_cuts import SEND_BLOCKED, recording_ids, shows_deletion
+from utils.conversations.v3 import Conflict, sync_repeats
 from utils.other.list_budget import ListReadBudgetExhausted
 
 _FIELDS = ('deleted_spans', SEND_BLOCKED)
@@ -28,6 +28,10 @@ _MARK = [
 ]
 
 
+def _marker_id(cid):
+    return isinstance(cid, str) and bool(cid) and '/' not in cid
+
+
 class Sources(dict):
     def __init__(self, user, budget):
         super().__init__()
@@ -37,7 +41,7 @@ class Sources(dict):
         self.incomplete = False
 
     def record(self, cid):
-        if not isinstance(cid, str) or not cid or '/' in cid:
+        if not _marker_id(cid):
             return {}
         if cid not in self.records:
             try:
@@ -100,12 +104,12 @@ def _timed(row):
         yield segment, origin + timedelta(seconds=start), origin + timedelta(seconds=end)
 
 
-def evidence(uid, rows, *, client=None, budget=None, cards=False):
+def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None, transaction=None):
     """None means incomplete. Two separate queries include documents that lack the other field."""
     targets = [
         r for r in rows if has_sync(r) or (cards and 'transcript_segments' not in r and r.get('v3_recording_ids'))
     ]
-    if not targets:
+    if not targets and transaction is None:
         return {}
 
     from database.transcript_pointer import (
@@ -116,7 +120,7 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False):
 
     def read(query, limit):
         timeout = min(2.0, budget.rpc_timeout()) if budget else 2.0
-        docs = list(query.select(_MASK).limit(limit).stream(timeout=timeout, retry=None))
+        docs = list(query.select(_MASK).limit(limit).stream(transaction=transaction, timeout=timeout, retry=None))
         if budget:
             budget.charge(max(1, len(docs)))
         return docs
@@ -130,7 +134,13 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False):
             docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65)
             overflow |= len(docs) == 65
             found.update((doc.id, doc) for doc in docs)
-        if not found:
+            if versions is not None:
+                versions.update(((field, d.id), d.update_time) for d in docs)
+        # A builder must fence the entire result, including an empty one. The bounded
+        # time fallback used by readers cannot establish that no range was added.
+        if versions is not None and overflow:
+            return None
+        if transaction is not None or not found:
             return {}
         left = min(instant(r['started_at']) for r in targets) - sync_repeats.WINDOW
         ends = []
@@ -151,6 +161,10 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False):
             raw = doc.to_dict()
             if any(a < right and b > left for a, b in cut_windows(raw)):
                 if raw.get('owner_uid', uid) != uid or raw.get('data_protection_level') == 'private':
+                    return None
+                if versions is not None and any(
+                    not _marker_id(span.get('conversation_id')) for field in _FIELDS for span in raw.get(field, [])
+                ):
                     return None
                 near[rid] = doc
         if not near:
@@ -173,7 +187,10 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False):
                 bool(raw.get('transcript_segments_compressed')),
                 require_decryption=True,
             )
-            if not lines:
+            if not lines or (
+                versions is not None
+                and any(not isinstance(s, dict) or not isinstance(s.get('text'), str) for s in lines)
+            ):
                 return None
             loaded[doc.id] = dict(near[doc.id].to_dict(), transcript_segments=lines, updated_at=doc.update_time)
         return loaded if loaded.keys() == near.keys() else None
@@ -192,7 +209,7 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False):
         return None
 
 
-def copy_decision(mark, created):
+def copy_decision(mark, created, *, new_card=False):
     """The source decision applies only to a distinct copy."""
     if mark is None:
         return 'unavailable'
@@ -207,6 +224,8 @@ def copy_decision(mark, created):
         return 'merge'
     if mark.get(tombstones.ERASES_VOICE_SAMPLES) is not True:
         return 'unknown_actor'
+    if new_card:
+        return 'later'
     if not isinstance(created, datetime) or not created.tzinfo:
         return 'unavailable'
     accepted = mark.get('accepted')
@@ -268,15 +287,18 @@ def matching_lines(row, sources):
     return result
 
 
-def selection(row, sources, *, card=None, existing=None):
+def selection(row, sources, *, card=None, existing=None, new_card=False):
     target = row if card is None else card
     ranges = own_windows(row, target.get('id')) if card is not None else cut_windows(row)
-    if not has_sync(row) or sources == {}:
+    # The prompt sees the same decoded rows we already selected before grouping.
+    if (existing is not None and '_v3_evidence' in row) or not has_sync(row) or sources == {}:
         return ranges, {}
     created = target.get('_v3_created') if existing is not None else getattr(target, 'created', None)
     now = datetime.now(timezone.utc)
     omitted = {}
     for cid, lines in matching_lines(row, sources).items():
+        if new_card and cid not in sources.records and len(sources.records) >= 64:
+            raise Conflict('copy_evidence_unavailable')
         mark = None if sources is None else sources.record(cid)
         for key, (a, b) in lines.items():
             at = created
@@ -292,7 +314,7 @@ def selection(row, sources, *, card=None, existing=None):
                     if not owners
                     else existing.get(next(iter(owners)), {}).get('_v3_created') if len(owners) == 1 else None
                 )
-            decision = copy_decision(mark, at)
+            decision = copy_decision(mark, at, new_card=new_card)
             if decision == 'unavailable' and sources is not None:
                 # Shared by every projection in the export page, including project_card.
                 sources.incomplete = True
@@ -300,3 +322,44 @@ def selection(row, sources, *, card=None, existing=None):
             if decision in ('later', 'unavailable'):
                 omitted[key] = a, b
     return ranges, omitted
+
+
+def builder_evidence(uid, eligible, existing, *, derive):
+    """Select on decoded inputs before grouping. Published recordings retain their claims and anchors."""
+    linked = {rid for card in existing.values() for rid in recording_ids(card)}
+    fresh = [
+        row
+        for row in eligible
+        if not derive
+        and not row.get('claims')
+        and not shows_deletion(row)
+        and row['id'] not in linked
+        and isinstance(row.get('transcript_segments'), list)
+        and has_sync(row)
+    ]
+    versions = {} if fresh else None
+    sources = evidence(uid, eligible, versions=versions)
+    for row in fresh:
+        if sources is None:
+            raise Conflict('copy_evidence_unavailable')
+        row['_v3_evidence'] = versions
+        _, omitted = selection(row, sources, new_card=True)
+        if sources and sources.incomplete:
+            raise Conflict('copy_evidence_unavailable')
+        if omitted:
+            row['_v3_exact_capture_input'] = True
+            row['transcript_segments'] = [s for s in row['transcript_segments'] if line_key(s) not in omitted]
+    return sources
+
+
+def check_builder_evidence(uid, recordings, client, transaction):
+    for row in recordings.values():
+        # outline.SETTLE_UNTIL excludes the whole recording from this plan and keeps it pending.
+        # Its next pass must read fresh evidence before it can contribute to a card.
+        if '_v3_evidence' in row and not row.get('_v3_settle_until'):
+            current = {}
+            if evidence(uid, [], client=client, versions=current, transaction=transaction) is None:
+                raise Conflict('copy_evidence_unavailable')
+            if current != row['_v3_evidence']:
+                raise Conflict('source_changed')
+            break

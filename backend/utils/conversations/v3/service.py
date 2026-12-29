@@ -15,9 +15,7 @@ from config.llm_spend import (
 from database import transcript_multipart
 from database import conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
-
 from database import conversations_v3_backfill_runs as backfill_runs
-
 from database import conversations_v3_rederive as rederive_store
 
 import asyncio
@@ -1966,24 +1964,24 @@ def _resolve_quarantine_anchor(uid, recordings):
     )
 
 
-async def _select_outline_groups(uid, groups, recordings, eligible, existing, conversation_id):
+async def _builder_evidence(uid, eligible, existing, derive):
+    if any(recording_intervals.has_sync(r) for r in eligible):
+        return await run_blocking(
+            db_executor, recording_intervals.builder_evidence, uid, eligible, existing, derive=derive
+        )
+    return {}
+
+
+async def _select_outline_groups(groups, recordings, eligible, existing, conversation_id, copies):
     # Both outline policies must skip paid work before building prompts or consulting a paid cache.
     for group in groups:
         if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
             group['_v3_historical'] = True
-    selected = groups
     if any(recording_intervals.has_sync(r) or recording_intervals.cut_windows(r) for r in eligible):
-        copies = await run_blocking(db_executor, recording_intervals.evidence, uid, eligible)
-        selected = await run_blocking(
-            db_executor,
-            outline.selected_groups,
-            groups,
-            recordings,
-            copies,
-            existing,
-            existing.get(conversation_id),
+        return await run_blocking(
+            db_executor, outline.selected_groups, groups, recordings, copies, existing, existing.get(conversation_id)
         )
-    return selected
+    return groups
 
 
 @_measure_reconcile_writes
@@ -2203,6 +2201,7 @@ async def reconcile(
             return 'stored'
         now = datetime.now(timezone.utc)
         eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
+        copies = await _builder_evidence(uid, eligible, existing, derive)
         if not derive and not on_open:
             # Trial telemetry (SCA-6161): age of the pending rows this live pass already loaded, from
             # v3_pending_since. Same rows, no extra read. Backfill/derive and single-conversation
@@ -2294,7 +2293,7 @@ async def reconcile(
                 cuts=owner_cuts,
                 silence_gap=silence_gap,
             )
-        selected = await _select_outline_groups(uid, groups, recordings, eligible, existing, conversation_id)
+        selected = await _select_outline_groups(groups, recordings, eligible, existing, conversation_id, copies)
         outlines, cache = await _reconcile_outlines(
             uid,
             key,
