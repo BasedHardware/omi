@@ -314,8 +314,8 @@ String? _walLocationBatchKey(Wal wal) {
 }
 
 /// The upload grouping key shared by every WAL of one recording: conversation,
-/// recording session, batch family and location — exactly the tuple
-/// [nextSyncUploadBatch] groups a batch by. The drain's per-recording share
+/// recording session, batch family and location.
+/// [nextSyncUploadBatch] further separates uploads by source device. The drain's per-recording share
 /// cap counts batches with this key.
 ///
 /// The drain asks for this key for every pending WAL on every batch turn, so
@@ -549,9 +549,9 @@ int _compareSyncPriority(
 
 const _refusedLastChanceSeconds = 3 * Duration.secondsPerDay;
 
-typedef _BatchKey = (String?, String?, bool);
+typedef _BatchKey = (String, String?, String?, bool);
 
-_BatchKey _batchKey(Wal wal) => (wal.conversationId, wal.recordingSessionId, wal.recoveredMobileBatchHold);
+_BatchKey _batchKey(Wal wal) => (wal.device, wal.conversationId, wal.recordingSessionId, wal.recoveredMobileBatchHold);
 
 class _DrainRow {
   _DrainRow(this.wal, this.index, int now, bool Function(Wal)? refusedBefore)

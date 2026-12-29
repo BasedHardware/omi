@@ -112,6 +112,13 @@ void main() {
         fileNum: fileNum,
       )..deviceDownloadFraction = deviceDownloadFraction;
 
+  test('overlapping recordings from two pendants use separate upload jobs', () {
+    final a = makeWal(device: 'a');
+    final b = makeWal(device: 'b');
+    final next = makeWal(device: 'a', timerStart: a.timerStart + 60);
+    expect(nextSyncUploadBatch([a, b, next], a.timerStart + 86400), [a, next]);
+  });
+
   group('walUploadFileName and zero-alloc upload predicates parity', () {
     String refUploadFileName(Wal wal) {
       final fp = wal.filePath;
