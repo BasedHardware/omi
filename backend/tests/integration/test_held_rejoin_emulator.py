@@ -313,15 +313,27 @@ def test_rejoin_refuses_shared_or_unavailable_target(held, change, reason, is_re
             assert job.get().update_time == marked
 
 
-@pytest.mark.parametrize('field,reason', [('claims', 'claim'), ('deleted_spans', 'cut')])
-def test_target_changes_after_preparation(held, field, reason, monkeypatch):
+@pytest.mark.parametrize(
+    'field,value,reason',
+    [
+        ('claims', [_CLAIM], 'claim'),
+        ('deleted_spans', [_CLAIM], 'cut'),
+        ('send_blocked_spans', [_CLAIM], 'cut'),
+        ('v3_backfill_deleted_copies', ['another'], 'cut'),
+        ('v3_claims_transferred_to', 'another', 'transferred'),
+        ('v3_audio_purge_pending', True, 'erasure'),
+        ('v3_audio_erased', True, 'erasure'),
+        ('v3_recording_text_erased', True, 'erasure'),
+    ],
+)
+def test_target_changes_after_preparation(held, field, value, reason, monkeypatch):
     commit, target, _, job, hold, invalidations = held
     prepare = replay._prepare_rejoin
     changed = []
 
     def race(*args, **kwargs):
         plan = prepare(*args, **kwargs)
-        target.update({field: [_CLAIM]})
+        target.update({field: value})
         changed.append(target.get())
         return plan
 
