@@ -150,10 +150,11 @@ fi
 fails "devWebhooks=live needs mode=serve" --set enabled=true --set-string "image.digest=$digest" --set devWebhooks=live
 fails "fcm must be shadow or live" --set enabled=true --set-string "image.digest=$digest" --set fcm=on
 fails "live speaker learning needs" "${serve[@]}" --set speakerLearning.mode=live
-learning="$(render "${serve[@]}" --set devWebhooks=live --set fcm=live --set speakerLearning.mode=live \
+fails "devWebhooks=live requires delivery checks" "${serve[@]}" --set devWebhooks=live
+learning="$(render "${serve[@]}" --set fcm=live --set speakerLearning.mode=live \
   --set speakerLearning.readback=approved --set speakerLearning.handlerUrl=https://sync.example/learn \
   --set speakerLearning.invokerServiceAccount=learn@example.com)"
-grep -qF '{name: PUSHD_DEV_WEBHOOKS, value: "live"}' <<<"$learning"
+grep -qF '{name: PUSHD_DEV_WEBHOOKS, value: "shadow"}' <<<"$learning"
 grep -qF '{name: PUSHD_FCM, value: "live"}' <<<"$learning"
 grep -qF '{name: PUSHD_SPEAKER_LEARNING_READBACK, value: "approved"}' <<<"$learning"
 grep -qF '{name: SPEAKER_LEARNING_TASKS_INVOKER_SA, value: "learn@example.com"}' <<<"$learning"
@@ -207,7 +208,7 @@ if out="$(helm template prod-omi-pusher "$chart" --namespace prod-omi-backend -f
   exit 1
 fi
 
-# The prod serve overlay (row 22E) stays dark until its approvals, then renders the serve shape.
+# The prod serve overlay cannot enable live developer webhooks, even with all approvals.
 overlay=(-f "$chart/values-prod-serve.yaml" --set-string "image.digest=$digest")
 fails "live app integrations need authorization approval" "${overlay[@]}"
 fails "backend-sync headroom approval" "${overlay[@]}" --set appIntegrations.authorizationApproved=true
@@ -215,8 +216,12 @@ approved=("${overlay[@]}" --set appIntegrations.authorizationApproved=true --set
 fails "recordProducerProofCoverage=pusher,pushd" "${approved[@]}"
 approved+=(--set-string 'recordProducerProofCoverage=pusher\,pushd')
 fails "live speaker learning needs" "${approved[@]}"
-cutover="$(render "${approved[@]}" --set speakerLearning.readback=approved \
-  --set speakerLearning.handlerUrl=https://sync.example/learn --set speakerLearning.invokerServiceAccount=learn@example.com)"
+bindings=(--set speakerLearning.readback=approved --set speakerLearning.handlerUrl=https://sync.example/learn
+  --set speakerLearning.invokerServiceAccount=learn@example.com)
+fails "devWebhooks=live requires delivery checks" "${approved[@]}" "${bindings[@]}"
+# Exercise the other template fields independently. The binary refuses serve with shadow webhooks.
+approved+=(--set devWebhooks=shadow)
+cutover="$(render "${approved[@]}" "${bindings[@]}")"
 fails "serve Service requires" "${approved[@]}" --set-string sharedSecretName=
 grep -qFx '  name: prod-omi-pushd-serve' <<<"$cutover"
 test "$(grep -c 'pushd-serve: "true"' <<<"$cutover")" = 2
@@ -243,7 +248,8 @@ grep -qF '{name: PUSHD_REGIONAL_RAW_LIVE, value: "on"}' <<<"$override"
 grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: "0"}' <<<"$override"
 grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED, value: "true"}' <<<"$cutover"
 grep -qF '{name: PUSHD_APP_INTEGRATIONS_AUDIENCE, value: "https://backend-sync-hhibjajaja-uc.a.run.app"}' <<<"$cutover"
-for adapter in PUSHD_SETTINGS PUSHD_CUSTODY PUSHD_APP_INTEGRATIONS PUSHD_DEV_WEBHOOKS PUSHD_FCM PUSHD_SPEAKER_LEARNING; do
+grep -qF '{name: PUSHD_DEV_WEBHOOKS, value: "shadow"}' <<<"$cutover"
+for adapter in PUSHD_SETTINGS PUSHD_CUSTODY PUSHD_APP_INTEGRATIONS PUSHD_FCM PUSHD_SPEAKER_LEARNING; do
   grep -qF "{name: $adapter, value: \"live\"}" <<<"$cutover"
 done
 fails "1Gi fits 32 sessions" "${approved[@]}" --set resources.limits.memory=1Gi

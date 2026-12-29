@@ -27,6 +27,7 @@ from utils.http_client import (
 )
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.async_tasks import gather_safe
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
 import utils.dev_cache as dev_cache
 
 import database.dev_api_key as dev_api_key_db
@@ -96,9 +97,9 @@ class ExternalIntegrationFanoutError(RetryableDependencyFailure):
     """At least one durable finalization webhook did not acknowledge delivery.
 
     Raised only for retryable HTTP outcomes (5xx, 408/425/429), request
-    transport errors, or an open circuit. Local setup and processing errors
-    stay deterministic; retryable delivery failures keep the full attempt
-    budget and are dropped on the terminal attempt.
+    transport errors, an unavailable delivery check, or an open circuit.
+    Local setup and processing errors stay deterministic. Retryable delivery
+    failures keep the full attempt budget and are dropped on the terminal attempt.
     """
 
 
@@ -276,6 +277,8 @@ async def trigger_external_integrations(
         # Historical-tier rows are never exported (config/historical_tier.py).
         return []
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
+        if on_refused is not None:
+            on_refused()
         return []
     if conversation.is_locked:
         return []
@@ -291,10 +294,12 @@ async def trigger_external_integrations(
 
     messages: list = []
     failed_deliveries: list[str] = []
+    blocked = False
     # Keep safe exception type names only; local config errors can contain secret values.
     processing_failures: list[str] = []
 
     async def _single(app: App, reads_left: int = 0 if require_delivery else 2):
+        nonlocal blocked
         if not app.external_integration.webhook_url:
             return
 
@@ -366,6 +371,7 @@ async def trigger_external_integrations(
                     )
                 client = get_pinned_delivery_client() if transport else get_webhook_client()
                 try:
+                    await check_delivery(uid, event_type='app_conversation')
                     response = await client.post(
                         pinned_url,
                         json=payload,
@@ -471,6 +477,20 @@ async def trigger_external_integrations(
                     UsageHistoryType.memory_created_external_integration,
                     conversation_id=conversation.id,
                 )
+        except DeliveryBlocked:
+            cb.release_unused_probe()
+            journey_attempt.cancel()
+            blocked = True
+            return
+        except DeliveryCheckUnavailable:
+            cb.release_unused_probe()
+            journey_attempt.fail('dependency_unavailable')
+            if require_delivery:
+                if last_delivery_attempt:
+                    _drop_exhausted_delivery(app.id, 'other')
+                else:
+                    failed_deliveries.append(app.id)
+            return
         except ConversationMarkersUnavailable:
             # Internal read failures must not count against the endpoint's health.
             cb.release_unused_probe()
@@ -504,6 +524,12 @@ async def trigger_external_integrations(
             return
 
     await gather_safe(*[_single(app) for app in filtered_apps], label="trigger_integrations", max_concurrency=10)
+
+    # A refusal applies to the whole fanout, including siblings that already requested a retry.
+    if blocked:
+        if on_refused is not None:
+            on_refused()
+        return messages
 
     if processing_failures:
         raise RuntimeError(
@@ -872,6 +898,7 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
                 if transport:
                     headers.update(transport.raw_delivery_headers(uid, url, body))
                 client = get_pinned_delivery_client() if transport else get_webhook_client()
+                await check_delivery(uid, event_type='app_audio', fresh=False)
                 response = await client.post(
                     pinned_url,
                     content=body,
@@ -891,6 +918,9 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
                 )
                 await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str)
                 logger.warning(f'trigger_realtime_audio_bytes {app.id} status: {response.status_code}')
+        except (DeliveryBlocked, DeliveryCheckUnavailable):
+            cb.release_unused_probe()
+            return
         except Exception as e:
             cb.record_failure()
             error_str = type(e).__name__
@@ -974,6 +1004,7 @@ async def _async_trigger_realtime_integrations(
                     await ownership.check()
                     if not await ownership.begin(webhook_effect):
                         return
+                await check_delivery(uid, event_type='app_transcript', fresh=False)
                 response = await client.post(
                     pinned_url,
                     json=payload,
@@ -1066,6 +1097,15 @@ async def _async_trigger_realtime_integrations(
                         raise
                 pass
 
+        except (DeliveryBlocked, DeliveryCheckUnavailable) as exc:
+            cb.release_unused_probe()
+            if isinstance(exc, DeliveryBlocked):
+                journey_attempt.cancel()
+            else:
+                journey_attempt.fail('dependency_unavailable')
+            if ownership is not None:
+                await ownership.finish(webhook_effect)
+            return
         except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):
             raise
         except Exception as e:
