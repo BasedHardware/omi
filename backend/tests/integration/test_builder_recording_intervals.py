@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from google.api_core.exceptions import Aborted, RetryError, ServiceUnavailable
 
 from database import conversation_tombstones as markers, conversations_v3 as store, go_conversation_purge
 from database import conversations_v3_leases as leases, conversations_v3_processing as writers
@@ -74,6 +75,10 @@ def complete(arm, rid):
         'pending_write',
         'inside_edit',
         'outside_edit',
+        'tx_unavailable',
+        'tx_timeout',
+        'tx_retry',
+        'tx_aborted',
         'modified_cut',
         'blocked_cut',
         'removed_cut',
@@ -110,6 +115,12 @@ async def test_new_recording(pair, monkeypatch, case):
         sync_content_revision=1,
     )
     cut_changes = ('modified_cut', 'blocked_cut', 'removed_cut', 'inside_edit')
+    tx_errors = {
+        'tx_unavailable': ServiceUnavailable('down'),
+        'tx_timeout': TimeoutError(),
+        'tx_retry': RetryError('retry', TimeoutError()),
+        'tx_aborted': Aborted('abort'),
+    }
     for i, line in enumerate(b['transcript_segments']):
         line['speaker_id_scope'] = 'sync:device'
         if case.startswith('unplaced'):
@@ -117,7 +128,8 @@ async def test_new_recording(pair, monkeypatch, case):
         index = i - 12 if middle else i
         line['text'] = (
             a['transcript_segments'][index]['text']
-            if 0 <= index < 12
+            if case not in tx_errors
+            and 0 <= index < 12
             and case not in ('unrelated', 'unplaced_other', 'pending_write', 'outside_edit', *cut_changes)
             else f'This orchard has {i} green apple trees growing next to our house by the river bank'
         )
@@ -236,9 +248,24 @@ async def test_new_recording(pair, monkeypatch, case):
         'malformed',
         'overflow',
     )
-    race = case in ('race', 'overflow_race', *cut_changes)
+    attempts = []
+    if case in tx_errors:
+        read_intervals = recording_intervals.evidence
+
+        def flaky(*args, **kw):
+            if kw.get('transaction') is not None:
+                attempts.append(kw['transaction'])
+                if case != 'tx_aborted' or len(attempts) == 1:
+                    raise tx_errors[case]
+            return read_intervals(*args, **kw)
+
+        monkeypatch.setattr(recording_intervals, 'evidence', flaky)
+    race = case in ('race', 'overflow_race', *cut_changes) or (case in tx_errors and case != 'tx_aborted')
     outcome = await service.reconcile(uid, background=True)
     assert outcome == ('raced' if race else 'committed')
+    if case == 'tx_aborted':
+        assert len(attempts) == 2 and attempts[0] is not attempts[1]
+        races.labels.assert_not_called()
     if case == 'outside_edit':
         assert model.called and len(original.get().get('transcript_segments')) == 13
         races.labels.assert_not_called()
@@ -286,6 +313,9 @@ async def test_new_recording(pair, monkeypatch, case):
             if race:
                 assert model.called
                 races.labels.assert_called_once_with('source_changed')
+                if case in tx_errors:
+                    assert len(attempts) == 1
+                    assert any(c.kwargs.get('source') == 'self_race' for c in enqueue.call_args_list)
             else:
                 model.assert_not_called()
         return

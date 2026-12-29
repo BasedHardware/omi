@@ -2811,6 +2811,7 @@ def commit_projection(
             raise Conflict('account_deletion')
         if lease.get('token') != token or not lease.get('until') or lease['until'] <= now:
             raise Conflict('lease_lost')
+        watch.phase('intervals')
         recording_intervals.check_builder_evidence(uid, recordings, client, tx)
         inputs = {**recordings, **existing}
         watch.phase('documents')
@@ -3335,6 +3336,9 @@ def commit_projection(
                 _set_aside_deleted(client, uid, conflict.deleted_sources)
             raise
         except Exception as error:
+            # Contention has already gone through the transaction wrapper. Reschedule other interval read failures.
+            if watch.at == 'intervals' and isinstance(error, recording_intervals.READ_ERRORS):
+                raise Conflict('source_changed') from error
             watch.failed(error, client, coll, held)
             if isinstance(error, InvalidArgument) and firestore_size_limit(error):
                 metrics.safe_metric(lambda: log_largest_write(staged, batch=index, batches=len(batches)))

@@ -19,6 +19,7 @@ from utils.other.list_budget import ListReadBudgetExhausted
 _FIELDS = ('deleted_spans', SEND_BLOCKED)
 _MASK = (*_FIELDS, 'started_at', 'finished_at', 'owner_uid', 'recording', 'claims', 'data_protection_level')
 _TRANSCRIPT = ('transcript_segments', 'transcript_segments_compressed')
+READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
 _LIMIT = 129
 _MARK = [
     'delete_scope',
@@ -260,7 +261,7 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
         if transaction is not None:
             return {}
         return loaded if loaded.keys() == near.keys() else None
-    except (GoogleAPICallError, RetryError, TimeoutError):
+    except READ_ERRORS:
         if transaction is not None:
             raise
         return None
