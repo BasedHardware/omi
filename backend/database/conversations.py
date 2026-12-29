@@ -136,6 +136,7 @@ from .firestore_index_registry import (
 )
 from .firestore_read_metrics import FirestoreReadOutcome, FirestoreReadSite, record_document_read
 from .firestore_read_origin import read_origin
+from .conversation_photo_read import photo_doc_for_read
 from .conversation_revisions import firestore_revision_datetime
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read, with_photos
 from .people_stats_cache import invalidate_people_stats_cache
@@ -1014,8 +1015,7 @@ def get_conversation_photos(uid: str, conversation_id: str, *, firestore_client:
     user_ref = client.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
     photos_ref = conversation_ref.collection('photos')
-    photos = [doc.to_dict() for doc in photos_ref.stream()]
-    return photos
+    return [photo_doc_for_read(doc) for doc in photos_ref.stream()]
 
 
 def export_deleted_ids(uid: str, ids: list[str]) -> set[str]:
