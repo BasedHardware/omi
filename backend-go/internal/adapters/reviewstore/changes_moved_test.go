@@ -9,10 +9,13 @@ import (
 
 // A rebuilt card can put a kept line where a removed one was.
 func TestJournalMovedLines(t *testing.T) {
-	for _, sid := range []any{nil, "", "shared"} {
+	for _, tc := range []struct {
+		sid any
+		id  string
+	}{{nil, ""}, {"", ""}, {"shared", "shared"}} {
+		sid, id := tc.sid, tc.id
 		t.Run(fmt.Sprintf("id=%v", sid), func(t *testing.T) {
 			b := openJournal(t)
-			id, _ := sid.(string)
 			card := b.card(t, "card", id, id)
 			for _, tc := range []struct{ id, kind, before, after string }{
 				{"removed", "transcript", "Red kite", "Red balloon"},
