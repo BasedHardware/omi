@@ -40,7 +40,7 @@ type ageCollector struct {
 
 func newAgeCollector(store *sessionstore.Store, l *leader, gpuAttempts int) *ageCollector {
 	return &ageCollector{playback: newPlaybackCollector(), store: store, leader: l, now: time.Now, gpuAttempts: gpuAttempts,
-		retries:   prometheus.NewDesc("omi_go_batch_summary_retry_sessions", "Distinct published sessions awaiting a first summary retry across the fleet.", nil, nil),
+		retries:   prometheus.NewDesc("omi_go_batch_summary_retry_sessions", "Distinct published first-summary retries due from five minutes ago through 65 seconds ahead.", nil, nil),
 		retryTime: prometheus.NewDesc("omi_go_batch_summary_retry_observed_seconds", "Unix time of the last successful summary retry sample.", nil, nil),
 		unpublished: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "omi_go_batch_unpublished_sessions_over_1h",
 			Help: "Sessions whose finished text has waited over an hour to reach a conversation, by owed step."}, []string{"step"}),

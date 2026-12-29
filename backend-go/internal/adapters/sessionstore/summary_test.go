@@ -155,6 +155,8 @@ func TestSummaryRetrySessions(t *testing.T) {
  VALUES ('a','same','one',1,2,1,1,now(),'deferred',300),
  ('b','same','two',1,2,1,1,now()+interval '1 minute',NULL,NULL),
  ('a','late','three',1,2,1,1,now(),'reopened',NULL),
+ ('a','old','five',1,2,1,1,now()-interval '6 minutes','deferred',10),
+ ('a','future','six',1,2,1,1,now()+interval '1 hour','deferred',1),
  ('a','new','four',1,2,1,1,NULL,NULL,NULL)`); err != nil {
 		t.Fatal(err)
 	}

@@ -196,16 +196,21 @@ func recordFirstDispatch(ctx context.Context, tx pgx.Tx, uid, id string, now tim
 	return err
 }
 
-// SummaryRetrySessions counts each (uid, session_id) once, regardless of the
-// retry count or which replica last dispatched it. Match session_summary_ready.
-// A reopened summary also uses retry_at for its ordinary quiet period, even
-// before dispatch. Exclude those follow-ups and include uninstrumented first
-// summaries, whose disposition can be NULL.
+// Bound both ends of the leading session_summary_ready key. Filtering only
+// on summary_retry_at would walk the entire partial index. The one-minute
+// backoff puts the newest retry up to a minute ahead of the database clock.
+const summaryRetrySessionsSQL = `SELECT count(*) FROM sessions
+	WHERE deleted_at IS NULL AND conversation_id IS NOT NULL AND summary_at IS NULL
+	AND revision=flushed AND revision>0 AND summary_retry_at IS NOT NULL
+	AND COALESCE(summary_retry_at,last_chunk_at)
+		BETWEEN now()-interval '5 minutes' AND now()+interval '65 seconds'
+	AND summary_disposition IS DISTINCT FROM 'reopened'`
+
+// SummaryRetrySessions counts distinct sessions in active first-summary retry.
+// Reopened summaries use retry_at for normal quiet time. Retries more than
+// five minutes overdue are outside this activity sample.
 func (s *Store) SummaryRetrySessions(ctx context.Context) (int64, error) {
 	var n int64
-	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM sessions
-		WHERE deleted_at IS NULL AND conversation_id IS NOT NULL AND summary_at IS NULL
-		AND revision=flushed AND revision>0 AND summary_retry_at IS NOT NULL
-		AND summary_disposition IS DISTINCT FROM 'reopened'`).Scan(&n)
+	err := s.pool.QueryRow(ctx, summaryRetrySessionsSQL).Scan(&n)
 	return n, err
 }
