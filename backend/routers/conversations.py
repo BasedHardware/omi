@@ -375,6 +375,7 @@ def _get_valid_conversation_by_id(
     conversation_id: str,
     *,
     follow_sync_bridge: bool = False,
+    summary_wait: bool = False,
     allow_recording: bool = False,
     allow_hidden_history: bool = False,
 ) -> dict:
@@ -389,9 +390,8 @@ def _get_valid_conversation_by_id(
         allow_recording=allow_recording,
         allow_hidden_history=allow_hidden_history,
     )
-
     if follow_sync_bridge:
-        card = read_card(uid, conversation['id'], conversation).view
+        card = read_card(uid, conversation['id'], conversation, detail=not summary_wait).view
         if card is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         if card is not conversation:
@@ -449,15 +449,16 @@ def _validate_conversation_access(
     return conversation
 
 
-def read_card(uid: str, cid: str, conversation: dict, *, owner: bool = True) -> media_disclosure.CardRead:
-    """What its owner may see of a card. When that cannot be read now: the retryable 503, never the text."""
+def read_card(
+    uid: str, cid: str, row: dict, *, owner: bool = True, detail: bool = False, for_notes: bool = False
+) -> media_disclosure.CardRead:
+    """An unreadable card returns a retryable 503. Only detail, the public link and owner notes opt in."""
     with retry_if_unreadable('card_sources'):
-        return media_disclosure.read_card(uid, cid, conversation, owner=owner)
+        return media_disclosure.read_card(uid, cid, row, owner=owner, allow_claimed_sources=detail, for_notes=for_notes)
 
 
-def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
+def cut_view(card: media_disclosure.CardRead) -> dict | None:
     """What the owner still sees of a card they deleted a piece of, else None. 404 where a detail read is one."""
-    card = read_card(uid, conversation_id, conversation)
     if card.view is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return card.view if card.cut else None
@@ -1479,7 +1480,8 @@ def _prepare_reprocess(
             )
         return pending
     try:
-        cut = cut_view(uid, conversation_id, conversation)
+        card = read_card(uid, conversation_id, conversation, for_notes=True)
+        cut = cut_view(card)
     except HTTPException:
         _release_reprocess_slot(uid, rate_limit_expiry)
         raise
@@ -1508,7 +1510,7 @@ def _prepare_reprocess(
     user_kept = was_discarded or bool(conversation.get('sync_relevance_user_kept'))
     # A hidden conversation's derived effects are not trusted to be current.
     effects_transcript = None if was_discarded else conversation.get(DERIVED_EFFECTS_TRANSCRIPT_FIELD)
-    before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, conversation)
+    before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, conversation, admitted=card)
     conversation = deserialize_conversation(conversation)
     if not language_code:
         language_code = conversation.language or 'en'
@@ -4104,7 +4106,7 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
         with retry_if_unreadable('conversation', (Exception,)):
             # The free-history rule is for the owner's own reads; a link they gave out keeps working.
             conversation = _get_conversation_to_share(uid, conversation_id, allow_hidden_history=True)
-            conversation = read_card(uid, conversation_id, conversation, owner=False).view
+            conversation = read_card(uid, conversation_id, conversation, owner=False, detail=True).view
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation is private")
     except HTTPException as exc:
@@ -4718,7 +4720,7 @@ def test_prompt(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "test:prompt")),
 ):
     conversation_data = _get_valid_conversation_by_id(uid, conversation_id)
-    cut = cut_view(uid, conversation_id, conversation_data)
+    cut = cut_view(read_card(uid, conversation_id, conversation_data))
     if cut is not None:
         conversation_data = {**conversation_data, 'transcript_segments': cut['transcript_segments']}
     conversation = deserialize_conversation(conversation_data)
@@ -4940,7 +4942,7 @@ async def wait_for_conversation_summary(
         raise HTTPException(status_code=404, detail='Not Found')
 
     def read_visible():
-        row = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
+        row = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True, summary_wait=True)
         _assert_detail_visible(row, None)
         return row
 

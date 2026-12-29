@@ -147,7 +147,7 @@ def run_claimed_retry(
             operation['state'] = 'succeeded'
             return
         conversation = deserialize_conversation(raw)
-        card = read_card(uid, conversation.id, raw)
+        card = read_card(uid, conversation.id, raw, for_notes=True)
         if card.view is None or card.holds_deleted or not store.owns_live_claim(uid, operation):
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'
@@ -169,7 +169,7 @@ def run_claimed_retry(
                 None,
                 first_party_only=first_party_only,
                 automatic_retry=automatic,
-                before_persist=refuse_deleted_text(uid, conversation.id, raw),
+                before_persist=refuse_deleted_text(uid, conversation.id, raw, admitted=card),
             )
         finally:
             if deadline is not None:
