@@ -268,7 +268,7 @@ def status(uid, handle):
     return run_in_transaction(client, verify)
 
 
-def remove(uid, part):
+def remove(uid, part, client):
     from google.api_core.exceptions import NotFound
     from database.audio_purge import delete_generation
     from database.archive_links import final_ids
@@ -291,7 +291,7 @@ def remove(uid, part):
             or metadata.get('final_conversation_ids_uncertain')
         ):
             raise ValueError('wrong recording generation')
-        legal_holds.assert_destructive_gate_still_ours(uid, legal_holds.AUDIO_GATE_KIND)
+        legal_holds.assert_destructive_gate_still_ours(uid, legal_holds.AUDIO_GATE_KIND, firestore_client=client)
         delete_generation(blob)
     except NotFound:
         pass
@@ -301,7 +301,8 @@ def cancel(uid, handle):
     """Called under the owner cancellation gate, even after the admission switch is off."""
     from database._client import get_firestore_client
 
-    ref = _job(get_firestore_client(), uid, handle)
+    client = get_firestore_client()
+    ref = _job(client, uid, handle)
     row = ref.get().to_dict()
     if not row:
         return dict(job_id=handle, outcome='not_found')
@@ -310,7 +311,7 @@ def cancel(uid, handle):
     ref.update(dict(state='cancelled', review_at=firestore.DELETE_FIELD))
     for part in row['parts']:
         if 'path' in part:
-            remove(uid, part)
+            remove(uid, part, client)
     return dict(job_id=handle, outcome='cancelled', erasure='complete')
 
 
@@ -423,7 +424,7 @@ def sweep(client, now):
             def erase(part):
                 if released_audio_purge_paused():
                     raise ValueError('audio purge paused')
-                remove(uid, part)
+                remove(uid, part, client)
                 expired.add(part['id'])
 
             pending = [p for p in row['parts'] if p['id'] in row['covered_ids'] and p['id'] not in expired]
