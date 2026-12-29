@@ -1090,12 +1090,20 @@ unmarked historical rows or change record-projection completion semantics.
 
 ### Manual merge completion observation
 
-Manual merge admission returns the preallocated, optional `merged_conversation_id` and always uses the durable lifecycle merge job,
+Manual merge admission (`POST /v1/conversations/merge`) returns `job_id` and the preallocated, optional `merged_conversation_id` and always uses the durable lifecycle merge job,
 including when the wider lifecycle mode is off/shadow. A mobile client can observe source 404s and the completed target without a completion
 push; legacy clients ignore the additive field. The merge worker/job owns source cleanup, notification dispatch, audio custody and cleanup
 retries. Previously consumed source receipts are refused rather than merged again. See `app/docs/conversation-merge-recovery.md` for
 restart, cache and
 release verification.
+
+The owner can poll `GET /v1/conversations/merge/{job_id}` even if the source or target rows disappear.
+The response includes `job_id`, `source_conversation_ids`, `merged_conversation_id`, nullable `failure_code`
+and nullable ISO timestamps `updated_at` and `settled_at`. While `state` is `queued` or `running`,
+`terminal` is false and `outcome` is `unknown`. Once terminal, reload the list. The states
+`completed`, `rolled_back`, `held` and `dead_letter` have outcomes `success`, `rolled_back`, `held`
+and `failed` respectively. A hold requires human intervention. Missing, expired, foreign and non-merge
+jobs all return 404. Reload the list then too. See the [change note](changes/2026-12-29-merge-job-status.md).
 
 If the owner deletes the merged card before the merge is over, its sources are deleted with it, also when the merge is
 rolled back or resumed. Under a legal hold they are hidden and kept. While the delete mark can't be read, the sources stay

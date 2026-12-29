@@ -17,9 +17,11 @@ from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
 _BACKEND = Path(__file__).resolve().parents[2]
 
@@ -201,8 +203,6 @@ def test_merge_atomic_admission_loss_schedules_nothing(conv, monkeypatch):
 @pytest.mark.parametrize('mode', ['off', 'shadow', 'serve'])
 def test_merge_endpoint_always_uses_durable_admission_and_returns_exact_target(conv, monkeypatch, mode):
     """Exercise the HTTP route; unrelated capture canaries cannot disable recovery."""
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
     import utils.conversations.merge_conversations as worker
 
     monkeypatch.setenv('LIFECYCLE_V2_MODE', mode)
@@ -223,8 +223,79 @@ def test_merge_endpoint_always_uses_durable_admission_and_returns_exact_target(c
     with TestClient(app) as client:
         response = client.post('/v1/conversations/merge', json={'conversation_ids': ['c1', 'c2']})
     assert response.status_code == 200, response.text
+    assert response.json()['job_id'] == admitted['job_id']
     assert response.json()['merged_conversation_id'] == 'durable-target'
     assert calls == [('synthetic-job', 4)]
+
+
+@pytest.fixture
+def merge_status(conv, monkeypatch):
+    db = StrictFirestore({})
+    monkeypatch.setattr(
+        conv.lifecycle_service.merge_jobs.conversation_finalization_jobs, 'get_firestore_client', lambda: db
+    )
+    app = FastAPI()
+    app.include_router(conv.router)
+    with TestClient(app) as client:
+        yield client, db.rows
+
+
+@pytest.mark.parametrize(
+    'status, phase, code, state, outcome',
+    [
+        ('queued', 'preparing', None, 'queued', 'unknown'),
+        ('leased', 'target_started', None, 'running', 'unknown'),
+        ('leased', 'source_retraction', None, 'running', 'unknown'),
+        ('queued', 'source_cleanup', None, 'queued', 'unknown'),
+        ('leased', 'recovering', None, 'running', 'unknown'),
+        ('completed', 'source_cleanup', None, 'completed', 'success'),
+        ('dead_letter', 'rolled_back', 'merge_target_unproven', 'rolled_back', 'rolled_back'),
+        ('dead_letter', 'rolled_back', 'merge_lease_expired', 'rolled_back', 'rolled_back'),
+        ('dead_letter', 'held', 'merge_deletion_unproven', 'held', 'held'),
+        ('dead_letter', 'source_cleanup', 'merge_cleanup_exhausted', 'dead_letter', 'failed'),
+    ],
+)
+def test_merge_status_returns_only_owner_visible_job_fields(merge_status, status, phase, code, state, outcome):
+    client, rows = merge_status
+    updated = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    rows['conversation_finalization_jobs', 'merge-1'] = {
+        'uid': 'test-uid',
+        'kind': 'conversation_merge',
+        'status': status,
+        'phase': phase,
+        'failure_code': code,
+        'conversation_ids': ['c2', 'c1'],
+        'merge_target_id': 'durable-target',
+        'updated_at': updated,
+        'settled_at': updated if status == 'completed' else None,
+        'audio_path': 'private',
+        'transcript_segments': ['private'],
+    }
+    response = client.get('/v1/conversations/merge/merge-1')
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        'job_id': 'merge-1',
+        'state': state,
+        'terminal': status in ('completed', 'dead_letter'),
+        'outcome': outcome,
+        'failure_code': code,
+        'source_conversation_ids': ['c2', 'c1'],
+        'merged_conversation_id': 'durable-target',
+        'updated_at': '2026-12-01T00:00:00Z',
+        'settled_at': '2026-12-01T00:00:00Z' if status == 'completed' else None,
+    }
+
+
+def test_merge_status_hides_missing_foreign_unrelated_and_expired_jobs(merge_status):
+    client, rows = merge_status
+    job = {'uid': 'test-uid', 'kind': 'conversation_merge'}
+    rows['conversation_finalization_jobs', 'foreign'] = job | {'uid': 'another-user'}
+    rows['conversation_finalization_jobs', 'unrelated'] = job | {'kind': 'conversation_finalization'}
+    rows['conversation_finalization_jobs', 'expired'] = job | {'expires_at': datetime(2000, 1, 1, tzinfo=timezone.utc)}
+    for job_id in ('missing', 'foreign', 'unrelated', 'expired'):
+        response = client.get(f'/v1/conversations/merge/{job_id}')
+        assert response.status_code == 404
+        assert response.json() == {'detail': 'Merge job not found'}
 
 
 def test_oversized_merge_is_a_request_rejection_not_an_internal_job_error(conv):
