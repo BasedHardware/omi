@@ -5498,5 +5498,7 @@
     "exportIncomplete": "Omi no ha pogut incloure totes les vostres dades. No s'ha compartit cap fitxer.",
     "exportSaveFailed": "No s'ha pogut desar l'exportació en aquest dispositiu. Comproveu l'emmagatzematge disponible i torneu-ho a provar.",
     "syncInvalidFile": "Omi no ha pogut pujar un fitxer en aquest format. Contacteu amb el suport per obtenir ajuda.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "Ara mateix no podem carregar aquesta transcripció.",
+    "connectDotStepPaste": "Enganxeu el missatge copiat al vostre Dot.",
+    "connectDotSetUp": "Configurar al Dot"
 }

@@ -4,6 +4,13 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Manual merge and live audio
 
+`MANUAL_CONVERSATION_MERGE_ENABLED` defaults to true. Set it to false on the API to
+reject new authenticated `POST /v1/conversations/merge` requests with HTTP 409 and
+`manual_merge_unavailable` before the merge quota or any source lookup. This is a
+definitive refusal without `Retry-After`. The client can leave both cards in place.
+Already admitted jobs, recovery and automatic merges continue. Restore true
+to reopen admission. The audio purge pause is independent.
+
 Listen registers writers before intake. Manual merges keep their existing behavior until
 [Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
 Privacy deletion remains independent.
@@ -1033,7 +1040,10 @@ examples and every other input must match. The profile writer can omit a merge w
 an identical unedited predecessor. Observation intake can reuse a fully validated half
 of a failed batch during its existing split retry. The switch changes no stored keys,
 publication deadlines or service tiers. Use the [decision counters](changes/2026-12-19-memory-reuse-readback.md)
-to check coverage and eligibility alongside gateway usage.
+and [per-revision coverage and accounting checks](changes/2026-12-21-memory-reuse-receipts.md)
+to verify eligible units. Memory operations correlate opaque request IDs to gateway
+attempts. The existing ledger write also records the invocation attempt count, Standard
+fallback after Flex and raw usage completeness for these three lanes.
 
 ### Fresh enrichment queue capacity
 
@@ -1090,12 +1100,20 @@ unmarked historical rows or change record-projection completion semantics.
 
 ### Manual merge completion observation
 
-Manual merge admission returns the preallocated, optional `merged_conversation_id` and always uses the durable lifecycle merge job,
+Manual merge admission (`POST /v1/conversations/merge`) returns `job_id` and the preallocated, optional `merged_conversation_id` and always uses the durable lifecycle merge job,
 including when the wider lifecycle mode is off/shadow. A mobile client can observe source 404s and the completed target without a completion
 push; legacy clients ignore the additive field. The merge worker/job owns source cleanup, notification dispatch, audio custody and cleanup
 retries. Previously consumed source receipts are refused rather than merged again. See `app/docs/conversation-merge-recovery.md` for
 restart, cache and
 release verification.
+
+The owner can poll `GET /v1/conversations/merge/{job_id}` even if the source or target rows disappear.
+The response includes `job_id`, `source_conversation_ids`, `merged_conversation_id`, nullable `failure_code`
+and nullable ISO timestamps `updated_at` and `settled_at`. While `state` is `queued` or `running`,
+`terminal` is false and `outcome` is `unknown`. Once terminal, reload the list. The states
+`completed`, `rolled_back`, `held` and `dead_letter` have outcomes `success`, `rolled_back`, `held`
+and `failed` respectively. A hold requires human intervention. Missing, expired, foreign and non-merge
+jobs all return 404. Reload the list then too. See the [change note](changes/2026-12-29-merge-job-status.md).
 
 If the owner deletes the merged card before the merge is over, its sources are deleted with it, also when the merge is
 rolled back or resumed. Under a legal hold they are hidden and kept. While the delete mark can't be read, the sources stay

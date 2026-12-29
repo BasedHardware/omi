@@ -59,12 +59,13 @@ type Reader interface {
 
 // Cards answers for one owner within one snapshot.
 type Cards struct {
-	ownerPage bool
-	read      Reader
-	owner     string
-	sources   map[string]source
-	removed   map[string]bool // cards of ReviewLines that lose time to a removed recording
-	user      map[string]any  // the owner's document, once read
+	ownerPage           bool
+	allowClaimedSources bool
+	read                Reader
+	owner               string
+	sources             map[string]source
+	removed             map[string]bool // cards of ReviewLines that lose time to a removed recording
+	user                map[string]any  // the owner's document, once read
 }
 
 // source is a stored recording (nil fields: none) and whether its own deletion marker exists.
@@ -76,6 +77,14 @@ type source struct {
 // New returns the owner's disclosure rules over one snapshot.
 func New(read Reader, owner string) *Cards {
 	return &Cards{read: read, owner: owner, sources: map[string]source{}, removed: map[string]bool{}}
+}
+
+// WithClaimedSources opts detail and public links into visible sources.
+// The reader shares the same snapshot, but validates each card's own claim.
+func (c *Cards) WithClaimedSources() *Cards {
+	reader := *c
+	reader.allowClaimedSources = true
+	return &reader
 }
 
 // OwnerPage applies visible_cards(owner=True). The card carries the plan
@@ -191,7 +200,7 @@ func (c *Cards) gather(cid string, ids []string, owner bool) (*claims, error) {
 	}
 	out := &claims{others: map[string][]map[string]any{}}
 	for _, id := range ids {
-		src, blocked, err := c.resolve(id)
+		src, blocked, err := c.resolve(id, cid)
 		if err != nil {
 			return nil, err
 		}
@@ -253,7 +262,7 @@ func (c *Cards) load(ids []string) error {
 // resolve is _resolve_source: the live recording id stands for, following only the owner's merges
 // with reciprocal lineage, and whether that recording may no longer be shown. Nil fields without
 // an error mean the recording is gone without a trace.
-func (c *Cards) resolve(id string) (fields map[string]any, blocked bool, err error) {
+func (c *Cards) resolve(id, cid string) (fields map[string]any, blocked bool, err error) {
 	seen := map[string]bool{}
 	fields, blocked, err = c.recording(id)
 	for err == nil && truthy(fields["sync_merged_into"]) {
@@ -270,10 +279,18 @@ func (c *Cards) resolve(id string) (fields map[string]any, blocked bool, err err
 	if err != nil || fields == nil {
 		return nil, false, err
 	}
-	if fields["recording"] != true || len(seen) > 0 && (blocked || !survives(fields, seen)) {
+	if len(seen) > 0 && (blocked || !survives(fields, seen)) {
 		return nil, false, ErrHidden
 	}
-	return fields, blocked || truthy(fields["deleted"]) || truthy(fields["v3_claims_transferred_to"]), nil
+	blocked = blocked || truthy(fields["deleted"]) || truthy(fields["v3_claims_transferred_to"])
+	if fields["recording"] != true {
+		if !c.allowClaimedSources || blocked || !slices.ContainsFunc(as[[]any](fields["claims"]), func(v any) bool {
+			return as[map[string]any](v)["conversation_id"] == cid
+		}) {
+			return nil, false, ErrHidden
+		}
+	}
+	return fields, blocked, nil
 }
 
 // recording is one stored recording of the owner's and whether its audio is withheld from them;

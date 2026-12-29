@@ -732,7 +732,7 @@ async def admit_session_upload(
                 return await resend_whole(repeats)
             repeats.record(upload)
         if not upload and not upload.covered:
-            return covered_response()
+            return covered_response(disposition='unproved')
         facts = await capture_facts(intake_context, client_platform)
         from utils.conversations.v3 import triggers as v3_triggers
 

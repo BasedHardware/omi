@@ -574,6 +574,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Writes the review status through add_app_to_db to plugins_data/{app_id}, never to a conversation.',
     ),
+    'backend/routers/conversations.py::_prepare_reprocess': _writer(
+        NOT_LIVE,
+        'The admission set is a ContextVar assignment. Processing persists through the lifecycle writer.',
+    ),
     'backend/routers/conversations.py::delete_action_item': _writer(
         NOT_LIVE,
         "Writes only structured.action_items and the edit revision (conversations.py:2588 -> database/conversations.py:4423). It also deletes action_items docs. 'status' is in the response.",

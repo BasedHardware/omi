@@ -17,6 +17,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
 from database.llm_usage import record_llm_usage
+from utils import memory_receipts
 from utils.llm.idempotency_request import NOTES_DAILY_USAGE_GATEWAY, NOTES_DAILY_USAGE_HEADER
 from utils.sync.repeat_work_metrics import record_llm_call
 
@@ -247,7 +248,11 @@ def track_usage(uid: str, feature: str) -> Iterator[UsageContext]:
     ctx = UsageContext(uid=uid, feature=effective_feature)
     token = _usage_context.set(ctx)
     try:
-        yield ctx
+        if feature == Features.MEMORIES and memory_receipts.needs_voice_scope(prev is not None and prev.uid != uid):
+            with memory_receipts.observe('memory-l1'):
+                yield ctx
+        else:
+            yield ctx
     finally:
         _usage_context.reset(token)
 

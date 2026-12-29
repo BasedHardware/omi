@@ -2918,7 +2918,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         writers.settle_processing(uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True)
         return
     try:
-        card = media_disclosure.read_card(uid, row['id'], row, owner=True)
+        card = media_disclosure.read_card(uid, row['id'], row, owner=True, for_notes=True)
     except media_disclosure.CardUnreadable:
         return DELETION_WAIT
     if card.holds_deleted:
@@ -2979,7 +2979,10 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         # Experiment live_words_cascade: the live words the phone showed before the End that closed this
         # conversation, less what stored text covers, follow the transcript in the notes prompt. Off, or
         # for a conversation no End closed, the text is empty and the prompt is the baseline.
-        tail_text, tail_words, tail_since = live_tail.for_conversation(uid, row)
+        # A listed source authorizes only the words already on the card.
+        tail_text, tail_words, tail_since = (
+            ('', None, None) if card.listed_source else live_tail.for_conversation(uid, row)
+        )
         if tail_words is not None:
             # The count is stamped before the notes are written, not when the pass settles: the batch
             # text for the same speech usually lands within seconds, while this pass is still running,
@@ -3004,7 +3007,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                     row.get('language') or 'en',
                     Conversation(**row),
                     persistence_observer=summary_persisted,
-                    before_persist=media_disclosure.refuse_deleted_text(uid, row['id'], row),
+                    before_persist=media_disclosure.refuse_deleted_text(uid, row['id'], row, admitted=card),
                     # Backfilled rows take the live trigger so relevance, speaker and meeting context and the
                     # short-clip floor match live notes; process_conversation withholds their derived effects.
                     trigger=ProcessingTrigger.CAPTURE_END,

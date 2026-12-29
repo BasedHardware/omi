@@ -14,6 +14,8 @@ from database.redis_connection import create_bounded_redis_client
 logger = logging.getLogger(__name__)
 # Together under the $10 a day this feature may cost. The rest pays for work refused after a limit is reached.
 DAILY_USD, POLLS_USD = 8.5, 1.0
+# Past this share of the names limit only first names are bought. A talk that has a name keeps it.
+REWRITE_SHARE = 0.7
 # One preview poll: one request and about five document reads.
 # backend-go/internal/adapters/convwritestore/polls.go spends from the same counter.
 POLL_USD = 0.000004
@@ -51,6 +53,10 @@ def allow_poll() -> bool:
 def reserve(usd: float) -> Any:
     """The day this amount was taken from, or None when it does not fit or the answer is unknown."""
     return _take(DAY_PREFIX, usd, DAILY_USD)
+
+
+def rewrites_allowed() -> bool:
+    return bool(_take(DAY_PREFIX, 0, DAILY_USD * REWRITE_SHARE))
 
 
 def _take(prefix, usd, limit):

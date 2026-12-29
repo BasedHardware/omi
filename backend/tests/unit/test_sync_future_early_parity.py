@@ -269,6 +269,9 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
                 'decode_files_to_wav, get_timestamp_from_path\n',
             ).replace('{sync_wav_path(path): _frame_count(path)', "{path.replace('.bin', '.wav'): _frame_count(path)")
         if path.endswith('/batch_coverage.py'):
+            # Only the response now reports custody. Keep all coverage computation pinned.
+            actual = actual.replace("def covered_response(*, disposition='covered'):", 'def covered_response():')
+            actual = actual.replace("            'audio_disposition': disposition,\n", '')
             # Plan C C11 moved the frame-map builder to utils/capture/frame_maps.py.
             actual = actual.replace(
                 'from utils.capture.frame_maps import build_sync_source_frame_maps',

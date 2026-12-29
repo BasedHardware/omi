@@ -14,16 +14,16 @@ class NativeBatchUploadStateTest {
         val recovered = JSONObject(sidecar.toString())
         assertEquals("bp_job-a", NativeBatchUploadState.persistedJob(recovered))
         assertEquals("bp_job-a", recovered.getString("syncJobId"))
-        assertFalse(NativeBatchUploadState.mayDelete("processing"))
-        assertTrue(NativeBatchUploadState.mayDelete("completed"))
-        assertTrue(NativeBatchUploadState.mayDelete("synced"))
+        assertFalse(NativeBatchUploadState.mayDelete(JSONObject().put("status", "processing")))
+        assertFalse(NativeBatchUploadState.mayDelete(JSONObject().put("status", "completed")))
+        assertFalse(NativeBatchUploadState.mayDelete(JSONObject().put("status", "synced")))
     }
 
     @Test fun `kept on device never produces a job or deletion authority`() {
         val receipt = NativeBatchUploadState.receipt(JSONObject()
             .put("status", "kept_on_device").put("reason_code", "keep_on_device"))
         assertEquals(NativeBatchUploadState.StartReceipt.KeptOnDevice, receipt)
-        assertFalse(NativeBatchUploadState.mayDelete("kept_on_device"))
+        assertFalse(NativeBatchUploadState.mayDelete(JSONObject().put("status", "kept_on_device")))
     }
 
     @Test fun `every identity authority must match the journal owner`() {
@@ -74,7 +74,7 @@ class NativeBatchUploadStateTest {
             assertEquals(persisted, journal.getString("syncJobId"))
             assertEquals("uploaded", journal.getString("status"))
             assertTrue(journal.getLong("uploaded_at") > 0L)
-            assertFalse(NativeBatchUploadState.mayDelete(journal.getString("status")))
+            assertFalse(NativeBatchUploadState.mayDelete(JSONObject().put("status", journal.getString("status"))))
         }
     }
 }

@@ -263,6 +263,7 @@ FIELD_SITES = {
             'status',
             "'completed'",
             (
+                'audio_disposition',
                 'failed_segments',
                 'job_id',
                 'lane',
