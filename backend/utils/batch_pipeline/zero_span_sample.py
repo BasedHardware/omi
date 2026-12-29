@@ -18,7 +18,7 @@ from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_qu
 from utils import executors, omi_flags
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.executor_marks import no_provider_call
-from utils.sync.live_speech_dedupe import live_speech_union
+from utils.sync.live_speech_dedupe import live_speech_bounds, live_speech_union
 
 SAMPLE_FLAG_KEY = 'batch_zero_span_sample'
 SAMPLE_RATE = 0.05
@@ -63,8 +63,25 @@ SECONDS = Counter(
     'omi_batch_pipeline_zero_span_sample_seconds_total', 'Seconds in matches and live gaps.', ['language', 'kind']
 )
 
+_EXCLUSION_OUTCOMES = (
+    'excluded_account',
+    'excluded_row_state',
+    'excluded_consent_missing',
+    'excluded_consent_off',
+)
+
 for _lang in _LANGUAGES:
-    for _outcome in ('covered', 'gap', 'miss', 'excluded', 'quota', 'busy', 'disabled', 'invalid', 'unavailable'):
+    for _outcome in (
+        'covered',
+        'gap',
+        'miss',
+        *_EXCLUSION_OUTCOMES,
+        'quota',
+        'busy',
+        'disabled',
+        'invalid',
+        'unavailable',
+    ):
         PIECES.labels(_lang, _outcome)
     for _kind in ('matched', 'uncovered'):
         SECONDS.labels(_lang, _kind)
@@ -107,8 +124,8 @@ def _measure(uid, target, lang, start, duration):
     if not _reserve(day):
         return 'quota'
     row = _read(uid, target, start, start + duration, day)
-    if row is None:
-        return 'excluded'
+    if row in _EXCLUSION_OUTCOMES:
+        return row
     covered = _coverage(uid, row, start, start + duration) if row else 0
     if not covered:
         return 'miss'
@@ -152,7 +169,7 @@ def _read(uid, target, start, end, day):
             or account_recording_policy_denies(user)
             or any(checks[r.path].exists for r in refs[1:])
         ):
-            return None
+            return 'excluded_account'
         conversations = owner.collection('conversations')
         if target:
             doc = conversations.document(target).get(field_paths=_FIELDS, **options())
@@ -176,14 +193,17 @@ def _read(uid, target, start, end, day):
             or is_pre_pairing_quarantined(row)
             or row.get('visibility', 'private') != 'private'
         ):
-            return None
+            return 'excluded_row_state'
         if row.get('recording') is not True and (row.get('capture_evidence') or {}).get('origin') != 'live':
             return {}
         # Listen stamps the session setting. Only the account has a default for a missing preference.
-        if row.get('private_cloud_sync_enabled') is not True:
-            return None
+        consent = row.get('private_cloud_sync_enabled')
+        if consent is False:
+            return 'excluded_consent_off'
+        if consent is not True:
+            return 'excluded_consent_missing'
         if owner.collection('deleted_conversations').document(doc.id).get(field_paths=['deleted'], **options()).exists:
-            return None
+            return 'excluded_row_state'
     # Legacy Firestore lists cannot establish provider provenance with plaintext extras.
     segments = row.get('transcript_segments')
     if isinstance(segments, list):
@@ -219,18 +239,27 @@ def _lines(uid, row):
 
 def _coverage(uid, row, start, end):
     """Union of half-open live line intervals, clipped to this one piece."""
+    origin = row['started_at'].timestamp()
     live = []
     for line in _lines(uid, row):
-        scope = (line.get('provider_speaker') or {}).get('scope') or line.get('speaker_id_scope')
-        if line.get('deleted') or not _LISTEN.fullmatch(scope or ''):
+        if line.get('deleted') or not isinstance(line.get('text'), str) or not any(c.isalnum() for c in line['text']):
             continue
-        if not isinstance(line.get('text'), str) or not any(c.isalnum() for c in line['text']):
+        scope = (line.get('provider_speaker') or {}).get('scope') or line.get('speaker_id_scope') or ''
+        bounds = live_speech_bounds(line, origin, pinned=False)
+        if not bounds or bounds[0] >= end or bounds[1] <= start:
             continue
-        # Never fall back to offsets when an explicit capture window is malformed.
+        if scope == 'ambiguous' or scope.startswith(('conversation:', 'legacy-conversation:')):
+            raise ValueError
+        if not _LISTEN.fullmatch(scope):
+            continue
+        # Offsets can establish overlap but cannot repair a malformed capture window.
         lo, hi = line.get('audio_capture_start'), line.get('audio_capture_end')
-        if lo is None and hi is None:
+        explicit = lo is not None or hi is not None
+        if not explicit:
             lo, hi = line.get('start'), line.get('end')
         if all(type(n) in (int, float) and math.isfinite(n) for n in (lo, hi)) and lo < hi:
             live.append(line)
-    union, _ = live_speech_union(live, live_origin=row['started_at'].timestamp(), live_pinned=False)
+        elif explicit:
+            raise ValueError
+    union, _ = live_speech_union(live, live_origin=origin, live_pinned=False)
     return sum(max(0, min(hi, end) - max(lo, start)) for lo, hi in union)

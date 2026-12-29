@@ -25,12 +25,19 @@ v3 cards. If none exists or it finished at or before the start of the piece,
 check the latest conversation starting before the piece ends. Both queries
 use existing indexes. Earlier overlaps may be missed. No part or archive reads.
 
-The owner must allow cloud sync and the conversation must explicitly enable it.
-The live writer stores the session setting on each row. Missing settings, nonprivate
-rows, pre-pairing quarantine, protection migrations and pending merges exclude
-the row. For resolved speakers, the worker verifies the encrypted speaker data
-against the owner and segment ID to recover the original live scope. Unreadable
-transcripts or speaker data count as `unavailable` for the whole piece. A `miss`
+Account restrictions, deletion requests and legal holds count as `excluded_account`.
+Blocked, shared, quarantined, migrating, merging or tombstoned conversations
+count as `excluded_row_state`. The live writer stores the session sync setting.
+An absent or invalid setting counts as `excluded_consent_missing` and an explicit
+false value counts as `excluded_consent_off`.
+
+The worker verifies encrypted speaker records against the owner and segment ID
+to recover the original scope. An unreadable transcript or speaker record makes
+the piece `unavailable`. So does an overlapping, non-deleted line with words
+whose scope remains ambiguous or conversation-only, including when storage
+drops speaker records. An overlapping live line with malformed capture bounds
+also makes the piece `unavailable`. Untargeted samples do not compare devices.
+A `miss`
 includes no conversation, a non-live target or no overlapping live words.
 
 Sum daily increases by primary language group. In a complete 5% sample,

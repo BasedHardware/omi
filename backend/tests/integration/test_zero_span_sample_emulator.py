@@ -76,13 +76,13 @@ def test_zero_span_snapshot_is_bounded_and_read_only(plane, monkeypatch):
         old.delete()
     after = conv.get()
     assert before.update_time == after.update_time and before.to_dict() == after.to_dict()
-    for marker in [
-        client.collection('legal_holds').document(uid),
-        client.collection('account_deletions').document(uid),
-        owner.collection('deleted_conversations').document('live'),
+    for marker, reason in [
+        (client.collection('legal_holds').document(uid), 'excluded_account'),
+        (client.collection('account_deletions').document(uid), 'excluded_account'),
+        (owner.collection('deleted_conversations').document('live'), 'excluded_row_state'),
     ]:
         marker.set({'exists': True})
-        assert sample._read(uid, None, 100, 110, day) is None
+        assert sample._read(uid, None, 100, 110, day) == reason
         marker.delete()
     for excluded in [
         {'deleted_spans': [{'start': 0, 'end': 1}]},
@@ -91,7 +91,7 @@ def test_zero_span_snapshot_is_bounded_and_read_only(plane, monkeypatch):
         {'uses_custom_stt': True},
     ]:
         conv.set(dict(row, **excluded))
-        assert sample._read(uid, None, 100, 110, day) is None
+        assert sample._read(uid, None, 100, 110, day) == 'excluded_row_state'
     conv.set(row)
     for policy in [
         {'private_cloud_sync_enabled': False},
@@ -99,7 +99,7 @@ def test_zero_span_snapshot_is_bounded_and_read_only(plane, monkeypatch):
         {'migration_status': 'moving'},
     ]:
         owner.set(policy)
-        assert sample._read(uid, None, 100, 110, day) is None
+        assert sample._read(uid, None, 100, 110, day) == 'excluded_account'
 
 
 def test_recording_precedes_newer_v3_card(plane):
@@ -136,7 +136,11 @@ def test_recording_policy_survives_owner_reenabling_sync(plane, monkeypatch):
     for policy in ({'private_cloud_sync_enabled': False}, {}, {'private_cloud_sync_enabled': None}):
         ref.set(encode_conversation_for_write(uid, {**row, **policy}))
         for target in (ref.id, None):
-            assert sample._measure(uid, target, 'ja', 100, 10) == 'excluded'
+            assert sample._measure(uid, target, 'ja', 100, 10) == (
+                'excluded_consent_off'
+                if policy.get('private_cloud_sync_enabled') is False
+                else 'excluded_consent_missing'
+            )
     row['private_cloud_sync_enabled'] = True
     ref.set(encode_conversation_for_write(uid, row))
     assert sample._measure(uid, None, 'ja', 100, 10) == 'gap'
@@ -145,7 +149,10 @@ def test_recording_policy_survives_owner_reenabling_sync(plane, monkeypatch):
         row['transcript_segments'][0], speaker_id_scope='conversation:live', provider_speaker={'scope': 'a' * 32 + ':0'}
     )
     ref.set(dict(row, transcript_segments=[spoofed]))
-    assert sample._measure(uid, None, 'ja', 100, 10) == 'miss'
+    unavailable = sample.PIECES.labels('ja', 'unavailable')._value
+    before = unavailable.get()
+    sample._sample(uid, None, 'ja', 100, 10)
+    assert unavailable.get() == before + 1
     for blocked in (
         {'migration_status': 'moving'},
         {'pre_pairing_quarantined': True},
@@ -156,7 +163,7 @@ def test_recording_policy_survives_owner_reenabling_sync(plane, monkeypatch):
         {'v3_backfill_deleted_copies': ['other']},
     ):
         ref.set(encode_conversation_for_write(uid, {**row, **blocked}))
-        assert sample._measure(uid, None, 'ja', 100, 10) == 'excluded', blocked
+        assert sample._measure(uid, None, 'ja', 100, 10) == 'excluded_row_state', blocked
 
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])

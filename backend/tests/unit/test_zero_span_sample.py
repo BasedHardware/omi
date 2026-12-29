@@ -19,7 +19,20 @@ def test_all_sample_series_exist_at_import():
     assert edge.zero_span_sample is sample
 
     languages = {'ja', 'ko', 'zh', 'ar', 'multi', 'other'}
-    outcomes = {'covered', 'gap', 'miss', 'excluded', 'quota', 'busy', 'disabled', 'invalid', 'unavailable'}
+    outcomes = {
+        'covered',
+        'gap',
+        'miss',
+        'excluded_account',
+        'excluded_row_state',
+        'excluded_consent_missing',
+        'excluded_consent_off',
+        'quota',
+        'busy',
+        'disabled',
+        'invalid',
+        'unavailable',
+    }
     for counter, label, names in (
         (sample.PIECES, 'outcome', outcomes),
         (sample.SECONDS, 'kind', {'matched', 'uncovered'}),
@@ -55,7 +68,6 @@ def test_only_genuine_live_words_and_unions_on_the_capture_clock():
         live(5, 8, ' '),
         live(10, 11),
         live(3, 1),
-        live(5, 8, audio_capture_start=106),
         live(float('nan'), 8),
         *[dict(live(5, 8), speaker_id_scope=s) for s in ['sync:key', 'final:batch:key', None, 'a' * 32 + ':bad']],
     )
@@ -201,3 +213,46 @@ def test_total_gap_threshold_and_language_group(monkeypatch, covered, outcome):
     before = pieces.get(), seconds.get()
     sample.observe(OWNER, None, 'zh-Hant', 100, 10)
     assert (pieces.get() - before[0], seconds.get() - before[1]) == (1, 10 - covered)
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+@pytest.mark.parametrize(('count', 'outcome'), [(256, 'covered'), (257, 'unavailable')])
+def test_stored_speaker_limit(monkeypatch, level, count, outcome):
+    from database.conversations import encode_conversation_for_write
+    from models.transcript_segment import TranscriptSegment
+
+    lines = []
+    for i in range(count):
+        segment = TranscriptSegment(**live(i, i + 1), id=f's{i}', speaker_id=0, is_user=False)
+        segment.assign_resolved_speaker(1, 'conversation:c1')
+        lines.append(segment.model_dump())
+    row = dict(recording(*lines), id='c1', private_cloud_sync_enabled=True, data_protection_level=level)
+    enable_sample(monkeypatch, encode_conversation_for_write(OWNER, row, level))
+    pieces = sample.PIECES.labels('ja', outcome)._value
+    before = pieces.get()
+    sample._sample(OWNER, None, 'ja', 100, 10)
+    assert pieces.get() == before + 1
+
+
+@pytest.mark.parametrize(
+    'fields',
+    [
+        {'provider_speaker': {'id': -1, 'scope': 'ambiguous'}},
+        {'speaker_id_scope': 'conversation:old'},
+        {'speaker_id_scope': 'legacy-conversation:old'},
+        {'audio_capture_start': 101},
+        {'audio_capture_end': 'bad', 'audio_capture_start': 101},
+    ],
+)
+def test_only_overlapping_uncertain_words_invalidate_piece(monkeypatch, fields):
+    line = dict(live(0, 5), **fields)
+    row = recording(line, live(5, 10))
+    enable_sample(monkeypatch, row)
+    unavailable = sample.PIECES.labels('ja', 'unavailable')._value
+    uncovered = sample.SECONDS.labels('ja', 'uncovered')._value
+    before = unavailable.get(), uncovered.get()
+    sample._sample(OWNER, None, 'ja', 100, 10)
+    assert (unavailable.get() - before[0], uncovered.get() - before[1]) == (1, 0)
+    assert sample._coverage(OWNER, row, 105, 110) == 5
+    line['deleted'] = True
+    assert sample._coverage(OWNER, row, 100, 110) == 5
