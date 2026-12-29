@@ -85,6 +85,9 @@ def webhook(monkeypatch):
     # A missing row is a new checkout; an open paid period unlocks.
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: state['stored'])
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state['stored'])
+    monkeypatch.setattr(
+        payment.users_db, 'get_existing_user_subscription_and_fields', lambda uid, fields: (state['stored'], {})
+    )
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: state['stored'])
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', lambda uid, customer_id: None)

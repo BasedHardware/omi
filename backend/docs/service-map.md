@@ -102,6 +102,7 @@ backend-sync (main.py, Cloud Run)
   ├── ──────► Cloud Tasks queue `sync-backfill` ──► backend-sync-backfill POST /v2/sync-jobs/run (OIDC; historical lane)
   ├── ──────► Cloud Tasks queue `audio-merge` ──► POST /v2/audio-merge-jobs/run (OIDC, same service)
   ├── ──────► Cloud Tasks queue `account-deletion` ──► POST /v1/users/account-deletion-wipes/run; `conversation-erasure` ──► POST /v1/conversations/deletion-batch-purges/run (OIDC, same service)
+  ├── ──────► Cloud Tasks queue `superwall-first-report` ──► POST /v2/internal/stripe/handover (OIDC, optional Stripe reconciliation)
   ├── ──────► Cloud Tasks queue `import-jobs` ──► POST /v2/internal/imports/limitless/run (OIDC, workers role)
   └── ──────► Cloud Tasks queue `conversation-finalization` ──► POST /v1/conversation-finalization-jobs/run (OIDC, same service)
 

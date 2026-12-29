@@ -53,6 +53,7 @@ from utils.subscription_state_machine import (
     project_subscription,
     preserves_current_paid_subscription,
     ResolvedStripeEvent,
+    SUBSCRIPTION_EVENTS,
     transition,
     schedule_transition,
 )
@@ -63,7 +64,7 @@ from utils.billing_currency import (
     subscription_currency,
 )
 from utils.storefront_copy import format_money
-from utils.stripe_uid_heal import stripe_binding_guard
+from utils.stripe_uid_heal import handover_enabled, stripe_binding_guard
 from utils.billing_flags import (
     creator_app_subscription_isolation_enabled,
     payment_recovery_notification_enabled,
@@ -83,12 +84,12 @@ from utils.notification_dispatch import (
 )
 from utils import billing_recovery
 from utils import cancel_grace, cancel_grace_reads
-from utils import stripe_dunning_grace, stripe_subscription_replacement
+from utils import stripe_dunning_grace, stripe_handover_retry, stripe_subscription_replacement
 from utils import payment_recovery_push
 from utils import local_currency
 from utils import subscription_schedule_discounts as schedule_discounts
 from utils import trial_reminder
-from models.stripe_subscription_write import StripeSubscriptionWrite
+from models.stripe_subscription_write import HANDOVER_FIELD, StripeHandover, StripeSubscriptionWrite
 from models.users import PlanType, Subscription, SubscriptionStatus, PlanLimits
 from utils.subscription import (
     get_basic_plan_limits,
@@ -2283,8 +2284,130 @@ async def _write_cancel_grace_end(
     return {"status": "success"}
 
 
+@router.post(
+    stripe_handover_retry.PATH, include_in_schema=False, dependencies=[Depends(stripe_handover_retry.verify_task)]
+)
+async def retry_stripe_handover(task: stripe_handover_retry.Retry | stripe_handover_retry.HoldCheck):
+    if isinstance(task, stripe_handover_retry.HoldCheck):
+        if not await run_blocking(db_executor, account_deletion_blocks_user_work, task.uid):
+            await run_blocking(db_executor, task.observe)
+        return {"status": "success"}
+    return await _handle_stripe_event({}, retry=task)
+
+
 @fresh_reader
-async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | None = None):
+async def _handle_stripe_event(
+    event: dict, background_tasks: BackgroundTasks | None = None, *, retry: stripe_handover_retry.Retry | None = None
+):
+    started = time.monotonic()
+    attempt = stripe_handover_retry.Decision(retry)
+    try:
+        if retry:
+            attempt.outcome = 'ignored'
+            if await run_blocking(db_executor, account_deletion_blocks_user_work, retry.uid):
+                return {"status": "success"}
+            loaded = await retry.load()
+            if not loaded:
+                return {"status": "success"}
+            event = loaded
+        return await _apply_stripe_event(event, background_tasks, attempt)
+    except HTTPException as exc:
+        if exc.status_code == 503 and attempt.wake:
+            await attempt.defer(event['created'], stripe_subscription_replacement.SEARCH_SETTLE_SECONDS)
+        else:
+            attempt.outcome = 'error'
+        raise
+    except Exception as exc:
+        attempt.outcome = 'error'
+        if attempt.wake and not retry:
+            logger.warning('Stripe handover unavailable (%s)', type(exc).__name__)
+            await attempt.defer(event['created'], stripe_subscription_replacement.SEARCH_SETTLE_SECONDS)
+            raise HTTPException(503, 'Checking replacement subscription') from None
+        if retry:
+            raise HTTPException(503, 'Handover retry unavailable') from None
+        raise
+    finally:
+        if retry or attempt.wake or event.get('type') in SUBSCRIPTION_EVENTS:
+            attempt.observe(started)
+
+
+async def _apply_handover_schedule(uid: str, event: dict, attempt: stripe_handover_retry.Decision) -> dict:
+    """A late schedule cannot overwrite a different binding or skip the second-customer check."""
+    attempt.outcome = 'ignored'
+    schedule = event['data']['object']
+    sid = schedule['subscription']
+    previous, fields = await run_blocking(
+        db_executor, users_db.get_existing_user_subscription_and_fields, uid, ('stripe_customer_id', HANDOVER_FIELD)
+    )
+    customer = fields.get('stripe_customer_id')
+    if (
+        not previous
+        or previous.provider is not None
+        or previous.stripe_subscription_id != sid
+        or not customer
+        or schedule.get('customer') not in (None, customer)
+        or (schedule.get('metadata') or {}).get('app_id')
+    ):
+        return {"status": "success"}
+    expected = fields.get(HANDOVER_FIELD)
+    binding = stripe_handover_retry.fingerprint(uid, customer, previous, expected)
+    if attempt.retry and attempt.retry.binding != binding:
+        return {"status": "success"}
+    attempt.wake = stripe_handover_retry.Retry(uid=uid, event=event['id'], binding=binding)
+    live = (await run_blocking(stripe_executor, stripe.Subscription.retrieve, sid)).to_dict()
+    tags = live.get('metadata') or {}
+    if live.get('id') != sid or live.get('customer') != customer or tags.get('uid') != uid or tags.get('app_id'):
+        return {"status": "success"}
+    projected = _build_subscription_from_stripe_object(live, **await _schedule_cancel_grace(live))
+    if not projected:
+        raise HTTPException(503, 'Schedule projection unavailable')
+    now = int(time.time())
+    decision = schedule_transition(event, projected, now)
+    candidate = decision.next_state
+    if candidate is None:
+        return {"status": "success"}
+    handover = adopted = None
+    if live.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+        handover = StripeHandover(expected)
+        found = await stripe_subscription_replacement.resolve(
+            uid,
+            dict(event, data={'object': live}),
+            now,
+            not is_paid_plan(candidate.plan),
+            _build_subscription_from_stripe_object,
+            handover,
+            previous,
+            customer,
+        )
+        if found:
+            candidate, snapshot = found
+            adopted = snapshot['customer']
+    if (
+        attempt.retry
+        and await run_blocking(db_executor, stripe_checkout.rollout, uid, stripe_handover_retry.RULE) == 'legacy'
+    ):
+        return {"status": "success"}
+    saved = await run_blocking(
+        db_executor,
+        users_db.update_user_subscription,
+        uid,
+        candidate.model_dump(),
+        stripe_write=StripeSubscriptionWrite(previous, adopted, customer, handover),
+    )
+    if saved == 'changed':
+        raise HTTPException(503, 'Subscription changed during schedule reconciliation')
+    if saved == 'deleting':
+        return {"status": "success", "message": "Account deletion is in progress."}
+    attempt.outcome = 'adopted' if adopted else ('retained' if is_paid_plan(candidate.plan) else 'ended')
+    await run_blocking(db_executor, set_credits_invalidation_signal, uid)
+    if 'clear_fair_use' in decision.effects and not adopted:
+        await run_blocking(db_executor, clear_fair_use_on_upgrade, uid)
+    return {"status": "success"}
+
+
+async def _apply_stripe_event(
+    event: dict, background_tasks: BackgroundTasks | None, attempt: stripe_handover_retry.Decision
+):
     if event['type'] == 'customer.subscription.trial_will_end':
         await _schedule_trial_ending_notification(background_tasks, event['data']['object'])
         return {"status": "success", "message": "Trial ending reminder handled."}
@@ -2503,22 +2626,62 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 uid = user['uid']
 
         if uid:
-            if await _deletion_webhook_blocks_entitlement(uid, subscription_obj.get('id')):
+            if not attempt.retry and await _deletion_webhook_blocks_entitlement(uid, subscription_obj.get('id')):
                 return {"status": "success", "message": "Account deletion is in progress."}
             # A portal or Support cancellation can cut short a prepaid year or discard a future discount.
-            if event['type'] == 'customer.subscription.updated' and (
-                prepaid_year.scheduled_cancel(subscription_obj)
-                or prepaid_year.cut_short(subscription_obj, int(time.time()))
+            if (
+                not attempt.retry
+                and event['type'] == 'customer.subscription.updated'
+                and (
+                    prepaid_year.scheduled_cancel(subscription_obj)
+                    or prepaid_year.cut_short(subscription_obj, int(time.time()))
+                )
             ):
                 kept = await run_blocking(stripe_executor, stripe_utils.keep_prepaid_year, subscription_obj['id'])
                 subscription_obj = kept or subscription_obj
             guarded = await run_blocking(db_executor, stripe_binding_guard, uid)
             previous_subscription = previous_customer = previous_paid_id = None
-            if guarded:
+            handover = None
+            verified_renewal = False
+            if attempt.retry:
+                # Unlike the default-off webhook gate, an unavailable switch must retry a queued decision.
+                if (
+                    await run_blocking(db_executor, stripe_checkout.rollout, uid, stripe_handover_retry.RULE)
+                    == 'legacy'
+                ):
+                    return {"status": "success"}
+                opted_in = True
+            else:
+                opted_in = await run_blocking(db_executor, handover_enabled, uid)
+            read_fields = ('stripe_customer_id', HANDOVER_FIELD)
+            if guarded or opted_in:
                 previous_subscription, fields = await run_blocking(
-                    db_executor, users_db.get_existing_user_subscription_and_fields, uid, ('stripe_customer_id',)
+                    db_executor, users_db.get_existing_user_subscription_and_fields, uid, read_fields
                 )
                 previous_customer = fields.get('stripe_customer_id')
+                if opted_in:
+                    attempt.outcome = 'ignored'
+                    if previous_subscription and previous_subscription.stripe_subscription_id and not previous_customer:
+                        # The stored owner has no customer binding to compare against.
+                        if (
+                            previous_subscription.provider is None
+                            and previous_subscription.stripe_subscription_id != subscription_obj.get('id')
+                        ):
+                            return {"status": "success"}
+                    if previous_subscription and previous_customer and previous_subscription.stripe_subscription_id:
+                        binding = stripe_handover_retry.fingerprint(
+                            uid, previous_customer, previous_subscription, fields.get(HANDOVER_FIELD)
+                        )
+                        if attempt.retry and attempt.retry.binding != binding:
+                            return {"status": "success"}
+                        if previous_subscription.provider is None and (
+                            previous_customer != subscription_obj.get('customer')
+                            or previous_subscription.stripe_subscription_id == subscription_obj.get('id')
+                        ):
+                            guarded = True
+                            attempt.wake = stripe_handover_retry.Retry(uid=uid, event=event['id'], binding=binding)
+                    if attempt.retry and not attempt.wake:
+                        return {"status": "success"}
                 now = int(time.time())
                 previous_paid_id = (
                     previous_subscription.stripe_subscription_id
@@ -2527,8 +2690,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     and is_paid_plan(previous_subscription.plan)
                     else None
                 )
-                if (
-                    previous_subscription
+                keep_current = (
+                    guarded
+                    and previous_subscription
                     and previous_subscription.provider is None
                     and previous_paid_id
                     and previous_paid_id != subscription_obj.get('id')
@@ -2539,7 +2703,61 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     and not await stripe_subscription_replacement.redeems_trial(
                         uid, previous_subscription, previous_customer, subscription_obj, now
                     )
+                )
+                if (
+                    opted_in
+                    and previous_subscription
+                    and previous_subscription.provider is None
+                    and previous_subscription.stripe_subscription_id
+                    and previous_customer
                 ):
+                    expected = fields.get(HANDOVER_FIELD)
+                    same_id = previous_subscription.stripe_subscription_id == subscription_obj.get('id')
+                    same_customer = previous_customer == subscription_obj.get('customer')
+                    if same_id and not same_customer:
+                        return {"status": "success"}
+                    if (
+                        same_id
+                        and subscription_obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
+                        and (
+                            (subscription_obj.get('metadata') or {}).get('uid') != uid
+                            or (subscription_obj.get('metadata') or {}).get('app_id')
+                        )
+                    ):
+                        return {"status": "success"}
+                    hold = (expected or {}).get('hold') or {}
+                    if hold and previous_subscription.current_period_end == hold.get('until'):
+                        if (
+                            same_id
+                            and subscription_obj.get('status') in late_subscription_event.LIVE_PAID_STATUSES
+                            and event['created'] <= hold['created']
+                        ):
+                            return {"status": "success"}
+                        if hold['original'] <= now:
+                            keep_current = False
+                    if not same_customer:
+                        live = await stripe_subscription_replacement.other_customer_event(
+                            uid,
+                            event,
+                            previous_subscription,
+                            previous_customer,
+                            expected,
+                            bool(keep_current),
+                            _build_subscription_from_stripe_object,
+                            attempt,
+                        )
+                        if not live and not keep_current:
+                            return {"status": "success"}
+                        if live:
+                            subscription_obj = live
+                            verified_renewal = True
+                    if verified_renewal or (
+                        same_id and subscription_obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
+                    ):
+                        handover = StripeHandover(expected)
+                    elif same_id:
+                        attempt.wake = None
+                if keep_current:
                     from utils.observability.billing_ledger import BINDING_KEPT
 
                     BINDING_KEPT.inc()
@@ -2588,7 +2806,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             )
             dunning_grace = dunning_grace and new_subscription is not None and is_paid_plan(new_subscription.plan)
             stale_guard = late_subscription_event.guard_enabled()
-            if new_subscription and stale_guard and is_paid_plan(new_subscription.plan):
+            if new_subscription and stale_guard and not verified_renewal and is_paid_plan(new_subscription.plan):
                 live_subscription = await run_blocking(
                     stripe_executor, late_subscription_event.resolve_stale_paid_snapshot, subscription_obj
                 )
@@ -2608,17 +2826,21 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         subscription_obj, grant_cancel_grace=True, now=now, kept_until=kept_until
                     )
             if new_subscription:
+                if not guarded:
+                    previous_subscription, fields = await run_blocking(
+                        db_executor, users_db.get_existing_user_subscription_and_fields, uid, read_fields
+                    )
+                if not opted_in and await stripe_subscription_replacement.preserve_after_rollback(
+                    uid, event, previous_subscription, fields
+                ):
+                    return {"status": "success"}
                 # A dunning-grace candidate never cancels or refunds: like a past_due downgrade, the stale
                 # shield below keeps a live Play row untouched.
                 if (
                     is_paid_plan(new_subscription.plan)
                     and not dunning_grace
                     and subscription_obj.get('status') in ('active', 'trialing', 'past_due')
-                    and play_stripe_guard.live_play_row(
-                        previous_subscription
-                        if guarded
-                        else await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
-                    )
+                    and play_stripe_guard.live_play_row(previous_subscription)
                 ):
                     await play_stripe_guard.refuse_stripe_for_play_subscriber(
                         uid, subscription_obj['id'], subscription_obj
@@ -2630,10 +2852,6 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 try:
                     owner = await run_blocking(db_executor, users_db.get_user_profile, uid)
                     if owner:
-                        if not guarded:
-                            previous_subscription = await run_blocking(
-                                db_executor, users_db.get_existing_user_subscription, uid
-                            )
                         billing_owner_confirmed = True
                         if (
                             previous_subscription
@@ -2674,7 +2892,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             f"stored paid sub {current_subscription.stripe_subscription_id} is still valid."
                         )
                         return {"status": "success"}
-                    if guarded:
+                    if guarded and not handover:
                         from utils.subscription import _find_active_paid_subscription_for_customer
 
                         active_paid = await run_blocking(
@@ -2684,23 +2902,24 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             previous_customer,
                             verify_customer=True,
                         )
-                    else:
+                    elif not guarded:
                         active_paid = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid)
                     if (
                         guarded
                         and not active_paid
                         and event_sub_id
-                        and previous_paid_id == event_sub_id
+                        and (previous_paid_id == event_sub_id or (handover and handover.expected))
                         and subscription_obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
                     ):
-                        found = await run_blocking(
-                            stripe_executor,
-                            stripe_subscription_replacement.replacement,
+                        found = await stripe_subscription_replacement.resolve(
                             uid,
                             event,
                             now,
                             not is_paid_plan(new_subscription.plan),
                             _build_subscription_from_stripe_object,
+                            handover,
+                            previous_subscription,
+                            previous_customer,
                         )
                         if found:
                             active_paid, replacement_snapshot = found
@@ -2787,6 +3006,14 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     )
                 try:
                     if guarded:
+                        if (
+                            attempt.retry
+                            and await run_blocking(
+                                db_executor, stripe_checkout.rollout, uid, stripe_handover_retry.RULE
+                            )
+                            == 'legacy'
+                        ):
+                            return {"status": "success"}
                         customer_id = replacement_snapshot.get('customer') if replacement_snapshot else None
                         if 'set_customer' in decision.effects:
                             customer_id = subscription_obj.get('customer')
@@ -2799,7 +3026,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                                 replacement_snapshot or subscription_obj,
                                 None if adopted_active_paid else event.get('data', {}).get('previous_attributes'),
                             ),
-                            stripe_write=StripeSubscriptionWrite(previous_subscription, customer_id, previous_customer),
+                            stripe_write=StripeSubscriptionWrite(
+                                previous_subscription, customer_id, previous_customer, handover
+                            ),
                         )
                         if saved == 'deleting':
                             return {"status": "success", "message": "Account deletion is in progress."}
@@ -2808,6 +3037,12 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
 
                             BINDING_CHANGED.inc()
                             raise HTTPException(status_code=503, detail='Subscription changed during reconciliation')
+                        if handover:
+                            attempt.outcome = (
+                                'adopted'
+                                if replacement_snapshot or verified_renewal
+                                else ('retained' if is_paid_plan(new_subscription.plan) else 'ended')
+                            )
                     if 'unlock_conversations' in decision.effects:
                         # An adopted replacement keeps its own customer identity;
                         # the incoming event belongs to the stale subscription.
@@ -2910,8 +3145,19 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         uid = (schedule_obj.get('metadata') or {}).get('uid')
 
         if uid:
-            if await _deletion_webhook_blocks_entitlement(uid, schedule_obj.get('subscription')):
+            if not attempt.retry and await _deletion_webhook_blocks_entitlement(uid, schedule_obj.get('subscription')):
                 return {"status": "success", "message": "Account deletion is in progress."}
+            if schedule_obj.get('subscription') and schedule_obj.get('status') in ('completed', 'canceled'):
+                if attempt.retry or await run_blocking(db_executor, handover_enabled, uid):
+                    return await _apply_handover_schedule(uid, event, attempt)
+                current, fields = await run_blocking(
+                    db_executor,
+                    users_db.get_existing_user_subscription_and_fields,
+                    uid,
+                    ('stripe_customer_id', HANDOVER_FIELD),
+                )
+                if await stripe_subscription_replacement.preserve_after_rollback(uid, event, current, fields):
+                    return {"status": "success"}
             if schedule_obj.get('status') == 'completed':
                 try:
                     if schedule_obj.get('subscription'):

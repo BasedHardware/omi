@@ -27,15 +27,24 @@ INTERVAL_SECONDS = 86400
 
 def stripe_binding_guard(uid: str) -> bool:
     """One fresh ops read on the DB executor, shared by webhook and app-open repair."""
+    return _enabled(uid, 'stripe_binding_guard')
+
+
+def handover_enabled(uid: str) -> bool:
+    """Independent subscription webhook opt-in. The binding guard has its own rollout."""
+    return _enabled(uid, 'stripe_entitlement_handover')
+
+
+def _enabled(uid: str, document: str) -> bool:
     # The switch has its own 250 ms timeout. Its read must not charge or exhaust the entitlement budget.
     token = request_read_budget.set(None)
     try:
-        return stripe_checkout.rollout(uid, 'stripe_binding_guard') in ('qa', 'canary', 'all')
+        return stripe_checkout.rollout(uid, document) in ('qa', 'canary', 'all')
     except Exception as error:
         logger.warning('Stripe binding switch unavailable: %s', type(error).__name__)
         record_fallback(
             component='feature_flags',
-            from_mode='stripe_binding_guard',
+            from_mode=document,
             to_mode='legacy',
             reason='unavailable',
             outcome='degraded',
@@ -100,24 +109,47 @@ def search_active(uid: str, *, all_pages: bool = False) -> list[Any]:
         params['page'] = token
 
 
-def verified_candidates(uid: str, old_id: str | None = None) -> Iterator[Any]:
-    """Search may return canceled or transferred subscriptions. Verify again by ID."""
-    for hit in search_active(uid, all_pages=True):
+def verified_candidate(uid: str, sid: str, customer: str) -> Any | None:
+    """Both Search and a webhook hint are discovery only. Retrieve the subscription by ID."""
+    try:
+        live = stripe_read(stripe.Subscription.retrieve, 'subscriptions', 'retrieve', sid)
+    except stripe.InvalidRequestError as exc:
+        if exc.code == 'resource_missing':
+            return None
+        raise
+    metadata = live.get('metadata') or {}
+    if (
+        live.get('id') == sid
+        and live.get('customer') == customer
+        and live.get('status') in LIVE_STATUSES
+        and metadata.get('uid') == uid
+        and not metadata.get('app_id')
+    ):
+        return live
+    return None
+
+
+def _customer_subscriptions(customer: str) -> Iterator[Any]:
+    """List independently of Search, including pages after marketplace subscriptions."""
+    page = stripe_read(
+        stripe.Subscription.list, 'subscriptions', 'list', customer=customer, status='active', limit=SEARCH_LIMIT
+    )
+    yield from page.auto_paging_iter() if getattr(page, 'has_more', False) else page.data
+
+
+def verified_candidates(uid: str, old_id: str | None = None, *, customer: str | None = None) -> Iterator[Any]:
+    """Search and customer lists can both be stale. Verify again by ID."""
+    hits = _customer_subscriptions(customer) if customer else search_active(uid, all_pages=True)
+    for hit in hits:
         sid = hit.get('id')
-        if not sid or sid == old_id or not hit.get('customer') or (hit.get('metadata') or {}).get('uid') != uid:
+        if not sid or sid == old_id or not hit.get('customer'):
             continue
-        try:
-            live = stripe_read(stripe.Subscription.retrieve, 'subscriptions', 'retrieve', sid)
-        except stripe.InvalidRequestError as exc:
-            if exc.code == 'resource_missing':
+        if customer:
+            # Metadata can lag on a list entry. The direct read below must still prove ownership.
+            if hit.get('customer') != customer or (hit.get('metadata') or {}).get('app_id'):
                 continue
-            raise
-        metadata = live.get('metadata') or {}
-        if (
-            live.get('id') == sid
-            and live.get('customer') == hit.get('customer')
-            and live.get('status') in LIVE_STATUSES
-            and metadata.get('uid') == uid
-            and not metadata.get('app_id')
-        ):
+        elif (hit.get('metadata') or {}).get('uid') != uid:
+            continue
+        live = verified_candidate(uid, sid, hit['customer'])
+        if live is not None:
             yield live

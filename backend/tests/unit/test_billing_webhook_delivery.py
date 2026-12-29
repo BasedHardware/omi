@@ -203,6 +203,11 @@ def test_capture_failure_after_response_preserves_entitlement(monkeypatch):
         'get_existing_user_subscription',
         lambda uid: Subscription(plan=PlanType.plus, stripe_subscription_id='sub-fixture'),
     )
+    monkeypatch.setattr(
+        payment.users_db,
+        'get_existing_user_subscription_and_fields',
+        lambda uid, fields: (payment.users_db.get_existing_user_subscription(uid), {}),
+    )
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', lambda *args: state['writes'].append(args))
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', lambda *args: None)
     for module, name in [
@@ -401,6 +406,9 @@ def recovery_lane(monkeypatch):
     monkeypatch.setattr(payment, 'account_deletion_blocks_user_work', lambda uid: False)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state.current)
+    monkeypatch.setattr(
+        payment.users_db, 'get_existing_user_subscription_and_fields', lambda uid, fields: (state.current, {})
+    )
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: None)
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', lambda uid: None)

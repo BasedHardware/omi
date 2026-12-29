@@ -24,6 +24,7 @@ from utils.speakers.person_pool import (
 )
 from config.firestore_read_levers import lever_enabled
 import hashlib
+import time
 import uuid
 from database.fsr_read_cache import cache_writer, cached_read, memo, plane_id, ttl, user_snapshot, writing
 from collections.abc import Collection
@@ -102,7 +103,7 @@ from database.redis_db import (
 )
 from utils.other.request_deadline import request_deadline_remaining_seconds
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_get_all
-from models.stripe_subscription_write import StripeSubscriptionWrite
+from models.stripe_subscription_write import HANDOVER_FIELD, StripeSubscriptionWrite
 from models.users import (
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
     LOCATION_CONTEXT_PURPOSE,
@@ -2318,6 +2319,7 @@ def update_user_subscription(
         return None
 
     guard = check_stripe_write if expected_stripe_grace is not None or stripe_write is not None else None
+    handover = stripe_write.handover if stripe_write else None
     invalidate_subscription(uid)
     try:
         if not (feature_enabled or guard or checkout_token or go_paid_release.above_free(subscription_data_to_store)):
@@ -2329,6 +2331,8 @@ def update_user_subscription(
             fields = ['subscription']
             if stripe_write is not None:
                 fields.extend([STRIPE_RENEWAL_FIELD, 'stripe_customer_id'])
+            if handover:
+                fields.append(HANDOVER_FIELD)
             if checkout_token:
                 fields.append(stripe_checkout.FIELD)
             if feature_enabled:
@@ -2342,43 +2346,70 @@ def update_user_subscription(
             stored = data.get('subscription')
             if guard is not None and (refusal := guard(transaction, data)) is not None:
                 return refusal
-            if stripe_write is not None and stripe_write.customer:
-                checkout_patch['stripe_customer_id'] = stripe_write.customer
-            paid_patch = {}
-            pending_patch = {}
-            trialing_patch = {}
-            if feature_enabled:
-                stored_paid_since = data.get('paid_since')
-                stored_trialing = data.get(FIRST_WEEK_TRIALING_FIELD)
-                stored_pending = data.get(FIRST_WEEK_PENDING_PAID_START_FIELD)
-                paid_patch = paid_since_patch(
-                    stored,
-                    paid_since_input,
-                    stored_user_paid_since=stored_paid_since,
-                    stored_user_first_week_trialing=stored_trialing,
-                    stored_user_pending_paid_start=stored_pending,
-                )
-                pending_patch = pending_paid_start_patch(
-                    stored,
-                    paid_since_input,
-                    stored_user_paid_since=stored_paid_since,
-                    stored_user_pending_paid_start=stored_pending,
-                )
-                trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
-            go_paid_release.owe_if_plan_changed(transaction, client, uid, stored, subscription_data_to_store)
-            transaction.update(
-                user_ref,
-                {
+            # A renewal racing a terminal lookup must either be seen by it or force a retry.
+            if handover and data.get(HANDOVER_FIELD) != handover.expected:
+                return 'changed'
+            if handover and handover.remember:
+                patch = {HANDOVER_FIELD: handover.remember}
+                if handover.hold_end is not None:
+                    patch['subscription'] = {**stored, 'current_period_end': handover.hold_end}
+            else:
+                if handover:
+                    if (
+                        stripe_write
+                        and stripe_write.customer
+                        and (subscription_data_to_store.get('current_period_end') or 0) <= time.time()
+                    ):
+                        return 'changed'
+                    if handover.expected is not None:
+                        checkout_patch[HANDOVER_FIELD] = handover.remaining(
+                            stripe_write.customer if stripe_write else None
+                        )
+                if stripe_write is not None and stripe_write.customer:
+                    checkout_patch['stripe_customer_id'] = stripe_write.customer
+                paid_patch = {}
+                pending_patch = {}
+                trialing_patch = {}
+                if feature_enabled:
+                    stored_paid_since = data.get('paid_since')
+                    stored_trialing = data.get(FIRST_WEEK_TRIALING_FIELD)
+                    stored_pending = data.get(FIRST_WEEK_PENDING_PAID_START_FIELD)
+                    paid_patch = paid_since_patch(
+                        stored,
+                        paid_since_input,
+                        stored_user_paid_since=stored_paid_since,
+                        stored_user_first_week_trialing=stored_trialing,
+                        stored_user_pending_paid_start=stored_pending,
+                    )
+                    pending_patch = pending_paid_start_patch(
+                        stored,
+                        paid_since_input,
+                        stored_user_paid_since=stored_paid_since,
+                        stored_user_pending_paid_start=stored_pending,
+                    )
+                    trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
+                go_paid_release.owe_if_plan_changed(transaction, client, uid, stored, subscription_data_to_store)
+                patch = {
                     'subscription': subscription_data_to_store,
                     **paid_patch,
                     **trialing_patch,
                     **pending_patch,
                     **checkout_patch,
-                },
-            )
+                }
+            transaction.update(user_ref, patch)
             return 'applied' if guard is not None else None
 
-        return run_transactional(client, apply_paid_subscription, transient=True)
+        outcome = run_transactional(client, apply_paid_subscription, transient=True)
+        if handover and outcome == 'applied':
+            from utils.observability.billing_ledger import hold_committed
+
+            hold_committed(
+                handover.expected,
+                handover.remember,
+                paid=subscription_data_to_store.get('plan') in PAID_PLAN_IDS
+                and (subscription_data_to_store.get('current_period_end') or 0) > time.time(),
+            )
+        return outcome
     finally:
         invalidate_subscription(uid)
 
