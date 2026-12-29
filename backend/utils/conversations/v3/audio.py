@@ -48,9 +48,9 @@ def _resolve(uid, conversation, audio_file, *, trim_source=False):
     recording = conversations_db.get_conversation(uid, rid)
     if (
         not recording
-        or not recording.get('recording')
         or recording.get('is_locked')
-        or not audio_allowed(uid, rid, recording, trim_source=trim_source)
+        # Apply recording disclosure to every alias, including whole-file precache on a visible source.
+        or not audio_allowed(uid, rid, {**recording, 'recording': True}, trim_source=trim_source)
         or not any(
             isinstance(c, dict) and c.get('conversation_id') == conversation['id']
             for c in recording.get('claims') or []
