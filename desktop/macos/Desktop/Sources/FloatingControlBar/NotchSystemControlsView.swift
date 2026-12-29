@@ -27,10 +27,15 @@ struct NotchSystemControlsView: View {
   /// observed: it used to be read off the retired Focus feature's storage, and the plugin that
   /// actually drives capture is the honest owner of "what Omi is looking at".
   @State private var currentAppName: String?
+  @State private var accessibilityWorks = true
 
   var body: some View {
     VStack(alignment: .trailing, spacing: OmiSpacing.xs) {
-      if let currentAppName {
+      if SafariAccessibilityHint.isDue(
+        app: currentAppName, captureOn: screenCaptureOn, accessibilityWorks: accessibilityWorks)
+      {
+        safariAccessibilityRow
+      } else if let currentAppName {
         currentAppRow(currentAppName)
       }
 
@@ -86,6 +91,20 @@ struct NotchSystemControlsView: View {
     }
     .accessibilityElement(children: .combine)
     .accessibilityLabel(screenCaptureOn ? "Omi is watching \(name)" : "Omi is not watching \(name)")
+  }
+
+  /// Takes the app row's place while Safari is in front and cannot be captured.
+  private var safariAccessibilityRow: some View {
+    Button(action: SafariAccessibilityHint.openPermissions) {
+      Text(SafariAccessibilityHint.text)
+        .scaledFont(size: OmiType.micro, weight: .medium)
+        .foregroundColor(NotchGlass.secondary)
+        .underline()
+        .lineLimit(1)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help("Open Permissions")
   }
 
   // MARK: - Shortcut legend
@@ -188,6 +207,7 @@ struct NotchSystemControlsView: View {
     screenCaptureOn = SystemCaptureControls.isScreenCaptureOn
     currentAppName = Self.frontmostCaptureApp()
     audioRecordingOn = SystemCaptureControls.isAudioRecordingOn
+    accessibilityWorks = SafariAccessibilityHint.isAccessibilityWorking
   }
 
   private func toggleScreenCapture() {
