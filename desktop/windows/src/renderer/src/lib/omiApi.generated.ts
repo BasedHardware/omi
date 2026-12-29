@@ -7103,6 +7103,7 @@ export interface VoiceInboxConfigResponse {
   active_lead_agent_name?: string | null;
   is_lead_agent: boolean;
   mode: "webhook" | "long_poll";
+  next_step?: string | null;
   ready: boolean;
   webhook_secret?: string | null;
   webhook_url?: string | null;
@@ -7142,14 +7143,18 @@ export interface VoiceInboxStatusResponse {
   last_seen_at?: string | null;
   listening: boolean;
   mode?: "webhook" | "long_poll" | null;
+  next_step?: string | null;
   pending_count: number;
   ready: boolean;
   webhook_url?: string | null;
 }
 
 export interface VoiceInboxTestResponse {
+  active_lead_agent_name?: string | null;
   error?: string | null;
+  is_lead_agent: boolean;
   mode: "webhook" | "long_poll";
+  next_step?: string | null;
   ok: boolean;
   status_code?: number | null;
   test_id?: string | null;
