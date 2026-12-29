@@ -17,7 +17,7 @@ from copy import deepcopy
 
 from models.transcript_segment import GROUPING_INTERNAL_FIELDS, strip_grouping_internal_fields
 from utils.conversations import speaker_grouping_storage as storage
-from utils.conversations.v3 import planner, size_check
+from utils.conversations.v3 import planner, replaced_text, size_check
 
 logger = logging.getLogger(__name__)
 
@@ -28,9 +28,10 @@ OWNER_FIELD = planner.HOME_OWNER_FIELD
 HOME_FIELDS = ('home_hidden', 'home_hidden_reason')
 
 
-def split(window, prior):
+def split(window, prior, recordings):
     """(lines ``prior`` already holds, genuinely new lines) by the row's own append dedupe (``planner.present_in``:
-    ids, revised ids and overlapping equivalent text)."""
+    ids, revised ids and overlapping equivalent text) and by ``replaced_text``."""
+    repeated = replaced_text.repeats([prior], recordings).get(prior['id'], frozenset())
     present = planner.present_in(prior.get('transcript_segments') or [])
     origin = prior['started_at']
     held, late = [], []
@@ -40,7 +41,7 @@ def split(window, prior):
             'start': (line['start'] - origin).total_seconds(),
             'end': (line['end'] - origin).total_seconds(),
         }
-        (held if present(segment) else late).append(line)
+        (held if present(segment) or replaced_text.key(line) in repeated else late).append(line)
     return held, late
 
 
