@@ -784,5 +784,21 @@ def test_daily_retry_and_unknown_clients_keep_conflict(send, platform, build):
 
 def test_legacy_pacing_does_not_change_privacy_refusal():
     refusal = JSONResponse(status_code=409, content={'code': 'record_capture_privacy_blocked'})
-    assert live_upload.pace_legacy_conflict(refusal, 'ios', '1874') is refusal
+    assert live_upload.pace_legacy_conflict(refusal, 'ios', '1874', enabled=True) is refusal
     assert refusal.status_code == 409
+
+
+@pytest.mark.parametrize('early_enabled', [True, False])
+def test_legacy_conflict_uses_admission_switch_until_next_request(send, monkeypatch, early_enabled):
+    key = 'SYNC_LEGACY_CONFLICT_WAIT_ENABLED'
+    monkeypatch.delenv(key, raising=False)
+    original = early.refusal
+
+    async def rollback_during_admission(**kwargs):
+        monkeypatch.setenv(key, 'false')
+        return await original(**kwargs)
+
+    monkeypatch.setattr(early, 'refusal', rollback_during_admission)
+    case = Case(409, HIT, headers={'X-App-Build': '1874'})
+    assert send(case, switch=early_enabled).status == 503
+    assert send(case, switch=early_enabled).status == 409

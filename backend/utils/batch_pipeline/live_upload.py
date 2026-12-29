@@ -713,7 +713,7 @@ _SCOPED_WAIT_BUILDS = {
 }
 
 
-def pace_legacy_conflict(response, platform, build):
+def pace_legacy_conflict(response, platform, build, *, enabled: bool):
     """Adapt only the final Record refusal, after custody, coverage and archive decisions."""
     if (
         getattr(response, 'status_code', None) != 409
@@ -721,7 +721,7 @@ def pace_legacy_conflict(response, platform, build):
         or not isinstance(platform, str)
         or not isinstance(build, str)
         or build.strip() not in _SCOPED_WAIT_BUILDS.get(platform.strip().lower(), ())
-        or os.getenv('SYNC_LEGACY_CONFLICT_WAIT_ENABLED', 'true').strip().lower() in {'false', 'off', '0', 'no'}
+        or not enabled
     ):
         return response
 

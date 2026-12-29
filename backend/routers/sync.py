@@ -46,7 +46,7 @@ from google.api_core.exceptions import (
 )
 from pydantic import BaseModel
 
-from config.policy import resolve_batch_policy
+from config.policy import kill_switch, resolve_batch_policy
 from config.policy.ramp import audio_span
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -1286,6 +1286,12 @@ async def sync_local_files_v2(
     byok_enabled = has_byok_keys()
 
     measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
+    # Snapshot the response policy before either admission path can answer.
+    legacy_wait = kill_switch('SYNC_LEGACY_CONFLICT_WAIT_ENABLED')
+
+    def pace_conflict(response):
+        return pace_legacy_conflict(response, x_app_platform, x_app_build, enabled=legacy_wait)
+
     # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
     refusal = await early_session_conflict.refusal(
         request_skip=route_skip(
@@ -1305,7 +1311,7 @@ async def sync_local_files_v2(
     )
     if refusal is not None:
         record_wal_metrics.observe_phone_clock(measurement_clock)
-        return pace_legacy_conflict(refusal, x_app_platform, x_app_build)
+        return pace_conflict(refusal)
 
     # Create job_id early so we have it for the directory
     job_id = str(_uuid.uuid4())
@@ -1879,7 +1885,7 @@ async def sync_local_files_v2(
                     conversation_id,
                     audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                 )
-            return pace_legacy_conflict(track_archive_answer(record_response), x_app_platform, x_app_build)
+            return pace_conflict(track_archive_answer(record_response))
 
         if intake_evidence.detached_record:
             # Keep the old target as a deletion fence only. The normal content
@@ -2046,7 +2052,7 @@ async def sync_local_files_v2(
                         conversation_id,
                         audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                     )
-                return pace_legacy_conflict(track_archive_answer(batch_response), x_app_platform, x_app_build)
+                return pace_conflict(track_archive_answer(batch_response))
             if session_pin is not None:
                 raise sync_finalization_retrying()
             sequencer_registration_started = False
