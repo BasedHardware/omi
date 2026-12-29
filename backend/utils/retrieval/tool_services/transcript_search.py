@@ -5,13 +5,17 @@ import json
 import logging
 from typing import Any, Callable
 
+from prometheus_client import Counter
+
 from database import conversations as conversations_db
 from database.transcript_multipart import MAX_PARTS
 from database.transcript_search import (
     InvalidTranscriptCursor,
+    TranscriptReadStop,
     TranscriptScanPage,
     TranscriptScanRow,
     read_transcript_search_page,
+    transcript_read_stop,
 )
 from models.conversation import Conversation
 from utils.conversations import history_gate
@@ -25,6 +29,31 @@ from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from utils.retrieval.safety import safe_isoformat
 
 logger = logging.getLogger(__name__)
+
+TRANSCRIPT_SEARCH_TOTAL = Counter(
+    'omi_chat_transcript_search_total',
+    'Literal transcript search pages returned or attempted, including continuations, by page outcome',
+    ['outcome'],
+)
+
+
+def _record_page(*, found: bool = False, stop: TranscriptReadStop | None = None, more: bool = False) -> None:
+    # Never forward a cursor, input, exception or free-form budget reason as a label.
+    try:
+        if found:
+            TRANSCRIPT_SEARCH_TOTAL.labels(outcome='found').inc()
+        elif stop is TranscriptReadStop.TIMEOUT:
+            TRANSCRIPT_SEARCH_TOTAL.labels(outcome='timeout').inc()
+        elif stop is TranscriptReadStop.DOCUMENT_LIMIT:
+            TRANSCRIPT_SEARCH_TOTAL.labels(outcome='document_limit').inc()
+        elif stop is not None:
+            TRANSCRIPT_SEARCH_TOTAL.labels(outcome='read_error').inc()
+        elif more:
+            TRANSCRIPT_SEARCH_TOTAL.labels(outcome='empty_continuation').inc()
+        else:
+            TRANSCRIPT_SEARCH_TOTAL.labels(outcome='not_found').inc()
+    except Exception:
+        logger.warning('Transcript search page counter unavailable')
 
 
 def search_saved_transcripts_text(
@@ -82,6 +111,7 @@ def search_saved_transcripts_text(
     except InvalidTranscriptCursor:
         return 'Error: invalid or expired transcript cursor. Restart with the same transcript_query and no cursor.'
     except Exception as error:
+        _record_page(stop=transcript_read_stop(error))
         logger.warning('direct transcript search unavailable (%s)', type(error).__name__)
         record_fallback(
             component='firestore_read',
@@ -93,20 +123,20 @@ def search_saved_transcripts_text(
         )
         return 'Error: transcript search unavailable. No absence conclusion is possible; retry this search. Do not guess an answer.'
 
-    if not page.rows and not page.exhausted:
-        return 'Error: transcript search made no progress before its deadline. Retry or narrow the dates; no absence conclusion is possible.'
-
     blocks: list[str] = []
+    stop = page.stop
     next_cursor = cursor
     examined = 0
     unreadable = page.unreadable
     complete_page = True
 
     def within_deadline() -> bool:
+        nonlocal stop
         try:
             budget.check()
             return True
-        except ListReadBudgetExhausted:
+        except ListReadBudgetExhausted as error:
+            stop = transcript_read_stop(error)
             record_fallback(
                 component='firestore_read',
                 from_mode='transcript_search',
@@ -180,6 +210,7 @@ def search_saved_transcripts_text(
         next_cursor = None
     more = not complete_page or not page.exhausted
     if more and examined == 0:
+        _record_page(stop=stop or TranscriptReadStop.READ_ERROR)
         return 'Error: transcript search made no progress before its deadline. Retry or narrow the dates; no absence conclusion is possible.'
     coverage = (
         f'Direct transcript search: examined {examined} records on this page; {len(blocks)} matching conversations. '
@@ -204,6 +235,7 @@ def search_saved_transcripts_text(
         coverage += '\n' + note
     unreadable -= sum(entry.unreadable for entry in page.rows[examined:])
     if unreadable:
+        stop = stop or TranscriptReadStop.READ_ERROR
         coverage += (
             f'\nSome records could not be read ({unreadable}); coverage is incomplete. '
             'Retry before making any absence claim.'
@@ -216,6 +248,7 @@ def search_saved_transcripts_text(
             outcome='degraded',
             log=logger,
         )
+    _record_page(found=bool(blocks), stop=stop, more=more)
     return (
         coverage
         + '\n\n'

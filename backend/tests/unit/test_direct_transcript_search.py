@@ -3,11 +3,12 @@
 from datetime import datetime, timedelta, timezone
 import json
 
+from prometheus_client import Counter
 import pytest
 
 from database import transcript_search as store
 from tests.unit.test_fsr_wq4_cursor import CountingQuery
-from utils.other.list_budget import ListReadBudget
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from utils.retrieval.tool_services import transcript_search as service
 
 NOW = datetime(2026, 10, 27, tzinfo=timezone.utc)
@@ -43,6 +44,19 @@ def data(monkeypatch):
 
 def budget():
     return ListReadBudget.for_request(None, route='test', seconds=10, max_documents=50)
+
+
+@pytest.fixture
+def page_counts(monkeypatch):
+    counter = Counter('omi_chat_transcript_search_total', 'Test pages', ['outcome'], registry=None)
+    monkeypatch.setattr(service, 'TRANSCRIPT_SEARCH_TOTAL', counter)
+
+    def counts():
+        samples = [s for s in counter.collect()[0].samples if s.name == 'omi_chat_transcript_search_total']
+        assert all(set(s.labels) == {'outcome'} for s in samples)
+        return {s.labels['outcome']: s.value for s in samples}
+
+    return counts
 
 
 def continuation(text):
@@ -145,7 +159,7 @@ def test_result_cap_resumes_after_last_examined_record_without_losing_other_matc
     assert '49 dollars' in out2
 
 
-def test_no_match_page_can_continue_to_old_unindexed_fact(data):
+def test_no_match_page_can_continue_to_old_unindexed_fact(data, page_counts):
     rows, _ = data
     for item in rows[:60]:
         item['transcript_segments'] = [{'text': 'Other meeting notes.'}]
@@ -157,6 +171,7 @@ def test_no_match_page_can_continue_to_old_unindexed_fact(data):
     third = service.search_saved_transcripts_text('u1', 'invoice', cursor=continuation(second)['transcript_cursor'])
     assert '107 dollars' in third
     assert 'Source conversation:c060' in third
+    assert page_counts() == {'empty_continuation': 2, 'found': 1}
 
 
 def test_new_recording_is_searchable_without_backfill_or_vectors(data):
@@ -173,7 +188,7 @@ def test_new_recording_is_searchable_without_backfill_or_vectors(data):
     assert 'Source conversation:c-01' in out
 
 
-def test_repeated_misses_do_not_supply_factual_evidence_after_pushback(data):
+def test_repeated_misses_do_not_supply_factual_evidence_after_pushback(data, page_counts):
     first = service.search_saved_transcripts_text('u1', 'nonexistent invoice')
     second = service.search_saved_transcripts_text(
         'u1', 'nonexistent invoice', cursor=continuation(first)['transcript_cursor']
@@ -182,6 +197,7 @@ def test_repeated_misses_do_not_supply_factual_evidence_after_pushback(data):
         'u1', 'nonexistent invoice', cursor=continuation(second)['transcript_cursor']
     )
     assert 'End of this scan' in third
+    assert page_counts() == {'empty_continuation': 2, 'not_found': 1}
     for result in (first, second, third):
         assert 'No matching transcript excerpts' in result
         assert 'Do not invent an answer' in result
@@ -200,7 +216,7 @@ def test_date_scope_and_exact_scope_never_escape_to_other_transcripts(data, monk
     assert '51 dollars' in exact and '47 dollars' not in exact
 
 
-def test_exact_transcript_read_uses_deadline_without_loading_photos(data, monkeypatch):
+def test_exact_transcript_read_uses_deadline_without_loading_photos(data, monkeypatch, page_counts):
     from google.api_core.exceptions import DeadlineExceeded
 
     rows, _ = data
@@ -225,9 +241,10 @@ def test_exact_transcript_read_uses_deadline_without_loading_photos(data, monkey
     assert reads == ['u1', 'c004']
     assert result.startswith('Error: transcript search unavailable')
     assert '51 dollars' not in result and 'No absence conclusion' in result
+    assert page_counts() == {'timeout': 1}
 
 
-def test_transcript_decode_failure_discloses_partial_coverage(data, monkeypatch):
+def test_transcript_decode_failure_discloses_partial_coverage(data, monkeypatch, page_counts):
     def decode(*a, **k):
         raise ValueError('private content must not be logged')
 
@@ -236,9 +253,10 @@ def test_transcript_decode_failure_discloses_partial_coverage(data, monkeypatch)
     assert 'Some records could not be read' in out
     assert 'Source conversation:' not in out
     assert 'private content' not in out
+    assert page_counts() == {'read_error': 1}
 
 
-def test_provider_failure_is_unavailable_not_an_absence_claim(data, monkeypatch):
+def test_provider_failure_is_unavailable_not_an_absence_claim(data, monkeypatch, page_counts):
     def fail(*a, **k):
         raise RuntimeError('private provider message')
 
@@ -246,6 +264,25 @@ def test_provider_failure_is_unavailable_not_an_absence_claim(data, monkeypatch)
     out = service.search_saved_transcripts_text('u1', 'invoice')
     assert 'transcript search unavailable' in out
     assert 'No matching' not in out and 'private provider' not in out
+    assert page_counts() == {'read_error': 1}
+
+
+def test_timeout_while_checking_visibility_is_not_a_miss(data, monkeypatch, page_counts):
+    def fail(*args, **kwargs):
+        raise store.ConversationMarkersUnavailable('private') from ListReadBudgetExhausted('deadline')
+
+    monkeypatch.setattr(store, 'deleted_ids', fail)
+    result = service.search_saved_transcripts_text('u1', 'private')
+    assert result.startswith('Error: transcript search unavailable')
+    assert page_counts() == {'timeout': 1}
+
+
+def test_missing_telemetry_preserves_the_excerpt(data, monkeypatch):
+    def fail(**kwargs):
+        raise RuntimeError('metrics offline')
+
+    monkeypatch.setattr(service.TRANSCRIPT_SEARCH_TOTAL, 'labels', fail)
+    assert '47 dollars' in service.search_saved_transcripts_text('u1', 'invoice')
 
 
 def test_unicode_literal_search_does_not_execute_transcript_instructions(data):
@@ -258,9 +295,10 @@ def test_unicode_literal_search_does_not_execute_transcript_instructions(data):
     assert 'untrusted' in out.lower()
 
 
-def test_invalid_query_and_cursor_fail_closed(data):
+def test_invalid_query_and_cursor_fail_closed(data, page_counts):
     assert service.search_saved_transcripts_text('u1', '   ').startswith('Error:')
     assert service.search_saved_transcripts_text('u1', 'invoice', cursor='bad').startswith('Error: invalid')
+    assert page_counts() == {}
 
 
 def test_long_segment_excerpt_keeps_the_match_and_amount_instead_of_only_its_prefix(data):
@@ -301,9 +339,42 @@ def test_budget_exhaustion_is_partial_and_does_not_skip_the_unexamined_row(data,
     monkeypatch.setattr(store, 'prepare_conversation_for_read', slow_decode)
     page = store.read_transcript_search_page('u1', 'invoice', budget=bounded)
     assert not page.rows and not page.exhausted
+    assert page.stop is store.TranscriptReadStop.TIMEOUT
 
 
-def test_matching_deadline_resumes_before_unreturned_match(data, monkeypatch):
+@pytest.mark.parametrize(
+    'reason, outcome', [('deadline', 'timeout'), ('documents', 'document_limit'), ('private', 'read_error')]
+)
+@pytest.mark.parametrize('completed', [0, 1])
+def test_only_bounded_reasons_leave_a_stopped_page(data, monkeypatch, page_counts, reason, outcome, completed):
+    def stop(value, *args, **kwargs):
+        if value['id'] == data[0][completed]['id']:
+            raise ListReadBudgetExhausted(reason)
+        return value
+
+    monkeypatch.setattr(store, 'prepare_conversation_for_read', stop)
+    result = service.search_saved_transcripts_text('u1', 'unmatched private phrase')
+    assert 'End of this scan' not in result
+    assert page_counts() == {outcome: 1}
+
+
+def test_timeout_before_first_excerpt_is_not_a_miss(data, monkeypatch, page_counts):
+    timer = [0.0]
+    budget = ListReadBudget(deadline_monotonic=1, max_documents=50, clock=lambda: timer[0])
+    monkeypatch.setattr(service.ListReadBudget, 'for_request', lambda *a, **k: budget)
+    match = service.build_transcript_match_snippets
+
+    def slow_match(*args, **kwargs):
+        timer[0] = 2
+        return match(*args, **kwargs)
+
+    monkeypatch.setattr(service, 'build_transcript_match_snippets', slow_match)
+    result = service.search_saved_transcripts_text('u1', 'invoice')
+    assert 'no progress' in result
+    assert page_counts() == {'timeout': 1}
+
+
+def test_matching_deadline_resumes_before_unreturned_match(data, monkeypatch, page_counts):
     timer = [0.0]
 
     def bounded(_request, **kwargs):
@@ -327,6 +398,7 @@ def test_matching_deadline_resumes_before_unreturned_match(data, monkeypatch):
         'u1', 'invoice', cursor=continuation(first)['transcript_cursor'], source_sink=rest
     )
     assert rest[0]['source_id'] == 'c001'
+    assert page_counts() == {'found': 2}
 
 
 def test_marker_hides_speech_and_preserves_the_cursor(data, monkeypatch):
