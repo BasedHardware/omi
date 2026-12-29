@@ -99,7 +99,7 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 	untouched := len(remaining)
 	mu.Unlock()
 	if untouched != 6 {
-		t.Fatalf("deleted after the time was up: %d versions left, want 4", untouched)
+		t.Fatalf("deleted after the time was up: %d versions left, want 6", untouched)
 	}
 	if gone, err := staging.RemoveStaged(ctx, "owner", key, func() bool { return false }); !gone || err != nil {
 		t.Fatalf("staged audio was not removed: gone=%t %v", gone, err)

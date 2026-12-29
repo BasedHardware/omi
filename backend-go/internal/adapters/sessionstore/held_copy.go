@@ -62,8 +62,11 @@ const heldSource = `SELECT c.object_uri,c.object_generation,COALESCE(s.conversat
  WHERE c.uid=$1 AND c.chunk_key=$2 AND c.state='pending' AND c.ready_at='infinity'
  AND c.allowance_deadline>statement_timestamp() AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL
  AND COALESCE(s.conversation_id,NULLIF(s.target_conversation_id,'')) IS NOT NULL
- AND s.deleted_at IS NULL AND NOT p.refused AND NOT p.deleting AND NOT p.purge_staging
- AND c.retention_ambiguous IS NOT TRUE AND NOT COALESCE(c.metadata @> '{"kept_on_device":true}',false)
+ AND s.deleted_at IS NULL AND s.empty_at IS NULL AND NOT p.refused AND NOT p.deleting AND NOT p.purge_staging
+ AND p.generation::text=COALESCE(c.metadata->>'privacy_generation','0')
+ AND c.audio_state IS NULL AND c.retention_ambiguous IS NOT TRUE
+ AND COALESCE(c.metadata->>'kept_on_device','false')='false'
+ AND COALESCE(c.metadata->>'storage_off','false')='false'
  AND NOT EXISTS(SELECT FROM session_privacy_purges x WHERE x.uid=c.uid AND
  (x.finished_at IS NULL OR x.conversation_id IN(s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))))
  AND NOT EXISTS(SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked AND

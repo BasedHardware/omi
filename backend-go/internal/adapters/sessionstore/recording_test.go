@@ -148,7 +148,11 @@ func TestHeldCopyHonorsStorageAndPurge(t *testing.T) {
 	pass(0)
 	exe("UPDATE session_owner_privacy SET refused=false,purge_staging=true")
 	pass(0)
-	exe("UPDATE session_owner_privacy SET purge_staging=false; UPDATE session_chunks SET retention_ambiguous=true")
+	exe("UPDATE session_owner_privacy SET purge_staging=false")
+	pass(0) // Stale privacy generation.
+	exe(`UPDATE session_chunks SET metadata='{"privacy_generation":1,"kept_on_device":true}'`)
+	pass(0)
+	exe(`UPDATE session_chunks SET metadata='{"privacy_generation":1}', retention_ambiguous=true`)
 	pass(0)
 	exe("UPDATE session_chunks SET retention_ambiguous=false; INSERT INTO session_record_retention(uid,conversation_id,blocked) VALUES('owner','c',true)")
 	pass(0)
