@@ -148,8 +148,12 @@ func (f *Flags) snapshot(ctx context.Context, stopped bool) rules.FlagSnapshot {
 	defer f.refreshing.Unlock()
 	// Another request may have refreshed while this one waited.
 	if state = f.load(); due(state, now) {
+		wasLoaded := state.loaded
 		state = f.refresh(ctx, state, now)
 		f.store(state)
+		if !wasLoaded && state.loaded {
+			f.log.InfoContext(ctx, "flag snapshot loaded", slog.Bool("loaded", true))
+		}
 	}
 	return view(state, now)
 }
@@ -181,6 +185,12 @@ func (f *Flags) refresh(ctx context.Context, state held, now time.Time) held {
 func refreshCause(err error) string {
 	if errors.Is(err, rules.ErrUnreadableRule) {
 		return "unreadable_rule"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "deadline_exceeded"
+	}
+	if call, ok := errors.AsType[*docstore.CallError](err); ok && call.Code == "PermissionDenied" {
+		return "permission_denied"
 	}
 	return "store_unavailable"
 }

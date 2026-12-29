@@ -99,7 +99,7 @@ class _AppleHealthDetailPageState extends State<AppleHealthDetailPage> {
     final isConnected = provider.isAppConnected(IntegrationApp.appleHealth);
 
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton()),
+      appBar: const OmiPageBar(leading: OmiBackButton()),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, 0, OmiSpacing.xl, OmiSpacing.xl),

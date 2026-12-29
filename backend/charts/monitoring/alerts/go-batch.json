@@ -2378,5 +2378,133 @@
       ]
     },
     "record": null
+  },
+  {
+    "uid": "omi-go-batch-publication-waiting",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Go Batch text has waited over an hour for publication",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(max by (step) (omi_go_batch_unpublished_sessions_over_1h{job=\"prod-omi-workerd\"} and on (pod) (omi_go_batch_sampler_leader{job=\"prod-omi-workerd\"} == 1)))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 500",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-29T01:40:00Z",
+    "noDataState": "Alerting",
+    "execErrState": "KeepLast",
+    "for": "30m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "For 30 minutes, more than 500 Go Batch sessions have had finished text waiting over an hour to appear in a conversation.",
+      "threshold": "Read both steps from the leader pod and add them. The total must stay above 500, or be missing, for 30 minutes.",
+      "user_impact": "Finished words appear hours late or are still missing. A new conversation may not appear yet, or an existing one may be missing its latest words.",
+      "scope": "Go Batch publication on prod-omi-workerd (create and update).",
+      "verification": "Compare create and update waits. Selection includes retries and does not prove the words appeared. Only the pod with omi_go_batch_sampler_leader 1 counts, because a former leader keeps its last value. This page also fires when no leader has reported for 30 minutes. Then check the workerd pods and their scrape first.",
+      "safe_next_action": "Check omi_go_batch_publication_failures_total by cause and omi_go_batch_publication_selected_age_seconds by cohort. If the oldest 128 dirty sessions are all stuck, trace the shared cause. Preserve text and retries.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "product",
+      "severity": "critical",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-batch-publication-waiting",
+      "tier": "page",
+      "audience": "human",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h",
+      "mute_time_intervals": []
+    },
+    "record": null
   }
 ]

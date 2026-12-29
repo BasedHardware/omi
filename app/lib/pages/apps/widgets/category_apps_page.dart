@@ -107,7 +107,7 @@ class _CategoryAppsPageState extends State<CategoryAppsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
         backgroundColor: OmiColors.surface0,
         leading: const OmiBackButton(),
         title: Text(widget.category.getLocalizedTitle(context)),

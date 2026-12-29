@@ -44,6 +44,7 @@ from utils.voice_inbox import (
     with_earlier_words,
 )
 from utils.voice_inbox_guide import VOICE_INBOX_GUIDE
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable
 
 router = APIRouter()
 
@@ -243,9 +244,11 @@ async def _send_test_prompt(uid: str, agent: LeadAgent) -> _TestDelivery:
             'source': 'pendant',
         }
         try:
-            status_code = await post_webhook(agent, 'voice_prompt.test', test_id, prompt)
+            status_code = await post_webhook(uid, agent, 'voice_prompt.test', test_id, prompt)
             ok = 200 <= status_code < 300
             error = None if ok else f'HTTP {status_code}'
+        except (DeliveryBlocked, DeliveryCheckUnavailable):
+            ok, error = False, 'delivery_unavailable'
         except Exception as e:
             ok, error = False, delivery_error(e)
     else:
@@ -375,10 +378,11 @@ async def test_lead_agent(
         raise HTTPException(status_code=400, detail='No Lead Agent is selected')
     if agent.webhook_url:
         sent = await _send_test_prompt(uid, agent)
-        if agent.receiver_id:
-            await run_blocking(db_executor, button_agents_db.record_delivery, uid, agent.receiver_id, sent.error)
-        else:
-            await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, sent.error)
+        if sent.error != 'delivery_unavailable':
+            if agent.receiver_id:
+                await run_blocking(db_executor, button_agents_db.record_delivery, uid, agent.receiver_id, sent.error)
+            else:
+                await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, sent.error)
         return LeadAgentTestResponse(mode='webhook', agent_name=agent.name, **asdict(sent))
     status = await run_blocking(db_executor, _lead_agent_inbox_status, uid, agent.key_id)
     if status is None or status['mode'] is None:

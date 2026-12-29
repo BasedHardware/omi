@@ -23,6 +23,7 @@ internal class AndroidBackgroundBatchJournal(
     fileToken: String = UUID.randomUUID().toString().replace("-", ""),
     private val checkpointIntervalSeconds: Long = DEFAULT_CHECKPOINT_INTERVAL_SECONDS,
     private val maxBytes: Long = MAX_BYTES,
+    private val postHandoff: Boolean = false,
 ) {
     companion object {
         const val MAX_BYTES = 256L * 1024 * 1024
@@ -255,9 +256,11 @@ internal class AndroidBackgroundBatchJournal(
             .put("total_frames", frames)
             .put("frame_size", frameSize)
             .put("synced_frame_offset", 0)
-            .put("recording_session_id", recordingSessionId)
             .put("owner_uid", ownerUid)
             .put("sealed_at_ms", if (sealed) nowMs() else JSONObject.NULL)
+        // Keep the source key in memory for rotation, but only bind the handoff file.
+        if (postHandoff) value.put("post_handoff", true)
+        else value.put("recording_session_id", recordingSessionId)
         if (frames > 0) value.put("file_sha256", digest.cloneDigest())
         if (!jobId.isNullOrBlank()) {
             value.put("job_id", jobId).put("syncJobId", jobId).put("uploaded_at", nowMs() / 1000)
