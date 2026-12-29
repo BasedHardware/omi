@@ -122,7 +122,7 @@ from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_en
 from utils.sync.cap_hold import hold_capture_if_exhausted
 from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
 from utils.sync.admission_responses import privacy_blocked_response
-from utils.batch_pipeline.intake_support import sync_unavailable_response
+from utils.batch_pipeline.intake_support import empty_upload_response, status_receipt, sync_unavailable_response
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
 from utils.other import endpoints as auth
@@ -958,7 +958,7 @@ async def sync_local_files_v2(
                     'detail': 'The original complete upload is required; retain local audio',
                 },
             )
-        return JSONResponse(status_code=200, content={'new_memories': [], 'updated_memories': []})
+        return empty_upload_response()
     compare_recovery_label(
         x_omi_upload_journal_recovery if isinstance(x_omi_upload_journal_recovery, str) else None,
         x_omi_upload_recovered,
@@ -2189,7 +2189,7 @@ def get_sync_job_status(
             detail='Sync job polling too frequent; retry later',
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
-    return _read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol, budget=budget)
+    return status_receipt(_read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol, budget=budget))
 
 
 def _status_read_budget(start: float | None) -> ArtifactReadBudget | None:

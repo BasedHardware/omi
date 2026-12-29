@@ -213,17 +213,11 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 ),
               );
             }
-            if (terminalPolicy == SyncJobTerminalPolicy.acknowledge) {
-              // Processing, transcript output and legacy empty results alone cannot release original audio.
-              final verifiedBundle = s.reasonCode == 'original_stored' &&
-                  RegExp(r'^bp_wh_[0-9a-f]{64}$').hasMatch(jobId) &&
+            if (terminalPolicy == SyncJobTerminalPolicy.acknowledge && s.canAcknowledgeAudio) {
+              // A proof applies to the whole dispatched bundle, never a replacement or a subset.
+              final verifiedBundle = s.audioProved &&
+                  (s.reasonCode != 'original_stored' || RegExp(r'^bp_wh_[0-9a-f]{64}$').hasMatch(jobId)) &&
                   s.totalFiles == members.length &&
-                  s.failedSegments == 0 &&
-                  s.error == null &&
-                  s.result != null &&
-                  !s.result!.heldAudio &&
-                  s.result!.failedSegments == 0 &&
-                  s.result!.errors.isEmpty &&
                   members.every((w) => _stillUploadedUnder(w, jobId) && w.custodyDigest?.length == 64);
               if (s.result != null) completed.add(s.result!);
               DebugLogManager.logEvent('reconcile_poll', {
@@ -259,7 +253,9 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 heldChanged |= w.holdForUser;
                 if (s.result?.speechDetectedNoText == true) w.markSpeechDetectedNoText();
                 w.status = WalStatus.synced;
-                if (verifiedBundle) w.audioEvidence = WalAudioEvidence.serverAudio;
+                final digest = w.custodyDigest;
+                applyUploadReceipt(w, verifiedBundle ? digest : null,
+                    disposition: s.receiptDisposition, conversationDeleted: s.conversationDeleted);
                 w.holdForUser = false;
                 w.jobId = null;
                 if (w.syncedAt == 0) w.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
