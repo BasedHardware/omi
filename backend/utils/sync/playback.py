@@ -169,13 +169,21 @@ def _run_parallel_precache(
             logger.error(f"Error in parallel {error_label}: {e}")
 
 
+def _unpack_files(files):
+    for file in files:
+        try:
+            yield unpack_audio_file(file)
+        except InvalidPackedSpans:
+            yield None
+
+
 def precache_audio_files(
     uid: str, conversation_id: str, audio_files: list[dict[str, Any]], *, playback_epoch: str | None = None
 ) -> dict[str, Any]:
-    try:
-        audio_files = [unpack_audio_file(f) for f in audio_files]
-    except InvalidPackedSpans:
+    playable = [file for file in _unpack_files(audio_files) if file is not None]
+    if audio_files and not playable:
         return {'status': 'unavailable', 'message': 'sound unavailable'}
+    audio_files = playable
     if any(af.get('recording_id') for af in audio_files):
         from utils.conversations.v3.audio import resolve
         from database import conversations as conversations_db
@@ -183,11 +191,13 @@ def precache_audio_files(
         owner = conversations_db.get_conversation(uid, conversation_id)
         if not owner or owner.get('deleted') or owner.get('is_locked'):
             raise HTTPException(404, 'Conversation not found')
+        count = 0
         for alias in audio_files:
             try:
                 rid, original, recording = resolve(uid, owner, alias)
             except InvalidPackedSpans:
-                return {'status': 'unavailable', 'message': 'sound unavailable'}
+                continue
+            count += 1
             precache_audio_files(
                 uid,
                 rid,
@@ -198,7 +208,9 @@ def precache_audio_files(
                     else {}
                 ),
             )
-        return {'status': 'started', 'audio_file_count': len(audio_files)}
+        if not count:
+            return {'status': 'unavailable', 'message': 'sound unavailable'}
+        return {'status': 'started', 'audio_file_count': count}
     if not audio_files:
         return {"status": "no_audio", "message": "No audio files in conversation"}
 
@@ -312,6 +324,8 @@ def _get_audio_urls_via_artifacts(
     conversation_id: str,
     audio_files: list[dict[str, Any]],
     conversation: dict[str, Any] | None = None,
+    *,
+    combined: bool = True,
 ) -> dict[str, Any]:
     """Artifact-backed /urls: a pure metadata read that never merges in-request.
 
@@ -375,7 +389,11 @@ def _get_audio_urls_via_artifacts(
             **({'playback_epoch': epoch} if epoch else {}),
         )
 
-    conversation_audio = _conversation_audio_urls_entry(uid, conversation_id, audio_files, conversation)
+    conversation_audio = (
+        _conversation_audio_urls_entry(uid, conversation_id, audio_files, conversation)
+        if combined
+        else {'status': 'unavailable'}
+    )
 
     return {
         "audio_files": result,
@@ -461,16 +479,6 @@ def get_audio_signed_urls(
     audio_files: list[dict[str, Any]],
     conversation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    try:
-        return _signed_urls(uid, conversation_id, [unpack_audio_file(f) for f in audio_files], conversation)
-    except InvalidPackedSpans:
-        return {
-            'audio_files': [{'id': f['id'], 'status': 'unavailable'} for f in audio_files],
-            'conversation_audio': {'status': 'unavailable'},
-        }
-
-
-def _signed_urls(uid, conversation_id, audio_files, conversation):
     if _has_recording_pieces(conversation) or any(af.get('recording_id') for af in audio_files):
         from utils.conversations.v3.audio import playback_snapshot
         from database import conversations as conversations_db
@@ -479,6 +487,30 @@ def _signed_urls(uid, conversation_id, audio_files, conversation):
         if not owner or owner.get('deleted'):
             raise HTTPException(404, 'Conversation not found')
         owner = playback_snapshot(uid, owner)
+        parts = owner['_v3_playback_parts']
+        if any(part.get('damaged') for part in parts) or (
+            not parts and any(f is None for f in _unpack_files(owner.get('audio_files') or []))
+        ):
+            # Only the window-trimmed artifact is safe on a card. Never sign the covering source file.
+            usable = {(p['recording_id'], p['source']['id']) for p in parts if p.get('intervals')}
+            entry = _conversation_audio_urls_entry(uid, conversation_id, owner['audio_files'], owner) if usable else {}
+            result = []
+            for af in owner.get('audio_files') or []:
+                key = (af.get('recording_id') or conversation_id, af.get('recording_file_id') or af['id'])
+                item = entry if key in usable else {}
+                result.append(
+                    {
+                        'id': af['id'],
+                        'status': item.get('status', 'unavailable'),
+                        'signed_url': item.get('signed_url'),
+                        'duration': af.get('duration', 0),
+                    }
+                )
+            return {
+                'audio_files': result,
+                'conversation_audio': {'status': 'unavailable'},
+                'poll_after_ms': AUDIO_URLS_POLL_AFTER_MS if entry.get('status') == 'pending' else None,
+            }
         entry = _conversation_audio_urls_entry(uid, conversation_id, owner.get('audio_files') or [], owner)
         return {
             'audio_files': (
@@ -519,10 +551,29 @@ def _signed_urls(uid, conversation_id, audio_files, conversation):
         if not audio_files:
             return {"audio_files": []}
 
-    if is_audio_merge_dispatch_enabled():
-        return _get_audio_urls_via_artifacts(uid, conversation_id, audio_files, conversation)
-
-    return _get_audio_urls_inline(uid, conversation_id, audio_files)
+    expanded = list(_unpack_files(audio_files))
+    playable = [f for f in expanded if f is not None]
+    damaged = len(playable) != len(audio_files)
+    if not playable:
+        result = {'audio_files': []}
+    elif is_audio_merge_dispatch_enabled():
+        result = _get_audio_urls_via_artifacts(uid, conversation_id, playable, conversation, combined=not damaged)
+    else:
+        result = _get_audio_urls_inline(uid, conversation_id, playable)
+    if damaged:
+        # Reinsert placeholders at their original positions, including for duplicate IDs.
+        entries = iter(result['audio_files'])
+        ordered = [
+            (
+                next(entries)
+                if logical is not None
+                else {'id': file['id'], 'status': 'unavailable', 'duration': file.get('duration', 0)}
+            )
+            for file, logical in zip(audio_files, expanded, strict=True)
+            if file.get('id')
+        ]
+        result.update(audio_files=ordered, conversation_audio={'status': 'unavailable'})
+    return result
 
 
 def _get_artifact_download_payload(
@@ -664,6 +715,12 @@ def download_audio_file_response(
     *,
     playback_epoch: str | None = None,
 ) -> Response:
+    try:
+        audio_file = unpack_audio_file(audio_file)
+    except InvalidPackedSpans:
+        return JSONResponse(
+            status_code=202, content={'status': 'unavailable', 'poll_after_ms': AUDIO_URLS_POLL_AFTER_MS}
+        )
     if audio_file.get('recording_id'):
         from database import conversations as conversations_db
 
@@ -672,6 +729,8 @@ def download_audio_file_response(
             raise HTTPException(404, 'Conversation not found')
         response = get_audio_signed_urls(uid, conversation_id, owner.get('audio_files') or [], owner)
         entry = response['conversation_audio']
+        if entry['status'] == 'unavailable':
+            entry = next((part for part in response['audio_files'] if part['id'] == audio_file_id), entry)
         if url := entry.get('signed_url'):
             # Redirect only to a Cloud Storage signed URL, never to a location from anywhere else.
             parts = urlsplit(url)

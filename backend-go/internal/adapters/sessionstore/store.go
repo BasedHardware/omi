@@ -67,7 +67,6 @@ type Store struct {
 	observeAudioEvent func(AudioEvent)
 	// observeReleaseFailed counts a releaseSettled transaction that failed.
 	observeReleaseFailed func()
-	observeDamagedAudio  func()
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool
 	// SecondError permits a final vendor send after two transient errors.

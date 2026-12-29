@@ -10084,6 +10084,18 @@
             "title": "Audio Files",
             "type": "array"
           },
+          "audio_status": {
+            "anyOf": [
+              {
+                "const": "sound unavailable",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Status"
+          },
           "audio_timeline": {
             "anyOf": [
               {
@@ -11650,6 +11662,18 @@
             },
             "title": "Audio Files",
             "type": "array"
+          },
+          "audio_status": {
+            "anyOf": [
+              {
+                "const": "sound unavailable",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Status"
           },
           "audio_timeline": {
             "anyOf": [

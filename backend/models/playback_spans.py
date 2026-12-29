@@ -12,6 +12,13 @@ import struct
 from typing import Any, Mapping, cast
 import zlib
 
+from prometheus_client import Counter
+
+DAMAGED = Counter(
+    'omi_go_batch_session_audio_damaged_total',
+    'Reads of invalid packed audio spans, including retries',
+)
+
 PREFIX = 'z1:'
 PAIR = struct.Struct('!dd')
 MAX_PAIRS = 10_000  # Same per-file bound as playback.Timestamps.
@@ -21,8 +28,17 @@ class InvalidPackedSpans(ValueError):
     """The file has an unreadable packed list, distinct from a legacy file without spans."""
 
 
-def unpack_audio_file(file: Mapping[str, Any]) -> dict[str, Any]:
+def unpack_audio_file(file: Mapping[str, Any], *, count_damage: bool = True) -> dict[str, Any]:
     """Return a logical file without expanding the stored row or the aliases copied into cards."""
+    try:
+        return _unpack(file)
+    except InvalidPackedSpans:
+        if count_damage:
+            DAMAGED.inc()
+        raise
+
+
+def _unpack(file: Mapping[str, Any]) -> dict[str, Any]:
     encoded = file.get('chunk_spans')
     if not isinstance(encoded, str):
         return cast(dict[str, Any], file)  # Firestore gives dicts; an unpacked file is the same object.
@@ -99,7 +115,7 @@ def matches_projection(plain: dict, packed: dict) -> bool:
     if packed is plain:
         return True  # Not eligible for packing.
     try:
-        logical = unpack_audio_file(packed)
+        logical = _unpack(packed)
     except InvalidPackedSpans:
         return False
     return logical == plain and all(

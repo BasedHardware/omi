@@ -238,10 +238,12 @@ def test_publication_wait_reads_only_the_current_leader(tmp_path):
     subprocess.run([promtool, 'test', 'rules', str(fixture)], check=True, timeout=30)
 
 
-def test_damaged_audio_blocks_planning_and_fires_within_an_hour():
+def test_damaged_audio_in_any_reader_fires_within_an_hour():
     rule = RULES['omi-go-session-audio-damaged']
     # increase alone misses a new instance whose first observed sample is already positive.
-    metric = 'omi_go_batch_session_audio_damaged_total{job="prod-omi-workerd"}'
+    metric = 'omi_go_batch_session_audio_damaged_total{project_id="based-hardware"}'
+    assert 'overlap' in rule['annotations']['user_impact']
+    assert 'repair' in rule['annotations']['safe_next_action']
     assert expr(rule) == (
         f'sum((increase({metric}[30m]) > 0) or '
         f'(max_over_time({metric}[30m]) unless max_over_time({metric}[30m] offset 30m))) or vector(0)'

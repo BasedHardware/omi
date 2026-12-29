@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from prometheus_client import REGISTRY
 
 from database.batch_engine_pin import EXTERNAL_PIN
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -930,3 +931,19 @@ def test_a_refused_account_of_the_front_piece_is_still_reported(world, monkeypat
         release(world)
     world.store.rows['backlog_release', 'gate']['state'] = 'open'
     assert release(world)['segment_id'] == 'second'
+
+
+def test_damaged_recording_waits_only_for_its_own_window(world):
+    row = recording(900, 1100, audio_files=[{'chunk_spans': 'z1:bad'}])
+    world.facts.rows.append(row)
+    assert released(world) == ['second']
+    world.passed.labels.assert_called_once_with('damaged')
+    assert world.store.rows['owners', KEY][checks.FIELD]['again'] is not None
+
+
+def test_deleted_damage_does_not_hold_other_audio(world):
+    world.facts.rows.append(recording(900, 1100, deleted=True, audio_files=[{'chunk_spans': 'z1:bad'}]))
+    metric = 'omi_go_batch_session_audio_damaged_total'
+    before = REGISTRY.get_sample_value(metric)
+    assert released(world) == ['first', 'second']
+    assert REGISTRY.get_sample_value(metric) == before

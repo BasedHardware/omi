@@ -83,6 +83,12 @@ func audioFiles(row fields) []fields {
 	return files
 }
 
+// PlaybackRow expands every valid packed list. A remaining string is unreadable.
+func damaged(file fields) bool {
+	_, bad := file["chunk_spans"].(string)
+	return bad
+}
+
 func (p AudioPorts) precache(ctx context.Context, c apix.Call, id string, row fields) (output, error) {
 	files := audioFiles(row)
 	if len(files) == 0 {
@@ -94,7 +100,11 @@ func (p AudioPorts) precache(ctx context.Context, c apix.Call, id string, row fi
 			aliases = true
 		}
 	}
+	n := 0
 	for _, file := range files {
+		if damaged(file) {
+			continue
+		}
 		rid, source, record := id, file, row
 		if aliases {
 			owner, o, err := p.refresh(ctx, c, id)
@@ -106,9 +116,15 @@ func (p AudioPorts) precache(ctx context.Context, c apix.Call, id string, row fi
 				return o, err
 			}
 		}
+		if damaged(source) {
+			continue
+		}
+		n++
 		p.enqueue(ctx, c, rid, source, "precache_endpoint", plain(record["playback_eager_epoch"]), "")
 	}
-	n := len(files)
+	if n == 0 {
+		return playback(PlaybackRequest{Action: "precache"}, Playback{State: "unavailable", Message: "sound unavailable"}), nil
+	}
 	return playback(PlaybackRequest{Action: "precache"}, Playback{State: "started", Count: &n}), nil
 }
 

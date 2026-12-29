@@ -1824,7 +1824,7 @@
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
     "ruleGroup": "Go-batch",
-    "title": "Go Batch planning blocked by damaged playback spans",
+    "title": "Damaged playback spans read",
     "condition": "D",
     "data": [
       {
@@ -1840,7 +1840,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "sum((increase(omi_go_batch_session_audio_damaged_total{job=\"prod-omi-workerd\"}[30m]) > 0) or (max_over_time(omi_go_batch_session_audio_damaged_total{job=\"prod-omi-workerd\"}[30m]) unless max_over_time(omi_go_batch_session_audio_damaged_total{job=\"prod-omi-workerd\"}[30m] offset 30m))) or vector(0)",
+          "expr": "sum((increase(omi_go_batch_session_audio_damaged_total{project_id=\"based-hardware\"}[30m]) > 0) or (max_over_time(omi_go_batch_session_audio_damaged_total{project_id=\"based-hardware\"}[30m]) unless max_over_time(omi_go_batch_session_audio_damaged_total{project_id=\"based-hardware\"}[30m] offset 30m))) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -1916,12 +1916,12 @@
     "for": "5m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "A recording scan refused invalid packed playback spans.",
-      "threshold": "At least one scan stopped in the last 30 minutes, for 5 minutes.",
-      "user_impact": "An affected owner can still read their conversations, but planning for held audio stops until the stored list is repaired.",
-      "scope": "gmp-cloud-run omi_go_batch_session_audio_damaged_total from prod-omi-workerd. Retries count again.",
-      "verification": "Check the workerd reader version and scan failures. Verify that the authorized repair lists the saved pieces and the next planning pass succeeds.",
-      "safe_next_action": "Stop packing. Keep dual readers running. For the affected recording use record_projection_rebuild as described in 2026-12-28-playback-span-writer.md. Never clear the audio list to unblock planning.",
+      "summary": "A reader found a damaged packed playback list.",
+      "threshold": "At least one decode failure in the last 30 minutes, for 5 minutes.",
+      "user_impact": "The damaged file and dependent combined audio are unavailable. Only overlapping held pieces wait for repair. Other recordings and text remain accessible.",
+      "scope": "Python and Go readers exporting omi_go_batch_session_audio_damaged_total. Retries count again.",
+      "verification": "Check reader versions, saved pieces, the decoded list, card wake and next release pass.",
+      "safe_next_action": "Stop new packing. Keep dual readers running. Use the authorized repair in 2026-12-28-playback-span-writer.md. Existing compact lists can still be repaired. Keep the marker on refusal and never clear the list.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census"
     },
     "labels": {

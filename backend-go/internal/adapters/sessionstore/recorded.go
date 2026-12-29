@@ -65,7 +65,7 @@ type span struct{ start, end float64 }
 
 // recordingLook is one read of an owner's conversations: how many it may read, and what it found.
 type recordingLook struct {
-	damaged      func()
+	unknown      map[capture][]span // damaged recording, neither a repeat nor safe to release
 	limit, reads int
 	audio        map[capture][]span // has its words
 	waiting      map[capture][]span // still waits for its words
@@ -139,6 +139,8 @@ func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks
 		case !found(c):
 		case !c.dated:
 			out[c.key] = 0
+		case overlaps(c.at, look.unknown[c.by]):
+			continue
 		// The oldest goes by what was read, or one crowded half day would block the rest.
 		case c.at.end <= look.through || (!compared && !c.due):
 			repeat := repeated(c.at, look.audio[c.by])
@@ -162,7 +164,6 @@ func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []
 			return err
 		}
 	}
-	look.damaged = s.observeDamagedAudio
 	return s.Plans.recordedAudio(ctx, a, disjoint(around), look)
 }
 
@@ -170,6 +171,7 @@ func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []
 // what recorded it. It is complete up to through; what is later waits for the next call.
 func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windows []span, look *recordingLook) error {
 	err := p.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
+		look.unknown = nil
 		look.audio, look.waiting, look.through, look.reads = map[capture][]span{}, map[capture][]span{}, math.Inf(1), 0
 		if len(windows) > recordedWindows {
 			look.through = windows[recordedWindows].start
@@ -203,10 +205,22 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 		return true, nil
 	}
 	if err := audiospans.Expand(row.Fields); err != nil {
-		if look.damaged != nil {
-			look.damaged()
+		if row.Fields["deleted"] == true {
+			return false, nil
 		}
-		return false, err
+		start, _ := epoch(row.Fields["started_at"])
+		finish, _ := epoch(row.Fields["finished_at"])
+		last, _ := epoch(row.Fields["server_batch_audio_end"])
+		end := max(finish, last)
+		if end <= start {
+			end = start + longestRecording
+		}
+		if look.unknown == nil {
+			look.unknown = map[capture][]span{}
+		}
+		by := recordedBy(row)
+		look.unknown[by] = append(look.unknown[by], span{start, end})
+		return false, nil
 	}
 	by, spans := conversationAudio(row)
 	look.audio[by] = append(look.audio[by], spans...)

@@ -141,14 +141,14 @@ def test_a_refused_list_is_counted_and_not_queued_again(monkeypatch, caplog):
     assert 'outcome=too_large parts=1' in caplog.text and 'owner-9' not in caplog.text and 'conv-9' not in caplog.text
 
 
-def test_opening_a_recording_whose_list_was_refused_stops_asking(monkeypatch):
+def test_opening_a_recording_whose_list_was_refused_keeps_repair_debt(monkeypatch):
     retired = []
     monkeypatch.setattr(jobs, 'pending_version', lambda *_a: 'v1')
     monkeypatch.setattr(jobs, 'preflight_projection', lambda *_a: True)
     monkeypatch.setattr(jobs, 'retire_observed', lambda *_a, observed_update_time: retired.append(observed_update_time))
     monkeypatch.setattr(rebuild, 'rebuild', lambda *_a: 'too_large')
     monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', lambda *_a, **_k: {'audio_files': []})
-    assert playback_metadata._refresh('u', 'c') == {'audio_files': []} and retired == ['v1']
+    assert playback_metadata._refresh('u', 'c') == {'audio_files': []} and retired == []
 
 
 @pytest.mark.parametrize(
@@ -186,3 +186,46 @@ def test_check_exact_packed_floats_before_write(apply, monkeypatch):
     assert jobs.PACK_MISMATCH._value.get() == before + 2
     monkeypatch.setattr(jobs, 'pack_audio_file', lambda _: pytest.fail('short list went through packing'))
     assert apply([dict(file, chunk_timestamps=[0, 1], chunk_spans=spans[:2])]) == (True, 1)
+
+
+@pytest.mark.parametrize('damaged', [True, False])
+def test_repair_packed_list_while_new_packing_off(monkeypatch, damaged):
+    keys = [START + i * 0.75 for i in range(2100)]
+    file = {
+        'id': 'source',
+        'legacy_ids': [],
+        'chunk_timestamps': keys,
+        'chunk_spans': [{'start': t, 'end': t + 0.5} for t in keys],
+    }
+    packed = jobs.pack_audio_file(file)
+    current = [dict(packed, chunk_spans='z1:bad') if damaged else packed]
+    row = {'private_cloud_sync_enabled': True, 'recording': True, 'audio_files': current}
+    client = StrictFirestore({('users', 'u'): {'private_cloud_sync_enabled': True}, ROW: row})
+    monkeypatch.delenv('PLAYBACK_SPAN_READER_VERSION', raising=False)
+    monkeypatch.setenv('PLAYBACK_PACK_SPANS_ENABLED', 'false')
+    result = jobs.apply_projection(
+        'u', 'c', {'audio_files': [file]}, expected_audio_files=current, firestore_client=client, skip_unchanged=True
+    )
+    assert result == (True if damaged else 'wake_pending')
+    assert client.rows[ROW]['audio_files'] == [packed]
+
+
+def test_matching_fingerprint_does_not_hide_damage(monkeypatch):
+    file = conversations_db.create_audio_files_from_chunks('u', 'c', listed_chunks=[piece(START)])[0]
+    broken = dict(file.model_dump(), chunk_spans='z1:bad')
+    monkeypatch.setattr(rebuild, 'discover', lambda *a, **kw: ([broken], [], [file], True))
+    monkeypatch.setattr(jobs, 'preflight_projection', lambda *a: True)
+    writes = []
+    monkeypatch.setattr(jobs, 'apply_projection', lambda u, c, payload, **kw: writes.append(payload) or True)
+    assert rebuild.project_sync_playback('u', 'c', recording=False) == 'applied'
+    assert writes == [{'audio_files': [file.model_dump()]}]
+
+
+def test_open_repair_leaves_recording_marker_for_owed_wake(monkeypatch):
+    monkeypatch.setattr(jobs, 'pending_version', lambda *_a: 'v1')
+    monkeypatch.setattr(jobs, 'preflight_projection', lambda *_a: True)
+    monkeypatch.setattr(jobs, 'retire_observed', lambda *a, **kw: pytest.fail('lost recording wake'))
+    monkeypatch.setattr(rebuild, 'rebuild', lambda *_a: True)
+    row = {'recording': True, 'audio_files': [{'id': 'part'}]}
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', lambda *a, **kw: row)
+    assert playback_metadata._refresh('u', 'c') == row

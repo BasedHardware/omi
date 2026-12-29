@@ -689,6 +689,7 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'geolocation',
         'photos',
         'audio_files',
+        'audio_status',  # Server-derived availability, also public on integration payloads.
         'conversation_audio',
         'private_cloud_sync_enabled',
         'screenshot_sharing_enabled',

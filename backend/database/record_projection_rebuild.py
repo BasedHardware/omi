@@ -221,7 +221,8 @@ def apply_projection(
             )
 
         if too_large(projected):
-            if not pack_spans_enabled():
+            # The kill switch prevents introducing compact lists. Existing ones still need repair.
+            if not pack_spans_enabled() and not any(isinstance(f.get('chunk_spans'), str) for f in current):
                 return 'too_large'
             packed = [pack_audio_file(file) for file in projected]
             if not all(matches_projection(file, candidate) for file, candidate in zip(projected, packed, strict=True)):

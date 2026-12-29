@@ -31,9 +31,7 @@ func PlaybackRow(docs *docstore.Store, allows func(docstore.TenantReadTx, string
 			if err != nil || !visible {
 				return err
 			}
-			if err := audiospans.Expand(data); err != nil {
-				return err
-			}
+			audiospans.ForPlayback(data)
 			data["id"] = id
 			row = data
 			return nil

@@ -13,3 +13,4 @@ def test_consumer_scrape_exposes_packing_failures(monkeypatch):
     monkeypatch.setattr(job, 'start_http_server', lambda port, registry: registries.append(registry))
     assert job.main('consume') == 0
     assert registries[0].get_sample_value('omi_playback_span_roundtrip_failures_total') is not None
+    assert registries[0].get_sample_value('omi_go_batch_session_audio_damaged_total') is not None

@@ -146,7 +146,9 @@ def test_consumer_logs_only_safe_rpc_fields_and_reraises(monkeypatch, caplog, me
     }
 
 
-@pytest.mark.parametrize('result', [True, False, None, OSError('private path'), ValueError('private path')])
+@pytest.mark.parametrize(
+    'result', [True, False, None, 'too_large', OSError('private path'), ValueError('private path')]
+)
 def test_consumer_clears_only_observed_marker_and_preserves_request_time(monkeypatch, result, v3_wakes):
     client = consumer_client(monkeypatch)
     ref = MagicMock()

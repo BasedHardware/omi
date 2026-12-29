@@ -1588,6 +1588,7 @@ export interface Conversation {
   apps_results?: Array<AppResult>;
   arrival_at?: string | null;
   audio_files?: Array<AudioFile>;
+  audio_status?: "sound unavailable" | null;
   audio_timeline?: AudioTimelineProvenance | null;
   calendar_event?: CalendarEventLink | null;
   calendar_event_id?: string | null;
@@ -1810,6 +1811,7 @@ export interface ConversationSearchItem {
   apps_results?: Array<AppResult>;
   arrival_at?: string | null;
   audio_files?: Array<AudioFile>;
+  audio_status?: "sound unavailable" | null;
   audio_timeline?: AudioTimelineProvenance | null;
   calendar_event?: CalendarEventLink | null;
   calendar_event_id?: string | null;

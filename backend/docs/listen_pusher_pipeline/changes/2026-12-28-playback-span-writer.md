@@ -9,8 +9,11 @@ Very fragmented recordings can still exceed the limit from the file maps and key
 
 ## Order and rollback
 
-Before setting `PLAYBACK_SPAN_READER_VERSION=z1`, Release must verify the reader change is in the source
-provenance of **every** serving digest. Check all positive Cloud Run traffic revisions, every ready pod's
+The first writer commit is `53e1e9a0e17f53cb9ee8fbad7ef5365bd33b117c`. Every image below, including
+backend, apid and the DSAR image, must include that commit **and** the export and response fixes in
+`3bb96b363a210a5d5ed46c0cc1dfbf48c3ddc66b` plus the damage handling in this change.
+The original dual readers on main cannot safely return or export these lists. Before setting
+`PLAYBACK_SPAN_READER_VERSION=z1`, Release must verify this minimum in every serving digest's provenance. Check all positive Cloud Run traffic revisions, every ready pod's
 imageID and the latest actual job pods, including separate image pins. Check parked workloads before resuming them too.
 
 | Source | Images and entry points to check |
@@ -27,22 +30,31 @@ maintenance jobs have no span decoder in their current paths.
 Drain old replicas and jobs. Check rollback candidates the same way. A desired image, a build or zero
 pods cannot prove that a reader serves. Keep packing off if any path is unknown.
 
-Set `PLAYBACK_PACK_SPANS_ENABLED=false` or remove the version acknowledgement to stop publishing compact lists.
-Keep dual readers for stored rows and card aliases. A pre-reader detail validator may reject compact spans.
-The lookup keys, file boundaries, claims and deletion fields never change. Never downgrade readers below the
-dual-reader release with compact rows outstanding.
+Set `PLAYBACK_SPAN_READER_VERSION=z1` only on writers after the checks above. In Cloud Run include
+backend-sync, its backfill pin and backend-integration (sync saves, projection and repair on open), plus
+any backend revision running these handlers. In `charts/batch-pipeline-worker/templates` include every
+worker variant running projection (`deployment.yaml`), both forms of the saver (`audio-saver.yaml`) and
+the **record-projection-consume** CronJob (`record-projection-rebuild.yaml`). Check each rendered env and
+any ad hoc repair process separately. The consume job has its own env. The sweep and census do not pack.
+The acknowledgement authorizes new packing only. Reading and repairing existing compact lists are unconditional.
+
+Set `PLAYBACK_PACK_SPANS_ENABLED=false` or remove the acknowledgement to stop new packing. A repair can
+still replace an already packed or damaged list with a verified compact list if plain growth is refused.
+Keep dual readers for stored rows and aliases. Do not roll back to a pre-reader image.
 
 ## Repair
 
-Conversation responses and account exports expand packed spans. On a broken entry they keep the words
-and the other files, omit the combined artifact and report `audio_status` as `sound unavailable`.
-The alignment probe checks the public detail response and rejects storage strings. Workerd stops the
-affected recording scan instead of assuming it found silence. The `omi-go-session-audio-damaged` ticket
-counts failed scans, including retries. Stop packing and keep dual readers in place during investigation.
+Responses and account exports expand packed spans. A broken entry leaves the words and healthy files
+readable, drops the dependent combined artifact and reports `audio_status` as `sound unavailable`.
+The Python and Go release checks hold only overlapping pieces of the same capture for a later check.
+Deleted damage does not create a hold. Independent deletion and privacy checks still apply.
 
-For an authorized recording with an absent, damaged or partial list, from the backend runtime run
-`python -c 'import sys; from database.record_projection_rebuild import mark_due; mark_due(*sys.argv[1:])' "$OWNER" "$RECORDING"`
-then let the enabled apply-mode `python scripts/record_projection_rebuild_job.py consume` job consume the marker.
-A previously refused marker can already have been retired. Verify the disposition, full list readback and the
-card wake before declaring recovery. Repair lists existing objects under privacy and revision checks and
-requires no re-upload. There is no automatic historical scan.
+The `omi-go-session-audio-damaged` ticket counts decode failures across readers, including retries.
+Stop new packing and check reader versions. For an authorized affected recording use the backend runtime
+to run `python -c 'import sys; from database.record_projection_rebuild import mark_due; mark_due(*sys.argv[1:])' "$OWNER" "$RECORDING"`.
+Verify that durable debt is enabled and the consume job actually runs, or run
+`python scripts/record_projection_rebuild_job.py consume` in the authorized repair environment.
+It processes a bounded page of due markers. A pre-fix consumer may already have removed the original marker.
+A size refusal or failed write keeps the marker. Check the size limits, saved pieces, privacy fences and
+revision before retrying. A matching recording still owes a card wake, and a failed wake keeps the marker.
+Verify the disposition, decoded list, wake and next release pass. There is no automatic historical scan.

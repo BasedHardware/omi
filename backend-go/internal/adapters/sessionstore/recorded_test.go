@@ -8,6 +8,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -242,10 +243,46 @@ func TestPackedRecordedCoverage(t *testing.T) {
 	if err := store.RegisterAudioEvents(reg); err != nil {
 		t.Fatal(err)
 	}
-	look.damaged = store.observeDamagedAudio
+	const metric = "omi_go_batch_session_audio_damaged_total"
+	before := audioTotals(t, reg)[metric]
 	row.Fields["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{10.1249}, "chunk_spans": "z1:bad"}}
-	if _, err := look.record(row); err == nil {
-		t.Fatal("accepted invalid recording")
+	if stop, err := look.record(row); stop || err != nil {
+		t.Fatal("damaged recording stopped scan", err)
 	}
-	wantAudio(t, reg, map[string]float64{"omi_go_batch_session_audio_damaged_total": 1})
+	wantAudio(t, reg, map[string]float64{metric: before + 1})
+}
+
+func TestDamagedRecordingHoldsOnlyOverlappingAudio(t *testing.T) {
+	f := newCoverFixture(t)
+	for _, start := range []float64{50000, 50100, 50200, 50300} {
+		admitRecording(t, f.Store, "owner", start, 40)
+	}
+	bad := func(at float64) map[string]any {
+		row := recording(at)
+		row["finished_at"] = moment(at + 40)
+		row["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{at}, "chunk_spans": "z1:bad"}}
+		return row
+	}
+	f.conversation("damaged", bad(50000))
+	f.conversation("gone", with(bad(50100), "deleted", true))
+	f.conversation("recorded", recording(50200, span{50200, 50240}))
+	if got := f.release("one", fullCover, false); got.Chunks != 2 || got.Recorded != 1 || got.OverLimit != 1 {
+		t.Fatalf("release = %+v", got)
+	}
+	f.conversation("damaged", recording(50000, span{50000, 50040}))
+	if got := f.release("two", fullCover, false); got.Recorded != 1 || got.OverLimit != 0 {
+		t.Fatalf("after repair = %+v", got)
+	}
+}
+
+func TestDisplayDamageIsMetered(t *testing.T) {
+	var store Store
+	reg := prometheus.NewRegistry()
+	if err := store.RegisterAudioEvents(reg); err != nil {
+		t.Fatal(err)
+	}
+	const name = "omi_go_batch_session_audio_damaged_total"
+	before := audioTotals(t, reg)[name]
+	audiospans.ForDisplay(map[string]any{"audio_files": []any{map[string]any{"chunk_spans": "z1:bad"}}})
+	wantAudio(t, reg, map[string]float64{name: before + 1})
 }

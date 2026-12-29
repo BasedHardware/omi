@@ -105,9 +105,7 @@ func readRow(tx *docstore.Tx, uid, id string) (doc, time.Time, error) {
 	if found || pb.Quarantined(d) {
 		return nil, v, pb.ErrDeleted
 	}
-	if err := audiospans.Expand(d); err != nil {
-		return nil, v, pb.ErrInvalid
-	}
+	audiospans.ForPlayback(d)
 	return d, v, nil
 }
 

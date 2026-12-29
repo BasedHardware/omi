@@ -239,7 +239,7 @@ func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, er
 			return api.ErrStale
 		}
 		if err := audiospans.Expand(m); err != nil {
-			return err
+			return api.ErrNoAudio
 		}
 		src.Files = array(m["audio_files"])
 		src.Version = version

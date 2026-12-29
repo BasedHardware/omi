@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from pydantic import TypeAdapter
 
 from models.conversation import Conversation
+from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration
+from prometheus_client import REGISTRY
 from routers.conversations import SearchConversationsResponse, _compact_page
 from tests.unit.test_playback_spans import FILE, PACKED
 
@@ -33,3 +35,30 @@ def test_damaged_audio_keeps_detail_list_search_and_home():
         assert intact['audio_files'][0]['chunk_spans'] == FILE['chunk_spans']
         assert 'audio_status' not in intact
     assert bad['audio_files'][0]['chunk_spans'] == 'z1:bad'
+
+
+def test_damaged_webhook_and_app_payload():
+    row = Conversation(
+        id='c',
+        created_at=datetime.now(timezone.utc),
+        started_at=None,
+        finished_at=None,
+        structured={},
+        audio_files=[dict(PACKED, chunk_spans='z1:bad')],
+    )
+    assert redact_conversation_for_integration(conversation_to_dict(row))['audio_status'] == 'sound unavailable'
+    assert 'audio_files' not in row.model_dump()
+
+
+def test_display_reader_counts_damage_without_ids():
+    metric = 'omi_go_batch_session_audio_damaged_total'
+    before = REGISTRY.get_sample_value(metric) or 0
+    Conversation(
+        id='c',
+        created_at=datetime.now(timezone.utc),
+        started_at=None,
+        finished_at=None,
+        structured={},
+        audio_files=[dict(PACKED, chunk_spans='z1:bad')],
+    )
+    assert REGISTRY.get_sample_value(metric) == before + 1

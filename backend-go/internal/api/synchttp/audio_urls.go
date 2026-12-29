@@ -64,14 +64,32 @@ func (p AudioPorts) urls(ctx context.Context, c apix.Call, id string, row fields
 			poll = 3000
 		}
 	}
-	entry, err = p.conversationURL(ctx, c, id, row, row["recording_pieces"] != nil)
+	var windows playbackWindows
+	entry, err = p.conversationURL(ctx, c, id, row, &windows)
 	if err != nil {
 		return output{}, err
 	}
 	if entry["status"] == "pending" {
 		poll = 3000
 	}
-	if pieces && entry["status"] != "cached" {
+	if windows.damaged {
+		// Share only the trimmed artifact made from the remaining authorized windows.
+		for _, file := range files {
+			key := plain(file["id"])
+			item := AudioURL{ID: key, Status: "unavailable"}
+			if windows.usable[key] {
+				item.Status = plain(entry["status"])
+				if url := plain(entry["signed_url"]); url != "" {
+					item.URL = &url
+				}
+				if kind := plain(entry["content_type"]); kind != "" {
+					item.ContentType = &kind
+				}
+			}
+			list = append(list, item)
+		}
+		entry = fields{"status": "unavailable"}
+	} else if pieces && entry["status"] != "cached" {
 		for _, file := range files {
 			list = append(list, AudioURL{ID: plain(file["id"]), Status: plain(entry["status"])})
 		}
@@ -98,6 +116,10 @@ func (p AudioPorts) partURLs(ctx context.Context, c apix.Call, id string, files 
 	for _, file := range files {
 		key := plain(file["id"])
 		if key == "" {
+			continue
+		}
+		if damaged(file) {
+			list = append(list, AudioURL{ID: key, Status: "unavailable"})
 			continue
 		}
 		item, retry, err := p.partURL(ctx, c, id, key)
@@ -137,11 +159,20 @@ func (p AudioPorts) partURL(ctx context.Context, c apix.Call, id, key string) (A
 	return item, retry, err
 }
 
-func (p AudioPorts) conversationURL(ctx context.Context, c apix.Call, id string, row fields, pieces bool) (fields, error) {
+func (p AudioPorts) conversationURL(ctx context.Context, c apix.Call, id string, row fields, windows *playbackWindows) (fields, error) {
+	pieces := row["recording_pieces"] != nil
 	var fingerprint string
 	var err error
 	if pieces {
-		fingerprint, err = p.pieceFingerprint(ctx, c, id, row)
+		if len(items(row["recording_pieces"])) == 0 && slices.ContainsFunc(audioFiles(row), damaged) {
+			return fields{"status": "unavailable"}, nil
+		}
+		fingerprint, err = p.pieceFingerprint(ctx, c, id, row, windows)
+		if err == nil && windows.damaged && len(windows.usable) == 0 {
+			return fields{"status": "unavailable"}, nil
+		}
+	} else if slices.ContainsFunc(audioFiles(row), damaged) {
+		return fields{"status": "unavailable"}, nil
 	} else {
 		fingerprint, err = p.fingerprint(row, p.Demand)
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdowner"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/cloudhttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -116,7 +117,9 @@ func listener(cfg playbackwire.MergeConfig, w synchttp.AudioMerge, validate apix
 	}
 	auths := make(apix.Authenticators)
 	auths[apix.AuthInternalOIDC] = auth
-	s, err := apix.New(cfg.Shell, auths, unused{}, unused{}, prometheus.NewRegistry(), clock.System{}, slog.Default())
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(audiospans.Damaged)
+	s, err := apix.New(cfg.Shell, auths, unused{}, unused{}, reg, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}

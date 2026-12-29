@@ -12,12 +12,28 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
+
+// Damaged counts decode failures without identifiers, including repeated reads.
+var Damaged = prometheus.NewCounter(prometheus.CounterOpts{
+	Name: "omi_go_batch_session_audio_damaged_total",
+	Help: "Reads of invalid packed audio spans, including retries.",
+})
 
 var errInvalid = errors.New("invalid packed audio spans")
 
 // File expands one packed file without changing its source map or numeric timestamp types.
 func File(file map[string]any) (map[string]any, error) {
+	out, err := decode(file)
+	if err != nil {
+		Damaged.Inc()
+	}
+	return out, err
+}
+
+func decode(file map[string]any) (map[string]any, error) {
 	value, packed := file["chunk_spans"].(string)
 	if !packed {
 		return file, nil
@@ -57,6 +73,16 @@ func File(file map[string]any) (map[string]any, error) {
 
 // Expand replaces packed files on the given row without mutating shared storage slices.
 func Expand(row map[string]any) error {
+	return expand(row, false)
+}
+
+// ForPlayback keeps damaged files addressable by ID. A string left after expansion
+// denotes unavailable audio and must never authorize signing or building that file.
+func ForPlayback(row map[string]any) {
+	_ = expand(row, true)
+}
+
+func expand(row map[string]any, partial bool) error {
 	files, ok := row["audio_files"].([]any)
 	if !ok {
 		return nil
@@ -70,8 +96,14 @@ func Expand(row map[string]any) error {
 		if _, packed := f["chunk_spans"].(string); !packed {
 			continue
 		}
-		expanded, err := File(f)
+		expanded, err := decode(f)
 		if err != nil {
+			if row["deleted"] != true {
+				Damaged.Inc()
+			}
+			if partial {
+				continue
+			}
 			return err
 		}
 		if out == nil {
@@ -86,7 +118,7 @@ func Expand(row map[string]any) error {
 }
 
 // ForDisplay expands a response without modifying the stored row. Omit only broken
-// files and the artifact that depends on them. Playback authority still uses Expand.
+// files and the artifact that depends on them. Playback routes use ForPlayback to retain IDs.
 func ForDisplay(row map[string]any) map[string]any {
 	files, _ := row["audio_files"].([]any)
 	var out []any

@@ -7,6 +7,7 @@ from typing import Literal
 from prometheus_client import Counter
 
 from config import audio_archive, sync_playback_audio_files
+from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from database import conversations as conversations_db, conversation_tombstones, record_projection_rebuild as jobs
 from database._client import get_firestore_client
 from utils.other import storage, raw_audio_read
@@ -197,7 +198,15 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=Non
             jobs.mark_due(uid, cid)
             return 'deferred'
         payload = [af.model_dump() for af in files]
-        if audio_files_revision(payload) == audio_files_revision(expected):
+        unchanged = audio_files_revision(payload) == audio_files_revision(expected)
+        if unchanged:
+            # The revision covers file IDs and source fingerprints, not their stored span bytes.
+            try:
+                for file in expected:
+                    unpack_audio_file(file)
+            except InvalidPackedSpans:
+                unchanged = False
+        if unchanged:
             if recording:
                 _wake_v3(uid, cid)  # A replay after a lost wake still owes the card its pieces.
             return 'unchanged'

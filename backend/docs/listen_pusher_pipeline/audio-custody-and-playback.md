@@ -264,8 +264,8 @@ The aggregate report and Prometheus gauges expose marker count (saturated at 10,
 `capacity_exceeded` is alertable. `omi_projection_rebuild_pressure_blocked` and the aggregate `pressure_fenced_count`/`pressure_blocked`
 report when producer fences block retirement. Full rebuild refuses a tombstone or absent conversation before discovery, then transactionally
 rechecks privacy/deletion and the prior `audio_files` revision. Only `audio_files` may change; no PCM or audio object is mutated.
-Privacy/generation holds, active producer fences and younger strict raw-validation refusals (`raw_invalid`) retain debt. Successful final
-rebuild or permanent owner revocation clears only the observed marker version. Scope: [phase 5C change
+Holds, active producers, recent raw refusals and size refusals retain debt. [Packed repair](changes/2026-12-28-playback-span-writer.md)
+can replace compact rows with new packing off. Clear only the observed version after the owed wake or permanent revocation. [Phase 5C change
 note](./changes/2026-11-06-durable-projection-debt.md).
 
 A consented mono listen original pack also awaits a coalesced marker write after its immutable media and manifest commit, before releasing

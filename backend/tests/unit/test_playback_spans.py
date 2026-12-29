@@ -3,6 +3,7 @@
 import pytest
 
 from models.audio_file import AudioFile
+from utils.conversations.v3 import audio
 from utils.audio_timeline import validated_chunk_spans
 from utils.conversations.audio_placement import manifest_inventory, prepare_audio_coverage
 from utils.other import storage
@@ -65,3 +66,68 @@ def test_damaged_playback_is_unavailable_not_empty(monkeypatch):
     result = playback.get_audio_signed_urls('u', 'c', damaged)
     assert result['conversation_audio']['status'] == 'unavailable'
     assert result['audio_files'][0]['status'] == 'unavailable'
+
+
+def test_mixed_files_keep_healthy_playback(monkeypatch):
+    files = [dict(PACKED, id='bad', chunk_spans='z1:bad'), PACKED]
+    monkeypatch.setattr(playback, 'is_audio_merge_dispatch_enabled', lambda: True)
+    monkeypatch.setattr(playback, 'get_playback_artifact_signed_url', lambda u, c, key: 'cached-' + key)
+    monkeypatch.setattr(playback, '_conversation_audio_urls_entry', lambda *a: pytest.fail('combined artifact'))
+    urls = playback.get_audio_signed_urls('u', 'c', files)
+    assert [f['status'] for f in urls['audio_files']] == ['unavailable', 'cached']
+    assert urls['conversation_audio']['status'] == 'unavailable'
+    queued = []
+    monkeypatch.setattr(playback, 'enqueue_conversation_audio_merge', lambda u, c, parts, **kw: queued.extend(parts))
+    assert playback.precache_audio_files('u', 'c', files)['audio_file_count'] == 1
+    assert queued == [FILE]
+
+
+def test_damaged_source_cannot_hide_a_claimed_window(monkeypatch):
+    files = [dict(PACKED, id='bad', chunk_spans='z1:bad'), PACKED]
+    owner = {
+        'id': 'c',
+        'audio_files': [dict(FILE, id=f['id'], recording_id='r') for f in files],
+        'recording_pieces': [dict(recording_id='r', audio_file_id=f['id'], start=0, end=1) for f in files],
+    }
+    recording = {'id': 'r', 'recording': True, 'claims': [{'conversation_id': 'c'}], 'audio_files': files}
+    monkeypatch.setattr(audio.conversations_db, 'get_conversation', lambda u, c: owner if c == 'c' else recording)
+    monkeypatch.setattr(audio, 'audio_allowed', lambda *a, **kw: True)
+    monkeypatch.setattr(audio, 'playback_origin', lambda *a: 10)
+    snap = audio.playback_snapshot('u', owner)
+    bad, good = snap['_v3_playback_parts']
+    assert bad['damaged'] and 'source' not in bad
+    assert good['source'] == FILE and good['intervals'] == [(0, 1)]
+
+    def sign_trimmed(u, c, files, snapshot):
+        assert [p['source']['id'] for p in snapshot['_v3_playback_parts'] if 'source' in p] == ['f']
+        return {'status': 'cached', 'signed_url': 'https://storage.googleapis.com/trimmed'}
+
+    monkeypatch.setattr(playback, '_conversation_audio_urls_entry', sign_trimmed)
+    urls = playback.get_audio_signed_urls('u', 'c', owner['audio_files'], owner)
+    assert [f['status'] for f in urls['audio_files']] == ['unavailable', 'cached']
+    assert urls['audio_files'][1]['signed_url'].endswith('/trimmed')
+    assert urls['conversation_audio']['status'] == 'unavailable'
+
+
+@pytest.mark.parametrize('pieces', [None, []])
+def test_broken_alias_without_windows_is_unavailable(monkeypatch, pieces):
+    files = [dict(PACKED, recording_id='r', chunk_spans='z1:bad')]
+    owner = {'id': 'c', 'recording_pieces': pieces, 'audio_files': files}
+    monkeypatch.setattr(audio.conversations_db, 'get_conversation', lambda *_: owner)
+    monkeypatch.setattr(audio, 'audio_allowed', lambda *a, **kw: True)
+    monkeypatch.setattr(playback, 'get_conversation_playback_unavailable_fingerprint', lambda *_: None)
+    monkeypatch.setattr(playback, 'enqueue_conversation_artifact_build', lambda *a, **kw: pytest.fail('no windows'))
+    urls = playback.get_audio_signed_urls('u', 'c', files, owner)
+    assert urls['audio_files'][0]['status'] == urls['conversation_audio']['status'] == 'unavailable'
+
+
+def test_damaged_download_refuses_even_a_cached_file(monkeypatch):
+    def cached(*args, **kwargs):
+        pytest.fail('attempted to serve damaged file')
+
+    monkeypatch.setattr(playback, 'is_audio_merge_dispatch_enabled', lambda: True)
+    monkeypatch.setattr(playback, '_get_artifact_download_payload', cached)
+    response = playback.download_audio_file_response(
+        'u', 'c', 'f', dict(PACKED, chunk_spans='z1:bad'), playback.Request({'type': 'http'}), 'wav'
+    )
+    assert response.status_code == 202 and b'unavailable' in response.body

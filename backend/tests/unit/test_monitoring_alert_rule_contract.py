@@ -1368,7 +1368,6 @@ EXTERNAL_ALERT_METRICS = {
     "omi_go_batch_gpu_handover_total": "backend-go/internal/adapters/sessionstore/routes.go",
     "omi_go_batch_route_chunks_total": "backend-go/internal/adapters/sessionstore/routes.go",
     "omi_go_batch_route_oldest_runnable_age_seconds": "backend-go/cmd/workerd/session_routes.go",
-    "omi_go_batch_session_audio_damaged_total": "backend-go/internal/adapters/sessionstore/audio_events.go",
     "omi_go_batch_session_audio_oldest_owed_seconds": "backend-go/cmd/workerd/session_audio.go",
     "omi_go_batch_session_audio_unmarked": "backend-go/cmd/workerd/playback_sample.go",
     "omi_go_batch_session_audio_expiring": "backend-go/cmd/workerd/playback_sample.go",

@@ -535,7 +535,11 @@ def serialize_datetimes(obj: Any) -> Any:
 
 def conversation_to_dict(conversation: Conversation) -> Dict[str, Any]:
     """Convert a Conversation to a JSON-safe dict with ISO datetime strings."""
-    return _strip_match_scores(serialize_datetimes(conversation.model_dump()))
+    payload = conversation.model_dump()
+    # Storage-mode dumps omit incomplete lists. Preserve the reason at both integration sinks.
+    if conversation.audio_status is not None:
+        payload['audio_status'] = conversation.audio_status
+    return _strip_match_scores(serialize_datetimes(payload))
 
 
 # Allowlisted citation-card fields. A denylist cannot protect a field added
