@@ -100,7 +100,7 @@ from utils.batch_pipeline.source_audio import (
     batch_timing_store,
 )
 from utils.batch_pipeline.record_drain_page import select_records
-from utils.batch_pipeline.record_barrier import precheck_fragment_tail, validate_record_tail
+from utils.batch_pipeline.record_barrier import precheck_fragment_tail, tail_refusal_fingerprint, validate_record_tail
 from utils.batch_pipeline.record_tail_refusal import listed_end, tail_labels
 from utils.batch_pipeline.record_wal_source import attest
 from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
@@ -216,35 +216,8 @@ def _attempt_reason(error):
     return 'other'
 
 
-def _tail_refusal_fingerprint(chunks, *finishes) -> str | None:
-    """Every input of the tail proof: listed objects, both Finish clocks and the running proof code.
-
-    The serving revision gives each row one fresh walk per deploy, so a decoder or
-    tail-proof change is never hidden behind refusals counted by older code.
-    """
-    release = runtime_revision()
-    if release == 'unknown':
-        return None
-    # A metadata-only sample rate correction changes decoded duration without
-    # changing the object generation. Unversioned walks cannot count as proof.
-    for chunk in chunks:
-        for version in (chunk.get('generation'), chunk.get('metageneration')):
-            if type(version) is not int or version <= 0:
-                return None
-    identity = [
-        [
-            chunk.get('bucket'),
-            chunk.get('path'),
-            chunk.get('generation'),
-            chunk.get('metageneration'),
-            chunk.get('size'),
-            chunk.get('timestamp'),
-            chunk.get('raw_offset_samples'),
-            (chunk.get('span') or {}).get('samples'),
-        ]
-        for chunk in chunks
-    ]
-    return hashlib.sha256(json.dumps([identity, finishes, release], default=str).encode()).hexdigest()
+def _tail_refusal_fingerprint(chunks, *finishes):
+    return tail_refusal_fingerprint(runtime_revision(), chunks, *finishes)
 
 
 def _tail_tagged(error, fingerprint, labels=None):
@@ -981,8 +954,6 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         store, artifacts, seed, row.get('language'), subscription_out=subscription
     )
     tier = vendor_tier(subscription)
-    # These read hints belong to the encrypted worker manifest. Keep the
-    # walker output for operator plans and partial continuations stable.
     # The hint is snapshot-owned, like the binding; the fresh barrier owns Finish intent and duration.
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
@@ -995,8 +966,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal))
     )
     if direct:
-        # Keep the strict raw-gap listing above until the partial coordinator
-        # moves. No Python source downloads or WAV assembly on this path.
+        # Keep strict gap discovery for the Python partial coordinator.
         _admission_stage.set('native')
         go_outcome = await go_native_record.route(
             store,

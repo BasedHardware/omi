@@ -2208,12 +2208,7 @@ def declared_drains(external_record, monkeypatch):
     monkeypatch.setattr(live, 'read_reference', lambda client, ref, *a, **k: reader()(ref))
     monkeypatch.setattr(live, 'admit_record_units', lambda *a, **k: pytest.fail('Python admission reached'))
 
-    def retained(*args, **kwargs):
-        yield from units()
-        if store.rows[TARGET]['record_upload_revision'] == 4:
-            yield (102.25, 0.5, [ref(SOURCE_B, 'b', 0, 0, 8000)])
-
-    monkeypatch.setattr(live, 'retained_record_units', retained)
+    monkeypatch.setattr(live, 'retained_record_units', lambda *a, **kw: pytest.fail('Python decoded retained audio'))
     run = SimpleNamespace(
         store=store, hourly=hourly, monthly=monthly, fair_use=fair_use, posts=[], polls=0, now=SEALED.timestamp()
     )
@@ -2235,9 +2230,18 @@ def declared_drains(external_record, monkeypatch):
                     'status': 'completed' if status == 'refused' else status,
                     'speech_seconds': 1.1,
                 }
+            wire = json.loads(body)
+            source = wire['record_source']
+            revision = source['revision']
+            if source.get('prepare'):
+                return {
+                    'chunk_keys': [hashlib.sha256(str(revision).encode()).hexdigest()],
+                    'record_ranges': [{'start': 100, 'end': 102, 'revision': revision}],
+                }
             if status == 'refused':
                 raise GoAdmissionRefused('403')
-            return workerd(run.posts)(method, path, uid, body)
+            run.posts.append(wire)
+            return {'version': 1, 'disposition': 'accepted', 'upload_id': go_session.upload_handle(wire['chunk_keys'])}
 
         monkeypatch.setattr(go_session, '_call', call)
         asyncio.run(live.drain_recordings(store))
