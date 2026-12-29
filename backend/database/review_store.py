@@ -81,23 +81,11 @@ def require_enabled(uid: str | None = None) -> None:
         raise ReviewConflict('review_surface_disabled')
 
 
-def question_owner(item: dict, source: dict, *, pending: bool = False) -> str | None:
+def question_owner(item: dict, source: dict) -> str | None:
     """Use structured references only. Never infer the owner from a quote or title."""
     records = source.get('records') or {}
     has_conversation = any(key.startswith('conversations/') for key in records)
-    if pending and item['kind'] == 'agent_proposal' and not item.get('source_ref') and has_conversation:
-        if len(records) != 1 or source.get('auxiliary'):
-            return None
-        record_path, snapshot = next(iter(records.items()))
-        cid = record_path.removeprefix('conversations/')
-        if not isinstance(snapshot, dict) or snapshot.get('id') != cid:
-            return None
-        proposal = item.get('agent_proposal') or {}
-        edit = proposal.get('edit') or proposal.get('vocabulary') or {}
-        refs = [edit.get('target'), edit.get('other'), *(edit.get('evidence') or [])]
-        if any(base_ref(ref) != record_path for ref in refs if ref):
-            return None
-    elif item['kind'] == 'speaker':
+    if item['kind'] == 'speaker':
         cid = item['speaker']['conversation_id']
         if source.get('conversation_id') != cid:
             return None
@@ -159,7 +147,7 @@ def enqueue_review_proposal(
         from database.dream_effect_fence import assert_active
 
         assert_active(uid, tx)
-        cid = question_owner(item.model_dump(mode='python'), source or {}, pending=True)
+        cid = question_owner(item.model_dump(mode='python'), source or {})
         if cid and linked_deleted_in(tx, user(uid), cid):
             return 'suppressed'
         budget = (budget_ref.get(transaction=tx).to_dict() or {}) if is_agent or dream_run_id else {}
