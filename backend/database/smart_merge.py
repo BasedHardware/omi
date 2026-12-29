@@ -68,7 +68,9 @@ _CONVERSATIONS = 'conversations'
 _ALL_STATUSES = ('in_progress', 'processing', 'merging', 'completed', 'failed')
 # Metadata only: the predecessor's transcript is read separately, and only for
 # the one row that can become the survivor.
+_SPAN_FIELDS = ('deleted_spans', 'send_blocked_spans')
 _PRECEDING_FIELDS = (
+    *_SPAN_FIELDS,
     'id',
     'created_at',
     'started_at',
@@ -121,6 +123,14 @@ class AbsorbResult:
 
 
 _UNSET = object()
+
+
+def has_removed_parts(row: Mapping[str, Any]) -> bool:
+    for field in _SPAN_FIELDS:
+        spans = row.get(field)
+        if spans is not None and (not isinstance(spans, list) or spans):
+            return True
+    return False
 
 
 def _collection(client: Any, uid: str) -> Any:
@@ -406,6 +416,8 @@ def absorb_conversation(
             return AbsorbResult('rejected', 'conversation_not_eligible')
         if not survivor_raw or survivor_raw.get('deleted'):
             return AbsorbResult('rejected', 'survivor_changed')
+        if has_removed_parts(donor_raw) or has_removed_parts(survivor_raw):
+            return AbsorbResult('rejected', 'removed_parts_write')
         # The user's deletion can precede the row's own ``deleted``: neither side of a deleted pair moves.
         for cid, reason in ((donor_id, 'conversation_not_eligible'), (survivor_id, 'survivor_changed')):
             try:
@@ -439,6 +451,8 @@ def absorb_conversation(
                 ancestor_id: collection.document(ancestor_id).get(transaction=transaction).to_dict()
                 for ancestor_id in union_ancestors
             }
+            if any(row and has_removed_parts(row) for row in ancestor_rows.values()):
+                return AbsorbResult('rejected', 'removed_parts_write')
             if any(has_retained_custody(row) or has_device_original(row) for row in ancestor_rows.values()):
                 return AbsorbResult('rejected', 'conversation_not_eligible')
         else:
@@ -462,6 +476,8 @@ def absorb_conversation(
                     else collection.document(last_fragment_id).get(transaction=transaction).to_dict()
                 )
                 if fragment_raw is not None:
+                    if has_removed_parts(fragment_raw):
+                        return AbsorbResult('rejected', 'removed_parts_write')
                     try:
                         fragment_row, fragment_segments = _decode_row(uid, dict(fragment_raw, id=last_fragment_id))
                     except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):

@@ -2767,6 +2767,7 @@ def get_conversation(
     include_transcript_decode_status: bool | Callable[[dict], bool] = False,
     source_snapshot: 'firestore.DocumentSnapshot | None' = None,
     defer_home_title: bool = False,
+    omit_transcript_if: Callable[[dict], bool] | None = None,
 ):
     data = _get_conversation_with_photos(
         uid,
@@ -2776,6 +2777,9 @@ def get_conversation(
         include_transcript_decode_status=include_transcript_decode_status,
         source_snapshot=source_snapshot,
     )
+    if data and omit_transcript_if and omit_transcript_if(data):
+        # Decide from the same snapshot before resolving a transcript pointer or decoding speech.
+        data.pop('transcript_segments', None)
     return prepare_conversation_for_read(data, uid, defer_home_title=defer_home_title)
 
 
