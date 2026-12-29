@@ -33,11 +33,11 @@ from llm_gateway.gateway.request_context import request_id_for
 from llm_gateway.gateway.resolver import ResolvedSystemOneRoute, resolve_systemone_route
 from llm_gateway.gateway.schemas import RouteServingClass
 from llm_gateway.routers.dependencies import get_gateway_config, get_provider_registry
-from llm_gateway.routers.openai_compatible import (
-    _accounting_context,  # pyright: ignore[reportPrivateUsage]
-    _error_response,  # pyright: ignore[reportPrivateUsage]
-    _request_json,  # pyright: ignore[reportPrivateUsage]
-    _resolve_credentials,  # pyright: ignore[reportPrivateUsage]
+from llm_gateway.routers.openai_common import (
+    accounting_context as _accounting_context,
+    error_response as _error_response,
+    request_json as _request_json,
+    resolve_credentials as _resolve_credentials,
 )
 
 router = APIRouter()
