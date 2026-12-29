@@ -10,6 +10,8 @@ struct bt_conn;
 void button_audio_frame(struct bt_conn *conn, uint32_t frame, bool sent, uint16_t next_packet);
 int button_init();
 void activate_button_work();
+void button_poll(void);
+uint32_t button_last_press_ms(void);
 void register_button_service();
 void turnoff_all(void);
 void turnoff_critical(void);

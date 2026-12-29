@@ -96,6 +96,7 @@ static int64_t now;
 static int api_error;
 static unsigned fast_calls;
 static unsigned steady_calls;
+static unsigned responsive_calls;
 
 static void ignore_log(const char *format, ...)
 {
@@ -151,14 +152,21 @@ static int bt_conn_get_info(struct bt_conn *conn, struct bt_conn_info *info)
 static int bt_conn_le_param_update(struct bt_conn *conn, const struct bt_le_conn_param *param)
 {
     assert(connection_lock == 0 && conn->refs != 0);
-    assert(param->latency == 0 && param->timeout == 600);
+    assert(param->timeout == 600);
     assert(param->interval_max * 1250U * (param->latency + 1U) * 3U < param->timeout * 10000U);
+    /* Apple: interval max * (latency + 1) at most 2 s. */
+    assert(param->interval_max * 1250U * (param->latency + 1U) <= 2000000U);
     if (param->interval_min == 12) {
-        assert(param->interval_max == 12);
+        assert(param->interval_max == 12 && param->latency == 0);
         fast_calls++;
     } else {
         assert(param->interval_min == 36 && param->interval_max == 48);
-        steady_calls++;
+        if (param->latency == 0) {
+            responsive_calls++;
+        } else {
+            assert(param->latency == 4);
+            steady_calls++;
+        }
     }
     return api_error;
 }
@@ -176,10 +184,17 @@ static void run_until(int64_t until)
     now = until;
 }
 
+/* A link the central accepted: bulk sync skips no events, the steady profile does. */
+static void set_interval(struct bt_conn *conn, uint16_t interval)
+{
+    conn->info.le.interval = interval;
+    conn->info.le.latency = interval == 12 ? 0 : 4;
+}
+
 int main(void)
 {
     struct bt_conn a = {.info = {BT_CONN_STATE_CONNECTED, {24, 0, 400}}};
-    struct bt_conn b = {.info = {BT_CONN_STATE_CONNECTED, {40, 0, 600}}};
+    struct bt_conn b = {.info = {BT_CONN_STATE_CONNECTED, {40, 4, 600}}};
 
     current_connection = &a;
     conn_params_start();
@@ -189,7 +204,7 @@ int main(void)
     run_until(5000);
     assert(fast_calls == 0 && steady_calls == 1);
 
-    a.info.le.interval = 48;
+    set_interval(&a, 48);
     a.info.le.timeout = 600;
     conn_params_changed(&a);
     run_until(7000);
@@ -201,14 +216,14 @@ int main(void)
     assert(fast_calls == 1 && steady_calls == 1);
     transport_set_bulk_sync(&a, false);
     run_until(7000);
-    a.info.le.interval = 12;
+    set_interval(&a, 12);
     conn_params_changed(&a);
     run_until(7000);
     assert(fast_calls == 1 && steady_calls == 2);
 
     /* A busy or silent central cannot trigger unbounded retries. Each new
      * profile gets an initial proposal without replenishing the retry budget. */
-    a.info.le.interval = 48;
+    set_interval(&a, 48);
     transport_set_bulk_sync(&a, true);
     api_error = -EBUSY;
     run_until(20000);
@@ -218,10 +233,10 @@ int main(void)
         run_until(20000);
     }
     assert(fast_calls == 5);
-    a.info.le.interval = 12;
+    set_interval(&a, 12);
     conn_params_changed(&a);
     run_until(20000);
-    a.info.le.interval = 48;
+    set_interval(&a, 48);
     conn_params_changed(&a);
     run_until(20000);
     assert(fast_calls == 5); /* A transient accepted interval does not refill retries. */
@@ -231,7 +246,7 @@ int main(void)
     run_until(25000);
     assert(fast_calls == 6);
     transport_set_bulk_sync(&a, false);
-    a.info.le.interval = 12;
+    set_interval(&a, 12);
     run_until(40000);
     assert(steady_calls == 3);
 
@@ -253,7 +268,33 @@ int main(void)
     run_until(55000);
     assert(fast_calls == 10 && steady_calls == 3 && a.refs == 0 && b.refs == 0);
 
-    puts("PASS steady and bulk profiles, late acceptance, refusal limits, and disconnect reset");
+    /* A firmware upload turns skipped events off, and quiet turns them back on. */
+    transport_expect_phone_writes(); /* no link: ignored */
+    struct bt_conn c = {.info = {BT_CONN_STATE_CONNECTED, {48, 4, 600}}};
+    api_error = 0;
+    current_connection = &c;
+    conn_params_start();
+    run_until(61000);
+    assert(steady_calls == 3 && responsive_calls == 0);
+    for (int64_t t = 61000; t < 91000; t += 100) {
+        transport_expect_phone_writes();
+        run_until(t + 100);
+        if (responsive_calls == 1 && c.info.le.latency != 0) {
+            c.info.le.latency = 0;
+            conn_params_changed(&c);
+        }
+    }
+    assert(responsive_calls == 1 && steady_calls == 3);
+    run_until(100000);
+    assert(steady_calls == 3);
+    run_until(101000);
+    assert(steady_calls == 4 && responsive_calls == 1);
+    c.info.le.latency = 4;
+    conn_params_changed(&c);
+    run_until(130000);
+    assert(steady_calls == 4 && responsive_calls == 1 && c.refs == 0);
+
+    puts("PASS steady, bulk and upload profiles, late acceptance, refusal limits, and disconnect reset");
     return 0;
 }
 #endif

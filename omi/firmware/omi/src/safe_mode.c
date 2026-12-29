@@ -438,6 +438,9 @@ static enum mgmt_cb_return dfu_event(uint32_t event,
             return MGMT_CB_ERROR_RC;
         }
         image0_upload = app && check->req->image == 0;
+#ifndef OMI_SAFE_MODE_HOST
+        transport_expect_phone_writes();
+#endif
     } else if (event == MGMT_EVT_OP_IMG_MGMT_DFU_STOPPED) {
         image0_upload = false;
     } else if (event == MGMT_EVT_OP_IMG_MGMT_DFU_PENDING) {

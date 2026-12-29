@@ -642,6 +642,17 @@ static const struct bt_data bt_ad[] = {
     BT_DATA(BT_DATA_UUID128_ALL, audio_service_uuid.val, sizeof(audio_service_uuid.val)),
 };
 
+/* Advertise fast for a few minutes after boot or a disconnect, when a phone is
+ * likely to come back, then slow down for as long as nobody connects. */
+#define ADV_FAST_PERIOD_MS (3 * 60 * 1000)
+#define ADV_RESTART_DELAY_MS 100
+#define ADV_START_RETRY_MS 1000
+#define ADV_SLOW_INTERVAL 510 /* 318.75 ms, one of the intervals Apple recommends */
+static const struct bt_le_adv_param *const adv_params_fast = BT_LE_ADV_CONN;
+static const struct bt_le_adv_param *const adv_params_slow =
+    BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONNECTABLE, ADV_SLOW_INTERVAL, ADV_SLOW_INTERVAL, NULL);
+static const struct bt_le_adv_param *adv_params = BT_LE_ADV_CONN;
+
 /* BLE RX publishes only pending bytes. HCI calls consume a worker-local snapshot. */
 static char adv_device_name[MAX_DEVICE_NAME_LEN] = CONFIG_BT_DEVICE_NAME;
 /* Initialized once at boot, before advertising or accepting a rename. */
@@ -689,7 +700,7 @@ static int apply_advertising_name(bool start)
 #endif
     int result;
     if (start) {
-        result = bt_le_adv_start(BT_LE_ADV_CONN, bt_ad, ARRAY_SIZE(bt_ad), scan_response, ARRAY_SIZE(scan_response));
+        result = bt_le_adv_start(adv_params, bt_ad, ARRAY_SIZE(bt_ad), scan_response, ARRAY_SIZE(scan_response));
     } else {
         result = bt_le_adv_update_data(bt_ad, ARRAY_SIZE(bt_ad), scan_response, ARRAY_SIZE(scan_response));
     }
@@ -763,6 +774,47 @@ static void advertising_name_disconnected(void)
 //
 // State and Characteristics
 //
+
+/* Advertising interval. Runs on the system workqueue, like the name update. */
+static bool adv_want_slow;
+static void adv_interval_work_handler(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(adv_interval_work, adv_interval_work_handler);
+
+static void adv_interval_work_handler(struct k_work *work)
+{
+    ARG_UNUSED(work);
+    if (atomic_get(&pusher_stop_flag) || current_connection != NULL) {
+        return;
+    }
+    adv_params = adv_want_slow ? adv_params_slow : adv_params_fast;
+    /* The stack only takes a new interval through a restart. A phone that connects
+     * in between keeps its link, and the new interval applies after it leaves. */
+    int err = bt_le_adv_stop();
+    if (!err) {
+        err = apply_advertising_name(true);
+    }
+    if (err) {
+        LOG_WRN("Advertising restart failed (err %d), retrying", err);
+        k_work_reschedule(&adv_interval_work, K_MSEC(ADV_START_RETRY_MS));
+        return;
+    }
+    if (!adv_want_slow) {
+        adv_want_slow = true;
+        k_work_reschedule(&adv_interval_work, K_MSEC(ADV_FAST_PERIOD_MS));
+    }
+}
+
+static void adv_interval_connected(void)
+{
+    (void) k_work_cancel_delayable(&adv_interval_work);
+}
+
+static void adv_interval_disconnected(void)
+{
+    /* The stack resumes with the last interval right after this callback. */
+    adv_want_slow = adv_params != adv_params_slow;
+    k_work_reschedule(&adv_interval_work, K_MSEC(adv_want_slow ? ADV_FAST_PERIOD_MS : ADV_RESTART_DELAY_MS));
+}
 
 static void audio_ccc_config_changed_handler(const struct bt_gatt_attr *attr, uint16_t value)
 {
@@ -1134,6 +1186,7 @@ void broadcast_battery_level(struct k_work *work_item)
  * the workqueue and never gate live audio or the storage transfer. */
 #define CONN_PARAM_MAX_RETRIES 3U
 #define CONN_PARAM_RETRY_DELAY_MS 2000
+#define CONN_RESPONSIVE_HOLD_MS 10000
 
 static const struct bt_le_conn_param steady_conn_params = {
     .interval_min = CONFIG_BT_PERIPHERAL_PREF_MIN_INT,
@@ -1142,16 +1195,25 @@ static const struct bt_le_conn_param steady_conn_params = {
     .timeout = CONFIG_BT_PERIPHERAL_PREF_TIMEOUT,
 };
 
+/* Same interval without skipped events, while the phone sends a lot to us. */
+static const struct bt_le_conn_param responsive_conn_params = {
+    .interval_min = CONFIG_BT_PERIPHERAL_PREF_MIN_INT,
+    .interval_max = CONFIG_BT_PERIPHERAL_PREF_MAX_INT,
+    .latency = 0,
+    .timeout = CONFIG_BT_PERIPHERAL_PREF_TIMEOUT,
+};
+
 static const struct bt_le_conn_param fast_conn_params = {
     .interval_min = 12,
     .interval_max = 12,
-    .latency = CONFIG_BT_PERIPHERAL_PREF_LATENCY,
+    .latency = 0,
     .timeout = CONFIG_BT_PERIPHERAL_PREF_TIMEOUT,
 };
 
 /* Guarded by connection_lock, alongside the single current connection. */
 static struct {
     int64_t ready_at;
+    int64_t responsive_until; /* 0: skipped events allowed */
     bool bulk_sync;
     bool requested;
     uint8_t retries;
@@ -1163,6 +1225,7 @@ K_WORK_DELAYABLE_DEFINE(conn_param_work, conn_param_work_handler);
 static void conn_params_start(void)
 {
     conn_params.bulk_sync = false;
+    conn_params.responsive_until = 0;
     conn_params.requested = false;
     conn_params.retries = 0;
     /* Let Zephyr's peripheral update timer expire before submitting requests.
@@ -1184,6 +1247,23 @@ void transport_set_bulk_sync(struct bt_conn *conn, bool active)
         conn_params.bulk_sync = active;
         conn_params.requested = false;
         k_work_reschedule(&conn_param_work, K_NO_WAIT);
+    }
+    k_spin_unlock(&connection_lock, key);
+}
+
+/* The pendant normally skips idle connection events, which delays every write
+ * from the phone. A firmware upload is thousands of writes: call this for each
+ * chunk and the link answers every event until the upload has been quiet for a while. */
+void transport_expect_phone_writes(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+
+    if (current_connection != NULL) {
+        if (conn_params.responsive_until == 0) {
+            conn_params.requested = false;
+            k_work_reschedule(&conn_param_work, K_NO_WAIT);
+        }
+        conn_params.responsive_until = k_uptime_get() + CONN_RESPONSIVE_HOLD_MS;
     }
     k_spin_unlock(&connection_lock, key);
 }
@@ -1210,9 +1290,19 @@ static const struct bt_le_conn_param *conn_params_request(struct bt_conn *conn, 
         return NULL;
     }
 
-    const struct bt_le_conn_param *target = conn_params.bulk_sync ? &fast_conn_params : &steady_conn_params;
+    int64_t responsive_ms = conn_params.responsive_until - k_uptime_get();
+    if (conn_params.responsive_until != 0 && responsive_ms <= 0) {
+        conn_params.responsive_until = 0;
+        conn_params.requested = false;
+    }
+    const struct bt_le_conn_param *target = conn_params.bulk_sync               ? &fast_conn_params
+                                            : conn_params.responsive_until != 0 ? &responsive_conn_params
+                                                                                : &steady_conn_params;
     if (info->le.interval >= target->interval_min && info->le.interval <= target->interval_max &&
         info->le.latency == target->latency && info->le.timeout == target->timeout) {
+        if (conn_params.responsive_until != 0) {
+            k_work_schedule(&conn_param_work, K_MSEC(responsive_ms));
+        }
         return NULL;
     }
     if (conn_params.requested) {
@@ -1245,7 +1335,10 @@ static void conn_param_work_handler(struct k_work *work)
         k_spin_unlock(&connection_lock, key);
 
         if (target != NULL) {
-            LOG_INF("Requesting %s connection parameters", target == &fast_conn_params ? "bulk" : "steady");
+            LOG_INF("Requesting %s connection parameters",
+                    target == &fast_conn_params ? "bulk"
+                    : target->latency == 0      ? "responsive"
+                                                : "steady");
             int err = bt_conn_le_param_update(conn, target);
             if (err != 0) {
                 LOG_WRN("Connection parameter request failed (err %d)", err);
@@ -1390,6 +1483,7 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
     sd_notify_ble_state(true);
 #endif
 
+    adv_interval_connected();
     LOG_INF("Transport connected");
 
     // Log initial connection parameters
@@ -1503,6 +1597,7 @@ static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
 
     /* Start the retry window after callback cleanup, just before host resume. */
     advertising_name_disconnected();
+    adv_interval_disconnected();
 }
 
 static bool _le_param_req(struct bt_conn *conn, struct bt_le_conn_param *param)
@@ -2111,13 +2206,23 @@ void transport_flush_storage_pack(void)
 #endif
 }
 
+/* The short wait only serves the idle flush of a partly filled record. */
+static k_timeout_t pusher_idle_wait(void)
+{
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+    return live_pack_ready && live_pack.offset > 0U ? K_MSEC(200) : K_SECONDS(1);
+#else
+    return K_SECONDS(1);
+#endif
+}
+
 void pusher(void)
 {
     k_msleep(500);
     omi_wdog_supervisor_register(OMI_WDOG_SUBSYS_PUSHER, 20000U);
     while (!atomic_get(&pusher_stop_flag)) {
         omi_wdog_supervisor_beat(OMI_WDOG_SUBSYS_PUSHER);
-        k_sem_take(&tx_queue_sem, K_MSEC(200));
+        k_sem_take(&tx_queue_sem, pusher_idle_wait());
         omi_wdog_supervisor_beat(OMI_WDOG_SUBSYS_PUSHER);
         if (atomic_get(&pusher_stop_flag)) {
             break;
@@ -2300,6 +2405,7 @@ int transport_off()
 #endif
     (void) k_work_cancel_delayable(&mtu_recheck_work);
     (void) k_work_cancel_delayable(&adv_name_update_work);
+    (void) k_work_cancel_delayable(&adv_interval_work);
 
     // Stop pusher thread when transport is turned off
     atomic_set(&pusher_stop_flag, 1);
@@ -2520,7 +2626,10 @@ int transport_start()
     if (err) {
         LOG_ERR("Transport advertising failed to start (err %d), continuing without BLE", err);
         // Non-fatal: continue with pusher and ring buffer so offline recording works
+        k_work_reschedule(&adv_interval_work, K_MSEC(ADV_START_RETRY_MS));
     } else {
+        adv_want_slow = true;
+        k_work_reschedule(&adv_interval_work, K_MSEC(ADV_FAST_PERIOD_MS));
         advertising_started = true;
         {
             k_spinlock_key_t key = k_spin_lock(&link_tx_lock);

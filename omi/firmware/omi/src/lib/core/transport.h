@@ -44,6 +44,7 @@ struct bt_conn *get_current_connection();
 
 struct bt_conn *get_current_connection_ref(void);
 void transport_set_bulk_sync(struct bt_conn *conn, bool active);
+void transport_expect_phone_writes(void);
 bool transport_audio_streaming(struct bt_conn *conn);
 
 /**

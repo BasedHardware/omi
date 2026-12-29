@@ -74,11 +74,13 @@ static const struct gpio_dt_spec usr_btn = GPIO_DT_SPEC_GET_OR(DT_NODELABEL(usr_
 
 static atomic_t was_pressed = ATOMIC_INIT(0);
 static atomic_t button_initialized = ATOMIC_INIT(0);
+static atomic_t last_press_ms = ATOMIC_INIT(0); /* uptime of the last press, low 32 bits */
 static struct omi_button_fsm button_gesture_fsm;
 
 // Using GPIO callback due to the lower priority of the input subsystem vs. storage.c's thread that prevents the
 // callback from working properly.
-#define BUTTON_CHECK_INTERVAL 40 // 0.04 seconds, 25 Hz
+#define BUTTON_CHECK_INTERVAL 40 // 0.04 seconds, 25 Hz, only while a gesture is in progress
+#define BUTTON_WAKE_DELAY 10     // first sample after an edge, lets the contact settle
 
 void check_button_level(struct k_work *work_item);
 
@@ -298,6 +300,9 @@ void check_button_level(struct k_work *work_item)
      * so a missed release interrupt can never trigger an accidental power-off. */
     bool pressed = (gpio_pin_get_dt(&usr_btn) == 1);
     atomic_set(&was_pressed, pressed ? 1 : 0);
+    if (pressed) {
+        atomic_set(&last_press_ms, (atomic_val_t) k_uptime_get_32());
+    }
 
     enum omi_button_fsm_event ev = omi_button_fsm_step(&button_gesture_fsm, pressed, k_uptime_get());
 
@@ -327,7 +332,24 @@ void check_button_level(struct k_work *work_item)
         break;
     }
 
-    k_work_reschedule(&button_work, K_MSEC(BUTTON_CHECK_INTERVAL));
+    /* Nothing pressed and no gesture open: sleep until the next edge. The edge
+     * interrupt queues this work even while it is still running. */
+    if (pressed || button_gesture_fsm.state != OMI_BTN_IDLE) {
+        k_work_reschedule(&button_work, K_MSEC(BUTTON_CHECK_INTERVAL));
+    }
+}
+
+/* Called once a second from main: a lost edge must not leave the button dead. */
+void button_poll(void)
+{
+    if (!is_off && atomic_get(&button_initialized) && gpio_pin_get_dt(&usr_btn) == 1) {
+        k_work_schedule(&button_work, K_NO_WAIT);
+    }
+}
+
+uint32_t button_last_press_ms(void)
+{
+    return (uint32_t) atomic_get(&last_press_ms);
 }
 
 static ssize_t button_data_read_characteristic(struct bt_conn *conn,
@@ -350,6 +372,10 @@ static void button_gpio_callback(const struct device *dev, struct gpio_callback 
     ARG_UNUSED(pins);
     bool pressed = (gpio_pin_get_dt(&usr_btn) == 1);
     atomic_set(&was_pressed, pressed ? 1 : 0);
+    if (!is_off) {
+        /* No-op while a gesture is already being sampled. */
+        k_work_schedule(&button_work, K_MSEC(BUTTON_WAKE_DELAY));
+    }
     LOG_INF("Button %s (GPIO callback)", pressed ? "pressed" : "released");
 }
 

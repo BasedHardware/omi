@@ -209,6 +209,11 @@ static const struct gpio_dt_spec sd_en = GPIO_DT_SPEC_GET_OR(DT_NODELABEL(sdcard
 
 K_MSGQ_DEFINE(sd_msgq, sizeof(sd_req_t), SD_REQ_QUEUE_MSGS, 4);
 K_MSGQ_DEFINE(sd_prio_msgq, sizeof(sd_req_t), SD_PRIO_QUEUE_MSGS, 4);
+#define SD_IDLE_CHECK_MS 250
+static struct k_poll_event sd_queue_events[] = {
+    K_POLL_EVENT_STATIC_INITIALIZER(K_POLL_TYPE_MSGQ_DATA_AVAILABLE, K_POLL_MODE_NOTIFY_ONLY, &sd_prio_msgq, 0),
+    K_POLL_EVENT_STATIC_INITIALIZER(K_POLL_TYPE_MSGQ_DATA_AVAILABLE, K_POLL_MODE_NOTIFY_ONLY, &sd_msgq, 0),
+};
 
 #define SD_WORKER_STACK_SIZE 8192
 #define SD_WORKER_PRIORITY 7
@@ -1882,9 +1887,8 @@ void sd_worker_thread(void)
             sd_set_io_low_power(true);
         }
 
-        k_timeout_t write_wait = ble_connected ? K_MSEC(50) : K_MSEC(250);
         if (pending_commit_valid || batch_blocks_writes()) {
-            k_sleep(write_wait);
+            k_sleep(ble_connected ? K_MSEC(50) : K_MSEC(250));
             continue;
         }
 
@@ -1895,7 +1899,11 @@ void sd_worker_thread(void)
             goto handle_req;
         }
 
-        if (k_msgq_get(&sd_msgq, &req, write_wait) != 0) {
+        if (k_msgq_get(&sd_msgq, &req, K_NO_WAIT) != 0) {
+            /* Wakes at once for either queue; the timeout only paces the checks above. */
+            (void) k_poll(sd_queue_events, ARRAY_SIZE(sd_queue_events), K_MSEC(SD_IDLE_CHECK_MS));
+            sd_queue_events[0].state = K_POLL_STATE_NOT_READY;
+            sd_queue_events[1].state = K_POLL_STATE_NOT_READY;
             continue;
         }
 
