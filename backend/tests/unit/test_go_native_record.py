@@ -291,6 +291,25 @@ def test_off_does_no_io(monkeypatch):
     assert skipped._value.get() == before + 1
 
 
+def test_paid_vendor_snapshot_stays_on_python_unless_go_already_owns_it(cohort, monkeypatch):
+    posts = []
+    monkeypatch.setattr(go_session, '_call', workerd(posts))
+    pending = pending_row(record_snapshot={'language': 'ja'})
+    store = store_with(pending)
+    assert (
+        asyncio.run(
+            go_native_record.route(store, pending, conversation(), units(), reader(), now=NOW, paid_vendor=True)
+        )
+        is None
+    )
+    assert FENCE not in store.rows
+    store.rows[FENCE] = go_fence(H1, T2, state='submitting', lease=NOW + go_native_record.SUBMIT_LEASE_SECONDS)
+    assert asyncio.run(
+        go_native_record.route(store, pending, conversation(), units(), reader(), now=NOW, paid_vendor=True)
+    ) == {'outcome': 'go_held'}
+    assert not posts
+
+
 def test_accepted_route_fences_python_before_one_record_request(cohort, monkeypatch):
     posts, fences_at_post = [], []
     store = store_with()

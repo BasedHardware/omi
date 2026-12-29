@@ -322,3 +322,40 @@ def test_pr_is_a_subset_with_reachable_protected_filenames(selector_and_all_test
         "backend/scripts/select_backend_unit_tests.py",
     ):
         assert selector.tests_for_changed_paths([path], tests, max_hops=2)[0] == tests
+
+
+@pytest.mark.parametrize("max_hops", [2, None])
+def test_chat_harness_consumers_load_real_chat_dependencies(tmp_path, max_hops):
+    # #31488: a test can reuse another test's client without loading chat itself.
+    root = _tree(
+        tmp_path,
+        {
+            "utils/webhook_delivery.py": "",
+            "utils/voice_inbox.py": "from utils.webhook_delivery import check_delivery",
+            "utils/chat.py": "from utils.voice_inbox import LeadAgent",
+            "routers/chat.py": "from utils.voice_inbox import resolve_lead_agent",
+            "tests/unit/_chat_router_test_harness.py": "",
+            "tests/unit/test_chat_stream_error_fallback.py": """
+                from tests.unit import _chat_router_test_harness as harness
+                def _make_client():
+                    harness.load_real_module('utils.chat', path)
+                    harness.load_real_module('routers.chat', path)
+            """,
+            "tests/unit/test_voice_terminal_notification.py": """
+                from tests.unit import _chat_router_test_harness as harness
+                from tests.unit.test_chat_stream_error_fallback import _make_client
+            """,
+            "tests/unit/test_chat_followup_block.py": """
+                from tests.unit.test_chat_stream_error_fallback import _make_client
+            """,
+            "tests/unit/test_lazy_client.py": """
+                def test_client():
+                    from tests.unit import _chat_router_test_harness as harness
+            """,
+            "tests/unit/test_unrelated.py": "",
+        },
+    )
+    graph = graph_module.build_import_graph(root, workers=1)
+    tests = {p for p in graph.path_modules if p.startswith("tests/unit/test_")}
+    for source in ("utils/voice_inbox.py", "utils/webhook_delivery.py", "utils/chat.py", "routers/chat.py"):
+        assert graph.dependent_tests(source, tests, max_hops) == tests - {"tests/unit/test_unrelated.py"}

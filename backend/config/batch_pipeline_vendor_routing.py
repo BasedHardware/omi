@@ -38,6 +38,11 @@ def vendor_routing_percent(batch_percent: float) -> float:
     return min(percent, parse_percent(str(batch_percent)))
 
 
+def paid_soniox_first_enabled() -> bool:
+    """Only false restores the base upload table and native recording routes."""
+    return os.getenv('BATCH_VENDOR_PAID_SONIOX_FIRST_ENABLED', 'true').strip().lower() != 'false'
+
+
 def language_split_enabled() -> bool:
     """Kill switch for the multilingual split (David 2026-12-14, SCA-4917); unset is on.
 

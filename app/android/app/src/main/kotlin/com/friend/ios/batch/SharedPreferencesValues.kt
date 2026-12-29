@@ -1,10 +1,22 @@
 package com.friend.ios.batch
 
 import android.content.SharedPreferences
+import java.security.MessageDigest
 
 /** Typed reads avoid SharedPreferences.getAll(), which copies the entire preferences map.
  * Retain legacy scalar representations used by Flutter's preferences bridge. */
 internal class SharedPreferencesValues(private val prefs: SharedPreferences) : NativeBlePreferences {
+    // A START_STICKY restart can restore the same Flutter config before Dart runs.
+    // Commit before exposing the live ID, under a native key separate from Flutter's config.
+    override fun claimJournalHandoff(uid: String, deviceId: String, session: String): Boolean {
+        val scope = "$uid\u0000${deviceId.lowercase()}".toByteArray()
+        val hash = MessageDigest.getInstance("SHA-256").digest(scope).joinToString("") { "%02x".format(it) }
+        val key = "omi.journalHandoff.$hash"
+        return synchronized(prefs) {
+            prefs.getString(key, null) != session && prefs.edit().putString(key, session).commit()
+        }
+    }
+
     override fun contains(key: String): Boolean = prefs.contains("flutter.$key")
 
     override fun string(key: String, defaultValue: String): String {

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'package:clock/clock.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:omi/utils/audio_player_utils.dart' show RecordingShareSelection;
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:provider/provider.dart';
 
@@ -53,6 +54,58 @@ Widget _buildFaIcon(FaIconData icon, {double size = 18, Color? color}) {
   );
 }
 
+/// Keep failure feedback inside the open sheet. A page SnackBar is covered by the modal.
+class _ShareRecordingRow extends StatefulWidget {
+  const _ShareRecordingRow({required this.canShare, required this.onShare});
+
+  final bool Function() canShare;
+  final Future<void> Function() onShare;
+
+  @override
+  State<_ShareRecordingRow> createState() => _ShareRecordingRowState();
+}
+
+class _ShareRecordingRowState extends State<_ShareRecordingRow> {
+  bool _sharing = false;
+  bool _failed = false;
+
+  Future<void> _share() async {
+    if (_sharing) return;
+    if (!widget.canShare()) {
+      setState(() => _failed = true);
+      return;
+    }
+    setState(() {
+      _sharing = true;
+      _failed = false;
+    });
+    var failed = false;
+    try {
+      await widget.onShare();
+    } catch (e) {
+      Logger.error('Sync: failed to share recording audio: ${e.runtimeType}');
+      failed = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _sharing = false;
+      _failed = failed;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        liveRegion: _failed,
+        child: OmiSettingsRow(
+          leading: _sharing ? const OmiSpinner(size: OmiSpinnerSize.small) : const Icon(Icons.ios_share_rounded),
+          title: context.l10n.shareRecording,
+          subtitle: _failed ? context.l10n.wrappedFailedToShare : null,
+          showChevron: false,
+          onTap: _sharing ? null : _share,
+        ),
+      );
+}
+
 class WalListItem extends StatelessWidget {
   final Wal wal;
   final DateTime? recordingStart;
@@ -101,6 +154,7 @@ class WalListItem extends StatelessWidget {
     }
     final start = members.last.timerStart;
     final selected = members.reversed.toList(growable: false);
+    final selection = RecordingShareSelection(selected);
     final ids = members.map((w) => w.id).toSet();
     final held = context.read<HeldOnPhone?>();
     showOmiSheet<void>(
@@ -115,21 +169,43 @@ class WalListItem extends StatelessWidget {
           selector: (_, provider) => (provider.allWals, provider.allWals.length),
           shouldRebuild: (previous, next) => previous != next,
           builder: (_, __, ___) {
-            final live = Set<Wal>.identity()..addAll(sync.derivedWals.rowsForIds(ids));
-            // Older history rows are not in the provider's views: keep them while their page is loaded.
-            final history = sync.syncedHistory;
-            final current = selected.where((w) => live.contains(w) || history?.holds(w) == true).toList();
+            List<Wal> currentMembers() {
+              final live = Set<Wal>.identity()..addAll(sync.derivedWals.rowsForIds(ids));
+              // Older history rows are not in the provider's views: keep them while their page is loaded.
+              final history = sync.syncedHistory;
+              return selected.where((w) => live.contains(w) || history?.holds(w) == true).toList();
+            }
+
+            bool canShareAll(List<Wal> rows) =>
+                selection.isCurrent &&
+                rows.length == selected.length &&
+                rows.every((w) => w.storage != WalStorage.sdcard && sync.canPlayOrShareWal(w));
+
+            final current = currentMembers();
             if (current.isEmpty) return const SizedBox.shrink();
             return ConstrainedBox(
               constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7),
-              child: ListView.builder(
-                itemCount: current.length,
-                itemBuilder: (_, i) => WalListItem(
-                  key: ObjectKey(current[i]),
-                  wal: current[i],
-                  fileOffset: current[i].timerStart - start,
-                  recordingStart: recordingDisplayDate(current[i].timerStart),
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (canShareAll(current))
+                    _ShareRecordingRow(
+                      // Rows can change in place while the sheet is open.
+                      canShare: () => canShareAll(currentMembers()),
+                      onShare: () => sync.shareRecordingAsWav(selected, requireAllParts: true),
+                    ),
+                  Flexible(
+                    child: ListView.builder(
+                      itemCount: current.length,
+                      itemBuilder: (_, i) => WalListItem(
+                        key: ObjectKey(current[i]),
+                        wal: current[i],
+                        fileOffset: current[i].timerStart - start,
+                        recordingStart: recordingDisplayDate(current[i].timerStart),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             );
           },

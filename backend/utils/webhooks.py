@@ -49,6 +49,13 @@ import logging
 logger = logging.getLogger(__name__)
 
 _DEV_WEBHOOK_RETRY_DELAYS = (1.0, 5.0, 30.0)
+_DELIVERY_EVENTS = {
+    'memory_created_webhook': 'dev_conversation',
+    'day_summary_webhook': 'dev_day_summary',
+    'button_event_webhook': 'dev_button',
+    'realtime_transcript_webhook': 'dev_transcript',
+    'send_audio_bytes_developer_webhook': 'dev_audio',
+}
 
 # Deterministic rejections will not change on a repeat post — retrying a 400
 # can only reproduce it. 408 and 429 are the transient 4xx members and keep
@@ -187,9 +194,9 @@ def _redact_webhook_url(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc.rsplit('@', 1)[-1], parts.path, '', ''))
 
 
-async def _check_before_queueing(uid: str) -> None:
+async def _check_before_queueing(uid: str, event_type: str) -> None:
     try:
-        await check_delivery(uid)
+        await check_delivery(uid, event_type=event_type)
     except DeliveryCheckUnavailable:
         # The queue stores a reference, never the body. Sending still requires its own check.
         logger.warning('Account check unavailable before queueing webhook reference')
@@ -211,6 +218,7 @@ async def _post_dev_webhook(
 
     It raises to stop them all, or ConversationMarkersUnavailable to be asked again like a send that failed.
     """
+    event_type = _DELIVERY_EVENTS.get(webhook_name, '')
     if retry_delays is None:
         retry_delays = _get_dev_webhook_retry_delays()
 
@@ -257,7 +265,7 @@ async def _post_dev_webhook(
                     }
                     attempt_kwargs['follow_redirects'] = False
                     # Live transcripts and one-second audio chunks share the cache to avoid a read per user per second.
-                    await check_delivery(dlq_uid, fresh=not live)
+                    await check_delivery(dlq_uid, event_type=event_type, fresh=not live)
                     try:
                         response = await client.post(pinned_url, **attempt_kwargs)
                     except Exception as exc:
@@ -315,7 +323,7 @@ async def _post_dev_webhook(
         if _is_privacy_blocked(error) or build_json is None:
             raise
         request_kwargs['json'] = None
-    await _check_before_queueing(dlq_uid)
+    await _check_before_queueing(dlq_uid, event_type)
     if source_id and not request_kwargs.get('json'):
         request_kwargs['json'] = {'id': source_id}  # Whoever replays it has to read it again.
     if last_response is not None:
@@ -414,7 +422,7 @@ async def _enqueue_conversation_created_dlq_on_open_circuit(uid: str, memory: Co
             return
         payload = {'id': memory.id}  # Whoever replays it has to read it again.
     try:
-        await _check_before_queueing(uid)
+        await _check_before_queueing(uid, 'dev_conversation')
     except DeliveryBlocked:
         return
     await run_blocking(
@@ -594,7 +602,7 @@ async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind:
                             return
                         message = response_data.get('message', '')
                         if len(message) > 5:
-                            await check_delivery(uid, fresh=False)
+                            await check_delivery(uid, event_type='dev_transcript', fresh=False)
                             await run_blocking(db_executor, send_webhook_notification, uid, message)
                 except (DeliveryBlocked, DeliveryCheckUnavailable):
                     logger.info('realtime_transcript_webhook: skipped reply')

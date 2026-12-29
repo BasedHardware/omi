@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, call
 
 import httpx
 import pytest
+from prometheus_client import REGISTRY
 
 from database import webhook_health
 from models.users import WebhookType
@@ -647,3 +648,50 @@ async def test_source_removed_before_retry_or_queue_is_never_delivered(delivery,
     assert client.post.await_count == (0 if circuit_open else 1)
     webhooks.enqueue_dev_webhook_dlq.assert_not_called()
     webhooks.record_dev_webhook_failure.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'kind,event',
+    [
+        (WebhookType.memory_created, 'dev_conversation'),
+        (WebhookType.day_summary, 'dev_day_summary'),
+        (WebhookType.realtime_transcript, 'dev_transcript'),
+        (WebhookType.audio_bytes, 'dev_audio'),
+        (WebhookType.button_event, 'dev_button'),
+    ],
+)
+async def test_delivery_check_event(delivery, delivery_check, kind, event):
+    labels = {'event_type': event, 'result': 'blocked'}
+    name = 'omi_webhook_delivery_checks_total'
+    before = REGISTRY.get_sample_value(name, labels) or 0
+    delivery_check.return_value = True
+    await _deliver(kind)
+    assert REGISTRY.get_sample_value(name, labels) == before + 1
+
+
+@pytest.mark.asyncio
+async def test_delivery_check_labels_are_closed(delivery, delivery_check):
+    await webhooks._post_dev_webhook('custom-name', URL, dlq_uid='uid', retry_delays=())
+    samples = webhook_delivery.DELIVERY_CHECKS.collect()[0].samples
+    events = {
+        'dev_conversation',
+        'dev_day_summary',
+        'dev_button',
+        'dev_transcript',
+        'dev_audio',
+        'voice_prompt',
+        'app_conversation',
+        'app_audio',
+        'app_transcript',
+        'app_tool',
+        'app_setup',
+        'mcp_oauth',
+        'mcp_rpc',
+        'mcp_verification',
+        'page_read',
+    }
+    assert all(set(sample.labels) == {'event_type', 'result'} for sample in samples)
+    assert {(sample.labels['event_type'], sample.labels['result']) for sample in samples} == {
+        (event, result) for event in events for result in ('allowed', 'blocked', 'unavailable')
+    }

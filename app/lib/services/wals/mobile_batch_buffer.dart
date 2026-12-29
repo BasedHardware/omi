@@ -181,13 +181,17 @@ class MobileBatchBuffer {
         if (metadata is! Map<String, dynamic> ||
             metadata['owner_uid'] is! String ||
             (metadata['owner_uid'] as String).isEmpty ||
-            metadata['recording_session_id'] is! String ||
-            (metadata['recording_session_id'] as String).isEmpty ||
             metadata['timer_start'] is! int) {
           count++; // Retained evidence cannot prove this recording has nothing left.
           continue;
         }
-        if (metadata['recording_session_id'] != recordingSessionId) continue;
+        if (metadata['post_handoff'] == true && !metadata.containsKey('recording_session_id')) continue;
+        final session = metadata['recording_session_id'];
+        if (session is! String || session.isEmpty) {
+          count++;
+          continue;
+        }
+        if (session != recordingSessionId) continue;
         if (ownerUid != null && ownerUid.isNotEmpty && metadata['owner_uid'] != ownerUid) continue;
         final start = metadata['timer_start'] as int;
         if (throughSeconds == null || start <= 0 || start <= throughSeconds ~/ 1000 || start > nowSeconds) count++;

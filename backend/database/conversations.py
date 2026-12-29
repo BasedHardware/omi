@@ -2268,7 +2268,7 @@ def persist_processing_result_with_lifecycle(
     repairs = []
 
     @track_queue_transaction(firestore.transactional)
-    def _persist(transaction) -> Literal['stored', 'fenced'] | conversations_v3_fence.PersistenceDecline:
+    def _persist(transaction) -> Literal['stored', 'quiet', 'fenced'] | conversations_v3_fence.PersistenceDecline:
         nonlocal stale_sync_revision, first_completed, summary_receipt, summary_changed, notes_refresh_state_write, delivery_outcome, terminal_refusal, ledger_stages, source_revision
         nonlocal first_v3_summary, summary_tx
         first_v3_summary = None
@@ -2384,7 +2384,8 @@ def persist_processing_result_with_lifecycle(
                 or until <= datetime.now(timezone.utc)
             ):
                 return declined('smart_merge_refused', transient=True)
-        if not permits(transaction, db, uid, conversation_data['id'], existing, repairs=repairs):
+        sources = []
+        if not permits(transaction, db, uid, conversation_data['id'], existing, repairs=repairs, sources=sources):
             return 'fenced'
         # A processor that read before another sync append cannot replace that
         # transcript or publish a summary derived from an obsolete revision.
@@ -2585,6 +2586,7 @@ def persist_processing_result_with_lifecycle(
 
         if not multipart:
             _offload_processing_transcript(uid, write_data, existing)
+        quiet = conversations_v3_fence.stage_quiet_notes(existing, write_data, sources)
         stamp_native_visibility(existing, write_data)
         # merge_result may restore a stored outline to an empty processing write.
         has_summary = write_data.get('summary_output_present')
@@ -2635,7 +2637,7 @@ def persist_processing_result_with_lifecycle(
             ConversationStatus.completed,
             ConversationStatus.completed.value,
         ) and write_status in (ConversationStatus.completed, ConversationStatus.completed.value)
-        return 'stored'
+        return 'quiet' if quiet else 'stored'
 
     v3_processing = conversations_v3_fence.current() is not None
     try:
@@ -2656,8 +2658,9 @@ def persist_processing_result_with_lifecycle(
             uid,
             conversation_data['id'],
             outcome if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None,
+            quiet=outcome == 'quiet',
         )
-    persisted = outcome == 'stored'
+    persisted = outcome in ('stored', 'quiet')
     if persisted:
         summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
     if persisted and first_v3_summary is not None:
