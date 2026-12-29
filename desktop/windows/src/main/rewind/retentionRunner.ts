@@ -3,6 +3,7 @@ import { deleteRewindFramesOlderThan } from '../ipc/db'
 import { getRewindSettings } from './captureService'
 import { rewindRoot } from './paths'
 import { removeRewindFrame } from './frameFile'
+import { pruneInactiveRewind } from './accountData'
 
 const PRUNE_INTERVAL_MS = 60 * 60 * 1000 // hourly
 
@@ -22,6 +23,7 @@ export async function pruneRewindOnce(): Promise<number> {
       })
     )
   )
+  await pruneInactiveRewind(now)
   return removed.length
 }
 

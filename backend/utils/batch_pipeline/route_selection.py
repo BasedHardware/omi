@@ -5,9 +5,11 @@ vendor-routing cohort, with the kill switch off, or for an owner whose legacy sy
 on, it returns ``resolve_route`` itself, so today's routing is unchanged byte for byte. Inside
 the cohort it reads the route table (configured -> last valid -> builtin), keeps only the
 options code-owned capability admits, applies vendor health and the GPU floor share, then
-picks the cheapest (or first, for an ordered table) route that is not failover-only. When
-GPU would win but its ring is past the fresh-backlog SLO (``gpu_overflow``), a fresh unit
-starts on the next healthy primary vendor instead.
+picks the cheapest (or first, for an ordered table) route that is not failover-only. GPU
+capacity never changes where a unit starts: a GPU unit that waits past the overflow threshold
+moves later, oldest first, into a free vendor slot (``overflow_pump``; ``overflow_language``
+stamps the units that may). The backend-sync upload recovery path may pass an immediate
+overflow callback to preserve its predecessor route.
 
 Selection only chooses where a unit starts. It never mints a vendor intent: the provider
 stage owns paid-once, failover and ``vendor_held``. A vendor that is unhealthy at admission
@@ -17,19 +19,22 @@ route and the stage holds it with its audio, so an outage never stops admission.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from enum import StrEnum
 import logging
+import time
 from threading import Lock
-from typing import Any, Callable
+from typing import Any
 
 from config.batch_pipeline_vendor_routing import (
+    paid_soniox_first_enabled,
     parse_route_table,
     route_table_raw,
-    vendor_routing_allowlisted,
     vendor_routing_enabled,
     vendor_routing_percent,
-    vendor_routing_shadow_percent,
 )
+from config.plan_catalog import PAID_PLAN_IDS
 from config.policy.batch import cohort_bucket
 from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.batch_pipeline import vendor_route_metrics as metrics
@@ -37,6 +42,43 @@ from utils.batch_pipeline.provider_stt_admission import SttRoute, resolve_route
 from utils.observability.reasons import VendorHealthReason, VendorRouteReason, VendorRouteTableOutcome
 
 logger = logging.getLogger(__name__)
+
+
+class VendorTier(StrEnum):
+    PAID_TRIAL = 'paid_trial'
+    FREE = 'free'
+    UNKNOWN = 'unknown'
+
+
+def vendor_tier(subscription: Any) -> VendorTier:
+    """Classify only the authorized owner's stored subscription, without fetching or provisioning one."""
+    if not isinstance(subscription, dict):
+        return VendorTier.UNKNOWN
+    plan, status = subscription.get('plan'), subscription.get('status')
+    if plan in ('basic', 'free') and status == 'active':
+        return VendorTier.FREE
+    # Stripe and Play can project trials as active. Cancelled plans retain their paid-through period.
+    end = subscription.get('current_period_end')
+    if (
+        isinstance(plan, str)
+        and plan in PAID_PLAN_IDS
+        and status in ('active', 'trialing', 'inactive')
+        and isinstance(end, (int, float))
+        and not isinstance(end, bool)
+        and time.time() < end < float('inf')
+    ):
+        return VendorTier.PAID_TRIAL
+    return VendorTier.UNKNOWN
+
+
+def log_vendor_start(source: str, tier: VendorTier, route: SttRoute) -> None:
+    if route.stt_route == 'provider' and not contracts.route_capable(contracts.GPU, route.language):
+        logger.info(
+            'event=batch_vendor_start source=%s tier=%s language_class=gpu_unsupported provider=%s',
+            source,
+            tier.value,
+            route.provider_service,
+        )
 
 
 @dataclass(frozen=True)
@@ -163,14 +205,10 @@ def decide(
     *,
     byok: bool,
     uid: str,
-    gpu_saturated: Callable[[], bool] | None = None,
+    prefer_soniox: bool = False,
+    immediate_gpu_overflow: Callable[[], bool] | None = None,
 ) -> RouteDecision | None:
-    """Selection over one table; ``None`` when the table offers no capable route.
-
-    ``gpu_saturated`` is the capacity input (``gpu_overflow``): asked only when GPU would be chosen
-    as a primary and another healthy primary vendor exists, outside the GPU floor share. When it
-    answers true the unit starts on that vendor instead (``GPU_OVERFLOW``).
-    """
+    """Selection over one table; ``None`` when the table offers no capable route."""
     options = contracts.capable_options(table, language)
     capable = [option.route for option in options]
     healthy = [route for route in capable if route_allowed(route)]
@@ -186,12 +224,15 @@ def decide(
     elif not capable or all(table.routes[route].failover_only for route in capable):
         # No capable route, or only failover capacity (Soniox, admitted by slice D): today's routing.
         return None
+    elif prefer_soniox and contracts.SONIOX in primaries and not contracts.route_capable(contracts.GPU, language):
+        # Only reorder capable, healthy primaries. Keep the served row intact for failover and overflow.
+        selected, reason = contracts.SONIOX, VendorRouteReason.ORDERED
     elif primaries:
         selected, reason = _primary(table, capable, primaries)
-        vendors = [route for route in primaries if route != contracts.GPU]
-        if selected == contracts.GPU and vendors and gpu_saturated is not None and gpu_saturated():
-            # Overflow: the ring is past its SLO, so buy vendor hours instead of waiting (or nodes).
-            selected, reason = _primary(table, capable, vendors)[0], VendorRouteReason.GPU_OVERFLOW
+        if selected == contracts.GPU and immediate_gpu_overflow is not None:
+            vendors = [route for route in primaries if route != contracts.GPU]
+            if vendors and immediate_gpu_overflow():
+                selected, reason = _primary(table, capable, vendors)[0], VendorRouteReason.GPU_OVERFLOW
     elif healthy:
         # Only failover capacity is healthy (e.g. Modulate down for a language the GPU cannot serve).
         selected, reason = healthy[0], VendorRouteReason.FAILOVER
@@ -226,20 +267,30 @@ def failover_vendors(language: str | None, exclude: frozenset[str] | set[str] = 
 
 def _in_cohort(uid: str, percent: float) -> bool:
     # The batch-pipeline bucket (empty salt): with percent <= batch percent the cohort nests.
-    return bool(uid) and (
-        cohort_bucket(uid, contracts.VENDOR_ROUTING_COHORT_SALT) < percent or vendor_routing_allowlisted(uid)
-    )
+    return bool(uid) and cohort_bucket(uid, contracts.VENDOR_ROUTING_COHORT_SALT) < percent
 
 
 def _table_decision(
-    language: str | None, *, byok: bool, uid: str, gpu_saturated: Callable[[], bool] | None = None
+    language: str | None,
+    *,
+    byok: bool,
+    uid: str,
+    prefer_soniox: bool,
+    immediate_gpu_overflow: Callable[[], bool] | None,
 ) -> RouteDecision:
     table, outcome = current_table()
     metrics.table_load(outcome)
     decision = (
         None
         if table is contracts.BUILTIN_TABLE
-        else decide(table, language, byok=byok, uid=uid, gpu_saturated=gpu_saturated)
+        else decide(
+            table,
+            language,
+            byok=byok,
+            uid=uid,
+            prefer_soniox=prefer_soniox,
+            immediate_gpu_overflow=immediate_gpu_overflow,
+        )
     )
     if decision is None:
         # No configured table, or one with no capable route for this language: today's routing,
@@ -255,23 +306,32 @@ def select_route(
     uid: str,
     batch_percent: float,
     vendor_eligible: bool,
-    gpu_saturated: Callable[[], bool] | None = None,
+    tier: VendorTier = VendorTier.UNKNOWN,
+    gpu_saturated: Any = None,
+    immediate_gpu_overflow: Callable[[], bool] | None = None,
 ) -> RouteDecision:
     """The admission route for one upload. Never raises past today's routing.
 
     ``vendor_eligible`` is false while the owner's legacy sync is on: the provider route only
     exists once legacy is draining or dark (intake), so those owners keep today's routing.
-    ``gpu_saturated`` (intake passes it for fresh units only) enables GPU-capacity overflow.
+    ``gpu_saturated`` is retired (SCA-5986: overflow is the pump's, never admission's); it is
+    accepted and ignored so pinned older intake callers (sync parity tests) still route.
+    The backend-sync upload passes its predecessor sampler explicitly as ``immediate_gpu_overflow``.
     """
+    del gpu_saturated
     try:
         if not vendor_routing_enabled():
             decision = _builtin(language, byok, VendorRouteReason.KILL_SWITCH)
         elif not vendor_eligible or not _in_cohort(uid, vendor_routing_percent(batch_percent)):
             decision = _builtin(language, byok, VendorRouteReason.NOT_IN_COHORT)
-            if vendor_eligible and _in_cohort(uid, vendor_routing_shadow_percent()):
-                _log_shadow(language, byok=byok, uid=uid, served=decision, gpu_saturated=gpu_saturated)
         else:
-            decision = _table_decision(language, byok=byok, uid=uid, gpu_saturated=gpu_saturated)
+            decision = _table_decision(
+                language,
+                byok=byok,
+                uid=uid,
+                immediate_gpu_overflow=immediate_gpu_overflow,
+                prefer_soniox=tier is VendorTier.PAID_TRIAL and paid_soniox_first_enabled(),
+            )
     except Exception as error:
         logger.error('event=batch_vendor_route outcome=builtin exception_type=%s', type(error).__name__)
         decision = _builtin(language, byok, VendorRouteReason.UNKNOWN)
@@ -279,27 +339,62 @@ def select_route(
     return decision
 
 
-def _log_shadow(
-    language: str | None,
-    *,
-    byok: bool,
-    uid: str,
-    served: RouteDecision,
-    gpu_saturated: Callable[[], bool] | None = None,
-) -> None:
-    """Decision quality for the shadow step: computed, logged without ids, never served."""
+def overflow_vendors(language: str | None) -> tuple[str, ...]:
+    """Vendors the overflow pump may move a waiting GPU unit to, in the served table's row order.
+
+    Capable, primary (never failover-only, as at admission) and healthy now. Never raises.
+    """
     try:
-        shadow = _table_decision(language, byok=byok, uid=uid, gpu_saturated=gpu_saturated)
+        table, _outcome = current_table()
+        if table is contracts.BUILTIN_TABLE:
+            return ()  # today's routing: only a configured table sends GPU work to a vendor
+        return tuple(
+            option.route
+            for option in contracts.capable_options(table, language)
+            if option.route in contracts.VENDOR_SERVICES
+            and not table.routes[option.route].failover_only
+            and route_allowed(option.route)
+        )
     except Exception as error:
-        logger.warning('event=batch_vendor_route_shadow outcome=error exception_type=%s', type(error).__name__)
-        return
-    logger.info(
-        'event=batch_vendor_route_shadow route=%s reason=%s served=%s table=%s',
-        shadow.selected,
-        shadow.reason.value,
-        served.selected,
-        shadow.table_version,
-    )
+        logger.warning('event=batch_vendor_overflow_vendors outcome=none exception_type=%s', type(error).__name__)
+        return ()
+
+
+def overflow_language(decision: RouteDecision, language: str | None) -> str | None:
+    """The ``overflow_language`` stamp for an admitted unit, or None when it must stay on the GPU.
+
+    Only a unit the served table started on the GPU by row order or price, inside the cohort (so
+    never the GPU floor share, the builtin table or a legacy-on owner), and only when the table
+    lists a primary vendor that can serve its language. Health is not read here: the pump checks
+    it when the unit has waited. Never raises.
+    """
+    try:
+        if decision.selected != contracts.GPU or decision.reason not in (
+            VendorRouteReason.ORDERED,
+            VendorRouteReason.CHEAPEST,
+        ):
+            return None
+        table, _outcome = current_table()
+        if table is contracts.BUILTIN_TABLE:
+            return None  # today's routing (unset or unusable table): never stamped
+        normalized = contracts.normalized_language(language)
+        vendors = [
+            option.route
+            for option in contracts.capable_options(table, normalized)
+            if option.route in contracts.VENDOR_SERVICES and not table.routes[option.route].failover_only
+        ]
+        return normalized[:16] if vendors else None
+    except Exception:
+        return None
+
+
+def overflow_in_cohort(job: dict) -> bool:
+    """The owner is inside the vendor-routing cohort at the current percent. Never raises."""
+    try:
+        percent = float((job.get('policy') or {}).get('batch_percent', 0.0))
+        return vendor_routing_enabled() and _in_cohort(job['owner_id'], vendor_routing_percent(percent))
+    except Exception:
+        return False
 
 
 def route_decision_fields(decision: RouteDecision) -> dict[str, Any]:

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
@@ -16,7 +17,7 @@ const _offer = PaywallOffer(
   yearly: PaywallPrice(priceId: 'y', interval: 'year', amountMinor: 26991, currency: 'usd'),
 );
 
-Future<void> _pump(WidgetTester tester, Size size) async {
+Future<void> _pump(WidgetTester tester, Size size, {String source = 'onboarding'}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -26,7 +27,7 @@ Future<void> _pump(WidgetTester tester, Size size) async {
       child: MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: TrialPaywallPage(source: 'onboarding', offer: _offer, now: DateTime(2026, 10, 18)),
+        home: TrialPaywallPage(source: source, offer: _offer, now: DateTime(2026, 10, 18)),
       ),
     ),
   );
@@ -38,6 +39,10 @@ void main() {
     testWidgets('every carousel slide fits at ${size.width.toInt()}pt', (tester) async {
       await _pump(tester, size);
       expect(tester.takeException(), isNull);
+      // On the smallest phone the pinned footer leaves room for only the header; scroll to the carousel.
+      final vertical = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down);
+      await tester.scrollUntilVisible(find.byType(PageView), 100, scrollable: vertical.first);
+      await tester.pumpAndSettle();
       final pageView = find.byType(PageView);
       for (var i = 0; i < 4; i++) {
         await tester.drag(pageView, const Offset(-400, 0));
@@ -48,14 +53,40 @@ void main() {
     });
   }
 
-  testWidgets('scrolling to the plans shows both prices and the yearly saving', (tester) async {
+  testWidgets(
+      'scrolling to the plans shows the monthly price, the yearly charge with its per-month line and the saving',
+      (tester) async {
     await _pump(tester, const Size(320, 568));
     final vertical = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down);
-    await tester.scrollUntilVisible(find.text('US\$29.99'), 200, scrollable: vertical.first);
+    await tester.scrollUntilVisible(find.text('US\$29.99/mo'), 200, scrollable: vertical.first);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text('US\$29.99'), findsOneWidget);
-    expect(find.text('US\$269.91'), findsOneWidget);
-    expect(find.textContaining('Save US\$89.97'), findsOneWidget);
+    expect(find.text('US\$29.99/mo'), findsOneWidget);
+    expect(find.text('US\$269.91/year'), findsOneWidget);
+    expect(find.textContaining('US\$22.49/mo'), findsWidgets);
+    expect(find.textContaining('Billed yearly at'), findsNothing);
+    expect(find.textContaining('Save 25%'), findsOneWidget);
   });
+
+  testWidgets('from the phone-call screens the headline is about calls, and never says to keep recording',
+      (tester) async {
+    await _pump(tester, const Size(393, 852), source: 'phone_calls');
+    expect(find.text('Record your phone calls with Omi'), findsOneWidget);
+    expect(find.text("Here's how your free trial works."), findsNothing);
+  });
+
+  testWidgets('code holders are told where their code goes, beside the trial terms', (tester) async {
+    await _pump(tester, const Size(320, 568));
+    expect(tester.takeException(), isNull);
+    expect(find.text('7 days free, then US\$269.91/year'), findsWidgets);
+    expect(find.byKey(const Key('trial_paywall_code_hint')), findsOneWidget);
+    expect(find.text('Have an Omi Pro code? Add it on the next screen.'), findsOneWidget);
+  });
+
+  testWidgets("Android's navigation bar takes the page's own colour, with dark icons", (tester) async {
+    await _pump(tester, const Size(360, 640));
+    final page = tester.widget<Scaffold>(find.byType(Scaffold).first);
+    expect(SystemChrome.latestStyle?.systemNavigationBarColor, page.backgroundColor);
+    expect(SystemChrome.latestStyle?.systemNavigationBarIconBrightness, Brightness.dark);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }

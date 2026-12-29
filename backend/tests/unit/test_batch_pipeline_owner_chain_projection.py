@@ -9,6 +9,7 @@ discovery cursors, follow-up scheduler and ``Serving.reconcile`` run on it.
 
 import asyncio
 import itertools
+import logging
 import threading
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -25,6 +26,7 @@ import utils.stt.pre_recorded  # noqa: F401
 import utils.sync.capture  # noqa: F401
 
 from database.firestore_transaction_retry import FirestoreContentionExhausted
+from database.legal_holds import DestructiveOperationInProgress
 from google.api_core import exceptions as api_exceptions
 
 from config.policy import ProjectionPolicy
@@ -35,6 +37,7 @@ from utils.batch_pipeline import projection, projection_followup
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.serving import Serving
+from database.batch_pipeline_projection_finish import projection_finish_entry_fields
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 
 BURST = 'burst-owner'
@@ -116,14 +119,45 @@ class ResultLog:
         }
 
     # --- FirestoreStore facade --------------------------------------------
-    def projection_page(self, limit=100, *, after=None, states=('pending', 'persisted', 'ready')):
+    def projection_page(
+        self,
+        limit=100,
+        *,
+        after=None,
+        states=('pending', 'persisted', 'ready'),
+        due_before=None,
+        exclude_async=False,
+        followup_due_before=None,
+    ):
+        if due_before is not None and followup_due_before is not None:
+            raise ValueError('finish and follow-up discovery clocks cannot be combined')
+        cutoff = followup_due_before if followup_due_before is not None else due_before
+        clock_field = 'projection_followup_due_at' if followup_due_before is not None else 'projection_finish_due_at'
+
+        def key(sid):
+            row = self.results[sid]
+            if cutoff is None:
+                return (row['committed_at'], sid)
+            return (row[clock_field], row['committed_at'], sid)
+
         rows = sorted(
-            (row['committed_at'], sid) for sid, row in self.results.items() if row['projection_state'] in states
+            (
+                key(sid)
+                for sid, row in self.results.items()
+                if row['projection_state'] in states
+                and (not exclude_async or due_before is None or row.get('projection_finish_due_at', -1) >= 0)
+                # Firestore range filters exclude a document missing the field;
+                # a missing clock is not due.
+                and (cutoff is None or (clock_field in row and row[clock_field] <= cutoff))
+            )
         )
         if after is not None:
-            rows = [row for row in rows if row > after]
+            if cutoff is not None and len(after) != 3 or cutoff is None and after[1] == '':
+                rows = [row for row in rows if row[0] >= after[0]]
+            else:
+                rows = [row for row in rows if row > after]
         page = rows[:limit]
-        return [sid for _, sid in page], (page[-1] if len(page) == limit else None)
+        return [row[-1] for row in page], (page[-1] if len(page) == limit else None)
 
     def projection_pending(self, limit=100):
         return self.projection_page(limit)[0]
@@ -144,6 +178,19 @@ class ResultLog:
     def run(self, operation, **_):
         return operation(Tx(self))
 
+    def note_head_blocked(self, sid, now, block_type):
+        row = self.results.get(sid)
+        if row is None:
+            return False
+        if row.get('projection_blocked_since') is not None or row.get('projection_state') not in (
+            'pending',
+            'persisted',
+            'ready',
+        ):
+            return False
+        row.update({'projection_blocked_since': now, 'projection_block_type': block_type})
+        return True
+
     def read(self, sid):
         if sid not in self.results:
             raise ProjectionBlocked('committed result and durable intake binding required')
@@ -157,6 +204,8 @@ class ResultLog:
 
         class Session:
             policy = SimpleNamespace(projection_contention=False, projection_timing=False)
+            # Mirrors ProjectionSession.now for the shared finish clock.
+            session_now = now
 
             def prepare(self, transaction, **_):
                 log.check(self)
@@ -167,18 +216,23 @@ class ResultLog:
             def persist(self, transaction, planned=None, **_):
                 return self.persist_empty()
 
-            def persist_empty(self, *, superseded=False, quarantined=False, privacy_deleted=False):
+            def persist_empty(self, *, superseded=False, quarantined=False, privacy_deleted=False, silence=False):
                 log.check(self)
                 receipt = {
-                    'state': 'quarantined' if quarantined else 'superseded' if superseded else 'persisted',
+                    'state': (
+                        'quarantined'
+                        if quarantined
+                        else 'superseded' if superseded else 'ready' if silence else 'persisted'
+                    ),
                     'conversation_id': None,
                     'enrichment_required': False,
                     'audio_required': False,
                 }
-                log.results[sid].update(
-                    projection=receipt,
-                    projection_state='quarantine_held' if quarantined else 'persisted',
-                )
+                state = 'quarantine_held' if quarantined else 'ready' if silence else 'persisted'
+                log.results[sid].update(projection=receipt, projection_state=state)
+                log.results[sid].pop('projection_finish_due_at', None)
+                log.results[sid].pop('projection_finish_backoff_step', None)
+                log.results[sid].update(projection_finish_entry_fields(state, self.session_now))
                 # Mirrors ProjectionSession.persist: a released held unit sits
                 # behind the watermark; its re-assignment must not drag the
                 # chain backward onto already-terminal rows.
@@ -197,9 +251,23 @@ class ResultLog:
     def ready(self, sid, binding, now, *, part_index=None, policy=None):
         receipt = {**(self.results[sid].get('projection') or {}), 'state': 'ready'}
         self.results[sid].update(projection=receipt, projection_state='ready')
+        self.results[sid].pop('projection_finish_due_at', None)
+        self.results[sid].pop('projection_finish_backoff_step', None)
+        self.results[sid].update(projection_finish_entry_fields('ready', now))
         return receipt
 
-    def check(self, session):
+    def projection_finish_backfill_complete(self):
+        return False
+
+    def retire_async_finish(self, sid):
+        if self.jobs[sid]['policy_parts']['projection']['async_projection'] and self.results[sid][
+            'projection_state'
+        ] in {'persisted', 'ready'}:
+            self.results[sid]['projection_finish_due_at'] = -1.0
+            return True
+        return False
+
+    def check(self, session, *, precheck=False):
         row = self.results[session.segment_id]
         if row.get('projection'):
             raise ProjectionReplay(row['projection'])
@@ -254,6 +322,21 @@ def chain(log, owner, content, count, *, prefix=None):
 # --- chain walk ---------------------------------------------------------------
 
 
+def test_busy_walk_keeps_its_result_and_debug_diagnostics(monkeypatch, caplog):
+    @contextmanager
+    def busy(*_):
+        yield False
+
+    monkeypatch.setattr(projection, 'owner_drain_enabled', lambda: True)
+    monkeypatch.setattr(projection, 'projection_claim', busy)
+    with caplog.at_level(logging.DEBUG, logger=projection.logger.name):
+        walk = projector_for(ResultLog()).walk_owner(BURST, budget_seconds=1)
+    assert walk.stop == 'claim_busy'
+    events = [r for r in caplog.records if 'action=owner_chain' in r.getMessage()]
+    assert len(events) == 2
+    assert all(r.levelno == logging.DEBUG for r in events)
+
+
 def test_walk_assigns_owner_rows_in_chain_order_and_skips_other_owners():
     log = ResultLog()
     first = chain(log, BURST, 'a', 3)
@@ -276,13 +359,24 @@ def test_walk_follows_erased_receipts_and_resumes_after_watermark():
 
 
 def test_walk_is_bounded_by_rows_and_time(monkeypatch):
+    # This test controls row/time boundaries, independently of read-ahead I/O.
+    # With prefetch on, its third scripted tick expires take() before an async
+    # load completes, so scheduler timing determines whether a third row lands.
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PREFETCH', '0')
     log = ResultLog()
     ids = chain(log, BURST, 'a', 5)
     projector = projector_for(log)
     projector.project_owner(BURST, limit=2)
     assert log.persist_order == ids[:2]
     ticks = itertools.chain([0.0, 0.0], itertools.repeat(2.0))
-    monkeypatch.setattr(projection.time, 'monotonic', lambda: next(ticks))
+    # Keep other threads and libraries from consuming this walk's clock ticks.
+    walk_thread = threading.get_ident()
+
+    def monotonic():
+        assert threading.get_ident() == walk_thread, 'walk clock consumed by another thread'
+        return next(ticks)
+
+    monkeypatch.setattr(projection, 'time', SimpleNamespace(monotonic=monotonic))
     projector.project_owner(BURST, budget_seconds=1.0)
     assert log.persist_order == ids[:3]
     projector.project_owner(BURST, limit=projection.OWNER_CHAIN_LIMIT, budget_seconds=60)
@@ -308,8 +402,8 @@ def test_walk_stops_at_first_fenced_row_and_never_skips_it():
     log.session = Mock(side_effect=RuntimeError('synthetic outage'))
     assert projector.project_owner(BURST) == []
     log.session = real
-    # The touched content's earlier persisted sibling is still owed a follow-up.
-    assert projector.project_owner(BURST) == ids
+    # The silent sibling is already ready; only the unassigned tail needs walking.
+    assert projector.project_owner(BURST) == ids[1:]
 
 
 # --- record-target conflicts cannot wedge the owner chain ------------------------
@@ -450,6 +544,7 @@ def test_retired_record_target_quarantines_even_on_fresh_rows(monkeypatch):
         (api_exceptions.ServiceUnavailable('503'), True),
         (api_exceptions.Aborted('409'), True),
         (api_exceptions.TooManyRequests('429'), True),
+        (DestructiveOperationInProgress('account gate held'), True),
         (ValueError('payload contract'), False),
         (TypeError('bug'), False),
         (KeyError('bug'), False),
@@ -485,7 +580,7 @@ def test_generic_poison_head_holds_and_unblocks_the_chain():
     assert log.results[ids[0]]['projection_state'] == 'quarantine_held'
     assert log.results[ids[0]]['projection']['state'] == 'quarantined'
     assert log.jobs[ids[0]]['recovery_state'] == 'held'
-    assert log.results[ids[1]]['projection_state'] == 'persisted'
+    assert log.results[ids[1]]['projection_state'] == 'ready'
     assert log.projection_watermark(owner_key(BURST)) == ids[-1]
     # Held rows never arm retention: the hold path writes no expiry receipt.
     assert 'expires_at' not in log.results[ids[0]]
@@ -709,7 +804,7 @@ async def test_priority_followups_jump_discovered_queue_within_slot_bound(monkey
     runner = projection_followup.ProjectionFollowups(Mock())
     started = []
 
-    async def run(segment):
+    async def run(segment, *, source='discovered'):
         started.append(segment)
         await release.wait()
 
@@ -733,14 +828,14 @@ async def test_suspended_discovery_read_keeps_wake_rows_queued_behind_full_slots
     release, reading, resume = asyncio.Event(), threading.Event(), threading.Event()
     runner = projection_followup.ProjectionFollowups(Mock())
 
-    def candidates():
+    def candidates(hints=None):
         reading.set()
         assert resume.wait(5)
         return ['busy-0', 'page-a', 'page-b']
 
     runner.candidates = candidates
 
-    async def run(segment):
+    async def run(segment, *, source='discovered'):
         await release.wait()
 
     runner.run = run
@@ -813,7 +908,7 @@ async def passes_until_recovered_followup(monkeypatch, *, owner_chain, sweep_cha
     service = Serving(MemoryStore(), projector=projector)
     started, gates, stopping = [], [], []
 
-    async def run(self, segment):
+    async def run(self, segment, *, source='discovered'):
         if stopping:
             return
         started.append(segment)

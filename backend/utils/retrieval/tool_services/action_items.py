@@ -3,11 +3,15 @@ Shared service functions for action item retrieval and management.
 Used by both LangChain tools (mobile chat) and REST router (desktop/web).
 """
 
+from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
+from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from config.action_item_reminder_triggers import action_item_write_affects_reminder
 import database.action_items as action_items_db
+
+conversations_db: Any = None
 from utils.notifications import (
     send_action_item_completed_notification,
     send_action_item_created_notification,
@@ -27,11 +31,16 @@ logger = logging.getLogger(__name__)
 def create_action_item(uid: str, data: Dict[str, Any], **kwargs) -> str:
     """Shared create boundary; callers retain their HTTP/tool error contracts."""
     validate_task_sources(uid, [data])
+    if data.get('conversation_id') is not None:
+        # The preflight source-validation switch does not disable the commit fence.
+        kwargs['check_undo_removals'] = True
     return action_items_db.create_action_item(uid, data, **kwargs)
 
 
 def create_action_items_batch(uid: str, items: List[Dict[str, Any]]) -> List[str]:
     validate_task_sources(uid, items)  # Validate the whole batch before any write.
+    if any(item.get('conversation_id') is not None for item in items):
+        return action_items_db.create_action_items_batch(uid, items, check_undo_removals=True)
     return action_items_db.create_action_items_batch(uid, items)
 
 
@@ -94,7 +103,10 @@ def get_action_items_text(
             due_end_date=due_end_dt,
             limit=limit,
             offset=offset,
+            extra_fields=TASK_SOURCE_FIELDS,
         )
+        more_in_db = len(action_items or []) >= limit
+        action_items = visible_action_items(uid, action_items or [], include_evidence=True)
     except Exception as e:
         logger.error(f"get_action_items_text error: {e}")
         return f"Error retrieving action items: {e}"
@@ -104,6 +116,8 @@ def get_action_items_text(
         action_items = [item for item in action_items if not item.get('is_locked', False)]
 
     if not action_items:
+        if more_in_db:
+            return 'No matching tasks on this page. More tasks may be available.'
         date_info = ""
         if start_dt and end_dt:
             date_info = f" created between {format_date(start_dt, clock)} and {format_date(end_dt, clock)}"
@@ -163,11 +177,18 @@ def create_action_item_text(
     conversation_id: Optional[str] = None,
 ) -> str:
     """Create an action item and return confirmation text."""
-    logger.info(f"create_action_item_text - uid: {uid}, description: {description}")
     clock = clock_for_uid(uid)
 
     if not description or not description.strip():
         return "Error: Description is required."
+
+    if conversation_id is not None:
+        conv_db = conversations_db
+        if conv_db is None:
+            import database.conversations as conv_db
+        conversation = read_product_conversation(conv_db.get_conversation, uid, conversation_id)
+        if not conversation or conv_db.is_soft_deleted(conversation):
+            return f"Error: Conversation '{conversation_id}' not found."
 
     action_item_data: Dict[str, Any] = {
         'description': description.strip(),
@@ -194,6 +215,7 @@ def create_action_item_text(
         if not action_item_id:
             return "Error: Failed to create action item."
 
+        logger.info("create_action_item_text - created id: %s", action_item_id)
         created_item = action_items_db.get_action_item(uid, action_item_id)
         if not created_item:
             return "Action item created, but couldn't retrieve details."
@@ -243,9 +265,9 @@ def update_action_item_text(
     if not action_item_id or not action_item_id.strip():
         return "Error: action_item_id is required."
 
-    # Verify exists and not locked
+    # Verify exists, not soft-deleted, and not locked
     existing = action_items_db.get_action_item(uid, action_item_id)
-    if not existing:
+    if not existing or existing.get('deleted', False) or not visible_action_items(uid, [existing]):
         return f"Error: Action item '{action_item_id}' not found."
     if existing.get('is_locked', False):
         return "Error: A paid plan is required to modify this action item."
@@ -283,7 +305,7 @@ def update_action_item_text(
         # Re-fetch the authoritative post-write state so reminder reconciliation can't act on a stale
         # pre-update value (matches the update_action_item_tool path).
         updated_item = action_items_db.get_action_item(uid, action_item_id)
-        if not updated_item:
+        if not updated_item or not visible_action_items(uid, [updated_item]):
             return f"Successfully updated action item '{action_item_id}', but couldn't retrieve details."
 
         # Send notification if completed

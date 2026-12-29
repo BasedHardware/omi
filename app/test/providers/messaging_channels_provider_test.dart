@@ -109,23 +109,29 @@ void main() {
       expect(number.toString(), contains('+19995550100'));
     });
 
-    test('the gate passes the flag key to both reads', () async {
-      final keys = <String>[];
-      final config = await ChatAppsGate.read(
-        readFlag: (key) async {
-          keys.add(key);
-          return true;
-        },
-        readPayload: (key) async {
-          keys.add(key);
-          return {
-            'telegram': {'provider': 'telegram', 'address': 'OmiBot'},
-          };
-        },
-      );
-      expect(keys, [ChatAppsGate.enabledFlag, ChatAppsGate.enabledFlag]);
-      expect(config.endpoint(ChatChannel.telegram)?.address, 'OmiBot');
-    });
+    for (final privateChannels in [false, true]) {
+      test('the gate selects the ${privateChannels ? "private" : "public"} payload key', () async {
+        final keys = <String>[];
+        final config = await ChatAppsGate.read(
+          readFlag: (key) async {
+            keys.add(key);
+            return key == ChatAppsGate.enabledFlag || (privateChannels && key == ChatAppsGate.allChannelsFlag);
+          },
+          readPayload: (key) async {
+            keys.add(key);
+            return {
+              'telegram': {'provider': 'telegram', 'address': 'OmiBot'},
+            };
+          },
+        );
+        expect(keys, [
+          ChatAppsGate.enabledFlag,
+          ChatAppsGate.allChannelsFlag,
+          privateChannels ? ChatAppsGate.allChannelsFlag : ChatAppsGate.enabledFlag
+        ]);
+        expect(config.endpoint(ChatChannel.telegram)?.address, 'OmiBot');
+      });
+    }
   });
 
   group('ChannelLink.handle', () {
@@ -189,6 +195,26 @@ void main() {
       await provider.refreshLinks();
       expect(backend.count('GET', 'v1/messaging/links'), 2);
       expect(provider.links, hasLength(1));
+    });
+
+    test('sign-out forgets the links and the 60s cache; a load in flight cannot restore them', () async {
+      final backend = FakeMessagingBackend()..links = [linkJson(id: linkIdTelegram, channel: 'telegram')];
+      final provider = backend.provider();
+      await provider.load();
+      expect(provider.links, hasLength(1));
+
+      provider.dispose();
+      backend.links = [];
+      final next = backend.provider();
+      await next.load();
+      expect(next.links, isEmpty);
+      expect(backend.count('GET', 'v1/messaging/links'), 2, reason: 'the cache belonged to the previous account');
+
+      backend.links = [linkJson(id: linkIdTelegram, channel: 'telegram')];
+      final stale = next.refreshLinks();
+      next.dispose();
+      await stale;
+      expect(next.links, isEmpty);
     });
 
     test(

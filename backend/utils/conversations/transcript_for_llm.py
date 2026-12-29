@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Iterable, List, Optional, Protocol, Sequence
 
-from config.refactor_modes import serving_for
+from config.memory_l1_admission import memory_l1_owner_inference_enabled
+from utils.conversations.transcript_repeats import canonical_prompt_segments
 from database.auth import get_user_name
 from models.other import Person
 from models.transcript_segment import TranscriptSegment
@@ -209,6 +210,14 @@ def conversation_action_item_speaker_labels(
     return labels
 
 
+def owner_voice_unlabelled(segments: Sequence[Any]) -> bool:
+    """No segment carries an owner label and the extractor may judge who the owner is (kill switch).
+
+    Weak or contradictory labels are not "unlabelled": they keep the untrusted-identity path.
+    """
+    return memory_l1_owner_inference_enabled() and not any(_owner_evidence_view(s).is_user for s in segments)
+
+
 def memory_transcript_from_segments(
     segments: List[TranscriptSegment],
     *,
@@ -221,6 +230,10 @@ def memory_transcript_from_segments(
     existing presentation and the original transcript segments are untouched.
     """
     rendered_segments, owner_note = owner_safe_transcript_segments(segments)
+    if owner_note and owner_voice_unlabelled(segments):
+        owner_note = (
+            '[No voice is labelled as the account owner: the voice match is missing, so any speaker may be the owner]'
+        )
     transcript = TranscriptSegment.segments_as_string(rendered_segments, user_name=user_name, people=people)
     return f"{owner_note}\n{transcript}" if owner_note and transcript else transcript
 
@@ -323,8 +336,13 @@ def conversation_transcript_for_llm(
     """Build a transcript string for LLM prompts using the user's configured name."""
     user_name = get_user_name(uid, use_default=False)
     segments = getattr(conversation, 'transcript_segments', None)
-    if segments and speaker_role_projection(segments) is not None:
-        safe, note = owner_safe_transcript_segments(segments)
+    canonical = canonical_prompt_segments(segments) if segments else []
+    if segments and (len(canonical) != len(segments) or speaker_role_projection(segments) is not None):
+        safe, note = (
+            owner_safe_transcript_segments(canonical, evidence_segments=segments)
+            if speaker_role_projection(segments) is not None
+            else (canonical, '')
+        )
         text = TranscriptSegment.segments_as_string(
             safe, include_timestamps=include_timestamps, people=people, user_name=user_name
         )
@@ -356,22 +374,9 @@ def conversation_transcript_and_speaker_map(
     if not segments:
         return conversation_transcript_for_llm(uid, conversation, people), {}
 
+    segments = canonical_prompt_segments(segments)
     profile_name = get_user_name(uid, use_default=False)
     people_map = {person.id: person.name for person in people} if people else {}
-    if serving_for('NOTES_PACKET_V2_MODE', uid):
-        from utils.llm.notes_packet import get_evidence
-        from utils.llm.notes_language_inputs import in_profile_segments
-
-        return render_cluster_transcript(
-            in_profile_segments(segments),
-            names=people_map,
-            owner_name=profile_name,
-            evidence=get_evidence(uid, getattr(conversation, 'id', None)),
-            mark_wake_words=mark_wake_words,
-            resolution_available=getattr(getattr(conversation, 'speaker_resolution', None), 'status', None)
-            != 'unavailable',
-        )
-    # refactor: superseded by render_cluster_transcript when NOTES_PACKET_V2_MODE=serve
     segments, _ = (
         owner_safe_transcript_segments(segments) if speaker_role_projection(segments) is not None else (segments, '')
     )

@@ -60,10 +60,10 @@ RouteRef = Union[ExplicitRouteRef, AutoLaneRouteRef]
 #              only for requests carrying the user's own Gemini/OpenRouter key
 # ---------------------------------------------------------------------------
 
-# All QoS profiles deliberately share this two-tier map. Keeping independent
+# All QoS profiles deliberately share this managed map. Keeping independent
 # copies below retains profile selection semantics while preventing a higher
 # tier or BYOK route from reintroducing a retired OpenAI text model.
-_TWO_TIER_MODEL_PROFILE: Dict[str, Tuple[str, str]] = {
+_MANAGED_MODEL_PROFILE: Dict[str, Tuple[str, str]] = {
     # OpenAI — default intelligence
     'conv_action_items': (LUNA_MODEL, 'openai'),
     'wake_word_adjudication': (LUNA_MODEL, 'openai'),
@@ -93,22 +93,22 @@ _TWO_TIER_MODEL_PROFILE: Dict[str, Tuple[str, str]] = {
     'app_generator': (LUNA_MODEL, 'openai'),
     'persona_clone': (LUNA_MODEL, 'openai'),
     'persona_chat_premium': (LUNA_MODEL, 'openai'),
-    # OpenAI — cheapest light/binary work
-    'conv_app_select': ('gpt-5-nano', 'openai'),
-    'conv_folder': ('gpt-5-nano', 'openai'),
-    'conv_discard': ('gpt-5-nano', 'openai'),
-    'daily_summary_simple': ('gpt-5-nano', 'openai'),
-    'memory_category': ('gpt-5-nano', 'openai'),
-    'smart_glasses': ('gpt-5-nano', 'openai'),
-    'persona_chat': ('gpt-5-nano', 'openai'),
+    # OpenAI — light/binary work
+    'conv_app_select': (LUNA_MODEL, 'openai'),
+    'conv_folder': (LUNA_MODEL, 'openai'),
+    'conv_discard': (LUNA_MODEL, 'openai'),
+    'daily_summary_simple': (LUNA_MODEL, 'openai'),
+    'memory_category': (LUNA_MODEL, 'openai'),
+    'smart_glasses': (LUNA_MODEL, 'openai'),
+    'persona_chat': (LUNA_MODEL, 'openai'),
     # Open-loop review cards: one optional template-polish call per surfaced card.
-    'open_loop_card': ('gpt-5-nano', 'openai'),
+    'open_loop_card': (LUNA_MODEL, 'openai'),
     # Open-loop daily pass: one structured status/ranking call per user per day.
     'open_loop_daily': (LUNA_MODEL, 'openai'),
     # Operator minimal sync redrive: one title + short overview per new row.
-    'sync_redrive_title': ('gpt-5-nano', 'openai'),
+    'sync_redrive_title': (LUNA_MODEL, 'openai'),
     # Live episodes: one small call per moment over a few-hundred-token state.
-    'episode_incremental': ('gpt-5-nano', 'openai'),
+    'episode_incremental': (LUNA_MODEL, 'openai'),
     # Closed episodes: one whole-episode summary over member summaries plus the transcript.
     'episode_composer': (LUNA_MODEL, 'openai'),
     # Backend utility Gemini generation moves to Luna. Desktop reserved-capacity
@@ -140,24 +140,21 @@ _BYOK_GEMINI_ROUTES: Dict[str, Tuple[str, str]] = {
     'wrapped_analysis': ('gemini-3-flash-preview', 'openrouter'),
 }
 
-# chat_agent and its sibling interactive-chat features resolve to the internal
-# Luna gateway alias, which a BYOK OpenAI key's own account cannot serve (OpenAI
-# 404s an unrecognized model id — the same failure class as BYOK_GEMINI_MODEL
-# above). Route BYOK OpenAI traffic on these features to a real public model.
-BYOK_OPENAI_MODEL = 'gpt-4o-mini'
-_BYOK_OPENAI_ROUTES: Dict[str, Tuple[str, str]] = {
-    'chat_agent': (BYOK_OPENAI_MODEL, 'openai'),
-    'chat_responses': (BYOK_OPENAI_MODEL, 'openai'),
-    'chat_extraction': (BYOK_OPENAI_MODEL, 'openai'),
-    'chat_graph': (BYOK_OPENAI_MODEL, 'openai'),
-    'file_chat_vision': (BYOK_OPENAI_MODEL, 'openai'),
-    'file_chat_documents': (BYOK_OPENAI_MODEL, 'openai'),
-}
+# The public Luna model also serves requests with an OpenAI user key.
+BYOK_OPENAI_MODEL = LUNA_MODEL
 
-_BYOK_MODEL_PROFILE = {**_TWO_TIER_MODEL_PROFILE, **_BYOK_OPENAI_ROUTES, **_BYOK_GEMINI_ROUTES}
+# OpenRouter removes endpoints the account's data policy excludes, and answers a
+# route with no remaining endpoint as a 404 before any model runs (SCA-5512).
+# The BYOK OpenRouter fallback model is a Google model whose only endpoint is
+# Google AI Studio, so an account that enforces ZDR cannot serve it at all.
+# This retry model keeps a ZDR-eligible endpoint that is never the first-party
+# Google surface, so notes still run on the user's own key.
+# https://openrouter.ai/docs/features/zdr
+BYOK_OPENROUTER_ZDR_NOTES_MODEL = 'openai/gpt-5-mini'
+_BYOK_MODEL_PROFILE = {**_MANAGED_MODEL_PROFILE, **_BYOK_GEMINI_ROUTES}
 MODEL_QOS_PROFILES: Dict[str, Dict[str, Tuple[str, str]]] = {
-    'premium': dict(_TWO_TIER_MODEL_PROFILE),
-    'max': dict(_TWO_TIER_MODEL_PROFILE),
+    'premium': dict(_MANAGED_MODEL_PROFILE),
+    'max': dict(_MANAGED_MODEL_PROFILE),
     'byok': dict(_BYOK_MODEL_PROFILE),
 }
 
@@ -282,6 +279,57 @@ _FOREGROUND_TIMEOUT_FEATURES = frozenset(
         # invoke_failed:APITimeoutError" 9-21×/day, no retry. The extractor reads
         # the whole transcript in one structured call, like its siblings above.
         'memory_l1',
+        # Sixth instance of the class, 2026-12-08 (SCA-7415): POST
+        # /v1/dev/user/conversations text-source creates push the whole 7-11 KB
+        # submission through get_llm('external_structure')
+        # (external_integrations.get_message_structure / summarize_experience_text)
+        # while the client waits. On the background 15s first-byte deadline the
+        # provider timeout surfaced as a retryable 503
+        # (conversation_processing_retryable) — 5 of 8 creates failed in the 24h
+        # to 2026-12-08T10:31Z.
+        'external_structure',
+    }
+)
+# Every other feature passed to get_llm, deliberately left on the background gateway deadline
+# (feature_request_timeout returns None for them; this set is read only by
+# scripts/check_llm_timeout_classification.py). Six times a user-waiting feature landed on
+# that deadline because nobody decided; a new get_llm feature now has to be put in one of the
+# two sets. Move a name to _FOREGROUND_TIMEOUT_FEATURES when a user waits on its answer.
+_BACKGROUND_TIMEOUT_FEATURES = frozenset(
+    {
+        'app_generator',
+        'app_integration',
+        'chat_agent',
+        'chat_extraction',
+        'chat_graph',
+        'chat_responses',
+        'conv_discard',
+        'conv_folder',
+        'fair_use',
+        'followup',
+        'goals',
+        'goals_advice',
+        'knowledge_graph',
+        'memories',
+        'memory_category',
+        'memory_l2',
+        'notifications',
+        'onboarding',
+        'open_loop_card',
+        'open_loop_daily',
+        'openglass',
+        # persona_chat(_premium) and screen_frame_judge answer while a client waits; they stay on
+        # the background deadline (current behavior) until their owners decide to move them.
+        'persona_chat',
+        'persona_chat_premium',
+        'persona_clone',
+        'screen_frame_judge',
+        'session_titles',
+        'sync_redrive_title',
+        'translation',
+        'wake_word_adjudication',
+        'what_matters_now',
+        'wrapped_analysis',
     }
 )
 

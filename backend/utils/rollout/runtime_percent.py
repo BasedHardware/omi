@@ -8,8 +8,11 @@ its first read is pending; after a confirmed read error or missing config, it ma
 caller's env_default. A value is never raised above LKG on error. The bucket functions in
 config/ are untouched; only the percent source moves here.
 
-Legacy retirement is stricter: a read error serves mode on until a successful
-read, while the other admission percents retain their last-known-good values.
+Legacy retirement keeps its last-known-good mode on a read error, like the other
+percents. It used to serve mode on until a successful read, which re-created a
+few hundred legacy jobs a week from transient read errors after legacy went dark
+(SCA-2965, 2026-11-27); batch, not legacy, is now the known-good lane. A process
+that never read the document still serves on.
 """
 
 from __future__ import annotations
@@ -25,9 +28,12 @@ import os
 from threading import RLock
 import time
 from types import MappingProxyType
-from typing import Any, Callable, Literal, Mapping
+from typing import Any, Callable, Iterable, Literal, Mapping
+from weakref import WeakSet
 
-from prometheus_client import Gauge
+from prometheus_client import CollectorRegistry, Gauge, REGISTRY
+from prometheus_client.metrics_core import Metric
+from prometheus_client.registry import Collector
 
 from config import rollout_cohorts as policy
 from config.policy.batch import COHORT_SALTS, cohort_bucket
@@ -50,16 +56,23 @@ logger = logging.getLogger(__name__)
 RUNTIME_PERCENT_SOURCE = Gauge(
     'omi_runtime_percent_source',
     'Current source of runtime percents (1 for the active source): firestore, lkg, env_default, or pending.',
-    ['source'],
+    ['source', 'revision', 'revision_name'],
+    registry=None,
+    multiprocess_mode='liveall',
 )
 RUNTIME_PERCENT_ERROR_SECONDS = Gauge(
     'omi_runtime_percent_read_error_seconds',
     'Seconds since `_ramp` reads started failing; 0 while reads succeed. Alert above 300.',
+    ['revision', 'revision_name'],
+    registry=None,
+    multiprocess_mode='liveall',
 )
 RUNTIME_PERCENT_VALUE = Gauge(
     'omi_runtime_percent',
-    'Percent served from the `_ramp` document (after nesting clamp); absent names are not exported.',
-    ['name'],
+    'Runtime rollout control after nesting clamp. Go Batch reports the cached control, not admission eligibility.',
+    ['name', 'revision', 'revision_name'],
+    registry=None,
+    multiprocess_mode='liveall',
 )
 
 
@@ -77,6 +90,7 @@ class RampSnapshot:
     updated_by: str | None = None
     reason: str | None = None
     error_seconds: float = 0.0
+    expires: float = float('inf')
 
 
 class RampEnvironmentError(ValueError):
@@ -127,6 +141,9 @@ class _RampCache:
         self.error_since: float | None = None
 
     def _refresh(self, done: Future) -> None:
+        # Expiry runs from the read's start: a read that returns, or is installed,
+        # late never extends the life of the value it saw (SCA-9064).
+        started = time.monotonic()
         try:
             env = deployment_env()
             document = self.reader()
@@ -136,10 +153,9 @@ class _RampCache:
             # SDK errors can carry paths and payloads; keep the line content-free.
             logger.warning('event=runtime_percent_read outcome=error served=lkg_or_env_default')
             with self.lock:
-                now = time.monotonic()
                 if self.error_since is None:
-                    self.error_since = now
-                self.expires = now + TTL_SECONDS
+                    self.error_since = time.monotonic()
+                self.expires = started + TTL_SECONDS
                 self.inflight = None
             _export(self.snapshot_now())
             done.set_result(None)
@@ -147,7 +163,7 @@ class _RampCache:
         with self.lock:
             self.loaded = loaded
             self.error_since = None
-            self.expires = time.monotonic() + TTL_SECONDS
+            self.expires = started + TTL_SECONDS
             self.inflight = None
         _export(self.snapshot_now())
         done.set_result(None)
@@ -191,6 +207,7 @@ class _RampCache:
         with self.lock:
             loaded, error_since = self.loaded, self.error_since
             pending = self.inflight is not None
+            expires = self.expires
         error_seconds = 0.0 if error_since is None else max(0.0, time.monotonic() - error_since)
         if loaded is None:
             return RampSnapshot(
@@ -220,6 +237,7 @@ class _RampCache:
             updated_by=doc['updated_by'],
             reason=doc['reason'],
             error_seconds=error_seconds,
+            expires=expires,
         )
 
     def invalidate(self) -> None:
@@ -235,13 +253,121 @@ def _on_event_loop() -> bool:
     return True
 
 
-def _export(snapshot: RampSnapshot) -> None:
+def runtime_revision() -> str:
+    """Immutable serving artifact identity; never use the mutable ramp document revision."""
+    return (
+        os.getenv('K_REVISION')
+        or os.getenv('ROLLOUT_POD_TEMPLATE_HASH')
+        or os.getenv('OMI_BACKEND_RELEASE_SHA')
+        or 'unknown'
+    )
+
+
+def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
+    """Export numeric controls using the consuming config parsers.
+
+    Export the numeric controls even when a UID cohort/enable switch prevents a
+    particular request from using them. Invalid summary config stays NaN so a
+    guard cannot mistake it for a qualified zero.
+    """
+    from config import directory_routing
+    from config.policy.batch import parse_percent, rollout_env_percents
+
+    def percent(name: str, default: float) -> float:
+        return _snapshot_percent(snapshot, name, default)
+
+    defaults = rollout_env_percents()
+    batch = percent('batch-pipeline', defaults['batch-pipeline'])
+    try:
+        owner_default = directory_routing.new_owner_percent_env()
+    except ValueError:
+        owner_default = math.nan
+    return {
+        # Idle scrapes can be 60s apart. Report the last Firestore control while
+        # refreshing; only admission needs a grant younger than the 30s TTL.
+        store.GO_BATCH_BUCKET_PERCENT: (
+            snapshot.percents.get(store.GO_BATCH_BUCKET_PERCENT, math.nan)
+            if snapshot.source == 'firestore'
+            else percent(store.GO_BATCH_BUCKET_PERCENT, math.nan if snapshot.source == 'lkg' else 0.0)
+        ),
+        'batch-pipeline': batch,
+        # First-summary deadlines graduated to every owner on 2026-11-09.
+        'first-summary': 100.0,
+        'batch-live-stt-retire': min(percent('batch-live-stt-retire', defaults['batch-live-stt-retire']), batch),
+        'legacy-sync': percent('legacy-sync', 0.0),
+        'batch-vendor-routing': min(
+            percent('batch-vendor-routing', parse_percent(os.getenv('BATCH_VENDOR_ROUTING_PERCENT', '0'))), batch
+        ),
+        'new-owner-cell1': percent('new-owner-cell1', owner_default),
+        # Telemetry only. Go ordinary-sync admission is retired (Wave B2); nothing reads these to decide.
+        'go-finalization': percent('go-finalization', 0.0),
+        store.GO_FINALIZATION_BUCKET_PERCENT: percent(store.GO_FINALIZATION_BUCKET_PERCENT, 0.0),
+    }
+
+
+def _export(snapshot: RampSnapshot) -> bool:
+    try:
+        _export_values(snapshot)
+        return True
+    except Exception:
+        # Telemetry must never change admission or strand a refresh Future.
+        logger.warning('event=runtime_percent_export outcome=error')
+        # The sync parent may be reading mmap gauges. Invalidate previous
+        # adoption evidence rather than refreshing stale values on every scrape.
+        try:
+            identity = {'revision': runtime_revision(), 'revision_name': os.getenv('K_REVISION', '')}
+            for source in SOURCES:
+                RUNTIME_PERCENT_SOURCE.labels(source=source, **identity).set(0)
+            for name in RAMP_NAMES:
+                RUNTIME_PERCENT_VALUE.labels(name=name, **identity).set(math.nan)
+        except Exception:
+            pass  # A broken metrics sink cannot change the serving result.
+        return False
+
+
+def _export_values(snapshot: RampSnapshot) -> None:
+    values = effective_percents(snapshot)
+    identity = {'revision': runtime_revision(), 'revision_name': os.getenv('K_REVISION', '')}
     for source in SOURCES:
-        RUNTIME_PERCENT_SOURCE.labels(source=source).set(1 if snapshot.source == source else 0)
-    RUNTIME_PERCENT_ERROR_SECONDS.set(snapshot.error_seconds)
-    for name in RAMP_NAMES:
-        if name in snapshot.percents:
-            RUNTIME_PERCENT_VALUE.labels(name=name).set(snapshot.percents[name])
+        RUNTIME_PERCENT_SOURCE.labels(source=source, **identity).set(1 if snapshot.source == source else 0)
+    RUNTIME_PERCENT_ERROR_SECONDS.labels(**identity).set(snapshot.error_seconds)
+    for name, value in values.items():
+        RUNTIME_PERCENT_VALUE.labels(name=name, **identity).set(value)
+
+
+class RuntimePercentCollector(Collector):
+    """Refresh via the serving TTL on scrape, including idle processes.
+
+    Describe is deliberately IO-free: registering the exporter must not read
+    Firestore. Private worker registries use this same collector as Cloud Run.
+    """
+
+    def describe(self) -> Iterable[Metric]:
+        for gauge in (RUNTIME_PERCENT_VALUE, RUNTIME_PERCENT_SOURCE, RUNTIME_PERCENT_ERROR_SECONDS):
+            yield from gauge.describe()
+
+    def collect(self) -> Iterable[Metric]:
+        # Scrapes are synchronous: schedule IO, but never use the serving
+        # reader's bounded cold-start wait or publish a pending zero as adoption.
+        _cache.start_refresh()
+        snapshot = _cache.snapshot_now()
+        if snapshot.source == 'pending' or not _export(snapshot):
+            return
+        for gauge in (RUNTIME_PERCENT_VALUE, RUNTIME_PERCENT_SOURCE, RUNTIME_PERCENT_ERROR_SECONDS):
+            yield from gauge.collect()
+
+
+_collector = RuntimePercentCollector()
+_registries: WeakSet[CollectorRegistry] = WeakSet()
+_registry_lock = RLock()
+
+
+def register_runtime_percent(registry: CollectorRegistry = REGISTRY) -> None:
+    """Idempotent, IO-free wiring for every serving registry."""
+    with _registry_lock:
+        if registry not in _registries:
+            registry.register(_collector)
+            _registries.add(registry)
 
 
 def _read_ramp_document() -> dict[str, Any] | None:
@@ -249,6 +375,109 @@ def _read_ramp_document() -> dict[str, Any] | None:
 
 
 _cache = _RampCache(_read_ramp_document)
+
+# A read failure serves the last observed value for at most this long, then pauses.
+GO_INTAKE_FAIL_CLOSED_SECONDS = 120.0
+
+
+class _GoIntakeCache:
+    """Process-wide Go intake pause. Fail safe: only a recent successful read of an explicit open document opens."""
+
+    def __init__(self, reader: Callable[[], dict[str, Any] | None], clock: Callable[[], float] = time.monotonic):
+        self.reader = reader
+        self.clock = clock
+        self.lock = RLock()
+        self.open = False
+        self.valid_until = float('-inf')
+        self.expires = float('-inf')
+        self.inflight: Future | None = None
+
+    def _refresh(self, done: Future) -> None:
+        started = self.clock()
+        try:
+            opened = store.go_batch_intake_open(self.reader())
+        except Exception:
+            logger.warning('event=go_intake_read outcome=error served=last_or_paused')
+            with self.lock:
+                self.expires = started + TTL_SECONDS
+                self.inflight = None
+            done.set_result(None)
+            return
+        with self.lock:
+            self.open = opened
+            self.valid_until = started + GO_INTAKE_FAIL_CLOSED_SECONDS
+            self.expires = started + TTL_SECONDS
+            self.inflight = None
+        done.set_result(None)
+
+    def _start(self) -> Future | None:
+        with self.lock:
+            if self.inflight is not None:
+                return self.inflight
+            if self.clock() < self.expires:
+                return None
+            done: Future = Future()
+            self.inflight = done
+        try:
+            if _background_submitter is None:
+                raise RuntimeError('rollout executor not configured')
+            _background_submitter(lambda: self._refresh(done))
+        except Exception:
+            logger.warning('event=go_intake_read outcome=not_scheduled served=last_or_paused')
+            with self.lock:
+                self.expires = self.clock() + TTL_SECONDS
+                self.inflight = None
+            done.set_result(None)
+        return done
+
+    def stale(self) -> bool:
+        """Cold, or idle past the fail-closed window: a refresh, not a closed document, explains a closed answer."""
+        with self.lock:
+            return self.clock() >= self.valid_until
+
+    def is_open(self) -> bool:
+        pending = self._start()
+        if pending is not None and self.stale() and not _on_event_loop():
+            try:
+                pending.result(timeout=COLD_READ_WAIT_SECONDS)
+            except Exception:
+                pass
+        with self.lock:
+            return self.open and self.clock() < self.valid_until
+
+    async def warm(self) -> None:
+        """Await one bounded refresh when the cached value has expired. Never waits while it is fresh."""
+        pending = self._start()
+        if pending is None or pending.done() or not self.stale():
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(pending)), timeout=COLD_READ_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            pass
+
+
+def _read_go_intake_document() -> dict[str, Any] | None:
+    return store.read_go_batch_intake()
+
+
+_go_intake = _GoIntakeCache(_read_go_intake_document)
+
+
+async def warm_go_intake() -> None:
+    """Call from async intake before the synchronous pause check, so a quiet instance reads once, bounded."""
+    try:
+        await _go_intake.warm()
+    except Exception:
+        logger.warning('event=go_intake_read outcome=warm_failed served=last_or_paused')
+
+
+def go_intake_open() -> bool:
+    """True only while an operator has opened Go intake. Never raises on a serving path."""
+    try:
+        return _go_intake.is_open()
+    except Exception:
+        logger.warning('event=go_intake_read outcome=snapshot_failed served=paused')
+        return False
 
 
 def ramp_snapshot() -> RampSnapshot:
@@ -261,20 +490,33 @@ def runtime_percent(name: str, *, env_default: float) -> float:
         return env_default
     try:
         snapshot = ramp_snapshot()
-        if snapshot.source == 'pending':
-            return 0.0
-        value = snapshot.percents.get(name)
+        # Also writes mmap gauges in isolated sync children, whose parent scrapes
+        # their live values rather than reading a different process's cache.
+        if os.getenv('PROMETHEUS_MULTIPROC_DIR'):
+            _export(snapshot)
+        return _snapshot_percent(snapshot, name, env_default)
     except Exception:
         logger.warning('event=runtime_percent_read outcome=snapshot_failed served=env_default')
         return env_default
-    return env_default if value is None else value
+
+
+def _snapshot_percent(snapshot: RampSnapshot, name: str, env_default: float) -> float:
+    if name == store.GO_BATCH_BUCKET_PERCENT and (
+        snapshot.source != 'firestore' or time.monotonic() >= snapshot.expires
+    ):
+        return env_default
+    if snapshot.source == 'pending':
+        return 0.0
+    return snapshot.percents.get(name, env_default)
 
 
 def legacy_sync_mode(uid: str | None = None) -> LegacySyncMode:
     """Retire only the stable cohort; absent/invalid scope keeps legacy on.
 
     Ownerless maintenance may stop globally only at an explicit 100%. The mode
-    and percent come from one snapshot, so rollback remains one mode write.
+    and percent come from one snapshot, so rollback remains one mode write. A
+    read error keeps the last-known-good snapshot (source ``lkg``), so a
+    transient error never re-opens legacy admission once it is dark.
     """
     try:
         snapshot = ramp_snapshot()
@@ -282,7 +524,7 @@ def legacy_sync_mode(uid: str | None = None) -> LegacySyncMode:
         percent = snapshot.percents.get('legacy-sync', 0.0)
         batch_percent = snapshot.percents.get('batch-pipeline', 0.0)
         if (
-            snapshot.source != 'firestore'
+            snapshot.source not in ('firestore', 'lkg')
             or mode not in LEGACY_SYNC_MODES
             or any(
                 isinstance(value, bool) or not math.isfinite(value) or not 0 <= value <= 100
@@ -373,5 +615,6 @@ def write_ramp(
 def configure_runtime_percent() -> None:
     """Bind the config-layer percent and legacy_sync seams to this runtime reader."""
     policy.configure_runtime_percent(
-        lambda name, env_default: runtime_percent(name, env_default=env_default), legacy_sync_mode
+        lambda name, env_default: runtime_percent(name, env_default=env_default), legacy_sync_mode, go_intake_open
     )
+    register_runtime_percent()

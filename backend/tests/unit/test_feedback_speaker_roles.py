@@ -12,6 +12,7 @@ from models.calendar_context import CalendarMeetingContext, MeetingParticipant
 from models.memories import SubjectAttribution
 from models.other import Person
 from models.transcript_segment import TranscriptSegment
+from tests.support.memory_process_conversation import pc  # noqa: F401 - pytest fixture
 from utils.conversations import transcript_for_llm as renderer
 from utils.conversations.owner_attribution import (
     grounded_quote_segments,
@@ -24,7 +25,6 @@ from utils.conversations.owner_attribution import (
 from utils.conversations.render import conversations_to_string
 from utils.conversations.meeting_participants import MeetingRoster, RosterEntry
 from utils.llm.conversation_prompt_context import build_conversation_prompt_prefix
-from tests.unit.test_memory_replace_policy import _memory_replace_import_isolation, _load_process_conversation
 from tests.unit.test_daily_summary_location_address_fill import ext, _configure, _Convo
 
 
@@ -53,11 +53,6 @@ def conversation(rows):
         transcript_segments=rows,
         structured={'title': 'Planning', 'overview': 'Sam prefers tea.', 'category': 'personal'},
     )
-
-
-@pytest.fixture(scope='module')
-def pc(_memory_replace_import_isolation):
-    return _load_process_conversation()
 
 
 @pytest.mark.parametrize('source', [None, 'carried'])
@@ -119,12 +114,9 @@ def test_mixed_cluster_names_are_order_independent(rows, monkeypatch):
     monkeypatch.setattr(renderer, 'get_user_name', lambda *_a, **_kw: 'David')
     people = [Person(id='sam', name='Sam'), Person(id='lee', name='Lee')]
     conv = conversation(rows)
-    for mode in ['off', 'serve']:
-        monkeypatch.setenv('NOTES_PACKET_V2_MODE', mode)
-        monkeypatch.setattr('utils.llm.notes_packet.get_evidence', lambda *_a: None)
-        text, labels = renderer.conversation_transcript_and_speaker_map('synthetic', conv, people)
-        assert all(name is None for name in labels.values())
-        assert all(row.text in text for row in rows)
+    text, labels = renderer.conversation_transcript_and_speaker_map('synthetic', conv, people)
+    assert all(name is None for name in labels.values())
+    assert all(row.text in text for row in rows)
 
 
 @pytest.mark.parametrize(
@@ -326,7 +318,6 @@ def test_task_and_legacy_note_rollback_retains_previous_labels(monkeypatch):
     conv = conversation([row])
     monkeypatch.setattr(renderer, 'get_user_name', lambda *_a, **_kw: 'David')
     monkeypatch.setenv('SPEAKER_ROLE_PROJECTION_ENABLED', 'false')
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
     _, labels = renderer.conversation_transcript_and_speaker_map('synthetic', conv)
     assert list(labels.values()) == ['David']
     assert renderer.conversation_action_item_speaker_labels('synthetic', conv)[0]['speaker_role'] == 'primary_user'
@@ -337,7 +328,6 @@ def test_task_and_legacy_note_rollback_retains_previous_labels(monkeypatch):
 @pytest.mark.parametrize('enabled', [True, False])
 def test_roster_and_calendar_cannot_fill_evidence_unbound_voice(monkeypatch, use_roster, enabled):
     monkeypatch.setenv('SPEAKER_ROLE_PROJECTION_ENABLED', 'true' if enabled else 'false')
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
     monkeypatch.setattr(renderer, 'get_user_name', lambda *_a, **_kw: 'David')
     conv = conversation([segment(text='An unattributed remark.')])
     text, labels = renderer.conversation_transcript_and_speaker_map('synthetic', conv)
@@ -397,3 +387,24 @@ def test_authoritative_roles_keep_existing_remote_channel_demotion(monkeypatch):
     )
     assert 'spk c0 ?' in prefix.context and 'spk c0 Sam' not in prefix.context
     assert row.text in prefix.context
+
+
+@pytest.mark.parametrize(
+    ('text', 'quote'),
+    [
+        ('Well I am allergic to peanuts since I was a kid', 'I am allergic to peanuts'),
+        ('跟你说过我从小就对花生过敏一点都不能碰', '我从小就对花生过敏'),
+        ('そういえば来週の水曜に大阪へ引っ越すんですよ', '来週の水曜に大阪へ引っ越す'),
+        ('ผมแพ้ถั่วลิสงตั้งแต่เด็กครับ', 'แพ้ถั่วลิสง'),
+        ('지난달에 리옹으로 이사했다고 얘기했나', '지난달에 리옹으로 이사했다'),
+        ('嗯，我下周三要去上海 for the trade fair', '下周三要去上海 for the trade fair'),
+    ],
+)
+def test_a_quote_cut_from_the_middle_of_a_line_is_grounded_in_every_script(text, quote):
+    row = segment(owner=True, source='auto', text=text)
+    assert grounded_quote_segments([quote], [row, segment('b', voice=1, text='ok')]) == [row]
+
+
+@pytest.mark.parametrize(('text', 'quote'), [('We met at the carpet shop', 'pet'), ('我对花生过敏', '我对花粉过敏')])
+def test_a_quote_nobody_said_is_not_grounded(text, quote):
+    assert grounded_quote_segments([quote], [segment(text=text)]) is None

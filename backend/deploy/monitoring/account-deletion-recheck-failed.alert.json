@@ -1,0 +1,56 @@
+{
+  "displayName": "Account deletion left data behind (check at T+0 or T+7)",
+  "enabled": true,
+  "combiner": "OR",
+  "notificationChannels": [],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "A completed account wipe still has data, a store could not be read, or the monitor failed. `event=account_deletion_recheck_failed` logs carry the stage, a hashed owner and counts; the marker's `post_delete_t0_check` / `post_delete_t7_check` name the stores. Bind the environment's notification channels before applying. This declaration does not create resources."
+  },
+  "conditions": [
+    {
+      "displayName": "Post-deletion check failed (Cloud Run)",
+      "conditionThreshold": {
+        "filter": "resource.type=\"cloud_run_revision\" AND metric.type=\"logging.googleapis.com/user/account_deletion_recheck_failed\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "3600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "metric.label.stage"
+            ]
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    },
+    {
+      "displayName": "Post-deletion check failed (GKE)",
+      "conditionThreshold": {
+        "filter": "resource.type=\"k8s_container\" AND metric.type=\"logging.googleapis.com/user/account_deletion_recheck_failed\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "3600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "metric.label.stage"
+            ]
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ]
+}

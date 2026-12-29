@@ -7,15 +7,14 @@ import android.os.Build
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.os.SystemClock
+import com.friend.ios.ble.AppUpdatedReceiver
 import com.friend.ios.ble.BleHostApiImpl
 import com.friend.ios.phonecalls.PhoneCallsPlugin
 import com.friend.ios.ble.OmiBleForegroundService
 import com.friend.ios.ble.OmiBleManager
 import com.friend.ios.ble.OmiCompanionManager
-import com.friend.ios.batch.CaptureAdmissionPolicy
+import com.friend.ios.batch.CapturePolicyChannel
 import com.friend.ios.batch.OmiBackgroundAudioStreamer
-import com.friend.ios.batch.CaptureAdmissionLatch
-import com.friend.ios.phonemic.*
 import com.friend.ios.sync.SyncTransferForegroundService
 import com.friend.ios.sync.SyncTransferPlugin
 import android.os.Bundle
@@ -33,10 +32,13 @@ class MainActivity: FlutterActivity() {
     private val CHANNEL = "com.friend.ios/notifyOnKill"
     private val NATIVE_BLE_TRANSCRIPT_CHANNEL = "com.friend.ios/native_ble_transcript"
     private var bleHostApiImpl: BleHostApiImpl? = null
+    private var deviceCalendarPlugin: DeviceCalendarPlugin? = null
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        OmiPostHogSetup.register(this, flutterEngine.dartExecutor.binaryMessenger)
         com.friend.ios.ondevice.OnDeviceBackgroundWorker.attach(this, flutterEngine)
+        LiveWalReceiptDurabilityChannel.register(applicationContext, flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.omi/device_health_policy").setMethodCallHandler { call, result ->
             if (call.method != "setPolicy") { result.notImplemented() } else {
                 com.friend.ios.ble.DeviceHealthPersistence.setPolicy(applicationContext,
@@ -53,6 +55,9 @@ class MainActivity: FlutterActivity() {
         // Register Phone Calls Plugin
         PhoneCallsPlugin.registerWith(flutterEngine, this)
 
+        // Read-only device calendars (CalendarContract) for meeting context
+        deviceCalendarPlugin = DeviceCalendarPlugin.register(flutterEngine, this)
+
         // Register Native BLE Pigeon APIs
         OmiBleManager.initialize(application)
         getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
@@ -66,10 +71,6 @@ class MainActivity: FlutterActivity() {
         bleHostApiImpl = hostApi
         BleHostApi.setUp(flutterEngine.dartExecutor.binaryMessenger, hostApi)
 
-        // Register Native Phone Mic Pigeon APIs
-        PhoneMicController.initialize(application)
-        PhoneMicController.instance.bindFlutterApi(PhoneMicFlutterApi(flutterEngine.dartExecutor.binaryMessenger))
-        PhoneMicHostApi.setUp(flutterEngine.dartExecutor.binaryMessenger, PhoneMicHostApiImpl(PhoneMicController.instance))
         SyncTransferPlugin.register(flutterEngine, this)
         TtsMp3DecoderPlugin.register(flutterEngine)
         ChatVideoSamplerPlugin.register(flutterEngine, this)
@@ -83,46 +84,7 @@ class MainActivity: FlutterActivity() {
             }
         }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.omi/capture_policy").setMethodCallHandler {
-            call, result ->
-            if (call.method == "getRevision") {
-                result.success(CaptureAdmissionLatch.highWaterRevision())
-                return@setMethodCallHandler
-            }
-            if (call.method != "setMuted") {
-                result.notImplemented()
-                return@setMethodCallHandler
-            }
-            val muted = call.argument<Boolean>("muted")
-            val revision = when (val raw = call.argument<Any>("revision")) {
-                is Int -> raw.toLong()
-                is Long -> raw
-                else -> null
-            }
-            if (muted == null || revision == null || revision < 0) {
-                result.error("invalid_capture_policy", "muted must be bool and revision must be nonnegative", null)
-                return@setMethodCallHandler
-            }
-            val persisted = runCatching {
-                getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
-                    .getString("flutter.capturePolicy", null)
-            }.getOrNull()?.let(CaptureAdmissionPolicy::parse)
-            if (revision < (persisted?.revision ?: 0L)) {
-                result.error("stale_capture_policy", "capture policy revision is older than durable state", null)
-                return@setMethodCallHandler
-            }
-            // Release only after the canonical unmuted revision is visible.
-            // Mute does not depend on storage succeeding.
-            if (!muted && (persisted == null || persisted.muted || persisted.revision != revision)) {
-                result.error("capture_policy_not_durable", "unmuted policy is not durably persisted", null)
-                return@setMethodCallHandler
-            }
-            if (!CaptureAdmissionLatch.apply(muted, revision)) {
-                result.error("stale_capture_policy", "capture policy revision is older or conflicts", null)
-                return@setMethodCallHandler
-            }
-            result.success(true)
-        }
+        CapturePolicyChannel.register(applicationContext, flutterEngine)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler {
             call, result ->
@@ -154,9 +116,15 @@ class MainActivity: FlutterActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        deviceCalendarPlugin?.onRequestPermissionsResult(requestCode, grantResults)
+    }
+
     override fun onResume() {
         super.onResume()
         OmiBleManager.isAppForeground = true
+        AppUpdatedReceiver.dismissNotice(this)
         OmiBleForegroundService.instance?.recordPermissionStates()
     }
 
@@ -165,12 +133,18 @@ class MainActivity: FlutterActivity() {
         super.onPause()
     }
 
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        SyncTransferPlugin.unregister(flutterEngine)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun onDestroy() {
         // The engine dies with the activity whether or not it is finishing, so these flags
         // must clear outside the isFinishing guard — a system-initiated destroy otherwise
         // leaves native deferring audio to an engine that is gone (issue #10847).
         // configureFlutterEngine re-arms both on the next attach.
         OmiBleManager.isFlutterAlive = false
+        bleHostApiImpl?.onActivityDestroyed()
         // Dart owns transfer lifetime; once the engine is gone the FGS cannot
         // finish a sync and must not keep the notification/wake lock.
         SyncTransferForegroundService.stop(this)
@@ -178,9 +152,8 @@ class MainActivity: FlutterActivity() {
             .edit()
             .putBoolean("flutter.nativeBleForegroundReady", false)
             .apply()
+        OmiBleForegroundService.instance?.onFlutterEngineEnded()
         if (isFinishing) {
-            // Engine + main isolate die with the activity; a live capture session must not outlive its consumer.
-            if (PhoneMicController.isInitialized) PhoneMicController.instance.onFlutterEngineDestroyed()
             // Background Mode and Transcribe Later both need the foreground service to keep
             // the device connected/capturing after a task close. With both off (default),
             // tear it down so the device disconnects when the app is closed.

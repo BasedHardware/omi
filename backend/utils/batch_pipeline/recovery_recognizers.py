@@ -8,6 +8,7 @@ from config.policy import RecoveryPolicy
 from config.prerecorded_stt import missing_provider_environment
 from config.stt_provider_policy import provider_is_enabled, STTServingSurface
 from utils.executors import run_blocking, sync_executor
+from utils.stt import server_text_send
 from utils.batch_pipeline.contracts import projection_speech_spans, worker_vad_word_spans
 from utils.batch_pipeline.recovery_disposition import (
     inspect_audio,
@@ -51,6 +52,7 @@ def transcribe(item, binding, audio, *, multilingual=None, force_recognition=Fal
     """Use the sync client directly, with no whole-upload coordinator or retries."""
     # Preserve the existing deferred STT boundary: its transitive encryption
     # module requires runtime secrets and cannot join credential-free imports.
+    from utils.stt.modulate_batch import single_language_hint_for_user
     from utils.stt.pre_recorded import prerecorded_from_bytes, modulate_prerecorded_from_bytes
     from utils.stt.parakeet_request_metrics import parakeet_caller
 
@@ -68,17 +70,22 @@ def transcribe(item, binding, audio, *, multilingual=None, force_recognition=Fal
         if not use_multilingual:
             raise
         raise RecoveryProviderFailed(duration, spans, worker_speech) from None
+    hint = single_language_hint_for_user(
+        getattr(binding, 'owner_id', None), binding.language, component='stt_prerecorded'
+    )
     if use_multilingual:
         # Unknown intake language currently selects Parakeet again. Its European
         # language model cannot recover unsupported-language speech by repadding.
         # Use an independent multilingual provider within the SAME paid intent;
         # attempts=2 disables Modulate's recursive retry branches too.
         dispatch = lambda: modulate_prerecorded_from_bytes(
-            output, language=binding.language, return_language=True, attempts=2
+            output, language=binding.language, return_language=True, attempts=2, language_hint=hint
         )
     else:
-        dispatch = lambda: prerecorded_from_bytes(output, language=binding.language, return_language=True, attempts=2)
-    with parakeet_caller('batch_recovery'):
+        dispatch = lambda: prerecorded_from_bytes(
+            output, language=binding.language, return_language=True, attempts=2, language_hint=hint
+        )
+    with parakeet_caller('batch_recovery'), server_text_send.sound_of(item.owner_id):
         try:
             response = at_stage('provider', 'provider_failed', dispatch)
         except RecoveryFailure as error:
@@ -101,11 +108,12 @@ def second_transcribe(item, audio, empty, second_chance=False, takeover_max_seco
     output, duration, spans = independent_audio(item, audio, empty)
     # Only an operator take-over carries its sealed plan bound to the Soniox gate.
     scoped = {'takeover_max_seconds': takeover_max_seconds} if takeover_max_seconds is not None else {}
-    response = at_stage(
-        'provider',
-        'provider_failed',
-        lambda: soniox_transcribe(output, duration, second_chance=second_chance, **scoped),
-    )
+    with server_text_send.sound_of(item.owner_id):
+        response = at_stage(
+            'provider',
+            'provider_failed',
+            lambda: soniox_transcribe(output, duration, second_chance=second_chance, **scoped),
+        )
     return independent_payload(response, duration, spans, getattr(empty, 'worker_speech', None))
 
 
@@ -128,7 +136,8 @@ async def second_transcribe_async(item, audio, empty, second_chance=False):
 
     output, duration, spans = await run_blocking(sync_executor, independent_audio, item, audio, empty)
     try:
-        response = await soniox_transcribe_async(output, duration, second_chance=second_chance)
+        with server_text_send.sound_of(item.owner_id):
+            response = await soniox_transcribe_async(output, duration, second_chance=second_chance)
     except Exception as error:
         raise stage_failure('provider', 'provider_failed', error) from None
     return await run_blocking(

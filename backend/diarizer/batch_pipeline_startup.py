@@ -1,6 +1,7 @@
 """Lazy startup for the dedicated one-process/one-GPU chain."""
 
 import os
+from functools import partial
 from pathlib import Path
 import resource
 import sys
@@ -19,6 +20,8 @@ except ImportError:
     hf_hub_download = None
 
 from diarizer.batch_pipeline_models import create_local_worker
+from diarizer.worker_image import producing_image_digest
+from utils.batch_pipeline.session_objects import fetch_session_audio
 
 ASR_REVISION = '541d1f99c6b0c3cd0b11a95167540bb8edefd82b'
 DIARIZER_REVISION = '3533c8cf8e369892e6b79ff1bf80f7b0286a54ee'
@@ -110,7 +113,7 @@ def load_local_worker(artifacts, *, device='cpu', dtype='float32', model_batch_s
     """
     asr, diarizer, vad = load_local_models(device=device, dtype=dtype, model_batch_size=model_batch_size)
     return create_local_worker(
-        fetch_audio=artifacts.fetch_audio,
+        fetch_audio=partial(fetch_session_audio, artifacts),
         persist_result=artifacts.persist_result,
         vad_model=vad,
         parakeet_model=asr,
@@ -126,7 +129,9 @@ def load_worker(artifacts):
         raise RuntimeError('batch worker requires exactly one visible dedicated CUDA GPU')
     if not torch.cuda.is_bf16_supported():
         raise RuntimeError('batch worker requires BF16 ASR support')
-    return load_local_worker(artifacts, device='cuda:0', dtype='bfloat16', model_batch_size=model_batch_size)
+    worker = load_local_worker(artifacts, device='cuda:0', dtype='bfloat16', model_batch_size=model_batch_size)
+    worker.worker_image_digest = producing_image_digest()
+    return worker
 
 
 def synchronize_gpu():

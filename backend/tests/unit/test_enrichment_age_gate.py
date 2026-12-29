@@ -32,7 +32,7 @@ def test_old_wake_returns_200_without_calling_llm_and_preserves_debt(rows, clien
 def test_fresh_wake_keeps_processing(rows, client, monkeypatch):  # noqa: F811
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
     rows[0][KEY].update(first_pending_at=time.time() - 3600, due_at=0)
-    process = Mock()
+    process = Mock(return_value=None)
     monkeypatch.setattr(consumer_module.EnrichmentConsumer, '_callback', lambda _: process)
     assert (
         client.post(
@@ -58,8 +58,71 @@ def test_sweep_parks_old_work_and_never_rewakes_it(rows, sweep_query, monkeypatc
     rows[1].clear()
     assert outbox.sweep(now=now) == {'repaired': 0, 'error': 0}
     assert outbox.sweep(now=now + 3600) == {'repaired': 0, 'error': 0}
-    outbox.mark('u', 'c', 'en', now=now + 3600)
     assert rows[0][KEY]['age_gate_parked'] and not rows[1]
+    outbox.mark('u', 'c', 'en', now=now + 3600)  # New content reopens the parked debt.
+    assert not rows[0][KEY]['age_gate_parked'] and len(rows[1]) == 1
+
+
+@pytest.mark.parametrize('via_sweep', [False, True])
+@pytest.mark.parametrize('dormant', [False, True])
+def test_parked_row_with_a_due_time_is_repaired(rows, sweep_query, monkeypatch, via_sweep, dormant):
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    now = time.time()
+    stored, wakes = rows
+    old = stored[KEY]
+    old.update(deferred_reason=age_gate.REASON, dormant=dormant, due_at=now - 1, lease_until=None)
+    token = old['task_token']
+    wakes.clear()
+    if via_sweep:
+        assert outbox.sweep(now=now) == {'repaired': 0, 'error': 0}
+    else:
+        assert age_gate.park_if_expired(KEY, token, now=now)
+    repaired = stored[KEY]
+    assert repaired['dormant'] is True and repaired['due_at'] is None
+    assert repaired['task_due_at'] is None and repaired['task_token'] != token
+    assert repaired['version'] == old['version'] and not wakes
+
+
+@pytest.mark.parametrize('reason', ['pending_live_bridge', 'open_live_target'])
+@pytest.mark.parametrize('age_field', ['first_pending_at', 'deferred_since'])
+@pytest.mark.parametrize('legacy', [False, True])
+def test_live_custody_parks_without_using_the_projection_clock(rows, monkeypatch, reason, age_field, legacy):
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    now = time.time()
+    row = rows[0][KEY]
+    row.update(
+        first_pending_at=now - 60,
+        deferred_since=now - 60,
+        deferred_reason=reason,
+        sync_hold=True,
+    )
+    row[age_field] = now - 73 * 3600
+    load_created_at = Mock(side_effect=AssertionError('custody already proves the row is old'))
+    monkeypatch.setattr(age_gate, 'conversation_created_at', load_created_at)
+
+    if legacy:
+        process = Mock()
+        assert outbox.run(KEY, row['task_token'], process, now=now) == 'parked'
+        process.assert_not_called()
+    else:
+        assert age_gate.park_if_expired(KEY, row['task_token'], now=now)
+    assert rows[0][KEY]['dormant'] and rows[0][KEY]['sync_hold']
+    load_created_at.assert_not_called()
+
+
+def test_live_custody_keeps_an_open_first_week_guarantee(rows, monkeypatch):
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'true')
+    now = time.time()
+    row = rows[0][KEY]
+    row.update(
+        first_pending_at=now - 73 * 3600,
+        deferred_since=now - 73 * 3600,
+        deferred_reason='open_live_target',
+        first_week_summary={'window_end_at': now + 3600},
+    )
+    assert not age_gate.park_if_expired(KEY, row['task_token'], now=now)
+    assert not rows[0][KEY]['dormant']
 
 
 @pytest.mark.parametrize('fence', ['lease', 'token'])
@@ -103,7 +166,6 @@ def test_debt_repair_parks_old_conversation_without_rewaking(state, monkeypatch)
     }
     client = StrictFirestore({('users', 'u'): {}, ('users', 'u', 'conversations', 'c'): conversation})
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
-    monkeypatch.setattr(repair, 'enabled', lambda *_: True)
     monkeypatch.setattr(repair, 'account_deletion_blocks_user_work', lambda *_: False)
     monkeypatch.setattr(repair, 'assert_batch_write_allowed', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(repair.delivery, 'refusal', lambda *_: None)
@@ -129,12 +191,19 @@ def test_historical_debt_cannot_hide_fresh_work_behind_the_admission_cap(monkeyp
     page.append(SimpleNamespace(reference=SimpleNamespace(path='users/u/conversations/fresh'), to_dict=lambda: fresh))
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
     monkeypatch.setattr(repair, 'repair_enabled', lambda: True)
-    monkeypatch.setattr(repair, 'enabled', lambda *_: True)
     monkeypatch.setattr(repair, 'account_deletion_blocks_user_work', lambda *_: False)
     monkeypatch.setattr(repair.delivery, 'refusal', lambda *_: None)
-    monkeypatch.setattr(repair, 'due_conversations', lambda *_args, **_kwargs: page)
+    monkeypatch.setattr(repair, 'due_conversations', lambda *_, phase, **__: page if phase == 'newest' else [])
     redrive = Mock(return_value=True)
     monkeypatch.setattr(repair, 'redrive', redrive)
-    assert repair.tick(now=now, client=StrictFirestore()) == {'scanned': 100, 'admitted': 1, 'errors': 0}
+    assert repair.tick(now=now, client=StrictFirestore()) == {
+        'scanned': 100,
+        'admitted': 1,
+        'errors': 0,
+        'expired_seen': 99,
+        'near_expiry_admitted': 0,
+    }
     assert redrive.call_args.args[1:] == ('u', 'fresh')
     redrive.assert_called_once()
+
+    assert repair.delivery.EXPIRED_SEEN._value.get() == 99

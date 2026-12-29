@@ -9,6 +9,7 @@ class PostHogManager {
   static let shared = PostHogManager()
 
   private var isInitialized = false
+  private var flagOwnerID: String?
 
   // PostHog configuration
   private let apiKey = "phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y"
@@ -30,29 +31,49 @@ class PostHogManager {
     // lifecycle event (App Launched / First Launch) manually via AnalyticsManager.shared.
     config.captureApplicationLifecycleEvents = false
     config.captureScreenViews = true
-    config.preloadFeatureFlags = true
+    config.preloadFeatureFlags = false
+    config.urlSessionConfiguration = PostHogFlagRequestBlocker.sessionConfiguration()
 
+    start(config)
+    log("PostHog: Initialized successfully")
+  }
+
+  /// Tests start it with a config that sends nothing.
+  func start(_ config: PostHogConfig) {
     PostHogSDK.shared.setup(config)
 
     // Remove the retired identity experiment's persisted super-properties.
     for key in ["experiment_id", "variant", "experiment_forced"] {
       PostHogSDK.shared.unregister(key)
     }
+    registerReleaseIdentity()
+    isInitialized = true
+    // A signed-out Mac can still carry its last account from an older version.
+    if !UserDefaults.standard.bool(forKey: .authIsSignedIn) { forgetPerson() }
+  }
 
+  func stopForTests() {
+    PostHogSDK.shared.close()
+    isInitialized = false
+    flagOwnerID = nil
+  }
+
+  private func registerReleaseIdentity() {
     // Release-identity super-properties (#10425): every captured event carries the
     // app version + build + release channel, so PostHog (including
     // `floating_bar_ptt_ended` and other per-event tracks that previously carried no
     // identity) can be sliced by release cohort without per-event plumbing. These
     // persist across sessions.
-    PostHogSDK.shared.register([
+    PostHogSDK.shared.register(Self.releaseIdentity)
+  }
+
+  private static var releaseIdentity: [String: Any] {
+    [
       "platform": "macos",
       "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
       "app_build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
       "update_channel": AppBuild.currentUpdateChannel,
-    ])
-
-    isInitialized = true
-    log("PostHog: Initialized successfully")
+    ]
   }
 
   // MARK: - User Identification
@@ -65,8 +86,10 @@ class PostHogManager {
     var email: String?
     var name: String?
 
-    // Try Firebase Auth first, but only after Firebase has been configured.
-    if FirebaseApp.app() != nil, let user = Auth.auth().currentUser {
+    // Try Firebase Auth first, but only after Firebase has been configured, and never for an
+    // account other than the one this session saves to.
+    let sessionUserId = AuthState.shared.isSignedIn ? AuthState.shared.userId : nil
+    if FirebaseApp.app() != nil, let user = Auth.auth().currentUser, user.uid == sessionUserId ?? user.uid {
       userId = user.uid
       email = user.email
       name = user.displayName
@@ -83,12 +106,7 @@ class PostHogManager {
       return
     }
 
-    var properties: [String: Any] = [
-      "platform": "macos",
-      "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
-      "app_build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
-      "update_channel": AppBuild.currentUpdateChannel,
-    ]
+    var properties = Self.releaseIdentity
 
     if let email = email {
       properties["email"] = email
@@ -98,9 +116,27 @@ class PostHogManager {
       properties["name"] = name
     }
 
+    forgetPerson(unless: uid)
+    if flagOwnerID != uid {
+      OmiFlagStore.shared.reset()
+      flagOwnerID = uid
+    }
     PostHogSDK.shared.identify(uid, userProperties: properties)
     log("PostHog: Identified user \(uid)")
     OmiFlagStore.shared.refresh()
+  }
+
+  /// Drop the person whose id the SDK puts on every event, unless it is `uid`. The SDK keeps that person
+  /// across launches and ignores `identify` for anyone else until it is reset. Flags stay as they are.
+  @discardableResult
+  func forgetPerson(unless uid: String? = nil) -> Bool {
+    guard isInitialized else { return false }
+    let current = PostHogSDK.shared.getDistinctId()
+    guard current != uid, current != PostHogSDK.shared.getAnonymousId() else { return false }
+    PostHogSDK.shared.reset()
+    // The SDK reset drops these too, and the session may continue.
+    registerReleaseIdentity()
+    return true
   }
 
   /// Set person properties in one identify call.
@@ -196,50 +232,54 @@ class PostHogManager {
   func reset() {
     guard isInitialized else { return }
     PostHogSDK.shared.reset()
+    registerReleaseIdentity()
     OmiFlagStore.shared.reset()
+    flagOwnerID = nil
     log("PostHog: Reset user")
   }
 
   // MARK: - Feature Flags
-  // Keys owned by Omi's flag store (`OmiFlagStore`) answer first; every other key reads PostHog.
+  // Omi is the only flag authority; missing keys use the caller's default.
 
   /// Check if a feature flag is enabled
   func isFeatureEnabled(_ flag: String) -> Bool {
     guard isInitialized else { return false }
-    if let omi = OmiFlagStore.shared.flag(flag) { return omi.enabled }
-    return PostHogSDK.shared.isFeatureEnabled(flag)
+    return OmiFlagStore.shared.flag(flag)?.enabled ?? false
   }
 
   /// Get feature flag value
   func getFeatureFlag(_ flag: String) -> Any? {
     guard isInitialized else { return nil }
-    if let omi = OmiFlagStore.shared.value(flag) { return omi }
-    return PostHogSDK.shared.getFeatureFlag(flag)
+    return OmiFlagStore.shared.value(flag)
   }
 
   /// Get the JSON payload configured on a feature flag
   func getFeatureFlagPayload(_ flag: String) -> Any? {
     guard isInitialized else { return nil }
-    if OmiFlagStore.shared.flag(flag) != nil { return OmiFlagStore.shared.payload(flag) }
-    return PostHogSDK.shared.getFeatureFlagResult(flag)?.payload
+    return OmiFlagStore.shared.payload(flag)
   }
 
-  /// The SDK's own flag-delivery signal (posted on the main queue after the
-  /// initial preload and after every reload) — re-exported so observers get a
-  /// compile-checked symbol instead of a raw notification-name string.
-  static var featureFlagsDidLoad: Notification.Name { PostHogSDK.didReceiveFeatureFlags }
+  /// Posted by OmiFlagStore when its resolved snapshot changes.
+  static let featureFlagsDidLoad = Notification.Name("OmiFeatureFlagsDidLoad")
 
   func screenTaskFrameTerminal(ownerID: String?, properties: [String: Any]) {
     guard isInitialized else { return }
-    // A revocation outcome still belongs to its capture owner, never the account current at terminal time.
     PostHogSDK.shared.capture(
-      "Screen Task Frame Terminal", distinctId: ownerID ?? "screen-task-unowned", properties: properties)
+      "Screen Task Frame Terminal", distinctId: screenTaskPerson(ownerID), properties: properties)
   }
 
   func screenTaskDeliveryCompleted(ownerID: String, completion: ScreenTaskDeliveryCompletion, deferred: Bool) {
     guard isInitialized else { return }
     PostHogSDK.shared.capture(
-      "Screen Task Delivery Completed", distinctId: ownerID, properties: completion.properties(deferred: deferred))
+      "Screen Task Delivery Completed", distinctId: screenTaskPerson(ownerID),
+      properties: completion.properties(deferred: deferred))
+  }
+
+  /// An outcome belongs to its capture owner, never the account current at terminal time. Once that owner
+  /// signed out or was deleted, it belongs to nobody: PostHog would create the erased person again.
+  private func screenTaskPerson(_ ownerID: String?) -> String {
+    guard let ownerID, ownerID == PostHogSDK.shared.getDistinctId() else { return "screen-task-unowned" }
+    return ownerID
   }
 
   /// Analytics opt-out also withholds the screen-task flag lease, as the retired fresh flag read did.
@@ -248,7 +288,6 @@ class PostHogManager {
   /// Reload feature flags
   func reloadFeatureFlags() {
     guard isInitialized else { return }
-    PostHogSDK.shared.reloadFeatureFlags()
     OmiFlagStore.shared.refresh()
   }
 }
@@ -339,12 +378,13 @@ extension PostHogManager {
   }
 
   static func transcriptionStoppedProperties(
-    wordCount: Int, attemptId: String? = nil, reason: String? = nil
+    wordCount: Int, attemptId: String? = nil, reason: String? = nil, uploadQueue: [String: String] = [:]
   ) -> [String: Any] {
     var properties: [String: Any] = [
       "platform": "macos",
       "word_count": wordCount,
     ]
+    properties.merge(uploadQueue) { current, _ in current }
     if let attemptId {
       properties["attempt_id"] = attemptId
     }
@@ -358,7 +398,8 @@ extension PostHogManager {
     track(
       "Desktop Recording Stopped",
       properties: Self.transcriptionStoppedProperties(
-        wordCount: wordCount, attemptId: attemptId, reason: reason))
+        wordCount: wordCount, attemptId: attemptId, reason: reason,
+        uploadQueue: TranscriptionRetryService.shared.uploadQueueProperties()))
   }
 
   // MARK: - Capture Attempt Outcome

@@ -74,7 +74,6 @@ DIRECT_PROVIDER_ALLOWLIST = {
     DirectUse('utils/llm/clients.py', 'GEMINI_API_KEY'),
     DirectUse('utils/llm/clients.py', 'OpenAIEmbeddings'),
     DirectUse('utils/tts.py', 'GEMINI_API_KEY'),
-    DirectUse('utils/memory_ingestion/export_runner.py', 'OPENAI_API_KEY'),
     DirectUse('utils/other/chat_file.py', 'AsyncOpenAI'),
     DirectUse('utils/other/chat_file.py', 'openai.chat.completions'),
     DirectUse('utils/other/chat_file.py', 'openai.files'),
@@ -82,7 +81,16 @@ DIRECT_PROVIDER_ALLOWLIST = {
     # (OpenAI-compatible surface); these never reach a provider directly.
     DirectUse('utils/llm/gateway_client.py', 'AsyncOpenAI'),
     DirectUse('utils/llm/gateway_client.py', 'OpenAI'),
-    DirectUse('utils/retrieval/agentic.py', 'anthropic_client.messages'),
+    # summary_embeddings.py is the single bounded embedding request the episode
+    # composer makes for owner-memory retrieval. It enforces the generated-compute
+    # budget and resolves the BYOK key before any IO, and routes through the
+    # gateway whenever gateway feature mode is on (production). The direct client
+    # is the non-gateway (dev/local) branch only: same provider, key custody and
+    # model as clients.py OpenAIEmbeddings, with SDK retries off and the caller's
+    # absolute deadline. It lives outside clients.py so the notes routing digest
+    # and paid checkpoints stay unchanged (#25340). Both branches are exercised by
+    # tests/unit/test_episode_summary_provider_bounds.py.
+    DirectUse('utils/llm/summary_embeddings.py', 'AsyncOpenAI'),
     DirectUse('routers/omni_relay.py', 'GEMINI_API_KEY'),
     DirectUse('routers/omni_relay.py', 'OPENAI_API_KEY'),
 }
@@ -102,7 +110,6 @@ _RESOLVER_DEFINITION_FILE = 'utils/llm/model_config.py'
 # clients._so_gemini: iterates the active profile.
 # judge.py: model_feature defaults to the pinned screen_frame_judge key.
 # managed_compute.py: pass-through of authorize_managed_compute's feature into get_provider.
-# llm_input_dedupe.py: checkpoint identity follows the actual notes / L1 extractor route.
 KNOWN_DYNAMIC_FEATURE_SITES = frozenset(
     {
         ('utils/llm/persona.py', 'get_llm', 'feature'),
@@ -112,11 +119,6 @@ KNOWN_DYNAMIC_FEATURE_SITES = frozenset(
         ('utils/llm/clients.py', '_get_model_config', 'f'),
         ('utils/screen_frames/judge.py', 'get_llm', 'model_feature'),
         ('utils/managed_compute.py', 'get_provider', 'feature'),
-        (
-            'utils/conversations/llm_input_dedupe.py',
-            'get_route_ref',
-            "'conv_structure' if feature == 'notes' else 'memory_l1'",
-        ),
     }
 )
 _FEATURE_SCAN_SKIP_DIRS = {'.venv', 'venv', '.openapi-venv', '__pycache__', 'tests'}
@@ -249,11 +251,13 @@ def test_generated_gateway_lanes_apply_only_declared_gateway_route_overrides():
         assert route.provider_options == expected_options
 
 
-def test_persona_auth_tiers_resolve_to_fixed_gateway_models():
+def test_persona_auth_tiers_keep_distinct_reasoning_efforts():
     overrides = load_generated_route_overrides()
 
-    assert overrides['persona_chat'].primary.model == 'gpt-5-nano'
+    assert overrides['persona_chat'].primary.model == LUNA_MODEL
+    assert overrides['persona_chat'].provider_options['reasoning_effort'] == 'low'
     assert overrides['persona_chat_premium'].primary.model == LUNA_MODEL
+    assert overrides['persona_chat_premium'].provider_options['reasoning_effort'] == 'medium'
 
 
 def test_every_gpt5_generated_lane_pins_an_explicit_reasoning_effort():
@@ -482,8 +486,7 @@ def test_managed_site_scan_sees_get_llm_literals():
     assert sites == {('utils/wrapped/probe.py', 'feature:wrapped_analysis')}
 
 
-@pytest.mark.slow
-def test_managed_call_sites_absent_from_the_inventory_fail_ci():
+def test_managed_call_sites_absent_from_the_inventory_fail_ci(managed_call_sites):
     """A managed get_llm or LLM REST host not listed on a surface row fails CI.
 
     This is the S7 automatic-or-dead check. Exact-set pin: new sites fail until
@@ -492,14 +495,13 @@ def test_managed_call_sites_absent_from_the_inventory_fail_ci():
     they spend through process_conversation, which is pinned on langchain /
     conversation_processing files.
 
-    Slow-marked per tests/README.md: it is a full-backend codebase scan, and
-    codebase greps leave the PR unit-test lane via ``@pytest.mark.slow`` rather
-    than the fast-unit duration allowlist.
+    Runs on pull requests: the selector adds this file to every backend Python
+    change, because it scans the source tree.
 
     red-proof: delete a known call_site from model_endpoint_inventory.yaml
     (the real file) and this assertion goes red.
     """
-    discovered = _scan_managed_call_sites()
+    discovered = managed_call_sites
     inventoried = _inventory_call_sites()
     missing = sorted(discovered - inventoried)
     stale = sorted(inventoried - discovered)
@@ -713,7 +715,7 @@ def test_resolver_scan_unfollowable_alias_is_dynamic():
     assert dynamic == {('snippet.py', 'get_llm', "{'x': get_llm}")}
 
 
-def test_resolver_feature_literals_are_configured_and_dynamic_sites_are_reviewed():
+def test_resolver_feature_literals_are_configured_and_dynamic_sites_are_reviewed(backend_sources):
     """Every literal feature must be mapped; new dynamic sites need review.
 
     Fail closed: never a silent fall-through to luna for an unmapped feature.
@@ -722,11 +724,9 @@ def test_resolver_feature_literals_are_configured_and_dynamic_sites_are_reviewed
     unknown_literals: list[str] = []
     dynamic_sites: set[tuple[str, str, str]] = set()
     started = time.perf_counter()
-    for path in _iter_backend_py_files():
-        rel = path.relative_to(BACKEND_DIR).as_posix()
+    for rel, source in backend_sources.items():
         if rel == _RESOLVER_DEFINITION_FILE:
             continue
-        source = path.read_text(encoding='utf-8')
         file_unknown, file_dynamic = scan_resolver_feature_calls(rel, source, configured)
         unknown_literals.extend(file_unknown)
         dynamic_sites.update(file_dynamic)
@@ -797,14 +797,17 @@ def _duplicate_inventory_call_sites() -> list[str]:
     return duplicates
 
 
-def _scan_managed_call_sites() -> set[tuple[str, str]]:
+@pytest.fixture(scope='module')
+def managed_call_sites(backend_sources: dict[str, str]) -> set[tuple[str, str]]:
+    """Scanned in setup: about 1 s of parsing, which leaves the per-test CPU limit no room on a slow runner."""
     sites: set[tuple[str, str]] = set()
-    extra_skip = {'charts', 'deploy', 'parakeet', 'diarizer', 'nllb_translation', 'modal'}
-    for path in _iter_backend_py_files():
-        rel = path.relative_to(BACKEND_DIR).as_posix()
+    extra_skip = {'charts', 'deploy', 'parakeet', 'diarizer', 'modal'}
+    for rel, source in backend_sources.items():
         if _is_skipped_path(rel) or rel.split('/', 1)[0] in extra_skip:
             continue
-        source = path.read_text(encoding='utf-8')
+        # A site needs ``get_llm`` or a vendor host in the text; parse only files that can have one.
+        if 'get_llm' not in source and not any(host in source for host in LLM_REST_HOSTS):
+            continue
         try:
             tree = ast.parse(source)
         except SyntaxError:
@@ -884,6 +887,9 @@ def _vendor_host_sites(
                     if host in sub.value:
                         found.add(host)
         return found
+
+    if not _hosts_in(tree):
+        return sites
 
     def _record(node: ast.AST) -> None:
         for host in _hosts_in(node):
@@ -1124,6 +1130,14 @@ def _direct_exception_policy(migration_status: str) -> str:
     if 'blocked during OMI_LLM_GATEWAY_FEATURE_MODE=gateway' in migration_status:
         return 'blocked'
     raise AssertionError(f'direct exception surface has no declared gateway policy: {migration_status!r}')
+
+
+@pytest.fixture(scope='module')
+def backend_sources() -> dict[str, str]:
+    """Every backend source by relative path, read once for the tests that scan the tree."""
+    return {
+        path.relative_to(BACKEND_DIR).as_posix(): path.read_text(encoding='utf-8') for path in _iter_backend_py_files()
+    }
 
 
 def _iter_backend_py_files():

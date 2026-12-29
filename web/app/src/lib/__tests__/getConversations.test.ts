@@ -6,7 +6,7 @@ const { getWebDeviceIdHash } = vi.hoisted(() => ({ getWebDeviceIdHash: vi.fn() }
 vi.mock('@/lib/firebase', () => ({ getIdToken }));
 vi.mock('@/lib/clientDevice', () => ({ getWebDeviceIdHash }));
 
-import { getConversations } from '@/lib/api';
+import { getConversations, getFolders } from '@/lib/api';
 
 describe('getConversations', () => {
   beforeEach(() => {
@@ -32,5 +32,60 @@ describe('getConversations', () => {
     expect(starredUrl.pathname).toBe('/api/proxy/v1/conversations');
     expect(starredUrl.searchParams.get('starred')).toBe('true');
     expect(allUrl.searchParams.has('starred')).toBe(false);
+  });
+
+  it('reports the page headers the proxy forwards', async () => {
+    const upstream = {
+      'content-type': 'application/json',
+      'X-Omi-Conversation-Page-Size': '200',
+      'X-Omi-Has-More': 'true',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('[]', { headers: upstream })),
+    );
+    const { GET } = await import('@/app/api/proxy/[...path]/route');
+    const forwarded = await GET(
+      new Request('http://localhost/api/proxy/v1/conversations', {
+        headers: { Authorization: 'Bearer test' },
+      }) as never,
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => forwarded),
+    );
+
+    const onPage = vi.fn();
+    await getConversations({ onPage });
+    expect(onPage).toHaveBeenCalledWith({
+      storageRows: 200,
+      hasMore: true,
+      truncated: false,
+    });
+  });
+
+  it('says when the server stopped early', async () => {
+    const answer = new Response('[]', {
+      headers: { 'content-type': 'application/json', 'X-Omi-List-Truncated': 'true' },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => answer),
+    );
+    const onPage = vi.fn();
+    await getConversations({ onPage });
+    expect(onPage).toHaveBeenCalledWith({
+      storageRows: 0,
+      hasMore: true,
+      truncated: true,
+    });
+  });
+
+  it('throws when folders cannot be read, instead of answering that there are none', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status: 503 })),
+    );
+    await expect(getFolders()).rejects.toThrow();
   });
 });

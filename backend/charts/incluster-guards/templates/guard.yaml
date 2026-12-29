@@ -62,6 +62,8 @@ kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}-script
   namespace: {{ .Values.namespace }}
+  annotations:
+    omi.me/guard-script-sha256: {{ .Files.Get "files/guard.py" | sha256sum | quote }}
 data:
   omi_logging.py: |
 {{ .Files.Get "files/omi_logging.py" | indent 4 }}
@@ -105,10 +107,15 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ .Release.Name }}
   namespace: {{ .Values.namespace }}
 spec:
-  suspend: {{ .Values.parakeetSuspended | default false }}
+  # Parakeet retirement must not stop the independent batch observer.
+  suspend: false
   schedule: '*/5 * * * *'
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 60
@@ -120,6 +127,11 @@ spec:
       backoffLimit: 0
       template:
         metadata:
+          annotations:
+            {{- with $.Values.chartSourceCommit }}
+            omi.ai/chart-source-commit: {{ . | quote }}
+            {{- end }}
+            omi.me/guard-script-sha256: {{ .Files.Get "files/guard.py" | sha256sum | quote }}
           labels:
             app.kubernetes.io/name: incluster-guards
         spec:
@@ -168,6 +180,8 @@ spec:
                   value: {{ .Values.dryRun | quote }}
                 - name: PROMETHEUS_URL
                   value: {{ .Values.prometheusUrl | quote }}
+                - name: PARAKEET_SUSPENDED
+                  value: {{ .Values.parakeetSuspended | default false | quote }}
                 - name: NAMESPACE
                   value: {{ .Values.namespace | quote }}
                 - name: HPA_NAME
@@ -237,6 +251,10 @@ roleRef:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ .Release.Name }}-batch
   namespace: {{ .Values.namespace }}
 spec:
@@ -251,6 +269,10 @@ spec:
       backoffLimit: 0
       template:
         metadata:
+          {{- with $.Values.chartSourceCommit }}
+          annotations:
+            omi.ai/chart-source-commit: {{ . | quote }}
+          {{- end }}
           labels:
             app.kubernetes.io/name: incluster-batch-guard
         spec:

@@ -1,0 +1,70 @@
+{
+  "display": "ActionsStackedBar",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "both_ready",
+        "settings": {
+          "display": {
+            "color": "#14845c",
+            "label": "Both ready · metric 3"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "transcript_only",
+        "settings": {
+          "display": {
+            "color": "#6687da",
+            "label": "Transcript only"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "record_only",
+        "settings": {
+          "display": {
+            "color": "#dfa037",
+            "label": "Record only"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "neither",
+        "settings": {
+          "display": {
+            "color": "#a5a6ac",
+            "label": "Neither confirmed"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "stackBars100": true,
+    "legendPosition": "top",
+    "showValuesOnSeries": true
+  }
+}

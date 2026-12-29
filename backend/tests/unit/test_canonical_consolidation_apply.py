@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib
+import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from types import ModuleType, SimpleNamespace
+from typing import Callable, Optional
+from unittest.mock import Mock
 
 import pytest
 
@@ -16,6 +20,7 @@ os.environ.setdefault(
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
 )
 
+from evals.memory_accuracy.reuse_accounting import aggregate
 from tests.unit.memory_import_isolation import (
     CONSOLIDATION_APPLY_STUB_MODULE_NAMES,
     ensure_utils_memory_packages_importable,
@@ -24,14 +29,15 @@ from tests.unit.memory_import_isolation import (
     snapshot_sys_modules,
 )
 
-canonical_consolidation = None
-observation_intake = None
-ConsolidationAgentDecision = None
-apply_consolidation_decision = None
+canonical_consolidation: ModuleType
+observation_intake: ModuleType
+ConsolidationAgentDecision: Callable
+apply_consolidation_decision: Callable
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _consolidation_apply_import_isolation():
+def consolidation_apply_import_isolation():
+    global canonical_consolidation, observation_intake, ConsolidationAgentDecision, apply_consolidation_decision
     saved = snapshot_sys_modules(CONSOLIDATION_APPLY_STUB_MODULE_NAMES)
     touched = install_consolidation_apply_stubs()
     saved.update(snapshot_sys_modules(touched))
@@ -41,10 +47,9 @@ def _consolidation_apply_import_isolation():
         sys.modules.pop(stale_module, None)
 
     module = importlib.import_module("utils.memory.canonical_consolidation")
-    globals()["canonical_consolidation"] = module
-    globals()['observation_intake'] = module
-    globals()["ConsolidationAgentDecision"] = module.ConsolidationAgentDecision
-    globals()["apply_consolidation_decision"] = module.apply_consolidation_decision
+    canonical_consolidation = observation_intake = module
+    ConsolidationAgentDecision = module.ConsolidationAgentDecision
+    apply_consolidation_decision = module.apply_consolidation_decision
     yield
     restore_sys_modules(saved)
 
@@ -60,7 +65,6 @@ from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, So
 from models.memory_operations import MemoryOperation, MemoryOperationStatus, MemoryOperationType
 from models.product_memory import MemoryItemStatus, MemoryTier, ProcessingState, MemoryItem
 from utils.memory.canonical_lineage import canonical_lineage_root
-from utils.memory.memory_system import MemorySystem
 
 NOW = datetime(2026, 6, 20, 12, 0, tzinfo=timezone.utc)
 UID = "uid-canonical"
@@ -553,7 +557,7 @@ def test_free_owner_observation_gets_receipted_decision_without_dream_membership
     stored = MemoryItem(**db.docs[f'users/{UID}/memory_items/{source.memory_id}'])
     assert report.promoted_memory_ids == [source.memory_id]
     assert stored.tier == MemoryTier.long_term
-    assert stored.promotion['admission_receipt']
+    assert stored.promotion and stored.promotion['admission_receipt']
     assert stored.graph_ready
 
 
@@ -585,7 +589,7 @@ def test_review_stays_short_term_and_rollback_restores_archive(monkeypatch):
         _apply(source, ConsolidationAgentDecision(source_memory_id=source.memory_id, route='review'), db)
         stored = MemoryItem(**db.docs[f'users/{UID}/memory_items/{source.memory_id}'])
         assert stored.tier == expected
-        assert stored.promotion['route'] == 'review'
+        assert stored.promotion and stored.promotion['route'] == 'review'
 
 
 @pytest.mark.parametrize(
@@ -659,14 +663,214 @@ def test_observation_intake_validates_whole_batch_before_writing(unsafe):
 
 
 def test_restricted_observation_gets_review_without_provider_call():
-    from unittest.mock import Mock
-
     source = _item('mem_restricted', 'Sensitive fixture content.')
     source.sensitivity_labels = ['credential']
     model = Mock(side_effect=AssertionError('restricted evidence reached provider'))
     decisions = observation_intake.plan_observation_intake([source], llm=model)
     assert [d.route for d in decisions] == ['review']
     model.invoke.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('maintenance', [False, True])
+@pytest.mark.parametrize('partial', [False, True])
+async def test_no_call_review_receipt_survives_settlement(monkeypatch, maintenance, partial):
+    items = [_item(key, 'Restricted fixture.') for key in ('first', 'second')]
+    for item in items:
+        item.sensitivity_labels = ['credential']
+    ids = [item.memory_id for item in items]
+    receipts = []
+    monkeypatch.setattr(observation_intake.memory_receipts, '_emit', receipts.append)
+    monkeypatch.setattr(observation_intake, '_pending_observation_ids', lambda *args, **kwargs: ids)
+    if partial:
+
+        def fail_second(*args, **kwargs):
+            if kwargs['decision'].source_memory_id == 'second':
+                raise RuntimeError('write failed')
+            return apply_consolidation_decision(*args, **kwargs)
+
+        monkeypatch.setattr(observation_intake, 'apply_consolidation_decision', fail_second)
+
+    model = Mock()
+    kwargs = dict(
+        db_client=_db_for_items(*items),
+        now=NOW,
+        run_id='restricted',
+        planner=lambda rows: observation_intake.plan_observation_intake(rows, llm=model),
+    )
+    if maintenance:
+        # The isolated apply suite stubs the executors. Cross a real thread
+        # boundary with the same ContextVar propagation as run_blocking.
+        async def blocking(pool, fn, *args, **kwargs):
+            return await asyncio.to_thread(fn, *args, **kwargs)
+
+        monkeypatch.setattr(sys.modules['utils.executors'], 'run_blocking', blocking)
+        report = await observation_intake.complete_pending_observation_intake(UID, **kwargs)
+    else:
+        report = observation_intake.complete_observation_intake(UID, memory_ids=ids, **kwargs)
+
+    model.invoke.assert_not_called()
+    assert report.decided_memory_ids == (ids[:1] if partial else ids)
+    assert report.failed_memory_ids == (ids[1:] if partial else [])
+    (receipt,) = receipts
+    assert receipt.quality == ('failed' if partial else 'settled')
+    totals = aggregate([dict(unit='batch', **vars(receipt))], [])['groups'].popitem()[1]
+    assert totals['units'] == totals['no_call_units'] == 1
+    assert totals['planned_no_call_reviews'] == 2
+    assert totals['committed'] == totals['reviews'] == len(report.decided_memory_ids)
+    assert totals['completed'] == int(not partial)
+    assert totals['requests'] == totals['attempts'] == totals['incomplete_units'] == 0
+
+
+@pytest.mark.parametrize('link', ['missing', 'unlinked', 'missing_attempt'])
+def test_mixed_review_receipt_requires_request_link(monkeypatch, link):
+    protected = _item('private', 'Restricted fixture.')
+    protected.sensitivity_labels = ['credential']
+    ordinary = _item('ordinary', 'Ordinary fixture.')
+    receipts = []
+    monkeypatch.setattr(observation_intake.memory_receipts, '_emit', receipts.append)
+
+    def invoke(messages):
+        if link != 'missing':
+            headers = {'X-Omi-Request-Id': 'existing'} if link == 'unlinked' else {}
+            observation_intake.memory_receipts.attach_request('memory_l2', headers)
+        return SimpleNamespace(content='{"decisions":[{"source_memory_id":"ordinary","route":"review"}]}')
+
+    model = Mock()
+    model.invoke.side_effect = invoke
+    report = observation_intake.complete_observation_intake(
+        UID,
+        memory_ids=['private', 'ordinary'],
+        db_client=_db_for_items(protected, ordinary),
+        now=NOW,
+        run_id='mixed',
+        planner=lambda rows: observation_intake.plan_observation_intake(rows, llm=model),
+    )
+    assert report.decided_memory_ids == ['private', 'ordinary']
+    model.invoke.assert_called_once()
+    (receipt,) = receipts
+    totals = aggregate([dict(unit='mixed', **vars(receipt))], [])['groups'].popitem()[1]
+    assert totals['reviews'] == 2
+    assert totals['planned_no_call_reviews'] == totals['dispatches'] == totals['completed'] == 1
+    assert totals['no_call_units'] == 0
+    assert totals['incomplete_units'] == 1
+    assert totals['unlinked' if link == 'unlinked' else 'missing_requests'] == 1
+
+
+@pytest.mark.parametrize(
+    ('response', 'parse_error'),
+    [
+        ('Here are my decisions. {batch} End of response.', None),
+        ('{"decisions": [{"route": "archive"}', 'json'),
+        ('   ', 'empty'),
+        ('[{"route": "archive"}]', 'schema'),
+        ('{"decisions": []}', 'schema'),
+    ],
+)
+def test_observation_intake_settles_singleton_after_parsing(response, parse_error, caplog):
+    source = _item('mem_singleton', 'A synthetic observation.')
+    batch = json.dumps({'decisions': [{'source_memory_id': source.memory_id, 'route': 'archive'}]})
+    model = Mock()
+    model.invoke.return_value = SimpleNamespace(content=response.replace('{batch}', batch))
+
+    (decision,) = observation_intake.plan_observation_intake([source], llm=model)
+
+    assert decision.source_memory_id == source.memory_id
+    assert decision.route == ('review' if parse_error else 'archive')
+    if parse_error:
+        assert decision.rationale == 'unparseable intake output'
+        assert f'outcome=review parse={parse_error}' in caplog.text
+    assert 'outcome=failed' not in caplog.text
+    model.invoke.assert_called_once()
+
+
+def test_observation_intake_splits_invalid_promote_and_commits_both(monkeypatch, caplog):
+    monkeypatch.delenv('MEMORY_OBSERVATION_INTAKE_ENABLED', raising=False)
+    receipts = []
+    monkeypatch.setattr(observation_intake.memory_receipts, '_emit', receipts.append)
+    checks = observation_intake.memory_call_reuse.DECISIONS
+    reused = checks.labels('memory-l2', 'reused')
+    retried = checks.labels('memory-l2', 'schema')
+    before = reused._value.get(), retried._value.get()
+    good = _item('mem_good', 'A synthetic observation.')
+    bad = _item('mem_bad', 'Another synthetic observation.')
+    db = _db_for_items(good, bad)
+    good_decision = {'source_memory_id': good.memory_id, 'route': 'archive'}
+    bad_decision = {'source_memory_id': bad.memory_id, 'route': 'promote', 'memory_text': bad.content}
+    model = Mock()
+    model.invoke.side_effect = [
+        SimpleNamespace(content=json.dumps({'decisions': decisions}))
+        for decisions in ([good_decision, bad_decision], [bad_decision])
+    ]
+
+    report = observation_intake.complete_observation_intake(
+        UID,
+        memory_ids=[good.memory_id, bad.memory_id],
+        db_client=db,
+        now=NOW,
+        run_id='invalid_promote',
+        planner=lambda items: observation_intake.plan_observation_intake(items, llm=model),
+    )
+
+    assert report.error_code is None
+    assert report.decided_memory_ids == [good.memory_id, bad.memory_id]
+    assert (reused._value.get(), retried._value.get()) == (before[0] + 1, before[1] + 1)
+    (receipt,) = receipts
+    assert receipt.decisions == {'reused': 1, 'schema': 1}
+    assert (receipt.quality, receipt.committed, receipt.reviews) == ('settled', 2, 1)
+    requests = [json.loads(call.args[0][-1]['content']) for call in model.invoke.call_args_list]
+    assert [[row['memory_id'] for row in request] for request in requests] == [
+        [good.memory_id, bad.memory_id],
+        [bad.memory_id],
+    ]
+    assert db.docs[f'users/{UID}/memory_items/{good.memory_id}']['promotion']['route'] == 'archive'
+    assert db.docs[f'users/{UID}/memory_items/{bad.memory_id}']['promotion']['route'] == 'review'
+    assert 'outcome=split parse=schema' in caplog.text
+    assert 'outcome=review parse=schema' in caplog.text
+    assert 'outcome=failed' not in caplog.text
+
+
+@pytest.mark.parametrize('bad_id', ['first', 'foreign', None, []])
+def test_ambiguous_partition_retries_both_halves(bad_id):
+    items = [_item(key, 'Synthetic observation.') for key in ('first', 'second')]
+    first = {'source_memory_id': 'first', 'route': 'archive'}
+    second = {'source_memory_id': 'second', 'route': 'reject'}
+    model = Mock()
+    model.invoke.side_effect = [
+        SimpleNamespace(content=json.dumps({'decisions': rows}))
+        for rows in ([first, {**second, 'source_memory_id': bad_id}], [first], [second])
+    ]
+    decisions = observation_intake.plan_observation_intake(items, llm=model)
+    assert [d.route for d in decisions] == ['archive', 'reject']
+    assert model.invoke.call_count == 3
+
+
+def test_valid_sibling_is_not_committed_on_failed_retry(monkeypatch):
+    receipts = []
+    monkeypatch.setattr(observation_intake.memory_receipts, '_emit', receipts.append)
+    items = [_item(key, 'Synthetic observation.') for key in ('first', 'second')]
+    db = _db_for_items(*items)
+    good = {'source_memory_id': 'first', 'route': 'archive'}
+    unsafe = {'source_memory_id': 'second', 'route': 'reject', 'evidence_ids': ['ev_first']}
+    model = Mock()
+    model.invoke.side_effect = [
+        SimpleNamespace(content=json.dumps({'decisions': [unsafe, good]})),
+        TimeoutError(),
+    ]
+    report = observation_intake.complete_observation_intake(
+        UID,
+        memory_ids=['first', 'second'],
+        db_client=db,
+        now=NOW,
+        run_id='failed_retry',
+        planner=lambda rows: observation_intake.plan_observation_intake(rows, llm=model),
+    )
+    (receipt,) = receipts
+    assert (receipt.quality, receipt.committed) == ('failed', 0)
+    assert report.failed_memory_ids == ['first', 'second']
+    assert not report.decided_memory_ids
+    assert all(not db.docs[f'users/{UID}/memory_items/{item.memory_id}'].get('promotion') for item in items)
+    assert [row['memory_id'] for row in json.loads(model.invoke.call_args.args[0][-1]['content'])] == ['second']
 
 
 @pytest.mark.parametrize('changed_field', ['source_generation', 'writer_epoch', 'writer_mode'])
@@ -748,25 +952,9 @@ async def test_observation_kill_switch_stops_all_entrypoints_before_any_work(mon
 
 @pytest.mark.parametrize('sizes,expected_calls', [([20_000] * 4, 2), ([100_000], 0), ([2_000, 100_000, 2_000], 2)])
 def test_context_budget_splits_to_items_and_reviews_oversized_singleton(sizes, expected_calls, monkeypatch):
-    import json
-    from types import SimpleNamespace
-
-    from langchain_core import output_parsers
-
-    # This file's isolation fixture replaces LangChain; preserve real Pydantic
-    # validation at the seam instead of the fixture's unrestricted MagicMock.
-    class Parser:
-        def __init__(self, *, pydantic_object):
-            self.schema = pydantic_object
-
-        def get_format_instructions(self):
-            return json.dumps(self.schema.model_json_schema())
-
-        def parse(self, content):
-            return self.schema.model_validate_json(content)
-
-    monkeypatch.setattr(output_parsers, 'PydanticOutputParser', Parser)
     monkeypatch.delenv('MEMORY_OBSERVATION_INTAKE_ENABLED', raising=False)
+    receipts = []
+    monkeypatch.setattr(observation_intake.memory_receipts, '_emit', receipts.append)
     items = [_item(f'mem_budget_{i}', 'x' * size) for i, size in enumerate(sizes)]
     db = _db_for_items(*items)
     requests = []
@@ -794,11 +982,38 @@ def test_context_budget_splits_to_items_and_reviews_oversized_singleton(sizes, e
     assert report.error_code is None
     assert report.decided_memory_ids == [item.memory_id for item in items]
     assert len(requests) == expected_calls
+    (receipt,) = receipts
+    totals = aggregate([dict(unit='budget', **vars(receipt))], [])['groups'].popitem()[1]
+    assert totals['dispatches'] == totals['missing_requests'] == expected_calls
+    assert totals['no_call_units'] == int(expected_calls == 0)
     sent = [memory_id for batch in requests for memory_id in batch]
     assert len(sent) == len(set(sent))
     assert set(sent) == {item.memory_id for item, size in zip(items, sizes) if size < 64_000}
     for source in items:
         stored = MemoryItem(**db.docs[f'users/{UID}/memory_items/{source.memory_id}'])
-        assert stored.promotion['route'] == 'review'
+        assert stored.promotion and stored.promotion['route'] == 'review'
         assert stored.content == source.content
         assert stored.status == MemoryItemStatus.active
+
+
+@pytest.mark.parametrize(
+    'reuse,expected',
+    [('true', [['a', 'b', 'c', 'd'], ['a', 'b']]), ('false', [['a', 'b', 'c', 'd'], ['a', 'b'], ['c', 'd']])],
+)
+def test_only_fully_valid_half_skips_retry(monkeypatch, reuse, expected):
+    monkeypatch.setenv('MEMORY_MODEL_CALL_REUSE_ENABLED', reuse)
+    items = [_item(key, 'Synthetic observation.') for key in 'abcd']
+    calls = []
+
+    def invoke(messages):
+        ids = [item['memory_id'] for item in json.loads(messages[-1]['content'])]
+        calls.append(ids)
+        rows = [{'source_memory_id': key, 'route': 'archive'} for key in ids]
+        if len(ids) == 4:
+            rows[0]['evidence_ids'] = ['ev_b']
+            rows.reverse()
+        return SimpleNamespace(content=json.dumps({'decisions': rows}))
+
+    decisions = observation_intake.plan_observation_intake(items, llm=SimpleNamespace(invoke=invoke))
+    assert [(d.source_memory_id, d.route) for d in decisions] == [(key, 'archive') for key in 'abcd']
+    assert calls == expected

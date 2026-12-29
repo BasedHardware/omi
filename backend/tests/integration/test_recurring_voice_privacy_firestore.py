@@ -125,6 +125,47 @@ def test_manual_binding_bumps_people_generation_atomically(recurring):
     assert recurring_voices.open_profile(uid, 'v', row['sealed'])['bound_person_id'] == 'p'
 
 
+def test_optout_bumps_people_generation_with_pool_removal_before_deferred_scrub(recurring, monkeypatch):
+    from database import rpc_deadline
+    from database.people_generation import generation_ref
+
+    client, uid, user, _ = recurring
+    monkeypatch.setenv('PRIVACY_SCRUB_BUDGET_SECONDS', '15')
+    person = user.collection('people').document('p')
+    pool = speaker_auto_enroll.policy.POOL_FIELD
+    person.update({pool: 'synthetic'})
+    user.update({speaker_auto_enroll.OWNER_INDEX: ['p']})
+    head = generation_ref(user)
+    head.set({'generation': 7})
+
+    speaker_auto_enroll.update_privacy(
+        uid, {'private_cloud_sync_enabled': False}, firestore_client=client, request_deadline=rpc_deadline.now() + 20
+    )
+
+    owner, cleared, generation = user.get(), person.get(), head.get()
+    assert owner.get('private_cloud_sync_enabled') is False
+    assert recurring_voice_privacy.SCRUB_FIELD in owner.to_dict()
+    assert cleared.exists and pool not in cleared.to_dict()
+    assert generation.get('generation') == 8
+    assert generation.update_time == cleared.update_time == owner.update_time
+
+
+def test_scheduler_recovers_pre_marker_revocation(recurring, monkeypatch):
+    client, uid, user, _ = recurring
+    monkeypatch.delenv('PRIVACY_SCRUB_BUDGET_SECONDS', raising=False)
+    user.collection(recurring_voices.COLLECTION).document('v').delete()
+    user.update({recurring_voices.INDEX: {}})
+    speaker_auto_enroll.update_privacy(uid, {'private_cloud_sync_enabled': False}, firestore_client=client)
+    assert recurring_voice_privacy.SCRUB_FIELD not in user.get().to_dict()
+    recurring_voice_privacy.resume_pending_scrubs(firestore_client=client)
+    assert user.get().to_dict()[recurring_voices.INDEX] is None
+    raw = user.collection('conversations').document('source').get().to_dict()
+    decoded = conversations.decode_transcript_segments_verified(
+        uid, raw['transcript_segments'], bool(raw.get('transcript_segments_compressed'))
+    )
+    assert decoded and 'recurring_voice_id' not in decoded[0]
+
+
 @pytest.mark.parametrize('setting', ['save_other_voice_profiles', 'private_cloud_sync_enabled'])
 def test_optout_scrubs_paged_transcripts_preserving_concurrent_edits_and_encoding(recurring, monkeypatch, setting):
     client, uid, user, segments = recurring
@@ -133,7 +174,7 @@ def test_optout_scrubs_paged_transcripts_preserving_concurrent_edits_and_encodin
         raw = conversations.encode_conversation_for_write(uid, {'transcript_segments': segments}, level)
         user.collection('conversations').document(f'c{i}').set(dict(raw, data_protection_level=level))
     # Introduce an edit after ID enumeration and before the scrub transaction.
-    original = recurring_voice_privacy._client.run_transactional
+    original = recurring_voice_privacy.transcript_pointer._client.run_transactional
     edited = False
 
     def concurrent_edit(db, callback, **kwargs):
@@ -144,9 +185,9 @@ def test_optout_scrubs_paged_transcripts_preserving_concurrent_edits_and_encodin
             user.collection('conversations').document('c0').update({'transcript_segments': changed})
         return original(db, callback, **kwargs)
 
-    monkeypatch.setattr(recurring_voice_privacy._client, 'run_transactional', concurrent_edit)
+    monkeypatch.setattr(recurring_voice_privacy.transcript_pointer._client, 'run_transactional', concurrent_edit)
     speaker_auto_enroll.update_privacy(uid, {setting: False}, firestore_client=client)
-    assert user.get().to_dict()[recurring_voices.INDEX] == {}
+    assert user.get().to_dict()[recurring_voices.INDEX] is None
     assert list(user.collection(recurring_voices.COLLECTION).stream()) == []
     for snapshot in user.collection('conversations').stream():
         raw = snapshot.to_dict()

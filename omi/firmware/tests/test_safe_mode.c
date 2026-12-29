@@ -7,6 +7,18 @@
 
 #include "../omi/src/safe_mode.c"
 
+/* Persistence/codec are exercised separately against the real telemetry code. */
+void omi_boot_telemetry_start(uint32_t reset_reason, bool fatal, bool safe, uint32_t reason)
+{
+    (void) reset_reason;
+    (void) fatal;
+    (void) safe;
+    (void) reason;
+}
+
+void omi_boot_telemetry_upload_pending(void) {}
+void omi_boot_telemetry_poll(void) {}
+
 static uint32_t reset;
 static int64_t now;
 static unsigned writes;
@@ -20,7 +32,21 @@ static int load_error;
 static bool init_hang;
 static bool load_hang;
 static jmp_buf watchdog_reset;
+static bool telemetry_hang;
+static unsigned telemetry_opens;
+void omi_boot_telemetry_open(void)
+{
+    assert(retained.dfu_pending == DFU_IDLE);
+    ++telemetry_opens;
+    if (telemetry_hang)
+        longjmp(watchdog_reset, 1);
+}
 static bool reset_after_trial;
+static bool reset_before_trial;
+static bool duplicate_trial;
+static bool skip_read;
+static bool skip_marker;
+static bool fail_trial;
 static struct retained_boot before_ram_clear;
 int settings_subsys_init(void)
 {
@@ -60,8 +86,23 @@ int settings_save_one(const char *key, const void *value, size_t len)
     if (write_error) {
         return write_error;
     }
+    const struct bootstate *stamp = value;
+    if (stamp->state == STATE_TRIAL && !stamp->fw[0]) {
+        assert(active && retained.latch_reason && retained.dfu_pending == DFU_IDLE && retained_valid());
+        if (skip_marker) {
+            return 0;
+        }
+    }
+    bool trial = stamp->state == STATE_TRIAL && !strcmp(stamp->fw, FW);
+    if (trial && fail_trial) {
+        return -EIO;
+    }
+    if (trial && reset_before_trial) {
+        assert(retained.dfu_pending == DFU_PENDING && retained_valid());
+        longjmp(watchdog_reset, 1);
+    }
     memcpy(&disk, value, len);
-    if (reset_after_trial && disk.state == STATE_TRIAL) {
+    if (reset_after_trial && trial) {
         memcpy(&before_ram_clear, (const void *) &retained, sizeof(retained));
     }
     return 0;
@@ -82,7 +123,15 @@ int settings_load_subtree_direct(const char *key, settings_load_direct_cb cb, vo
     if (load_error) {
         return load_error;
     }
-    return disk.state ? cb(NULL, sizeof(disk), read_disk, NULL, param) : 0;
+    if (duplicate_trial) {
+        struct bootstate first = disk;
+        cb(NULL, sizeof(disk), read_disk, NULL, param);
+        disk = (struct bootstate){.state = STATE_TRIAL, .fw = FW};
+        cb(NULL, sizeof(disk), read_disk, NULL, param);
+        disk = first;
+        return 0; /* backend suppresses callback errors */
+    }
+    return disk.state && !skip_read ? cb(NULL, sizeof(disk), read_disk, NULL, param) : 0;
 }
 static void boot(uint32_t reason, bool load_settings)
 {
@@ -116,6 +165,11 @@ static void clean(void)
     memset((void *) &retained, 0, sizeof(retained));
     memset(&disk, 0, sizeof(disk));
     writes = 0;
+    duplicate_trial = false;
+    skip_read = false;
+    skip_marker = false;
+    fail_trial = false;
+    reset_before_trial = false;
     write_error = 0;
     init_error = 0;
     loads = 0;
@@ -124,6 +178,8 @@ static void clean(void)
     init_hang = false;
     load_hang = false;
     reset_after_trial = false;
+    telemetry_hang = false;
+    telemetry_opens = 0;
 }
 static void good(void)
 {
@@ -166,7 +222,7 @@ static void interrupted_dfu(void)
     for (int i = 0; i <= CONFIG_OMI_SAFE_MODE_BOOT_LIMIT; ++i) {
         boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
     }
-    assert(active && disk.state == STATE_SAFE);
+    assert(active && disk.state == 0); /* SAFE is never written to flash */
     reset_after_trial = true;
     dfu(MGMT_CB_OK);
     reset_after_trial = false;
@@ -175,6 +231,87 @@ static void interrupted_dfu(void)
     assert(disk.state == STATE_TRIAL);
     loads = 0;
     init_calls = 0;
+}
+
+static void crash_after_recovery(void)
+{
+    interrupted_dfu();
+    boot(NRF_RESET_RESETREAS_SREQ_MASK, true);
+    assert(!active && retained.count == 1);
+    for (int i = 0; i < CONFIG_OMI_SAFE_MODE_BOOT_LIMIT; ++i) {
+        boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
+    }
+    assert(active && retained.latch_reason && disk.state == STATE_TRIAL);
+}
+
+static void expect_dfu_reset(void)
+{
+    if (!setjmp(watchdog_reset)) {
+        dfu(MGMT_CB_OK);
+        assert(false);
+    }
+    assert(!k_mutex_unlock(&bootstate_lock)); /* reset drops worker state */
+}
+
+static void test_repeated_recovery(void)
+{
+    const uint32_t reasons[] = {
+        NRF_RESET_RESETREAS_DOG0_MASK, NRF_RESET_RESETREAS_SREQ_MASK, NRF_RESET_RESETREAS_LOCKUP_MASK};
+    for (unsigned i = 0; i < sizeof(reasons) / sizeof(reasons[0]); ++i) {
+        crash_after_recovery();
+        reset_before_trial = true;
+        expect_dfu_reset();
+        reset_before_trial = false;
+        boot(reasons[i], true);
+        assert(active && retained.latch_reason && retained.dfu_pending == DFU_IDLE);
+        assert(disk.state == STATE_TRIAL && !disk.fw[0]);
+        dfu(MGMT_CB_OK);
+        boot(reasons[i], true);
+        assert(!active && retained.count == 1);
+        good();
+        assert(disk.state == STATE_GOOD);
+    }
+
+    interrupted_dfu();
+    duplicate_trial = true;
+    boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
+    assert(active && retained.latch_reason && retained.dfu_pending == DFU_IDLE);
+    dfu(MGMT_CB_OK);
+    assert(retained.latch_reason && !retained.dfu_pending);
+
+    /* The previous commit is still awaiting a retry. A hang in init for
+     * the next upload must not leave the previous recovery armed. */
+    interrupted_dfu();
+    load_error = -EIO;
+    boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
+    load_error = 0;
+    boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
+    assert(active && retained.dfu_pending == DFU_RETRY_TWO);
+    init_hang = true;
+    expect_dfu_reset();
+    init_hang = false;
+    boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
+    assert(active && retained.latch_reason && retained.dfu_pending == DFU_IDLE);
+
+    crash_after_recovery();
+    skip_marker = true;
+    dfu(MGMT_CB_OK);
+    assert(retained.latch_reason && !retained.dfu_pending && !strcmp(disk.fw, FW));
+    skip_marker = false;
+    skip_read = true;
+    dfu(MGMT_CB_OK);
+    assert(retained.latch_reason && !retained.dfu_pending && !disk.fw[0]);
+    skip_read = false;
+    fail_trial = true;
+    dfu(MGMT_CB_OK);
+    assert(retained.latch_reason && !retained.dfu_pending && !disk.fw[0]);
+    fail_trial = false;
+    reset_after_trial = true;
+    dfu(MGMT_CB_OK);
+    assert(disk.state == STATE_TRIAL && !strcmp(disk.fw, FW));
+    memcpy((void *) &retained, &before_ram_clear, sizeof(retained));
+    boot(NRF_RESET_RESETREAS_SREQ_MASK, true);
+    assert(!active && retained.count == 1);
 }
 
 static void test_resolve_retries(void)
@@ -240,7 +377,7 @@ static void test_resolve_retries(void)
 
 static void test_resolve_hangs(void)
 {
-    for (unsigned hang_init = 0; hang_init < 2; ++hang_init) {
+    for (volatile unsigned hang_init = 0; hang_init < 2; ++hang_init) {
         interrupted_dfu();
         init_hang = hang_init;
         load_hang = !hang_init;
@@ -267,6 +404,7 @@ static void test_resolve_hangs(void)
 int main(void)
 {
     test_resolve_retries();
+    test_repeated_recovery();
     test_resolve_hangs();
     clean();
     /* Even 100 failures before settings/main cause ZERO NVS writes. */
@@ -276,19 +414,39 @@ int main(void)
     }
     assert(writes == 0 && retained.count == 100);
     boot(NRF_RESET_RESETREAS_LOCKUP_MASK, true);
-    assert(active && disk.state == STATE_SAFE && writes == 1);
+    assert(active && disk.state == 0 && writes == 0); /* 3.0.24: SAFE lives in RAM only */
     for (int i = 0; i < 100; i++) {
         boot(NRF_RESET_RESETREAS_DOG1_MASK, true);
+        assert(active);
     }
-    assert(writes == 1); /* SAFE once, never a per-reset counter write. */
+    boot(NRF_RESET_RESETREAS_SREQ_MASK, true);
+    assert(active && writes == 0); /* a phone's reset command keeps recovery */
     memset((void *) &retained, 0, sizeof(retained));
     boot(0, true);
-    assert(active); /* durable SAFE survives total loss of RAM */
+    assert(!active && retained.count == 1); /* total RAM loss: a fresh normal trial */
+    /* Even CRC-valid RAM that survives power-on, OFF wake or pin reset drops the
+     * latch: a user power cycle always leaves SAFE, with lifetime boots kept. */
+    const uint32_t user_resets[] = {0, NRF_RESET_RESETREAS_OFF_MASK, NRF_RESET_RESETREAS_RESETPIN_MASK};
+    for (size_t r = 0; r < sizeof(user_resets) / sizeof(user_resets[0]); ++r) {
+        for (int i = 0; i <= CONFIG_OMI_SAFE_MODE_BOOT_LIMIT; ++i) {
+            boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
+        }
+        assert(active && retained.latch_reason == 1);
+        uint32_t lifetime = retained.total_boots;
+        boot(user_resets[r], true);
+        assert(!active && !retained.latch_reason && retained.count == 1 && retained_valid());
+        assert(retained.total_boots == lifetime + 1);
+    }
+    assert(writes == 0);
+    for (int i = 0; i <= CONFIG_OMI_SAFE_MODE_BOOT_LIMIT; ++i) {
+        boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
+    }
+    assert(active);
     dfu(MGMT_CB_ERROR_RC);
-    assert(retained.latch_reason && writes == 1);
+    assert(retained.latch_reason && writes == 0);
     write_error = -EIO;
     dfu(MGMT_CB_OK);
-    assert(retained.latch_reason); /* failed persistence must not claim recovery */
+    assert(retained.latch_reason && writes == 1); /* failed persistence must not claim recovery */
     write_error = 0;
     dfu(MGMT_CB_OK);
     assert(!retained.latch_reason && !retained.count && disk.state == STATE_TRIAL);
@@ -339,6 +497,17 @@ int main(void)
     boot(NRF_RESET_RESETREAS_SREQ_MASK, true);
     good();
     assert(disk.state == STATE_GOOD);
+
+    /* A 3.0.23 pendant stuck with a durable SAFE for this version boots normally
+     * and the healthy trial overwrites the stale record with GOOD. */
+    clean();
+    disk.state = STATE_SAFE;
+    disk.reason = 2;
+    strcpy(disk.fw, FW);
+    boot(0, true);
+    assert(!active && retained.count == 1);
+    good();
+    assert(disk.state == STATE_GOOD && writes == 1);
 
     clean();
     boot(0, true);
@@ -441,6 +610,8 @@ int main(void)
     reset_after_trial = true;
     dfu(MGMT_CB_OK);
     assert(disk.state == STATE_TRIAL && !retained.latch_reason);
+    assert(loads == prior_loads + 1); /* verify the marker before arming intent */
+    prior_loads = loads;
     unsigned after_completion = writes;
     safe_mode_persist(); /* Advertising/persistence can finish after DFU. */
     assert(writes == after_completion && disk.state == STATE_TRIAL);
@@ -483,5 +654,53 @@ int main(void)
     pending(MGMT_CB_OK);
     assert(retained.count == 1 && writes == 0 && !retained.dfu_pending);
 
-    puts("safe-mode: reset/uptime, persistence, CRC/ranges, image targeting and bounded DFU retry/hang tests passed");
+    clean();
+    boot(0, true);
+    assert(safe_mode_total_boots() == 1);
+    assert(!safe_mode_settings_set("boot_telemetry", 0, NULL, NULL));
+    assert(safe_mode_restore_total_boots(0) == 1);
+    good();
+    boot(0, true);
+    assert(retained.total_boots == 2 && retained.count == 1);
+    record_fatal();
+    boot(0, true);
+    assert(previous_fatal && retained.telemetry_fatal && retained.total_boots == 3);
+    good();
+    boot(0, true);
+    assert(previous_fatal && retained.total_boots == 4 && retained.count == 1);
+    assert(safe_mode_restore_total_boots(19) == 20);
+    boot(0, true);
+    assert(retained.total_boots == 21);
+    retained.total_boots = UINT32_MAX;
+    retained_seal();
+    boot(0, true);
+    assert(retained.total_boots == UINT32_MAX);
+
+    clean();
+    for (int i = 0; i <= CONFIG_OMI_SAFE_MODE_BOOT_LIMIT; ++i)
+        boot(NRF_RESET_RESETREAS_DOG0_MASK, false);
+    assert(active);
+    assert(safe_mode_restore_total_boots(100) == 104);
+    assert(safe_mode_restore_total_boots(100) == 104);
+    telemetry_hang = true;
+    if (!setjmp(watchdog_reset)) {
+        safe_mode_persist();
+        assert(false);
+    }
+    /* Emulate reset discarding a held mutex; retained access guard survives. */
+    k_mutex_unlock(&bootstate_lock);
+    assert(retained.telemetry_blocked && retained_valid() && telemetry_opens == 1);
+    telemetry_hang = false;
+    boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
+    assert(active && telemetry_opens == 1 && disk.state == 0);
+    retained.telemetry_blocked = 4;
+    retained_seal();
+    assert(!retained_valid());
+    new_trial();
+    retained.telemetry_fatal = 2;
+    retained_seal();
+    assert(!retained_valid());
+
+    puts("safe-mode: reset/uptime, RAM-only latch, CRC/ranges, image targeting and bounded DFU retry/hang tests "
+         "passed");
 }

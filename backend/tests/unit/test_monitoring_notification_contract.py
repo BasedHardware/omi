@@ -8,29 +8,97 @@ from pathlib import Path
 
 import pytest
 
+from scripts.redis_pager_route import (
+    CENSUS_INFO_UID,
+    GOAL_PIPELINE_WARNING_UIDS,
+    QUEUE_PAGE_INSTANCES,
+    QUEUE_OWNER_UIDS,
+    QUEUE_PAGE_RECEIVER,
+    QUEUE_SILENT_UIDS,
+    QUEUE_TARGET,
+)
+from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, REDIS_PAGER_UID, TELEGRAM_RECEIVER
+
 ROOT = Path(__file__).resolve().parents[3]
 MONITORING = ROOT / 'backend/charts/monitoring'
 NOTIFICATIONS = MONITORING / 'notifications'
+# SCA-2116: standing backlog breaches retain page severity with a daily repeat
+# until the owned 2026-12-08 review. Other critical rules retain the 4h default.
+DAILY_BACKLOG_PAGES = {
+    'omi-batch-unit-unpublished-2h',
+    'omi-record-pending-dwell',
+    'omi-enrichment-fresh-dwell',
+    'omi-pipeline-projection-drain-stall',
+    'omi-pipeline-held-row-age',
+}
+# A rule whose stated detection budget includes the notification wait may shorten
+# its own group wait, so the first routed notification still meets that budget.
+# SCA-8627: firing is ~11m after the last sample; the 5m default wait put the first
+# notification at ~16m against the rule's 15m budget. 1m keeps it at ~12m.
+SHORT_GROUP_WAIT = {'omi-scrape-backend-integration': '1m', CENSUS_INFO_UID: '30s'}
 
 
 def test_severity_timing_and_actionable_annotations():
     dashboards = {json.loads(path.read_text())['uid'] for path in (MONITORING / 'dashboards').rglob('*.json')}
     for path in [MONITORING / 'alert-rules.json', *sorted((MONITORING / 'alerts').glob('*.json'))]:
         for rule in json.loads(path.read_text()):
-            severity = rule['labels']['severity']
+            uid = rule['uid']
+            labels = rule['labels']
+            severity = labels['severity']
             assert severity in {'critical', 'warning', 'ticket'}, rule['uid']
             wait, interval, repeat = ('30s', '5m', '4h') if severity == 'critical' else ('5m', '1h', '24h')
+            wait = SHORT_GROUP_WAIT.get(uid, wait)
+            if rule['uid'] in DAILY_BACKLOG_PAGES:
+                assert rule['labels']['tier'] == 'page' and rule['labels']['owner'], rule['uid']
+                assert 'SCA-2116' in rule['annotations']['page_disposition'], rule['uid']
+                assert rule['annotations']['page_review_by'] == '2026-12-08', rule['uid']
+                repeat = '24h'
             settings = dict(rule['notification_settings'])
-            # Agent-tier rules keep the severity timing but are muted for humans
-            # (test_every_alert_rule_declares_tier_owner_and_audience).
-            if rule['labels'].get('tier') == 'agent':
-                assert settings.pop('mute_time_intervals') == ['omi-tier-silent'], rule['uid']
+            receiver = TELEGRAM_RECEIVER
+            if uid == REDIS_PAGER_UID:
+                assert labels.get('paging_target') == REDIS_PAGER_TARGET, uid
+                assert labels.get('tier') == labels.get('audience') == 'agent', uid
+                assert severity == 'critical', uid
+                assert settings.pop('mute_time_intervals', []) == [], uid
+                receiver = REDIS_PAGER_RECEIVER
+            elif uid == CENSUS_INFO_UID:
+                assert labels['owner'] == 'goal-pipeline'
+                assert labels['tier'] == labels['audience'] == 'agent'
+                assert severity == 'warning'
+                assert labels.get('paging_target') is None
+                assert settings.pop('mute_time_intervals') == ['omi-tier-silent'], uid
+                receiver = TELEGRAM_RECEIVER
+            elif uid in QUEUE_SILENT_UIDS:
+                assert labels['owner'] == 'goal-pipeline'
+                assert labels['tier'] == labels['audience'] == 'agent'
+                assert severity == 'warning'
+                assert labels.get('paging_target') is None
+                assert rule['annotations']['owner'] == 'Pipeline'
+                assert rule['annotations']['review_by'] == '2026-12-23'
+                assert settings.pop('mute_time_intervals') == ['omi-tier-silent']
+                receiver = TELEGRAM_RECEIVER
+            elif uid in QUEUE_PAGE_INSTANCES or uid in QUEUE_OWNER_UIDS:
+                page = uid in QUEUE_PAGE_INSTANCES
+                assert labels['owner'] == 'goal-pipeline'
+                assert labels['tier'] == ('page' if page else 'agent')
+                assert severity == ('critical' if page else 'warning')
+                if page:
+                    assert labels.get('paging_target') == QUEUE_TARGET
+                if page:
+                    assert settings.pop('mute_time_intervals', []) == []
+                    receiver = QUEUE_PAGE_RECEIVER
+                else:
+                    assert labels.get('audience') == 'agent'
+                    assert settings.pop('mute_time_intervals') == ['omi-tier-silent'], uid
+                    receiver = TELEGRAM_RECEIVER
+            elif labels.get('tier') == 'agent':
+                assert settings.pop('mute_time_intervals') == ['omi-tier-silent'], uid
             else:
                 # A page may explicitly clear an earlier agent mute. Any
                 # nonempty mute on a human rule still violates this contract.
                 assert settings.pop('mute_time_intervals', []) == [], rule['uid']
             assert settings == {
-                'receiver': 'Omi - Services Alerting (Telegram)',
+                'receiver': receiver,
                 'group_by': ['alertname'],
                 'group_wait': wait,
                 'group_interval': interval,
@@ -47,6 +115,24 @@ def test_severity_timing_and_actionable_annotations():
             assert ('__dashboardUid__' in annotations) == ('__panelId__' in annotations), rule['uid']
             if 'dashboard_url' in annotations:
                 assert annotations['dashboard_url'].removeprefix('https://monitor.omi.me/d/') in dashboards, rule['uid']
+
+
+def test_three_other_goal_pipeline_rules_use_the_shared_muted_receiver():
+    rules = {}
+    for path in [MONITORING / 'alert-rules.json', *sorted((MONITORING / 'alerts').glob('*.json'))]:
+        rules.update({rule['uid']: rule for rule in json.loads(path.read_text())})
+    assert GOAL_PIPELINE_WARNING_UIDS == {
+        'omi-batch-delivered-share-stale',
+        'omi-enrichment-recovery-failing',
+        'omi-summary-auto-retry-failing',
+    }
+    for uid in GOAL_PIPELINE_WARNING_UIDS:
+        rule = rules[uid]
+        assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
+        assert rule['notification_settings']['receiver'] == TELEGRAM_RECEIVER
+        assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
+    shared = json.loads((NOTIFICATIONS / 'telegram-settings.json').read_text())
+    assert 'disable_notification' not in shared
 
 
 @pytest.fixture(scope='module')
@@ -162,7 +248,10 @@ def test_storm_unicode_links_and_resolved_stay_bounded(render):
 def test_split_and_combined_rule_objects_are_byte_identical():
     # Semantic JSON equality alone misses accidental bulk reformatting.
     def objects(path):
-        return {json.loads(raw)['uid']: raw for raw in re.findall(r'^  \{\n.*?^  \}', path.read_text(), re.M | re.S)}
+        text = path.read_text()
+        result = {json.loads(raw)['uid']: raw for raw in re.findall(r'^  \{\n.*?^  \}', text, re.M | re.S)}
+        assert len(result) == len(json.loads(text)), f'{path.name}: every rule must use canonical indentation'
+        return result
 
     combined = objects(MONITORING / 'alert-rules.json')
     split = {}

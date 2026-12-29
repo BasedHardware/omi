@@ -165,11 +165,14 @@ void _fakeAudioPlatform(WidgetTester tester, _FakeAudioDevice fake) {
   });
 }
 
-ServerConversation _conversation({List<TranscriptSegment>? segments, List<AudioFile>? audioFiles}) =>
+/// [lastsSeconds] gives the conversation a finish time: its own time then runs to the later of its
+/// last line and that finish, and the before-load waveform window covers it.
+ServerConversation _conversation({List<TranscriptSegment>? segments, List<AudioFile>? audioFiles, int? lastsSeconds}) =>
     ServerConversation(
       id: 'conv-sync',
       createdAt: _start,
       startedAt: _start,
+      finishedAt: lastsSeconds == null ? null : _start.add(Duration(seconds: lastsSeconds)),
       structured: Structured('A call', ''),
       audioFiles: audioFiles ?? [_file('a', duration: 120, startsAfterSeconds: 0)],
       transcriptSegments: segments ?? const [],
@@ -224,9 +227,11 @@ Future<_DetailHarness> _pumpDetail(
       home: ChangeNotifierProvider<ConversationDetailProvider>.value(
         value: provider,
         child: Scaffold(
-          body: Column(
+          // As on the detail page, the bar floats over the transcript: its height (one row paused,
+          // two while playing) never resizes the list's viewport.
+          body: Stack(
             children: [
-              Expanded(
+              Positioned.fill(
                 child: ListenableBuilder(
                   listenable: controller,
                   builder: (context, _) {
@@ -249,15 +254,20 @@ Future<_DetailHarness> _pumpDetail(
                   },
                 ),
               ),
-              ConversationBottomBar(
-                mode: ConversationBottomBarMode.detail,
-                selectedTab: ConversationTab.transcript,
-                onTabSelected: (_) {},
-                onStopPressed: () {},
-                conversation: conversation,
-                fetchAudioUrls: fetch,
-                playbackController: controller,
-                onSeekFunctionReady: (fn) => harness.seekToSegment = fn,
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: ConversationBottomBar(
+                  mode: ConversationBottomBarMode.detail,
+                  selectedTab: ConversationTab.transcript,
+                  onTabSelected: (_) {},
+                  onStopPressed: () {},
+                  conversation: conversation,
+                  fetchAudioUrls: fetch,
+                  playbackController: controller,
+                  onSeekFunctionReady: (fn) => harness.seekToSegment = fn,
+                ),
               ),
             ],
           ),
@@ -480,13 +490,50 @@ void main() {
     await _removeDetail(tester);
   });
 
+  testWidgets('dragging the waveform moves only the playhead; the seek happens once, when the finger lifts', (
+    tester,
+  ) async {
+    final fake = _FakeAudioDevice();
+    final segments = [for (var i = 0; i < 6; i++) _segment('seg$i', i * 10.0, i * 10.0 + 8, speakerId: i % 2)];
+    final harness = await _pumpDetail(
+      tester,
+      _conversation(segments: segments, lastsSeconds: 120),
+      fake: fake,
+      fetch: (_) async => ApiSuccess(
+        _dense([const ConversationAudioSpan(fileId: 'a', wallOffset: 0, artifactOffset: 0, len: 120)]),
+      ),
+    );
+    var seeks = 0;
+    harness.controller.wallPosition.addListener(() => seeks++);
+    final waveform = find.byKey(const Key('detail_audio_waveform'));
+    double progress() => (tester.widget<CustomPaint>(waveform).painter as dynamic).progress as double;
+    final box = tester.getRect(waveform);
+    Offset at(double wall) => Offset(box.left + box.width * (wall / 120), box.center.dy);
+
+    final finger = await tester.startGesture(at(5));
+    for (final wall in [15.0, 25.0, 35.0]) {
+      await finger.moveTo(at(wall));
+      await tester.pump();
+    }
+    expect(progress(), moreOrLessEquals(35 / 120, epsilon: 0.01), reason: 'the playhead is under the finger');
+    expect(seeks, 0, reason: 'nothing is asked of the player while the finger is down');
+
+    await finger.up();
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    expect(seeks, 1);
+    expect(harness.controller.wallPosition.value, moreOrLessEquals(35, epsilon: 1));
+    expect(progress(), moreOrLessEquals(35 / 120, epsilon: 0.01));
+    await _removeDetail(tester);
+  });
+
   testWidgets('a waveform scrub before Play stores the point without fetching, then maps on Play', (tester) async {
     final fake = _FakeAudioDevice();
     var fetches = 0;
     final segments = [for (var i = 0; i < 6; i++) _segment('seg$i', i * 10.0, i * 10.0 + 8, speakerId: i % 2)];
     await _pumpDetail(
       tester,
-      _conversation(segments: segments),
+      // Two minutes long, its lines in the first one: the window covers the whole 120 s.
+      _conversation(segments: segments, lastsSeconds: 120),
       fake: fake,
       fetch: (_) async {
         fetches++;
@@ -759,7 +806,7 @@ void main() {
     final segments = [for (var i = 0; i < 6; i++) _segment('seg$i', i * 10.0, i * 10.0 + 8, speakerId: i % 2)];
     await _pumpDetail(
       tester,
-      _conversation(segments: segments),
+      _conversation(segments: segments, lastsSeconds: 120),
       fake: fake,
       fetch: (_) => release.future,
     );
@@ -1073,8 +1120,9 @@ void main() {
     final painter = tester.widget<CustomPaint>(find.byKey(const Key('detail_audio_waveform'))).painter as dynamic;
     expect(
       (painter.dimRanges as List).cast<(double, double)>(),
-      contains((360 / 420, 1.0)),
-      reason: 'the unavailable part renders dimmed at its wall position',
+      contains((360 / 398, 1.0)),
+      reason: 'the unavailable part renders dimmed at its wall position; the window ends with the '
+          'conversation\'s last line (398 s), not the part\'s file end (420 s)',
     );
     expect(find.byType(SnackBar), findsNothing);
     await _removeDetail(tester);
@@ -1381,6 +1429,9 @@ void main() {
     expect(fake.calls, isEmpty, reason: 'a transcript refresh issues no native load/pause/seek');
     expect(fetches, 1);
 
+    // Playing, the bar grows to two rows over the standard motion duration; let it finish so the
+    // waveform row is on screen.
+    await tester.pump(const Duration(milliseconds: 300));
     final box = tester.getRect(find.byKey(const Key('detail_audio_waveform')));
     await tester.tapAt(Offset(box.left + box.width / 2, box.center.dy));
     await _flushPlatform(tester);
@@ -1522,7 +1573,8 @@ void main() {
     }
 
     final files = [_file('a', duration: 10, startsAfterSeconds: 0)];
-    final conversation = _conversation(segments: [_segment('s0', 0, 10)], audioFiles: files);
+    // Two minutes long, so the part added later falls inside the conversation.
+    final conversation = _conversation(segments: [_segment('s0', 0, 10)], audioFiles: files, lastsSeconds: 120);
     final harness = await _pumpDetail(tester, conversation, fake: fake, fetch: fetch);
     expect(find.text('-0:10'), findsOneWidget);
 

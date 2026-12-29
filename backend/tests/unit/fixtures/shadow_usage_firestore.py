@@ -44,7 +44,7 @@ class Doc:
     def parent(self):
         return Collection(self.store, self.path.rsplit('/', 1)[0])
 
-    def get(self, field_paths=None, transaction=None):
+    def get(self, field_paths=None, transaction=None, *, timeout=None, retry=None):
         if transaction is not None and getattr(transaction, 'pending', []):
             raise RuntimeError('Firestore transactions must read before writing')
         self.store.reads += 1
@@ -145,7 +145,11 @@ class Batch:
 
     def set(self, ref, data, merge=False):
         # Validate each payload with the SDK before staging any mutation.
-        _helpers.pbs_for_set_with_merge('projects/test/databases/(default)/documents/' + ref.path, data, merge=merge)
+        path = 'projects/test/databases/(default)/documents/' + ref.path
+        if merge:
+            _helpers.pbs_for_set_with_merge(path, data, merge=merge)
+        else:
+            _helpers.pbs_for_set_no_merge(path, data)
         self.pending.append((ref, data, merge))
 
     def commit(self):
@@ -159,6 +163,14 @@ class Transaction(Batch):
     _read_only = False
     _max_attempts = 1
     _id = None
+
+    def update(self, ref, data):
+        _helpers.pbs_for_update('projects/test/databases/(default)/documents/' + ref.path, data, option=None)
+        self.pending.append((ref, data, None))
+
+    def commit(self):
+        for ref, data, merge in self.pending:
+            ref.update(data) if merge is None else ref.set(data, merge=merge)
 
     def _clean_up(self):
         self.pending.clear()

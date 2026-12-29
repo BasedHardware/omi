@@ -1,0 +1,17 @@
+{
+  "id": "subscription-quiet-row",
+  "kind": "question",
+  "owner": "Subscription",
+  "question": "How many readers with a paired Omi see the Home row that says nothing was recorded in 5 days, and how many tap Check, per namespace and build? Paying monthly readers see it on every build; on builds with the mobile-home-quiet-owner-row-v2 test, the test arm of every other owner sees it too and both events carry owner_audience=1 (absent for a paying monthly reader and on older builds, which show the row only to them); subscription-quiet-row-by-audience.sql splits both events by it. Shown emits once per app session when the row first appears, not on rebuilds. Tapped emits when Check opens the device page. Neither proves the Omi recorded again or the reader renewed; read those from conversations and Stripe, and the test's wear outcome from home-quiet-owner-wear.hogql. Names contain Subscription to match the ingestion keep rule.",
+  "query": "contracts/analytics/consumers/subscription-quiet-row.sql",
+  "events": [
+    "subscriptionQuietRowShown",
+    "subscriptionQuietRowTapped"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number"
+  ],
+  "zero_policy": "Zero is expected before this build, and when no reader in the audience with a paired Omi has gone 5 days without a conversation while the Omi is disconnected. owner_audience=1 is zero while the mobile-home-quiet-owner-row-v2 rule is off."
+}

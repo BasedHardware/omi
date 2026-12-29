@@ -62,6 +62,14 @@ class DeviceDiagnosticsContractTest {
         assertEquals("gatt_status_22", BleDisconnectReason.connectionErrorFromStatus(0x16, false))
     }
 
+    @Test fun `discovery timeout reports a dedicated reason distinct from GATT_FAILURE`() {
+        val status = OmiBleManager.DISCOVERY_TIMEOUT_STATUS
+        assertEquals("discovery_timeout", BleDisconnectReason.fromStatus(status))
+        assertEquals("discovery_timeout", BleDisconnectReason.connectionErrorFromStatus(status, true))
+        assertEquals("manual", BleDisconnectReason.connectionErrorFromStatus(status, isManual = true))
+        assertEquals("gatt_error_257", BleDisconnectReason.fromStatus(257))
+    }
+
     @Test fun `local host termination during readiness keeps its status without a pairing claim`() {
         assertEquals("gatt_status_22", BleDisconnectReason.connectionErrorFromStatus(0x16))
     }
@@ -71,6 +79,12 @@ class DeviceDiagnosticsContractTest {
         assertNull(BleDisconnectReason.connectionErrorFromStatus(0))
         for (status in listOf(-1, 8, 19, 34, 62, 133)) {
             assertEquals("gatt_status_$status", BleDisconnectReason.connectionErrorFromStatus(status))
+        }
+    }
+
+    @Test fun `manual intent wins over a simultaneous timeout or remote termination`() {
+        for (status in listOf(0, 8, 19, 34)) {
+            assertEquals("manual", BleDisconnectReason.connectionErrorFromStatus(status, isManual = true))
         }
     }
 
@@ -194,6 +208,33 @@ class DeviceDiagnosticsContractTest {
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class FeedbackDiagnosticsServiceParityTest {
+    @Test fun `reconnect history keys use event timestamp, respect the enabled guard and retire with identity`() {
+        val app = RuntimeEnvironment.getApplication()
+        DeviceHealthPersistence.setPolicy(app, true, 7, true)
+        val prefs = app.getSharedPreferences("ble_diagnostics", Context.MODE_PRIVATE)
+        assertFalse(BleConnectionHistory.connectedBefore(prefs, "device", DeviceHealthPersistence.enabled(app)))
+        BleConnectionHistory.connected(prefs, "device")
+        val restored = app.getSharedPreferences("ble_diagnostics", Context.MODE_PRIVATE)
+        assertTrue(BleConnectionHistory.connectedBefore(restored, "device", DeviceHealthPersistence.enabled(app)))
+        assertFalse(BleConnectionHistory.connectedBefore(restored, "device", false))
+        // An older audio outage is not the timestamp of this disconnect row.
+        prefs.edit().putLong("audio_outage_DEVICE", 1000L).commit()
+        BleConnectionHistory.disconnected(prefs, "device", 15000L)
+        assertEquals(15000L, BleConnectionHistory.eventTimestamp(restored, "device"))
+        val recovery = BleReconnectDiagnostics()
+        recovery.record(BleConnectionHistory.eventTimestamp(restored, "device"), "disconnect", false)
+        assertEquals(2000L, recovery.recovered(17000L, BleConnectionHistory.connectedBefore(restored, "device", DeviceHealthPersistence.enabled(app)))!!.durationMs)
+        BleConnectionHistory.connected(prefs, "device")
+        assertFalse(prefs.contains("reconnect_event_DEVICE"))
+        BleConnectionHistory.disconnected(prefs, "device", 18000L)
+        assertTrue(restored.contains("ever_connected_DEVICE"))
+        assertTrue(restored.contains("reconnect_event_DEVICE"))
+        DeviceHealthPersistence.setPolicy(app, false, 8, true)
+        assertFalse(restored.contains("ever_connected_DEVICE"))
+        assertFalse(restored.contains("reconnect_event_DEVICE"))
+        assertFalse(BleConnectionHistory.connectedBefore(restored, "device", DeviceHealthPersistence.enabled(app)))
+    }
+
     @Test fun `a callback captured before retirement cannot record in the next identity`() {
         val app = RuntimeEnvironment.getApplication()
         OmiBleManager.initialize(app)

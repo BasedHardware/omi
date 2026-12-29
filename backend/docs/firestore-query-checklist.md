@@ -17,10 +17,13 @@ this file only pins the code-enforced steps. Run the commands from `backend/`.
 2. **Re-pin `BODY_DIGEST` when a pinned function body changes.**
    `expect_observed=False` covered-by entries and skip entries pin the
    reviewed body's digest; an intentional edit must recompute it and update
-   the `BODY_DIGEST` map in `tests/support/firestore_query_driver_registry.py`:
+   the `BODY_DIGEST` map in `tests/support/firestore_query_driver_registry.py`.
+   Use the same Python minor version as the Firestore index guard (currently 3.11).
+   Python 3.12 adds `type_params` to function ASTs and produces different digests
+   even for unchanged source. Check the interpreter before computing the pin.
 
    ```bash
-   .venv/bin/python -c "from tests.support.firestore_serving_query_inventory import serving_function_body_digest; print(serving_function_body_digest('database.conversations._collect_cursor_conversation_page'))"
+   .venv/bin/python -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version; from tests.support.firestore_serving_query_inventory import serving_function_body_digest; print(serving_function_body_digest('database.conversations._collect_cursor_conversation_page'))"
    ```
 
    Enforced by `tests/unit/test_firestore_query_shapes.py::test_digest_pinned_entries_unchanged`
@@ -55,3 +58,20 @@ this file only pins the code-enforced steps. Run the commands from `backend/`.
      tests/unit/test_firestore_field_indexes.py > /tmp/guard-tests.txt
    BACKEND_UNIT_TEST_FILE_LIST=/tmp/guard-tests.txt bash test.sh
    ```
+
+## Recurring batch and sync selectors
+
+The query-shape guard also evaluates batch and sync row selection. A recurring
+state page needs an actionable upper due bound. Use the clock maintained by the
+writer for the eligibility transition, such as `available_at`, `lease_until` or
+`projection_followup_due_at`. An upper bound on enqueue time usually admits the
+same waiting rows. Every alternative in a state selection needs a bound.
+
+For a reviewed finite scan or compatibility path, record the owner, reason,
+maximum rows per query, cadence, expiry and removal condition in
+`config/batch_census_selectors.py`. A cursor argument alone proves only that a
+single page can continue. Show where the caller advances it and stops at the
+end of the scan. The guard pins existing exception bodies and tests executed
+Firestore query shapes and PostgreSQL selector statements. Remove an exception
+when the due path replaces it. Aggregate census counts and keyed existence
+reads retain their own contracts.

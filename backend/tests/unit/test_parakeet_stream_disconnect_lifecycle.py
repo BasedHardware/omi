@@ -237,6 +237,58 @@ class TestAdmissionArms:
 
 
 class TestReadyHandshake:
+    def test_flush_delivers_utterance_and_keeps_session_open(self):
+        mod, session, _ = _make_app()
+        session.flush_checkpoint = AsyncMock(return_value=[{'text': 'ending'}])
+        session.feed = AsyncMock(return_value=[{'text': 'next'}])
+        with patch.object(mod, 'StreamSession', return_value=session):
+            with TestClient(mod.app).websocket_connect('/v3/stream') as ws:
+                assert ws.receive_json() == {'type': 'ready'}
+                ws.send_text('flush')
+                assert ws.receive_json() == {'text': 'ending'}
+                assert ws.receive_json() == {'type': 'flushed'}
+                ws.send_bytes(bytes(32))
+                assert ws.receive_json() == {'text': 'next'}
+        session.flush_checkpoint.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_checkpoint_decodes_a_short_active_word_and_clears_it(self):
+        module = sys.modules['stream_handler']
+        with patch.object(module, '_get_vad_model', return_value=None):
+            session = module.StreamSession(sample_rate=16000)
+        session._speech_start_s = 0.0
+        session._pending_audio = bytearray(3200)
+        session._pcm_buf = bytearray(160)
+        session._stream_offset_s = 0.1
+        with patch.object(session, '_streaming_enabled', return_value=False), patch.object(
+            session, '_transcribe_utterance', new=AsyncMock(return_value=[{'text': 'yes'}])
+        ) as transcribe:
+            assert await session.flush_checkpoint() == [{'text': 'yes'}]
+            assert await session.flush_checkpoint() == []
+            transcribe.assert_awaited_once()
+        assert session._stream_offset_s == pytest.approx(0.105)
+
+    @pytest.mark.asyncio
+    async def test_checkpoint_classifies_residual_start_without_advancing_clock_by_padding(self):
+        module = sys.modules['stream_handler']
+        with patch.object(module, '_get_vad_model', return_value=None):
+            session = module.StreamSession(sample_rate=16000)
+        session._stream_offset_s = 1.0
+        session._pcm_buf = bytearray(b'\x01\x00' * 80)
+
+        async def decode():
+            assert session._speech_start_s == 1.0
+            assert len(session._pending_audio) == 160
+            assert session._pending_audio != b'\x01\x00' * 80
+            return [{'text': 'short tail'}]
+
+        with patch.object(session, '_streaming_enabled', return_value=False), patch.object(
+            session, '_run_vad', return_value=True
+        ) as vad, patch.object(session, '_transcribe_utterance', side_effect=decode):
+            assert await session.flush_checkpoint() == [{'text': 'short tail'}]
+        assert len(vad.call_args.args[0]) == 1024
+        assert session._stream_offset_s == pytest.approx(1.005)
+
     def test_ready_frame_is_first_message_after_admission(self):
         mod, session, _ = _make_app()
 

@@ -1,0 +1,3 @@
+{
+  "change": "Offline Sync no longer shows a recording as transcribing once the server has found no words in it"
+}

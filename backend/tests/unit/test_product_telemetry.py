@@ -148,6 +148,98 @@ def test_product_capture_token_wins_over_disabled_project_key(monkeypatch):
     assert factory.call_args.kwargs['project_api_key'] == 'phc_product_capture'
 
 
+@pytest.mark.parametrize(
+    'configured,key',
+    [
+        ({'POSTHOG_CAPTURE_MARK_TOKEN': 'phc_mark'}, 'phc_mark'),
+        ({'POSTHOG_CAPTURE_MARK_TOKEN': 'phc_mark', 'POSTHOG_PRODUCT_CAPTURE_TOKEN': 'phc_product'}, 'phc_mark'),
+        ({'POSTHOG_PRODUCT_CAPTURE_TOKEN': 'phc_product'}, 'phc_product'),
+        ({'POSTHOG_PROJECT_API_KEY': 'phc_project'}, 'phc_project'),
+        ({'POSTHOG_CAPTURE_MARK_TOKEN': 'disabled', 'POSTHOG_PRODUCT_CAPTURE_TOKEN': 'phc_product'}, None),
+        ({'POSTHOG_BILLING_API_KEY': 'phc_billing', 'POSTHOG_EVENTS_API_KEY': 'phc_mcp'}, None),
+    ],
+)
+def test_capture_day_mark_admission_key(monkeypatch, configured, key):
+    for name, value in configured.items():
+        monkeypatch.setenv(name, value)
+    assert telemetry._capture_project_key('Capture Day Marked') == key
+
+
+def test_capture_mark_token_enables_only_the_mark_and_sends_synchronously(monkeypatch):
+    sdk = Mock()
+    factory = Mock(return_value=sdk)
+    monkeypatch.setattr(telemetry.importlib, 'import_module', lambda _: SimpleNamespace(Posthog=factory))
+    monkeypatch.setenv('POSTHOG_CAPTURE_MARK_TOKEN', 'phc_mark')
+    for event in ('Example', 'Conversation Memories Extracted', 'MCP Daily Activity', 'Billing Subscription Started'):
+        assert not telemetry.emit_product_event(uid='u', event=event, properties={})
+    factory.assert_not_called()
+    assert telemetry.emit_product_event(uid='u', event='Capture Day Marked', properties={})
+    factory.assert_called_once()
+    assert factory.call_args.kwargs['project_api_key'] == 'phc_mark'
+    assert factory.call_args.kwargs['sync_mode'] is True
+    assert sdk.capture.call_args.kwargs['event'] == 'Capture Day Marked'
+
+
+@pytest.mark.parametrize(
+    'configured,key',
+    [
+        ({'POSTHOG_EXPERIMENT_CAPTURE_TOKEN': 'phc_experiment'}, 'phc_experiment'),
+        (
+            {'POSTHOG_EXPERIMENT_CAPTURE_TOKEN': 'phc_experiment', 'POSTHOG_PRODUCT_CAPTURE_TOKEN': 'phc_product'},
+            'phc_experiment',
+        ),
+        ({'POSTHOG_PRODUCT_CAPTURE_TOKEN': 'phc_product'}, 'phc_product'),
+        ({'POSTHOG_EXPERIMENT_CAPTURE_TOKEN': 'disabled', 'POSTHOG_PRODUCT_CAPTURE_TOKEN': 'phc_product'}, None),
+        ({'POSTHOG_PROJECT_API_KEY': 'disabled'}, None),
+        ({'POSTHOG_CAPTURE_MARK_TOKEN': 'phc_mark', 'POSTHOG_BILLING_API_KEY': 'phc_billing'}, None),
+    ],
+)
+@pytest.mark.parametrize(
+    'event',
+    [
+        '$feature_flag_called',
+        'First Week Silence Day Recorded',
+        'First Week Recording Days',
+        'Skip Day Silence Day Recorded',
+        'Skip Day Recording Days',
+        'Wear Reactivation Push Result',
+        'Wear Reactivation Recorded',
+    ],
+)
+def test_experiment_events_admission_key(monkeypatch, configured, key, event):
+    for name, value in configured.items():
+        monkeypatch.setenv(name, value)
+    assert telemetry._capture_project_key(event) == key
+
+
+def test_experiment_token_enables_only_the_experiment_events_and_sends_synchronously(monkeypatch):
+    """The notifications job's token: its other events (Push Token Status) stay off."""
+    sdk = Mock()
+    factory = Mock(return_value=sdk)
+    monkeypatch.setattr(telemetry.importlib, 'import_module', lambda _: SimpleNamespace(Posthog=factory))
+    monkeypatch.setenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN', 'phc_experiment')
+    monkeypatch.setenv('POSTHOG_PROJECT_API_KEY', 'disabled')
+    for event in ('Push Token Status', 'Example', 'Capture Day Marked', 'MCP Daily Activity'):
+        assert not telemetry.emit_product_event(uid='u', event=event, properties={})
+    factory.assert_not_called()
+    assert telemetry.emit_product_event(uid='u', event='$feature_flag_called', properties={'$feature_flag': 'x'})
+    factory.assert_called_once()
+    assert factory.call_args.kwargs['project_api_key'] == 'phc_experiment'
+    assert factory.call_args.kwargs['sync_mode'] is True
+    assert sdk.capture.call_args.kwargs['event'] == '$feature_flag_called'
+    for _ in range(2):
+        assert telemetry.emit_product_event(
+            uid='u',
+            event='$feature_flag_called',
+            properties={'$feature_flag': 'wear-trial-morning-v1', '$insert_id': 'stable'},
+        )
+        assert sdk.capture.call_args.kwargs['uuid'] == 'stable'
+    assert telemetry.emit_product_event(uid='u', event='Wear Morning Push Experiment Result', properties={})
+    assert 'uuid' not in sdk.capture.call_args.kwargs
+    sdk.capture.side_effect = RuntimeError('posthog down')
+    assert not telemetry.emit_product_event(uid='u', event='First Week Silence Day Recorded', properties={})
+
+
 def test_capture_failure_and_queue_rejection_are_not_success():
     fake = Mock()
     telemetry.set_product_telemetry_client_for_tests(fake)
@@ -303,3 +395,64 @@ def test_sdk_delivery_error_callback_reports_without_batch_content(caplog, monke
     fallback.assert_called_once()
     assert 'private' not in caplog.text
     assert 'secret-batch' not in caplog.text
+
+
+@pytest.mark.parametrize('service', ['backend', ''])
+def test_auto_monthly_server_events_use_the_experiment_client_only(monkeypatch, service):
+    monkeypatch.setenv('K_SERVICE', service)
+    monkeypatch.setenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN', 'phc_experiment')
+    monkeypatch.setenv('POSTHOG_PROJECT_API_KEY', 'disabled')
+    sdk = Mock()
+    factory = Mock(return_value=sdk)
+    monkeypatch.setattr(telemetry.importlib, 'import_module', lambda _: SimpleNamespace(Posthog=factory))
+    for name in ('Assigned', 'Notice Sent', 'Paid', 'Declined', 'Skipped'):
+        props = {'$insert_id': 'stable'} if name == 'Assigned' else {}
+        event = f'Subscription Auto Monthly {name}'
+        assert telemetry.emit_product_event(uid='a', event=event, properties=props)
+        assert sdk.capture.call_args.kwargs.get('uuid') == props.get('$insert_id')
+    assert factory.call_count == 1
+    assert factory.call_args.kwargs['sync_mode'] is True
+    assert factory.call_args.kwargs['project_api_key'] == 'phc_experiment'
+    for unrelated in ('Subscription Auto Monthly Other', 'Push Token Status', 'Billing Subscription Started'):
+        assert telemetry.get_server_posthog_client(unrelated) is None
+    for silence in ('$feature_flag_called', 'Skip Day Recording Days', 'First Week Silence Day Recorded'):
+        assert telemetry.get_server_posthog_client(silence) is (None if service else sdk)
+    monkeypatch.setenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN', 'disabled')
+    assert telemetry.get_server_posthog_client('Subscription Auto Monthly Paid') is None
+
+
+def test_debug_named_events_are_capped_per_hour_and_day_but_product_and_billing_are_not():
+    fake = Mock()
+    telemetry.set_product_telemetry_client_for_tests(fake)
+    hour = 3600.0 * 24 * 20_000  # a UTC midnight
+    for _ in range(30):
+        telemetry.emit_product_event(uid='u', event='Integration Sync Failed', properties={})
+        telemetry.emit_product_event(uid='u', event='Integration Sync Succeeded', properties={})
+        telemetry.emit_product_event(uid='u', event='Billing Subscription Churned', properties={})
+    sent = [call.kwargs['event'] for call in fake.capture.call_args_list]
+    assert sent.count('Integration Sync Failed') == telemetry.DEBUG_EVENT_HOURLY_CAP
+    assert sent.count('Integration Sync Succeeded') == 30
+    assert sent.count('Billing Subscription Churned') == 30
+
+    telemetry.set_product_telemetry_client_for_tests(fake)
+    allowed = [
+        telemetry.debug_cap_reached('Listen Socket Error', now=hour + h * 3600) for h in range(10) for _ in range(30)
+    ]
+    assert allowed.count(False) == telemetry.DEBUG_EVENT_DAILY_CAP
+    assert not telemetry.debug_cap_reached('Listen Socket Error', now=hour + 24 * 3600)
+    assert not any(telemetry.debug_cap_reached('MCP Tool Call', now=hour) for _ in range(200))
+    assert not telemetry.debug_cap_reached('Errored Thing', now=hour)
+
+
+def test_server_client_never_fetches_posthog_flags(monkeypatch):
+    """Backend flags come from the Omi flag store; the capture SDK must not poll or call /flags."""
+    created = []
+
+    class FakePosthog:
+        def __init__(self, **kwargs):
+            created.append(kwargs)
+
+    monkeypatch.setenv('POSTHOG_PRODUCT_CAPTURE_TOKEN', 'phc_' + 'a' * 43)
+    monkeypatch.setattr(telemetry.importlib, 'import_module', lambda name: SimpleNamespace(Posthog=FakePosthog))
+    telemetry.get_server_posthog_client('Diarization Completed')
+    assert created and all('personal_api_key' not in kwargs for kwargs in created)

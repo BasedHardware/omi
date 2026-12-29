@@ -88,7 +88,7 @@ def held(h):
 def coordinator(h, *, provider=None):
     artifacts = Mock()
     artifacts.fetch_audio.return_value = wav_bytes()
-    artifacts.find_recovery_result.return_value = None
+    artifacts.recover_result.return_value = None
     artifacts.persist_recovery_result.return_value = 'gs://synthetic/result#18'
     provider = provider or Mock(side_effect=RuntimeError('synthetic vendor credit unavailable'))
     second = Mock(side_effect=AssertionError('provider failure is not an empty-recognition receipt'))
@@ -125,7 +125,7 @@ def test_pl057_provider_failure_retains_speech_and_never_replays_paid_intent(h, 
     assert job(h) == failed
     provider.assert_called_once()
     second.assert_not_called()
-    assert artifacts.method_calls == [call.fetch_audio(provider.call_args.args[0])]
+    assert artifacts.method_calls == [call.fetch_audio(provider.call_args.args[0], confirm_retained_digest=True)]
 
 
 def test_pl057_lost_result_ack_reconciles_same_object_without_a_second_paid_call(h):
@@ -140,8 +140,7 @@ def test_pl057_lost_result_ack_reconciles_same_object_without_a_second_paid_call
     # The write landed but its acknowledgment did not. A new process finds it
     # by the original intent token and settles through the real transaction.
     restarted, reconciled, _, _ = coordinator(h, provider=provider)
-    reconciled.find_recovery_result.return_value = uri
-    reconciled.load_result.return_value = payload
+    reconciled.recover_result.return_value = (uri, payload)
     assert restarted.recover(work.segment_id, work.owner_id) == 'reconciled'
     complete = job(h)
     assert complete['recovery']['token'] == running['recovery']['token']
@@ -154,15 +153,7 @@ def test_pl057_lost_result_ack_reconciles_same_object_without_a_second_paid_call
 
 
 @pytest.mark.parametrize('phase', ['prepared', 'after_download'])
-def test_pl072_account_deletion_cancels_recovery_before_paid_work_or_upload(h, phase, request):
-    if h.name in {'sim', 'postgres'}:
-        request.node.add_marker(
-            pytest.mark.xfail(
-                strict=True,
-                raises=AttributeError,
-                reason='https://github.com/BasedHardware/omi/issues/23761: cancellation bypasses Store',
-            )
-        )
+def test_pl072_account_deletion_cancels_recovery_before_paid_work_or_upload(h, phase):
     work = held(h)
     recovery, artifacts, provider, second = coordinator(h)
     prepared = recovery.protocol.prepare(work.segment_id, work.owner_id, T0 + 1)
@@ -172,23 +163,15 @@ def test_pl072_account_deletion_cancels_recovery_before_paid_work_or_upload(h, p
         h.customer.delete_account(work.owner_id)
     else:
 
-        def download(_item):
+        def download(_item, *, confirm_retained_digest=False):
             h.customer.delete_account(work.owner_id)
             return wav_bytes()
 
         artifacts.fetch_audio.side_effect = download
     try:
         outcome = recovery.recover(work.segment_id, work.owner_id)
-    except AttributeError as error:
-        # Do not accept a different AttributeError as this known migration gap.
-        expected = {
-            'sim': "'NoneType' object has no attribute 'collection'",
-            'postgres': "'PostgresStore' object has no attribute 'client'",
-        }
-        assert str(error) == expected[h.name]
-        raise
     finally:
-        # These safety assertions run even on the narrowly expected failure.
+        # These safety assertions run across all backends.
         provider.assert_not_called()
         second.assert_not_called()
         artifacts.persist_recovery_result.assert_not_called()
@@ -246,7 +229,9 @@ def test_pl086_refusal_backoff_survives_restart_and_completion_resets_it(h):
 
 
 @pytest.mark.parametrize('delay,expected', [(3600, 3600), (86400, 86400), (100000, 86400)])
-def test_pl086_policy_wait_survives_restart_without_blocking_same_owner(h, delay, expected):
+@pytest.mark.parametrize('park', [False, True], ids=['rollback', 'parked'])
+def test_pl086_policy_wait_survives_restart_without_blocking_same_owner(h, delay, expected, park, monkeypatch):
+    monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'on' if park else 'off')
     queue = Scheduler(h.store)
     work = item(h)
     assert queue.enqueue(work, T0)
@@ -265,4 +250,8 @@ def test_pl086_policy_wait_survives_restart_without_blocking_same_owner(h, delay
     restarted.recover(T0 + expected - 1)
     assert restarted.pull(T0 + expected - 1) == []
     restarted.recover(T0 + expected)
-    assert restarted.pull(T0 + expected)[0].item.segment_id == work.segment_id
+    if park:
+        assert restarted.pull(T0 + expected) == []
+        assert job(h)['state'] == 'allowance_held'
+    else:
+        assert restarted.pull(T0 + expected)[0].item.segment_id == work.segment_id

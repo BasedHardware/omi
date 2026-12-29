@@ -170,9 +170,7 @@ def test_generated_typescript_matches_canonical_json():
 
 # Source-inspection ratchet: a GeminiClient init that drops the required `lane`
 # fails compilation in app builds, but this ratchet runs in backend CI where no
-# Swift compiler exists. Slow-marked: the parameterized chunks walk the desktop
-# source tree (~2,500 files), which belongs in the slow-guardrail lane.
-@pytest.mark.slow
+# Swift compiler exists.
 @pytest.mark.parametrize('chunk', _MACOS_CHUNKS, ids=_chunk_id)
 def test_macos_every_gemini_client_init_declares_a_lane(chunk):
     offenders = []
@@ -207,10 +205,7 @@ def test_macos_gemini_transports_route_through_the_shared_header_helper():
 
 
 # Source-inspection ratchet: only the centralized transports may construct the
-# proxy path or set the X-Omi-* attribution headers. Slow-marked: the
-# parameterized chunks walk the desktop source tree (~2,500 files), which
-# belongs in the slow-guardrail lane.
-@pytest.mark.slow
+# proxy path or set the X-Omi-* attribution headers.
 @pytest.mark.parametrize('chunk', _MACOS_CHUNKS + _WINDOWS_CHUNKS, ids=_chunk_id)
 def test_no_raw_proxy_url_or_attribution_headers_outside_transport_owners(chunk):
     macos_owner = 'ProactiveAssistants/Core/GeminiProxyRequestHeaders.swift'
@@ -481,7 +476,7 @@ def test_rejection_emits_one_fully_attributed_terminal(no_dispatch, capsys, monk
 
 
 def test_gateway_success_reuses_one_telemetry(client_app, capsys, monkeypatch):
-    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform):
+    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform, workload):
         assert model == 'gemini-2.5-flash'
         assert action == 'generateContent'
         assert product_lane == 'focus'
@@ -508,7 +503,7 @@ def test_gateway_success_reuses_one_telemetry(client_app, capsys, monkeypatch):
 
 
 def test_gateway_failure_reuses_one_telemetry(client_app, capsys, monkeypatch):
-    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform):
+    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform, workload):
         raise desktop_gemini_gateway.DesktopGeminiGatewayError(
             status_code=500, code='gateway_unavailable', message='gateway is down'
         )

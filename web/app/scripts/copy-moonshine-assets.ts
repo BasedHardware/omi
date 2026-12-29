@@ -49,6 +49,17 @@ async function buildAssets(): Promise<void> {
   await mkdir('.moonshine/public', { recursive: true });
   await cp('public', '.moonshine/public', { recursive: true, force: true });
 
+  const serverBuild = await Bun.build({
+    entrypoints: [
+      './scripts/firebase-auth-proxy.ts',
+      './scripts/marketplace-metadata.ts',
+    ],
+    outdir: '.moonshine',
+    target: 'bun',
+  });
+  if (!serverBuild.success)
+    throw new AggregateError(serverBuild.logs, 'Server helper build failed');
+
   const publicEnvironment = buildPublicEnvironment(process.env);
   const clientPath = '.moonshine/public/client.js';
   const client = await Bun.file(clientPath).text();
@@ -68,6 +79,8 @@ async function buildAssets(): Promise<void> {
 import { reactRenderer, registerRouteModules } from '@tschk/moonshine-react';
 import { createBunServer } from '@tschk/moonshine-deploy-bun';
 import { resolve } from 'node:path';
+import { createFirebaseAuthProxy } from './firebase-auth-proxy.js';
+import { marketplaceLinks } from './marketplace-metadata.js';
 import manifest from './manifest.json' with { type: 'json' };
 import { modules } from './dist/server.js';
 
@@ -241,8 +254,7 @@ const renderer = {
     const marketplace = await marketplacePage(pathname);
     const title = marketplace?.title ?? (pathname === '/login' ? 'Sign In to Omi' : 'Omi - Your AI Companion');
     const description = marketplace?.description ?? 'Omi - Your AI companion that turns thoughts into action.';
-    const canonical = marketplace?.canonical ? requestUrl.origin + marketplace.canonical : undefined;
-    const image = marketplace?.image ? new URL(marketplace.image, requestUrl.origin).href : undefined;
+    const { canonical, image } = marketplaceLinks(requestUrl, marketplace?.canonical, marketplace?.image);
     const head = [
       '<meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">',
@@ -275,11 +287,16 @@ const handler = createRequestHandler({
   renderer,
   staticDir: import.meta.dir + '/public',
 });
+const firebaseAuthProxy = createFirebaseAuthProxy(${JSON.stringify(
+    publicEnvironment.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+  )});
 // Prevent clickjacking: disallow embedding any page (incl. /login) in a frame.
 const fetch = async (request) => {
   // Arm before the handler awaits. The SSE branch below only runs after a
   // response exists, which is too late for a proxy still waiting on the API.
   server.timeout(request, ${BUN_REQUEST_TIMEOUT_SECONDS});
+  const authResponse = await firebaseAuthProxy(request);
+  if (authResponse) return authResponse;
   const response = await handler(request);
   // Streamed chat replies can pause for 25s during a tool call, longer than Bun's 10s idle default.
   if (response.headers.get('content-type')?.includes('text/event-stream')) {

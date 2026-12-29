@@ -69,6 +69,7 @@ def test_migration_reencodes_receipt_and_transcript_from_current_transaction(
         StrictFirestoreCollection, 'select', lambda self, fields: SimpleNamespace(stream=lambda: []), raising=False
     )
     monkeypatch.setattr(db, 'db', store)
+    monkeypatch.setattr(db.conversations_v3_backfill_runs, '_live_run_ids', lambda *a, **kw: [])
     db.migrate_conversations_level_batch('u', ['c'], target)
     saved = read(world)
     assert saved['transcript_segments'] == expected['transcript_segments']
@@ -90,7 +91,7 @@ def test_migration_reencodes_receipt_and_transcript_from_current_transaction(
     monkeypatch.setattr(
         store,
         'get_all',
-        lambda refs, field_paths: [SimpleNamespace(exists=True, id='c', reference=ref) for ref in refs],
+        lambda refs, field_paths: [SimpleNamespace(exists=True, id='c', reference=ref, to_dict=dict) for ref in refs],
     )
     db.migrate_conversations_level_batch('u', ['c'], target)
     assert store.rows[path] == before
@@ -125,55 +126,3 @@ def test_blocked_manual_write_never_emits_review(world, monkeypatch, field, erro
     with pytest.raises(error):
         db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['s1'])
     assert observed == []
-
-
-@pytest.mark.parametrize('level', ['standard', 'enhanced'])
-def test_shadow_agreement_only_after_committed_correction(world, monkeypatch, level):
-    from utils.conversations import speaker_grouping_shadow as shadow
-
-    store, path, _ = world
-    store.rows[path]['data_protection_level'] = level
-    store.rows[path]['transcript_segments'][1]['speaker_grouping_shadow'] = {
-        'provider_strict': 'person:new',
-        'owner_link': 'user',
-    }
-    store.rows[path] = db._prepare_conversation_for_write(store.rows[path], 'u', level)
-    events = []
-    monkeypatch.setattr(shadow, 'count', lambda variant, outcome, amount=1: events.append((variant, outcome)))
-    db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['s1'])
-    assert events == [('provider_strict', 'correction_agreed'), ('owner_link', 'correction_disagreed')]
-    assert read(world)['transcript_segments'][1]['speaker_grouping_shadow']['owner_link'] == 'user'
-    events.clear()
-    with pytest.raises(ValueError):
-        db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['missing'])
-    assert not events
-
-
-@pytest.mark.parametrize('kind', ['not_me', 'not_person', 'not_a_person'])
-@pytest.mark.parametrize('selection', ['speaker', 'segment_spillover', 'segment_only'])
-def test_negative_corrections_never_enter_exact_identity_denominator(world, monkeypatch, kind, selection):
-    from utils.conversations import speaker_grouping_shadow as shadow
-
-    store, path, _ = world
-    # Same voice: selected rejection may spill over to the other saved segment.
-    rows = store.rows[path]['transcript_segments']
-    for s in rows[:2]:
-        s['speaker_id'] = 0
-        s['speaker_grouping_shadow'] = {'provider_strict': 'user', 'owner_link': 'unknown'}
-    store.rows[path] = db._prepare_conversation_for_write(store.rows[path], 'u', 'standard')
-    events = []
-    monkeypatch.setattr(shadow, 'count', lambda variant, outcome, amount=1: events.append((variant, outcome)))
-    kwargs = {'speaker_id': 0} if selection == 'speaker' else {'segment_ids': ['s0']}
-    if selection == 'segment_only':
-        kwargs['time_range'] = (0, 1)
-    rejection = {'kind': kind, 'person_id': 'new'}
-    _, selected, _, _ = db.assign_conversation_speaker('u', 'c', rejection=rejection, **kwargs)
-    assert len(selected) == (1 if selection == 'segment_only' else 2)
-    assert len(events) == len(selected) * 2
-    assert all(outcome == 'correction_negative_skipped' for _, outcome in events)
-    # A newer positive identity wins over the prior rejection for scoring too.
-    events.clear()
-    db.assign_conversation_speaker('u', 'c', is_user=True, speaker_id=0)
-    assert ('provider_strict', 'correction_agreed') in events
-    assert ('owner_link', 'correction_disagreed') in events
-    assert all(outcome != 'correction_negative_skipped' for _, outcome in events)

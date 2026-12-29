@@ -40,6 +40,11 @@ from typing import Any, cast
 import firebase_admin
 from firebase_admin import firestore
 
+_BACKEND_ROOT = str(Path(__file__).resolve().parents[1])
+if _BACKEND_ROOT not in sys.path:
+    sys.path.insert(0, _BACKEND_ROOT)
+from database.operator_firestore import migration_firestore_client
+
 # firebase_admin ships partial/py.typed stubs that surface as partially-unknown
 # member types; the SDK boundary is treated as Any (mirrors database/_client.py).
 fa: Any = cast(Any, firebase_admin)
@@ -125,9 +130,8 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if not fa._apps:
-        fa.initialize_app()
-    db: Any = fs.client()
+    app = fa.get_app() if fa._apps else fa.initialize_app()
+    db: Any = migration_firestore_client(app)
 
     # The users collection has 100K+ docs; a single `stream()` blows through
     # the gRPC deadline. Paginate via `order_by(__name__).limit().start_after`

@@ -14,6 +14,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
+from tests.support.account_deletion_import_stubs import (
+    account_deletion_holds_stub,
+    account_deletion_plugin_holdback_stub,
+    account_deletion_policy_stub,
+)
 
 _BACKEND = Path(__file__).resolve().parents[2]
 
@@ -29,6 +34,8 @@ def users_service():
     """Load a fresh services.users.account_deletion against stubbed database/utils namespaces."""
     fakes = {
         "database": _pkg("database"),
+        "database.directory": _pkg("database.directory"),
+        "database.directory.wipe": AutoMockModule("database.directory.wipe"),
         "database.sync_jobs": AutoMockModule("database.sync_jobs"),
         "database._client": AutoMockModule("database._client"),
         "database.legal_holds": AutoMockModule("database.legal_holds"),
@@ -44,6 +51,11 @@ def users_service():
         "database.mcp_api_key": AutoMockModule("database.mcp_api_key"),
         "database.mcp_oauth": AutoMockModule("database.mcp_oauth"),
         "database.messaging": AutoMockModule("database.messaging"),
+        "database.account_deletion_policy": account_deletion_policy_stub(),
+        "database.account_deletion_operational_holds": account_deletion_holds_stub(),
+        "database.account_deletion_plugin_holdback": account_deletion_plugin_holdback_stub(),
+        "database.guarded_scan": AutoMockModule("database.guarded_scan"),
+        "services.users.account_deletion_recheck": AutoMockModule("services.users.account_deletion_recheck"),
         "services.users.agent_vm_account_cleanup": AutoMockModule("services.users.agent_vm_account_cleanup"),
         "utils": _pkg("utils"),
         "utils.cloud_tasks": AutoMockModule("utils.cloud_tasks"),
@@ -54,6 +66,7 @@ def users_service():
         "utils.observability.fallback": AutoMockModule("utils.observability.fallback"),
         "utils.integration_telemetry": AutoMockModule("utils.integration_telemetry"),
         "utils.other": _pkg("utils.other"),
+        "utils.other.chat_file": AutoMockModule("utils.other.chat_file"),
         "utils.other.endpoints": AutoMockModule("utils.other.endpoints"),
         "utils.memory": _pkg("utils.memory"),
         "utils.memory.canonical_memory_adapter": AutoMockModule("utils.memory.canonical_memory_adapter"),
@@ -61,6 +74,7 @@ def users_service():
         "utils.memory.memory_system": AutoMockModule("utils.memory.memory_system"),
         "utils.retrieval": _pkg("utils.retrieval"),
         "utils.retrieval.frame_request_storage": AutoMockModule("utils.retrieval.frame_request_storage"),
+        "utils.other.lake_wipe": AutoMockModule("utils.other.lake_wipe"),
         "utils.other.storage": AutoMockModule("utils.other.storage"),
         "utils.sync": _pkg("utils.sync"),
         "utils.sync.cap_hold": AutoMockModule("utils.sync.cap_hold"),
@@ -79,7 +93,7 @@ def users_service():
         service.account_deletion_grace_enabled = lambda: False
         service.users_db.mark_user_deletion_wipe_started.return_value = True
         service.users_db.get_existing_user_subscription.return_value = None
-        service.stripe_utils.find_billable_app_subscription_ids.return_value = []
+        service.stripe_utils.find_billable_subscription_ids.return_value = []
         service.firebase_auth.revoke_refresh_tokens = MagicMock()
         service.delete_account_credentials = MagicMock()
         yield service

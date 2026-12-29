@@ -8,7 +8,10 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/pages/conversation_detail/widgets/speaker_voice_sample.dart';
 import 'package:omi/pages/settings/people.dart';
+import 'package:omi/services/experiments/speaker_whole_voice_default.dart';
+import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/providers/people_provider.dart';
@@ -126,8 +129,20 @@ String _normalizeForSearch(String value) {
   return normalized;
 }
 
+bool _isNamed(TranscriptSegment line) => line.isUser || (line.personId?.isNotEmpty ?? false);
+
+/// Whether naming [segmentId] starts on "whole voice": only for an unnamed line whose voice has no line
+/// already named to someone or marked as the wearer. Correcting a named line starts on this line alone, and
+/// the kill switch [SpeakerWholeVoiceDefault] restores this line alone everywhere.
+bool wholeVoiceByDefault(List<TranscriptSegment> segments, String segmentId) {
+  if (!SpeakerWholeVoiceDefault.enabled) return false;
+  final tapped = segments.firstWhereOrNull((line) => line.id == segmentId);
+  if (tapped == null || tapped.isUnplacedSpeech || _isNamed(tapped)) return false;
+  return !segments.any((line) => line.id != segmentId && tapped.sameRecordingVoice(line) && _isNamed(line));
+}
+
 /// Opens the sheet that names the speaker of [segmentId] (a person, a new person, or "You"),
-/// titled with the conversation's dense speaker number.
+/// titled with the conversation's dense speaker number when that line has one.
 Future<void> showNameSpeakerSheet(
   BuildContext context, {
   required int speakerId,
@@ -146,11 +161,14 @@ Future<void> showNameSpeakerSheet(
   bool Function()? recordingCoverageComplete,
   Future<List<TranscriptSegment>> Function()? loadRecordingLines,
   Future<bool> Function(SpeakerRejection kind)? onSpeakerRejected,
+  Future<bool> Function()? onNotAPerson,
   bool unresolvedSpeakers = false,
+  ConversationPlaybackController? clipPlayback,
+  Set<String>? playableSegmentIds,
 }) {
   return showOmiSheet<void>(
     context: context,
-    title: unresolvedSpeakers
+    title: unresolvedSpeakers || segments.any((s) => s.id == segmentId && s.isUnplacedSpeech)
         ? context.l10n.nameSpeakerTitle
         : context.l10n.tagSpeaker(TranscriptSegment.getDisplaySpeakerId(speakerId, segments)),
     builder: (_) => NameSpeakerBottomSheet(
@@ -164,7 +182,10 @@ Future<void> showNameSpeakerSheet(
       loadRecordingLines: loadRecordingLines,
       onSpeakerAssigned: onSpeakerAssigned,
       onSpeakerRejected: onSpeakerRejected,
+      onNotAPerson: onNotAPerson,
       feedbackContext: context,
+      clipPlayback: clipPlayback,
+      playableSegmentIds: playableSegmentIds,
     ),
   );
 }
@@ -187,12 +208,23 @@ class NameSpeakerBottomSheet extends StatefulWidget {
   final bool defaultApplyToSpeaker;
 
   /// Says the current label is wrong without naming who it is: "Not Me", "Not <name>",
-  /// "Not a Person". Null hides those answers (the live transcript).
+  /// "Not a Person". Null hides the label rejections; [onNotAPerson] can still expose exclusion.
   final Future<bool> Function(SpeakerRejection kind)? onSpeakerRejected;
+
+  /// Exclude a media speaker cluster without assigning or teaching a person.
+  final Future<bool> Function()? onNotAPerson;
 
   /// The page that opened the sheet: its toasts land there once the sheet closes, so they keep the
   /// page's clearance above a pinned bottom action ([OmiFeedbackClearance]).
   final BuildContext? feedbackContext;
+
+  /// The detail page's player, for the speaker's clips; null (a live capture, a conversation
+  /// without audio) shows the talk time alone.
+  final ConversationPlaybackController? clipPlayback;
+
+  /// Lines on [clipPlayback]'s clock. Lines loaded from the capture's other recordings run on
+  /// their own clocks and are never offered as clips.
+  final Set<String>? playableSegmentIds;
 
   const NameSpeakerBottomSheet({
     super.key,
@@ -207,13 +239,16 @@ class NameSpeakerBottomSheet extends StatefulWidget {
     this.loadRecordingLines,
     this.feedbackContext,
     this.onSpeakerRejected,
+    this.onNotAPerson,
+    this.clipPlayback,
+    this.playableSegmentIds,
   });
 
   @override
   State<NameSpeakerBottomSheet> createState() => _NameSpeakerBottomSheetState();
 }
 
-class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
+class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with WidgetsBindingObserver {
   List<TranscriptSegment>? _recordingLines;
   List<TranscriptSegment> get _segments => _recordingLines ?? widget.segments;
 
@@ -224,15 +259,44 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
     return _segments.where((s) => anchor?.sameRecordingVoice(s) ?? s.speakerId == widget.speakerId);
   }
 
+  /// The voice's lines "whole voice" may name: unnamed lines and lines with the tapped line's own label
+  /// (correcting a named voice). A line named to someone else or marked as the wearer stays as it is.
+  Iterable<TranscriptSegment> get _wholeVoiceLines {
+    final anchor = _segments.firstWhereOrNull((s) => s.id == widget.segmentId) ??
+        widget.segments.firstWhereOrNull((s) => s.id == widget.segmentId);
+    return _sameSpeakerLines.where((s) =>
+        s.id == widget.segmentId ||
+        !_isNamed(s) ||
+        (anchor != null && s.isUser == anchor.isUser && s.personId == anchor.personId));
+  }
+
   Future<void> _loadRecordingLines() async {
     final load = widget.loadRecordingLines;
     if (load == null) return;
-    final lines = await load();
-    if (!mounted || loading) return;
+    List<TranscriptSegment>? lines;
+    try {
+      lines = await load();
+    } catch (_) {
+      lines = null;
+    }
+    if (!mounted) return;
+    if (loading) {
+      _recordingPending = false;
+      return;
+    }
     setState(() {
-      _recordingLines = lines;
-      if (_applyToSpeaker) _selectedSegmentIds = lines.map((line) => line.id).toList();
-      _isSegmentsExpanded = _applyToSpeaker && lines.length > 1;
+      _recordingPending = false;
+      if (lines != null) _recordingLines = lines;
+      // The default was read from the open conversation; another part of the recording may name this voice.
+      // A failed or incomplete load cannot rule that out, so the default falls back to this line.
+      final unproven = lines == null || widget.recordingCoverageComplete?.call() == false;
+      if (_applyToSpeaker && !_toggledApplyToSpeaker && (unproven || !wholeVoiceByDefault(lines, widget.segmentId))) {
+        _applyToSpeaker = false;
+        _selectedSegmentIds = [widget.segmentId];
+      }
+      final eligible = _wholeVoiceLines.map((line) => line.id).toList();
+      if (_applyToSpeaker) _selectedSegmentIds = eligible;
+      _isSegmentsExpanded = _applyToSpeaker && eligible.length > 1;
     });
   }
 
@@ -243,6 +307,9 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
   List<String> _selectedSegmentIds = [];
   bool _isSegmentsExpanded = false;
   bool _applyToSpeaker = false;
+  bool _toggledApplyToSpeaker = false;
+  // A whole-voice save waits until the recording's other lines have been checked.
+  bool _recordingPending = false;
   bool allowSave = false;
   bool loading = false;
   bool _saveFailed = false;
@@ -346,11 +413,13 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _loadRecordingLines();
     });
     _applyToSpeaker = widget.defaultApplyToSpeaker;
-    final sameSpeaker = _sameSpeakerLines;
+    _recordingPending = widget.loadRecordingLines != null;
+    final sameSpeaker = _wholeVoiceLines;
     _selectedSegmentIds = _applyToSpeaker ? sameSpeaker.map((s) => s.id).toList() : [widget.segmentId];
     if (!_selectedSegmentIds.contains(widget.segmentId)) {
       _selectedSegmentIds.add(widget.segmentId);
@@ -405,8 +474,23 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
     });
   }
 
+  /// A clip's 8 s bound is enforced from the player's position reports in Dart
+  /// ([ConversationPlaybackController.playClip]); just_audio has no native end point that leaves
+  /// the conversation's playlist and wall mapping alone (`setClip` reloads the source as a single
+  /// clipped URI with clip-relative positions). Once the app leaves the screen those reports may
+  /// stop while the audio session keeps playing, so a clip would run on past its end. Stop it.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+      widget.clipPlayback?.stopClip();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    // A clip still playing stops with the sheet.
+    widget.clipPlayback?.stopClip();
     _controller.dispose();
     _searchController.dispose();
     super.dispose();
@@ -434,12 +518,19 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _buildHeader(),
+                      const SizedBox(height: OmiSpacing.sm),
+                      SpeakerVoiceSampleSection(
+                        lines: _sameSpeakerLines.toList(),
+                        playableIds: widget.playableSegmentIds,
+                        playback: widget.clipPlayback,
+                      ),
                       const SizedBox(height: 16),
                       if (_isCreatingNewPerson)
                         _buildNewPersonInput(people, userName)
                       else
                         _buildPersonSelector(people, userName),
-                      if (widget.onSpeakerRejected != null && !_isCreatingNewPerson) _buildRejections(people),
+                      if ((widget.onSpeakerRejected != null || widget.onNotAPerson != null) && !_isCreatingNewPerson)
+                        _buildRejections(people),
                       const SizedBox(height: 16),
                       _buildUntaggedSegments(),
                       const SizedBox(height: 8),
@@ -516,9 +607,9 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
             hintText: context.l10n.enterPersonsName,
             filled: true,
             contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-            fillColor: Colors.grey[900],
+            fillColor: OmiColors.surface2,
             border: const OutlineInputBorder(borderRadius: OmiRadius.smAll, borderSide: BorderSide.none),
-            hintStyle: const TextStyle(color: Colors.grey),
+            hintStyle: TextStyle(color: OmiColors.textTertiary),
             errorText: _duplicateNameError,
           ),
         ),
@@ -545,14 +636,14 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
         hintText: context.l10n.searchPeople,
         filled: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-        fillColor: Colors.grey[900],
+        fillColor: OmiColors.surface2,
         border: const OutlineInputBorder(borderRadius: OmiRadius.smAll, borderSide: BorderSide.none),
-        hintStyle: const TextStyle(color: Colors.grey),
-        prefixIcon: const Icon(Icons.search, size: 18, color: Colors.grey),
+        hintStyle: TextStyle(color: OmiColors.textTertiary),
+        prefixIcon: Icon(Icons.search, size: 18, color: OmiColors.textTertiary),
         suffixIcon: _personSearchQuery.isEmpty
             ? null
             : IconButton(
-                icon: const Icon(Icons.clear, size: 18, color: Colors.grey),
+                icon: Icon(Icons.clear, size: 18, color: OmiColors.textTertiary),
                 onPressed: () {
                   _searchController.clear();
                   setState(() => _personSearchQuery = '');
@@ -671,12 +762,13 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
 
   Future<void> _reject(SpeakerRejection kind) async {
     final reject = widget.onSpeakerRejected;
-    if (reject == null || loading) return;
+    final exclude = kind == SpeakerRejection.notAPerson ? widget.onNotAPerson : null;
+    if ((reject == null && exclude == null) || loading) return;
     final l10n = context.l10n;
     setLoading(true);
     var saved = false;
     try {
-      saved = await reject(kind);
+      saved = exclude != null ? await exclude() : await reject!(kind);
     } catch (_) {
       saved = false;
     }
@@ -705,14 +797,14 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
       child: Wrap(
         spacing: OmiSpacing.xs,
         children: [
-          if (current?.isUser == true)
+          if (widget.onSpeakerRejected != null && current?.isUser == true)
             OmiButton.secondary(
               key: const Key('name_speaker_not_me'),
               label: l10n.speakerTagPromptNotMeAction,
               size: OmiButtonSize.compact,
               onPressed: () => _reject(SpeakerRejection.notMe),
             ),
-          if (person != null)
+          if (widget.onSpeakerRejected != null && person != null)
             OmiButton.secondary(
               key: const Key('name_speaker_not_person'),
               label: l10n.speakerLabelText('notPerson', person.name),
@@ -731,7 +823,7 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
   }
 
   Widget _buildUntaggedSegments() {
-    final untaggedSegments = _sameSpeakerLines.where((s) => s.id != widget.segmentId).toList();
+    final untaggedSegments = _wholeVoiceLines.where((s) => s.id != widget.segmentId).toList();
     final selectedUntaggedSegmentsCount = untaggedSegments.where((s) => _selectedSegmentIds.contains(s.id)).length;
 
     return Column(
@@ -750,6 +842,7 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
           value: _applyToSpeaker,
           onChanged: (value) {
             setState(() {
+              _toggledApplyToSpeaker = true;
               _applyToSpeaker = value ?? false;
               _isSegmentsExpanded = _applyToSpeaker && untaggedSegments.isNotEmpty;
               if (_applyToSpeaker) {
@@ -830,7 +923,7 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
       label: context.l10n.save,
       expand: true,
       isLoading: loading,
-      onPressed: !allowSave || loading
+      onPressed: !allowSave || loading || (_applyToSpeaker && _recordingPending)
           ? null
           : () async {
               setLoading(true);

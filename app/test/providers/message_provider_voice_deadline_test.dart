@@ -42,7 +42,7 @@ void main() {
     final body = StreamController<List<int>>();
     final sent = Completer<http.BaseRequest>();
     final seams = ApiStreamingSeams(
-      headers: (_) async => <String, String>{},
+      headers: (request) async => request.headers,
       transport: (request) {
         sent.complete(request);
         return Future.value(http.StreamedResponse(body.stream, 200));
@@ -51,7 +51,8 @@ void main() {
     final provider = MessageProvider(
       voiceReplyTimeout: const Duration(milliseconds: 20),
       voiceAudioFileSaver: (_, __, ___) async => audio,
-      voiceReplyStreamer: (files, {language, abort}) => sendVoiceMessageStreamServer(files, seams: seams, abort: abort),
+      voiceReplyStreamer: (files, {language, source, abort}) =>
+          sendVoiceMessageStreamServer(files, seams: seams, abort: abort),
     );
     addTearDown(provider.dispose);
 
@@ -60,6 +61,7 @@ void main() {
       [1]
     ], codec: BleAudioCodec.opus).whenComplete(() => settled = true);
     final request = await sent.future;
+    expect(request.headers['X-Omi-Agent-Question'], '1', reason: 'the chat can show the question about an agent');
     await Future<void>.delayed(const Duration(milliseconds: 150));
 
     expect(settled, isTrue, reason: 'the deadline settles while the body is still stalled');
@@ -98,7 +100,7 @@ void main() {
     final provider = MessageProvider(
       voiceReplyTimeout: const Duration(milliseconds: 20),
       voiceAudioFileSaver: (_, __, ___) async => audio,
-      voiceReplyStreamer: (files, {language, abort}) =>
+      voiceReplyStreamer: (files, {language, source, abort}) =>
           calls == 0 ? sendVoiceMessageStreamServer(files, seams: seams, abort: abort) : answered.stream,
     );
     addTearDown(provider.dispose);

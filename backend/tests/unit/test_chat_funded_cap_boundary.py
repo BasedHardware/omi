@@ -67,7 +67,6 @@ def boundary(monkeypatch):
             Any=__import__('typing').Any,
             HTTPException=HTTPException,
             RELEASE_PROBE_UID='omi-release-probe',
-            ladder_v1=SimpleNamespace(enforce_chat_budget=Mock(return_value=False)),
             request_has_byok_provider=lambda provider: byok.get_byok_key(provider),
             _request_has_llm_byok_key=lambda: any(
                 byok.get_byok_key(p) for p in ('openai', 'openrouter', 'gemini', 'anthropic')
@@ -118,7 +117,7 @@ def test_stt_only_cap_is_http_402_before_trial_byok_overage_or_stream(boundary, 
     response = client.post('/chat')
     assert response.status_code == 402
     assert response.headers['content-type'] == 'application/json'
-    assert response.json()['detail']['error'] == 'usage_budget_exhausted'
+    assert response.json()['detail']['error'] == 'cloud_admission_refused'
     assert response.json()['detail']['trigger'] == 'usage_budget'
     assert effects == []
     boundary.namespace['get_chat_quota_snapshot'].assert_not_called()
@@ -140,23 +139,6 @@ def test_both_off_fastapi_bytes_and_side_effects_match_original_quota(boundary, 
         old.headers['content-type'],
     )
     assert effects == old_effects
-    boundary.funded.processing_allowed.assert_not_called()
-    boundary.byok.has_validated_byok_keys.assert_not_called()
-
-
-@pytest.mark.parametrize('tier', ['basic', 'plus', 'operator', 'architect'])
-def test_ladder_chat_at_cap_detail_is_unchanged_and_precedes_generic_gate(boundary, monkeypatch, tier):
-    monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'true')
-    detail = {
-        'error': 'usage_budget_exhausted',
-        'trigger': 'usage_budget',
-        'chat_at_cap': {'state': 'paused', 'plan_type': tier, 'reset_at': RESET_AT},
-    }
-    boundary.namespace['ladder_v1'].enforce_chat_budget.side_effect = HTTPException(402, detail)
-    client, effects = _response_client(boundary.quota)
-    response = client.post('/chat')
-    assert response.status_code == 402 and response.json() == {'detail': detail}
-    assert effects == []
     boundary.funded.processing_allowed.assert_not_called()
     boundary.byok.has_validated_byok_keys.assert_not_called()
 
@@ -203,7 +185,7 @@ def test_mobile_turn_propagates_funded_402_before_canned_reply_persistence_or_ss
     sink = SimpleNamespace(response=Mock(side_effect=AssertionError('no streaming response at funded cap')))
     function = _load_function(
         'utils/chat_turn.py',
-        '_run_chat_turn',
+        'run_chat_turn',
         dict(
             enforce_chat_quota=boundary.quota,
             HTTPException=HTTPException,
@@ -212,6 +194,8 @@ def test_mobile_turn_propagates_funded_402_before_canned_reply_persistence_or_ss
             _required_chat_quota_provider=lambda: None,
             _build_quota_exceeded_reply=persist_canned,
             resolve_chat_target=resolve_target,
+            feature_activity=SimpleNamespace(note=lambda *_args: None),
+            CHAT='chat',
         ),
     )
     options = SimpleNamespace(request=None, plugin_id=None, app_id=None, platform='ios', headers={})
@@ -231,7 +215,7 @@ def test_mobile_turn_propagates_funded_402_before_canned_reply_persistence_or_ss
 
     response = TestClient(app).post('/v2/messages')
     assert response.status_code == 402
-    assert response.json()['detail']['error'] == 'usage_budget_exhausted'
+    assert response.json()['detail']['error'] == 'cloud_admission_refused'
     persist_canned.assert_not_called()
     resolve_target.assert_not_called()
     sink.response.assert_not_called()
@@ -252,7 +236,7 @@ def test_release_probe_exemption_cannot_defer_funded_denial_until_stream(boundar
     with pytest.raises(HTTPException) as error:
         boundary.quota('omi-release-probe')
     assert error.value.status_code == 402
-    assert error.value.detail['error'] == 'usage_budget_exhausted'
+    assert error.value.detail['error'] == 'cloud_admission_refused'
     boundary.namespace['get_chat_quota_snapshot'].assert_not_called()
 
 

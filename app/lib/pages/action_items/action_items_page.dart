@@ -4,6 +4,12 @@
 // Dated sections render complete lists on load while No Deadline is the only
 // section allowed to page, and completion state is driven through the shared
 // action-items provider so list, widget and integration views stay consistent.
+//
+// Page chrome is two quiet lines: the search field with Add and More, then the
+// due filter and the way to Projects. Search takes the header over while it is
+// in use (pinned field, Cancel) and gives it back on Cancel.
+import 'dart:async';
+
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
@@ -17,11 +23,9 @@ import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/goals_provider.dart';
-import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/other/debouncer.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 
@@ -32,6 +36,7 @@ import 'widgets/action_item_form_sheet.dart';
 import 'widgets/action_item_shimmer_widget.dart';
 import 'widgets/task_row_parts.dart';
 import 'widgets/task_suggestions_section.dart';
+import 'widgets/task_projects_sheet.dart';
 
 // Re-export Goal from goals.dart for use in this file
 export 'package:omi/backend/http/api/goals.dart' show Goal;
@@ -45,6 +50,7 @@ class ActionItemsPage extends StatefulWidget {
 
 class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAliveClientMixin {
   final ScrollController _scrollController = ScrollController();
+  bool _initialLoadScheduled = true;
 
   // Task -> goal mapping
   final Map<String, String> _taskGoalLinks = {};
@@ -75,7 +81,21 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
   // Search header lifecycle objects.
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
-  final Debouncer _searchDebouncer = Debouncer(delay: const Duration(milliseconds: 400));
+  // Keeps the field (text, caret, keyboard) alive while the header moves between its scrolling
+  // and its pinned sliver.
+  final GlobalKey _searchHeaderKey = GlobalKey(debugLabel: 'tasks_search_header');
+  bool _searchFocused = false;
+  TaskCategory? _dueFilter;
+
+  /// The due filter's choices, in menu order; null is All.
+  static const List<TaskCategory?> _dueFilterChoices = [
+    null,
+    TaskCategory.overdue,
+    TaskCategory.today,
+    TaskCategory.tomorrow,
+    TaskCategory.later,
+    TaskCategory.noDeadline,
+  ];
 
   @override
   bool get wantKeepAlive => true;
@@ -90,9 +110,11 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    _searchFocusNode.addListener(_onSearchFocusChanged);
     _loadTaskGoalLinks();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      setState(() => _initialLoadScheduled = false);
       PlatformManager.instance.analytics.actionItemsPageOpened();
       final provider = Provider.of<ActionItemsProvider>(context, listen: false);
       final suggestions = provider.suggestions;
@@ -105,7 +127,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
           phase == ApiViewPhase.terminal ||
           phase == ApiViewPhase.authenticationRequired ||
           phase == ApiViewPhase.empty;
-      if (provider.actionItems.isEmpty && !typedResultAlreadyProjected) {
+      if (!typedResultAlreadyProjected) {
         provider.ensureLoaded(showShimmer: true);
       }
       final taskIntegrationProvider = Provider.of<TaskIntegrationProvider>(context, listen: false);
@@ -156,15 +178,32 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _searchController.dispose();
+    _searchFocusNode.removeListener(_onSearchFocusChanged);
     _searchFocusNode.dispose();
-    _searchDebouncer.cancel();
     super.dispose();
+  }
+
+  void _onSearchFocusChanged() {
+    final focused = _searchFocusNode.hasFocus;
+    if (!mounted || focused == _searchFocused) return;
+    setState(() => _searchFocused = focused);
+  }
+
+  /// Search has the header from the first tap in the field until Cancel (or until an empty field
+  /// loses focus): the field stays pinned above the results and Add gives its place to Cancel.
+  bool _searchActive(ActionItemsProvider provider) => _searchFocused || provider.isSearching;
+
+  /// The one way out of search: empties the query, drops the keyboard, and the full list returns.
+  void _exitSearch(ActionItemsProvider provider) {
+    _searchController.clear();
+    provider.clearSearchQuery();
+    _searchFocusNode.unfocus();
   }
 
   void _onScroll() {
     final provider = Provider.of<ActionItemsProvider>(context, listen: false);
     if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 200) {
-      if (!provider.isFetching && provider.hasMore) {
+      if (!provider.isFetching && provider.hasMore && !provider.loadMoreFailed) {
         provider.loadMoreActionItems();
       }
     }
@@ -178,89 +217,203 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     showActionItemFormSheet(context, defaultDueDate: defaultDueDate);
   }
 
-  Widget _buildFab() {
-    return Consumer<ActionItemsProvider>(
-      builder: (context, provider, _) {
-        // The selection action bar is mounted at the bottom of the Stack —
-        // when selection is active we suppress the FAB so the two don't
-        // visually compete.
-        if (provider.isSelectionMode) return const SizedBox.shrink();
-        return Positioned(
-          right: 20,
-          // Rides on top of the nav bar, so it follows the bar's height and the
-          // system inset the bar reserves rather than a literal tuned to one device.
-          bottom: homeBottomClearance(context),
-          child: Semantics(
-            button: true,
-            label: context.l10n.newTask,
-            excludeSemantics: true,
-            onTap: () => _showCreateActionItemSheet(defaultDueDate: _getDefaultDueDateForCategory(TaskCategory.today)),
-            child: FloatingActionButton(
-              heroTag: 'action_items_fab',
-              onPressed: () {
-                OmiHaptics.light();
-                _showCreateActionItemSheet(defaultDueDate: _getDefaultDueDateForCategory(TaskCategory.today));
-              },
-              backgroundColor: OmiColors.accent,
-              foregroundColor: OmiColors.onAccent,
-              child: const Icon(Icons.add),
+  void _openProjects() {
+    OmiHaptics.selection();
+    unawaited(showTaskProjects(context));
+  }
+
+  Widget _buildAddButton() {
+    return OmiIconButton.filled(
+      key: const ValueKey('tasks_add_button'),
+      icon: const Icon(Icons.add),
+      label: context.l10n.newTask,
+      onPressed: () => _showCreateActionItemSheet(defaultDueDate: _getDefaultDueDateForCategory(TaskCategory.today)),
+    );
+  }
+
+  /// Projects is a place to go, not a filter: a plain labelled link, apart from the due filter.
+  Widget _buildProjectsEntry() {
+    return OmiButton.tertiary(
+      key: const ValueKey('tasks_projects_entry'),
+      label: context.l10n.taskProjects,
+      icon: Icons.folder_outlined,
+      size: OmiButtonSize.compact,
+      onPressed: _openProjects,
+    );
+  }
+
+  /// Line one of the page chrome: the search field, then Add and More. While search is in use
+  /// Add becomes Cancel, the one obvious way back to the full list.
+  Widget _buildPageHeader(ActionItemsProvider provider) {
+    final l10n = context.l10n;
+    final searchActive = _searchActive(provider);
+    return KeyedSubtree(
+      key: _searchHeaderKey,
+      // Opaque only in search, where results scroll beneath it; at rest the page background shows.
+      child: ColoredBox(
+        color: searchActive ? Theme.of(context).scaffoldBackgroundColor : Colors.transparent,
+        child: Padding(
+          // 12 on the trailing side puts the 36pt circles on the 16pt margin the app bar's circles use.
+          padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.xxs, OmiSpacing.sm, OmiSpacing.xxs),
+          child: Row(
+            children: [
+              Expanded(
+                child: OmiSearchField(
+                  key: const ValueKey('tasks_search_field'),
+                  placeholder: l10n.searchActionItems,
+                  controller: _searchController,
+                  focusNode: _searchFocusNode,
+                  onChanged: provider.setSearchQuery,
+                  onCleared: provider.clearSearchQuery,
+                ),
+              ),
+              const SizedBox(width: OmiSpacing.xxs),
+              if (searchActive)
+                OmiButton.tertiary(
+                  key: const ValueKey('tasks_search_cancel'),
+                  label: l10n.cancel,
+                  size: OmiButtonSize.compact,
+                  onPressed: () => _exitSearch(provider),
+                )
+              else if (!provider.isSelectionMode)
+                _buildAddButton(),
+              // Search results need no list options; a selection made from them still gets Select All.
+              if (!searchActive || provider.isSelectionMode) _buildOverflowMenu(provider),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Line two: what narrows the list on the leading side, the way to Projects on the trailing
+  /// side. A Wrap, so large text moves Projects onto its own line instead of clipping either.
+  Widget _buildScopeRow(ActionItemsProvider provider, {int? resultCount}) {
+    final searchActive = _searchActive(provider);
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: OmiSpacing.md),
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Wrap(
+              spacing: OmiSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _buildDueFilterMenu(),
+                // Search matches open and completed tasks alike, so the view chip would mislead there.
+                if (provider.showCompletedView && !provider.isSearching) _buildCompletedChip(provider),
+              ],
             ),
+            if (!searchActive)
+              _buildProjectsEntry()
+            else if (resultCount != null && resultCount > 0)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: OmiSpacing.md),
+                child: Text(
+                  context.l10n.tasksCountLabel(resultCount),
+                  key: const ValueKey('tasks_result_count'),
+                  style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The due filter as one pill that names the current choice and opens the rest as a menu, so no
+  /// choice is ever clipped off the edge. Neutral on All, accent-filled while it narrows the list.
+  Widget _buildDueFilterMenu() {
+    final l10n = context.l10n;
+    final active = _dueFilter;
+    final label = active == null ? l10n.all : _getCategoryTitle(context, active);
+    return PullDownButton(
+      itemBuilder: (context) => [
+        for (final category in _dueFilterChoices)
+          PullDownMenuItem(
+            title: category == null ? l10n.all : _getCategoryTitle(context, category),
+            iconWidget: _dueFilter == category ? const Icon(Icons.check_rounded, size: 18) : null,
+            onTap: () {
+              OmiHaptics.selection();
+              setState(() => _dueFilter = category);
+            },
+          ),
+      ],
+      buttonBuilder: (context, showMenu) {
+        void open() {
+          OmiHaptics.selection();
+          showMenu();
+        }
+
+        return Semantics(
+          button: true,
+          label: '${l10n.filters}, $label',
+          excludeSemantics: true,
+          onTap: open,
+          child: OmiButton(
+            key: const ValueKey('tasks_due_filter'),
+            label: label,
+            icon: Icons.filter_list_rounded,
+            variant: active == null ? OmiButtonVariant.toolbar : OmiButtonVariant.primary,
+            size: OmiButtonSize.compact,
+            pill: true,
+            onPressed: open,
           ),
         );
       },
     );
   }
 
-  Widget _buildPageHeader(ActionItemsProvider provider) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: OmiSearchField(
-              placeholder: context.l10n.searchActionItems,
-              controller: _searchController,
-              focusNode: _searchFocusNode,
-              onChanged: (value) {
-                _searchDebouncer.run(() {
-                  if (!mounted) return;
-                  provider.setSearchQuery(value);
-                });
-              },
-              onCleared: () {
-                _searchDebouncer.cancel();
-                provider.clearSearchQuery();
-              },
-            ),
-          ),
-          const SizedBox(width: 4),
-          _buildOverflowMenu(provider),
-        ],
+  /// Shown while the list is the completed view: says so, and one tap returns to open tasks.
+  Widget _buildCompletedChip(ActionItemsProvider provider) {
+    final l10n = context.l10n;
+    void clear() {
+      OmiHaptics.light();
+      provider.toggleShowCompletedView();
+    }
+
+    return Semantics(
+      button: true,
+      label: '${l10n.removeFilter}, ${l10n.completed}',
+      excludeSemantics: true,
+      onTap: clear,
+      child: OmiButton.toolbar(
+        key: const ValueKey('tasks_completed_chip'),
+        label: '${l10n.completed} ×',
+        size: OmiButtonSize.compact,
+        pill: true,
+        onPressed: clear,
       ),
     );
   }
 
+  Iterable<ActionItemWithMetadata> _visibleTasks(ActionItemsProvider provider) =>
+      provider.filteredActionItems.where((item) =>
+          (provider.isSearching || item.completed == provider.showCompletedView) &&
+          (_dueFilter == null || matchesDueFilter(item, _dueFilter!)));
+
   Widget _buildOverflowMenu(ActionItemsProvider provider) {
     final showingCompleted = provider.showCompletedView;
-    final hasItems = provider.actionItems.isNotEmpty;
-    final allSelected = hasItems && provider.selectedCount == provider.actionItems.length;
+    final allSelected =
+        provider.hasSelection && _visibleTasks(provider).every((task) => provider.isItemSelected(task.id));
 
+    // Each list option lives here once, with its name: select, how the list is grouped, which
+    // tasks it shows, then where tasks are sent.
     return PullDownButton(
       itemBuilder: (context) => [
-        PullDownMenuItem(
-          title: context.l10n.taskIntegrations,
-          iconWidget: const Icon(Icons.ios_share_rounded, size: 18),
-          onTap: () => routeToPage(context, const TaskIntegrationsPage()),
-        ),
-        PullDownMenuItem(
-          title: context.l10n.selectActionItems,
-          iconWidget: const Icon(Icons.check_box_outlined, size: 18),
-          onTap: () {
-            OmiHaptics.light();
-            _searchFocusNode.unfocus();
-            provider.startSelection();
-          },
-        ),
+        if (!provider.isSelectionMode)
+          PullDownMenuItem(
+            title: context.l10n.selectActionItems,
+            iconWidget: const Icon(Icons.check_box_outlined, size: 18),
+            onTap: () {
+              OmiHaptics.light();
+              _searchFocusNode.unfocus();
+              provider.startSelection();
+            },
+          ),
         PullDownMenuItem(
           title: allSelected ? context.l10n.deselectAllTasksMenu : context.l10n.selectAllTasksMenu,
           iconWidget: Icon(allSelected ? Icons.deselect_rounded : Icons.select_all_rounded, size: 18),
@@ -271,21 +424,19 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
               provider.clearSelection();
             } else {
               if (!provider.isSelectionMode) provider.startSelection();
-              provider.selectAllItems();
+              provider.selectAllItems(_visibleTasks(provider));
             }
           },
         ),
-        if (context.read<ReviewProvider?>()?.isOn ?? false)
-          PullDownMenuItem(
-            title: _groupByProject ? context.l10n.tasksGroupByDate : context.l10n.tasksGroupByProject,
-            iconWidget: Icon(_groupByProject ? Icons.event_outlined : Icons.folder_outlined, size: 18),
-            onTap: () {
-              OmiHaptics.light();
-              final review = context.read<ReviewProvider?>();
-              if (!_groupByProject && review != null && review.projects.isEmpty) review.loadProjects();
-              setState(() => _groupByProject = !_groupByProject);
-            },
-          ),
+        PullDownMenuItem(
+          title: _groupByProject ? context.l10n.tasksGroupByDate : context.l10n.tasksGroupByProject,
+          iconWidget: Icon(_groupByProject ? Icons.event_outlined : Icons.folder_outlined, size: 18),
+          onTap: () {
+            OmiHaptics.light();
+            if (!_groupByProject) provider.loadProjects();
+            setState(() => _groupByProject = !_groupByProject);
+          },
+        ),
         PullDownMenuItem(
           title: showingCompleted ? context.l10n.hideCompletedTasks : context.l10n.showCompletedTasks,
           iconWidget: Icon(showingCompleted ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
@@ -294,12 +445,21 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
             provider.toggleShowCompletedView();
           },
         ),
+        PullDownMenuItem(
+          title: context.l10n.taskIntegrations,
+          iconWidget: const Icon(Icons.ios_share_rounded, size: 18),
+          onTap: () {
+            PlatformManager.instance.analytics.exportTasksBannerClicked();
+            routeToPage(context, const TaskIntegrationsPage());
+          },
+        ),
       ],
+      // The same 36pt circle as Add beside it and the app bar's buttons above.
       buttonBuilder: (context, showMenu) => OmiIconButton.filled(
+        key: const ValueKey('tasks_more_button'),
         icon: const Icon(Icons.more_horiz_rounded),
         label: context.l10n.moreOptions,
         color: OmiColors.textSecondary,
-        diameter: 40,
         onPressed: () {
           OmiHaptics.selection();
           showMenu();
@@ -308,8 +468,30 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     );
   }
 
-  Widget _buildNoSearchResultsContent() {
-    return OmiEmptyState(icon: Icons.search_off_rounded, title: context.l10n.noResultsFound);
+  /// Nothing matches the search or the due filter: say which, and offer the one step that widens
+  /// the list again (drop the filter first; then leave search).
+  Widget _buildNoMatchesContent(ActionItemsProvider provider) {
+    final l10n = context.l10n;
+    final narrowedByDue = _dueFilter != null;
+    return OmiEmptyState(
+      key: const ValueKey('tasks_no_matches'),
+      icon: provider.isSearching ? Icons.search_off_rounded : Icons.filter_list_off_rounded,
+      title: l10n.noResultsFound,
+      message: provider.isSearching ? l10n.tryDifferentSearchTerm : l10n.tryDifferentFilter,
+      action: narrowedByDue
+          ? OmiButton.secondary(
+              key: const ValueKey('tasks_no_matches_show_all'),
+              label: l10n.showAll,
+              size: OmiButtonSize.compact,
+              onPressed: () => setState(() => _dueFilter = null),
+            )
+          : OmiButton.secondary(
+              key: const ValueKey('tasks_no_matches_clear_search'),
+              label: l10n.clearSearch,
+              size: OmiButtonSize.compact,
+              onPressed: () => _exitSearch(provider),
+            ),
+    );
   }
 
   // Categorize items by deadline
@@ -355,10 +537,19 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     }
   }
 
-  void _updateTaskCategory(ActionItemWithMetadata item, TaskCategory newCategory) {
+  /// A drop into another section moves the task at once; a save that fails moves it back and says
+  /// so, with Try Again (T3).
+  Future<void> _updateTaskCategory(ActionItemWithMetadata item, TaskCategory newCategory) async {
     final provider = Provider.of<ActionItemsProvider>(context, listen: false);
     final newDueDate = _getDefaultDueDateForCategory(newCategory);
-    provider.updateActionItemDueDate(item, newDueDate);
+    final saved = await provider.updateActionItemDueDate(item, newDueDate);
+    if (saved || !mounted) return;
+    OmiFeedback.error(
+      context,
+      context.l10n.couldNotMoveTask,
+      actionLabel: context.l10n.tryAgain,
+      onAction: () => _updateTaskCategory(item, newCategory),
+    );
   }
 
   /// Deleting a whole section at once cannot be undone: confirm every time (contract §4).
@@ -373,11 +564,18 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
       destructive: true,
     );
     if (!shouldClear) return;
-    final deleted = await Future.wait(items.map(provider.deleteActionItem));
-    if (!mounted || deleted.every((ok) => ok)) return;
-    // The provider has already put each rejected row back; say so, as a single delete does
-    // (task_delete_undo.dart), instead of letting the rows reappear in silence.
-    OmiFeedback.error(context, l10n.failedToDeleteActionItem);
+    // One batch request, not one delete per task: concurrent single deletes for one owner
+    // contend on the same server route document and fail.
+    final result = await provider.clearSection(items);
+    if (!mounted) return;
+    if (result.failed > 0) {
+      // The provider has already put each rejected row back; say so, as a single delete does
+      // (task_delete_undo.dart), instead of letting the rows reappear in silence.
+      OmiFeedback.error(context, l10n.failedToDeleteActionItem);
+    } else if (result.lockedKept > 0) {
+      // Locked tasks stay by design; that is not a failure (T5).
+      OmiFeedback.info(context, l10n.lockedTasksKept(result.lockedKept));
+    }
   }
 
   int _getIndentLevel(ActionItemWithMetadata item) {
@@ -468,6 +666,21 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     deleteTaskWithUndo(context, provider, item);
   }
 
+  /// A refresh the user asked for: when it fails over a loaded list, the list stays and this says so.
+  /// The app's own refreshes (opening the tab, coming back to the app, after Apple Reminders) fail
+  /// silently over a loaded list: nobody asked, the tasks stay, and the next one tries again.
+  Future<void> _refresh(ActionItemsProvider provider) async {
+    await provider.forceRefreshActionItems();
+    if (!mounted || provider.apiViewState.phase != ApiViewPhase.error || provider.actionItems.isEmpty) return;
+    OmiFeedback.error(
+      context,
+      context.l10n.couldNotRefreshConversations,
+      icon: Icons.cloud_off_rounded,
+      actionLabel: context.l10n.tryAgain,
+      onAction: () => _refresh(provider),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -477,44 +690,70 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
         final showCompleted = provider.showCompletedView;
         final categorizedItems = _categorizeItems(provider.actionItems, showCompleted);
         final apiPhase = provider.apiViewState.phase;
-        // Successful empty results use the existing icon and conversation guidance.
-        final showTypedStatus = apiPhase == ApiViewPhase.error ||
+        // Successful empty results use the existing icon and conversation guidance. A refresh that
+        // failed keeps the tasks already loaded, as Home and Memories do.
+        final showTypedStatus = (apiPhase == ApiViewPhase.error && provider.actionItems.isEmpty) ||
             apiPhase == ApiViewPhase.locked ||
             apiPhase == ApiViewPhase.terminal ||
             apiPhase == ApiViewPhase.authenticationRequired;
 
         return Scaffold(
+          // Home's colour wash runs on behind this tab.
+          backgroundColor: OmiColors.isFresh ? Colors.transparent : null,
           body: Stack(
             children: [
               GestureDetector(
                 excludeFromSemantics: true,
-                onTap: () {},
+                // A tap on empty list space puts the keyboard away; the query and its results stay.
+                onTap: () => _searchFocusNode.unfocus(),
                 child: RefreshIndicator(
                   onRefresh: () async {
                     OmiHaptics.medium();
-                    return provider.forceRefreshActionItems();
+                    if (_groupByProject) provider.loadProjects();
+                    await _refresh(provider);
                   },
-                  child: provider.isLoading && provider.actionItems.isEmpty
-                      ? _buildLoadingState()
-                      : showTypedStatus
-                          ? CustomScrollView(
-                              controller: _scrollController,
-                              physics: const AlwaysScrollableScrollPhysics(),
-                              slivers: [
-                                SliverToBoxAdapter(child: TaskSuggestionsSection(controller: provider.suggestions)),
-                                SliverFillRemaining(
-                                  hasScrollBody: false,
-                                  child: Center(child: ActionItemsApiStatus(provider: provider)),
-                                ),
-                              ],
-                            )
-                          : categorizedItems.values.every((l) => l.isEmpty)
-                              ? _buildEmptyTasksList(provider)
-                              : _buildTasksList(categorizedItems, provider),
+                  // First load cross-fades the skeleton into the list in the same place (§10 Motion).
+                  child: AnimatedSwitcher(
+                    duration: OmiMotion.of(context).standard,
+                    child: (provider.isLoading ||
+                                (_initialLoadScheduled && !provider.hasLoaded && apiPhase == ApiViewPhase.data)) &&
+                            provider.actionItems.isEmpty
+                        ? KeyedSubtree(key: const ValueKey('tasks_loading'), child: _buildLoadingState())
+                        : KeyedSubtree(
+                            key: const ValueKey('tasks_content'),
+                            child: showTypedStatus
+                                ? CustomScrollView(
+                                    controller: _scrollController,
+                                    physics: const AlwaysScrollableScrollPhysics(),
+                                    slivers: [
+                                      SliverToBoxAdapter(
+                                          child: TaskSuggestionsSection(controller: provider.suggestions)),
+                                      SliverFillRemaining(
+                                        hasScrollBody: false,
+                                        // The empty state's place on the page.
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(bottom: 120),
+                                          child: Center(child: ActionItemsApiStatus(provider: provider)),
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                : provider.actionItems.isEmpty && !provider.isSearching && _dueFilter == null
+                                    ? _buildEmptyTasksList(provider)
+                                    : _buildTasksList(categorizedItems, provider),
+                          ),
+                  ),
                 ),
               ),
-              // The empty state points to conversation capture on Home.
-              if (!categorizedItems.values.every((l) => l.isEmpty)) _buildFab(),
+
+              if (!showTypedStatus &&
+                  provider.actionItems.isEmpty &&
+                  !provider.isLoading &&
+                  !provider.isSearching &&
+                  _dueFilter == null &&
+                  _emptyActionsFloat(provider))
+                // Float to align with Home, and keep the tab animation from repainting these controls.
+                PositionedDirectional(top: OmiSpacing.xxs, end: 0, child: RepaintBoundary(child: _buildEmptyActions())),
               // Selection-mode action bar is mounted at the home page's outer
               // Stack so it paints above the BottomNavBar (mirrors the
               // conversations merge bar). Don't mount it here.
@@ -526,22 +765,46 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
   }
 
   Widget _buildLoadingState() {
+    // No scroll controller: it cross-fades with the list, which owns the controller.
     return CustomScrollView(
-      controller: _scrollController,
       physics: const NeverScrollableScrollPhysics(),
       slivers: [
         const SliverPadding(padding: EdgeInsets.only(top: 16)),
-        const ActionItemsShimmerList(itemCount: 7),
+        const SliverToBoxAdapter(child: ActionItemsShimmerList()),
         SliverPadding(padding: EdgeInsets.only(bottom: homeBottomClearance(context))),
       ],
     );
   }
+
+  /// With no tasks there is nothing to search or filter, so the page keeps only its two ways
+  /// forward: Projects, by name, and Add.
+  Widget _buildEmptyActions() {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _buildProjectsEntry(),
+        _buildAddButton(),
+        const SizedBox(width: OmiSpacing.sm),
+      ],
+    );
+  }
+
+  /// Over the centred empty state the actions float; with suggestions to review they sit in the
+  /// list above them, where they cannot cover one.
+  bool _emptyActionsFloat(ActionItemsProvider p) => !isLargeText(context) && (p.suggestions?.items.isEmpty ?? true);
 
   Widget _buildEmptyTasksList(ActionItemsProvider provider) {
     return CustomScrollView(
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
+        if (!_emptyActionsFloat(provider))
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: OmiSpacing.xxs),
+              child: Align(alignment: AlignmentDirectional.centerEnd, child: _buildEmptyActions()),
+            ),
+          ),
         SliverToBoxAdapter(child: TaskSuggestionsSection(controller: provider.suggestions)),
         if (provider.suggestions?.items.isEmpty ?? true)
           SliverFillRemaining(hasScrollBody: false, child: Center(child: _buildEmptyTasksContent())),
@@ -570,47 +833,95 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     ActionItemsProvider provider,
   ) {
     final isSearching = provider.isSearching;
-    final filteredItems = isSearching ? provider.filteredActionItems : const <ActionItemWithMetadata>[];
+    final filtered = isSearching || _dueFilter != null;
+    final results = filtered ? _visibleTasks(provider).toList() : const <ActionItemWithMetadata>[];
+    final open = results.where((item) => !item.completed).toList();
+    final done = results.where((item) => item.completed).toList();
+    final header = _buildPageHeader(provider);
 
     return CustomScrollView(
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
+      // Dragging the results puts the keyboard away, so the matches get the whole page.
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
-        const SliverPadding(padding: EdgeInsets.only(top: 8)),
-        SliverToBoxAdapter(child: _buildPageHeader(provider)),
-        if (!isSearching) SliverToBoxAdapter(child: TaskSuggestionsSection(controller: provider.suggestions)),
+        // At rest the header scrolls away with the list, leaving the page to the tasks. In search
+        // it stays put: the query and Cancel are always in reach.
+        if (_searchActive(provider)) PinnedHeaderSliver(child: header) else SliverToBoxAdapter(child: header),
+        SliverToBoxAdapter(child: _buildScopeRow(provider, resultCount: isSearching ? results.length : null)),
+        if (!filtered) SliverToBoxAdapter(child: TaskSuggestionsSection(controller: provider.suggestions)),
 
-        if (isSearching) ...[
-          if (filteredItems.isEmpty)
-            SliverFillRemaining(hasScrollBody: false, child: Center(child: _buildNoSearchResultsContent()))
-          else
-            SliverList(
-              delegate: SliverChildBuilderDelegate((context, index) {
-                final item = filteredItems[index];
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _buildTaskItem(
-                    item,
-                    provider,
-                    category: _getCategoryForItem(item),
-                    categoryItems: filteredItems,
+        if (filtered) ...[
+          if (results.isEmpty && !provider.hasMore && !provider.loadMoreFailed)
+            SliverFillRemaining(hasScrollBody: false, child: Center(child: _buildNoMatchesContent(provider))),
+          for (final group in [open, done])
+            if (group.isNotEmpty) ...[
+              if (group.first.completed)
+                // The same quiet label as the date sections; a page title's weight would outshout the matches.
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md + OmiSpacing.xxs),
+                    child: Semantics(
+                      header: true,
+                      child: Padding(
+                        padding: _sectionHeaderLinePadding,
+                        child: Row(
+                          children: [
+                            Flexible(child: Text(context.l10n.completed, style: _sectionLabelStyle)),
+                            const SizedBox(width: OmiSpacing.xs),
+                            _SectionCount(group.length),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                );
-              }, childCount: filteredItems.length),
-            ),
+                ),
+              SliverList.builder(
+                  itemCount: group.length,
+                  itemBuilder: (context, index) {
+                    final item = group[index];
+                    return Padding(
+                        key: ValueKey(item.id),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child:
+                            _buildTaskItem(item, provider, category: _getCategoryForItem(item), categoryItems: group));
+                  }),
+            ],
         ] else if (_groupByProject) ...[
           const SliverPadding(padding: EdgeInsets.only(top: 6)),
-          ...projectTaskSections(
-            context: context,
-            items: categorizedItems.values.expand((items) => items).toList(growable: false),
-            projects: context.watch<ReviewProvider?>()?.projects ?? const {},
-            buildRow: (item, group) =>
-                _buildTaskItem(item, provider, category: _getCategoryForItem(item), categoryItems: group),
-          ),
+          if (provider.projectsFailed)
+            SliverToBoxAdapter(
+                child: OmiPartialNotice(message: context.l10n.taskProjectLoadError, onRetry: provider.loadProjects)),
+          if (provider.projectsLoading && provider.projects.isEmpty)
+            const SliverToBoxAdapter(child: LinearProgressIndicator())
+          else
+            ...projectTaskSections(
+              context: context,
+              items: categorizedItems.values.expand((items) => items).toList(growable: false),
+              projects: provider.projects,
+              buildRow: (item, group) =>
+                  _buildTaskItem(item, provider, category: _getCategoryForItem(item), categoryItems: group),
+            ),
         ] else ...[
           const SliverPadding(padding: EdgeInsets.only(top: 6)),
           _buildDateSections(categorizedItems, provider),
         ],
+
+        // A page that failed to load says so where the list ends, one quiet line to retry (T1).
+        if (provider.loadMoreFailed)
+          SliverToBoxAdapter(
+            child: OmiLoadMoreFailed(key: const Key('tasks_load_more_failed'), onRetry: provider.loadMoreActionItems),
+          )
+        else if (filtered && provider.hasMore)
+          SliverToBoxAdapter(
+            child: provider.isFetching
+                ? const Center(child: OmiSpinner())
+                : OmiButton.secondary(
+                    key: const Key('tasks_show_more'),
+                    label: context.l10n.chatBlockShowMore,
+                    onPressed: provider.loadMoreActionItems,
+                  ),
+          ),
 
         // Bottom padding so the last row scrolls clear of the nav bar
         SliverPadding(padding: EdgeInsets.only(bottom: homeBottomClearance(context))),
@@ -659,8 +970,9 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                   child: Row(
                     children: [
                       if (category == TaskCategory.noDeadline)
-                        _SectionHeaderTapTarget(
-                          reach: const EdgeInsets.only(right: 24),
+                        Expanded(
+                            child: _SectionHeaderTapTarget(
+                          reach: const EdgeInsetsDirectional.only(end: 24),
                           onTap: () => setState(() => _noDeadlineExpanded = !_noDeadlineExpanded),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -671,26 +983,26 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                                 size: 16,
                               ),
                               const SizedBox(width: 4),
-                              Text(title, style: _sectionLabelStyle),
+                              Flexible(child: Text(title, style: _sectionLabelStyle)),
                               if (orderedItems.isNotEmpty) ...[
                                 const SizedBox(width: 8),
                                 _SectionCount(orderedItems.length),
                               ],
                             ],
                           ),
-                        )
+                        ))
                       else
-                        Padding(
+                        Expanded(
+                            child: Padding(
                           padding: _sectionHeaderLinePadding,
                           child: Text(title, style: _sectionLabelStyle),
-                        ),
-                      const Spacer(),
+                        )),
                       if (category != TaskCategory.noDeadline) ...[
                         if (provider.showCompletedView && orderedItems.isNotEmpty)
                           // The count and the ✕ are one control: "clear these N".
                           _SectionHeaderTapTarget(
                             semanticLabel: context.l10n.tasksClearCompleted,
-                            reach: const EdgeInsets.only(left: 16),
+                            reach: const EdgeInsetsDirectional.only(start: 16),
                             onTap: () => _confirmClearCompleted(provider, orderedItems),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -706,7 +1018,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                       ] else if (provider.showCompletedView && orderedItems.isNotEmpty && _noDeadlineExpanded)
                         _SectionHeaderTapTarget(
                           semanticLabel: context.l10n.tasksClearCompleted,
-                          reach: const EdgeInsets.only(left: 30),
+                          reach: const EdgeInsetsDirectional.only(start: 30),
                           onTap: () => _confirmClearCompleted(provider, orderedItems),
                           child: Icon(Icons.close, size: 14, color: OmiColors.textTertiary),
                         ),
@@ -741,8 +1053,9 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Row(
               children: [
-                _SectionHeaderTapTarget(
-                  reach: const EdgeInsets.only(right: 24),
+                Expanded(
+                    child: _SectionHeaderTapTarget(
+                  reach: const EdgeInsetsDirectional.only(end: 24),
                   onTap: () {
                     setState(() {
                       _overdueExpanded = !_overdueExpanded;
@@ -757,12 +1070,12 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                         size: 16,
                       ),
                       const SizedBox(width: 4),
-                      Text(context.l10n.tasksOverdue, style: _sectionLabelStyle),
+                      Flexible(child: Text(context.l10n.tasksOverdue, style: _sectionLabelStyle)),
                       const SizedBox(width: 8),
                       _SectionCount(orderedItems.length),
                     ],
                   ),
-                ),
+                )),
               ],
             ),
           ),
@@ -1051,7 +1364,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
             if (isHovered && _hoverAbove && candidateData.isNotEmpty)
               Container(
                 height: 2,
-                margin: EdgeInsets.only(left: barLeft, right: 4),
+                margin: EdgeInsetsDirectional.only(start: barLeft, end: 4),
                 decoration: BoxDecoration(color: OmiColors.accent, borderRadius: OmiRadius.pillAll),
               ),
             _buildDraggableTaskItem(item, provider, indentLevel, indentWidth, categoryItems),
@@ -1059,7 +1372,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
             if (isHovered && !_hoverAbove && candidateData.isNotEmpty)
               Container(
                 height: 2,
-                margin: EdgeInsets.only(left: barLeft, right: 4),
+                margin: EdgeInsetsDirectional.only(start: barLeft, end: 4),
                 decoration: BoxDecoration(color: OmiColors.accent, borderRadius: OmiRadius.pillAll),
               ),
           ],
@@ -1182,8 +1495,8 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
         return true;
       },
       background: Container(
-        alignment: Alignment.centerLeft,
-        padding: const EdgeInsets.only(left: 20.0),
+        alignment: AlignmentDirectional.centerStart,
+        padding: const EdgeInsetsDirectional.only(start: 20.0),
         decoration: BoxDecoration(
           color: item.completed ? OmiColors.surface3 : OmiColors.success,
           borderRadius: OmiRadius.smAll,
@@ -1191,8 +1504,8 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
         child: Icon(item.completed ? Icons.undo : Icons.check, color: OmiColors.textPrimary),
       ),
       secondaryBackground: Container(
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 20.0),
+        alignment: AlignmentDirectional.centerEnd,
+        padding: const EdgeInsetsDirectional.only(end: 20.0),
         decoration: BoxDecoration(color: OmiColors.danger, borderRadius: OmiRadius.smAll),
         child: Icon(Icons.delete_outline, color: OmiColors.textPrimary),
       ),
@@ -1205,9 +1518,20 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     );
   }
 
+  /// Tasks whose tick is showing before the row moves to Completed.
+  final Set<String> _ticking = {};
+
   Future<void> _toggleCompleted(ActionItemsProvider provider, ActionItemWithMetadata item) async {
     OmiHaptics.light();
+    if (!item.completed) {
+      // The control answers first (ux-contract §10 Motion): the tick lands within quick, then the
+      // row leaves for Completed.
+      setState(() => _ticking.add(item.id));
+      await Future<void>.delayed(OmiMotion.of(context).quick);
+      if (!mounted) return;
+    }
     final saved = await provider.updateActionItemState(item, !item.completed);
+    if (mounted && _ticking.remove(item.id)) setState(() {});
     if (!saved && mounted) OmiFeedback.error(context, context.l10n.failedToUpdateActionItem);
     if (saved && !item.completed) _onActionItemCompleted();
   }
@@ -1271,6 +1595,11 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     final indentLevel = _getIndentLevel(item);
     final goalTitle = _getGoalTitleForTask(item);
     final isSelected = provider.isSelectionMode && provider.isItemSelected(item.id);
+    // Under a date or in search results a task says which project it belongs to; under its
+    // project's own header that would repeat the header. Names come from the projects already
+    // loaded: this never fetches, so a task simply has no label until its project is known.
+    final underProjectHeader = _groupByProject && !provider.isSearching && _dueFilter == null;
+    final projectName = underProjectHeader ? null : provider.projects[item.workstreamId]?.name;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -1290,36 +1619,41 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
           borderRadius: OmiRadius.smAll,
         ),
         child: Padding(
-          padding: EdgeInsets.only(left: 4 + indentWidth, right: 4, top: 0, bottom: 0),
+          padding: EdgeInsetsDirectional.only(start: 4 + indentWidth, end: 4, top: 0, bottom: 0),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               // Indent line
               if (indentLevel > 0)
                 Padding(
-                  padding: const EdgeInsets.only(right: 10),
+                  padding: const EdgeInsetsDirectional.only(end: 10),
                   child: Container(
                     width: 1.5,
                     height: 20,
                     decoration: BoxDecoration(color: OmiColors.surface3, borderRadius: OmiRadius.pillAll),
                   ),
                 ),
-              // Completion circle — always shown. Read-only in selection mode
-              // (the row tap drives selection there); tappable otherwise.
-              Semantics(
-                button: !provider.isSelectionMode,
-                checked: item.completed,
-                label: item.completed ? context.l10n.markIncomplete : context.l10n.markComplete,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: provider.isSelectionMode ? null : () => _toggleCompleted(provider, item),
-                  child: SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Center(child: TaskCompletionMark(completed: item.completed)),
+              // Keep the text aligned and show one control for the row's current action.
+              if (provider.isSelectionMode)
+                Semantics(
+                    selected: isSelected,
+                    child:
+                        SizedBox.square(dimension: 44, child: Center(child: TaskSelectionSquare(selected: isSelected))))
+              else
+                Semantics(
+                  button: true,
+                  checked: item.completed,
+                  label: item.completed ? context.l10n.markIncomplete : context.l10n.markComplete,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _toggleCompleted(provider, item),
+                    child: SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Center(child: TaskCompletionMark(completed: item.completed || _ticking.contains(item.id))),
+                    ),
                   ),
                 ),
-              ),
               // Task text
               Expanded(
                 child: Padding(
@@ -1338,6 +1672,26 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                           decorationColor: OmiColors.textTertiary,
                         ),
                       ),
+                      if (projectName != null) ...[
+                        const SizedBox(height: 4),
+                        Row(
+                          key: ValueKey('task_project_label_${item.id}'),
+                          children: [
+                            ExcludeSemantics(
+                              child: Icon(Icons.folder_outlined, size: 14, color: OmiColors.textTertiary),
+                            ),
+                            const SizedBox(width: OmiSpacing.xxs),
+                            Flexible(
+                              child: Text(
+                                projectName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       if (goalTitle != null) ...[
                         const SizedBox(height: 4),
                         Text(goalTitle, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
@@ -1359,14 +1713,6 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                   ),
                 ),
               ),
-              // Trailing square selection box — only in selection mode.
-              // Different shape + position from the leading completion circle
-              // so completion vs. selection cannot be confused.
-              if (provider.isSelectionMode)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8, right: 8),
-                  child: TaskSelectionSquare(selected: isSelected),
-                ),
             ],
           ),
         ),
@@ -1438,7 +1784,7 @@ class _SectionHeaderTapTarget extends StatelessWidget {
 
   final VoidCallback onTap;
   final Widget child;
-  final EdgeInsets reach;
+  final EdgeInsetsDirectional reach;
   final String? semanticLabel;
 
   @override
@@ -1449,7 +1795,7 @@ class _SectionHeaderTapTarget extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: Padding(padding: _sectionHeaderLinePadding + reach, child: child),
+        child: Padding(padding: reach.add(_sectionHeaderLinePadding), child: child),
       ),
     );
   }

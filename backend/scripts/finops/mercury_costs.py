@@ -9,6 +9,8 @@ import json
 import pathlib
 import re
 
+import finops_config
+
 DAYS_PER_MONTH = Decimal('30.4375')
 ANNUAL_REPEAT_MIN_DAYS = 304  # ~10 months: yearly spacing, not monthly or quarterly
 ANNUAL_REPEAT_MAX_DAYS = 426  # ~14 months
@@ -43,10 +45,12 @@ CATEGORIES = {
     'other_opex',
     'excluded',
 }
-DEFAULT_MAX_UNCATEGORIZED_USD = Decimal('2500')
+# The operating threshold lives in the private map (`max_uncategorized_usd`, required for
+# schema v2); a legacy schema v1 map without one tolerates no annual uncategorized spend.
+DEFAULT_MAX_UNCATEGORIZED_USD = Decimal('0')
 # Vendor labels for rule-classified aggregates; never a raw counterparty name.
 SYNTHETIC_VENDORS = ('mercury_category', 'category_data', 'uncategorized_payment')
-MAP_PATH = pathlib.Path(__file__).with_name('mercury_vendor_map.json')
+MAP_PATH: pathlib.Path | None = None
 
 
 class MercuryError(RuntimeError):
@@ -57,8 +61,13 @@ def normalize(value: str) -> str:
     return re.sub(r'[^a-z0-9]+', ' ', value.lower()).strip()
 
 
-def load_map(path: pathlib.Path = MAP_PATH) -> dict:
-    config = json.loads(path.read_text())
+def load_map(path: pathlib.Path | None = None) -> dict:
+    target = (
+        path
+        if path is not None
+        else (MAP_PATH if MAP_PATH is not None else finops_config.resolve('mercury_vendor_map.json'))
+    )
+    config = json.loads(target.read_text())
     schema_version = config.get('schema_version')
     if schema_version not in (1, 2):
         raise MercuryError('unsupported Mercury vendor map')
@@ -78,6 +87,8 @@ def load_map(path: pathlib.Path = MAP_PATH) -> dict:
                 or category not in CATEGORIES
             ):
                 raise MercuryError('invalid Mercury category rule')
+    if schema_version == 2 and 'max_uncategorized_usd' not in config:
+        raise MercuryError('Mercury vendor map v2 requires max_uncategorized_usd')
     try:
         max_uncategorized = Decimal(str(config.get('max_uncategorized_usd', DEFAULT_MAX_UNCATEGORIZED_USD)))
     except Exception:
@@ -153,7 +164,16 @@ def days(start: str, end: str) -> list[str]:
     return [(lo + dt.timedelta(days=i)).isoformat() for i in range((hi - lo).days + 1)]
 
 
-def aggregate_page(transactions: list[dict], config: dict, start: str, end: str, totals: dict, seen: set) -> None:
+def aggregate_page(
+    transactions: list[dict],
+    config: dict,
+    start: str,
+    end: str,
+    totals: dict,
+    seen: set,
+    unmatched_saas: dict[str, Decimal] | None = None,
+) -> None:
+    lower = (dt.date.fromisoformat(end) - dt.timedelta(days=29)).isoformat()
     for transaction in transactions:
         ident = transaction['id']
         if ident in seen:
@@ -171,6 +191,10 @@ def aggregate_page(transactions: list[dict], config: dict, start: str, end: str,
         if amount >= 0:
             continue  # incoming payments, credits and incoming refunds are outside outgoing spend
         vendor, category = classify(transaction, config)
+        if unmatched_saas is not None and day >= lower and category == 'saas' and vendor in SYNTHETIC_VENDORS:
+            # Only the pull can distinguish merchants before the synthetic category collapses them.
+            merchant = normalize(transaction.get('counterpartyName') or '')
+            unmatched_saas[merchant] = unmatched_saas.get(merchant, Decimal(0)) - amount
         # No raw counterparty, id, account or personal fields leave this projection.
         key = day, vendor, category
         total = totals.setdefault(key, [Decimal(0), 0])
@@ -251,8 +275,9 @@ def run_rate_rows(rows: list[dict], dates: list[str], config: dict, category: st
     the following 12 calendar months (manual override, ~yearly repeat,
     monthly-median outlier, or an ambiguous one-off reported as estimated in
     `annual_estimated_usd`). Older annual aggregates survive refresh.
-    `inputs_complete` covers the 30-posted-day cash window: all 30 days fetched
-    and uncategorized spend at or below the map's threshold.
+    `inputs_complete` covers the 30-posted-day cash window: all 30 days fetched.
+    Uncategorized spend is excluded and reported in `unmapped_usd`; it no longer
+    gates completeness (David 2026-12-04).
     `annual_history_complete` requires a full preceding 365 covered days and
     tolerates no above-threshold uncategorized year-window spend, regardless of
     configured annual vendors: an empty override map no longer implies
@@ -317,7 +342,10 @@ def run_rate_rows(rows: list[dict], dates: list[str], config: dict, category: st
                 'coverage_days': covered,
                 'annual_history_complete': annual_complete,
                 'annual_history_reason': annual_reason,
-                'inputs_complete': covered == 30 and uncategorized <= max_uncategorized,
+                # David 2026-12-04: unmapped payments are excluded from the run rate
+                # (never in `amount_usd`) and no longer hold the day incomplete; the
+                # undercount is accepted and stays visible in `unmapped_usd`.
+                'inputs_complete': covered == 30,
             }
         )
     return output
@@ -327,6 +355,42 @@ def saas_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:
     """The SaaS run rate (`mercury_saas_daily`): the shared cadence treatment
     over the `saas` category only — stt/llm/infra cash never enters SaaS."""
     return run_rate_rows(rows, dates, config, SAAS_RUN_RATE_CATEGORIES[0])
+
+
+SEPARATE_VENDORS = frozenset({'anthropic', 'replicate', 'xai', 'openrouter', 'pinecone', 'posthog'})
+CODING_PLAN_VENDORS = frozenset(
+    {"cursor", "windsurf", "cognition", "replit", "cline", "conductor", "opencode", "codex"}
+)
+
+
+def saas_groups(rule: dict) -> dict[str, frozenset[str]]:
+    """Private vendor membership. A missing product list must never publish zero COGS."""
+    groups = {'coding_plans': CODING_PLAN_VENDORS}
+    used = SEPARATE_VENDORS | CODING_PLAN_VENDORS | set(SYNTHETIC_VENDORS) | {'unmapped', 'excluded'}
+    for group in ('product_runtime', 'engineering_tooling'):
+        vendors = rule.get(group + '_vendors')
+        if not isinstance(vendors, list) or (group == 'product_runtime' and not vendors):
+            raise ValueError(f'Invalid SaaS {group} vendor list')
+        if not all(isinstance(v, str) and re.fullmatch(r'[a-z][a-z0-9_]*', v) for v in vendors):
+            raise ValueError(f'Invalid SaaS {group} vendor key')
+        if len(set(vendors)) != len(vendors) or used.intersection(vendors):
+            raise ValueError(f'Duplicate or separately accounted SaaS {group} vendor')
+        groups[group] = frozenset(vendors)
+        used = used.union(vendors)
+    return groups
+
+
+def spend_saas_rows(rows: list[dict], dates: list[str], config: dict, rule: dict) -> list[dict]:
+    """Price disjoint vendor groups with the same annual history and coverage as the ledger total."""
+    ledger = [row for row in rows if row['vendor'] not in SEPARATE_VENDORS]
+    totals = saas_rows(ledger, dates, config)
+    for group, members in saas_groups(rule).items():
+        if group != 'coding_plans' and any(config['vendors'].get(v, {}).get('category') != 'saas' for v in members):
+            raise MercuryError(f'Unknown or non-SaaS vendor in {group}')
+        selected = [row for row in ledger if row['vendor'] in members or row['vendor'] == 'unmapped']
+        for total, rate in zip(totals, saas_rows(selected, dates, config), strict=True):
+            total[group] = rate['amount_usd']
+    return totals
 
 
 def infra_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:

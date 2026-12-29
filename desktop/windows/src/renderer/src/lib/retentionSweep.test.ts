@@ -1,14 +1,13 @@
 // @vitest-environment jsdom
 // The retention sweep's REQUEST-VOLUME contract. `retentionMode` is optional and
-// falls back to 'dry-run', and a dry-run pass ends at a console.log — so before the
-// trigger split, every default install ran a full `/v3/memories` page-through plus a
-// 200-conversation fetch every 30 minutes, forever, and threw all of it away. These
-// cases pin who is allowed to spend a request: the background timer only in 'live',
-// the user's Preview button in 'dry-run'.
+// falls back to 'dry-run'. The sweep only looks at local recordings, so no mode and no
+// trigger may spend a request, and none may read or delete a memory: only the person
+// deletes memories.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
   get: vi.fn(),
+  isCompletedUpload: vi.fn(),
   del: vi.fn(),
   fetchAllMemories: vi.fn(),
   deleteMemoriesPaced: vi.fn(),
@@ -22,14 +21,24 @@ vi.mock('./memoriesBulk', () => ({
   deleteMemoriesPaced: h.deleteMemoriesPaced
 }))
 vi.mock('./preferences', () => ({ getPreferences: h.getPreferences }))
-vi.mock('./pageCache', () => ({ invalidateConversationsCache: h.invalidateConversationsCache }))
+vi.mock('./pageCache', () => ({
+  invalidateConversationsCache: h.invalidateConversationsCache,
+  isCompletedUpload: h.isCompletedUpload
+}))
 
 import { maybeStartRetentionSweep, runRetentionSweep } from './retentionSweep'
+import { SCREEN_TAG } from './screenTag'
 
 const listLocalConversations = vi.fn()
+const pruneSyncedRecording = vi.fn(async () => true)
+const deleteLocalConversation = vi.fn(async () => {})
 
-/** Every backend call the sweep can make, from either of its two fetch paths. */
-const backendCalls = (): number => h.get.mock.calls.length + h.fetchAllMemories.mock.calls.length
+/** Every backend call, including any that reads or deletes memories. */
+const backendCalls = (): number =>
+  [h.get, h.del, h.fetchAllMemories, h.deleteMemoriesPaced].reduce(
+    (n, call) => n + call.mock.calls.length,
+    0
+  )
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -38,14 +47,17 @@ beforeEach(() => {
   listLocalConversations.mockResolvedValue([])
   ;(globalThis as unknown as { window: Record<string, unknown> }).window.omi = {
     listLocalConversations,
-    deleteLocalConversation: vi.fn(async () => {})
+    pruneSyncedRecording,
+    deleteLocalConversation
   }
+  h.isCompletedUpload.mockReturnValue(true)
   h.get.mockResolvedValue({ data: [] })
   h.fetchAllMemories.mockResolvedValue([])
   h.deleteMemoriesPaced.mockResolvedValue({ deleted: 0, failed: 0 })
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -55,43 +67,127 @@ describe('scheduled passes', () => {
     h.getPreferences.mockReturnValue({})
     await runRetentionSweep('scheduled')
     expect(backendCalls()).toBe(0)
+    expect(listLocalConversations).not.toHaveBeenCalled()
   })
 
   it('spends nothing when the user has explicitly chosen Preview', async () => {
     h.getPreferences.mockReturnValue({ retentionMode: 'dry-run' })
     await runRetentionSweep('scheduled')
     expect(backendCalls()).toBe(0)
+    expect(listLocalConversations).not.toHaveBeenCalled()
   })
 
   it('spends nothing when retention is off', async () => {
     h.getPreferences.mockReturnValue({ retentionMode: 'off' })
     await runRetentionSweep('scheduled')
     expect(backendCalls()).toBe(0)
+    expect(listLocalConversations).not.toHaveBeenCalled()
   })
 
   it('still runs in live mode, which is the mode that deletes something', async () => {
     h.getPreferences.mockReturnValue({ retentionMode: 'live' })
     await runRetentionSweep('scheduled')
-    expect(h.fetchAllMemories).toHaveBeenCalledTimes(1)
-    expect(h.get).toHaveBeenCalledWith('/v1/conversations', expect.anything())
+    expect(listLocalConversations).toHaveBeenCalledTimes(1)
+    expect(backendCalls()).toBe(0)
   })
 })
 
-describe('cloud deletes', () => {
-  it('asks the server to remove memories extracted from the recording', async () => {
+describe('automatic cleanup boundaries', () => {
+  const done = {
+    id: 'short',
+    kind: 'recording',
+    transcript: 'hello',
+    syncState: 'done',
+    cloudId: 'cloud',
+    startedAt: 1,
+    endedAt: 2
+  }
+  beforeEach(() => {
     vi.useFakeTimers()
-    h.getPreferences.mockReturnValue({ retentionMode: 'live' })
+    listLocalConversations.mockResolvedValue([
+      done,
+      { ...done, id: 'long', kind: 'recording', transcript: 'This recording has five words' },
+      { ...done, id: 'chat', kind: 'chat', transcript: '' }
+    ])
+    h.fetchAllMemories.mockResolvedValue([
+      { id: 'app', content: 'Uses Warp', tags: ['omi-app-index'] },
+      { id: 'screen', content: 'Reads the news', tags: [SCREEN_TAG] },
+      { id: 'meta', content: 'The user has 12 memories stored.' },
+      { id: 'kept', content: 'Plans a trip' },
+      { id: 'duplicate', content: 'Plans a trip' }
+    ])
     h.get.mockResolvedValue({
-      data: [{ id: 'conv-1', status: 'completed', transcript_segments: [] }]
+      headers: { 'x-omi-list-truncated': 'true' },
+      data: [
+        { id: 'locked', status: 'completed', is_locked: true, transcript_segments: [] },
+        { id: 'missing', status: 'completed' },
+        { id: 'empty', status: 'completed', transcript_segments: [] },
+        { id: 'pending', status: 'completed', audio_pending: true, transcript_segments: [] },
+        { id: 'processing', status: 'processing', transcript_segments: [] }
+      ]
     })
-    h.del.mockResolvedValue({})
+  })
 
-    const pending = runRetentionSweep('manual')
-    await vi.runAllTimersAsync()
-    await pending
+  it.each(['scheduled', 'manual'] as const)(
+    '%s live cleanup, also when saved by an older version, prunes local recordings only',
+    async (trigger) => {
+      h.getPreferences.mockReturnValue({ retentionMode: 'live' })
+      const pending = runRetentionSweep(trigger)
+      await vi.runAllTimersAsync()
+      await pending
+      expect(backendCalls()).toBe(0)
+      expect(deleteLocalConversation).not.toHaveBeenCalled()
+      expect(pruneSyncedRecording).toHaveBeenCalledExactlyOnceWith('short', 'cloud', 2, 'hello')
+    }
+  )
 
-    expect(h.del).toHaveBeenCalledWith('/v1/conversations/conv-1?cascade=true')
-    vi.useRealTimers()
+  it.each(['live', 'dry-run'])(
+    'keeps unsynced and unfinished recordings in %s',
+    async (retentionMode) => {
+      h.getPreferences.mockReturnValue({ retentionMode })
+      listLocalConversations.mockResolvedValue([
+        ...[undefined, 'local_only', 'pending', 'posting', 'unconfirmed', 'failed'].map(
+          (syncState) => ({ ...done, syncState })
+        ),
+        ...[undefined, null, '', ' '].map((cloudId) => ({ ...done, cloudId })),
+        { ...done, startedAt: 0 },
+        { ...done, endedAt: 1 },
+        { ...done, endedAt: Date.now() + 10000 },
+        { ...done, title: 'renamed' },
+        { ...done, kind: undefined }
+      ])
+      const pending = runRetentionSweep()
+      await vi.runAllTimersAsync()
+      await pending
+      expect(h.isCompletedUpload).not.toHaveBeenCalled()
+      expect(pruneSyncedRecording).not.toHaveBeenCalled()
+      expect(deleteLocalConversation).not.toHaveBeenCalled()
+      expect(console.log).not.toHaveBeenCalled()
+      expect(backendCalls()).toBe(0)
+    }
+  )
+
+  it.each([false, true])(
+    'requires matching server completion, including after a wait (%s)',
+    async (initial) => {
+      h.getPreferences.mockReturnValue({ retentionMode: 'live' })
+      h.isCompletedUpload.mockReturnValueOnce(initial).mockReturnValue(false)
+      await runRetentionSweep('scheduled')
+      expect(h.isCompletedUpload).toHaveBeenCalledWith('short', 'cloud', 'hello')
+      expect(pruneSyncedRecording).not.toHaveBeenCalled()
+      expect(deleteLocalConversation).not.toHaveBeenCalled()
+    }
+  )
+
+  it('previews the same candidates without reading the cloud or deleting anything', async () => {
+    h.getPreferences.mockReturnValue({ retentionMode: 'dry-run' })
+    await runRetentionSweep('manual')
+    expect(console.log).toHaveBeenCalledExactlyOnceWith(
+      '[retention] DRY-RUN would remove 1 local recordings'
+    )
+    expect(backendCalls()).toBe(0)
+    expect(deleteLocalConversation).not.toHaveBeenCalled()
+    expect(pruneSyncedRecording).not.toHaveBeenCalled()
   })
 })
 
@@ -101,14 +197,15 @@ describe('manual passes', () => {
     // "logs what it would delete" true, so this path must still do the work.
     h.getPreferences.mockReturnValue({ retentionMode: 'dry-run' })
     await runRetentionSweep('manual')
-    expect(h.fetchAllMemories).toHaveBeenCalledTimes(1)
-    expect(h.get).toHaveBeenCalledWith('/v1/conversations', expect.anything())
+    expect(listLocalConversations).toHaveBeenCalledTimes(1)
+    expect(backendCalls()).toBe(0)
   })
 
   it('still respects off — the one mode that means do nothing', async () => {
     h.getPreferences.mockReturnValue({ retentionMode: 'off' })
     await runRetentionSweep('manual')
     expect(backendCalls()).toBe(0)
+    expect(listLocalConversations).not.toHaveBeenCalled()
   })
 })
 

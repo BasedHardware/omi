@@ -1,15 +1,25 @@
 """Decision comparisons and durable-token validation across real cache helpers."""
 
-from datetime import datetime, timezone, timedelta
+from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 import json
+import re
+import time
+from types import SimpleNamespace
 
 import fakeredis
+from google.api_core import exceptions
 import pytest
+import yaml
 
 from database import batch_pipeline_privacy as privacy, conversation_tombstones as tombstones
+from database import batch_privacy_write_cache as write_cache
 from database import fsr_read_cache as cache, legal_holds, privacy_check_metrics as metrics
 from database.batch_privacy_attempt import batch_privacy_attempt
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
+from utils.batch_pipeline import artifact_reads
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 
 UID = 'privacy-test-owner'
 TOKEN = ('batch_pipeline_privacy', privacy.privacy_owner_key(UID))
@@ -39,10 +49,20 @@ def world(monkeypatch):
     monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
     monkeypatch.setattr(tombstones, 'db', db)
     monkeypatch.setattr(cache, '_redis', lambda: redis)
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
+    # The shared owner cache merges dark (code default 0); this world exercises it enabled.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_shared_owner_cache":100}')
     redis = fakeredis.FakeRedis()
     yield db, reads, revision, redis
     redis.close()
+
+
+def test_shared_owner_cache_merges_dark_and_status_skip_ships_on(monkeypatch):
+    from config.firestore_read_levers import lever_percent
+
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
+    assert lever_percent('bpp_shared_owner_cache') == 0
+    assert lever_percent('bpp_shared_owner_shadow') == 0
+    assert lever_percent('bpp_status_skip') == 100
 
 
 def enable(monkeypatch, *names):
@@ -58,13 +78,16 @@ def external(db, transaction=None):
         return True
 
 
+# D's v1 shared-owner tests moved to tests/unit/test_bpp_cert.py with the certificate (SCA-3508 c').
+
+
 def test_counters_measure_live_check_reads_walks_and_absent_user_default(world):
     db, reads, _, _ = world
-    checks = metrics.CHECKS.labels('batch', 'live', 'allow')._value.get()
+    checks = metrics.CHECKS.labels('batch', 'live', 'allow', 'unattributed')._value.get()
     walks = metrics.WALKS.labels('live')._value.get()
     assert check(db) == 7
     assert len(reads) == 5
-    assert metrics.CHECKS.labels('batch', 'live', 'allow')._value.get() == checks + 1
+    assert metrics.CHECKS.labels('batch', 'live', 'allow', 'unattributed')._value.get() == checks + 1
     assert metrics.WALKS.labels('live')._value.get() == walks + 1
 
 
@@ -91,13 +114,6 @@ def test_instrumentation_preserves_closed_historical_sdk_caller_labels(world, mo
         'database.conversation_tombstones:is_deleted',
     ]
     assert metrics.current_read_caller() is None
-    callers.clear()
-    enable(monkeypatch, 'batch_privacy_memoize')
-    transaction = db.transaction()
-    privacy.assert_batch_write_allowed(
-        db, transaction, UID, conversation_ids=['source'], memo=privacy.BatchPrivacyMemo(db, transaction)
-    )
-    assert callers == ['database.batch_pipeline_privacy:get'] * 5
 
 
 def test_shadow_detects_unfenced_writer_and_keeps_live_block(world, monkeypatch):
@@ -121,11 +137,14 @@ def test_shadow_fault_never_changes_live_result_or_exception(world, monkeypatch)
         raise RuntimeError('synthetic shadow failure')
 
     monkeypatch.setattr(privacy, '_assert_batch_write_allowed_memo', broken)
+    counter = metrics.OWNER_SHADOW_ERRORS.labels('attempt', 'runtime_error')
+    before = counter._value.get()
     with batch_privacy_attempt():
         assert check(db) == 7
         db.rows[TOMBSTONE] = {}
         with pytest.raises(privacy.BatchPrivacyBlocked, match='conversation_deleted'):
             check(db)
+    assert counter._value.get() == before + 2
 
 
 def test_off_external_and_tombstone_paths_preserve_read_sequence(world):
@@ -340,3 +359,198 @@ async def test_pusher_ticker_failure_is_observable_without_ending_socket(world, 
     assert 'privacy pusher census ticker stopped unexpectedly' in caplog.text
     assert 'synthetic private exception detail' not in caplog.text
     assert metrics.session_memo() is None
+
+
+@pytest.mark.parametrize('shape', ['attempt', 'no_attempt', 'snapshots'])
+@pytest.mark.parametrize(
+    'kind,label',
+    [
+        (TimeoutError, 'timeout'),
+        (ValueError, 'value_error'),
+        (TypeError, 'type_error'),
+    ],
+)
+def test_owner_shadow_errors_preserve_live_allow_and_block(world, monkeypatch, shape, kind, label):
+
+    db, _, _, _ = world
+    enable(monkeypatch, 'privacy_checks_shadow')
+
+    def broken(*args, **kwargs):
+        raise kind('synthetic-private-owner/content')
+
+    monkeypatch.setattr(privacy, '_assert_batch_write_allowed_memo', broken)
+    counter = metrics.OWNER_SHADOW_ERRORS.labels(shape, label)
+    before = counter._value.get()
+    denominator = metrics.SHADOW_CHECKS.labels('batch', 'error')
+    owners = metrics.OWNER_COMPARISONS.labels(shape, 'error', 'unknown')
+    denominator_before, owners_before = denominator._value.get(), owners._value.get()
+    with batch_privacy_attempt() if shape == 'attempt' else nullcontext():
+        kwargs = {'snapshots': {}} if shape == 'snapshots' else {}
+        assert check(db, **kwargs) == 7
+        db.rows[TOMBSTONE] = {}
+        with pytest.raises(privacy.BatchPrivacyBlocked, match='conversation_deleted'):
+            check(db, **kwargs)
+    assert counter._value.get() == before + 2
+    assert denominator._value.get() == denominator_before + 2
+    assert owners._value.get() == owners_before + 2
+
+
+@pytest.mark.parametrize('function', ['compare', 'owner_comparison'])
+def test_owner_shadow_metrics_fault_is_not_a_candidate_error_or_live_failure(world, monkeypatch, function):
+    db, _, _, _ = world
+    enable(monkeypatch, 'privacy_checks_shadow')
+    before = sum(
+        sample.value
+        for family in metrics.OWNER_SHADOW_ERRORS.collect()
+        for sample in family.samples
+        if sample.name == 'privacy_owner_shadow_error_total'
+    )
+
+    def broken(*args, **kwargs):
+        raise TimeoutError('synthetic private metrics detail')
+
+    monkeypatch.setattr(metrics, function, broken)
+    assert check(db) == 7
+    db.rows[TOMBSTONE] = {}
+    with pytest.raises(privacy.BatchPrivacyBlocked, match='conversation_deleted'):
+        check(db)
+    assert (
+        sum(
+            sample.value
+            for family in metrics.OWNER_SHADOW_ERRORS.collect()
+            for sample in family.samples
+            if sample.name == 'privacy_owner_shadow_error_total'
+        )
+        == before
+    )
+
+
+def kept(name, rules, component=''):
+    labels = {'__name__': name, 'component': component}
+    for rule in rules:
+        matched = re.fullmatch(rule['regex'], ';'.join(labels.get(k, '') for k in rule['sourceLabels']))
+        if rule['action'] == 'keep' and not matched or rule['action'] == 'drop' and matched:
+            return False
+    return True
+
+
+@pytest.mark.parametrize('action,pattern', [('keep', 'other_metric'), ('drop', 'privacy_.*')])
+def test_scrape_rule_evaluation_rejects_later_rule_drops(action, pattern):
+    rules = [
+        {'action': 'keep', 'sourceLabels': ['__name__'], 'regex': 'privacy_.*'},
+        {'action': action, 'sourceLabels': ['__name__', 'component'], 'regex': pattern + ';worker'},
+    ]
+    assert not kept('privacy_owner_shadow_error_total', rules, component='worker')
+
+
+@pytest.mark.parametrize('config_name', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'])
+def test_owner_shadow_error_classes_are_closed_and_kept_by_cloud_run(config_name):
+
+    class PrivateOwnerContentError(Exception):
+        pass
+
+    for error, label in (
+        (exceptions.DeadlineExceeded('private'), 'deadline_exceeded'),
+        (exceptions.Aborted('private'), 'aborted'),
+        (exceptions.FailedPrecondition('private'), 'failed_precondition'),
+        (exceptions.PermissionDenied('private'), 'permission_denied'),
+        (exceptions.ResourceExhausted('private'), 'resource_exhausted'),
+        (exceptions.ServiceUnavailable('private'), 'service_unavailable'),
+        (exceptions.InvalidArgument('private'), 'invalid_argument'),
+        (PrivateOwnerContentError('private'), 'other'),
+    ):
+        counter = metrics.OWNER_SHADOW_ERRORS.labels('other', label)
+        before = counter._value.get()
+        metrics.owner_shadow_error('private-shape', error)
+        assert counter._value.get() == before + 1
+    rendered = repr(list(metrics.OWNER_SHADOW_ERRORS.collect()))
+    assert 'private' not in rendered.lower()
+    config = yaml.safe_load((Path(__file__).parents[2] / 'deploy' / config_name).read_text())
+    for endpoint in config['spec']['endpoints']:
+        for metric in (
+            'privacy_owner_shadow_error_total',
+            'privacy_ttl_cache_disabled',
+            'privacy_ttl_cache_switch_reads_total',
+        ):
+            assert kept(metric, endpoint['metricRelabeling'])
+
+
+def test_owner_candidate_can_exhaust_shared_artifact_deadline_after_live_allow(world, monkeypatch):
+
+    db, reads, _, _ = world
+    enable(monkeypatch, 'privacy_checks_shadow', 'bpp_generation_memo', 'bpp_decision_cache')
+    monkeypatch.setattr(artifact_reads, 'time', SimpleNamespace(monotonic=lambda: 1.0))
+    budget = ArtifactReadBudget(deadline=3.0, max_bytes=0, max_objects=0)
+    original = privacy._assert_batch_write_allowed_memo
+    live_reads = []
+
+    def expired_candidate(*args, **kwargs):
+        assert kwargs['owner_candidate'] is True
+        live_reads.extend(reads)
+        budget.deadline = 0  # Expire when shadow enters, independent of live read count.
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(privacy, '_assert_batch_write_allowed_memo', expired_candidate)
+    counter = metrics.OWNER_SHADOW_ERRORS.labels('attempt', 'artifact_read_limit')
+    before = counter._value.get()
+    with batch_privacy_attempt():
+        assert check(db, read_budget=budget) == 7
+    assert TOKEN in live_reads and SOURCE in live_reads
+    assert reads == live_reads  # Failed candidate budget checks issue no SDK reads.
+    assert counter._value.get() == before + 1
+
+
+def test_tokenless_invalidation_fences_out_a_concurrent_fill(monkeypatch):
+    redis = fakeredis.FakeRedis()
+    monkeypatch.setenv('REDIS_DB_HOST', 'synthetic-test-only')
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-write-proof-key-for-test-only')
+    monkeypatch.setattr(write_cache, '_redis', lambda: redis)
+    client = SimpleNamespace(_database_string='projects/demo-batch/databases/(default)')
+    owner = privacy.privacy_owner_key(UID)
+    ids = frozenset({'source'})
+    read_time = datetime.now(timezone.utc)
+    version = ('a' * 32, read_time.isoformat(), read_time.microsecond * 1000)
+    snapshot = SimpleNamespace(read_time=read_time)
+    initial = write_cache.read_tokenless(client, owner, ids, 7)
+    assert initial is not None and initial.decision is None
+    write_cache.store_tokenless(initial, ids, snapshot, version, 7, read_time.timestamp())
+    cached = write_cache.read_tokenless(client, owner, ids, 7)
+    assert cached is not None and cached.decision is not None
+
+    # A valid signed proof copied to a different owner cell cannot authorize.
+    other = privacy.privacy_owner_key('different-owner')
+    other_key = write_cache._tokenless_key(client._database_string, other)
+    redis.set(other_key, cached.raw)
+    assert write_cache.read_tokenless(client, other, ids, 7).decision is None
+
+    path = f'{client._database_string}/documents/batch_pipeline_privacy/{owner}'
+    changed_at = read_time + timedelta(milliseconds=1)
+    write_cache.invalidate_tokenless({path}, changed_at)
+    # A late old response cannot erase the newest invalidation watermark.
+    write_cache.invalidate_tokenless({path}, read_time)
+    write_cache.store_tokenless(cached, ids, snapshot, version, 7, read_time.timestamp())
+    after = write_cache.read_tokenless(client, owner, ids, 7)
+    assert after is not None and after.decision is None
+    assert after.changed > write_cache._revision(read_time)
+    # A transaction that began before the write also cannot refill after
+    # reading the newly invalidated Redis cell.
+    write_cache.store_tokenless(after, ids, snapshot, version, 7, read_time.timestamp())
+    assert write_cache.read_tokenless(client, owner, ids, 7) == after
+
+
+def test_tokenless_shadow_separates_fresh_and_outside_window_mismatches(monkeypatch):
+    read_time = datetime.now(timezone.utc)
+    version = ('a' * 32, read_time.isoformat(), 0)
+    decision = write_cache.Decision(read_time.timestamp(), version, 7)
+    snapshot = SimpleNamespace(update_time=read_time + timedelta(seconds=1))
+    within = write_cache.tokenless_shadow_counter('probe', 'changed_within_window')
+    outside = write_cache.tokenless_shadow_counter('probe', 'mismatch_outside_window')
+    before = within._value.get(), outside._value.get()
+
+    monkeypatch.setattr(write_cache, 'time', SimpleNamespace(time=lambda: read_time.timestamp() + 5))
+    write_cache.compare_tokenless('probe', decision, snapshot, None, None)
+    assert within._value.get() == before[0] + 1
+
+    monkeypatch.setattr(write_cache, 'time', SimpleNamespace(time=lambda: read_time.timestamp() + 300))
+    write_cache.compare_tokenless('probe', decision, snapshot, None, None)
+    assert outside._value.get() == before[1] + 1

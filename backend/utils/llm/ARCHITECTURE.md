@@ -102,11 +102,14 @@ Tests: `tests/unit/test_agent_tool_rules.py`.
 
 ## Capture/speaker/notes refactor (L3)
 
-`notes_packet.py` is the input authority for agent, one-shot, rich and fallback
-notes: resolved output language, local capture time (#4773), density/length,
-wake-word rules, trusted contact spellings, and L2 speaker evidence. It builds
-and compares packets in shadow without any second model call. `output_language.py`
-resolves the account preference, then the conversation language, then English.
+`notes_packet.py` holds the packet rules used by the notes writers. Each writer builds its own legacy packet;
+the v2 packet (`NOTES_PACKET_V2_MODE`) was retired on 2026-11-28 without serving.
+`output_language.py` resolves the account preference, then the conversation
+language, then English. Both one-shot and agentic notes carry the shared
+`NOTE_OUTPUT_LANGUAGE_RULES`, including the agent lookup-efficiency switch.
+Request construction normalizes the supplied language before it reaches a model.
+`notes-agent-v11` and its legacy variant refresh the cache prefix. The notes-17
+version preserves historical checkpoints while applying title and language rules to new calls.
 
 `notes_output.py` is the internal parser/tool schema. `notes_output_contract.py`
 validates title, length, participants, tasks and citations and applies the same
@@ -128,14 +131,15 @@ The agentic lane's hand-written submit schema does not request these fields yet,
 so long agent-written meetings currently extract none.
 
 The open-loop daily pass (PR 2) runs as a fail-open sibling step of the daily
-recap job (`utils/other/notifications`): one usage-tracked call on the
+recap job (`utils/other/notifications`): one usage-tracked result on the
 `open_loop_daily` lane (Luna, reasoning pinned low) per user per local day,
+with one retry on provider timeout under the same claim,
 over the recap's own render of the day plus the loop store (`store.py` rules:
 expiry, task-aware dedupe — link, never drop — cooldown, ≤3 value-≥3 slots).
 Cards persist per day server-side and are not served until PR 3.
 
-`NOTES_PACKET_V2_MODE` and `STT_LANGUAGE_HINTS_MODE` are read exclusively through
-`config/refactor_modes.py`. Both default to shadow, with no serving cohort in a
+`STT_LANGUAGE_HINTS_MODE` is read exclusively through
+`config/refactor_modes.py`. It defaults to shadow, with no serving cohort in a
 manifest. `off` restores legacy output. Shadow records only counts/sizes, never
 packet text, contact names or account identifiers. Cohort selection uses the
 existing `_SERVE_PERCENT` and `_SERVE_UID_SHA256S` contract.
@@ -143,17 +147,6 @@ existing `_SERVE_PERCENT` and `_SERVE_UID_SHA256S` contract.
 `notes_short_clip.py` keeps transcript fragments below 12 words with the existing
 deterministic minimum and no emoji or paid notes, for every processing trigger.
 Duration never determines discarding; described photos retain their normal path.
-`daily_recap_fingerprint.py` refreshes the same recap ID when input IDs, revisions
-or legacy summary content change, preserving the completed-delivery receipt.
-
-`utils/episodes/moment_render.py` uses the notes voice-key renderer and owner gate.
-Its `name_segments(segments, names)` contract is for L4; `incremental.render_moment`
-accepts optional `uid`/`conversation_id` for L3 cohort and L2 evidence lookup.
-Pass `conversation_language` or the resolved `output_language` to the incremental
-update. `conversation_topic.generate_conversation_topic` accepts optional segments
-so it can exclude explicit `language_conformance=out_of_profile` inputs. These
-consumers never guess language conformance from short text. Persisting that
-classification belongs to the STT/transcript producer, outside this lane.
 
 The single-language Soniox hint overlay preserves `STT_LEARNED_LANGUAGE_PROFILE`
 and `STT_MULTI_LANGUAGE_HINTS`, never selects another provider and never changes
@@ -165,5 +158,5 @@ Metrics: `omi_notes_refactor_shadow_total{check,outcome}`,
 synthetic acceptance, attribution/citation violations, latency and paid usage
 before expanding to 1%, 10%, 100% by 2026-10-26, with a complete 24h lookback at
 each step. Any error or attribution regression blocks expansion; rollback is off.
-The retired evidence writer and prompt contract live only under
-`testing/episode_notes/`; live episode lifecycle code is a separate feature.
+The retired evidence writer, its prompt contract and `testing/episode_notes/` were deleted with
+Episodes (SCA-5535).

@@ -622,23 +622,6 @@ different environment to clear a production alert.
 
 ## Router-on readiness controls (default off)
 
-`STT_PAID_SPILLOVER_BUDGET_ENABLED=false` preserves existing selection. When
-true, router-on sessions encountering Parakeet capacity refusal must obtain a
-fleet admission before promoting a paid route. Redis TIME and one atomic Lua
-operation enforce a fixed UTC-minute budget across pods; all endpoints and credentials for
-the same provider share the budget; rotations do not reset it. Defaults are 30 promotions each
-for `STT_PAID_SPILLOVER_SONIOX_PER_MINUTE`,
-`STT_PAID_SPILLOVER_MODULATE_PER_MINUTE`, and
-`STT_PAID_SPILLOVER_DEEPGRAM_PER_MINUTE` (range 0–10000). Zero refuses
-promotions. Malformed or out-of-range caps deny promotions before Redis access,
-log once per provider per process without the raw value, and report `unavailable`.
-Redis faults or budget denial restore the configured order and
-emit `omi_stt_paid_spillover_admissions_total{provider,outcome}` with outcomes
-`admitted`, `denied`, `unavailable`. This limits additional router promotions;
-the static chain may still require a paid dial. A minute boundary can admit
-two adjacent budgets in a short interval. Qualify paid concurrency, retry and
-billing headroom independently before enabling router traffic.
-
 `STT_NO_TEXT_RESCUE_ENABLED=false` preserves existing first-text handling.
 Enabling it also requires `STT_FAILOVER_RECOVERY_ENABLED=true`; the choice and
 `STT_NO_TEXT_RESCUE_SECONDS` are pinned when the managed session is created.
@@ -684,16 +667,3 @@ dedicated alert scopes the volume floor, numerator and denominator to every
 cohorts contribute to the 20-session floor and the terminal-after-text ratio. The
 independent mid-session terminal rule covers every path. Never pool lifecycle
 counters across instances or targets.
-
-Local limiter qualification (disposable Redis, no cloud data):
-
-```bash
-printf '%s\n' tests/integration/test_paid_spillover_redis.py > .local/redis-tests.txt
-OMI_OWNED_PID_FILE="$PWD/.local/owned-pids.txt" \
-BACKEND_PYTEST_MARK_EXPR=integration \
-BACKEND_UNIT_TEST_FILE_LIST="$PWD/.local/redis-tests.txt" bash backend/test.sh
-```
-
-Run from the repository root with `.local/` already created. The integration
-test records its Redis PID and terminates only that owned process. Fast router
-and receiver regressions remain in the normal hermetic unit suite.

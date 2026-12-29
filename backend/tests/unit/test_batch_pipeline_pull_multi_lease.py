@@ -20,6 +20,14 @@ from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 
 
+@pytest.fixture(autouse=True)
+def legacy_service_contract(monkeypatch):
+    # This file characterizes the pre-protection batching/order contract and
+    # rollback, including its exact transaction count. Enabled discovery has
+    # its own explicit extra-read/claim/batch bounds in protected_share tests.
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', 'off')
+
+
 class SnapshotTransaction(MemoryTransaction):
     def __init__(self, rows, counts):
         super().__init__(rows)
@@ -311,4 +319,5 @@ def test_fresh_batch_never_spends_backfill_and_priority_stays_strict():
     for n in range(3):
         queue.enqueue(item(f'fresh-{n}', capture=n, priority=Priority.FRESH), 0)
         queue.enqueue(item(f'deep-{n}', owner='deep', capture=n), 0)
-    assert [v.item.segment_id for v in queue.pull(1, 4)] == ['fresh-0', 'fresh-1', 'fresh-2', 'deep-0']
+    assert [v.item.segment_id for v in queue.pull(1, 4)] == ['fresh-0', 'fresh-1', 'fresh-2']
+    assert [v.item.segment_id for v in queue.pull(1, 4)] == ['deep-0', 'deep-1', 'deep-2']

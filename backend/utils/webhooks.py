@@ -2,19 +2,23 @@ import asyncio
 import json
 import os
 import re
+import sys
 import uuid
 from datetime import datetime, timezone
-from typing import Iterable, List, Optional
+from functools import partial
+from typing import Callable, Iterable, List, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from weakref import WeakValueDictionary
 
 import httpx
 
+from database.conversation_markers import ConversationMarkersUnavailable, InvalidConversationReference
+from database.conversation_sources import visible_records
 from database.redis_db import (
     get_user_webhook_db,
     user_webhook_status_db,
     disable_user_webhook_db,
-    enable_user_webhook_db,
+    initialize_user_webhook_status_db,
 )
 from database.webhook_health import (
     record_dev_webhook_failure,
@@ -25,6 +29,7 @@ from database.webhook_health import (
 from models.conversation import Conversation
 from models.transcript_segment import transcript_segment_for_client
 from models.users import WebhookType, webhook_url_from_setting
+from utils.conversations.outgoing import as_sent, ask_again_if_unread
 from utils.conversations.render import populate_speaker_names, populate_folder_names
 from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration
 from utils.executors import db_executor, run_blocking
@@ -38,11 +43,19 @@ from utils.http_client import (
 from utils.journey_metrics_contract import ClientKind, bounded_client_kind, resolve_client_kind
 from utils.observability.journeys import ClientJourneyAttempt
 from utils.notifications import send_notification
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
 import logging
 
 logger = logging.getLogger(__name__)
 
 _DEV_WEBHOOK_RETRY_DELAYS = (1.0, 5.0, 30.0)
+_DELIVERY_EVENTS = {
+    'memory_created_webhook': 'dev_conversation',
+    'day_summary_webhook': 'dev_day_summary',
+    'button_event_webhook': 'dev_button',
+    'realtime_transcript_webhook': 'dev_transcript',
+    'send_audio_bytes_developer_webhook': 'dev_audio',
+}
 
 # Deterministic rejections will not change on a repeat post — retrying a 400
 # can only reproduce it. 408 and 429 are the transient 4xx members and keep
@@ -50,6 +63,24 @@ _DEV_WEBHOOK_RETRY_DELAYS = (1.0, 5.0, 30.0)
 # returning 400 produced 3,282 delivery attempts in 30 minutes because every
 # delivery walked the full 4-attempt schedule.)
 _DEV_WEBHOOK_NO_RETRY_STATUSES = frozenset(range(400, 500)) - {408, 429}
+
+
+class _SourceRemoved(RuntimeError):
+    pass
+
+
+def _check_summary_source(uid, summary):
+    if not visible_records(uid, [summary], client=None, summaries=True):
+        raise _SourceRemoved()
+
+
+def _is_privacy_blocked(exc: BaseException) -> bool:
+    """True when a local policy decision stops delivery and retries."""
+    if isinstance(exc, (DeliveryBlocked, _SourceRemoved, InvalidConversationReference)):
+        return True
+    mod = sys.modules.get('database.batch_pipeline_privacy')
+    blocked_cls = getattr(mod, 'BatchPrivacyBlocked', None)
+    return isinstance(blocked_cls, type) and isinstance(exc, blocked_cls)
 
 
 def _is_deterministic_rejection(status_code: int) -> bool:
@@ -163,21 +194,45 @@ def _redact_webhook_url(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc.rsplit('@', 1)[-1], parts.path, '', ''))
 
 
+async def _check_before_queueing(uid: str, event_type: str) -> None:
+    try:
+        await check_delivery(uid, event_type=event_type)
+    except DeliveryCheckUnavailable:
+        # The queue stores a reference, never the body. Sending still requires its own check.
+        logger.warning('Account check unavailable before queueing webhook reference')
+
+
 async def _post_dev_webhook(
     webhook_name: str,
     webhook_url: str,
     *,
     retry_delays: Optional[tuple[float, ...]] = None,
     idempotency_key: Optional[str] = None,
-    dlq_uid: Optional[str] = None,
+    dlq_uid: str,
+    live: bool = False,
+    build_json: Optional[Callable[[], dict]] = None,
+    source_id: Optional[str] = None,
     **request_kwargs,
 ):
+    """``build_json`` makes the body of ``source_id`` right before each send, because a send can wait.
+
+    It raises to stop them all, or ConversationMarkersUnavailable to be asked again like a send that failed.
+    """
+    event_type = _DELIVERY_EVENTS.get(webhook_name, '')
     if retry_delays is None:
         retry_delays = _get_dev_webhook_retry_delays()
 
     headers = dict(request_kwargs.pop('headers', {}) or {})
     headers.setdefault('Idempotency-Key', idempotency_key or str(uuid.uuid4()))
     request_kwargs['headers'] = headers
+
+    summary = (request_kwargs.get('json') or {}).get('summary_json') if webhook_name == 'day_summary_webhook' else None
+
+    async def check_source():
+        if build_json is not None:
+            request_kwargs['json'] = await run_blocking(db_executor, build_json)
+        elif summary:
+            await run_blocking(db_executor, _check_summary_source, dlq_uid, summary)
 
     client = get_pinned_delivery_client()
     attempts = len(retry_delays) + 1
@@ -199,8 +254,8 @@ async def _post_dev_webhook(
                     last_exception = None
                     break
                 response = None
-                connect_error = None
                 for pinned_url, pin_kwargs in pinned_targets:
+                    await check_source()
                     attempt_kwargs = dict(request_kwargs)
                     attempt_kwargs['headers'] = {key: value for key, value in headers.items() if key.lower() != 'host'}
                     attempt_kwargs['headers'].update(pin_kwargs['headers'])
@@ -209,9 +264,13 @@ async def _post_dev_webhook(
                         **pin_kwargs['extensions'],
                     }
                     attempt_kwargs['follow_redirects'] = False
+                    # Live transcripts and one-second audio chunks share the cache to avoid a read per user per second.
+                    await check_delivery(dlq_uid, event_type=event_type, fresh=not live)
                     try:
                         response = await client.post(pinned_url, **attempt_kwargs)
                     except Exception as exc:
+                        if _is_privacy_blocked(exc):
+                            raise
                         # Try the next safe resolved address before giving up
                         # on this attempt: dual-stack or multi-A records would
                         # otherwise see avoidable delivery outages.
@@ -219,16 +278,15 @@ async def _post_dev_webhook(
                             f'{webhook_name}: pinned target unreachable reason={type(exc).__name__} '
                             f'attempt={attempt_number}/{attempts}; trying next resolved address'
                         )
-                        connect_error = exc
+                        last_response, last_exception = None, exc
                         response = None
                         continue
+                    last_response, last_exception = response, None
                     if 200 <= response.status_code < 300 or _is_deterministic_rejection(response.status_code):
                         break
                 if response is None:
                     # Every safe address failed to connect.
-                    raise connect_error or httpx.ConnectError('all pinned addresses failed')
-                last_response = response
-                last_exception = None
+                    raise last_exception or httpx.ConnectError('all pinned addresses failed')
                 if 200 <= response.status_code < 300:
                     logger.debug(
                         f'{webhook_name}: delivery succeeded status={response.status_code} '
@@ -243,8 +301,11 @@ async def _post_dev_webhook(
                     # auto-disable all fire off the final response unchanged.
                     break
         except Exception as e:
-            last_response = None
-            last_exception = e
+            if _is_privacy_blocked(e) or (build_json is None and isinstance(e, ConversationMarkersUnavailable)):
+                raise
+            # A read failure on a later address or retry must not replace the last endpoint result.
+            if not isinstance(e, DeliveryCheckUnavailable) or (last_response is None and last_exception is None):
+                last_response, last_exception = None, e
             failure_reason = type(e).__name__
 
         if attempt_index < len(retry_delays):
@@ -255,6 +316,16 @@ async def _post_dev_webhook(
             )
             await asyncio.sleep(delay)
 
+    # A marker may have appeared during the last attempt. Do not retain its payload for replay.
+    try:
+        await check_source()
+    except ConversationMarkersUnavailable as error:
+        if _is_privacy_blocked(error) or build_json is None:
+            raise
+        request_kwargs['json'] = None
+    await _check_before_queueing(dlq_uid, event_type)
+    if source_id and not request_kwargs.get('json'):
+        request_kwargs['json'] = {'id': source_id}  # Whoever replays it has to read it again.
     if last_response is not None:
         logger.error(
             f'{webhook_name}: delivery failed status={last_response.status_code} attempts={attempts} url={log_url}'
@@ -307,14 +378,68 @@ async def _handle_dev_webhook_disable(uid: str, wtype: str, should_disable: bool
 
 
 def _build_conversation_webhook_payload_sync(uid: str, memory: Conversation) -> dict:
-    payload = redact_conversation_for_integration(conversation_to_dict(memory))
-    populate_speaker_names(uid, [payload])
-    populate_folder_names(uid, [payload])
+    sent = as_sent(uid, memory)
+    if sent is None:
+        raise _SourceRemoved()
+    payload = redact_conversation_for_integration(conversation_to_dict(sent))
+    with ask_again_if_unread():
+        populate_speaker_names(uid, [payload])
+        populate_folder_names(uid, [payload])
     return payload
 
 
+async def _authorize_unsent_dispatch() -> None:
+    """Run the batch-privacy dispatch check a post would have run, for a payload stored instead of sent.
+
+    The check normally runs inside httpx's send hook; a DLQ write never reaches it.
+    Raises BatchPrivacyBlocked when the active permit refuses dispatch.
+    """
+    mod = sys.modules.get('database.batch_privacy_cert')
+    dispatch = getattr(mod, '_DISPATCH', None)
+    permit = dispatch.get() if dispatch is not None else None
+    if permit is None:
+        return
+    hold = await permit.at_dispatch_async()
+    if hold is not None:
+        hold.close()
+
+
+async def _enqueue_conversation_created_dlq_on_open_circuit(uid: str, memory: Conversation, webhook_url: str):
+    """Keep a conversation skipped by an open circuit breaker replayable.
+
+    Failed deliveries reach the DLQ inside ``_post_dev_webhook``; a skip by the
+    open breaker never gets there, so without this the conversation is lost.
+    """
+    try:
+        await _authorize_unsent_dispatch()
+        payload = await run_blocking(db_executor, _build_conversation_webhook_payload_sync, uid, memory)
+    except Exception as e:
+        if _is_privacy_blocked(e):
+            logger.info(f'memory_created_webhook: skipped by privacy authority ({type(e).__name__})')
+            return
+        logger.warning(f'memory_created_webhook: DLQ payload build failed ({type(e).__name__})')
+        if not isinstance(e, ConversationMarkersUnavailable):
+            return
+        payload = {'id': memory.id}  # Whoever replays it has to read it again.
+    try:
+        await _check_before_queueing(uid, 'dev_conversation')
+    except DeliveryBlocked:
+        return
+    await run_blocking(
+        db_executor,
+        enqueue_dev_webhook_dlq,
+        webhook_name='memory_created_webhook',
+        webhook_url=webhook_url,
+        status_code=0,
+        error='circuit_open',
+        idempotency_key=str(uuid.uuid4()),
+        uid=uid,
+        payload=payload,
+    )
+
+
 async def conversation_created_webhook(uid, memory: Conversation):
-    if memory.is_locked:
+    if memory.is_locked or getattr(memory, 'v3_quiet_repair', False) is True:
         return
 
     toggled = await run_blocking(db_executor, user_webhook_status_db, uid, WebhookType.memory_created)
@@ -332,13 +457,14 @@ async def conversation_created_webhook(uid, memory: Conversation):
         if not cb.allow_request():
             journey_attempt.fail('dependency_unavailable')
             logger.info(f'memory_created_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}')
+            await _enqueue_conversation_created_dlq_on_open_circuit(uid, memory, webhook_url)
             return
         try:
-            payload = await run_blocking(db_executor, _build_conversation_webhook_payload_sync, uid, memory)
             response = await _post_dev_webhook(
                 'memory_created_webhook',
                 webhook_url,
-                json=payload,
+                build_json=partial(_build_conversation_webhook_payload_sync, uid, memory),
+                source_id=memory.id,
                 headers={'Content-Type': 'application/json'},
                 dlq_uid=uid,
             )
@@ -359,6 +485,16 @@ async def conversation_created_webhook(uid, memory: Conversation):
                 )
                 await _handle_dev_webhook_disable(uid, WebhookType.memory_created, should_disable)
         except Exception as e:
+            if _is_privacy_blocked(e):
+                cb.release_unused_probe()
+                journey_attempt.fail('privacy_blocked')
+                logger.info(f'memory_created_webhook: skipped by privacy authority ({type(e).__name__})')
+                return
+            if isinstance(e, (ConversationMarkersUnavailable, DeliveryCheckUnavailable)):
+                # Our own read failed. That says nothing about the endpoint.
+                cb.release_unused_probe()
+                journey_attempt.fail('dependency_unavailable')
+                return
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
             cb.record_failure()
             should_disable = await run_blocking(
@@ -416,6 +552,9 @@ async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = 
                 )
                 await _handle_dev_webhook_disable(uid, WebhookType.day_summary, should_disable)
         except Exception as e:
+            if _is_privacy_blocked(e) or isinstance(e, (ConversationMarkersUnavailable, DeliveryCheckUnavailable)):
+                cb.release_unused_probe()
+                return
             cb.record_failure()
             should_disable = await run_blocking(
                 db_executor, record_dev_webhook_failure, uid, WebhookType.day_summary, 0, type(e).__name__
@@ -450,6 +589,7 @@ async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind:
                 json={'segments': [transcript_segment_for_client(s) for s in segments], 'session_id': uid},
                 headers={'Content-Type': 'application/json'},
                 dlq_uid=uid,
+                live=True,
             )
             if response.status_code >= 200 and response.status_code < 300:
                 journey_attempt.succeed()
@@ -462,7 +602,10 @@ async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind:
                             return
                         message = response_data.get('message', '')
                         if len(message) > 5:
+                            await check_delivery(uid, event_type='dev_transcript', fresh=False)
                             await run_blocking(db_executor, send_webhook_notification, uid, message)
+                except (DeliveryBlocked, DeliveryCheckUnavailable):
+                    logger.info('realtime_transcript_webhook: skipped reply')
                 except Exception:
                     pass
             else:
@@ -478,6 +621,15 @@ async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind:
                 )
                 await _handle_dev_webhook_disable(uid, WebhookType.realtime_transcript, should_disable)
         except Exception as e:
+            if isinstance(e, DeliveryCheckUnavailable):
+                cb.release_unused_probe()
+                journey_attempt.fail('dependency_unavailable')
+                return
+            if _is_privacy_blocked(e):
+                cb.release_unused_probe()
+                journey_attempt.fail('privacy_blocked')
+                logger.info(f'realtime_transcript_webhook: skipped by privacy authority ({type(e).__name__})')
+                return
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
             cb.record_failure()
             should_disable = await run_blocking(
@@ -546,6 +698,7 @@ async def send_audio_bytes_developer_webhook(uid: str, sample_rate: int, data: b
                     content=chunk,
                     headers={'Content-Type': 'application/octet-stream'},
                     dlq_uid=uid,
+                    live=True,
                 )
                 if not (200 <= response.status_code < 300):
                     cb.record_failure()
@@ -562,6 +715,9 @@ async def send_audio_bytes_developer_webhook(uid: str, sample_rate: int, data: b
             cb.record_success()
             await run_blocking(db_executor, record_dev_webhook_success, uid, WebhookType.audio_bytes)
         except Exception as e:
+            if _is_privacy_blocked(e) or isinstance(e, DeliveryCheckUnavailable):
+                cb.release_unused_probe()
+                return
             cb.record_failure()
             should_disable = await run_blocking(
                 db_executor, record_dev_webhook_failure, uid, WebhookType.audio_bytes, 0, type(e).__name__
@@ -627,6 +783,7 @@ async def _button_event_webhook_serialized(
             json=payload,
             headers={'Content-Type': 'application/json'},
             idempotency_key=event_id,
+            dlq_uid=uid,
         )
         if 200 <= response.status_code < 300:
             cb.record_success()
@@ -643,6 +800,9 @@ async def _button_event_webhook_serialized(
             )
             await _handle_dev_webhook_disable(uid, WebhookType.button_event, should_disable)
     except Exception as e:
+        if _is_privacy_blocked(e) or isinstance(e, DeliveryCheckUnavailable):
+            cb.release_unused_probe()
+            return
         cb.record_failure()
         should_disable = await run_blocking(
             db_executor, record_dev_webhook_failure, uid, WebhookType.button_event, 0, type(e).__name__
@@ -652,15 +812,8 @@ async def _button_event_webhook_serialized(
 
 
 def webhook_first_time_setup(uid: str, wType: WebhookType) -> bool:
-    res = False
     url = webhook_url_from_setting(wType, get_user_webhook_db(uid, wType))
-    if not url:
-        disable_user_webhook_db(uid, wType)
-        res = False
-    else:
-        enable_user_webhook_db(uid, wType)
-        res = True
-    return res
+    return initialize_user_webhook_status_db(uid, wType, bool(url))
 
 
 def send_webhook_notification(user_id: str, message: str):

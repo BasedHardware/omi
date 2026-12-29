@@ -6,6 +6,11 @@ export function yourPlanEndsOn(plan: string, date: string): string {
   return `Your ${plan} plan ends ${date}.`;
 }
 
+/** For a cancellation whose end date the server has not said yet. */
+export function yourPlanWillEnd(plan: string): string {
+  return `Your ${plan} plan is set to end.`;
+}
+
 export function yourPlanWillRenewOn(plan: string, date: string): string {
   return `Your ${plan} plan will renew on ${date}.`;
 }

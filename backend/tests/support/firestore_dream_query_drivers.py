@@ -62,14 +62,10 @@ def entries():
         DriverEntry(
             'utils.dream_seed.load',
             base={'uid': UID},
-            neutrals={'caps': (Caps(), 'seed size and model ceilings; no filter changes')},
-        ),
-        DriverEntry('utils.dream_prescan.scan_people', base={'uid': UID}),
-        DriverEntry('utils.dream_prescan._scan_tasks', base={'uid': UID}),
-        DriverEntry('utils.dream_state_pass.tasks_page', base={'uid': UID}),
-        DriverEntry(
-            'utils.dream_state_pass.conversation_index',
-            base={'uid': UID, 'now': datetime(2026, 10, 12, tzinfo=timezone.utc)},
+            neutrals={
+                'caps': (Caps(), 'seed size and model ceilings; no filter changes'),
+                'shadow': (None, 'observes the already loaded owner run'),
+            },
         ),
         DriverEntry(
             'database.dream_history.history_page',
@@ -86,14 +82,6 @@ def entries():
             domains={'collection': ['conversations', 'action_items', 'people', 'memory_items']},
         ),
         DriverEntry(
-            'database.dream_history.history_from_key',
-            base={'uid': UID},
-            domains={
-                'collection': ['conversations', 'action_items', 'people', 'memory_items'],
-                'key': ['00000000', 'ffffffff'],
-            },
-        ),
-        DriverEntry(
             'database.dream_scheduler.candidates',
             patchers=(producer_mode,),
             domains={'limit': [1, 100]},
@@ -107,7 +95,12 @@ def entries():
             domains={'after': [None, 'one'], 'limit': [1, 100]},
             neutrals={'transaction': (None, 'transaction does not change query shape')},
         ),
-        DriverEntry('database.dream_store.own_runs', base={'uid': UID}, domains={'limit': [1, 10, 20]}),
+        DriverEntry(
+            'database.dream_store.own_runs',
+            base={'uid': UID},
+            domains={'limit': [1, 10, 20]},
+            neutrals={'budget': (None, 'RPC timeout and read accounting only')},
+        ),
         DriverEntry(
             'database.dream_store.acquire',
             base={'uid': UID},
@@ -119,15 +112,17 @@ def entries():
                 'now': (datetime(2026, 10, 9, tzinfo=timezone.utc), 'UTC accounting day only'),
                 'denial_sink': (None, 'count-only denial reason after commit does not alter query shape'),
             },
-            domains={'trigger': ['schedule', 'manual'], 'skip_idle': [False, True]},
+            domains={'trigger': ['schedule', 'manual']},
             setup=admission_state,
             patchers=(producer_mode,),
         ),
-        DriverEntry('database.dream_store.park_if_idle', base={'uid': UID}),
         DriverEntry(
             'database.dream_store.dirty_count',
             base={'uid': UID},
-            neutrals={'transaction': (None, 'transaction binding does not change query shape')},
+            neutrals={
+                'transaction': (None, 'transaction binding does not change query shape'),
+                'budget': (None, 'RPC timeout and read accounting only'),
+            },
         ),
         DriverEntry(
             'database.dream_store.mark_dirty',
@@ -154,11 +149,11 @@ def entries():
                 'now': (datetime(2026, 10, 9, tzinfo=timezone.utc), 'UTC reset metadata only'),
                 'reviewed': ([], 'metadata writes only'),
                 'seeded': ([], 'direct settlement document selection only'),
+                'reuse_snapshot': (None, 'encrypted run metadata only'),
                 'cleanup_cursor': (None, 'metadata writes only'),
                 'consumed': ([], 'settlement metadata; watermark uses the separately driven dirty_refs builder'),
                 'unavailable': ([], 'settlement metadata; watermark uses the separately driven dirty_refs builder'),
                 'release': (True, 'post-query lease policy'),
-                'park_when_idle': (False, 'chooses delete vs set of the due row; no query shape change'),
             },
             setup=finish_state,
         ),
@@ -185,8 +180,8 @@ registry_extension = SimpleNamespace(
             covered_by=('database.dream_scheduler.candidate_page',),
             reason='Discovery streams only through candidate_page (allowlist mode reads listed user documents by explicit ref instead); its chunked get_all calls read explicit document refs in bounded transactions that only initialize due rows and a cursor. SDK queue races are exercised in test_dream_queue_emulator.',
             expect_observed=False,
-            # Re-reviewed: pending-deletion owners are skipped; query shape is unchanged.
-            body_digest='e882fde2014b8f3246665cf86f29046022bc7bdf190c521351fecf872eb379b0',
+            # The size-based due-time calculation adds no reads.
+            body_digest='75ed5ca88b62580c1c80b0ea7774afc89955538cbc36349c1f396e6f6d436193',
         ),
     },
     SKIPS={},

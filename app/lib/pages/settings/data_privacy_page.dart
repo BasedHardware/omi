@@ -164,7 +164,7 @@ class _DataPrivacyPageState extends State<DataPrivacyPage> {
         final isMigrating = provider.isMigrating;
 
         return Scaffold(
-          appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.dataPrivacy)),
+          appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(context.l10n.dataPrivacy)),
           body: Stack(
             children: [
               ListView(

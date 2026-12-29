@@ -1,0 +1,4 @@
+{
+  "change": "Fixed a freeze that could happen when stopping playback of a saved recording.",
+  "platforms": ["android"]
+}

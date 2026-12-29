@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import fakeredis
 import pytest
@@ -10,6 +11,8 @@ from fastapi.testclient import TestClient
 
 from database import redis_db, sync_jobs
 from routers import sync as sync_router
+from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+from utils.batch_pipeline import intake
 from utils.sync import poll_limit
 
 
@@ -130,20 +133,104 @@ def test_redis_failure_preserves_poll_and_emits_fallback(
     )
 
 
-def test_server_backoff_http_wire_and_open_surface(poll_client, monkeypatch):
-    monkeypatch.setenv('SYNC_POLL_BACKOFF_ENABLED', 'true')
-    monkeypatch.setattr(sync_router, 'get_sync_job', lambda *_: {'job_id': 'j', 'uid': 'owner', 'status': 'queued'})
-    response = poll_client.get('/v2/sync-local-files/j')
-    assert response.status_code == 200 and response.json()['poll_after_ms'] == 60000
-    response = poll_client.get('/v2/sync-local-files/j?surface_open=true')
-    assert response.json()['poll_after_ms'] == 20000
-    monkeypatch.setattr(sync_router, 'get_durable_job_status', lambda *_: {'job_id': 'j', 'status': 'completed'})
-    assert poll_client.get('/v2/sync-local-files/j').json()['poll_after_ms'] == 0
+def test_job_status_poll_returns_durable_completion(flag_off_poll_client, monkeypatch):
+    uid = 'owner'
+    store = MemoryStore()
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda _: store)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
+    job_id = f'bp_{uuid4().hex}'
+    content_key = ('content', f'{uid}/content')
+    store.rows['intakes', job_id] = {
+        'owner_id': uid,
+        'content_id': 'content',
+        'segment_ids': [],
+        'lane': 'backfill',
+        'total_files': 1,
+    }
+    store.rows[content_key] = {
+        'status': 'completed',
+        'result': {
+            'new_memories': [],
+            'updated_memories': [],
+            'failed_segments': 0,
+            'total_segments': 1,
+            'errors': [],
+        },
+    }
+
+    response = flag_off_poll_client.get(f'/v2/sync-local-files/{job_id}')
+    assert response.status_code == 200
+    assert response.json()['status'] == 'completed'
+    assert response.json()['poll_after_ms'] == 0
+    assert 'completed_at' not in response.json()
 
 
-@pytest.mark.parametrize('surface_open', [False, True])
-@pytest.mark.parametrize('backoff', ['true', 'false'])
-def test_held_custody_poll_is_paced_even_with_open_surface_or_generic_backoff_off(monkeypatch, surface_open, backoff):
-    monkeypatch.setenv('SYNC_POLL_BACKOFF_ENABLED', backoff)
-    status = {'status': 'processing', 'reason_code': 'batch_unit_held', 'poll_after_ms': 300000}
-    assert poll_limit.with_poll_hint(status, surface_open=surface_open)['poll_after_ms'] == 300000
+@pytest.fixture
+def flag_off_poll_client(poll_client, monkeypatch):
+    monkeypatch.setenv('SYNC_POLL_BACKOFF_ENABLED', 'false')
+    monkeypatch.setenv('SYNC_POLL_BACKOFF_PERCENT', '100')
+    return poll_client
+
+
+@pytest.fixture
+def legacy_poll_status(monkeypatch):
+    job = {
+        'job_id': 'legacy-job',
+        'uid': 'owner',
+        'status': 'queued',
+        'total_segments': 2,
+        'retry_after': 12,
+        'recording_age_seconds': 40,
+    }
+    monkeypatch.setattr(sync_router, 'get_sync_job', lambda _: job)
+
+
+@pytest.mark.parametrize('surface_open', ['false', 'true'])
+def test_authenticated_legacy_status_matches_flag_off_control(flag_off_poll_client, legacy_poll_status, surface_open):
+    response = flag_off_poll_client.get(f'/v2/sync-local-files/legacy-job?surface_open={surface_open}')
+    assert response.status_code == 200
+    assert response.content == (
+        b'{"job_id":"legacy-job","status":"queued","total_files":0,"total_segments":2,'
+        b'"processed_segments":0,"successful_segments":0,"failed_segments":0,"lane":"fresh",'
+        b'"retry_after":12,"recording_age_seconds":40}'
+    )
+
+
+@pytest.fixture(params=['batch_unit_held', 'batch_artifact_missing', 'source_alignment_pending'])
+def custody_poll_status(request, monkeypatch):
+    reason = request.param
+
+    def durable_status(job_id, uid, *, artifact_retry=False):
+        assert uid == 'owner'
+        if artifact_retry and reason == 'batch_artifact_missing':
+            return {'job_id': job_id, 'status': 'failed', 'reason_code': reason, 'poll_after_ms': 0}
+        return {'job_id': job_id, 'status': 'processing', 'reason_code': reason}
+
+    monkeypatch.setattr(sync_router, 'get_durable_job_status', durable_status)
+    return reason
+
+
+@pytest.mark.parametrize('repair_protocol', [None, '1'])
+@pytest.mark.parametrize('surface_open', ['false', 'true'])
+def test_authenticated_custody_poll_preserves_hold(
+    flag_off_poll_client, custody_poll_status, repair_protocol, surface_open
+):
+    headers = {'X-Omi-Custody-Repair-Protocol': repair_protocol} if repair_protocol else {}
+    response = flag_off_poll_client.get(f'/v2/sync-local-files/bp_held?surface_open={surface_open}', headers=headers)
+    assert response.status_code == 200
+    expected = {
+        'job_id': 'bp_held',
+        'status': 'processing',
+        'total_files': 0,
+        'total_segments': 0,
+        'processed_segments': 0,
+        'successful_segments': 0,
+        'failed_segments': 0,
+        'lane': 'fresh',
+        'reason_code': custody_poll_status,
+        'poll_after_ms': 300000,
+    }
+    if repair_protocol and custody_poll_status == 'batch_artifact_missing':
+        expected['status'] = 'failed'
+        expected['poll_after_ms'] = 0
+    assert response.json() == expected

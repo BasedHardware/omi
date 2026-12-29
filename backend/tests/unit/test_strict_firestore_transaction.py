@@ -69,6 +69,21 @@ def test_named_opt_out_allows_reads_after_writes():
     assert record.get(transaction=transaction).to_dict() == {'value': 'after'}
 
 
+def test_app_review_config_merge_stores_the_updated_fields_and_preserves_other_fields():
+    path = ('app_review_config', 'ios')
+    database = StrictFirestore({path: {'hidden_versions': ['2.1.0'], 'other': 'kept'}})
+    reference = database.collection('app_review_config').document('ios')
+    transaction = database.transaction()
+
+    transaction.set(reference, {'hidden_versions': ['3.0.0'], 'reviewer_uids': ['reviewer']}, merge=True)
+
+    assert database.rows[path] == {
+        'hidden_versions': ['3.0.0'],
+        'reviewer_uids': ['reviewer'],
+        'other': 'kept',
+    }
+
+
 @pytest.mark.parametrize('write_method', ['set', 'update', 'delete'])
 def test_transaction_rejects_writes_to_a_different_store(write_method):
     database = StrictFirestore({('users', 'user-1', 'records', 'record'): {'value': 'before'}})
@@ -198,3 +213,89 @@ def test_parent_navigation_preserves_owner_store_and_read_ordering():
     assert database.rows[('users', 'user-1', 'processing_attention_items', 'item')] == {'active': True}
     with pytest.raises(ReadAfterWriteError):
         sibling.get(transaction=transaction)
+
+
+@pytest.mark.parametrize('parent', [None, 42, {}, {'kept': 'old'}])
+def test_nested_update_matches_emulator_nonmap_replacement(parent):
+    # Proven against the real emulator in the phase 2a integration proof.
+    path = ('users', 'user-1', 'records', 'record')
+    database = StrictFirestore({path: {'nested': parent}})
+    transaction = database.transaction()
+    transaction.update(_record(database), {'nested.child': 2, '`literal.dot`.value': 3})
+    nested = {'child': 2, **({'kept': 'old'} if isinstance(parent, dict) and parent else {})}
+    assert database.rows[path] == {'nested': nested, 'literal.dot': {'value': 3}}
+
+
+def test_photo_probe_finds_a_child_and_enforces_transaction_ordering():
+    conversation = ('users', 'user-1', 'conversations', 'c')
+    database = StrictFirestore({conversation: {}, (*conversation, 'photos', 'p'): {'id': 'p'}})
+    photos = database.document('/'.join(conversation)).collection('photos')
+    empty = database.document('users/user-1/conversations/other').collection('photos')
+
+    assert [row.to_dict() for row in photos.limit(1).stream(transaction=database.transaction())] == [{'id': 'p'}]
+    assert list(empty.limit(1).stream(transaction=database.transaction())) == []
+
+    transaction = database.transaction()
+    transaction.update(database.document('/'.join(conversation)), {'status': 'processing'})
+    with pytest.raises(ReadAfterWriteError, match='before the first write'):
+        photos.limit(1).stream(transaction=transaction)
+    with pytest.raises(ForeignTransactionError, match='same store'):
+        photos.limit(1).stream(transaction=StrictFirestore().transaction())
+
+
+@pytest.mark.parametrize(
+    'probe',
+    [
+        pytest.param(lambda photos, _records: photos.limit(1).stream(), id='outside-a-transaction'),
+        pytest.param(lambda photos, _records: photos.limit(2), id='wider-limit'),
+        pytest.param(lambda _photos, records: records.limit(1), id='another-subcollection'),
+    ],
+)
+def test_photo_probe_models_nothing_else(probe):
+    database = StrictFirestore({('users', 'user-1', 'conversations', 'c'): {}})
+    conversation = database.document('users/user-1/conversations/c')
+
+    with pytest.raises(UnsupportedFirestoreOperationError, match='supports only'):
+        probe(conversation.collection('photos'), conversation.collection('records'))
+
+
+def test_source_listing_requires_a_bounded_transactional_projection():
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    root = ('users', 'owner', 'conversations')
+    field = 'external_data.merge_metadata.earlier_source_ids'
+    data = {'external_data': {'merge_metadata': {'earlier_source_ids': ['donor']}}, 'deleted': True}
+    db = StrictFirestore({(*root, key): data for key in ('z', 'a', 'm')})
+    db.rows[(*root, 'b')] = {'external_data': {'merge_metadata': {'earlier_source_ids': 'donor'}}}
+    db.rows[('users', 'other', 'conversations', 'c')] = data
+    rows = db.collection('users').document('owner').collection('conversations')
+    tx = db.transaction()
+    query = rows.where(filter=FieldFilter(field, 'array_contains', 'donor')).select(
+        ['deleted', 'sync_merged_into', 'merge_job_id']
+    )
+    with pytest.raises(UnsupportedFirestoreOperationError):
+        list(query.stream(transaction=tx))
+    with pytest.raises(UnsupportedFirestoreOperationError):
+        rows.where(filter=FieldFilter('other', 'array_contains', 'donor'))
+    with pytest.raises(UnsupportedFirestoreOperationError):
+        list(query.limit(2).stream())
+    with pytest.raises(ForeignTransactionError):
+        list(query.limit(2).stream(transaction=StrictFirestore().transaction()))
+    page = list(query.limit(2).stream(transaction=tx))
+    assert [row.id for row in page] == ['a', 'm']
+    assert page[0].to_dict() == {'deleted': True}
+    assert [row.id for row in query.limit(2).start_after(page[-1]).stream(transaction=tx)] == ['z']
+    tx.delete(rows.document('a'))
+    with pytest.raises(ReadAfterWriteError):
+        list(query.limit(2).stream(transaction=tx))
+
+
+def test_merge_guard_rejects_a_non_open_status():
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    jobs = StrictFirestore().collection('conversation_finalization_jobs')
+    query = jobs.where(filter=FieldFilter('conversation_ids', 'array_contains', 'donor'))
+    query = query.where(filter=FieldFilter('uid', '==', 'owner'))
+    query = query.where(filter=FieldFilter('kind', '==', 'conversation_merge'))
+    with pytest.raises(UnsupportedFirestoreOperationError, match='unsupported merge guard'):
+        query.where(filter=FieldFilter('status', '==', 'completed'))

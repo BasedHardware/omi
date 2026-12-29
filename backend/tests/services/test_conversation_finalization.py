@@ -10,6 +10,11 @@ from services.conversation_finalization import reconcile_listen_finalization_job
 @pytest.fixture
 def mock_dependencies(monkeypatch):
     monkeypatch.setattr(
+        conversation_finalization.due_marker_sweep,
+        'remark_missing_due_markers',
+        mock.Mock(return_value={'remarked': 0, 'skipped': 0, 'error': 0}),
+    )
+    monkeypatch.setattr(
         conversation_finalization.quiet_checks_db, 'ensure_quiet_check_progress', mock.Mock(return_value=False)
     )
     monkeypatch.setattr(
@@ -375,10 +380,13 @@ def test_reconciler_terminalizes_an_exhausted_requeued_candidate_before_replay(m
 
     caplog.set_level(logging.INFO, logger=conversation_finalization.logger.name)
     terminalize = _patch_terminalize(monkeypatch)
-    emit_before = conversation_finalization.OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(
-        cause='processing_failed'
-    )._value.get()
-    mock_dependencies['get_candidates'].return_value = [dict(_EXHAUSTED_REQUEUED)]
+    counter = conversation_finalization.OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(
+        cause='processing_failed', engine='python', population='ordinary_sync'
+    )
+    emit_before = counter._value.get()
+    mock_dependencies['get_candidates'].return_value = [
+        dict(_EXHAUSTED_REQUEUED, processing_trigger='sync_update', requires_byok=False)
+    ]
 
     result = reconcile_listen_finalization_jobs()
 
@@ -400,12 +408,7 @@ def test_reconciler_terminalizes_an_exhausted_requeued_candidate_before_replay(m
     assert len(emits) == 1
     assert 'source=reconciler' in emits[0]
     assert 'budget_requeues=1' in emits[0]
-    assert (
-        conversation_finalization.OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(
-            cause='processing_failed'
-        )._value.get()
-        == emit_before + 1
-    )
+    assert counter._value.get() == emit_before + 1
 
 
 def test_reconciler_leaves_an_exhausted_but_unrequeued_candidate_to_replay(mock_dependencies, monkeypatch):

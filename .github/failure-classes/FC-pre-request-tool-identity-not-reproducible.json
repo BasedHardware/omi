@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "FC-pre-request-tool-identity-not-reproducible",
+  "family": "identity-qualifier",
+  "violated_contract": "A pre-request artifact identity must be derivable from reviewed immutable source and independently match the actual future producer runtime; local tool hashes or unpinned protected-run dependencies cannot establish that binding.",
+  "canonical_prevention": "The retired Listen evidence producer and image-only mutation cannot be requested. Reject both modes before checkout or credentials. Any future replacement must verify immutable source and tool identity before taking requests.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_listen_helm_dispatch.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/workflows/gcp_backend_listen_helm.yml"
+  ],
+  "status": "open"
+}

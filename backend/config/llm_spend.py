@@ -7,11 +7,15 @@ default off until their eval is accepted.
 
 import os
 
-from config.refactor_switches import default_off as rollout_default_off
 from config.refactor_switches import default_on as rollout_default_on
 
 _FALSE_WORDS = frozenset({'false', '0', 'off', 'no'})
 _TRUE_WORDS = frozenset({'true', '1', 'on', 'yes'})
+
+
+def memory_model_call_reuse_enabled() -> bool:
+    """Rollback only redundant memory calls, leaving routing and exact checkpoints intact."""
+    return os.getenv('MEMORY_MODEL_CALL_REUSE_ENABLED', 'true').strip().lower() not in _FALSE_WORDS
 
 
 def memory_l1_prompt_schema_trim_enabled() -> bool:
@@ -32,15 +36,50 @@ def topic_deterministic_short_enabled() -> bool:
     )
 
 
-def memory_l1_owner_neutral_prefix_enabled() -> bool:
-    """Serve the L1 system prompt without the owner name embedded in it.
+def outline_cache_prefix_enabled() -> bool:
+    """Default on. Revert to the legacy wire prompt and cache policy with OMI_OUTLINE_CACHE_PREFIX=off."""
+    return os.getenv('OMI_OUTLINE_CACHE_PREFIX', 'on').strip().lower() not in _FALSE_WORDS
 
-    Off keeps the exact legacy wording. On moves the owner name to the volatile
-    tail so the instruction prefix is shareable across a user's calls (and the
-    provider's prompt cache can read it); enable only after the fixture eval
-    shows unchanged extraction behavior.
-    """
-    return rollout_default_off(
-        'MEMORY_L1_OWNER_NEUTRAL_PREFIX_ENABLED',
-        os.getenv('MEMORY_L1_OWNER_NEUTRAL_PREFIX_ENABLED', 'false').strip().lower() in _TRUE_WORDS,
+
+def background_outline_flex_enabled() -> bool:
+    """Default on: scoped background V3 outline and summary Flex. LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX=off rolls back."""
+    return background_flex_retry_enabled() and (
+        os.getenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on').strip().lower() not in _FALSE_WORDS
     )
+
+
+def background_flex_retry_enabled() -> bool:
+    """Restore legacy Flex-first dispatch with LLM_GATEWAY_BACKGROUND_FLEX_RETRY=off."""
+    return os.getenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'true').strip().lower() not in _FALSE_WORDS
+
+
+def v3_summary_first_open_gating_enabled() -> bool:
+    """Retired (SCA-3677): the first-open gating opt-in never left default off, and OMI_V3_UNOPENED_DELAY
+    (SCA-3655) supersedes it. Always off; delete with its remaining call sites once SCA-3655 lands."""
+    return False
+
+
+def pinecone_enabled() -> bool:
+    """Pinecone Exit kill switch (OMI_PINECONE_ENABLED, default off).
+
+    Off: no Pinecone RPC, no summary/query embedding and no ns1 metadata LLM
+    call; readers serve Typesense and Firestore lexical/recency results.
+    true/1/on/yes restores the legacy vector paths unchanged.
+    """
+    return os.getenv('OMI_PINECONE_ENABLED', 'false').strip().lower() in _TRUE_WORDS
+
+
+def v3_outline_compact_reuse_enabled() -> bool:
+    """Default on: v3 outline settled/growth reuse, compact cached prefix and transcript cache breakpoint.
+
+    OMI_V3_OUTLINE_COMPACT_REUSE=off restores the previous outline prompt, cache request and cache lookup."""
+    return os.getenv('OMI_V3_OUTLINE_COMPACT_REUSE', 'on').strip().lower() not in _FALSE_WORDS
+
+
+def outline_replay_enabled() -> bool:
+    return os.getenv('OMI_V3_OUTLINE_REPLAY', 'on').strip().lower() not in _FALSE_WORDS
+
+
+def v3_unopened_delay_enabled() -> bool:
+    """Admit new automatic conversations to the bounded first-open delay."""
+    return os.getenv('OMI_V3_UNOPENED_DELAY', '').strip().lower() in _TRUE_WORDS

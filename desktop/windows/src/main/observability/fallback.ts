@@ -19,6 +19,7 @@ export type FallbackComponent =
   | 'sync_dispatch'
   | 'realtime_hub'
   | 'ptt_cascade'
+  | 'stt_live_session'
   | 'tool_relay'
   | 'other'
 

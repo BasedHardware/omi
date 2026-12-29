@@ -1,6 +1,53 @@
+// posthog_flutter 5.28.0 compiles its Kotlin against the PostHog Android SDK
+// 3.x API (PostHogOnFeatureFlags, RRStyle, getFeatureFlagPayload). Both the
+// plugin and app declare the closed range [3.51.0,4.0.0], which Gradle reads
+// as *including* 4.0.0. When posthog-android 4.0.0 (core 7.0.0) published on
+// 2026-11-20, resolution jumped to it and :posthog_flutter:compileDebugKotlin
+// failed on the removed symbols (run 44867593537). Force the last 3.x release
+// on every project so the plugin's own compile classpath stays on the API it
+// was written for; the app's direct dependency alone cannot do this because
+// the plugin resolves its own configuration.
+allprojects {
+    configurations.all {
+        resolutionStrategy {
+            force 'com.posthog:posthog-android:3.77.1'
+            force 'com.posthog:posthog:6.49.1'
+        }
+    }
+}
+
+// flutter_sound 9.30.0 records on the main looper: FlautoRecorderEngine re-posts
+// its AudioRecord poll to main once per buffer, so main never idles and Android
+// reports ANRs (writeData, FlautoRecorderEngine.java:530). Upstream master still
+// has it. Build the patched 9.30.0 engine from flutter_sound_core/ to move
+// mic reads and final MediaPlayer release off main (flutter_sound_core/README.md).
+// The engine is only valid for that plugin version: fail the build if pub resolves another.
+def flutterSoundPlugin = new groovy.json.JsonSlurper().parse(rootProject.file('../.flutter-plugins-dependencies'))
+        .plugins.android.find { it.name == 'flutter_sound' }
+def flutterSoundVersion = flutterSoundPlugin == null ? null : new File(flutterSoundPlugin.path, 'pubspec.yaml').readLines()
+        .find { it.startsWith('version:') }.split(':', 2)[1].trim()
+if (flutterSoundVersion != '9.30.0') {
+    throw new GradleException("flutter_sound resolved to ${flutterSoundVersion}, but flutter_sound_core/ " +
+            "is the 9.30.0 engine. Update flutter_sound_core/ (see its README.md) with the plugin.")
+}
+allprojects {
+    configurations.all {
+        resolutionStrategy.dependencySubstitution {
+            substitute module('com.github.canardoux:flutter_sound_core') using project(':flutter_sound_core')
+        }
+    }
+}
+
 allprojects {
     repositories {
         google()
+        maven {
+            name = "KotlinDependencyMirror"
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+            content {
+                includeGroupByRegex("org\\.jetbrains\\.kotlin(\\..*)?")
+            }
+        }
         mavenCentral()
     }
     subprojects {
@@ -19,6 +66,13 @@ allprojects {
 rootProject.buildDir = '../build'
 subprojects {
     project.buildDir = "${rootProject.buildDir}/${project.name}"
+}
+// Override only this build of the plugin. Other checkouts share the pub cache.
+findProject(':whisper_flutter_new')?.with { whisper ->
+    whisper.pluginManager.withPlugin('com.android.library') {
+        def baseline = rootProject.file('whisper-arm64.cmake')
+        whisper.android.defaultConfig.externalNativeBuild.cmake.arguments "-DCMAKE_PROJECT_INCLUDE=${baseline}"
+    }
 }
 subprojects {
     project.evaluationDependsOn(':app')

@@ -6,6 +6,7 @@ import {
   RollupStatus,
 } from "./wall-rollup";
 import { RollupRequest } from "./wall-rollup-sql";
+import { PRODUCT_SAMPLING_FIRST_DAY } from "./posthog-sampling";
 /** Omi TV v3 chart series. Same definitions as the v2 snapshot (`wall-metrics`):
  * the snapshot's own complete periods are reused verbatim and win on every date
  * they cover, so each chart's latest point is the stat above it. Only older
@@ -28,7 +29,7 @@ import {
   deviceFunnelQuery,
   CHURNED_ROW,
   cohortQuery,
-  DAYS_ROW_PREFIX,
+  FG_DAYS_ROW_PREFIX,
   establishedQuery,
   mauOffsetsQuery,
   periodQueries,
@@ -45,6 +46,7 @@ import {
   fetchModulateModelled,
   fetchPlanCostHistory,
   fetchStripeFeeHistory,
+  fetchMeterTile,
   fetchVendorBalanceHistory,
   FinopsHistory,
   HEALTH_COST_DAYS,
@@ -52,6 +54,7 @@ import {
   ModulateModelledDay,
   PlanCostHistory,
   StripeFeeHistory,
+  MeterTile,
   VendorBalanceHistory,
 } from "./wall-finops";
 import { wallFailure } from "./wall-source-error";
@@ -68,8 +71,25 @@ import {
   variableMarginLineStatus,
   variableMarginSeries,
   VARIABLE_MARGIN_RUN_DAYS,
+  VARIABLE_MARGIN_SERIES_DAYS,
+  VARIABLE_MARGIN_TARGET,
 } from "./wall-cost";
 import { LiveDoc } from "./wall-live";
+import { fetchLedgerHistory, LedgerHistory } from "./services/finops-ledger";
+import {
+  LEDGER_BASIS,
+  LEDGER_REFRESH_MS,
+  ledgerThrough,
+  usableLedger,
+  ledgerAllInByDay,
+  ledgerFixedCloudByDay,
+  ledgerSoftwareProfitByDay,
+  ledgerCostFrame,
+  ledgerVariableMargin,
+  memoProdSaasUsd,
+  tvCostSource,
+} from "./wall-ledger";
+import { settledLedgerPlans, planRevenue } from "./wall-ledger-plans";
 import { readLiveDoc } from "./wall-live-store";
 import {
   liveCostDays,
@@ -115,8 +135,8 @@ export interface SeriesPayload {
   gaps: Record<string, string>;
   /** Headline only: oldest leg's data-through day across all series. */
   status?: { through: string | null; text: string } | null;
-  /** When the oldest value in this body turns 24h old; the stats proxy never
-   * serves the body as last-good past it. */
+  /** Earliest expiry of a served value (24h for history, 3h for the meter);
+   * the stats proxy never serves the body as last-good past it. */
   staleUntil: string | null;
 }
 
@@ -144,7 +164,8 @@ const MAX_STALE = 24 * 60 * 60_000;
 /** The warm route answers within this; Scheduler's attempt deadline is 30 min. */
 export const WARM_BUDGET_MS = 20 * 60_000;
 const DAYS_PER_MONTH = 365.25 / 12;
-/** 60% blended margin goal: cost may be at most 40% of revenue per MAU. */
+/** Unit-economics diagnostic, not Margin 50 (David Zhang 2026-12-19: Margin 50 is the trial-adjusted gross
+ * margin on profit basis 2026-12-18.1): a 60% blended margin, cost at most 40% of revenue per MAU. */
 export const MARGIN_GOAL = 0.6;
 export const PLAN_KEYS = [
   "unlimited",
@@ -186,8 +207,12 @@ export interface SeriesSources {
   }>;
   /** Mercury non-GCP infra run rate; throws while that table is dark. */
   infra?: (today: string) => Promise<InfraHistory>;
+  /** The spend_daily ledger and margin_daily view (`OMI_TV_COST_SOURCE=ledger`). */
+  ledger?: (today: string) => Promise<LedgerHistory>;
   /** The live metered document the health series splices in (health only). */
   live?: () => Promise<LiveDoc | null>;
+  /** The margin meter's newest hourly row: the Variable margin headline (health only). */
+  meter?: () => Promise<MeterTile | null>;
   /** Shared cross-instance state; process memory when absent (tests). */
   store?: SeriesStore;
   /** Lease holder id; one per process by default. */
@@ -210,7 +235,9 @@ export const defaultSeriesSources: SeriesSources = {
   vendorBalance: fetchVendorBalanceHistory,
   modulate: fetchModulateModelled,
   infra: fetchInfraHistory,
+  ledger: fetchLedgerHistory,
   live: readLiveDoc,
+  meter: fetchMeterTile,
   // Writes only on Cloud Run, like the snapshot (`wallSnapshotStore`).
   store: process.env.K_REVISION
     ? firestoreSeriesStore
@@ -221,6 +248,8 @@ export const defaultSeriesSources: SeriesSources = {
 export interface Legs {
   /** The producer's metered live days (health only; absent = no live days). */
   live?: LiveDoc | null;
+  /** The margin meter's newest hourly row (health only; absent = unavailable). */
+  meter?: MeterTile | null;
   growth?: AggregateRows;
   activationHistory?: AggregateRows;
   captureSource?: AggregateRows;
@@ -249,6 +278,8 @@ export interface Legs {
   };
   /** Mercury non-GCP infra run rate (missing = the leg is unavailable). */
   infra?: InfraHistory;
+  /** The margin ledger (ledger mode only; missing = the leg is unavailable). */
+  ledger?: LedgerHistory;
   billing?: Billing;
   shopify?: {
     date: string;
@@ -258,7 +289,25 @@ export interface Legs {
   }[];
 }
 /** The live document is read directly for health, not as a lazily filled leg. */
-type LegName = Exclude<keyof Legs, "live">;
+type LegName = Exclude<keyof Legs, "live" | "meter">;
+/** The meter headline is shown only while its newest hourly row is this fresh. */
+export const METER_FRESH_MS = 3 * 3_600_000;
+
+function freshMeterExpiry(meter: MeterTile | null | undefined, now: Date) {
+  const expiry = meter ? Date.parse(meter.asOf) + METER_FRESH_MS : NaN;
+  return Number.isFinite(expiry) && now.getTime() < expiry ? expiry : null;
+}
+
+/** Legs a series reads. Ledger mode adds the margin ledger to the series that
+ * draw cost (health) or its stats (headline: All-in/day, Cost / user); legacy
+ * mode reads exactly the legs it always did. */
+function legsFor(name: SeriesName): LegName[] {
+  return tvCostSource() === "ledger" &&
+    (name === "health" || name === "headline")
+    ? [...LEGS_FOR[name], "ledger"]
+    : LEGS_FOR[name];
+}
+
 const LEGS_FOR: Record<SeriesName, LegName[]> = {
   // The headline's Cost / user is the health series' cost-per-user point, so it
   // reads the same vendor and plan legs the health chart does (David 2026-11-02).
@@ -450,6 +499,10 @@ export function legJobs(
       sources.infra
         ? sources.infra(isoDay(now))
         : Promise.reject(new Error("Infra run-rate source unavailable")),
+    ledger: () =>
+      sources.ledger
+        ? sources.ledger(isoDay(now))
+        : Promise.reject(new Error("Margin ledger source unavailable")),
     billing: async () => {
       const bill = await sources.billing();
       if (!bill || bill.summary.costSource !== "billing")
@@ -587,22 +640,34 @@ export function growthFrames(
     const churned = Number(
       rows.find((r) => Number(r[0]) === p && r[1] === CHURNED_ROW)?.[2] ?? 0
     );
-    lcurve[p] = {};
+    const unsampled =
+      isoDay(shiftDay(end, -7 * p)) <= PRODUCT_SAMPLING_FIRST_DAY;
+    // Days active counts foreground app and MCP days only: saved captures are
+    // sampled from 2026-11-23, so a capture-only day is mostly unseen after it.
     for (const r of rows)
-      if (Number(r[0]) === p && String(r[1]).startsWith(DAYS_ROW_PREFIX))
-        lcurve[p][String(r[1]).slice(DAYS_ROW_PREFIX.length)] = Number(r[2]);
+      if (Number(r[0]) === p && String(r[1]).startsWith(FG_DAYS_ROW_PREFIX))
+        (lcurve[p] ||= {})[String(r[1]).slice(FG_DAYS_ROW_PREFIX.length)] =
+          Number(r[2]);
+    // Growth accounting compares against the prior period. When that period
+    // starts before full telemetry, its users are undercounted: "lost" shrinks
+    // and "back after a break" swells (the 2026-05-14 quick ratio read 3.9).
+    const accounted =
+      unsampled &&
+      isoDay(shiftDay(end, -7 * (p + 2))) >= QUALIFIED_TELEMETRY_START;
     points.set(isoDay(shiftDay(end, -7 * p - 1)), {
       total,
       macos: a.split.macos,
       mobile: a.split.mobile,
       other: a.split.other,
       mcp: a.split.mcp ?? null,
-      new: fresh,
-      resurrected,
-      retained,
-      churned: -churned,
-      quickRatio: churned ? round((fresh + resurrected) / churned) : null,
-      stickiness: total ? round((100 * sum(3)) / (7 * total), 1) : null,
+      new: accounted ? fresh : null,
+      resurrected: accounted ? resurrected : null,
+      retained: accounted ? retained : null,
+      churned: accounted ? -churned : null,
+      quickRatio:
+        accounted && churned ? round((fresh + resurrected) / churned) : null,
+      stickiness:
+        unsampled && total ? round((100 * sum(3)) / (7 * total), 1) : null,
     });
   }
   const wau = metric(snapshot, "growth.wau");
@@ -690,12 +755,12 @@ export function funnelFrames(legs: Legs, now: Date) {
   const funnel: Row[] = people
     ? [
         {
-          step: "Share of new users",
+          step: "New users",
           Device: percent(count(device(latest), PEOPLE), people),
           Organic: percent(count(organic(latest), PEOPLE), people),
         },
         split(
-          "Onboarded (phone and Mac)",
+          "Onboarded",
           latest.filter((r) => ONBOARDING_PLATFORMS.includes(r[1])),
           ONBOARDED
         ),
@@ -704,7 +769,7 @@ export function funnelFrames(legs: Legs, now: Date) {
     : [];
   const older = week(FUNNEL_KEPT_PERIOD);
   if (people && count(older, PEOPLE))
-    funnel.push(split("Kept, weeks 2–5 (older cohort)", older, KEPT));
+    funnel.push(split("Kept, weeks 2–5", older, KEPT));
 
   // Users ride in the label, largest platform first, as on Activation by capture.
   const funnelPlatforms: Row[] = Object.entries(FUNNEL_PLATFORMS)
@@ -842,7 +907,8 @@ function mrrTotal(day: Record<string, number> | undefined) {
   return day ? Object.values(day).reduce((s, v) => s + v, 0) : null;
 }
 /** FinOps book snapshotted on a day (by `snapshot_date`, as the MRR chart and
- * margin read it). A day without a snapshot is a gap, never a neighbour's book. */
+ * margin read it). A day without a snapshot is a gap, except a short failed-run
+ * gap the history bridged with the book before it (`carryBookGaps`). */
 function finopsMrr(f: FinopsHistory | undefined, day: Date) {
   return mrrTotal(f?.mrr[isoDay(day)]);
 }
@@ -863,6 +929,9 @@ export function revenueFrames(
     const row: Row = { source: "FinOps book" };
     for (const k of PLAN_KEYS) row[k] = round(plans[k] ?? 0, 0);
     row.total = round(mrrTotal(plans), 0);
+    // A carried day names the snapshot it repeats (tooltip "Carried from").
+    const from = legs.finops?.carriedFrom?.[day];
+    if (from) row.carriedFrom = Date.parse(ts(from));
     mrrPoints.set(day, row);
   }
   if (liveFallback) {
@@ -908,11 +977,67 @@ export function revenueFrames(
   return { mrr, arpmau, hardware };
 }
 
+/** Daily, settled D−2: day k's 30-day all-in cost (`byDay`, a missing day
+ * breaks the window) ÷ that window's average daily cost-active users. */
+function costPerMauRows(
+  legs: Legs,
+  snapshot: WallPayload | null,
+  now: Date,
+  byDay: Map<string, number>
+): Row[] {
+  const end = utcDay(now);
+  const arp = new Map(
+    revenueFrames(legs, snapshot, now).arpmau.map((r) => [
+      String(r.date).slice(0, 10),
+      r.arpmau as number,
+    ])
+  );
+  // Cost per cost-active user (David 2026-11-02, not qualified MAU): the 30-day
+  // all-in cost ÷ the window's average daily cost-active users, the FinOps plan
+  // rows' `users` summed per day. Daily-average, not the 30-day distinct count:
+  // no pipeline produces that yet (see the report).
+  const activeByDay = new Map<string, number>();
+  for (const [date, plans] of Object.entries(legs.planCost?.plans ?? {}))
+    activeByDay.set(
+      date,
+      Object.values(plans).reduce((sum, p) => sum + (p.users || 0), 0)
+    );
+  // Daily, settled D−2: day k's 30-day all-in cost ÷ that window's average
+  // daily cost-active users.
+  const costPerMau: Row[] = [];
+  for (let k = UNIT_DAYS - 1; k >= 1; k--) {
+    const windowEnd = shiftDay(end, -k); // exclusive; D−2 inclusive at k = 1
+    const dates = Array.from({ length: 30 }, (_, i) =>
+      isoDay(shiftDay(windowEnd, -30 + i))
+    );
+    const costs = dates.map((d) => byDay.get(d));
+    const actives = dates.map((d) => activeByDay.get(d));
+    const complete =
+      costs.every((v) => v != null) && actives.every((v) => v != null && v > 0);
+    const avgActive = complete
+      ? actives.reduce<number>((s, v) => s + (v as number), 0) / 30
+      : null;
+    const value = avgActive
+      ? costs.reduce<number>((s, v) => s + (v as number), 0) / avgActive
+      : null;
+    if (value == null) continue;
+    const arpmau = arp.get(isoDay(shiftDay(windowEnd, -1)));
+    costPerMau.push({
+      date: ts(isoDay(shiftDay(windowEnd, -1))),
+      costPerMau: value,
+      goal: arpmau == null ? null : round(arpmau * (1 - MARGIN_GOAL)),
+    });
+  }
+  return costPerMau;
+}
+
 export function healthFrames(
   legs: Legs,
   snapshot: WallPayload | null,
   now: Date
 ) {
+  if (tvCostSource() === "ledger")
+    return ledgerHealthFrames(legs, snapshot, now);
   const end = utcDay(now);
   const cutoff = isoDay(shiftDay(end, -2));
   // Same all-in model as the snapshot's cost stats (every cost line counted),
@@ -1052,60 +1177,14 @@ export function healthFrames(
     };
   });
   const byDay = new Map(days.map((d) => [d.date, d.total]));
-  const arp = new Map(
-    revenueFrames(legs, snapshot, now).arpmau.map((r) => [
-      String(r.date).slice(0, 10),
-      r.arpmau as number,
-    ])
-  );
-  // Cost per cost-active user (David 2026-11-02, not qualified MAU): the 30-day
-  // all-in cost ÷ the window's average daily cost-active users, the FinOps plan
-  // rows' `users` summed per day. Daily-average, not the 30-day distinct count:
-  // no pipeline produces that yet (see the report).
-  const activeByDay = new Map<string, number>();
-  for (const [date, plans] of Object.entries(legs.planCost?.plans ?? {}))
-    activeByDay.set(
-      date,
-      Object.values(plans).reduce((sum, p) => sum + (p.users || 0), 0)
-    );
-  // Daily, settled D−2: day k's 30-day all-in cost ÷ that window's average
-  // daily cost-active users.
-  const costPerMau: Row[] = [];
-  for (let k = UNIT_DAYS - 1; k >= 1; k--) {
-    const windowEnd = shiftDay(end, -k); // exclusive; D−2 inclusive at k = 1
-    const dates = Array.from({ length: 30 }, (_, i) =>
-      isoDay(shiftDay(windowEnd, -30 + i))
-    );
-    const costs = dates.map((d) => byDay.get(d));
-    const actives = dates.map((d) => activeByDay.get(d));
-    const complete =
-      costs.every((v) => v != null) && actives.every((v) => v != null && v > 0);
-    const avgActive = complete
-      ? actives.reduce<number>((s, v) => s + (v as number), 0) / 30
-      : null;
-    const value = avgActive
-      ? costs.reduce<number>((s, v) => s + (v as number), 0) / avgActive
-      : null;
-    if (value == null) continue;
-    const arpmau = arp.get(isoDay(shiftDay(windowEnd, -1)));
-    costPerMau.push({
-      date: ts(isoDay(shiftDay(windowEnd, -1))),
-      costPerMau: value,
-      goal: arpmau == null ? null : round(arpmau * (1 - MARGIN_GOAL)),
-    });
-  }
+  const costPerMau = costPerMauRows(legs, snapshot, now, byDay);
   const marginByPlan = marginFrames(legs, days, now);
   // Variable margin over the spliced days: settled through D−2, live (est.)
-  // for D−1 and today. A live day with no book snapshot takes the latest book
-  // on or before now, labelled est.; a settled day never borrows a book.
-  let latestBook: number | null = null;
-  for (let k = 0; k < 7 && latestBook == null; k++)
-    latestBook = finopsMrr(legs.finops, shiftDay(utcDay(now), -k));
+  // for D−1 and today. Every day needs its own book snapshot; a missing book
+  // stays unavailable. The independent fresh hourly meter can still headline.
   const variable = variableMarginSeries(
     spliced,
-    (d) =>
-      finopsMrr(legs.finops, new Date(ts(d))) ??
-      (d > settledEnd ? latestBook : null),
+    (d) => finopsMrr(legs.finops, new Date(ts(d))),
     { feesCash: vendor.infraStripeFeesCash }
   );
   const liveSeries = variable;
@@ -1132,6 +1211,34 @@ export function healthFrames(
   const liveEstimated = Array.from(
     new Set(liveStates.flatMap((s) => s.estimated))
   );
+  // The headline is the margin meter's newest hourly row while it is fresh
+  // (David 2026-11-13). A stale or missing row never shows as a number: the
+  // headline falls back to the metered live day when there is one, else the
+  // latest settled day. The visible source label names the mode and date.
+  const meter = legs.meter ?? null;
+  const meterFresh = freshMeterExpiry(meter, now) != null;
+  const meterStatus = meterFresh
+    ? `Headline: margin meter hour ${meter!.asOf
+        .slice(0, 16)
+        .replace("T", " ")}Z${
+        meter!.basisVersion ? ` (basis ${meter!.basisVersion})` : ""
+      }`
+    : meter
+    ? `Margin meter stale since ${meter.asOf
+        .slice(0, 16)
+        .replace("T", " ")}Z (over ${
+        METER_FRESH_MS / 3_600_000
+      } h old): no meter headline`
+    : "Margin meter row unavailable";
+  const marginSource = meterFresh
+    ? `Hourly meter · ${meter!.asOf.slice(5, 16).replace("T", " ")}Z`
+    : !liveHead
+    ? "No complete cost window"
+    : liveHead.mrr == null
+    ? `No MRR book · ${shortDay(liveHead.date)}`
+    : `${liveHead.date > settledEnd ? "Live estimate" : "Settled"} · ${shortDay(
+        liveHead.date
+      )}${meter ? " · meter stale" : ""}`;
   const marginLiveStatus =
     (liveDayCount === 0
       ? "Live estimate unavailable: no fresh metered day"
@@ -1146,7 +1253,8 @@ export function healthFrames(
       ? ` · Cloud Run estimated (default size or request-billed, no request metrics): ${liveEstimated.join(
           ", "
         )}`
-      : "");
+      : "") +
+    ` · ${meterStatus}`;
   return {
     cost,
     costPerMau,
@@ -1169,28 +1277,50 @@ export function healthFrames(
     // fees), trailing-7-day run rate against that day's book. MRR comes from
     // the day's own snapshot — a day without one keeps its cost point and
     // nulls the margin, never borrowing a neighbour's book.
-    // The headline is live only when a live day sits after the cutoff. Otherwise
-    // the last point is a settled value and is shown as no value, never as live.
-    variableMargin: variable.map((p, i, all) => ({
-      date: ts(p.date),
-      marginPct:
-        i === all.length - 1 && !(liveHead && liveHead.date > settledEnd)
-          ? null
-          : round(p.marginPct, 1),
-      // 1 for a live (metered, estimated) day; settled days are 0.
-      live: p.date > settledEnd ? 1 : 0,
-      costPerMonth: round(p.costPerMonth, 0),
-      mrr: p.mrr == null ? null : round(p.mrr, 0),
-      goalCost: round(p.goalCost, 0),
-      gcpPerMonth: round(p.gcpPerMonth, 0),
-      vertexReservedPerMonth: round(p.vertexReservedPerMonth, 0),
-      pineconePerMonth: round(p.pineconePerMonth, 0),
-      openaiPerMonth: round(p.openaiPerMonth, 0),
-      sonioxPerMonth: round(p.sonioxPerMonth, 0),
-      modulatePerMonth: round(p.modulatePerMonth, 0),
-      feesPerMonth: round(p.feesPerMonth, 0),
-      missing: p.missing.length ? p.missing.join("+") : null,
-    })),
+    // A fresh meter wins; otherwise show this day's live or settled margin.
+    // The separate visible source label names the mode and date. Never skip
+    // a missing latest-day book to borrow an older non-null point.
+    variableMargin: variable
+      .map<Row>((p, i, all) => ({
+        date: ts(p.date),
+        marginPct:
+          i === all.length - 1 && meterFresh
+            ? round(meter!.variableMarginPct, 1)
+            : round(p.marginPct, 1),
+        // 1 for a live (metered, estimated) day or the meter headline; settled days are 0.
+        live:
+          p.date > settledEnd || (i === all.length - 1 && meterFresh) ? 1 : 0,
+        costPerMonth: round(p.costPerMonth, 0),
+        mrr: p.mrr == null ? null : round(p.mrr, 0),
+        goalCost: round(p.goalCost, 0),
+        gcpPerMonth: round(p.gcpPerMonth, 0),
+        vertexReservedPerMonth: round(p.vertexReservedPerMonth, 0),
+        pineconePerMonth: round(p.pineconePerMonth, 0),
+        openaiPerMonth: round(p.openaiPerMonth, 0),
+        sonioxPerMonth: round(p.sonioxPerMonth, 0),
+        modulatePerMonth: round(p.modulatePerMonth, 0),
+        feesPerMonth: round(p.feesPerMonth, 0),
+        missing: p.missing.length ? p.missing.join("+") : null,
+      }))
+      .concat(
+        // The hourly meter is independent of daily cost coverage. Do not hide
+        // its fresh headline when no complete daily window can be rendered.
+        !variable.length && meterFresh
+          ? [
+              {
+                date: meter!.asOf,
+                marginPct: round(meter!.variableMarginPct, 1),
+                live: 1,
+                costPerMonth: null,
+                mrr: null,
+                goalCost: null,
+              },
+            ]
+          : []
+      ),
+    variableMarginSource: [
+      { text: marginSource, costTitle: "Cost vs revenue" },
+    ],
     marginLive: liveHead
       ? [
           {
@@ -1223,9 +1353,69 @@ export function healthFrames(
   };
 }
 
+/** Health frames in ledger mode (`OMI_TV_COST_SOURCE=ledger`, the default):
+ * Cost vs revenue, Variable margin and every all-in consumer on this series
+ * (Cost / user, Margin by plan's shared pool) read the one margin ledger, so
+ * the wall agrees with itself. Settled ledger days only: no live splice. The
+ * frame names match the legacy payload so the board reads either mode. */
+function ledgerHealthFrames(
+  legs: Legs,
+  snapshot: WallPayload | null,
+  now: Date
+) {
+  const allInByDay = ledgerAllInByDay(legs.ledger);
+  const cost = ledgerCostFrame(legs.ledger, HEALTH_COST_DAYS);
+  // The tile is the ledger's alone: the hourly meter is not read in ledger
+  // mode and never supplies the headline (review r2 ruling).
+  const margin = ledgerVariableMargin(legs.ledger, {
+    days: VARIABLE_MARGIN_SERIES_DAYS,
+    targetPct: VARIABLE_MARGIN_TARGET * 100,
+  });
+  const marginByPlan = ledgerMarginFrames(legs.ledger, allInByDay);
+  const through = marginByPlan.length
+    ? String(marginByPlan.at(-1)!.date).slice(0, 10)
+    : null;
+  const unavailable = usableLedger(legs.ledger)
+    ? ""
+    : " · margin ledger unavailable";
+  return {
+    // Ledger-mode marker: the board picks its help text by this frame's
+    // presence; the legacy payload never carries it.
+    costSource: [{ source: "ledger", basis: LEDGER_BASIS }],
+    cost,
+    costPerMau: costPerMauRows(legs, snapshot, now, allInByDay),
+    marginByPlan,
+    marginStatus: [
+      {
+        text: `Margin through ${
+          through ? shortDay(through) : "—"
+        } · all-in from omi_finops.spend_daily (basis ${LEDGER_BASIS})${unavailable}`,
+      },
+    ],
+    // The ledger carries no dated constants to age out.
+    estimates: [] as Row[],
+    variableMargin: margin.rows,
+    variableMarginSource: [
+      {
+        text: margin.source,
+        costTitle:
+          margin.source === "Ledger unavailable"
+            ? "Ledger unavailable"
+            : "Cost vs revenue",
+      },
+    ],
+    // Settled ledger days only: no live estimate, no meter.
+    marginLive: [] as Row[],
+    marginLiveStatus: [
+      { text: `Live estimate not used (ledger mode, settled days only)` },
+    ],
+    variableMarginStatus: [{ text: margin.status }],
+  };
+}
+
 /** Plans on the margin chart, as FinOps plan ids: Neo (legacy), Unlimited,
- * Pro, Plus, Architect, Free. Every other FinOps segment (`unattributed`,
- * `none`, a retired id) is the unattributed row. */
+ * Pro, Plus, Architect, Free. System has its own cost row. Other FinOps
+ * segments (`unattributed`, `none`, a retired id) go to the unattributed row. */
 export const MARGIN_PLANS = [
   "unlimited",
   "unlimited_v2",
@@ -1245,10 +1435,26 @@ export const MARGIN_DAYS = 35;
  * unattributed row sum to the all-in total. Revenue = that day's book ÷ 30.4.
  * Paid plans carry margin %; Free has no revenue, so only its −$/day. */
 export function marginFrames(legs: Legs, allInDays: CostDay[], now: Date) {
-  const allIn = new Map(allInDays.map((d) => [d.date, d.total]));
-  const known = new Set<string>(MARGIN_PLANS);
+  return marginFramesFromTotals(
+    legs,
+    new Map(allInDays.map((d) => [d.date, d.total])),
+    now
+  );
+}
+
+/** `marginFrames` over any all-in source (ledger mode: spend_daily). */
+function marginFramesFromTotals(
+  legs: Legs,
+  allIn: Map<string, number>,
+  now: Date
+) {
+  const known = new Set<string>([...MARGIN_PLANS, "system"]);
   const rows: Row[] = [];
-  for (let k = MARGIN_DAYS; k >= 1; k--) {
+  // The panel window is now − MARGIN_DAYS (`timeFrom` 35d), so the day
+  // MARGIN_DAYS back starts at 00:00Z before it and can never render. When
+  // that was the only row, Grafana said "Data outside time range" instead of
+  // the board's empty-state message (2026-11-10).
+  for (let k = MARGIN_DAYS - 1; k >= 1; k--) {
     const day = isoDay(shiftDay(utcDay(now), -k));
     const plans = legs.planCost?.plans[day];
     const book = legs.finops?.mrr[day];
@@ -1276,6 +1482,7 @@ export function marginFrames(legs: Legs, allInDays: CostDay[], now: Date) {
       row[`${plan}Pct`] =
         revenue > 0 ? round((100 * (revenue - cost)) / revenue, 1) : null;
     }
+    if (plans.system) row.systemCost = round(allocated(plans.system));
     row.unattributedCost = round(
       segments
         .filter(([plan]) => !known.has(plan))
@@ -1289,6 +1496,59 @@ export function marginFrames(legs: Legs, allInDays: CostDay[], now: Date) {
     rows.push(row);
   }
   return rows;
+}
+
+/** Same warehouse snapshot as the headline. A missing or revised plan run gaps the day. */
+function ledgerMarginFrames(
+  ledger: LedgerHistory | undefined,
+  allInByDay: ReadonlyMap<string, number>
+): Row[] {
+  const known = new Set<string>([...MARGIN_PLANS, "system"]);
+  const settled = settledLedgerPlans(ledger, allInByDay);
+  const dayLines = new Map<string, LedgerHistory["lines"]>();
+  for (const l of ledger?.lines ?? [])
+    dayLines.set(l.day, [...(dayLines.get(l.day) ?? []), l]);
+  return Array.from(settled.entries()).map(([day, plans]) => {
+    // Real Prod COGS adds memo Product SaaS and PostHog on top of all-in, spread by
+    // each segment's share of all-in. Dollars already inside all-in stay put.
+    const extra = memoProdSaasUsd(dayLines.get(day) ?? []);
+    const allInCents = Array.from(plans.values()).reduce(
+      (sum, p) => sum + p.allIn,
+      0
+    );
+    const withCogs = (cents: number) =>
+      cents / 100 + (allInCents > 0 ? (extra * cents) / allInCents : 0);
+    const row: Row = {
+      date: ts(day),
+      allInTotal: round((allInByDay.get(day) ?? 0) + extra),
+    };
+    for (const plan of MARGIN_PLANS) {
+      const allocation = plans.get(plan);
+      const cost = withCogs(allocation?.allIn ?? 0);
+      const revenue = planRevenue(allocation?.mrr ?? 0);
+      row[`${plan}Revenue`] = round(revenue);
+      row[`${plan}Cost`] = cost;
+      row[`${plan}VariableCost`] = (allocation?.variable ?? 0) / 100;
+      row[`${plan}Margin`] = round(revenue - cost);
+      row[`${plan}Pct`] =
+        revenue > 0 ? round((100 * (revenue - cost)) / revenue, 1) : null;
+    }
+    const system = plans.get("system");
+    if (system) {
+      row.systemCost = withCogs(system.allIn);
+      row.systemVariableCost = system.variable / 100;
+    }
+    const other = Array.from(plans).filter(([plan]) => !known.has(plan));
+    row.unattributedCost = withCogs(
+      other.reduce((sum, [, p]) => sum + p.allIn, 0)
+    );
+    row.unattributedVariableCost =
+      other.reduce((sum, [, p]) => sum + p.variable, 0) / 100;
+    row.unattributedRevenue = round(
+      planRevenue(other.reduce((sum, [, p]) => sum + p.mrr, 0))
+    );
+    return row;
+  });
 }
 
 const shortDay = (day: string) =>
@@ -1369,10 +1629,10 @@ export const DELTA_STRIPS: Record<string, string[]> = {
   activation: ["activation", "capture"],
   retention: ["retained", "established"],
   revenue: ["mrr", "arpmau", "hardware"],
-  health: ["netCost", "costPerMau"],
+  health: ["softwareProfit", "costPerMau"],
 };
 const RATE_KEYS = new Set(["activation", "capture", "retained", "established"]);
-const UP_IS_BAD = new Set(["netCost", "costPerMau"]);
+const UP_IS_BAD = new Set(["netCost", "fixedCloud", "costPerMau"]);
 /** Invisible tone markers the Grafana strip colors by (regex value mappings). */
 export const GOOD_MARK = "\u200b";
 export const BAD_MARK = "\u2060";
@@ -1390,17 +1650,23 @@ export function headlineDelta(key: string, rows: Row[]) {
       ? null
       : (100 * (current - prior)) / Math.abs(prior);
   const shown = delta == null ? null : Math.round(delta * 10) / 10;
+  // Software profit up is good. Legacy mode reuses the field for all-in/day, where up is bad.
+  const upIsBad =
+    UP_IS_BAD.has(key) ||
+    (key === "softwareProfit" && tvCostSource() === "legacy");
   const tone =
     shown == null || shown === 0
       ? null
-      : shown > 0 !== UP_IS_BAD.has(key)
+      : shown > 0 !== upIsBad
       ? "good"
       : "bad";
   const missing = rows.length === 0 || rows.at(-1)?.value == null;
   const text = missing
     ? "—"
     : shown == null
-    ? "no prior"
+    ? prior == null && (key === "mrr" || key === "arpmau")
+      ? "history gap"
+      : "no prior"
     : // Non-breaking spaces: a narrow stat must not wrap the glyph apart.
       `${shown > 0 ? "▲" : shown < 0 ? "▼" : "■"}\u00a0${Math.abs(
         shown
@@ -1437,6 +1703,53 @@ export function headlineFrames(
       m && t.length
         ? pair(t.at(-2), { date: t.at(-1)!.date, value: m.value })
         : [];
+  }
+  if (tvCostSource() === "ledger") {
+    // All-in/day and Prod fixed cloud/day are the ledger's newest renderable day
+    // (the Cost vs revenue chart's last bar), against the calendar day before it;
+    // a gap day is no prior, and no ledger day is "—", never $0.
+    const allIn = ledgerAllInByDay(legs.ledger);
+    const last = Array.from(allIn.keys()).sort().at(-1);
+    const priorDay = last && isoDay(shiftDay(new Date(ts(last)), -1));
+    frames.netCost = last
+      ? pair(
+          priorDay && allIn.has(priorDay)
+            ? { date: priorDay, value: allIn.get(priorDay)! }
+            : undefined,
+          { date: last, value: allIn.get(last)! }
+        )
+      : [];
+    const fixedCloud = ledgerFixedCloudByDay(legs.ledger);
+    const lastFc = Array.from(fixedCloud.keys()).sort().at(-1);
+    const priorFcDay = lastFc && isoDay(shiftDay(new Date(ts(lastFc)), -1));
+    frames.fixedCloud = lastFc
+      ? pair(
+          priorFcDay && fixedCloud.has(priorFcDay)
+            ? { date: priorFcDay, value: fixedCloud.get(priorFcDay)! }
+            : undefined,
+          { date: lastFc, value: fixedCloud.get(lastFc)! }
+        )
+      : [];
+    const softwareProfit = ledgerSoftwareProfitByDay(legs.ledger);
+    const lastProfit = Array.from(softwareProfit.keys()).sort().at(-1);
+    const priorProfitDay =
+      lastProfit && isoDay(shiftDay(new Date(ts(lastProfit)), -1));
+    frames.softwareProfit = lastProfit
+      ? pair(
+          priorProfitDay && softwareProfit.has(priorProfitDay)
+            ? {
+                date: priorProfitDay,
+                value: softwareProfit.get(priorProfitDay)!,
+              }
+            : undefined,
+          { date: lastProfit, value: softwareProfit.get(lastProfit)! }
+        )
+      : [];
+  } else {
+    // Legacy rollback mode (OMI_TV_COST_SOURCE=legacy): feed Health's cost stat
+    // and delta strip from netCost so rollback retains the legacy All-in/day figure.
+    frames.fixedCloud = frames.netCost ?? [];
+    frames.softwareProfit = frames.netCost ?? [];
   }
   // Money: the live book is the stat; the delta is the same-source FinOps
   // 7-day change, so the known FinOps gaps do not show up as growth.
@@ -1520,6 +1833,9 @@ export function headlineFrames(
   for (const keys of Object.values(DELTA_STRIPS))
     for (const key of keys)
       if (!frames[key]?.length) frames[key] = [{ date: through, value: null }];
+  // Keep legacy netCost slot populated when empty for rollback compatibility.
+  if (!frames.netCost?.length)
+    frames.netCost = [{ date: through, value: null }];
   frames.deltas = [];
   for (const [column, keys] of Object.entries(DELTA_STRIPS)) {
     const strip: Row = {};
@@ -1584,8 +1900,15 @@ interface LegEntry {
   retryAt: number;
   /** Consecutive incomplete refreshes; drives exponential backoff. */
   failures: number;
+  /** LEG_VERSIONS value the rows were read under (absent = 1). */
+  version?: number;
 }
 type Doc = LegDoc<LegEntry>;
+/** Bump a leg's version when its rows change shape, so a deploy refills it
+ * that day instead of serving the old rows until the next UTC day.
+ * growth 2: FG_DAYS_ROW_PREFIX rows for Power users.
+ * finops 2: carried book days and `carriedFrom` (carryBookGaps). */
+const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2, finops: 2 };
 interface LocalLeg {
   doc: Doc | null;
   readAt: number;
@@ -1692,7 +2015,8 @@ function nextEntry(
   previous: LegEntry | null,
   result: { value: unknown; complete: boolean; reason?: string },
   day: string,
-  now: number
+  now: number,
+  version: number
 ): LegEntry {
   const { value, complete, reason } = result;
   // A partial read with nothing in it is a failure, not an empty chart.
@@ -1716,6 +2040,7 @@ function nextEntry(
     complete: complete && !failed,
     reason,
     failures: complete && !failed ? 0 : failures + 1,
+    version: keep ? previous!.version : version,
     retryAt:
       now +
       Math.min(
@@ -1723,6 +2048,22 @@ function nextEntry(
         (failed ? FAILURE_RETRY : PARTIAL_RETRY) * 2 ** failures
       ),
   };
+}
+
+/** The leg needs no refill for the UTC `day`. Every leg is read once per day;
+ * the margin ledger is re-read every LEDGER_REFRESH_MS all day, because the
+ * producer can load D−2 or publish a corrected run at any hour (review r2). A
+ * failed re-read keeps the last good value under the usual bounded backoff. */
+function legSettled(
+  name: LegName,
+  entry: LegEntry | null | undefined,
+  day: string,
+  now: number
+) {
+  if (!(entry?.day === day && entry.complete)) return false;
+  if ((entry.version ?? 1) !== (LEG_VERSIONS[name] ?? 1)) return false;
+  if (name !== "ledger") return true;
+  return now - entry.at < LEDGER_REFRESH_MS;
 }
 
 /** In-process single flight for starting a leg. */
@@ -1758,7 +2099,7 @@ async function startLeg(
   if (state.flight) return { flight: state.flight };
   const entry = state.doc?.entry ?? null;
   const due =
-    !(entry?.day === day && entry.complete) && now >= (entry?.retryAt ?? 0);
+    !legSettled(name, entry, day, now) && now >= (entry?.retryAt ?? 0);
   state.busy = state.storeDown = false;
   if (!due) return null;
 
@@ -1796,7 +2137,7 @@ async function startLeg(
     state.storeDown = true;
     return null;
   }
-  if (doc.entry?.day === day && doc.entry.complete) {
+  if (legSettled(name, doc.entry, day, now)) {
     state.doc = doc;
     void fillStore.release(name, token);
     return null;
@@ -1897,7 +2238,13 @@ async function startLeg(
     .then(async (result) => {
       clearInterval(renew);
       await saving;
-      const next = nextEntry(previous, result, day, now);
+      const next = nextEntry(
+        previous,
+        result,
+        day,
+        now,
+        LEG_VERSIONS[name] ?? 1
+      );
       // The final write is awaited (off the request path, inside after())
       // before the lease is released, and only lands while my token holds.
       let outcome: WriteResult | "lease_lost" = "lease_lost";
@@ -1920,6 +2267,10 @@ async function startLeg(
         // Not mine any more: drop the local flight and re-read the shared doc.
         local.set(name, { doc: state.doc, readAt: 0 });
       }
+      const dark =
+        name === "vendorBalance"
+          ? (result.value as VendorBalanceHistory | undefined)?.dark
+          : undefined;
       log("wall_series_leg", holder, {
         leg: name,
         outcome:
@@ -1928,11 +2279,13 @@ async function startLeg(
               ? "store_unavailable"
               : "lease_lost"
             : result.complete
-            ? "ok"
+            ? dark
+              ? "dark"
+              : "ok"
             : result.value !== undefined && rowCount(result.value) > 0
             ? `partial:${legOutcome(result.reason, false)}`
             : legOutcome(result.reason, false),
-        error_class: result.reason ?? null,
+        error_class: result.reason ?? dark ?? null,
         duration_ms: Date.now() - started,
         rows: rowCount(result.value),
         served_stale: next.value !== undefined && next.day !== day,
@@ -1948,7 +2301,11 @@ async function startLeg(
 /** Leg freshness for the TV's "data through" line. */
 export function dataStatus(
   entries: (LegEntry | null | undefined)[],
-  filling: number
+  filling: number,
+  /** Ledger mode: the newest renderable ledger day, which is the cost's own
+   * freshness (the leg's read day is not); `usable` false when the ledger was
+   * not read or margin_daily returned no rows. */
+  ledger?: { through: string | null; usable: boolean }
 ) {
   const days = entries
     .filter((e): e is LegEntry => e?.value !== undefined)
@@ -1964,13 +2321,27 @@ export function dataStatus(
         timeZone: "UTC",
       })
     : "—";
+  const short = (day: string) =>
+    new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    });
+  const cost = !ledger
+    ? ""
+    : !ledger.usable
+    ? " · cost ledger unavailable"
+    : ledger.through
+    ? ` · cost through ${short(ledger.through)}`
+    : " · cost ledger: no usable day";
   return {
     through,
-    text: `${label} (UTC)${filling ? ` · ${filling} filling` : ""}`,
+    text: `${label} (UTC)${cost}${filling ? ` · ${filling} filling` : ""}`,
   };
 }
 
-const ALL_LEGS = Array.from(new Set(Object.values(LEGS_FOR).flat()));
+const allLegs = () =>
+  Array.from(new Set(SERIES_NAMES.flatMap((name) => legsFor(name))));
 
 export interface WarmLeg {
   day: string | null;
@@ -1997,7 +2368,7 @@ export async function warmSeries(
   const day = isoDay(utcDay(now));
   const store = sources.store ?? localStore;
   const starts = await Promise.all(
-    ALL_LEGS.map((leg) => ensureLeg(leg, sources, store, day, now, retain))
+    allLegs().map((leg) => ensureLeg(leg, sources, store, day, now, retain))
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
@@ -2006,7 +2377,7 @@ export async function warmSeries(
   ]);
   if (timer) clearTimeout(timer);
   return Object.fromEntries(
-    ALL_LEGS.map((leg) => {
+    allLegs().map((leg) => {
       const state = local.get(leg);
       const entry = state?.doc?.entry;
       return [
@@ -2035,9 +2406,7 @@ export async function seriesPayload(
   const day = isoDay(utcDay(now));
   const store = sources.store ?? localStore;
   const starts = await Promise.all(
-    LEGS_FOR[name].map((leg) =>
-      ensureLeg(leg, sources, store, day, now, retain)
-    )
+    legsFor(name).map((leg) => ensureLeg(leg, sources, store, day, now, retain))
   );
   const flights = starts.flatMap((s) => (s ? [s.flight] : []));
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2074,7 +2443,7 @@ export async function seriesPayload(
     const at = Date.parse(m.retainedSince || wall!.generatedAt);
     if (Number.isFinite(at)) staleUntil = Math.min(staleUntil, at + MAX_STALE);
   }
-  for (const leg of LEGS_FOR[name]) {
+  for (const leg of legsFor(name)) {
     const state = local.get(leg);
     const entry = state?.doc?.entry;
     const running = Boolean(state?.flight || state?.busy);
@@ -2104,26 +2473,47 @@ export async function seriesPayload(
   } else if (wall?.refreshing || wall?.retryableFailures) refreshing = true;
   // A finished partial snapshot is retried in 30s: keep it unsettled so the
   // proxy does not pin the gap (or a retained stat) for its settled TTL.
-  if (name === "health") {
+  // Ledger mode draws settled ledger days only: no live doc, no meter.
+  if (name === "health" && tvCostSource() === "legacy") {
     // Metered live days ride on the health legs: read directly (not a lazily
     // filled leg), bounded by the store wait; any failure is no live days.
     legs.live = await withTimeout(
       sources.live ? sources.live() : Promise.resolve(null),
       COLD_STORE_WAIT
     ).catch(() => null);
+    // The margin meter's hourly row is the Variable margin headline; read
+    // directly for the same reason (hourly, not a per-day leg).
+    legs.meter = await withTimeout(
+      sources.meter ? sources.meter() : Promise.resolve(null),
+      COLD_STORE_WAIT
+    ).catch(() => null);
+    // The proxy must expire a meter headline at the same instant as the
+    // renderer, even when its historical legs remain usable for 24 hours.
+    const meterExpiry = freshMeterExpiry(legs.meter, now);
+    if (meterExpiry != null) staleUntil = Math.min(staleUntil, meterExpiry);
   }
   const frames = assembleSeries(name, legs, wall, now);
   let status: SeriesPayload["status"] = null;
   if (name === "headline") {
     const states = await Promise.all(
-      ALL_LEGS.map((leg) => legState(leg, store, now.getTime()))
+      allLegs().map((leg) => legState(leg, store, now.getTime()))
     );
     const filling = states.filter(
       (s) => s.doc?.entry?.value === undefined && (s.flight || s.busy)
     ).length;
+    const ledgerValue =
+      tvCostSource() === "ledger"
+        ? (local.get("ledger")?.doc?.entry?.value as LedgerHistory | undefined)
+        : null;
     status = dataStatus(
       states.map((s) => s.doc?.entry),
-      filling
+      filling,
+      ledgerValue === null
+        ? undefined
+        : {
+            through: ledgerThrough(ledgerValue),
+            usable: usableLedger(ledgerValue) !== undefined,
+          }
     );
     // The TV's one freshness line (no diagnostics table on the wall); the
     // rollup detail below stays in the API's status and gaps.

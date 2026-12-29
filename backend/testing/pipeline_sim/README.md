@@ -75,6 +75,22 @@ fixture is absent here, so this is a minimal virtual-time equivalent.
 | `stale_finalize_targets` | Merged targets complete, deleted targets are excluded, and no paid call lands after the fence; duplicates never double-spend |
 | `privacy_blocked_users` | 409 at admission or purge mid-flight; no paid calls after the fence; reported under `sim.upload_status`/`excluded_uploads` |
 | `summary_behind_transcription` | Shared `sync_executor` breaches the first-summary deadline; an isolated summary pool passes |
+| `backlog_flood_fresh_latency` | A 22x-hourly settled flood leaves held fresh p50/p90 within 10% of baseline; unmetered FIFO release delays p90 by more than 2x |
+
+`backlog_flood.py` owns the flood fixture and its named projection model. Sixty steady owners
+produce 360 fresh units/hour; thirty owners inject 7,920 old, already-transcribed units at the same
+virtual instant (22x steady hourly volume). Ten flooded owners also upload fresh work. The stored
+classes include 396 Parakeet and 7,524 provider catch-up rows. Admission is real; the backlog's
+post-STT result rows are installed directly and make no paid calls. Fresh rows use the real provider
+stage and its owner-local merge wake. The scenario compares each arm with the same seed and scheduler
+without a flood, and its verdict replaces the whole-fleet gate because held provider rows deliberately
+remain incomplete. It reports fresh capture-to-projection p50/p90, baseline ratios, backlog rows/min,
+and the peak fresh share unprojected in the real closed 10–20-minute commit window (sampled each
+virtual minute). The named `release='gated'` input is
+reserved for step 4; it must not be implemented by relabeling the unmetered rollback. Run the two
+projection queue shapes with `owner_drain_first_turn_seconds=15` and `0`. The deterministic fixture is
+`tests/unit/fixtures/pipeline_sim_goldens/backlog_flood/fresh_latency.json`; update it through
+`PIPELINE_GOLDEN_UPDATE=1 python -m pytest tests/unit/test_pipeline_sim_backlog_flood.py`.
 
 ## Limits
 
@@ -85,6 +101,24 @@ fixture is absent here, so this is a minimal virtual-time equivalent.
 - Real projection (`Projector`), enrichment and LLM summaries are not run.
 - Recovery provider latency is paid before the synchronous `recover()` call, so `running` has zero
   duration.
+
+## New audio behind catch-up audio (`new-audio-wait`)
+
+```bash
+python -m testing.pipeline_sim new-audio-wait                     # experiment off, then on
+python -m testing.pipeline_sim new-audio-wait --param gpu_seconds_per_unit=20 --param pause_units=10
+```
+
+`new_audio_wait.py` runs one seeded workload twice on the real `admit`, `Scheduler` and `Pump`: sixty owners
+each hold a stock of day-old uploads, thirty owners keep uploading audio that is a minute or two old in the
+`backfill` lane (as production files a phone's upload without capture proof), and the fleet is smaller than
+both together. The arms differ only in experiment `fresh_class_for_new_audio`. It reports the wait from
+admission to the first time a worker takes the unit, how many units of each group a worker reached, and the
+class each row ended with. The whole-fleet gate does not apply. `tests/unit/test_pipeline_sim_new_audio_wait.py`
+pins that the wait of new audio falls by more than ten times, that the two arms serve the same amount of work
+to within one worker pass (8 units; the experiment reorders, it adds no capacity), that promotion pauses when
+new audio alone exceeds the fleet, and that the off arm ignores an `OMI_RELIABILITY_EXPERIMENTS` value left in
+the environment (the simulator's default flags clear it; an arm turns an experiment on through its own flags).
 
 ## Owner-chain projection throughput (`projection-drain`)
 

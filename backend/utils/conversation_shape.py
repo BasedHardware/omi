@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
+from utils.capture_day_mark import mark_capture_day
 from utils.conversation_shape_fields import payload_field as _field, bucket_le, segment_count, speech_seconds
 from utils.metrics import (
     CONVERSATION_DURATION_BUCKETS,
@@ -99,6 +100,12 @@ def observe_completed_conversation_shape(uid: str, payload: object) -> None:
         # (lifecycle.request_finalization, intent.created). A second increment
         # here would give one counter two meanings.
         record_product_event('conversation_created', uid=uid, source=event_source, outcome='ok')
+        mark_capture_day(
+            uid,
+            source=source,
+            captured_at=_as_datetime(_field(payload, 'started_at')) or _as_datetime(_field(payload, 'finished_at')),
+            discarded=_field(payload, 'discarded') is True,
+        )
         if source == 'sync':
             duration_le = bucket_le(duration if duration is not None else 0.0, CONVERSATION_DURATION_BUCKETS)
             speech_le = bucket_le(max(0.0, speech), CONVERSATION_DURATION_BUCKETS)

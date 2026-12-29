@@ -2,6 +2,9 @@
 # Export provider secrets for harness shell preflight (safe parse — never `source` the file).
 # Child processes receive a fully-formed env from the harness (OMI_HARNESS_INSTANCE set);
 # they do not load backend/.env or stage files on disk.
+# A Stripe read key is for `make dev-stripe-prices` alone (dev-stripe-prices.sh takes it before sourcing
+# this file); nothing else a wrapper starts may inherit it.
+unset OMI_LOCAL_STRIPE_PRICE_READ_KEY
 _repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 _stage="${OMI_ENV_STAGE:-}"
 if [ -z "$_stage" ] && [ "${PROVIDER_MODE:-}" = "offline" ]; then
@@ -26,7 +29,7 @@ case "$_stage" in
     ;;
 esac
 
-_ALLOWED_KEYS=" PROVIDER_MODE OPENAI_API_KEY DEEPGRAM_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY "
+_ALLOWED_KEYS=" PROVIDER_MODE OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY "
 
 _load_allowed_secrets() {
   local file="$1"

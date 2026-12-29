@@ -629,6 +629,42 @@ final class MemoryBankConnectorTests: XCTestCase {
     XCTAssertTrue(config.contains("other-tool:"))
   }
 
+  func testHermesConnectMatchesTheIndentationOfOtherServers() throws {
+    let other = "    github:\n        command: gh-mcp\n        env:\n            TOKEN: t\n"
+    let hermes = try writeHermesInstall(config: "mcp_servers:\n" + other + "model: test\n")
+    let url = hermes.appendingPathComponent("config.yaml")
+    _ = try MemoryBankConnector.connect(.hermes, key: "test-key")
+    let config = try String(contentsOf: url, encoding: .utf8)
+    XCTAssertTrue(config.contains("\n    omi-memory:\n      command: npx\n"), config)
+    XCTAssertTrue(config.contains("\n" + other + "model: test\n"), config)
+    XCTAssertEqual(
+      try String(contentsOf: hermes.appendingPathComponent("config.yaml.omi-backup"), encoding: .utf8),
+      "mcp_servers:\n" + other + "model: test\n")
+
+    XCTAssertEqual(try MemoryBankConnector.connect(.hermes, key: "test-key"), "Hermes is already connected.")
+    XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), config)
+  }
+
+  func testHermesConnectRepairsAnEntryThatSwallowedItsNeighbours() throws {
+    let other = "    github:\n        command: gh-mcp\n"
+    let hermes = try writeHermesInstall(
+      config: "mcp_servers:\n  omi-memory:\n    command: npx\n    args: [\"old\"]\n" + other)
+    _ = try MemoryBankConnector.connect(.hermes, key: "test-key")
+    let config = try String(contentsOf: hermes.appendingPathComponent("config.yaml"), encoding: .utf8)
+    XCTAssertTrue(config.contains("mcp_servers:\n    omi-memory:\n"), config)
+    XCTAssertTrue(config.contains(other), config)
+    XCTAssertFalse(config.contains("\"old\""), config)
+  }
+
+  func testHermesConnectLeavesAnUnreadableConfigAlone() throws {
+    let hermes = try writeHermesInstall()
+    let url = hermes.appendingPathComponent("config.yaml")
+    let bytes = Data([0x61, 0xff, 0xfe, 0x0a])
+    try bytes.write(to: url)
+    XCTAssertThrowsError(try MemoryBankConnector.connect(.hermes, key: "test-key"))
+    XCTAssertEqual(try Data(contentsOf: url), bytes)
+  }
+
   func testHermesConnectAlwaysWritesSoulNotAgentsFallback() throws {
     let hermes = try writeHermesInstall()
     try "legacy agents prompt".write(

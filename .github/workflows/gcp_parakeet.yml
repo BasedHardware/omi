@@ -31,7 +31,9 @@ on:
 # ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
 # Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-gke-parakeet-{0}', github.event.inputs.environment) }}
+  # Per-surface prod locks (David, 2026-12-02): Parakeet writes only its own release, so prod serializes on
+  # deploy-gke-parakeet-prod, not prod-train; the ramp controller still holds while it runs.
+  group: ${{ format('deploy-gke-parakeet-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
@@ -105,7 +107,8 @@ jobs:
 
       - name: Deploy Parakeet to GKE cluster using Helm
         run: |
-          helm -n ${{ vars.ENV }}-omi-backend upgrade --install ${{ vars.ENV }}-omi-${{ env.SERVICE }} ./backend/charts/${{ env.SERVICE }} -f ./backend/charts/${{ env.SERVICE }}/${{ vars.ENV }}_omi_${{ env.SERVICE }}_values.yaml --set-string "image.tag=${GITHUB_SHA::7}"
+          CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
+          helm -n ${{ vars.ENV }}-omi-backend upgrade --install ${{ vars.ENV }}-omi-${{ env.SERVICE }} ./backend/charts/${{ env.SERVICE }} -f ./backend/charts/${{ env.SERVICE }}/${{ vars.ENV }}_omi_${{ env.SERVICE }}_values.yaml --set-string "image.tag=${GITHUB_SHA::7}" --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT"
 
       - name: Verify rollout
         run: |

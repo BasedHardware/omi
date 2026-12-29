@@ -64,6 +64,10 @@ grafana:
   # Use the supported synchronous installer (also exercised in local13 QA).
   env:
     GF_PLUGINS_PREINSTALL_SYNC: yesoreyeram-infinity-datasource@4.1.1
+    # 2026-11-13: Go soft memory limit at ~85% of the container limit below, so the
+    # runtime collects garbage hard before the kernel OOM-kills the pod (Grafana's
+    # working set bursts to 1.0-2.0Gi when several dashboard loads overlap).
+    GOMEMLIMIT: 3400MiB
   # Grafana 13 refuses to start with the default [rendering] renderer_token in
   # production (2026-10-16 crash loop). Secret grafana-renderer-token is created
   # out of band; the renderer reads the same value as AUTH_TOKEN.
@@ -145,13 +149,18 @@ grafana:
   # Grafana 13 was OOMKilled at 1Gi three times on 2026-10-16 (15:18, 15:19,
   # 15:51Z), each at the end of an internet scanner burst (~300 unauthenticated
   # .env/secrets probes in ~70s) while steady-state working set stays ~260-510Mi.
+  # 2026-11-12 09:02Z it was OOM-killed again at 2Gi (peak 2048Mi; ~220-490Mi
+  # otherwise, +140Mi per full Omi TV load, bursts to ~1.2Gi at 02:51Z 11-13).
+  # David 2026-11-13: raise to 4Gi alongside the Omi TV refresh cut; the request
+  # is unchanged, so scheduling is unaffected (Prometheus request 8Gi, limit 14Gi
+  # on the 28.9Gi monitoring nodes).
   resources:
     requests:
       cpu: 250m
       memory: 384Mi
     limits:
       cpu: "1"
-      memory: 2Gi
+      memory: 4Gi
   serviceAccount:
     create: true
     annotations:
@@ -262,10 +271,9 @@ prometheusOperator:
 
 prometheus:
   enabled: true
-  # Stage 1: keep query traffic on the existing history while replica 1 warms.
-  # Chart 75.15.1 has no Service selector override; extraManifests below owns
-  # the SAME Service identity. Restore the native Service in a separate change
-  # only after >=7d continuous history and per-replica active-query parity.
+  # Stage 2 (SCA-11346): Release accepted matching scrape target counts and
+  # healthy rules on both replicas. Replica 1 held 8.73 days vs 5.73 on replica 0.
+  # Keep the query and self-monitor Services separate in extraManifests.
   service:
     enabled: false
   podDisruptionBudget:
@@ -364,6 +372,8 @@ prometheus:
             namespaces:
               names: [prod-omi-backend]
         relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_service_name]
+            target_label: service_name
           - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
             regex: batch-pipeline-worker
             action: keep
@@ -387,6 +397,8 @@ prometheus:
             namespaces:
               names: [prod-omi-backend]
         relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_service_name]
+            target_label: service_name
           - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
             regex: record-seal-worker
             action: keep
@@ -398,27 +410,6 @@ prometheus:
             action: keep
           - source_labels: [__meta_kubernetes_namespace]
             target_label: namespace
-          - source_labels: [__meta_kubernetes_pod_name]
-            target_label: pod
-      # Additional scrape configs for Deepgram Engine metrics
-      - job_name: "dg_engine_metrics"
-        scrape_interval: "2s"
-        kubernetes_sd_configs:
-          - role: endpoints
-            namespaces:
-              names:
-                - "prod-omi-dg-self-hosted"
-        relabel_configs:
-          - source_labels: [__meta_kubernetes_service_name]
-            regex: "(.*)-metrics"
-            action: keep
-          - source_labels: [__meta_kubernetes_endpoint_port_name]
-            regex: "metrics"
-            action: keep
-          - source_labels: [__meta_kubernetes_namespace]
-            target_label: namespace
-          - source_labels: [__meta_kubernetes_service_name]
-            target_label: service
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
       - job_name: gpu-metrics
@@ -444,6 +435,8 @@ prometheus:
         kubernetes_sd_configs:
         - role: pod
         relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_service_name]
+            target_label: service_name
           - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
             action: keep
             regex: "true"
@@ -476,6 +469,8 @@ prometheus:
         kubernetes_sd_configs:
         - role: pod
         relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_service_name]
+            target_label: service_name
           - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
             action: keep
             regex: "true"
@@ -633,13 +628,29 @@ kube-state-metrics:
   enabled: true
   metricLabelsAllowlist:
     - namespaces=[{{ .Release.Namespace }}],deployments=[app]
+  # 2026-11-07: as a BestEffort pod on a monitoring-pool node at 99% CPU requests, KSM was
+  # CPU-starved, timed out its 5 s /livez probe and restarted 1,711 times from ~11-05 17Z. Most
+  # scrapes then returned 0 samples, which blinded every kube_* consumer (the backend-listen HPA
+  # custom metric, capacity alerts, the margin meter's GKE node-hours). A CPU request gives it a
+  # guaranteed share (working set peaks ~120 MiB); the probe slack keeps a slow /metrics write
+  # from looking like a dead process. Alert: omi-kube-state-metrics-empty (alerts/resilience.json).
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      memory: 512Mi
+  livenessProbe:
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 10
+    failureThreshold: 6
 
 nodeExporter:
   enabled: true
 
-# Temporary warm-up pin. Helm matches kind/name/namespace, so moving the native
-# Service into extraManifests preserves its ClusterIP and both consumer URLs.
-# Stage 2 removes both temporary Services AND restores prometheus.service.enabled: true.
+# Preserve the query ClusterIP and both consumer URLs. Both Services select
+# ready replicas, but only the self-monitor Service should be scraped.
 extraManifests:
   prometheusWarmupService: |
     apiVersion: v1
@@ -649,7 +660,6 @@ extraManifests:
       namespace: {{ template "kube-prometheus-stack.namespace" . }}
       labels:
         app: {{ template "kube-prometheus-stack.name" . }}-prometheus
-        # Query routing is pinned; self-scrapes use the unpinned Service below.
         self-monitor: "false"
         {{- include "kube-prometheus-stack.labels" . | nindent 4 }}
     spec:
@@ -667,7 +677,6 @@ extraManifests:
       selector:
         app.kubernetes.io/name: prometheus
         operator.prometheus.io/name: {{ template "kube-prometheus-stack.prometheus.crname" . }}
-        statefulset.kubernetes.io/pod-name: prometheus-prod-omi-kube-prometheus-s-prometheus-0
 
   prometheusSelfMonitorService: |
     apiVersion: v1
@@ -693,3 +702,104 @@ extraManifests:
       selector:
         app.kubernetes.io/name: prometheus
         operator.prometheus.io/name: {{ template "kube-prometheus-stack.prometheus.crname" . }}
+
+# Self-adjusting batch L4 floor (SCA-5987; David, anx event:ev-879da04e1736ae72d5ec).
+# These rules record series only and change no alert. The adapter's
+# omi_batch_pipeline_scheduled_floor_replicas reads the last series here and falls back to
+# the static 10 / 6 schedule while it is absent or older than 15 m.
+# Rollback: remove this entry and dispatch gcp_cloud_run_metrics_egress.yml again. The floor
+# is static again within 15 m, with no adapter, HPA or pod change.
+#
+# [7d] is an upper bound. Prometheus drops blocks at 80 GB before its 10 d retention: the
+# replica the adapter reads held 5.0 days on 2026-12-22. A shorter window only moves
+# the p95 or, below the sample minimum, returns the static floor.
+additionalPrometheusRulesMap:
+  omi-batch-gpu-auto-floor:
+    groups:
+      # Rules in a group run in order, so each floor reads this evaluation's demand.
+      - name: omi.batch.gpu_auto_floor
+        # The sample minimum below counts these 5 m evaluations.
+        interval: 5m
+        rules:
+          # HPA demand in L4 workers: the GPU-stage HPA signal over its 0.56 target. It is the
+          # signal itself, not workers Ready, so it moves with load and GPU efficiency and not
+          # with the floor. The adapter's blind fallback (all pods busy) is left out: an
+          # unmeasured interval records nothing instead of a full fleet.
+          - record: omi:batch_gpu_demand_replicas:5m
+            expr: |-
+              sum(
+                (
+                  sum by (namespace) (
+                    max by (namespace, pod) (
+                      (
+                        sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"vad|asr|diarize"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"vad|asr|diarize"}) < 60)))
+                        * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage="worker_flight"}) < 60)))
+                        / clamp_min(sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"worker_flight|worker_flight_deep"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"worker_flight|worker_flight_deep"}) < 60))), 1e-9)
+                        >= 0.66 * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage="worker_flight"}) < 60)))
+                      )
+                      or
+                      0.66 * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage="worker_flight"}) < 60)))
+                    )
+                    and on (namespace, pod)
+                    (
+                      (up{namespace="prod-omi-backend",job="batch-pipeline-worker-metrics"} == 1)
+                      and (time() - timestamp(up{namespace="prod-omi-backend",job="batch-pipeline-worker-metrics"}) < 60)
+                    )
+                  )
+                  and on (namespace)
+                  (
+                    sum by (namespace) (
+                      (rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"vad|asr|diarize"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"vad|asr|diarize"}) < 60))
+                      and on (namespace, pod) (
+                        (up{namespace="prod-omi-backend",job="batch-pipeline-worker-metrics"} == 1)
+                        and (time() - timestamp(up{namespace="prod-omi-backend",job="batch-pipeline-worker-metrics"}) < 60)
+                      )
+                    )
+                    >= 0.05 * sum by (namespace) (
+                      (rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"worker_flight|worker_flight_deep"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"worker_flight|worker_flight_deep"}) < 60))
+                      and on (namespace, pod) (
+                        (up{namespace="prod-omi-backend",job="batch-pipeline-worker-metrics"} == 1)
+                        and (time() - timestamp(up{namespace="prod-omi-backend",job="batch-pipeline-worker-metrics"}) < 60)
+                      )
+                    )
+                  )
+                )
+              ) / 0.56 >= 0
+          # Weekday US day: Mon-Fri 08:00Z to Tue-Sat 04:00Z, the adapter's static schedule.
+          - record: omi:batch_gpu_demand_replicas_peak:5m
+            expr: |-
+              omi:batch_gpu_demand_replicas:5m
+              and on() (
+                (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
+                + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
+              ) == 1
+          - record: omi:batch_gpu_demand_replicas_offpeak:5m
+            expr: |-
+              omi:batch_gpu_demand_replicas:5m
+              and on() (
+                (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
+                + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
+              ) == 0
+          # p95 of the retained window, inside the approved clamp. No extra headroom: the 0.56
+          # target already leaves each worker 44% idle at this demand. Under 288 samples
+          # (24 h of that schedule half) the static floor holds. 288 off-peak samples cannot come
+          # from weeknights alone (20 h a week), so a floor for the weekend has always seen one.
+          - record: omi:batch_gpu_auto_floor_peak
+            expr: |-
+              clamp(ceil(quantile_over_time(0.95, omi:batch_gpu_demand_replicas_peak:5m[7d])), 4, 14)
+              and count_over_time(omi:batch_gpu_demand_replicas_peak:5m[7d]) >= 288
+              or vector(10)
+          - record: omi:batch_gpu_auto_floor_offpeak
+            expr: |-
+              clamp(ceil(quantile_over_time(0.95, omi:batch_gpu_demand_replicas_offpeak:5m[7d])), 3, 8)
+              and count_over_time(omi:batch_gpu_demand_replicas_offpeak:5m[7d]) >= 288
+              or vector(6)
+          # The one series the adapter reads.
+          - record: omi:batch_gpu_auto_floor_replicas
+            expr: |-
+              omi:batch_gpu_auto_floor_peak
+              and on() (
+                (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
+                + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
+              ) == 1
+              or omi:batch_gpu_auto_floor_offpeak
