@@ -2,6 +2,7 @@
 package recordaudio
 
 import (
+	"bytes"
 	"errors"
 	"math"
 )
@@ -19,9 +20,10 @@ var ErrInvalid = errors.New("invalid retained record")
 // Tail holds the snapshot and fresh barrier clocks, in Unix seconds.
 // Missing raw packs require the partial coordinator. Never publish across one.
 type Tail struct {
-	Snapshot float64 `json:"snapshot"`
-	Current  float64 `json:"current"`
-	RawGap   bool    `json:"raw_gap"`
+	Snapshot      float64 `json:"snapshot"`
+	Current       float64 `json:"current"`
+	StrictOverlap bool    `json:"strict_overlap"`
+	RawGap        bool    `json:"raw_gap"`
 }
 
 func (t Tail) valid(end float64) bool {
@@ -29,6 +31,8 @@ func (t Tail) valid(end float64) bool {
 }
 
 type assembler struct {
+	strict                bool
+	prior                 []byte
 	origin, start, end    float64
 	previous, refs, units int
 	pcm                   []byte
@@ -66,6 +70,9 @@ func (a *assembler) add(stamp float64, pcm []byte) error {
 			return ErrInvalid
 		}
 		if overlap > 0 {
+			if a.strict && (overlap > extent || !bytes.Equal(pcm[:2*overlap], a.prior[len(a.prior)-2*overlap:])) {
+				return ErrInvalid
+			}
 			if overlap >= extent {
 				return nil
 			}
@@ -77,6 +84,10 @@ func (a *assembler) add(stamp float64, pcm []byte) error {
 				return err
 			}
 		}
+	}
+	if a.strict {
+		a.prior = pcm
+		extent = len(pcm) / 2
 	}
 	return a.appendObject(capture, pcm, extent)
 }

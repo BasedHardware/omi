@@ -133,6 +133,7 @@ func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 			"version":               1,
 			"native_record":         s.nativeRecord,
 			"declared_server_batch": s.nativeRecord,
+			"retained_record":       s.nativeRecord && s.walkRecord != nil,
 		})
 	}))
 	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {

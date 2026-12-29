@@ -138,6 +138,7 @@ type Chunk struct {
 
 // Session tracks the publication state of a group of captured chunks.
 type Session struct {
+	IncompleteRecord    bool // Retained multi-part admission still lacks at least one result.
 	UID                 string
 	ID                  string
 	ConversationID      string
@@ -252,6 +253,7 @@ const CaptureGap = 2 * time.Minute
 // Metadata carries edge facts needed by compute and conversation publication.
 // The owner comes exclusively from the tenant scope.
 type Metadata struct {
+	RetainedRecord    bool         `json:"retained_record,omitempty"`
 	JournalGeneration *int64       `json:"journal_generation,omitempty"`
 	HoldContent       string       `json:"hold_content,omitempty"`
 	HoldPeriod        string       `json:"hold_period,omitempty"`
@@ -296,7 +298,7 @@ const ResendFinal = "second_error"
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
 func (m Metadata) StoreOnly() bool {
-	return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != ""
+	return m.RetainedRecord || m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != ""
 }
 
 // Geolocation mirrors backend/models/geolocation.py after Python validated and resolved it.

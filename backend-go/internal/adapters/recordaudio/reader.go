@@ -8,7 +8,7 @@ type Walk func(context.Context, string, string, func(float64, []byte) error) err
 
 // Read emits ordered units and validates the final tail.
 func Read(ctx context.Context, walk Walk, uid, id string, tail Tail, emit func(float64, []byte) error) error {
-	a := assembler{emit: emit}
+	a := assembler{emit: emit, strict: tail.StrictOverlap}
 	if walk == nil || tail.RawGap {
 		return ErrInvalid
 	}

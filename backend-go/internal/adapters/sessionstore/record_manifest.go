@@ -45,8 +45,21 @@ func validateRecord(kind session.Kind, details session.UploadDetails, chunks []s
 // compute drained publishes at once.
 func publishDue(now time.Time, row session.Session) bool {
 	// Quiet time is not evidence of a complete native manifest.
-	if row.Kind == session.NativeRecord && len(row.RecordRanges) > 1 && !row.Drained {
+	if row.IncompleteRecord {
 		return false
 	}
 	return rules.Publish(now, row.DirtySince, row.LastResultAt, row.Finish != nil, row.Drained).Due
 }
+
+// Preserve legacy incremental publication. A direct multi-piece recording
+// cannot flush until every bound part has a successful settlement.
+const incompleteRecord = `CASE WHEN s.kind='native_record' AND jsonb_array_length(s.record_ranges)>1
+ THEN EXISTS (SELECT FROM session_chunks part WHERE part.uid=s.uid AND part.session_id=s.session_id
+ AND part.metadata ? 'retained_record') AND NOT (` + allReplaced + `) ELSE false END`
+
+// Once a retained upload has exhausted compute with a failed part, none of
+// its dirty siblings can publish. Return the whole handle for the existing
+// failed-record handback rather than waiting for an impossible flush.
+const failedRecord = `EXISTS (SELECT FROM c part WHERE part.uid=$1 AND part.kind='native_record'
+ AND part.metadata ? 'retained_record' AND part.state='failed')
+ AND NOT EXISTS (SELECT FROM c part WHERE part.uid=$1 AND part.state IN ('pending','reserved'))`

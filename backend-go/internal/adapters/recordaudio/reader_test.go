@@ -93,3 +93,20 @@ func TestLimits(t *testing.T) {
 		t.Fatal("partial")
 	}
 }
+
+func TestStrictOverlap(t *testing.T) {
+	for _, tc := range []struct {
+		pcm []byte
+		ok  bool
+	}{
+		{[]byte{1, 0}, false}, {[]byte{1, 0, 3, 0}, false}, {[]byte{1, 0, 2, 0, 3, 0}, true},
+	} {
+		a := assembler{strict: true}
+		if err := a.add(1, []byte{1, 0, 2, 0}); err != nil {
+			t.Fatal(err)
+		}
+		if (a.add(1, tc.pcm) == nil) != tc.ok {
+			t.Fatal(tc)
+		}
+	}
+}

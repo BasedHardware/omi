@@ -306,12 +306,22 @@ func (s Intake) AdmitRecord(ctx context.Context, uid string, d UploadDetails, re
 			var chunks []Chunk
 			for audio, readErr := range read {
 				if readErr != nil {
-					return readErr
+					return errors.Join(ErrInvalid, readErr)
 				}
 				i := len(chunks)
 				if i >= len(d.Keys) {
 					return ErrRecordManifestKey
 				}
+				var meta Metadata
+				if json.Unmarshal(audio.Metadata, &meta) != nil {
+					return ErrInvalid
+				}
+				meta.RetainedRecord = true
+				encoded, encodeErr := json.Marshal(meta)
+				if encodeErr != nil {
+					return ErrInvalid
+				}
+				audio.Metadata = encoded
 				part, _, err := prepareUpload(uid, []Audio{audio}, nil)
 				if err != nil {
 					return err
@@ -320,7 +330,7 @@ func (s Intake) AdmitRecord(ctx context.Context, uid string, d UploadDetails, re
 					return ErrRecordManifestKey
 				}
 				if err = s.stage(ctx, a, &part[0], audio.Bytes); err != nil {
-					return err
+					return errors.Join(ErrInvalid, err)
 				}
 				chunks = append(chunks, part[0])
 			}

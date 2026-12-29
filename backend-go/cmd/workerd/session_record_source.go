@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"net/http"
+	"os/exec"
 	"slices"
 
 	gcs "google.golang.org/api/storage/v1"
@@ -29,7 +30,7 @@ type recordSource struct {
 func (s sessionConfig) recordReader(objects *gcs.ObjectsService, docs *docstore.Store, codec *crypt.Codec) recordaudio.Walk {
 	c := playbackworker.Chunks{Objects: objects, Docs: docs, Codec: codec, Regional: s.regional}
 	primary, derived := s.primary, s.derived
-	if primary == "" {
+	if _, err := exec.LookPath("ffmpeg"); primary == "" || opusdec.Version() == "" || err != nil {
 		return nil
 	}
 	buckets := []string{primary}
