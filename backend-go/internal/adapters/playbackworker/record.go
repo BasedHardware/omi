@@ -40,7 +40,7 @@ func matchesCount(raw string, n int) bool {
 		return true
 	}
 	count, err := strconv.ParseUint(raw, 10, 64)
-	return err == nil && count == uint64(n)
+	return err == nil && n >= 0 && count == uint64(n)
 }
 
 func validSequence(data []byte, expected string) bool {
@@ -95,6 +95,10 @@ func (s Chunks) recordPCM(ctx context.Context, c chunk, data []byte) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
+	return recordFragment(c, pcm)
+}
+
+func recordFragment(c chunk, pcm []byte) ([]byte, error) {
 	if c.raw || c.frames != nil {
 		if c.offset < 0 || c.count <= 0 || c.offset+c.count > len(pcm)/2 {
 			return nil, pb.ErrInvalid

@@ -308,31 +308,11 @@ func (s Intake) AdmitRecord(ctx context.Context, uid string, d UploadDetails, re
 				if readErr != nil {
 					return errors.Join(ErrInvalid, readErr)
 				}
-				i := len(chunks)
-				if i >= len(d.Keys) {
-					return ErrRecordManifestKey
+				part, stageErr := s.stageRecordPart(ctx, a, d, len(chunks), audio)
+				if stageErr != nil {
+					return stageErr
 				}
-				var meta Metadata
-				if json.Unmarshal(audio.Metadata, &meta) != nil {
-					return ErrInvalid
-				}
-				meta.RetainedRecord = true
-				encoded, encodeErr := json.Marshal(meta)
-				if encodeErr != nil {
-					return ErrInvalid
-				}
-				audio.Metadata = encoded
-				part, _, err := prepareUpload(uid, []Audio{audio}, nil)
-				if err != nil {
-					return err
-				}
-				if part[0].Key != d.Keys[i] || part[0].CaptureStart != d.RecordRanges[i].Start {
-					return ErrRecordManifestKey
-				}
-				if err = s.stage(ctx, a, &part[0], audio.Bytes); err != nil {
-					return errors.Join(ErrInvalid, err)
-				}
-				chunks = append(chunks, part[0])
+				chunks = append(chunks, part)
 			}
 			if len(chunks) != len(d.Keys) {
 				return ErrRecordManifestKey
@@ -343,4 +323,31 @@ func (s Intake) AdmitRecord(ctx context.Context, uid string, d UploadDetails, re
 		})
 	})
 	return receipt, err
+}
+
+func (s Intake) stageRecordPart(ctx context.Context, a queue.Admitting, d UploadDetails, i int, audio Audio) (Chunk, error) {
+	if i >= len(d.Keys) {
+		return Chunk{}, ErrRecordManifestKey
+	}
+	var meta Metadata
+	if json.Unmarshal(audio.Metadata, &meta) != nil {
+		return Chunk{}, ErrInvalid
+	}
+	meta.RetainedRecord = true
+	encoded, err := json.Marshal(meta)
+	if err != nil {
+		return Chunk{}, ErrInvalid
+	}
+	audio.Metadata = encoded
+	part, _, err := prepareUpload(a.Tenant(), []Audio{audio}, nil)
+	if err != nil {
+		return Chunk{}, err
+	}
+	if part[0].Key != d.Keys[i] || part[0].CaptureStart != d.RecordRanges[i].Start {
+		return Chunk{}, ErrRecordManifestKey
+	}
+	if err = s.stage(ctx, a, &part[0], audio.Bytes); err != nil {
+		return Chunk{}, errors.Join(ErrInvalid, err)
+	}
+	return part[0], nil
 }

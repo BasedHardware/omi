@@ -27,7 +27,7 @@ type recordSource struct {
 	Prepare  bool             `json:"prepare"`
 }
 
-func (s sessionConfig) recordReader(objects *gcs.ObjectsService, docs *docstore.Store, codec *crypt.Codec) recordaudio.Walk {
+func (s *sessionConfig) recordReader(objects *gcs.ObjectsService, docs *docstore.Store, codec *crypt.Codec) recordaudio.Walk {
 	c := playbackworker.Chunks{Objects: objects, Docs: docs, Codec: codec, Regional: s.regional}
 	primary, derived := s.primary, s.derived
 	if _, err := exec.LookPath("ffmpeg"); primary == "" || opusdec.Version() == "" || err != nil {
@@ -52,7 +52,7 @@ func recordWAV(pcm []byte) []byte {
 	copy(b[8:], "WAVEfmt ")
 	copy(b[36:], "data")
 	for i, v := range map[int]int{4: len(b) - 8, 16: 16, 20: 65537, 24: 16000, 28: 32000, 32: 16<<16 | 2, 40: len(pcm)} {
-		binary.LittleEndian.PutUint32(b[i:], uint32(v))
+		binary.LittleEndian.PutUint32(b[i:], uint32(v&0xffffffff))
 	}
 	copy(b[44:], pcm)
 	return b

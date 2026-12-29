@@ -62,6 +62,12 @@ def entries():
             base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},
         ),
         DriverEntry(
+            'utils.batch_pipeline.go_native_record._wal_bundles',
+            domains={'namespace': namespaces},
+            base={'uid': 'synthetic-owner', 'cid': 'conv-1'},
+            neutrals={'transaction': (None, 'transaction binding only')},
+        ),
+        DriverEntry(
             'utils.batch_pipeline.record_wal_cleanup._due',
             domains={'namespace': namespaces},
             neutrals={'now': (2000000000.0, 'single-field cleanup deadline only')},

@@ -563,17 +563,21 @@ def _claim_authority(tx, uid, cid, generation):
     return snapshots
 
 
-def _wal_ready(tx, uid, cid, revision, generation):
+def _wal_bundles(client, namespace, transaction, uid, cid):
     from database.record_wal_handoff import BUNDLE_KIND, intake_collection
 
     query = (
-        intake_collection(tx.client, tx.namespace)
+        intake_collection(client, namespace)
         .where('owner_id', '==', uid)
         .where('conversation_id', '==', cid)
         .where('kind', '==', BUNDLE_KIND)
         .limit(129)
     )
-    bundles = [doc.to_dict() for doc in query.stream(transaction=tx.transaction)]
+    return [doc.to_dict() for doc in query.stream(transaction=transaction)]
+
+
+def _wal_ready(tx, uid, cid, revision, generation):
+    bundles = _wal_bundles(tx.client, tx.namespace, tx.transaction, uid, cid)
     return 0 < len(bundles) <= 128 and all(
         bundle.get('state') in ('accepted', 'settled')
         and bundle.get('privacy_generation') == generation

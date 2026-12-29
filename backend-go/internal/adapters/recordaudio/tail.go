@@ -64,27 +64,32 @@ func (a *assembler) add(stamp float64, pcm []byte) error {
 	}
 	capture := a.origin + math.RoundToEven((stamp-a.origin)*rate)/rate
 	extent := len(pcm) / 2
-	if a.previous != 0 {
-		overlap := int(math.RoundToEven((a.end - capture) * rate))
-		if overlap > a.previous {
+	if a.previous == 0 {
+		return a.accept(capture, pcm, extent)
+	}
+	overlap := int(math.RoundToEven((a.end - capture) * rate))
+	if overlap > a.previous {
+		return ErrInvalid
+	}
+	if overlap > 0 {
+		if a.strict && (overlap > extent || !bytes.Equal(pcm[:2*overlap], a.prior[len(a.prior)-2*overlap:])) {
 			return ErrInvalid
 		}
-		if overlap > 0 {
-			if a.strict && (overlap > extent || !bytes.Equal(pcm[:2*overlap], a.prior[len(a.prior)-2*overlap:])) {
-				return ErrInvalid
-			}
-			if overlap >= extent {
-				return nil
-			}
-			pcm = pcm[overlap*2:]
-			capture = a.end
+		if overlap >= extent {
+			return nil
 		}
-		if capture-a.end > 30 {
-			if err := a.flush(); err != nil {
-				return err
-			}
+		pcm = pcm[overlap*2:]
+		capture = a.end
+	}
+	if capture-a.end > 30 {
+		if err := a.flush(); err != nil {
+			return err
 		}
 	}
+	return a.accept(capture, pcm, extent)
+}
+
+func (a *assembler) accept(capture float64, pcm []byte, extent int) error {
 	if a.strict {
 		a.prior = pcm
 		extent = len(pcm) / 2

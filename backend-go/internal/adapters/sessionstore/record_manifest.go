@@ -23,15 +23,8 @@ func validateRecord(kind session.Kind, details session.UploadDetails, chunks []s
 		!slices.ContainsFunc(details.RecordRanges, func(r session.RecordRange) bool { return r.Revision == f.UploadRevision })) {
 		return session.ErrRecordFinish
 	}
-	if kind == session.NativeRecord && len(details.Keys) > 0 {
-		if len(details.Keys) != len(chunks) {
-			return session.ErrRecordManifestKey
-		}
-		for _, key := range details.Keys {
-			if !slices.ContainsFunc(chunks, func(c session.Chunk) bool { return c.Key == key }) {
-				return session.ErrRecordManifestKey
-			}
-		}
+	if kind == session.NativeRecord && len(details.Keys) > 0 && !completeKeys(details.Keys, chunks) {
+		return session.ErrRecordManifestKey
 	}
 	for _, c := range chunks {
 		if len(details.RecordRanges) > 0 && !rules.Covered(details.RecordRanges, c.CaptureStart, c.CaptureEnd) {
@@ -63,3 +56,20 @@ const incompleteRecord = `CASE WHEN s.kind='native_record' AND jsonb_array_lengt
 const failedRecord = `EXISTS (SELECT FROM c part WHERE part.uid=$1 AND part.kind='native_record'
  AND part.metadata ? 'retained_record' AND part.state='failed')
  AND NOT EXISTS (SELECT FROM c part WHERE part.uid=$1 AND part.state IN ('pending','reserved'))`
+
+func completeKeys(keys []session.IdempotencyKey, chunks []session.Chunk) bool {
+	if len(keys) != len(chunks) {
+		return false
+	}
+	seen := make(map[session.IdempotencyKey]bool, len(keys))
+	for _, c := range chunks {
+		seen[c.Key] = true
+	}
+	for _, key := range keys {
+		if !seen[key] {
+			return false
+		}
+		delete(seen, key)
+	}
+	return true
+}
