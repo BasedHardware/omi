@@ -345,6 +345,9 @@ def test_chat_harness_consumers_load_real_chat_dependencies(tmp_path, max_hops):
                 from tests.unit import _chat_router_test_harness as harness
                 from tests.unit.test_chat_stream_error_fallback import _make_client
             """,
+            "tests/unit/test_chat_followup_block.py": """
+                from tests.unit.test_chat_stream_error_fallback import _make_client
+            """,
             "tests/unit/test_lazy_client.py": """
                 def test_client():
                     from tests.unit import _chat_router_test_harness as harness

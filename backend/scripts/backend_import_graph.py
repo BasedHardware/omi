@@ -232,12 +232,11 @@ class ImportGraph:
         module = self.module_for_path(relative_path)
         dependents = self.dependent_modules(module, max_hops) if module is not None else set()
         # The chat client fixture loads both modules by file path. Its callers
-        # can share the fixture across test files, so treat harness users as
-        # direct readers even at the PR hop limit (including lazy imports).
+        # can share the fixture across test files, so start a separate traversal
+        # from the harness after applying the production hop limit.
         if dependents.intersection({'utils.chat', 'routers.chat'}):
             harness = 'tests.unit._chat_router_test_harness'
-            dependents.update(self.importers.get(harness, ()))
-            dependents.update(self.lazy_importers.get(harness, ()))
+            dependents.update(self.dependent_modules(harness, max_hops))
         # Name references: test code that names the file (load_module_fresh,
         # spec_from_file_location, runpy, subprocess, fixtures) always counts.
         # Production code that names it counts only for data files and for
