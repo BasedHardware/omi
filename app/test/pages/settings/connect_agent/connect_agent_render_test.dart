@@ -203,6 +203,14 @@ void main() {
         await shoot(tester, '5-more-agents-$look');
       }, variant: iPhone);
 
+      testWidgets('Dot setup sheet', (tester) async {
+        await pump(tester, FakeAgentBackend(chatGptConnected: true));
+        await tap(tester, 'more_agents');
+        await tap(tester, 'connect_agent_dot');
+        await tap(tester, 'pendant_button_set_up');
+        await shoot(tester, '5b-dot-sheet-$look');
+      }, variant: iPhone);
+
       testWidgets('ChatGPT with the button', (tester) async {
         await pump(
           tester,

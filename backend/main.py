@@ -58,7 +58,7 @@ from routers import messaging  # also used directly for the adapter runtime belo
 from routers.pushd_app_integrations import validate_pushd_app_integrations_config
 from routers.listen.registry import proactive_message_dispatcher
 
-from utils import auto_monthly_runner, mcp_daily_rollup
+from utils import auto_monthly_runner, mcp_daily_rollup, payment_action_recovery
 from utils.conversations import search_index_retry, typesense_index
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
@@ -370,6 +370,8 @@ def _start_maintenance() -> None:
         name='startup_byok_abandonment_reconcile',
     )
     start_background_task(_periodic_listen_finalization_reconcile(), name='periodic_listen_finalization_reconcile')
+    if os.getenv('K_SERVICE') == 'backend':
+        start_background_task(payment_action_recovery.drain_forever(), name='payment_action_recovery')
     # Automatic moves to monthly left open (a crash mid-move): finished whatever the test's rule says.
     # The same timer tells the notifications job, which has no flag store, whether that rule is on.
     start_background_task(auto_monthly_runner.reconcile_forever(), name='auto_monthly_reconcile')

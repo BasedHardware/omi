@@ -12972,5 +12972,7 @@
     "exportIncomplete": "Omi не змог уключыць усе вашы даныя. Ніводзін файл не быў абагулены.",
     "exportSaveFailed": "Не атрымалася захаваць экспарт на гэтай прыладзе. Праверце даступную памяць і паспрабуйце яшчэ раз.",
     "syncInvalidFile": "Omi не змог загрузіць файл у гэтым фармаце. Звярніцеся ў службу падтрымкі за дапамогай.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "Зараз мы не можам загрузіць гэтую транскрыпцыю.",
+    "connectDotStepPaste": "Устаўце скапіяванае паведамленне ў ваш Dot.",
+    "connectDotSetUp": "Наладзіць у Dot"
 }

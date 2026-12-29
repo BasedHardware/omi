@@ -90,9 +90,9 @@ class _RaceDocumentRef:
         if self._path not in documents:
             return SimpleNamespace(exists=False, to_dict=lambda: None)
         data = deepcopy(documents[self._path])
-        return SimpleNamespace(exists=True, to_dict=lambda: data)
+        return SimpleNamespace(exists=True, to_dict=lambda: data, update_time=None)
 
-    def update(self, updates: dict):
+    def update(self, updates: dict, option=None):
         documents = self._store.documents
         if self._path in self._store.delete_on_get:
             # The delete commits now: the document vanishes before this write
@@ -124,6 +124,9 @@ class _RaceFirestore:
         self.documents = documents if documents is not None else {}
         self.delete_on_get: set = set()
 
+    def write_option(self, *, last_update_time):
+        return last_update_time
+
     def collection(self, name: str) -> '_CollectionRef':
         return _CollectionRef(self, (name,))
 
@@ -131,6 +134,7 @@ class _RaceFirestore:
 def _fake_store(monkeypatch, **conversation) -> _RaceFirestore:
     store = _RaceFirestore({CONVERSATION_PATH: dict(conversation)})
     monkeypatch.setattr(conversations_db, 'db', store)
+    monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: store)
     return store
 
 

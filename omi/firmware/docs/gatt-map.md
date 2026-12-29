@@ -51,8 +51,8 @@ audio-service UUID, which alone does not establish capture availability.
 ## Device telemetry (`19B10041`)
 
 Append-only version 1, little endian: 25-byte base, optional battery tail through
-byte 29, connection tail through byte 37, and temperature tail through byte 43
-(44 bytes total). Readers accept the
+byte 29, connection tail through byte 37, temperature tail through byte 43,
+and controller TX power through byte 44 (45 bytes total). Readers accept the
 base and ignore trailing fields they do not understand. Normal offset reads use a
 per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 
@@ -79,6 +79,11 @@ per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 | 40 | 2 | Maximum valid IMU die temperature this boot, same encoding |
 | 42 | 1 | nRF5340 die temperature, signed int8 in °C, unavailable `0x80` |
 | 43 | 1 | Maximum valid nRF5340 die temperature this boot, same encoding |
+| 44 | 1 | Current connection TX power, signed int8 dBm from cpunet, unavailable `0x80` |
+
+Read byte 44 only at length ≥45. The background sampler polls HCI Read
+Transmit Power Level every 10 s. Reconnect clears the sample. This is the
+controller level, without antenna or enclosure losses.
 
 Decode the temperature tail only with at least 44 bytes. All four fields use
 two's complement. Normal mode samples after transport startup and then roughly

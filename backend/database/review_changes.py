@@ -142,6 +142,8 @@ def record_agent_change(
                 raise ValueError('Task status and completed must agree')
         if not edit.patch or not set(edit.patch) <= ALLOWED_FIELDS[edit.collection]:
             raise ValueError('Unsupported journal edit fields')
+        if edit.collection == 'conversations':
+            transcript_pointer.require_own_reference(uid, edit.document_id, edit.patch, 'review')
     ref = store.user(uid).collection('review_changes').document(store.safe_id(change.change_id))
     marker = store.user(uid).collection('review_do_not_redo').document(store.safe_id(edit_key))
     result = {}
@@ -460,14 +462,12 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
                 # A full-row fence permits exact replacement without DELETE_FIELD
                 # transforms. Missing fields stay missing, including after Redo.
                 exact_restores[target.path] = review_exact_undo.restored_row(current, edit[destination])
-            rows.append(
-                (
-                    edit['collection'],
-                    target,
-                    {key: write_field_state(value) for key, value in edit[destination].items()},
-                    current,
+            patch = {key: write_field_state(value) for key, value in edit[destination].items()}
+            if edit['collection'] == 'conversations' and 'transcript_segments' in edit[destination]:
+                transcript_pointer.require_own_reference(
+                    uid, target.id, exact_restores.get(target.path, patch), 'review_undo'
                 )
-            )
+            rows.append((edit['collection'], target, patch, current))
         change = dict(data['change'], undone=undone)
         result['change'] = change
         merge = data.get('entity_merge')

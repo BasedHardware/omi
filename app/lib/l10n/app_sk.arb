@@ -5498,5 +5498,7 @@
     "exportIncomplete": "Omi sa nepodarilo zahrnúť všetky vaše údaje. Nebol zdieľaný žiadny súbor.",
     "exportSaveFailed": "Nepodarilo sa uložiť export na tomto zariadení. Skontrolujte dostupné úložisko a skúste to znova.",
     "syncInvalidFile": "Omi sa nepodarilo nahrať súbor v tomto formáte. Pre pomoc kontaktujte podporu.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "Tento prepis momentálne nemôžeme načítať.",
+    "connectDotStepPaste": "Prilepte skopírovanú správu do svojho Dotu",
+    "connectDotSetUp": "Nastaviť v aplikácii Dot"
 }

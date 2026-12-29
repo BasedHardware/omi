@@ -18462,5 +18462,11 @@ class AppLocalizationsNo extends AppLocalizations {
   String get syncInvalidFile => 'Omi kunne ikke laste opp en fil i dette formatet. Kontakt support for hjelp.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Vi kan ikke laste inn denne transkripsjonen akkurat nå.';
+
+  @override
+  String get connectDotStepPaste => 'Lim inn den kopierte meldingen i din Dot';
+
+  @override
+  String get connectDotSetUp => 'Konfigurer i Dot';
 }

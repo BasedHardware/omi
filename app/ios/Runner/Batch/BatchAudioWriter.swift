@@ -211,7 +211,11 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
         guard let upload, let park else { return }
         var stamp: [String: Any] = ["deviceId": upload["deviceId"] as? String ?? park.deviceId]
         stamp["uid"] = upload["uid"] as? String
-        stamp["recordingSessionId"] = upload["recordingSessionId"] as? String
+        if let recording = upload["recordingSessionId"] as? String {
+            stamp["recordingSessionId"] = recording
+        } else {
+            stamp["postHandoff"] = true
+        }
         stamp["ringId"] = parkRingId
         stamp["ringEpoch"] = parkRingEpoch
         if let first = parkCut.first, let last = parkCut.last {
@@ -398,6 +402,9 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
     }
 
     override func onClosedLocked() {
+        // Only the handoff cut can overlap live capture. Its queued uploads retain
+        // the original value snapshot, even if the next cut opens before a retry.
+        upload?["recordingSessionId"] = nil
         lastFrameMs = 0
         parkCut = ParkCut()
     }

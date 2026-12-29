@@ -2,7 +2,7 @@
 
 The Cloud Run rollout guard (``cloud-run-guard.json`` ``designed_refusals``)
 excludes a ``POST /v2/sync-local-files`` 503 from its error rate only when one
-``sync_upload_refused status=503 class=designed reason=... trace=...`` stdout
+structured ``sync_upload_refused`` stdout
 line names that request's trace id. Every other 503 counts as a failure.
 
 The handler only *marks* a designed refusal, immediately before returning or
@@ -23,8 +23,10 @@ from __future__ import annotations
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import wraps
+import json
 import logging
 import re
+import sys
 from collections.abc import Awaitable, Callable
 from typing import Any, Optional, ParamSpec, TypeVar
 
@@ -128,4 +130,10 @@ def _record(request: _Request, final: Any) -> None:
     if request.mark is None or final is not request.outcome or getattr(final, 'status_code', None) != 503:
         return
     reason, trace = request.mark
-    logger.info('sync_upload_refused status=503 class=%s reason=%s trace=%s', CLASS_DESIGNED, reason, trace)
+    # A formatter prefix would turn this back into sampled textPayload.
+    event = {'event': 'sync_upload_refused', 'status': 503, 'class': CLASS_DESIGNED, 'reason': reason, 'trace': trace}
+    try:
+        sys.stdout.write(json.dumps(event) + '\n')
+        sys.stdout.flush()
+    except OSError:
+        logger.warning('sync_refusal_write_failed')

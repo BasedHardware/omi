@@ -18502,5 +18502,11 @@ class AppLocalizationsLv extends AppLocalizations {
       'Omi nevarēja augšupielādēt failu šādā formātā. Palīdzības gadījumā sazinieties ar atbalstu.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Pašlaik nevar ielādēt šo transkripciju.';
+
+  @override
+  String get connectDotStepPaste => 'Ielīmējiet nokopēto ziņojumu savā Dot';
+
+  @override
+  String get connectDotSetUp => 'Iestatīt lietotnē Dot';
 }

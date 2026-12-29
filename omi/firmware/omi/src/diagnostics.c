@@ -80,5 +80,6 @@ void omi_diagnostics_snapshot(struct omi_diagnostics_snapshot *snapshot)
     snapshot->imu_temp_max_c_x10 = imu_max;
     snapshot->soc_temp_c = soc_current;
     snapshot->soc_temp_max_c = soc_max;
+    snapshot->tx_power_dbm = INT8_MIN;
     k_spin_unlock(&temperature_lock, key);
 }

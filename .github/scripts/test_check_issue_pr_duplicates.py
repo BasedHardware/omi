@@ -46,7 +46,12 @@ class DuplicateIssuePrTest(unittest.TestCase):
 
     def test_split_and_grandfathered_prs_pass_and_a_replacement_needs_the_old_pr_closed(self):
         older = [pr(5, "SCA-9: old", created="2026-12-12T01:00:00Z")]
-        self.assertEqual(self.run_check(pr(6, "SCA-9: new", body="Supersedes #5"), older).returncode, 1)
+        replacement = self.run_check(pr(6, "SCA-9: new", body="Supersedes #5"), older)
+        self.assertEqual(replacement.returncode, 1)
+        # Luna F1: closing the older PR sends no event to this one, so the message
+        # must require a follow-up push or body edit here instead of implying the close is enough.
+        self.assertIn("push to this PR or edit its body", replacement.stderr)
+        self.assertIn("closing #N sends no event to this PR", replacement.stderr)
         self.assertEqual(self.run_check(pr(6, "SCA-9: new", body="Supersedes #5"), []).returncode, 0)
         self.assertEqual(self.run_check(pr(7, "SCA-9: new", body="Why\n\nISSUE_PR_SPLIT: D5 workflow half"),
                                         older).returncode, 0)

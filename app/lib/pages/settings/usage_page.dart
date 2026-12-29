@@ -381,7 +381,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         // Matches the "Plan & Usage" row that opens this page.
         title: Text(context.l10n.planAndUsage),

@@ -1300,7 +1300,13 @@ def _keep_receipt(artifact: Any, now: datetime, gone: str | None) -> _Prepared:
 
 
 def batch_artifact_authorize(
-    store: Any, item: Any, *, snapshots: dict | None = None, read_budget=None, allow_token_mint=True
+    store: Any,
+    item: Any,
+    *,
+    snapshots: dict | None = None,
+    subscription_out: dict | None = None,
+    read_budget=None,
+    allow_token_mint=True,
 ):
     """Authorize artifact IO with partial exports on owner-memo hits.
 
@@ -1374,6 +1380,13 @@ def batch_artifact_authorize(
                     ).to_dict()
                     or {}
                 )
+        # Native admission needs only the already-loaded subscription. Asking for full snapshots
+        # would disable decision-only memo hits and could read the target conversation again.
+        if subscription_out is not None:
+            subscription_out.clear()
+            subscription = loaded['user'].get('subscription')
+            if isinstance(subscription, dict):
+                subscription_out.update(subscription)
         if snapshots is not None:
             snapshots.clear()
             snapshots.update(loaded)

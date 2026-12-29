@@ -18495,5 +18495,11 @@ class AppLocalizationsBs extends AppLocalizations {
   String get syncInvalidFile => 'Omi nije mogao otpremiti datoteku u ovom formatu. Kontaktirajte podršku za pomoć.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Trenutno ne možemo učitati ovaj prepis.';
+
+  @override
+  String get connectDotStepPaste => 'Zalijepite kopiranu poruku u svoj Dot.';
+
+  @override
+  String get connectDotSetUp => 'Postavi u Dotu';
 }

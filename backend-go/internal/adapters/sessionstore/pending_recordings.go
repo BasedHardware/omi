@@ -85,7 +85,7 @@ func (s *Store) comparePending(ctx context.Context, a queue.Admitting, files, he
 func compareWindow(tx docstore.TenantReadTx, w pendingWindow, budget int, out map[session.IdempotencyKey]float64) (int, error) {
 	audio, uncertain := map[capture][]span{}, map[capture][]span{}
 	used, through := 0, math.Inf(1)
-	stream := recordingStream(w.span)
+	stream := recordingStream(w.span, false)
 	stream.Limit = budget
 	err := tx.StreamChildren(stream, func(row docstore.ScanRow) (bool, error) {
 		used++

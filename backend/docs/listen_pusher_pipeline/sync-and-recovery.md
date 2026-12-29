@@ -1097,6 +1097,8 @@ Only the held WAV GET has a [90-second minimum](changes/2026-12-25-held-wav-prep
 
 [Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves a new conversation before settling jobs. [Rejoins](changes/2026-12-24-held-rejoin.md) update an unchanged, completed, unmarked owner row and settle all jobs atomically. A deleted target returns 404. A competing edit or retention marker returns 409. A retry needs matching job and conversation receipts.
 
+[Target checks](changes/2026-12-29-held-replay-target.md) also run inside the rejoin transaction. On a target conflict involving claims, excluded spans, transfer or erasure, the server responds with `409 replay_not_persisted`. A separate transaction records `local_replay_refused_at` (Unix seconds) on unchanged submitted jobs still held. Both manifests defer those jobs for 24 hours. Exact receipt retries bypass these checks.
+
 ### V3 paid outline replay
 
 `OMI_V3_OUTLINE_REPLAY` defaults on for live `key` and `key_np`. After ordinary misses, match owner,
@@ -1138,3 +1140,10 @@ An incomplete review retains these bounds until a full scan finishes.
 The [shared review](changes/2026-12-28-shared-review.md) uses
 `omi_go_session_audio_purge_passes_total{result="incomplete"}` while a page is pending or a lookup budget
 was reached. Overdue jobs and actual scan failures take priority and still match the overdue alert.
+
+### Audio disposition on upload and poll
+
+The optional string `audio_disposition` on a synchronous result or a completed job authorizes
+cleanup only for `stored` (retained originals), `covered` (committed coverage) or `silence_proved`
+(all units proven silent). An empty transcript alone is `unproved`. Missing, null and unknown
+values convey no authority to delete. Legacy transcript IDs can still acknowledge transcription.

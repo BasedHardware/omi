@@ -18548,5 +18548,11 @@ class AppLocalizationsMk extends AppLocalizations {
       'Omi не можеше да прикачи датотека во овој формат. Контактирајте со поддршката за помош.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Во моментов не може да се вчита овој транскрипт.';
+
+  @override
+  String get connectDotStepPaste => 'Залепете ја копираната порака во вашиот Dot';
+
+  @override
+  String get connectDotSetUp => 'Постави во Dot';
 }

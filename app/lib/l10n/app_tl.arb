@@ -12972,5 +12972,7 @@
     "exportIncomplete": "Hindi nailakip ng Omi ang lahat ng iyong data. Walang na-share na file.",
     "exportSaveFailed": "Hindi ma-save ang export sa device na ito. Tingnan ang available na storage at subukan ulit.",
     "syncInvalidFile": "Hindi ma-upload ng Omi ang file sa ganitong format. Makipag-ugnayan sa support para sa tulong.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "Hindi namin ma-load ang transcript na ito sa ngayon.",
+    "connectDotStepPaste": "I-paste ang nakopyang mensahe sa iyong Dot",
+    "connectDotSetUp": "I-set up sa Dot"
 }

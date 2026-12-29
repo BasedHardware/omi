@@ -18481,5 +18481,11 @@ class AppLocalizationsTr extends AppLocalizations {
       'Omi bu biçimdeki bir dosyayı yükleyemedi. Yardım için destek ekibiyle iletişime geçin.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Bu transkripti şu anda yükleyemiyoruz.';
+
+  @override
+  String get connectDotStepPaste => 'Kopyalanan mesajı Dot\'unuza yapıştırın';
+
+  @override
+  String get connectDotSetUp => 'Dot\'ta Kurulum Yap';
 }

@@ -12,9 +12,11 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
+from utils.observability.fallback import record_fallback
 from utils.conversation_page_cursor import BookmarkDict
 from database.released_memory_projection import projected_stream_iter
 
+from google.api_core.exceptions import DeadlineExceeded
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from fastapi import HTTPException
@@ -22,7 +24,7 @@ from fastapi import HTTPException
 from config.firestore_read_levers import lever_enabled
 
 from ._client import get_firestore_client
-from .conversation_markers import deleted_ids
+from .conversation_markers import MarkerReadUnavailable, PartialMarkerCheck, deleted_ids
 from .conversations import (
     document_data_with_revision,
     prepare_mcp_card_for_read,
@@ -50,6 +52,26 @@ MCP_INGEST_MAX_PIN_AGE = timedelta(hours=24)
 MCP_INGEST_PENDING_IDS_MAX = 20
 _IN_FLIGHT_STATUSES = ('in_progress', 'processing', 'merging')
 logger = logging.getLogger(__name__)
+
+
+def _developer_marker_timeout(budget, error):
+    return (
+        isinstance(budget, ListReadBudget)
+        and budget.route == 'developer-conversations'
+        and isinstance(error.__cause__, (DeadlineExceeded, TimeoutError))
+    )
+
+
+def _finish_verified_prefix(budget, error):
+    # The normal disclosure pass must still verify the returned cards.
+    budget.mark_partial()
+    record_fallback(
+        component='firestore_read',
+        from_mode=f'marker_{error.operation}',
+        to_mode='verified_prefix',
+        reason='timeout',
+        outcome='degraded',
+    )
 
 
 def _checked_cards(
@@ -81,7 +103,17 @@ def _checked_cards(
         marker_options: Dict[str, Any] = {'budget': budget} if budget is not None else {}
         if marker_timeout_limit is not None:
             marker_options['timeout_limit'] = marker_timeout_limit
-        removed = deleted_ids(uid, [doc.id for doc in pending], client=client, **marker_options)
+        try:
+            removed = deleted_ids(uid, [doc.id for doc in pending], client=client, **marker_options)
+        except PartialMarkerCheck as exc:
+            if _developer_marker_timeout(budget, exc):
+                # Stop at the first unchecked row. Only the page reader knows
+                # whether it can issue a cursor for the checked prefix.
+                for doc in pending:
+                    if doc.id not in exc.checked:
+                        break
+                    yield doc, doc.id in exc.deleted
+            raise
         for doc in pending:
             yield doc, doc.id in removed
 
@@ -260,6 +292,10 @@ def get_mcp_conversation_cards(
                 .limit(window_size)
                 .start_after({'created_at': last_created_at, '__name__': collection.document(last_doc.id)})
             )
+    except MarkerReadUnavailable as exc:
+        if not _developer_marker_timeout(budget, exc) or not conversations or not conversations[-1].get('created_at'):
+            raise
+        _finish_verified_prefix(budget, exc)
     except ListReadBudgetExhausted:
         pass
     return conversations[skip:want]
@@ -361,6 +397,11 @@ def get_mcp_conversation_cards_page(
                 conversation['id'] = doc.id
                 visible.append(conversation)
                 visible_positions.append(last_position)
+        except MarkerReadUnavailable as exc:
+            if not _developer_marker_timeout(budget, exc) or not visible or last_position == after:
+                raise
+            _finish_verified_prefix(budget, exc)
+            break
         except ListReadBudgetExhausted:
             break
         if exhausted:

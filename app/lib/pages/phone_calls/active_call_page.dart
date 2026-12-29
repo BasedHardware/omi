@@ -92,7 +92,8 @@ class _ActiveCallPageState extends State<ActiveCallPage> {
           // A pushed page: the leading back control minimizes the call by stepping back one page,
           // exactly like system back and the iOS edge swipe (the call keeps running and the call
           // banner returns here). Hidden once the call is over, when the page closes itself.
-          appBar: AppBar(
+          appBar: OmiPageBar(
+            isStep: true,
             automaticallyImplyLeading: false,
             leading: isCallInProgress
                 ? OmiBackButton(

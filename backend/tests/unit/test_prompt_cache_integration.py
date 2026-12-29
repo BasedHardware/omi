@@ -498,6 +498,7 @@ def _get_agentic_module():
 
     # Stub sub-modules
     _stub_module("utils.retrieval.tools.preference_tools")
+    _stub_module("utils.retrieval.tools.conversation_tools")
 
     # Stub app_tools
     app_tools_mod = _stub_module("utils.retrieval.tools.app_tools")

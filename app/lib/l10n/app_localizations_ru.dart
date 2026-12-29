@@ -18525,5 +18525,11 @@ class AppLocalizationsRu extends AppLocalizations {
       'Omi не удалось загрузить файл в этом формате. Обратитесь в службу поддержки за помощью.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Не удалось загрузить эту расшифровку.';
+
+  @override
+  String get connectDotStepPaste => 'Вставьте скопированное сообщение в свой Dot';
+
+  @override
+  String get connectDotSetUp => 'Настроить в Dot';
 }

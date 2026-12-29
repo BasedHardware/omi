@@ -1539,13 +1539,10 @@ def ask_conversations(
     if not conversation_ids:
         return DeveloperAskResponse(answer=_ASK_NO_CONTEXT, sources=[])
 
-    # Re-check is_locked on the authoritative Firestore records: the search index's
-    # is_locked can lag, so a stale hit could otherwise leak a locked conversation
-    # into the answer. Mirrors the post-hydration filter in /v1/conversations/search.
+    # Recheck locks on the Firestore rows because the search index can lag.
     try:
-        cards = media_disclosure.visible_cards(
-            uid, conversations_db.get_conversations_by_id(uid, conversation_ids), owner=True, budget=budget
-        )
+        rows = conversations_db.get_conversations_by_id(uid, conversation_ids)
+        cards = media_disclosure.visible_cards(uid, rows, owner=True, budget=budget, allow_claimed_sources=True)
         # The index ranks titles and overviews. A cut card has neither, so nothing of it answers the question.
         raw_conversations = media_disclosure.uncut([c for c in history.rows(cards) if not c.get('is_locked')])
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
@@ -1676,11 +1673,11 @@ def get_conversations(
                         "folder_id",
                         *transcribing_hold.READ_FIELDS,
                     ],
-                    marker_timeout_limit=budget.remaining_seconds if budget is not None else None,
                     **budget_kwargs,
                 )
             except ToolExecutionError as exc:
-                raise HTTPException(status_code=exc.http_status or 400, detail=exc.message) from exc
+                headers = {'Retry-After': '60'} if exc.http_status == 503 else None
+                raise HTTPException(status_code=exc.http_status or 400, detail=exc.message, headers=headers) from exc
             has_more = next_cursor is not None
         else:
             if cursor:
@@ -1690,10 +1687,12 @@ def get_conversations(
             # Defined after cached_external_list(..., locals()) so the cache key is unchanged.
             page: dict = {}
             stage = 'filtered_page'
-            conversations = conversations_db.get_conversations_without_photos(
+            conversations = external_lists.developer_conversation_page(
+                conversations_db.get_conversations_without_photos,
                 uid,
                 limit + 1,
                 offset,
+                include_transcript=include_transcript,
                 include_discarded=False,
                 presentation=True,
                 statuses=["completed"],
@@ -1719,7 +1718,7 @@ def get_conversations(
             )
             stage = 'disclosure'
             conversations = media_disclosure.visible_cards(
-                uid, conversations[:limit], owner=True, budget=verification_budget
+                uid, conversations[:limit], owner=True, budget=verification_budget, allow_claimed_sources=True
             )
             conversations = history.rows(conversations)
             stage = 'filtered_page'

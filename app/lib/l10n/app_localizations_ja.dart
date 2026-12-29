@@ -18168,5 +18168,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncInvalidFile => 'Omiではこの形式のファイルをアップロードできませんでした。サポートにお問い合わせください。';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'ただいまこの文字起こしを読み込めません。';
+
+  @override
+  String get connectDotStepPaste => 'コピーしたメッセージをDotに貼り付けます';
+
+  @override
+  String get connectDotSetUp => 'Dotでセットアップ';
 }

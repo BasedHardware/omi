@@ -33,6 +33,8 @@ class OmiBackgroundAudioStreamerTest {
             "uid" to "account-a", "nativeAuthToken" to "token-a",
         ))
         @Volatile var afterBooleanRead: ((String) -> Unit)? = null
+        override fun claimJournalHandoff(uid: String, deviceId: String, session: String) =
+            values.put("handoff:$uid:${deviceId.lowercase()}", session) != session
         override fun string(key: String, defaultValue: String) = values[key] as? String ?: defaultValue
         override fun boolean(key: String, defaultValue: Boolean): Boolean {
             val result = values[key] as? Boolean ?: defaultValue
@@ -904,7 +906,25 @@ class OmiBackgroundAudioStreamerTest {
         assertNotEquals(dispatched[0].name, dispatched[1].name)
         val seg2Meta = JSONObject(File(dispatched[1].path + ".batch-journal").readText())
         assertEquals(1, seg2Meta.getInt("total_frames"))
+        assertEquals("session-1", seg1Meta.getString("recording_session_id"))
+        assertEquals("/v2/sync-local-files?recording_session_id=session-1",
+            AndroidBackgroundBatchUploadWorker.uploadPath(seg1Meta))
+        assertNull(AndroidBackgroundBatchUploadWorker.uploadPath(JSONObject()))
+        assertEquals(listOf(null, "/v2/sync-local-files"),
+            listOf(seg2Meta.opt("recording_session_id"), AndroidBackgroundBatchUploadWorker.uploadPath(seg2Meta)))
         val seg2Bytes = dispatched[1].readBytes()
         assertEquals(22.toByte(), seg2Bytes[4])
+
+        fun nextPath(): String? {
+            streamer.handleCharacteristic("device", "service", "audio", byteArrayOf(0, 0, 0, 23))
+            streamer.seal("ble_disconnected")
+            return AndroidBackgroundBatchUploadWorker.uploadPath(JSONObject(File(dispatched.last().path + ".batch-journal").readText()))
+        }
+        assertEquals("/v2/sync-local-files", nextPath())
+        assertEquals("/v2/sync-local-files", nextPath())
+        prefs.values["nativeBleStreamConfig"] = prefs.string("nativeBleStreamConfig").replace("session-1", "session-2")
+        assertEquals("/v2/sync-local-files?recording_session_id=session-2", nextPath())
+        assertEquals("/v2/sync-local-files", nextPath())
+        assertTrue(sockets.isEmpty())
     }
 }

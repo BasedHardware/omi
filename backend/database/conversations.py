@@ -8,13 +8,14 @@ external artifact cleanup belongs to orchestrators (backend/database/ARCHITECTUR
 backend/docs/storing-conversations.md).
 """
 
+from utils.conversations.index_delete_reason import delete_for
 from utils.conversations import phase_shadow
-
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
 from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_merge_policy
+from database import recording_writes
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
@@ -449,12 +450,16 @@ def _prepare_conversation_for_write(
     uid: str,
     level: str,
     *,
+    writer: str = 'prepare',
     preserve_transcript_identity: bool = False,
     conversation_id: Optional[str] = None,
     conversation_state: Optional[Mapping[str, Any]] = None,
     allow_offload: bool = True,
     home_list_context: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
+    transcript_pointer.require_own_reference(
+        uid, conversation_id if conversation_id is not None else data.get('id'), data, writer
+    )
     data = copy.deepcopy(data)
     data.pop(home_visibility_index.FIELD, None)
     data.pop('transcription_admission', None)  # Current authenticated read evidence, never persisted.
@@ -1019,7 +1024,14 @@ def export_deleted_ids(uid: str, ids: list[str]) -> set[str]:
     if not ids:
         return set()
     check_portability_read()
-    return conversation_markers.deleted_ids(uid, ids, client=db)
+    context = current_portability_read()
+    if context is None:
+        return conversation_markers.deleted_ids(uid, ids, client=db)
+
+    try:
+        return conversation_markers.deleted_ids(uid, ids, client=db, export_context=context, timeout_limit=5.0)
+    except transcript_multipart.MultipartReadExpired as exc:
+        raise conversation_markers.ConversationMarkersUnavailable('Export marker deadline expired') from exc
 
 
 def iter_all_conversation_photos(uid: str):
@@ -1962,7 +1974,9 @@ def _collect_visible_conversation_page(
 
 @set_data_protection_level(data_arg_name='conversation_data')
 @prepare_for_write(
-    data_arg_name='conversation_data', prepare_func=partial(_prepare_conversation_for_write, allow_offload=False)
+    data_arg_name='conversation_data',
+    prepare_func=partial(_prepare_conversation_for_write, writer='upsert', allow_offload=False),
+    preserve_refusal=True,
 )
 @after_write('conversations')
 def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
@@ -2006,6 +2020,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
+            if recording_writes.recording_refused(existing, 'upsert'):
+                return False
             merge_job = write_data.get(conversation_merge_policy.TARGET_JOB)
             if merge_job is not None and existing.get(conversation_merge_policy.TARGET_JOB) != merge_job:
                 raise conversation_merge_policy.MergeTargetTaken()
@@ -2118,7 +2134,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         conversation_headroom.make_space(transaction, conversation_ref, uid, {}, stamped)
         transaction.set(conversation_ref, stamped)
 
-    run_preloaded_transactional(db, _write_processing_result)
+    if run_preloaded_transactional(db, _write_processing_result) is False:
+        return False
     summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
     if ledger_stages:
         # After the real commit, in the ledger's own fenced transaction.
@@ -2209,7 +2226,7 @@ def _quality_processing_notes(uid: str, data: dict, existing: Mapping[str, Any])
 @set_data_protection_level(data_arg_name='conversation_data')
 @prepare_for_write(
     data_arg_name='conversation_data',
-    prepare_func=partial(_prepare_conversation_for_write, allow_offload=False),
+    prepare_func=partial(_prepare_conversation_for_write, writer='processing', allow_offload=False),
     preserve_result=True,
 )
 @after_write('conversations')
@@ -2263,7 +2280,7 @@ def persist_processing_result_with_lifecycle(
     repairs = []
 
     @track_queue_transaction(firestore.transactional)
-    def _persist(transaction) -> Literal['stored', 'fenced'] | conversations_v3_fence.PersistenceDecline:
+    def _persist(transaction) -> Literal['stored', 'quiet', 'fenced'] | conversations_v3_fence.PersistenceDecline:
         nonlocal stale_sync_revision, first_completed, summary_receipt, summary_changed, notes_refresh_state_write, delivery_outcome, terminal_refusal, ledger_stages, source_revision
         nonlocal first_v3_summary, summary_tx
         first_v3_summary = None
@@ -2296,12 +2313,18 @@ def persist_processing_result_with_lifecycle(
 
         if not getattr(existing_snapshot, 'exists', False):
             # A processor is never an authority to recreate a conversation.
-            # Deleting one is a decision its owner made, and a merge write to a
-            # missing document would create it, so a late processor could bring
-            # back what they removed and emit derived side effects from it.
+            # A late merge write could restore a deleted document and emit
+            # derived side effects from it.
             return declined('missing')
 
         existing = existing_snapshot.to_dict() or {}
+        if recording_writes.recording_refused(existing, 'processing'):
+            if recording_writes.admission.get() == (uid, conversation_data['id']):
+                raise recording_writes.SourceChanged
+            claim = summary_delivery.PROCESS_CONTEXT.get()
+            if claim and claim.get('claimed') and existing.get('summary_processing_owner') == claim['owner']:
+                transaction.update(conversation_ref, {'summary_processing_lease_until': 0})
+            return declined('recording')
         if idle_automatic and not preserve_idle_processing_write(existing, write_data):
             return declined('idle_policy_changed')
         if not python_owns_finalization(existing):
@@ -2379,7 +2402,8 @@ def persist_processing_result_with_lifecycle(
                 or until <= datetime.now(timezone.utc)
             ):
                 return declined('smart_merge_refused', transient=True)
-        if not permits(transaction, db, uid, conversation_data['id'], existing, repairs=repairs):
+        sources = []
+        if not permits(transaction, db, uid, conversation_data['id'], existing, repairs=repairs, sources=sources):
             return 'fenced'
         # A processor that read before another sync append cannot replace that
         # transcript or publish a summary derived from an obsolete revision.
@@ -2580,6 +2604,7 @@ def persist_processing_result_with_lifecycle(
 
         if not multipart:
             _offload_processing_transcript(uid, write_data, existing)
+        quiet = conversations_v3_fence.stage_quiet_notes(existing, write_data, sources)
         stamp_native_visibility(existing, write_data)
         # merge_result may restore a stored outline to an empty processing write.
         has_summary = write_data.get('summary_output_present')
@@ -2630,7 +2655,7 @@ def persist_processing_result_with_lifecycle(
             ConversationStatus.completed,
             ConversationStatus.completed.value,
         ) and write_status in (ConversationStatus.completed, ConversationStatus.completed.value)
-        return 'stored'
+        return 'quiet' if quiet else 'stored'
 
     v3_processing = conversations_v3_fence.current() is not None
     try:
@@ -2651,8 +2676,11 @@ def persist_processing_result_with_lifecycle(
             uid,
             conversation_data['id'],
             outcome if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None,
+            quiet=outcome == 'quiet',
         )
-    persisted = outcome == 'stored'
+    if isinstance(outcome, conversations_v3_fence.PersistenceDecline) and outcome.reason == 'recording':
+        return False
+    persisted = outcome in ('stored', 'quiet')
     if persisted:
         summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
     if persisted and first_v3_summary is not None:
@@ -2679,9 +2707,9 @@ def persist_processing_result_with_lifecycle(
     if persisted or stale_sync_revision:
         _sync_conversation_search_index(uid, conversation_data['id'])
     else:
-        # A processor result for a conversation whose owner is already gone:
-        # converge the search index to absence too.
-        _delete_conversation_search_index(uid, conversation_data['id'])
+        decline = outcome.reason if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None
+        reason = decline if decline in ("missing", "deleted") else "unknown"
+        delete_for(reason, _delete_conversation_search_index, uid, conversation_data['id'])
     if persisted and first_completed and on_first_completion is not None:
         try:
             on_first_completion()
@@ -2693,7 +2721,7 @@ def persist_processing_result_with_lifecycle(
 @set_data_protection_level(data_arg_name='conversation_data')
 @prepare_for_write(
     data_arg_name='conversation_data',
-    prepare_func=partial(_prepare_conversation_for_write, allow_offload=False),
+    prepare_func=partial(_prepare_conversation_for_write, writer='create', allow_offload=False),
     preserve_result=True,
 )
 @after_write('conversations')
@@ -2760,6 +2788,7 @@ def get_conversation(
     include_transcript_decode_status: bool | Callable[[dict], bool] = False,
     source_snapshot: 'firestore.DocumentSnapshot | None' = None,
     defer_home_title: bool = False,
+    omit_transcript_if: Callable[[dict], bool] | None = None,
 ):
     data = _get_conversation_with_photos(
         uid,
@@ -2769,6 +2798,9 @@ def get_conversation(
         include_transcript_decode_status=include_transcript_decode_status,
         source_snapshot=source_snapshot,
     )
+    if data and omit_transcript_if and omit_transcript_if(data):
+        # Decide from the same snapshot before resolving a transcript pointer or decoding speech.
+        data.pop('transcript_segments', None)
     return prepare_conversation_for_read(data, uid, defer_home_title=defer_home_title)
 
 
@@ -4032,10 +4064,14 @@ def _update_conversation_once(
     if not doc_snapshot.exists:
         return None
     current = doc_snapshot.to_dict() or {}
+    generated = any(str(key).partition('.')[0] in {'structured', 'apps_results'} for key in update_data)
+    if (generated or 'recording' in update_data) and recording_writes.recording_refused(current, 'patch'):
+        return None
     if only_if_folder_unassigned and (
         current.get('folder_user_set') or current.get('folder_id') or current.get('deleted')
     ):
         return None
+    transcript_pointer.require_own_reference(uid, conversation_id, update_data, 'update')
     changes_transcript = 'transcript_segments' in update_data
 
     if changes_transcript and transcript_multipart.is_multipart(current.get('transcript_segments')):
@@ -4091,7 +4127,7 @@ def _update_conversation_once(
         unchanged = False  # Transforms and other uncomparable values still use Firestore's write path.
     if unchanged:
         return doc_snapshot
-    requires_precondition = (
+    requires_precondition = generated or (
         only_if_folder_unassigned or expected_audio_files is not None or changes_visibility or changes_transcript
     )
     fence = lambda: get_firestore_client().write_option(last_update_time=doc_snapshot.update_time)  # noqa: E731
@@ -4473,7 +4509,8 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     # pre-delete commit without leaving an orphan under a missing parent.
     for sub in conversation_ref.collections():
         delete_collection_recursive(sub, client=db)
-    _delete_conversation_search_index(uid, conversation_id)
+    reason = "merge" if merged_into or merge_claim else "explicit_delete"
+    delete_for(reason, _delete_conversation_search_index, uid, conversation_id)
 
 
 def _requires_full_conversation_delete(data: Mapping[str, Any]) -> bool:
@@ -6841,7 +6878,7 @@ def index_sync_assignment(uid: str, conversation_ids, donor_ids) -> None:
     invalidate_people_stats_cache(uid)
     donors = list(dict.fromkeys(str(donor_id) for donor_id in donor_ids))
     for donor_id in donors:
-        _delete_conversation_search_index(uid, donor_id)
+        delete_for("merge", _delete_conversation_search_index, uid, donor_id)
     for conversation_id in dict.fromkeys(conversation_ids):
         if conversation_id not in donors:
             _sync_conversation_search_index(uid, conversation_id)
