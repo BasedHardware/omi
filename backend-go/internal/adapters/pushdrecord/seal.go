@@ -120,14 +120,8 @@ func (s Store) commitSeal(tx *docstore.Tx, ref docstore.Ref, uid, cid string, fi
 		patch := row{closedField: true}
 		if !truthy(fields[closedField]) {
 			patch["record_sealed_at"] = now
-			if s.Config.RecordingShadow {
-				fact, err := docstore.Doc("users", uid, "recording_facts", rand.Text())
-				if err != nil {
-					return err
-				}
-				if err = tx.Create(fact, row{"conversation_id": cid, "state": "sealed", "engine": "go", "expires_at": s.Clock.Now().Add(7 * 24 * time.Hour)}); err != nil {
-					return err
-				}
+			if err := s.observeSeal(tx, uid, cid); err != nil {
+				return err
 			}
 		}
 		if fields["record_seal_refused_at"] != nil {
@@ -145,6 +139,17 @@ func (s Store) commitSeal(tx *docstore.Tx, ref docstore.Ref, uid, cid string, fi
 		return tx.Update(wake, row{"available_at": 0, "record_intake_retry_at": nil})
 	}
 	return nil
+}
+
+func (s Store) observeSeal(tx *docstore.Tx, uid, cid string) error {
+	if !s.Config.RecordingShadow {
+		return nil
+	}
+	fact, err := docstore.Doc("users", uid, "recording_facts", rand.Text())
+	if err != nil {
+		return err
+	}
+	return tx.Create(fact, row{"conversation_id": cid, "state": "sealed", "engine": "go", "expires_at": s.Clock.Now().Add(7 * 24 * time.Hour)})
 }
 
 func (s Store) prepareWake(tx *docstore.Tx, uid, cid string, fields row, now float64) (docstore.Ref, bool, error) {

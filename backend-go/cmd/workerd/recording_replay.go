@@ -82,7 +82,10 @@ func compareHome(r rules.Row, row map[string]any, lookup lookupEnv, out io.Write
 	if err != nil {
 		return errors.New("home projection unavailable")
 	}
-	step, _ := served["home_step"].(string)
+	step, ok := served["home_step"].(string)
+	if !ok && served["home_step"] != nil {
+		return errors.New("invalid home step")
+	}
 	switch step {
 	case "", "ready", "noise", "transcribing", "writing_notes", "failed":
 	default:

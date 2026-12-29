@@ -47,57 +47,73 @@ func (d *Drain) Pass(ctx context.Context) error {
 	return failure
 }
 
-func (d *Drain) apply(ctx context.Context, item docstore.ScanRow) error {
+type delivery struct {
+	uid, cid       string
+	ref, tombstone docstore.Ref
+	fact           recording.Fact
+	expires        time.Time
+}
+
+func decode(item docstore.ScanRow) (delivery, error) {
 	parts := strings.Split(item.Path, "/")
 	if len(parts) != 4 || parts[0] != "users" || parts[2] != "recording_facts" || item.UpdateTime.IsZero() {
-		return docstore.ErrPath
+		return delivery{}, docstore.ErrPath
 	}
 	uid, id := parts[1], parts[3]
 	ref, err := docstore.Doc("users", uid, "recording_facts", id)
 	if err != nil {
-		return err
+		return delivery{}, err
 	}
-	cid, _ := item.Fields["conversation_id"].(string)
+	cid, hasCID := item.Fields["conversation_id"].(string)
+	state, hasState := item.Fields["state"].(string)
+	engine, hasEngine := item.Fields["engine"].(string)
+	origin, hasOrigin := item.Fields["origin_id"].(string)
+	expires, hasExpiry := item.Fields["expires_at"].(time.Time)
+	if !hasCID || !hasState || !hasEngine || !hasExpiry || !rules.State(state).Valid() ||
+		(engine != "go" && engine != "python") || (!hasOrigin && item.Fields["origin_id"] != nil) {
+		return delivery{}, errors.New("invalid recording fact")
+	}
 	tombstone, err := docstore.Doc("users", uid, docstore.ConversationTombstones, cid)
+	if err != nil {
+		return delivery{}, err
+	}
+	fact := recording.Fact{ID: recording.FactID(id), State: rules.State(state), At: item.UpdateTime, Engine: engine, Origin: rules.OriginID(origin), WordsRev: item.UpdateTime.UnixMicro()}
+	return delivery{uid: uid, cid: cid, ref: ref, tombstone: tombstone, fact: fact, expires: expires}, nil
+}
+
+func (d *Drain) apply(ctx context.Context, item docstore.ScanRow) error {
+	entry, err := decode(item)
 	if err != nil {
 		return err
 	}
-	state, _ := item.Fields["state"].(string)
-	engine, _ := item.Fields["engine"].(string)
-	origin, _ := item.Fields["origin_id"].(string)
-	expires, ok := item.Fields["expires_at"].(time.Time)
-	if !ok || !rules.State(state).Valid() {
-		return errors.New("invalid recording fact")
-	}
-	fact := recording.Fact{ID: recording.FactID(id), State: rules.State(state), At: item.UpdateTime, Engine: engine, Origin: rules.OriginID(origin), WordsRev: item.UpdateTime.UnixMicro()}
-	return d.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+	return d.Queue.Tenant(ctx, entry.uid, func(sc *queue.Scope) error {
 		a := sc.Admitting()
 		// Keep the SQL call outside Firestore's retryable callbacks. The queue
 		// fence spans all three steps and SQL rechecks conversation purges.
 		var present, deleted bool
-		err := d.Docs.FencedRead(ctx, a, uid, func(tx *docstore.Tx) error {
-			version, readErr := tx.GetVersion(ref, &struct{}{})
+		err := d.Docs.FencedRead(ctx, a, entry.uid, func(tx *docstore.Tx) error {
+			version, readErr := tx.GetVersion(entry.ref, &struct{}{})
 			present = version.Equal(item.UpdateTime)
 			if readErr != nil || !present {
 				return readErr
 			}
-			deleted, readErr = tx.Get(tombstone, &struct{}{})
+			deleted, readErr = tx.Get(entry.tombstone, &struct{}{})
 			return readErr
 		})
 		if err != nil || !present {
 			return err
 		}
-		if !deleted && expires.After(d.Clock.Now()) {
-			if err := recording.Deliver(ctx, d.Store, a, recording.SpanID(cid), fact); err != nil {
+		if !deleted && entry.expires.After(d.Clock.Now()) {
+			if err := recording.Deliver(ctx, d.Store, a, recording.SpanID(entry.cid), entry.fact); err != nil {
 				return err
 			}
 		}
-		return d.Docs.Fenced(ctx, a, uid, func(tx *docstore.Tx) error {
-			version, err := tx.GetVersion(ref, &struct{}{})
+		return d.Docs.Fenced(ctx, a, entry.uid, func(tx *docstore.Tx) error {
+			version, err := tx.GetVersion(entry.ref, &struct{}{})
 			if err != nil || !version.Equal(item.UpdateTime) {
 				return err
 			}
-			return tx.DeleteAtVersion(ref, version)
+			return tx.DeleteAtVersion(entry.ref, version)
 		})
 	})
 }

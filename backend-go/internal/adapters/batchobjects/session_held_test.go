@@ -19,7 +19,7 @@ import (
 func TestCopyHeldPinsOnlyTheChunk(t *testing.T) {
 	a := queuetest.Admitting(t, "owner")
 	key := session.Key("owner", 1, sha256.Sum256([]byte("piece")))
-	objects := SessionObjects{Store: Store{Bucket: "fixture", Namespace: "batch_pipeline_dev"}}
+	objects := SessionObjects{Bucket: "fixture", Namespace: "batch_pipeline_dev"}
 	src := objects.audioName(a, key)
 	dst := heldPrefix(src)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -84,7 +84,7 @@ func (s *Store) preserveChunk(ctx context.Context, a queue.Admitting, key sessio
 	}
 	defer rollbackSession(ctx, tx, &err)
 	var locked bool
-	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", uid).Scan(&locked); err != nil || !locked {
+	if err = tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", uid).Scan(&locked); err != nil || !locked {
 		return err
 	}
 	var src session.ObjectRef
@@ -139,8 +139,8 @@ func (s *Store) PreserveHeld(ctx context.Context, after *HeldCursor, copier Held
 	}
 	page, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (parkedPiece, error) {
 		var p parkedPiece
-		err := row.Scan(&p.deadline, &p.owner, &p.key, &p.sid, &p.cid, &p.received)
-		return p, err
+		scanErr := row.Scan(&p.deadline, &p.owner, &p.key, &p.sid, &p.cid, &p.received)
+		return p, scanErr
 	})
 	if err != nil {
 		return err
