@@ -35,6 +35,7 @@ class SyncJobStartResponse(BaseModel):
 
 
 class SyncJobStatusResponse(BaseModel):
+    parts: list[Literal['original_stored', 'silent']] | None = None
     job_id: str
     status: str
     total_files: int = 0

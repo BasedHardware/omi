@@ -670,6 +670,12 @@ INDEX_ONLY_REQUIREMENTS = (
         (_asc('state'), _desc('listed_at'), _desc('__name__')),
     ),
     FirestoreIndexRequirement(
+        'recording_part_jobs_group_state_review',
+        'recording_part_jobs',
+        'COLLECTION_GROUP',
+        (_asc('state'), _asc('review_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
         'stt_cap_holds_group_state_asc_listed_at_asc',
         'stt_cap_holds',
         'COLLECTION_GROUP',

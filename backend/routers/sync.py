@@ -2160,6 +2160,13 @@ def _status_read_budget(start: float | None) -> ArtifactReadBudget | None:
 
 def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str], *, budget=None):
     try:
+        if job_id.startswith('part_'):
+            from utils.batch_pipeline.recording_parts import status
+
+            receipt = status(uid, job_id)
+            if receipt is None:
+                raise HTTPException(status_code=404, detail='Recording unavailable')
+            return receipt
         if job_id.startswith(GO_BATCH_STATUS_PREFIX):
             return read_go_sync_job_status(job_id, uid, artifact_retry=x_omi_custody_repair_protocol == '1')
         if not job_id.startswith('bp_'):

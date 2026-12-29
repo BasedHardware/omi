@@ -107,6 +107,10 @@ envFrom:
       name: dev-omi-backend-config
 
 env:
+  - name: SYNC_PART_CUSTODY
+    value: "false"
+  - name: SYNC_PART_TRANSCRIBE
+    value: "false"
   - name: GO_RECORDING_SHADOW
     value: "false"
   # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.

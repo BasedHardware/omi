@@ -367,3 +367,70 @@ func assignFramesCover(want assignmentFrames, ranges []assignmentFrames) bool {
 	}
 	return false
 }
+
+// RecordingWindow is half open. Never round a conversation boundary into a frame.
+type RecordingWindow struct {
+	ID    string  `json:"id"`
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+}
+
+// RecordingCuts returns one continuous frame range per conversation, in capture order.
+// Ambiguous ownership, holes and incomplete tombstones refuse the entire file.
+func RecordingCuts(edges []float64, rows, deleted []RecordingWindow, trusted bool) ([]RecordingCut, bool) {
+	if !trusted || len(edges) < 2 || len(edges) > 200001 || len(rows) == 0 || len(rows) > 16 || len(deleted) > 64 {
+		return nil, false
+	}
+	for _, r := range append(slices.Clone(rows), deleted...) {
+		if r.ID == "" || !(r.Start > 0 && r.Start < r.End && r.End < math.MaxFloat64) {
+			return nil, false
+		}
+	}
+	for _, d := range deleted {
+		if d.Start < edges[len(edges)-1] && d.End > edges[0] {
+			return nil, false
+		}
+		for _, r := range rows {
+			if r.ID == d.ID {
+				return nil, false
+			}
+		}
+	}
+	var cuts []RecordingCut
+	seen := map[string]bool{}
+	for i, a := range edges[:len(edges)-1] {
+		b := edges[i+1]
+		if !(a > 0 && a < b && b-a <= 0.121) {
+			return nil, false
+		}
+		id := ""
+		for _, r := range rows {
+			if r.End <= a || r.Start >= b {
+				continue
+			}
+			if id != "" || r.Start > a || r.End < b {
+				return nil, false
+			}
+			id = r.ID
+		}
+		if id == "" {
+			return nil, false
+		}
+		if len(cuts) == 0 || cuts[len(cuts)-1].ID != id {
+			if seen[id] {
+				return nil, false
+			}
+			seen[id] = true
+			cuts = append(cuts, RecordingCut{ID: id, First: i})
+		}
+		cuts[len(cuts)-1].Limit = i + 1
+	}
+	return cuts, true
+}
+
+// RecordingCut indexes the original framed upload, never decoded samples.
+type RecordingCut struct {
+	ID    string `json:"id"`
+	First int    `json:"first"`
+	Limit int    `json:"limit"`
+}

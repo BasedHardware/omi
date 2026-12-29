@@ -276,8 +276,8 @@ def test_request_tracing_is_off_in_production():
     assert {value for _, value in found} == {'false'}
 
 
-def test_recording_shadow_is_dark_until_reader_and_retention_are_live():
-    key = 'GO_RECORDING_SHADOW'
+@pytest.mark.parametrize('key', ['GO_RECORDING_SHADOW', 'SYNC_PART_CUSTODY', 'SYNC_PART_TRANSCRIBE'])
+def test_recording_shadow_is_dark_until_reader_and_retention_are_live(key):
     for stage, env in COMPOSER['compose_manifest']()['environments'].items():
         cloud = env['cloud_run']
         for service in (env['desktop_backend'], *cloud['services'].values(), *cloud['jobs'].values()):

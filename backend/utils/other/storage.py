@@ -3289,3 +3289,52 @@ def delete_privacy_conversation_audio(
             delete_conversation_audio_files(
                 uid, conversation_id, keep_shared_originals=keep_shared_originals, owner_delete=owner_delete
             )
+
+
+@object_get_reader(Reader.SYNC_RECOVERY)
+def read_recording_part(uid, part):
+    blob = get_private_cloud_sync_bucket().blob(part['path'])
+    blob.reload(timeout=10, retry=None)
+    meta = blob.metadata or {}
+    cid = part['id']
+    if (
+        not part['path'].startswith(f'raw-mobile-batch/{uid}/')
+        or meta.get('conversation_id') != cid
+        or json.loads(meta.get('conversation_ids', '[]')) != [cid]
+        or json.loads(meta.get('final_conversation_ids', '[]')) != [cid]
+        or meta.get('encrypted') != 'true'
+        or meta.get('sha256') != part['digest']
+    ):
+        raise ValueError('invalid custody link')
+    stored = blob.download_as_bytes(if_generation_match=int(blob.generation), timeout=10, retry=None)
+    raw = encryption.decrypt_audio_chunk(stored, uid)[0]
+    if hashlib.sha256(raw).hexdigest() != part['digest']:
+        raise ValueError('invalid custody readback')
+    return raw
+
+
+def store_recording_part(uid, part, raw):
+    cid = part['id']
+    links = json.dumps([cid])
+    metadata = dict(
+        conversation_id=cid,
+        conversation_ids=links,
+        final_conversation_ids=links,
+        conversation_link_scope='sync_job',
+        custody_schema='audio_custody_v1',
+        consent_state='private_cloud_sync_enabled',
+        consent_scope='cloud_audio_storage',
+        capture_start=part['start'],
+        capture_end=part['end'],
+        codec=part['codec'],
+        channels=1,
+        sample_rate=16000,
+        frame_size=part['frame_size'],
+        sequence_count=part['frames'],
+    )
+    if not users_db.get_user_private_cloud_sync_enabled(uid):
+        raise ValueError('cloud audio disabled')
+    key = archive_capture_bytes(uid, raw, 'raw-mobile-batch', part['name'], metadata, data_protection_level='enhanced')
+    if key != part['path']:
+        raise ValueError('unexpected recording path')
+    return read_recording_part(uid, part)

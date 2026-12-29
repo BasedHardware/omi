@@ -769,6 +769,23 @@ async def _registered_record_response(
     late_admit=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
+    from config.refactor_modes import default_on
+
+    async def offer_parts():
+        return await late_rollover.accept_parts(
+            store,
+            uid,
+            conversation_id,
+            recording_session_id,
+            source,
+            client_device_id,
+            measurement_clock,
+            content_id,
+            paths,
+            replay_pin,
+            late_admit,
+        )
+
     if replay_pin is not None:
         owner = (loaded_conversation or {}).get('record_lane_owner')
         go_recording = True
@@ -807,6 +824,20 @@ async def _registered_record_response(
                         capture_claims or {},
                         coverage_recovery_handle,
                     )
+                    if (
+                        expired
+                        and recording_session_id
+                        and not coverage_recovery_handle
+                        and isinstance(response, _WaitResponse)
+                        and response.coverage_wait
+                        and default_on('SYNC_PART_CUSTODY')
+                    ):
+                        accepted = await offer_parts()
+                        return (
+                            accepted
+                            if accepted is not None
+                            else _custody_conflict(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
+                        )
             except _Mismatch as mismatch:
                 response = _mismatch(mismatch.cause)
             except BatchPrivacyBlocked as error:
@@ -1092,6 +1123,14 @@ async def _registered_record_response(
         if coverage_recovery:
             response.headers[RECOVERY_HEADER] = 'retain'
         return response
+    part_candidate = (
+        expired
+        and recording_session_id
+        and not (prior or coalesced or coverage_recovery_handle)
+        and not row.get('record_wal_handoff_present')
+        and default_on('SYNC_PART_CUSTODY')
+    )
+
     if expired and recording_session_id:
         # A resume replaces the conversation's latest marker, but each
         # earlier session keeps its own immutable, user-scoped binding.
@@ -1184,6 +1223,10 @@ async def _registered_record_response(
                 )
                 if accepted is not None:
                     return accepted
+            if binding and part_candidate:
+                accepted = await offer_parts()
+                if accepted is not None:
+                    return accepted
             record_wal_metrics.observe_phone_clock(measurement_clock)
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
             if proof is not None and outcome == 'not_attested':
@@ -1263,12 +1306,15 @@ async def _registered_record_response(
     )
     recovery_paths = paths
     recovery_tmpdir = None
-    if recovery_settle_ready:
+    defer_archive = bool(part_candidate and jobs and row.get('record_audio_closed'))
+    if recovery_settle_ready or defer_archive:
         try:
             recovery_tmpdir, recovery_paths = await run_blocking(sync_executor, _preserve_recovery_paths, paths)
         except Exception:
             # A preservation failure must not change the normal answer; fall back to
             # the original paths and let the standard retryable 503 apply.
+            if defer_archive:
+                return _custody_conflict(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
             recovery_tmpdir = None
             recovery_paths = paths
             recovery_settle_ready = False
@@ -1281,7 +1327,7 @@ async def _registered_record_response(
             uid,
             conversation_id,
             content_id,
-            paths,
+            recovery_paths if defer_archive else paths,
             source,
             client_device_id,
             row,
@@ -1296,7 +1342,16 @@ async def _registered_record_response(
             gap_fill=replay_pin is None,
             wait_for_jobs=job_route == 'open' or bool(job_route and replay_pin is None),
             replay_receipt=replay_receipt if expired else None,
+            defer_archive=defer_archive,
         )
+        if (
+            defer_archive
+            and isinstance(response, _WaitResponse)
+            and response.wait_reason == RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
+            and not response.handoff_held
+        ):
+            accepted = await offer_parts()
+            return accepted if accepted is not None else _custody_conflict(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
         if isinstance(response, _WaitResponse) and row.get('status') == 'in_progress':
             response.archive_record_open = True
         if (
@@ -1538,10 +1593,15 @@ async def _answer_registered_upload(
     gap_fill=True,
     wait_for_jobs=False,
     replay_receipt=None,
+    defer_archive=False,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
-    hold = not prior and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
+    hold = (
+        not defer_archive
+        and not prior
+        and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
+    )
     settling = hold and record_wal_settle_enabled()
     replay_only = expired and not settling
     if replay_only:
@@ -1632,7 +1692,7 @@ async def _answer_registered_upload(
                 return response
             return start_response(held)
 
-    if before_coverage is not None:
+    if before_coverage is not None and not defer_archive:
         await before_coverage(hint_cid=conversation_id)
     from utils.batch_pipeline.record_lease_append import rearm_partial, retain_upload
 
@@ -1767,6 +1827,9 @@ async def _answer_registered_upload(
             return _coverage_pending(
                 uid, conversation_id, content, coverage_key, identity, memo='miss' if coverage_key else 'off'
             )
+
+        if defer_archive and before_coverage is not None:
+            await before_coverage(hint_cid=conversation_id)
 
         def alias(tx) -> bool | None:
             """True publishes the alias, False conflicts, None preserves a concurrent receipt."""

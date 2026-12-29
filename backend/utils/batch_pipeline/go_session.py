@@ -786,3 +786,7 @@ def sealed_receipts(uid, epoch, after, *, early=False):
         receipts.append((content_id, handle, row['cancelled']))
         after = content_id
     return receipts
+
+
+def recording_offer(uid, offer):
+    return _session_call('/internal/batch/recording-offer', uid, offer)

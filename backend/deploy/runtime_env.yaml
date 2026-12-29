@@ -24,6 +24,12 @@ environments:
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
+          SYNC_PART_CUSTODY:
+            value: 'false'
+            category: ops_kill
+          SYNC_PART_TRANSCRIBE:
+            value: 'false'
+            category: ops_kill
           OMI_FALLBACK_STT_ZERO_BASELINE:
             value: '1'
             category: ops_kill
@@ -503,6 +509,12 @@ environments:
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
+          SYNC_PART_CUSTODY:
+            value: 'false'
+            category: ops_kill
+          SYNC_PART_TRANSCRIBE:
+            value: 'false'
+            category: ops_kill
           BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT:
             value: g1
             category: config
@@ -890,6 +902,12 @@ environments:
         GO_RECORDING_SHADOW:
           value: 'false'
           category: ops_kill
+        SYNC_PART_CUSTODY:
+          value: 'false'
+          category: ops_kill
+        SYNC_PART_TRANSCRIBE:
+          value: 'false'
+          category: ops_kill
         DELETION_MARKER_FOUND_CACHE:
           value: 'false'
           category: ops_kill
@@ -1038,6 +1056,12 @@ environments:
               version: latest
           env:
             GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
               value: 'false'
               category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
@@ -1489,6 +1513,12 @@ environments:
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -1931,6 +1961,12 @@ environments:
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -2352,6 +2388,12 @@ environments:
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -2768,6 +2810,12 @@ environments:
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
+              value: 'false'
+              category: ops_kill
             FIRESTORE_READ_LEDGER:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
@@ -2859,6 +2907,12 @@ environments:
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
+              value: 'false'
+              category: ops_kill
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
               category: rollout}
             DELETION_MARKER_FOUND_CACHE:
@@ -2924,6 +2978,12 @@ environments:
               version: latest
           env:
             GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
               value: 'false'
               category: ops_kill
             FIRESTORE_READ_LEDGER:
@@ -2994,6 +3054,12 @@ environments:
               version: latest
           env:
             GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
               value: 'false'
               category: ops_kill
             FIRESTORE_READ_LEDGER:
@@ -3104,6 +3170,12 @@ environments:
         - memory.canonical.mutate
         env:
           GO_RECORDING_SHADOW:
+            value: 'false'
+            category: ops_kill
+          SYNC_PART_CUSTODY:
+            value: 'false'
+            category: ops_kill
+          SYNC_PART_TRANSCRIBE:
             value: 'false'
             category: ops_kill
           OMI_FALLBACK_STT_ZERO_BASELINE:
@@ -3743,6 +3815,12 @@ environments:
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
+          SYNC_PART_CUSTODY:
+            value: 'false'
+            category: ops_kill
+          SYNC_PART_TRANSCRIBE:
+            value: 'false'
+            category: ops_kill
           BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT:
             value: g1
             category: config
@@ -4146,6 +4224,12 @@ environments:
         GO_RECORDING_SHADOW:
           value: 'false'
           category: ops_kill
+        SYNC_PART_CUSTODY:
+          value: 'false'
+          category: ops_kill
+        SYNC_PART_TRANSCRIBE:
+          value: 'false'
+          category: ops_kill
         DELETION_MARKER_FOUND_CACHE:
           value: 'false'
           category: ops_kill
@@ -4411,6 +4495,12 @@ environments:
               version: latest
           env:
             GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
               value: 'false'
               category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
@@ -5203,6 +5293,12 @@ environments:
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -5986,6 +6082,12 @@ environments:
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -6711,6 +6813,12 @@ environments:
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -7432,6 +7540,12 @@ environments:
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
+              value: 'false'
+              category: ops_kill
             FIRESTORE_READ_LEDGER:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
@@ -7549,6 +7663,12 @@ environments:
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
+              value: 'false'
+              category: ops_kill
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
               category: rollout}
             DELETION_MARKER_FOUND_CACHE:
@@ -7621,6 +7741,12 @@ environments:
               version: latest
           env:
             GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
               value: 'false'
               category: ops_kill
             FIRESTORE_READ_LEDGER:
@@ -7696,6 +7822,12 @@ environments:
               version: latest
           env:
             GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_CUSTODY:
+              value: 'false'
+              category: ops_kill
+            SYNC_PART_TRANSCRIBE:
               value: 'false'
               category: ops_kill
             FIRESTORE_READ_LEDGER:

@@ -483,3 +483,23 @@ func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error
 		WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
 	return err
 }
+
+// CheckRecordingParts also rejects completed fences whose time bounds were
+// lost. A late WAL cannot prove disjointness from an unknown deletion.
+func CheckRecordingParts(ctx context.Context, tx pgx.Tx, uid string, spans []Capture) error {
+	blocked, err := pg.SessionUploadBlocked(ctx, tx, uid, spans, 0)
+	if err != nil {
+		return err
+	}
+	if !blocked {
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM session_privacy_purges WHERE uid=$1
+ AND (conversation_id='' OR capture_start_s IS NULL OR capture_end_s IS NULL))`, uid).Scan(&blocked)
+		if err != nil {
+			return err
+		}
+	}
+	if blocked {
+		return errors.New("recording privacy fence")
+	}
+	return nil
+}

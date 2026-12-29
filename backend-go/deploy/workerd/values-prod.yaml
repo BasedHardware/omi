@@ -1,4 +1,6 @@
 GO_RECORDING_SHADOW: "false"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
 environment: prod
 # SCA-6184 cutover: the finalization docstore database. Rollback: "" ((default) nam5).
 firestoreDatabaseId: "omi-uc1"

@@ -5425,6 +5425,24 @@
       ]
     },
     {
+      "collectionGroup": "recording_part_jobs",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "review_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "stt_cap_holds",
       "queryScope": "COLLECTION_GROUP",
       "fields": [

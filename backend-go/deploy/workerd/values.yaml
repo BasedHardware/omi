@@ -1,4 +1,6 @@
 GO_RECORDING_SHADOW: "false"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
 environment: dev
 image:
   digest: ""
