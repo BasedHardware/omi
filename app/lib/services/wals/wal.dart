@@ -842,16 +842,16 @@ class Wal implements CustodyIndexRow {
   String? _lastDiagnosticReceipt;
   String? get lastDiagnosticReceipt => _lastDiagnosticReceipt;
 
-  /// Server job id assigned when this recording's audio was uploaded (HTTP 202).
-  /// The reconciler polls this to resolve [WalStatus.uploaded] → synced / miss /
-  /// corrupted. Null until uploaded. Multiple WALs in one upload batch share it.
+  /// Shared HTTP 202 job handle. Detaching a completed job preserves its evidence.
   String? _jobId;
   String? get jobId => _jobId;
   set jobId(String? value) {
     if (_jobId == value) return;
     _changing();
     _lastDiagnosticReceipt = value ?? _jobId ?? lastDiagnosticReceipt;
-    if (_audioEvidence != WalAudioEvidence.serverAudio) _custodyDigest = null;
+    if (_audioEvidence != WalAudioEvidence.serverAudio && (value != null || _status != WalStatus.synced)) {
+      _custodyDigest = null;
+    }
     _jobId = value;
     _changed();
   }

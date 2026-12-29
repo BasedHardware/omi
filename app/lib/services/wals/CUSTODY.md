@@ -20,8 +20,29 @@ format. Both native (Android JNI) and Flutter (Dart FFI) acquire OS `flock(2)` o
 locks on `<file_path>.lock` before upload, recovery, or deletion and on `.budget.lock` for shared
 budget admission, so only one engine owns a batch at a time even within the same Android process.
 The native worker parks files when owner, token, cached sync policy, or network checks fail. It
-deletes only after a validated `completed`/`synced` job receipt. `android_bg_batch_journal_enabled`
+deletes only when a `stored` receipt matches the current file’s SHA-256 digest. If the file changed,
+it clears the old job and retries the upload. `android_bg_batch_journal_enabled`
 starts off pending David's Dec 16 battery gate and real-device Android measurement.
+
+### Upload receipts (SCA-7843)
+
+For a successful HTTP 200 upload or completed job, read `audio_disposition` from the response
+or the job's `result`. Conflicting fields, errors, partial failures and held audio never release bytes.
+
+| Disposition | Phone action |
+| --- | --- |
+| `stored` | Allow cleanup only if the current file matches the uploaded digest. |
+| `covered` | Stop retrying. Record transcript coverage only and keep the original. |
+| `silence_proved` | Stop retrying and keep the original. Zero-frame clips contain no audio. |
+| `unproved`, explicit null or missing | Stop retrying and keep the original, including empty legacy completions. |
+| Unknown or conflicting | Keep the original and retry. |
+
+A clean completion with `reason_code: conversation_deleted` ends retries and keeps the phone copy.
+Non-storage receipts preserve existing evidence and never authorize retention or Free up space cleanup.
+
+Flutter verifies the dispatched digest before cleanup. Native Android verifies it under the batch lock.
+A 409 `record_capture_conflict` defers that file for 24 hours. Dead or expired jobs and 404/410
+clear both native job handles and leave the audio for a fresh upload.
 
 There are exactly three audio paths:
 
@@ -112,7 +133,7 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `SyncUploadGate.upload`. It also forbids direct `uploadLocalFilesV2`, `fetchSyncJobStatus`, and
    the custody endpoint path outside the ledger and HTTP-client namespace. Native upload is
    serialized with Flutter by the same kernel file lock.
-2. **Delete only on confirmation.** A custody file is deleted only when its upload job completes,
+2. **Delete only on confirmation.** A custody file is deleted only when a completed upload proves storage of those bytes,
    when audited audio receipts cover it, when the user deletes it,
    or when a Watch copy is proven redundant (invariant 5), when a pendant playback copy (never
    custody; [below](#pendant-playback-copies)) ages out, or under the narrowly scoped
@@ -363,10 +384,9 @@ suppresses the repair upload, but it is no proof that the server holds the sound
 
 - `transcript_only`: released by coverage alone.
 - `server_audio` with `custody_sha256`: exact receipts audited against the local frames,
-  or a completed `bp_wh_` job reporting `original_stored` for the matching dispatched stream.
+  or a proved upload disposition bound to the matching dispatched stream.
   Old `server_audio` alone, completed processing and returned conversation IDs are insufficient.
-  On receipt polls, the requested, returned and current job IDs must agree. A recognized empty
-  HTTP 200 stops retries without permitting cleanup. An unknown HTTP 200 keeps the upload pending.
+  On receipt polls, the requested, returned and current job IDs and file count must agree.
   Retention and Free up space recheck the digest before unlinking. A replaced file stays local.
   The receipt journal holds only some minutes of audio, so the proof is copied to the row when it is
   seen, with the release flag on or off. Proof can also arrive after the release. Evidence never
@@ -627,7 +647,7 @@ attention or offer Retry. Original audio remains in the full inventory.
 
 The Catching up dates cover the latest contiguous pending run on one local day.
 Old uploaded handles contribute dates only after a recent authoritative pending
-reply. Completion acknowledges custody; confirmed absence requeues intact audio
+reply. A proved completion acknowledges custody. Confirmed absence requeues intact audio
 through the existing deduplicated upload path. Missing/transient reads alone do
 not imply success or renew a pending span. All backlog counts remain available.
 

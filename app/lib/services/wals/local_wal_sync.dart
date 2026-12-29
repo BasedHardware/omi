@@ -3470,98 +3470,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     DebugLogManager.logEvent('wal_transcript_coverage', fields);
   }
 
-  Future<bool> _deleteWal(
-    Wal wal, {
-    required int generation,
-    bool accountPurge = false,
-    bool confirmedOnly = false,
-    LiveWalPurgeSnapshot? liveWalPurgeSnapshot,
-  }) async {
-    if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
-    final recordedFilePath = wal.filePath;
-    // This name is retained only after the completed receiptless bytes were verified on disk.
-    final pendingReceiptlessName = accountPurge ? _receiptlessDirectorySyncPending[wal.id] : null;
-    final filePath =
-        pendingReceiptlessName ?? (recordedFilePath != null && recordedFilePath.isNotEmpty ? recordedFilePath : null);
-    if (filePath != null && filePath.isNotEmpty) {
-      try {
-        final fullPath = await Wal.getFilePath(filePath);
-        if (fullPath == null) return false;
-        if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
-        final type = await FileSystemEntity.type(fullPath, followLinks: false);
-        if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
-        if (type == FileSystemEntityType.file || type == FileSystemEntityType.link) {
-          // Unindexed batch recovery has its own journal/foreign-index proof. If it
-          // still exists after that pass, it was not authorized for deletion.
-          if (accountPurge && wal.recoveredBatchJournal && !_confirmedDurableWalKeys.contains(_durableKey(wal))) {
-            return false;
-          }
-          final file = File(fullPath);
-          if (accountPurge &&
-              LiveWalReceipt.isManagedBasename(path.basename(fullPath)) &&
-              !_confirmedDurableWalKeys.contains(_durableKey(wal)) &&
-              pendingReceiptlessName != filePath) {
-            final snapshot = liveWalPurgeSnapshot;
-            if (snapshot == null ||
-                !await WalFileManager.matchesPendingLiveWalPurge(
-                  file,
-                  wal,
-                  snapshot,
-                ) ||
-                !_isCurrent(generation) ||
-                !_isTrackedWal(wal)) {
-              return false;
-            }
-          }
-          final fileName = fullPath.split('/').last;
-          // Null: the cold count is unknown. Keep the file and the row; the delete can be retried.
-          bool? shared = _fileReferencedByOtherWal(wal, fileName);
-          if (!shared && _coldBefore != null) {
-            final cold = await _coldFileReferenced(fileName);
-            // Warm rows again after the read: a row it raced into the ledger was excluded from it.
-            shared = cold == null ? null : cold || _fileReferencedByOtherWal(wal, fileName);
-          }
-          FileStat? stamp;
-          if (confirmedOnly && !wal.playbackCopy) {
-            final revision = _referenceRevision;
-            stamp = await _verifiedCopy(file, wal);
-            if (stamp == null || revision != _referenceRevision) return false;
-          }
-          if (!_isCurrent(generation) || !_isTrackedWal(wal) || shared == null) return false;
-          if (shared) {
-            if (wal.liveFileWriteId != null && !await LiveWalReceipt.retireForSharedDeletion(file, wal)) return false;
-          } else if (stamp?.type != FileSystemEntityType.notFound) {
-            await withNativeBatchFileLocks([file], () async {
-              await file.delete();
-              if (wal.liveFileWriteId != null) await LiveWalReceipt.retireAfterFileDeletion(file, wal);
-            });
-            if (wal.fileBasename.startsWith('audio_omibatch')) {
-              final owner = File('$fullPath.owner.json');
-              if (await owner.exists()) await owner.delete();
-            }
-            final sidecar = File(nativeBatchGeolocationSidecarPath(fullPath));
-            if (await sidecar.exists()) await sidecar.delete();
-            if (!_isCurrent(generation)) return false;
-          }
-        } else if (type != FileSystemEntityType.notFound) {
-          return false;
-        }
-      } catch (e) {
-        Logger.debug(e.toString());
-        return false;
-      }
-    }
-
-    final removed = _wals.remove(wal) | _retiredWals.remove(wal) | _foreignWals.remove(wal);
-    if (removed &&
-        pendingReceiptlessName == filePath &&
-        _receiptlessDirectorySyncPending[wal.id] == pendingReceiptlessName) {
-      _receiptlessDirectorySyncPending.remove(wal.id);
-    }
-    if (removed && wal.holdForUser && _isCurrent(generation)) heldRevision.value++;
-    return removed;
-  }
-
   /// Deletes the recording. An uploaded, unprocessed one also cancels its server job (see
   /// `wal_server_cancel.dart`); the result is that server's answer, null when none was needed.
   @override
@@ -4983,7 +4891,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           // Phone-first: over this month's cloud minutes. The server kept nothing; the phone does.
           await keepOnPhoneForAllowance(batchWals, generation);
         } else if (result.completed != null) {
-          // 200 fast-path: server processed synchronously and returned a result.
           final r = result.completed!;
           final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
           resp.newConversationIds.addAll(
@@ -4998,6 +4905,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           );
           for (final wal in batchWals) {
             if (r.speechDetectedNoText && !r.hasPartialFailure) wal.markSpeechDetectedNoText();
+            applyUploadReceipt(wal, r.audioProved ? result.sentDigests[wal.fileBasename] : null,
+                disposition: r.audioDisposition, conversationDeleted: r.conversationDeleted);
             wal.status = WalStatus.synced;
             wal.isSyncing = false;
             wal.syncStartedAt = null;
@@ -5457,13 +5366,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           ),
         );
         if (r.speechDetectedNoText && !r.hasPartialFailure) walToSync.markSpeechDetectedNoText();
+        applyUploadReceipt(walToSync, r.audioProved ? result.sentDigests[walToSync.fileBasename] : null,
+            disposition: r.audioDisposition, conversationDeleted: r.conversationDeleted);
         walToSync.status = WalStatus.synced;
         walToSync.isSyncing = false;
         walToSync.syncStartedAt = null;
         walToSync.syncEtaSeconds = null;
-        if (walToSync.syncedAt == 0) {
-          walToSync.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
-        }
+        if (walToSync.syncedAt == 0) walToSync.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
         DebugLogManager.logInfo('Single WAL upload succeeded (fast-path)', {
           'walId': wal.id,
         });

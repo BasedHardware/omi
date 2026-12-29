@@ -114,6 +114,8 @@ privateSecretEnv:
     - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
 
 env:
+  - name: LISTEN_DRAIN_JITTER_SECONDS
+    value: "80"
   - name: CONVERSATIONS_V3_WAKE_COALESCE
     value: "passes"
   - name: CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT
@@ -1069,15 +1071,16 @@ podDisruptionBudget:
   # maxUnavailable: "20%"
 
 # Zero-drop rolls: never take a serving pod away before its replacement is
-# Ready, and surge four at a time because each old pod now drains for ~4.5 min.
+# Ready. Surge four at a time.
 strategy:
   type: RollingUpdate
   rollingUpdate:
     maxUnavailable: 0
     maxSurge: 4
 
-# Ready -> 503, then 20s removal + <=180s jitter + <=10s parallel closes.
-# curl has 10s slack. On failure let TERM run immediately (up to 35s for
+# Ready -> 503, then 20s removal + <=80s jitter + <=10s parallel closes.
+# Leave 10s before TimeoutMiddleware returns 504 at 120s, even though curl
+# allows 220s. On failure let TERM run immediately (up to 35s for
 # removal, compressed jitter and close). 220 + 35 + 60s Uvicorn leaves
 # 45s for lifespan cleanup. Keep LB connectionDraining.drainingTimeoutSec >= 300.
 terminationGracePeriodSeconds: 360
