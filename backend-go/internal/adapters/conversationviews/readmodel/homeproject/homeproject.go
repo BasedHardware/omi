@@ -15,6 +15,7 @@ package homeproject
 import (
 	recording "github.com/BasedHardware/omi/backend-go/internal/recording/rules"
 	"math"
+	"os"
 	"strings"
 	"time"
 
@@ -125,7 +126,8 @@ func (p *projector) homeStep(row map[string]any, showHeld bool) {
 // CardHold applies transcribing_hold.project to a caller-owned card and its
 // structured map. Cards do not run detail history or load job admissions.
 func CardHold(row readmodel.Row, now time.Time) error {
-	p := newProjector(nil, now)
+	const reads = "GO_RECORDING_STATE_READS"
+	p := newProjector(readmodel.HomeConfig{reads: os.Getenv(reads)}, now)
 	p.holdProject(row, false, nil)
 	if p.err != nil {
 		return p.err

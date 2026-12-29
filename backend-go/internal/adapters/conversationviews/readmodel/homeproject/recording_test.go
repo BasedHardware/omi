@@ -26,3 +26,16 @@ func TestRecordingProjection(t *testing.T) {
 		}
 	}
 }
+
+func TestCardHoldRecordingStateReads(t *testing.T) {
+	for _, enabled := range []string{"false", "true"} {
+		t.Setenv("GO_RECORDING_STATE_READS", enabled)
+		row := map[string]any{"go_recording_state": "failed", keyStatus: statusCompleted}
+		if err := CardHold(row, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		if (row[keyHomeStep] == stepFailed) != (enabled == "true") {
+			t.Fatalf("GO_RECORDING_STATE_READS=%s: %+v", enabled, row)
+		}
+	}
+}

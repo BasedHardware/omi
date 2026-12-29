@@ -47,7 +47,7 @@ func claimFanout(tx *docstore.Tx, ref jobTarget, job document, claim finalizatio
 // ApplyAndClaimFanout stages finalization and its fanout intent under the
 // same lease and source checks.
 func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, inline, suppressEffects bool,
-	apply func(*docstore.Tx, map[string]any) (bool, error),
+	apply func(*docstore.Tx, map[string]any) error,
 ) (finalization.Fanout, error) {
 	if !s.SyncOnly {
 		return finalization.Fanout{}, finalization.ErrInvalid
@@ -59,9 +59,7 @@ func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim f
 			return queue.ErrLease
 		}
 		row := bound().row // withJob already checked the exact bound source.
-		var applyErr error
-		_, applyErr = apply(tx, row)
-		if applyErr != nil {
+		if applyErr := apply(tx, row); applyErr != nil {
 			return applyErr
 		}
 		snapshot := fanoutSnapshot(row)

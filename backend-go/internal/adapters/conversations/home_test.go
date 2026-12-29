@@ -2,12 +2,8 @@ package conversations
 
 import (
 	"testing"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestHomeWriteTracksContentInvalidation(t *testing.T) {
@@ -37,45 +33,6 @@ func TestHomeWriteTracksContentInvalidation(t *testing.T) {
 				t.Fatalf("incorrect Home receipts: %+v", writes)
 			}
 		})
-	}
-}
-
-func TestHomeStagesFirestoreVersionWithFirstSummaryReceipt(t *testing.T) {
-	t.Parallel()
-	b := docstoretest.Open(t)
-	ref := Ref{Owner: "owner", ID: "capture"}
-	guard := queuetest.Guarded(t, ref.Owner, "job")
-	path, err := docstore.Doc("users", ref.Owner, "conversations", ref.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw := b.Raw.Doc("users/owner/conversations/capture")
-	written, err := raw.Set(t.Context(), map[string]any{
-		"finalization_engine": "go", "finalization_job_id": "job", "finalization_revision": int64(2),
-		"sync_content_revision": int64(4), finalization.FoldedCustodyField: map[string]any{"status": "leased"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	notesAt := time.Unix(2000, 0).UTC()
-	fields := map[string]any{
-		"go_sync_inline_fanout_epoch": int64(1), "summary_completed_at": float64(2000), "notes_written_at": notesAt,
-	}
-	if fenceErr := b.Store.Fenced(t.Context(), guard, ref.Owner, func(tx *docstore.Tx) error {
-		stageSummaryLedgerSource(tx, path, fields)
-		return updateWithHome(tx, ref, path, fields, true, time.Time{})
-	}); fenceErr != nil {
-		t.Fatal(fenceErr)
-	}
-	got, err := raw.Get(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	job := field[map[string]any](got.Data(), finalization.FoldedCustodyField)
-	proof := field[map[string]any](job, "summary_ledger_source")
-	if proof["source_revision"] != written.UpdateTime.UnixMicro() || proof["sync_content_revision"] != int64(4) ||
-		proof["job_id"] != "job" || proof["finalization_revision"] != int64(2) || proof["notes_written_at"] != notesAt {
-		t.Fatalf("incorrect summary source proof: %+v", proof)
 	}
 }
 

@@ -11,6 +11,10 @@ render() {
 
 disabled="$(render --set migration.enabled=false)"
 enabled="$(render --set migration.enabled=true)"
+[[ "$disabled" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "1"}'* ]] ||
+  { echo 'expected a one-hour rolling retry budget' >&2; exit 1; }
+[[ "$(render --set-string GO_OWNER_RETRY_DAILY_HOURS=0.5)" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "0.5"}'* ]] ||
+  { echo 'retry budget override did not render' >&2; exit 1; }
 [[ "$disabled" == *'terminationGracePeriodSeconds: 65'* ]] ||
   { echo 'workerd requires 65s for drain, claim release and shutdown' >&2; exit 1; }
 for fragment in 'kind: Job'; do

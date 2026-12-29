@@ -67,6 +67,7 @@ spec:
           env:
             - {name: GO_RECORDING_STATE_READS, value: {{ .Values.GO_RECORDING_STATE_READS | quote }}}
             - {name: GO_OWNER_RETRY, value: {{ .Values.GO_OWNER_RETRY | quote }}}
+            - {name: GO_OWNER_RETRY_DAILY_HOURS, value: {{ .Values.GO_OWNER_RETRY_DAILY_HOURS | quote }}}
             - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
             - name: DATABASE_URL
               valueFrom:

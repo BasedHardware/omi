@@ -139,10 +139,7 @@ func (f finalizationDocuments) ApplyEmptyDiscard(ctx context.Context, g queue.Gu
 	if inline && claim.Intent.FoldedSync() {
 		ref := conversations.Ref{Owner: claim.Intent.Ref.Owner, ID: claim.Intent.Ref.ID}
 		stage := f.stageFinalization(ref, revision, patch)
-		fanout, err := f.jobs.SettleEmptyDiscard(ctx, g, claim, func(tx *docstore.Tx, row map[string]any) error {
-			_, err := stage(tx, row)
-			return err
-		})
+		fanout, err := f.jobs.SettleEmptyDiscard(ctx, g, claim, stage)
 		return fanout, finalizationWriteError(err)
 	}
 	return f.commitFanout(ctx, g, claim, revision, patch, inline, true)
@@ -174,13 +171,13 @@ func (f finalizationDocuments) commitFanout(ctx context.Context, g queue.Guarded
 	return fanout, finalizationWriteError(err)
 }
 
-func (f finalizationDocuments) stageFinalization(ref conversations.Ref, revision conversations.Revision, patch conversations.Finalization) func(*docstore.Tx, map[string]any) (bool, error) {
-	return func(tx *docstore.Tx, row map[string]any) (bool, error) {
-		refused, homeReady, stageErr := f.store.StageFinalization(tx, ref, revision, row, patch)
+func (f finalizationDocuments) stageFinalization(ref conversations.Ref, revision conversations.Revision, patch conversations.Finalization) func(*docstore.Tx, map[string]any) error {
+	return func(tx *docstore.Tx, row map[string]any) error {
+		refused, stageErr := f.store.StageFinalization(tx, ref, revision, row, patch)
 		if stageErr == nil && refused {
-			return false, conversations.ErrLifecycleRefused
+			return conversations.ErrLifecycleRefused
 		}
-		return homeReady, stageErr
+		return stageErr
 	}
 }
 
