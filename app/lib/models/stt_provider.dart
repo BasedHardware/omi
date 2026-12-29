@@ -464,6 +464,13 @@ class SttProviderConfig {
 
   static List<SttProviderConfig> get allProviders => _visibleProviders.map((p) => get(p)).toList();
 
+  /// A saved self-hosted preset still needs a matching dropdown item and schema.
+  /// Once the user switches away it is no longer offered.
+  static List<SttProviderConfig> forSelection(SttProvider selected) => [
+        ...allProviders,
+        if (selected == SttProvider.openaiDiarize) get(selected),
+      ];
+
   /// Template names that are live/streaming
   static const Set<String> liveRequestTemplates = {'Deepgram', 'Google Gemini'};
 

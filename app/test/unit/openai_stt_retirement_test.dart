@@ -413,6 +413,15 @@ void main() {
       final config = load({'provider': 'openaiDiarize', 'url': 'https://example.org/v1/audio/transcriptions'});
       expect(config.provider, SttProvider.openaiDiarize);
       expect(config.schema, SttResponseSchema.openAIDiarize);
+      final selected =
+          SttProviderConfig.forSelection(config.provider).singleWhere((p) => p.provider == config.provider);
+      final template = CustomSttConfig.getFullTemplateJson(selected.provider);
+      final saved = load({...config.toJson(), 'schema': template['response_schema']});
+      expect(saved.schema.segmentsSpeakerField, 'speaker');
+      expect(saved.schema.textPath, 'text');
+      expect(saved.requestConfig, config.requestConfig);
+      expect(
+          SttProviderConfig.forSelection(SttProvider.openai).map((p) => p.provider), isNot(contains(config.provider)));
       expect(paramsOf(config), {
         'model': retired,
         'language': 'en',
