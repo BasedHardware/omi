@@ -372,6 +372,7 @@ class EpisodeProvider extends ChangeNotifier with WidgetsBindingObserver {
     _pendingSince = null;
     _live = null;
     _previous = null;
+    _deferredPreviousId = null;
     _recoveryAttemptedAt = null;
     _lastLiveRead = null;
     _waitingSince = _clock();
@@ -470,6 +471,8 @@ class EpisodeProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   final Set<String> _recovering = {};
+  // A live read can finish after the app pauses. Only the latest closure is shown.
+  String? _deferredPreviousId;
 
   /// Pointer recovery is how a cold Home finds the episode that closed while nothing was
   /// watching. Without a brake, every quiet poll (10–30 s) would re-read both pointers for
@@ -497,7 +500,13 @@ class EpisodeProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (old != null && old.id != next?.id) {
       _closedOnHome(old.id);
       _remember(old);
-      if (recover && old.conversationIds.isNotEmpty) unawaited(recoverPrevious(old.conversationIds.last));
+      if (recover && old.conversationIds.isNotEmpty) {
+        if (_inForeground) {
+          unawaited(recoverPrevious(old.conversationIds.last));
+        } else {
+          _deferredPreviousId = old.conversationIds.last;
+        }
+      }
     }
     if (episode != null && !episode.live) _remember(episode);
     if (next != null && old?.id != next.id) {
@@ -571,6 +580,10 @@ class EpisodeProvider extends ChangeNotifier with WidgetsBindingObserver {
       _pauseHomeHold();
       return;
     }
+    _ensureOwner();
+    final deferred = _deferredPreviousId;
+    _deferredPreviousId = null;
+    if (deferred != null) unawaited(recoverPrevious(deferred));
     _releaseForegroundWaiters();
     _resumeHomeHold();
     if (_watchers > 0) {
@@ -674,7 +687,7 @@ class EpisodeProvider extends ChangeNotifier with WidgetsBindingObserver {
         _enabled = data.enabled;
         final episode = data.episode;
         _acceptLive(episode);
-        _recoverFromPointers();
+        if (_inForeground) _recoverFromPointers();
       case ApiFailure(:final problem) when problem.kind == ApiProblemKind.notFound:
         _enabled = false;
         _live = null;
