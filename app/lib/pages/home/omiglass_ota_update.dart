@@ -756,7 +756,8 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
       canPop: !_isUpdating,
       child: Scaffold(
         backgroundColor: OmiColors.surface0,
-        appBar: AppBar(
+        appBar: OmiPageBar(
+          isStep: true,
           automaticallyImplyLeading: false,
           leading: _isUpdating ? null : const OmiBackButton(),
           title: Text(context.l10n.firmwareUpdate),

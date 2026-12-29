@@ -268,5 +268,10 @@ void main() {
   testWidgets('the cloud provider keeps its Save bar', (tester) async {
     await open(tester, const CustomSttConfig(provider: SttProvider.deepgramLive, apiKey: 'fixture-key'));
     expect(find.text('Save'), findsOneWidget);
+    bool isForm() => tester.widget<OmiPageBar>(find.byType(OmiPageBar)).isStep;
+    expect(isForm(), isTrue, reason: 'the side rail offers no tab that would drop the edits');
+    await select(tester, TranscriptionMode.omi);
+    expect(find.text('Save'), findsNothing);
+    expect(isForm(), isFalse);
   });
 }

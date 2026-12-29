@@ -40,6 +40,7 @@ import 'package:omi/pages/conversation_detail/widgets/streamed_lines_tail.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
+import 'package:omi/pages/home/widgets/page_rail_foot.dart';
 import 'package:omi/pages/conversations/conversation_action_analytics.dart';
 import 'package:omi/pages/conversations/conversation_actions.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_end_button.dart';
@@ -97,14 +98,16 @@ import 'package:omi/pages/held_audio/processing_backlog_view.dart';
 /// indicator. Android 16 draws a 3-button navigation bar up to 48dp tall over
 /// this edge-to-edge body, which covered the lower part of the bar's buttons,
 /// so the bar never sits lower than the inset the window reports.
-double detailFloatingBarBottom(double bottomSystemInset) => math.max(32, bottomSystemInset);
+/// Beside iPhone Duo's strip it rests on the inset, level with the side rail ([OmiPanes.besideStrip]).
+double detailFloatingBarBottom(double bottomSystemInset, {bool besideStrip = false}) =>
+    besideStrip ? bottomSystemInset : math.max(32, bottomSystemInset);
 
 /// Height of the floating bottom bar (Ask Omi, or the player and Ask button).
 const double detailFloatingBarHeight = 56;
 
 /// How far above the safe area a toast must float to clear the floating bottom bar.
-double detailToastClearance(double bottomSystemInset) =>
-    detailFloatingBarBottom(bottomSystemInset) + detailFloatingBarHeight - bottomSystemInset;
+double detailToastClearance(double bottomSystemInset, {bool besideStrip = false}) =>
+    detailFloatingBarBottom(bottomSystemInset, besideStrip: besideStrip) + detailFloatingBarHeight - bottomSystemInset;
 
 /// Chooses the first useful detail tab for a conversation.
 ///
@@ -1989,6 +1992,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       foot: [
         if (_isLiveV3(conversation) && ExperimentalDesign.of(context) && !_endKeepsPage)
           LiveConversationPauseButton(conversation: conversation, trailingGap: 0),
+        const PageRailTabs(),
         if (_hasBar(context, conversation) && !_detailProvider.transcriptUnavailable && !OmiPanes.askOmiBeside(context))
           OmiRailPrimaryButton(
             key: const Key('conversation_rail_ask_omi'),
@@ -2159,7 +2163,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
               ),
         // Toasts float above the pinned Ask Omi bar instead of covering it.
         body: OmiFeedbackClearance(
-          bottom: hasBar ? detailToastClearance(MediaQuery.viewPaddingOf(context).bottom) : 0,
+          bottom: hasBar
+              ? detailToastClearance(MediaQuery.viewPaddingOf(context).bottom,
+                  besideStrip: OmiPanes.besideStrip(context))
+              : 0,
           child: Stack(
             children: [
               GestureDetector(
@@ -2316,7 +2323,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
               // colour fades in behind it so text never runs under the bar.
               if (MediaQuery.of(context).viewInsets.bottom == 0 && hasBar && !barEmpty)
                 _DetailBarBackdrop(
-                    barBottom: detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom),
+                    barBottom: detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom,
+                        besideStrip: OmiPanes.besideStrip(context)),
                     soft: ExperimentalDesign.of(context),
                     playback: selectedTab == ConversationTab.transcript && conversation.hasAudio()
                         ? _playbackController
@@ -2329,7 +2337,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                   // slot when the keyboard rose, tearing down the search
                   // TextField subtree and dropping the IME mid-frame.
                   key: const ValueKey('detail_floating_bottom_bar'),
-                  bottom: detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom),
+                  bottom: detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom,
+                      besideStrip: OmiPanes.besideStrip(context)),
                   left: 0,
                   right: 0,
                   child: ConversationBottomBar(

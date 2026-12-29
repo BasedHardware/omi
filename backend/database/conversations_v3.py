@@ -2719,6 +2719,8 @@ def commit_projection(
         checked = row.get(CHECKED_ENCODING)
         if checked is not None:
             encoded = copy.deepcopy(checked)
+            if transcript_pointer.count_reference_mismatch(uid, encoded['id'], encoded, 'builder'):
+                raise Conflict('recording_decode_unavailable')
         elif admit_parts or stored_multipart is not None:
             encoded = encode_row(uid, row, prior, allow_offload=False)
         else:
@@ -2757,6 +2759,15 @@ def commit_projection(
             ) != prior.get('data_protection_level', 'standard'):
                 # Rollback leaves changed speech pending and the stored manifest readable.
                 raise Conflict('v3_multipart_writer_disabled')
+            if prior.get('_v3_multipart_parent_id') != row['id']:
+                raise Conflict('source_changed')  # Read from one document, written to another.
+            # The revision fence retains the same manifest on the same document. Observe only.
+            transcript_pointer.count_reference_mismatch(
+                uid,
+                prior.get('_v3_multipart_parent_id'),
+                {'transcript_segments': stored_multipart},
+                'builder',
+            )
             encoded[transcript_multipart.STAGED_FIELD] = {'manifest': stored_multipart, 'writes': {}}
         return encoded
 

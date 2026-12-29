@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-duo-rail-settings.png",
+      "platform": "mobile-ios",
+      "description": "Closed iPhone Duo (466x678) widget render: Settings as a full page; system clock is a drawn stand-in, synthetic data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-duo-rail-memories.png",
+      "platform": "mobile-ios",
+      "description": "Closed iPhone Duo (466x678) widget render: Memories, with + in the side strip; system clock is a drawn stand-in, synthetic data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-duo-rail-conversation.png",
+      "platform": "mobile-ios",
+      "description": "Closed iPhone Duo (466x678) widget render: a conversation, with Home and Tasks in the side strip; system clock is a drawn stand-in, synthetic data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-duo-rail-people-light.png",
+      "platform": "mobile-ios",
+      "description": "Closed iPhone Duo (466x678) widget render: People, light; system clock is a drawn stand-in, synthetic data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-duo-rail-recap-light.png",
+      "platform": "mobile-ios",
+      "description": "Closed iPhone Duo (466x678) widget render: a daily recap, light; system clock is a drawn stand-in, synthetic data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-duo-rail-form-back-only.png",
+      "platform": "mobile-ios",
+      "description": "Closed iPhone Duo (466x678) widget render: the Submit App form, which keeps only Back; system clock is a drawn stand-in, synthetic data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-duo-rail-unfolded-settings.png",
+      "platform": "mobile-ios",
+      "description": "Widget render, unfolded, Settings beside Home; system clock is a drawn stand-in, synthetic data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-duo-rail-unfolded-home-chat.png",
+      "platform": "mobile-ios",
+      "description": "Widget render, unfolded, Home and Ask Omi with the lower message box; system clock is a drawn stand-in, synthetic data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-duo-rail-ordinary-phone-settings.png",
+      "platform": "mobile-ios",
+      "description": "Widget render, ordinary phone (393x852), where Settings stays a sheet; synthetic data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

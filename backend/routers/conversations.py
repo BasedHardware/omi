@@ -64,7 +64,7 @@ from config import historical_tier
 from config.firestore_read_levers import lever_enabled
 from config import reliability_experiments
 from config import play_billing as play_billing_config
-from utils.conversations import historical_projection, home_step, transcribing_hold, wider_delete
+from utils.conversations import historical_projection, home_step, transcribing_hold, transcript_preview, wider_delete
 from utils.conversations.list_filters import aware_datetime, reject_oversized_filter
 from database.vector_db import (
     delete_action_item_vector,
@@ -1787,7 +1787,10 @@ def _within_list_page_deadline(fn, deadline, *, executor):
         "home_list_transcript_evidence and no transcript_segments. "
         "Omitted transcript_segments means the transcript is unknown or unloaded. "
         "Pages up to 50 rows can return a partial newest-first array with X-Omi-List-Truncated: true. "
-        "For larger pages, exhausting the read budget returns 429 with Retry-After. Retry the same offset or cursor."
+        "For larger pages, send X-Omi-List-Resume: 1 to accept a verified prefix with "
+        "X-Omi-List-Truncated: true and X-Omi-Has-More: true. Advance by X-Omi-Conversation-Page-Size "
+        "even for an empty prefix and use X-Omi-Next-Cursor when present. "
+        "On 429, wait for Retry-After and retry the same offset or cursor."
     ),
 )
 def get_conversations(
@@ -1856,8 +1859,12 @@ def get_conversations(
     )
     budget = list_read_budget_for_request(request, route='conversations', **budget_options)
     wall_budget = wall_budget and budget is not None
+    # Only an explicit opt-in promises to advance by storage rows and honor
+    # Has-More even on a short page. Compact transcripts alone say nothing about paging.
+    resume_large = limit > 50 and request is not None and request.headers.get('X-Omi-List-Resume') == '1'
     if budget is not None:
         budget.large_conversation_page = limit > 50
+        budget.require_full_conversation_page = limit > 50 and not resume_large
         budget.standard_conversation_page = limit == 50
     read_deadline = time.monotonic() + min(_LIST_PAGE_READ_SECONDS, budget.remaining_seconds) if wall_budget else None
     finish_deadline = read_deadline + _LIST_PAGE_FINISH_SECONDS if read_deadline is not None else None
@@ -1950,12 +1957,16 @@ def get_conversations(
     def rewind_prepared(count):
         del prepared[-count:]
 
-    def large_page_retry() -> HTTPException:
+    def large_page_retry(reason='budget') -> HTTPException:
         # The released 100-row indexer backs off and retries this exact page
         # once on 429. A short success would let it prune unseen conversations.
         budget.observe('truncated')
         logger.info(
-            'conversation_list_retry limit=%d cursor=%s docs=%d', limit, cursor is not None, budget.docs_scanned
+            'conversation_list_retry limit=%d cursor=%s docs=%d reason=%s',
+            limit,
+            cursor is not None,
+            budget.docs_scanned,
+            reason,
         )
         return HTTPException(
             status_code=429, detail='Conversation list read budget exhausted', headers={'Retry-After': '2'}
@@ -1996,13 +2007,16 @@ def get_conversations(
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as error:
         if trace is not None and isinstance(error, ListReadBudgetExhausted):
             trace.stop_waiting('read')
-        if limit > 50 and (isinstance(error, ListReadBudgetExhausted) or error.budget_or_timeout):
-            raise large_page_retry() from error
         # The worker can still be running. Only on_prepared checkpoints have
         # passed visibility and preparation, including during a lean refill.
         scanned = [(row, checkpoint) for row, checkpoint in prepared.copy() if row is not None]
+        if limit > 50 and (
+            isinstance(error, ListReadBudgetExhausted) or (error.budget_or_timeout and not (resume_large and scanned))
+        ):
+            raise large_page_retry() from error
         if isinstance(error, ConversationMarkersUnavailable):
             if not scanned or not error.budget_or_timeout:
+                logger.info('conversation_list_marker_unavailable limit=%d error=%s', limit, type(error).__name__)
                 raise unavailable() from error
             budget.mark_partial()
             compact_marker_prefix = (
@@ -2031,10 +2045,19 @@ def get_conversations(
         page_result = dict(scanned[-1][1], has_more=True) if scanned else {'storage_rows': 0, 'has_more': True}
         show_held = default_home and read_mode == 'legacy'
 
-    if limit > 50 and budget.truncated:
-        # The collector can stop at a checkpoint without raising. Do not
-        # spend the finish window healing or projecting a rejected prefix.
-        raise large_page_retry()
+    if limit > 50 and (budget.truncated or (len(rows) < limit and page_result.get('has_more'))):
+        # A hidden run can stop the collector without exhausting the read budget.
+        # Its storage advance includes the hidden rows. A marker interruption,
+        # instead, resumes at the last prepared checkpoint above.
+        if (
+            not resume_large
+            or budget.exhaustion_reason is not None
+            or not page_result.get('storage_rows')
+            or not page_result.get('has_more')
+            or (read_mode == 'indexed' and not page_result.get('next_cursor'))
+        ):
+            raise large_page_retry('budget' if budget.truncated else 'short_page')
+        budget.mark_partial()
     read_done = time.monotonic()
     if home_cutoff_at is not None:
         home_visibility_index.record_page(
@@ -2120,19 +2143,19 @@ def get_conversations(
             'has_more': bool(scanned) or bool(page_result.get('has_more')),
         }
 
-    # Some released clients replace their local index on a short page.
-    # A late marker query cannot invalidate a prepared compact Home prefix
-    # that finished redaction and can resume at its last verified checkpoint.
-    if limit > 50 and budget.truncated:
+    # Finishing can itself exhaust the budget. Keep the same-page retry in
+    # that case even if the reader supplied a resumable prefix.
+    if limit > 50 and budget.exhaustion_reason is not None:
         raise large_page_retry()
-    if budget is not None and (
-        (budget.truncated and budget.used_deadline_queries and not compact_marker_prefix)
-        or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
-    ):
+    if budget is not None and budget.truncated and budget.used_deadline_queries and not compact_marker_prefix:
         raise unavailable()
-    # Only the phone reads the truncation header. To every other client an interrupted read with
-    # no rows is "you have no conversations", so it gets the failure it already knows how to show.
-    if budget is not None and budget.truncated and not conversations and not _reads_truncation(request):
+    # Clients unaware of truncation take an interrupted empty page for an empty account.
+    if (
+        budget is not None
+        and budget.truncated
+        and not conversations
+        and not (resume_large or _reads_truncation(request))
+    ):
         raise unavailable()
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
@@ -2402,26 +2425,7 @@ def get_conversation_by_id(
             model = Conversation.model_validate(projected)
         except ValidationError:
             raise HTTPException(status_code=503, detail='transcript_unavailable') from None
-        preview = model.model_dump(
-            mode='json',
-            include={
-                'id',
-                'created_at',
-                'started_at',
-                'finished_at',
-                'source',
-                'status',
-                'discarded',
-                'structured',
-                'apps_results',
-            },
-        )
-        preview['transcript_unavailable'] = True
-        return JSONResponse(
-            status_code=503,
-            headers={'Cache-Control': 'no-store'},
-            content={'detail': 'transcript_unavailable', 'conversation': preview},
-        )
+        return transcript_preview.summary_only(model)
     _assert_detail_request(conversation, source, include_discarded)
     if isinstance(conversation, media_disclosure.IntervalView):
         return conversation

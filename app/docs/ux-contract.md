@@ -105,12 +105,19 @@ holding a closed Duo.
 
 - One order on every page: leave (Back or Close) at the top, the page's actions below it, and Ask Omi
   at the foot, in the same place everywhere. In chat the foot is the mic. Home and Tasks stand as
-  symbols above Ask Omi.
+  symbols above Ask Omi, also on pushed pages (David, 2026-12-28), where a tap closes every page down
+  to Home, asking first about unsaved edits. They are gone while Home is in sight in the other pane.
+- **A pushed page's bar is `OmiPageBar`, never a plain `AppBar`** (`plain-app-bar` in the ratchet). It
+  is that `AppBar` on an ordinary phone and fills the rail beside the column: `leading` and actions
+  that are symbols go there, the title and actions with words stay. Wrap a symbol that is not an
+  `OmiIconButton` in `OmiSymbol`, and one that belongs beside its title in `OmiStaysInPage`.
+- One step of a flow (a setup, a form, leaving Omi) passes `isStep: true`: Back and the page's own actions, without Home, Tasks and Ask Omi.
 - Symbols only. A control that needs its word stays in the page: a recording's Finish, so reaching for
   Ask Omi never ends a recording.
-- A page opts in with `OmiPanePage.sideRail` and puts an `OmiSideRail` around everything it builds,
-  loading and empty states too; its content is no longer inset for it. Where
+- A page with no such bar (Home, a conversation, chat, recording, search) opts in with
+  `OmiPanePage.sideRail` and puts an `OmiSideRail` around everything it builds, loading and empty states too; its content is no longer inset for it. Where
   `OmiSideRail.shownIn(context)` is true it leaves those controls out of its header and footer.
+- A sheet has no rail, so beside the column Settings opens as a page.
 - Only the page beside the column has a rail. There is none on an ordinary phone, on a Duo held
   upright and unfolded, on Android, or with the panes' kill switch on; the page then draws its usual
   bars. It stays on the hardware's side in right-to-left languages.

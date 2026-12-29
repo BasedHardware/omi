@@ -25,7 +25,7 @@ from config.conversations_v3 import (
 from database import conversations_v3 as store, early_name_budget
 from database.helpers import set_data_protection_level
 from utils.cloud_tasks import enqueue_named_task
-from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics, wake_attribution
+from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics, sweep_delivery, wake_attribution
 from utils.observability.fallback import record_fallback
 from utils.stt.demand_presence import owner_presence
 
@@ -145,6 +145,10 @@ def queue(kind=None):
     return base + handoff.SUFFIXES[kind] if kind else base
 
 
+def _origin(source):
+    return {'origin': 'sweep'} if source == 'sweep' or sweep_delivery.get() else {}
+
+
 def enqueue(
     uid,
     *,
@@ -162,7 +166,7 @@ def enqueue(
     outline_open_id=None,
 ):
     """``source`` names the call site that asks for the wake (``wake_attribution.WAKE_SOURCES``). Each
-    create attempt is counted once in ``omi_conversations_v3_wakes_total``; it changes nothing else.
+    create attempt is counted once in ``omi_conversations_v3_wakes_total``; sweep wakes also carry their origin.
 
     ``owed_since`` (C1): the owed epoch of a write to already-owed work, named ``-owed-<epoch>-<slot>``.
     ``continuation`` (C3): ``'unvisited'`` (``-<minute>-unvisited``) or ``'backoff'`` (``-backoff-<second>``)."""
@@ -177,7 +181,7 @@ def enqueue(
     # Preserve the producer's assignment across retries and percentage changes. A refused
     # wake's slot-end task measures from the same write, including time spent waiting for the slot.
     attribution = {'c1_cohort': c1_cohort, 'c1_wake_ms': time.time_ns() // 1_000_000} if c1_cohort else {}
-    payload = {'uid': uid, **attribution, **card_trace.wake_clock(uid, scheduled)}
+    payload = {'uid': uid, **_origin(source), **attribution, **card_trace.wake_clock(uid, scheduled)}
     if finish_wake is not None:
         cut_key, landed_at = finish_wake
         # Name by cut across minutes. Re-arming a stale hold, repeated projection or a lost queue
@@ -289,7 +293,7 @@ def enqueue(
                 builder_queue,
                 url,
                 follow_up_id or f'{task_id}-late-{follow_up_at}',
-                {'uid': uid, **attribution, **card_trace.wake_clock(uid, follow_up_at)},
+                {'uid': uid, **_origin(source), **attribution, **card_trace.wake_clock(uid, follow_up_at)},
                 schedule_at=follow_up_at,
             )
         except Exception:
@@ -353,7 +357,7 @@ def enqueue_summary(uid, row, *, source, user_ended=False):
             queue(handoff.summary_queue(user_ended=user_ended, rewrite=int(row.get('v3_rewrites') or 0) > 0)),
             task_base() + RECONCILE_PATH,
             _stage_task_id(handoff.SUMMARY, uid, row['id'], stamp),
-            {'uid': uid, 'stage': handoff.SUMMARY, 'cid': row['id']},
+            {'uid': uid, 'stage': handoff.SUMMARY, 'cid': row['id'], **_origin(source)},
             schedule_at=(
                 math.ceil(retry_at.timestamp())
                 if row.get('end_tail_rewrite') and isinstance(retry_at, datetime)

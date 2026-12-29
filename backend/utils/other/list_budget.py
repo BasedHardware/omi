@@ -194,6 +194,7 @@ class ListReadBudget:
         self.visibility_incomplete = False
         self.visibility_checked_rows = 0
         self.large_conversation_page = False
+        self.require_full_conversation_page = False
         self.standard_conversation_page = False
         self.used_deadline_queries = False
         self.strict_documents = strict_documents

@@ -325,7 +325,12 @@ def home(monkeypatch):
     monkeypatch.setattr(
         routes,
         'list_read_budget_for_request',
-        lambda *a, **k: SimpleNamespace(truncated=False, remaining_seconds=30.0, observe=lambda outcome: None),
+        lambda *a, **k: SimpleNamespace(
+            truncated=False,
+            exhaustion_reason=None,
+            remaining_seconds=30.0,
+            observe=lambda outcome: None,
+        ),
     )
     monkeypatch.setattr(routes.v3_pending_audio, 'card', card)
     return reads

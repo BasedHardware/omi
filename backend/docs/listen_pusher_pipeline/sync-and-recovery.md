@@ -155,6 +155,8 @@ an upload without a session id builds `CreateConversation`. Both summarize their
 transcript segments regardless of the source label. Only an
 `ExternalIntegrationCreateConversation` with integration provenance uses its
 `text`, `text_source`, and `text_source_spec` fields for text-based processing.
+Both routes reject `/` in `client_session_id` or its aliases with HTTP 422
+before deletion checks or writes. The raw ID must name a single tombstone document.
 Segment validation continues to return 422, and processing failures keep the
 existing privacy-safe 5xx / BYOK 429 contract.
 
