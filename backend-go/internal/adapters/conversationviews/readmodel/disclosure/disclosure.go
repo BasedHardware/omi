@@ -63,7 +63,8 @@ type Cards struct {
 	read      Reader
 	owner     string
 	sources   map[string]source
-	user      map[string]any // the owner's document, once read
+	removed   map[string]bool // cards of ReviewLines that lose time to a removed recording
+	user      map[string]any  // the owner's document, once read
 }
 
 // source is a stored recording (nil fields: none) and whether its own deletion marker exists.
@@ -74,7 +75,7 @@ type source struct {
 
 // New returns the owner's disclosure rules over one snapshot.
 func New(read Reader, owner string) *Cards {
-	return &Cards{read: read, owner: owner, sources: map[string]source{}}
+	return &Cards{read: read, owner: owner, sources: map[string]source{}, removed: map[string]bool{}}
 }
 
 // OwnerPage applies visible_cards(owner=True). The card carries the plan
@@ -133,6 +134,7 @@ func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error
 		return nil, false, err
 	}
 	if load != nil && claims.withheld && len(claims.allowed) == 0 {
+		c.removed[cid] = true
 		return nil, false, ErrHidden
 	}
 	// A line can extend beyond the card's timestamps.
@@ -147,6 +149,7 @@ func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error
 	if c.ownerPage && claims.clear(row) {
 		return row, false, nil
 	}
+	c.removed[cid] = len(claims.removed) > 0
 	if claims.uncertain {
 		if !owner {
 			return nil, false, ErrHidden
@@ -337,6 +340,9 @@ func ReviewFields() []string {
 func (c *Cards) Review(row readmodel.Row, load func() ([]any, error)) (readmodel.Row, bool, error) {
 	return c.project(row, true, load)
 }
+
+// Removed reports whether a removed recording, or a removed part of one, reaches a reviewed card.
+func (c *Cards) Removed(id string) bool { return c.removed[id] }
 
 // PrepareReview batches the recording lookups across a journal page. The
 // reader caches marker answers, including those for neighbouring claims.

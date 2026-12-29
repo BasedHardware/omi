@@ -54,6 +54,7 @@ func (s *ChangesStore) projectRows(ctx context.Context, tx docstore.TenantReadTx
 	for i, row := range rows {
 		cut, show := selectChange(row, captures, recent[i], p.live)
 		if !show {
+			read.hidden = append(read.hidden, hiddenCause(changeConversations(row), captures))
 			continue
 		}
 		change, projectErr := projectChange(row, !cut)
