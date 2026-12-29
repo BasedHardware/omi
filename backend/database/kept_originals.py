@@ -258,10 +258,11 @@ def check_cleanup(uid, cid, target, cleanup, source_of):
             and cleanup.target != target
             or row.get('sync_merged_into') not in (None, target, source_of)
             or mark.get('sync_merged_into') not in (None, target, source_of)
-            or audio_purge.recording_needed(
-                client, uid, cid, mark, tx=tx, current=current, cleanup=cleanup, besides=source_of, into=target
-            )
         ):
-            raise conversation_tombstones.SourcesUndecided('merge audio in use')
+            raise conversation_tombstones.CleanupRefused('refused_destination')
+        if audio_purge.recording_needed(
+            client, uid, cid, mark, tx=tx, current=current, cleanup=cleanup, besides=source_of, into=target
+        ):
+            raise conversation_tombstones.CleanupRefused('refused_claims')
 
     run_in_transaction(client, check)

@@ -19,3 +19,13 @@ Delayed cleanup checks both source redirects when a row and its mark disagree. A
 redirect back to the recording stays in its purge review. Link delivery schedules the
 usual version check for a merged source named by a later cascade.
 Archive review checks both destinations on a source mark, including marks crossed by a row redirect.
+
+After a fifth unsuccessful cleanup attempt, return each remaining source under its original
+owner. Clear the job binding and the duplicate markers for that result. Keep transferred edits
+on the result so that editing or merging a returned source cannot replay them. Count the
+visible copies once. A missing result returns the sources without a completion notice.
+
+The finalization queue rechecks a moving result or interrupted return daily. An owner deletion
+stays pending without a retry. Neither path removes source audio. The merge source review
+alert checks the oldest pending time, including the wait before a retry. Previously closed
+jobs remain closed. See `tests/integration/test_merge_source_review_emulator.py`.

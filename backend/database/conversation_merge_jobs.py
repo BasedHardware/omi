@@ -22,7 +22,7 @@ from database._client import get_firestore_client
 from config import listen_merge_drain
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import plan_retention, RetainedMergeDeferred
-from database import legal_holds, listen_audio_writers as writers, raw_live_routes
+from database import legal_holds, listen_audio_writers as writers, merge_cleanup, raw_live_routes
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from utils.conversations import terminal_settled
 
@@ -334,7 +334,9 @@ def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
     return commit(client.transaction())
 
 
-def begin_recovery(job_id: str, *, owner_epoch: int | None = None, firestore_client: Any = None) -> dict | None:
+def begin_recovery(
+    job_id: str, *, owner_epoch: int | None = None, firestore_client: Any = None, reason='error'
+) -> dict | None:
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
 
@@ -348,14 +350,23 @@ def begin_recovery(job_id: str, *, owner_epoch: int | None = None, firestore_cli
             ):
                 return row | {'account_pending_deletion': True}
         now = _now()
-        if row.get('kind') != KIND or row.get('status') not in {'queued', 'leased'}:
+        if row.get('kind') != KIND:
             return None
         due = row.get('reconcile_after_at')
         expired = isinstance(due, datetime) and due <= now
+        if row.get('status') == merge_cleanup.OWED and expired and owner_epoch is None:
+            if row.get('phase') == 'source_review' and not row.get(merge_cleanup.DELETED):
+                return merge_cleanup.reserve(transaction, ref, row, now, row['cleanup_reason'])
+            return None
+        if row.get('status') not in {'queued', 'leased'}:
+            return None
         if not (expired if owner_epoch is None else owned(row, owner_epoch, now)):
             return None
         if row.get('phase') == 'source_cleanup':
             if int(row.get('attempt_count') or 0) >= 5:
+                # Only claim() consumes an attempt. Never infer a fifth delivery from a queued row.
+                if row.get('status') == 'leased':
+                    return merge_cleanup.reserve(transaction, ref, row, now, reason)
                 transaction.update(
                     ref,
                     dict(

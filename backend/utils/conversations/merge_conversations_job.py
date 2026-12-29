@@ -8,7 +8,7 @@ from typing import Any
 from prometheus_client import Counter
 
 from database import conversation_merge_jobs as store, conversation_merge_policy, kept_originals, legal_holds
-from database import merged_sources, raw_live_routes
+from database import conversation_tombstones, merge_cleanup, merged_sources, raw_live_routes
 from database.listen_audio_writers import REVISIONS
 from models.finalization_owner import python_owns_finalization
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
@@ -114,7 +114,17 @@ async def run(job_id: str, generation: int | None = None) -> str:
         from utils.conversations.merge_conversations import perform_merge_async
 
         if job.get('phase') == 'source_cleanup':
-            completed = await run_blocking(lifecycle_executor(job['uid']), resume_source_cleanup, job)
+            try:
+                completed = await run_blocking(lifecycle_executor(job['uid']), resume_source_cleanup, job)
+            except Exception as error:
+                if job['attempt_count'] < 5:
+                    raise
+                reason = 'error'
+                if isinstance(error, conversation_tombstones.CleanupRefused):
+                    reason = error.reason
+                elif isinstance(error, conversation_tombstones.SourcesUndecided):
+                    reason = 'refused_merge'
+                return await run_blocking(db_executor, reconcile, job_id, owner_epoch=epoch, reason=reason)
         else:
             completed = await run_blocking(
                 lifecycle_executor(job['uid']),
@@ -129,7 +139,11 @@ async def run(job_id: str, generation: int | None = None) -> str:
             )
         _report_wait(job, 'finished' if completed else 'merge_failed')
         if completed:
-            return 'completed' if await run_blocking(db_executor, store.finish, job_id, epoch) else 'fenced'
+            if not await run_blocking(db_executor, store.finish, job_id, epoch):
+                return 'fenced'
+            if job.get('notify_after_commit'):
+                await run_blocking(db_executor, _notify, job, job['merge_target_id'])
+            return 'completed'
         return 'recovery_pending'
     except conversation_merge_policy.UploadPending:
         return await run_blocking(db_executor, _wait_for_audio, job)
@@ -138,13 +152,18 @@ async def run(job_id: str, generation: int | None = None) -> str:
         await heartbeat
 
 
-def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: Any = None) -> str:
+def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: Any = None, reason='error') -> str:
     """Recover an expired job, or one whose current worker passes its own ``owner_epoch`` to give up early."""
-    job = store.begin_recovery(job_id, owner_epoch=owner_epoch, firestore_client=firestore_client)
+    job = store.begin_recovery(job_id, owner_epoch=owner_epoch, firestore_client=firestore_client, reason=reason)
     if job is None:
         return 'fenced'
     if job.get('account_pending_deletion'):
         return 'account_pending_deletion'
+    if job['recovery'] == merge_cleanup.OWED:
+        outcome = merge_cleanup.end(store.client_for(firestore_client), job)
+        if outcome and outcome['result_state'] == 'live':
+            _notify(job, outcome['result_id'])
+        return outcome['status'] if outcome else 'fenced'
     if job['recovery'] == 'resume_cleanup':
         from utils.cloud_tasks import enqueue_listen_finalization_job
 
@@ -205,8 +224,6 @@ def _deleted_card(client: Any, job: dict, row: dict | None) -> bool | None:
     The mark takes the job's ID from the row it hides, so the proof outlives the row. A mark from an older version
     has no job ID, and nothing else in it names the job.
     """
-    from database import conversation_tombstones
-
     owner, target, name = job['uid'], job['merge_target_id'], conversation_merge_policy.TARGET_JOB
     if isinstance(job.get(store.CARD_DELETED), bool):  # Proven by an earlier try, or decided by a person.
         return job[store.CARD_DELETED]
@@ -254,8 +271,6 @@ def clean_leftovers(job_id: str, *, firestore_client: Any = None) -> str:
 
 def _owner_deleted(owner: str, target: str) -> bool:
     """The owner deleted this merged card. Another merge can remove it too, but its mark names the card that took it in."""
-    from database import conversation_tombstones
-
     return conversation_tombstones.is_deleted(owner, target) and not conversation_tombstones.marked_by_merge(
         owner, target
     )
@@ -286,8 +301,6 @@ def _accept_owner_delete(owner: str, cid: str, target: str) -> None:
 
     It covers what the delete of the merged card covers. Where that is not known, only the conversation goes.
     """
-    from database import conversation_tombstones
-
     scope = conversation_tombstones.owner_scope(owner, target)
     if scope is None:
         logger.warning('event=conversation_merge outcome=source_delete_scope_unknown')
@@ -323,10 +336,17 @@ def resume_source_cleanup(job: dict) -> bool:
     owner, target = job['uid'], job['merge_target_id']
     checkpoint(job['job_id'], job['lease_epoch'])
     if _owner_deleted(owner, target):
+        if job.get('attempt_count', 0) >= 5:
+            raise MergeLeaseLost('owner deleted the result; retain the sources for review')
         _delete_sources(job, sealed=True)
         return True
     survivor = conversations.get_conversation(owner, target)
-    if not survivor or survivor.get('deleted'):
+    if (
+        not survivor
+        or survivor.get('deleted')
+        or survivor.get('status') == 'merging'
+        or survivor.get('sync_merged_into')
+    ):
         raise MergeLeaseLost('merge survivor unavailable; retain remaining sources')
     # Raw, here and below: an interrupted delete can already have taken a source's transcript.
     rows = [
@@ -359,5 +379,17 @@ def resume_source_cleanup(job: dict) -> bool:
         merge_conversations.delete_merged_source(
             owner, cid, target, **{('merge_claim' if enforces_audio(job) else 'cleanup'): claim}
         )
-    dispatch_merge_completed(owner, target, job['conversation_ids'])
+    if job.get('attempt_count', 0) >= 5:
+        job['notify_after_commit'] = True
+    else:
+        dispatch_merge_completed(owner, target, job['conversation_ids'])
     return True
+
+
+def _notify(job, result):
+    from utils.notification_dispatch import dispatch_merge_completed
+
+    try:
+        dispatch_merge_completed(job['uid'], result, job['conversation_ids'])
+    except Exception:
+        logger.warning('event=merge_source_review outcome=notice_failed')

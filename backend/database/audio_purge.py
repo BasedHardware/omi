@@ -153,6 +153,8 @@ def recording_needed(
     elif check_listings and merged_sources.listed_by_a_living(
         client, uid, name, besides or name, tx, charge=charge, cleanup=cleanup, into=into, **limits
     ):
+        if cleanup is not None:
+            raise conversation_tombstones.CleanupRefused('refused_listing')
         return True
     if mark is None:
         # A redirect may never have had a deletion mark. Its row must still be there to prove its claims.

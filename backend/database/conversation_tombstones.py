@@ -121,6 +121,14 @@ class SourcesUndecided(RuntimeError):
     """It is not known yet whether a merged source goes with its conversation. Nothing was decided for it; repeat."""
 
 
+class CleanupRefused(SourcesUndecided):
+    """A bounded reason for a retained merge source."""
+
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__('merge audio in use')
+
+
 class HeldMerge(SourcesUndecided):
     """A person can resume the merge while its sources stay claimed."""
 

@@ -208,6 +208,36 @@ def withdraw_originals() -> None:
     ORIGINALS_OWED_AGE.clear()
 
 
+def _merge_cleanup_unavailable() -> None:
+    # Publish invalid samples even in multiprocess mode. A failed read cannot clear the queue.
+    for gauge in (ORIGINALS_OWED_AGE, ORIGINALS_OWED):
+        gauge.labels('merge_cleanup').set(float('nan'))
+        gauge.labels('merge_owner_deleted').set(float('nan'))
+
+
+def observe_merge_cleanup(client, now) -> None:
+    """Only unfinished source reviews carry this timestamp. The next retry can be a day away."""
+    from database import conversation_merge_jobs, merge_cleanup
+
+    def measure(field):
+        pending = client.collection(conversation_merge_jobs.COLLECTION).order_by(field)
+        first = next(iter(pending.select([field]).limit(1).stream(timeout=5, retry=None)), None)
+        if first is None:
+            return 0, 0
+        age = max(0, (now - first.get(field)).total_seconds())
+        return age, pending.count().get(timeout=5, retry=None)[0][0].value
+
+    try:
+        all_work = measure(merge_cleanup.SINCE)
+        deleted = measure(merge_cleanup.DELETED) if all_work[1] else (0, 0)
+        for reason, (age, count) in [('merge_cleanup', all_work), ('merge_owner_deleted', deleted)]:
+            ORIGINALS_OWED_AGE.labels(reason).set(age)
+            ORIGINALS_OWED.labels(reason).set(count)
+    except Exception:
+        _merge_cleanup_unavailable()
+        logger.warning('event=merge_source_review outcome=census_failed')
+
+
 def observe_session_audio_overdue(collection, now) -> None:
     # Imported here: this module loads with routers that never run the check.
     from google.cloud.firestore_v1.base_query import FieldFilter
@@ -260,6 +290,7 @@ def observe_session_audio_overdue(collection, now) -> None:
 
 def observe_session_audio_scan_failure() -> None:
     """Count a due-job scan that failed before the overdue check could run."""
+    _merge_cleanup_unavailable()
     SESSION_AUDIO_PURGE_PASSES.labels('error').inc()
 
 
@@ -303,6 +334,7 @@ def observe_erasures_overdue(collection, now) -> None:
 
 def observe_erasure_scan_failure() -> None:
     """Count a due-job scan that failed before the overdue check could run."""
+    _merge_cleanup_unavailable()
     ERASURE_PASSES.labels('error', 'other').inc()
 
 

@@ -48,6 +48,7 @@ from database.privacy_check_metrics import (
     observe_erasures_overdue,
     observe_post_window_pending,
     observe_session_audio_overdue,
+    observe_merge_cleanup,
     observe_session_audio_scan_failure,
 )
 from database._client import get_firestore_client, is_expired_transaction_error
@@ -438,6 +439,7 @@ def due_jobs(
             logger.warning('event=conversation_source_census error_type=%s', type(error).__name__)
     if session_audio:
         observe_session_audio_overdue(queue, now or _now())
+        observe_merge_cleanup(client, now or _now())
     if collection in (ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION):
         observe_erasures_overdue(queue, now or _now())
     return rows

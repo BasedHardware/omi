@@ -251,6 +251,10 @@
     "policy": "storage",
     "reason": "Read owner-scoped source claims and destinations in the merge cleanup transaction. No conversation content is returned."
   },
+  "backend/database/merge_cleanup.py:collection": {
+    "policy": "storage",
+    "reason": "Check owner-scoped merge destinations and source bindings before a lifecycle transition. No content is returned."
+  },
   "backend/database/merged_sources.py:collection": {
     "policy": "storage",
     "reason": "Deletion custody: decides whether a listed source still belongs to the conversation being erased, and marks it in the same transaction. Reads only deletion and merge fields, scoped to the owner; returns no content."
