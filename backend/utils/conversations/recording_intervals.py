@@ -159,6 +159,7 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False):
         TranscriptSegmentsDecodeError,
         KeyError,
         TypeError,
+        ValueError,
         OverflowError,
     ):
         return None

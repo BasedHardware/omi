@@ -396,12 +396,10 @@
       },
       "expected": {
         "ids": [
-          "1",
           "2",
           "3"
         ],
         "translations": [
-          "Bleu",
           "Vert",
           "Jaune"
         ],

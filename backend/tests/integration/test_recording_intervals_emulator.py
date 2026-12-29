@@ -495,3 +495,81 @@ def test_export_combines_card_and_phone_intervals(pair, monkeypatch, field):
     arm.coll.document('live').set(original)
     view = exported(arm.user.id, monkeypatch)['card']
     assert [s['id'] for s in view['transcript_segments']] == ['card-s1']
+
+
+def test_point_cut_from_claim():
+    from database.conversation_disclosure import cut_windows
+    from database.recording_cuts import _cut_patch
+
+    source = {'recording': True, 'status': 'completed', 'claims': [span(5, 5, 'word')]}
+    patch = _cut_patch(source, 'word', {'started_at': DAY, 'finished_at': DAY})
+    point = DAY + timedelta(seconds=5)
+    assert cut_windows(patch) == [(point, point + timedelta(microseconds=1))]
+    for invalid in (span(6, 5), {'start': point}):
+        with pytest.raises(ValueError):
+            cut_windows({'deleted_spans': [invalid]})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('point', [True, False])
+async def test_home_checks_each_clock(pair, monkeypatch, point):
+    arm = pair.old
+    row = recording('current', DAY, 3, recording=False, v3_pending=False, deleted=False, discarded=False)
+    row['transcript_segments'][0]['speaker_id_scope'] = 'sync:wal'
+    row['structured'] = {'title': 'Blue'}
+    arm.coll.document('current').set(row)
+    far = DAY - timedelta(days=300)
+    end = far if point else far - timedelta(seconds=1)
+    other = recording('earlier', far, 3, recording=False, v3_pending=False, deleted=False, discarded=False)
+    other['structured'] = {'title': 'Yellow'}
+    other['deleted_spans'] = [{'start': far, 'end': end, 'conversation_id': 'word'}]
+    arm.coll.document('earlier').set(other)
+    incomplete = recording('incomplete', DAY, 3, recording=False, v3_pending=False, deleted=False, discarded=False)
+    arm.coll.document('incomplete').set(dict(incomplete, deleted_spans=[span(0, 1)]))
+    async with client_for(arm.user.id, monkeypatch) as client:
+        response = await client.get('/v1/conversations?limit=10&include_discarded=true')
+    assert response.status_code == 200
+    views = {r['id']: [s['id'] for s in r['transcript_segments']] for r in response.json()}
+    assert 'incomplete' not in views
+    assert views['current'] == (['current-s0', 'current-s1', 'current-s2'] if point else ['current-s1', 'current-s2'])
+    if point:
+        assert views['earlier'] == ['earlier-s1', 'earlier-s2']
+    else:
+        assert 'earlier' not in views
+
+
+@pytest.mark.asyncio
+async def test_applied_interval_on_visible_source(pair, monkeypatch):
+    arm = pair.old
+    row = recording(
+        'visible', DAY, 3, recording=False, v3_pending=False, deleted_spans=[span(0, 14)], claims=[span(8, 22, 'card')]
+    )
+    arm.coll.document('visible').set(row)
+    async with client_for(arm.user.id, monkeypatch) as client:
+        response = await client.get('/v1/conversations/visible?status_poll=1')
+    assert response.status_code == 200
+    assert [s['id'] for s in response.json()['transcript_segments']] == ['visible-s2']
+
+
+def test_phone_file_uses_recording_creation_time(world):
+    from fastapi import HTTPException
+    from utils.conversations.v3 import audio
+
+    world.v3('card', 'phone', 0, 10, 7)
+    world.documents.parent.collection('deleted_conversations').document('part').set({'erases_voice_samples': True})
+    world.seed()
+    line = {'id': 'a', 'start': 2.0, 'end': 4.0, 'text': LIVE_LINE, 'speaker_id_scope': 'sync:wal-2', 'is_user': True}
+    world.documents.document('phone').update({'transcript_segments': [line]})
+    card = conversations.get_conversation(world.uid, 'card')
+    alias = card['audio_files'][0]
+    assert audio.resolve(world.uid, card, alias)[0] == 'phone'
+    world.documents.document('live').set(
+        dict(
+            recording('live', AT, 1),
+            transcript_segments=[dict(line, speaker_id_scope='socket:1')],
+            deleted_spans=[{'start': AT, 'end': AT + timedelta(seconds=4), 'conversation_id': 'part'}],
+        )
+    )
+    with pytest.raises(HTTPException) as exc:
+        audio.resolve(world.uid, card, alias)
+    assert exc.value.status_code == 404

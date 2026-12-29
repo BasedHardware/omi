@@ -722,30 +722,30 @@ def read_card(
     # A page has asked by now what was merged into its cards.
     asks_origins = page is None and not owner
     original_card = row
-    if copy_sources is ...:
-        copy_sources = copies.evidence(uid, [row], client=firestore_client)
-    own, matched = copies.selection(row, copy_sources)
-    if matched:
-        row = dict(
-            row, transcript_segments=[s for s in row['transcript_segments'] if copies.line_key(s) not in matched]
-        )
-    claims = row.get('claims', [])
-    if not isinstance(claims, list):
-        return CardRead(None, holds_deleted=True)
-    if ids is None or ids == []:
-        if (
-            not own
-            and not matched
-            and not claims
-            and not preview
-            and (not asks_origins or _merged_from(row) == [] and not row.get('sync_merged_from'))
-        ):
-            return CardRead(row)
-        ids = []
-    if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
-        return CardRead(None, holds_deleted=True)
     releasing = False
     try:
+        if copy_sources is ...:
+            copy_sources = copies.evidence(uid, [row], client=firestore_client)
+        own, matched = copies.selection(row, copy_sources)
+        if matched:
+            row = dict(
+                row, transcript_segments=[s for s in row['transcript_segments'] if copies.line_key(s) not in matched]
+            )
+        claims = row.get('claims', [])
+        if not isinstance(claims, list):
+            return CardRead(None, holds_deleted=True)
+        if ids is None or ids == []:
+            if (
+                not own
+                and not matched
+                and not claims
+                and not preview
+                and (not asks_origins or _merged_from(row) == [] and not row.get('sync_merged_from'))
+            ):
+                return CardRead(row)
+            ids = []
+        if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
+            return CardRead(None, holds_deleted=True)
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
@@ -831,7 +831,7 @@ def read_card(
                     else:
                         elsewhere.append(claim)
         if own:
-            deleted.extend(conversation_disclosure.protected_windows(row, protected))
+            deleted.extend(conversation_disclosure.protected_windows(row, protected, applied=True))
         if not ids:
             if asks_origins and not _merge_kept(uid, cid, row, sources, client, user, markers):
                 return CardRead(None)
@@ -1136,7 +1136,7 @@ def capture_view(row, marked):
         if not ranges and not removed:
             return row
         protected = [_claim_window(c) for c in claims if c['conversation_id'] not in marked]
-        cuts = [*conversation_disclosure.protected_windows(row, protected), *removed]
+        cuts = [*conversation_disclosure.protected_windows(row, protected, applied=True), *removed]
         result = project_intervals(row, [dict(start=a, end=b) for a, b in cuts], translations=True)
         kept = (result.row or {}).get('transcript_segments', [])
     except (KeyError, TypeError, ValueError, OverflowError):
@@ -1212,13 +1212,12 @@ def page_views(uid, rows, budget, load, *, capture=False):
         views[view['id']] = view
     for row in affected:
         view = views[row['id']]
-        if (
-            isinstance(view, IntervalView)
-            and not isinstance(view, UnreadView)
-            and row.get('status') == 'completed'
-            and 'structured' in row
-        ):
-            view['structured'] = row['structured']
+        if isinstance(view, IntervalView) and not isinstance(view, UnreadView) and row.get('status') == 'completed':
+            # Leave validation of the required notes field to the normal Home response model.
+            if 'structured' in row:
+                view['structured'] = row['structured']
+            else:
+                view.pop('structured', None)
     return views
 
 

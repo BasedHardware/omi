@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
 
@@ -86,9 +86,10 @@ def cut_windows(row):
             if not isinstance(span, Mapping):
                 raise ValueError('Invalid recording interval')
             start, end = instant(span.get('start')), instant(span.get('end'))
-            if start >= end:
+            if start > end:
                 raise ValueError('Invalid recording interval bounds')
-            result.append((start, end))
+            # A single-instant claim is one tick of the Firestore clock.
+            result.append((start, end if end > start else start + timedelta(microseconds=1)))
     return result
 
 
