@@ -828,8 +828,7 @@ class OmiBleManager private constructor(private val application: Application) {
                     transferPriority.release(address, gatt, Transfer.RING)
                     false
                 }
-                opcode == 0x03 || opcode == 0x05 -> transferPriority.progress(address, gatt, Transfer.RING)
-                else -> false
+                else -> transferPriority.ringProgress(address, gatt, opcode, value.size)
             }
             val storage = if (value.size == 1 && opcode != 0) {
                 transferPriority.release(address, gatt, Transfer.STORAGE)

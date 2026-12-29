@@ -26,6 +26,7 @@ import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/legacy_framed_records.dart';
 import 'package:omi/services/wals/legacy_ring_read_guard.dart';
 import 'package:omi/services/wals/legacy_ring_backoff.dart';
+import 'package:omi/services/wals/ring_bulk_pacing.dart';
 import 'package:omi/services/wals/legacy_ring_windows.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/ring_drain_policy.dart' show waitForRingRead, decodeCustodyRingAudio;
@@ -440,6 +441,8 @@ class RingStorageSyncImpl implements RingStorageSync {
   @visibleForTesting
   set testConnection(DeviceConnection? connection) => _testConnection = connection;
 
+  RingBulkPacing _pacing = RingBulkPacing();
+  (String, int?)? _pacedRing;
   int _windowRecords = ringReadWindowRecords;
 
   @visibleForTesting
@@ -1124,6 +1127,11 @@ class RingStorageSyncImpl implements RingStorageSync {
       }
       return true;
     }
+    final identity = (custodyDeviceId, ringId);
+    if (_pacedRing != identity) {
+      _pacedRing = identity;
+      _pacing = RingBulkPacing();
+    }
     final passStartedAt = DateTime.now();
     var next = pass.startSeq;
     var recordsReleasedUnread = 0;
@@ -1171,11 +1179,29 @@ class RingStorageSyncImpl implements RingStorageSync {
         // Read a hole up to the audio the phone already holds behind it, not through it.
         readEnd = math.min(readEnd, _custody.nextProvenStart(custodyDeviceId, epoch, next) ?? readEnd);
         if (!stillEpoch()) break;
+        // Android releases the ring HIGH lease on DONE/STOP. Wait outside
+        // the transfer, then recheck epoch, live marks and durable proofs.
+        final wait = _pacing.beforeRead((connection, epoch), _clock());
+        if (wait > Duration.zero) {
+          await Future<void>.delayed(wait);
+          continue;
+        }
         // Held records are read again together with the one behind them.
         final held = pass.held;
-        final wanted = math.min(math.max(math.min(readEnd - next, _windowRecords), held + 1), pass.endSeq - next);
+        final window = _pacing.window(_windowRecords);
+        final wanted = math.min(math.max(math.min(readEnd - next, window), held + 1), pass.endSeq - next);
+        final before = pass.recordsDownloaded;
+        final gaps = _custody.liveGaps(custodyDeviceId, epoch);
         final after = await _readRingRange(pass, next, wanted);
         if (after == next && pass.held > held) continue;
+        _pacing.finish(
+          now: _clock(),
+          requested: wanted,
+          received: pass.recordsDownloaded - before + pass.held,
+          confirmed: after != null && after > next,
+          liveGap: _custody.liveGaps(custodyDeviceId, epoch) != gaps,
+          maximum: _windowRecords,
+        );
         if (after == null || after <= next) break;
         reads++;
         next = after;
