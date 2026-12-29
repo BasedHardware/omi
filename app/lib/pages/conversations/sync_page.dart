@@ -149,7 +149,7 @@ class WalListItem extends StatelessWidget {
                   if (canShareAll(current))
                     OmiSettingsRow(
                       leading: const Icon(Icons.ios_share_rounded),
-                      title: context.l10n.shareRecording,
+                      title: sheetContext.l10n.shareRecording,
                       showChevron: false,
                       onTap: () {
                         // Rows can change in place while the sheet is open.
@@ -157,7 +157,7 @@ class WalListItem extends StatelessWidget {
                           OmiFeedback.error(sheetContext, sheetContext.l10n.audioPlaybackFailed);
                           return;
                         }
-                        _shareRecording(context, sync, selected);
+                        _shareRecording(sheetContext, sync, selected);
                       },
                     ),
                   Flexible(

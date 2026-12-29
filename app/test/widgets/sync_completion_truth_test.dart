@@ -84,8 +84,10 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   bool canPlayOrShareWal(Wal wal) => wal.filePath != null;
   bool? requireComplete;
+  bool failShare = false;
   @override
   Future<void> shareRecordingAsWav(List<Wal> wals, {bool requireAllParts = false}) async {
+    if (failShare) throw StateError('Share failed');
     shared = wals;
     requireComplete = requireAllParts;
   }
@@ -341,6 +343,49 @@ void main() {
     await tester.tap(find.textContaining('· 30s'));
     await tester.pumpAndSettle();
     expect(find.text(l.shareRecording), findsOneWidget);
+    await tester.tap(find.text(l.shareRecording));
+    await tester.pumpAndSettle();
+    expect(sync.shared, orderedEquals(files.reversed));
+    expect(sync.requireComplete, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Share Recording outlives the Pending row when it moves to Synced', (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    Wal part(int i) => Wal(
+        timerStart: now - i * 10,
+        seconds: 10,
+        device: 'omi',
+        codec: BleAudioCodec.opus,
+        storage: WalStorage.disk,
+        status: WalStatus.miss,
+        filePath: 'audio_$i.bin');
+    final files = [part(1), part(2), part(3)];
+    final sync = await _pump(tester, const SyncPage(), WalStatus.miss, recordings: [...files]);
+    final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+    final row = tester.element(find.byType(WalListItem));
+    await tester.tap(find.textContaining('· 30s'));
+    await tester.pumpAndSettle();
+
+    for (final file in files) {
+      file.status = WalStatus.synced;
+    }
+    sync.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(row.mounted, isFalse);
+    expect(find.text('${l.synced}  1'), findsOneWidget);
+
+    // A new file rebuilds the open sheet after the row that launched it is gone.
+    sync.wals.add(part(100));
+    sync.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    sync.failShare = true;
+    await tester.tap(find.text(l.shareRecording));
+    await tester.pumpAndSettle();
+    expect(find.text(l.audioPlaybackFailed), findsOneWidget);
+
+    sync.failShare = false;
     await tester.tap(find.text(l.shareRecording));
     await tester.pumpAndSettle();
     expect(sync.shared, orderedEquals(files.reversed));
