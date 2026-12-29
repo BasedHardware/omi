@@ -11,6 +11,7 @@ import os
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timedelta
+from enum import StrEnum
 from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -25,6 +26,7 @@ from utils import billing_recovery, payment_recovery_push as push
 from utils.billing_flags import payment_recovery_notification_enabled, trial_decline_push_mode
 from utils.executors import db_executor, run_blocking, stripe_executor
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
+from utils.observability.reasons import ReasonFamily, reason_label
 
 logger = logging.getLogger(__name__)
 DeletionGuard = Callable[[str, str | None], Awaitable[bool]]
@@ -34,6 +36,24 @@ _OUTCOMES = Counter(
     'Stripe verification push decisions and transport results.',
     ['outcome'],
 )
+
+
+class PaymentActionRecoveryOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    ACCEPTED = 'accepted'
+    UNDELIVERED = 'undelivered'
+    DEFERRED = 'deferred'
+    DUPLICATE = 'duplicate'
+    NOT_OWNER = 'not_owner'
+    UNKNOWN_ZONE = 'unknown_zone'
+    DELETING = 'deleting'
+    INELIGIBLE = 'ineligible'
+    TRIAL_SILENT = 'trial_silent'
+    UNAVAILABLE = 'unavailable'
+    DISABLED = 'disabled'
+    ERROR = 'error'
+    RETRY_ERROR = 'retry_error'
+    QUEUE_ERROR = 'queue_error'
 
 
 def enabled() -> bool:
@@ -48,7 +68,9 @@ def enabled() -> bool:
 
 
 def _record(outcome: str) -> None:
-    _OUTCOMES.labels(outcome=outcome).inc()
+    _OUTCOMES.labels(
+        outcome=reason_label(ReasonFamily.PAYMENT_ACTION_RECOVERY, outcome, PaymentActionRecoveryOutcome)
+    ).inc()
     logger.info('stripe_payment_action_recovery outcome=%s', outcome)
 
 
