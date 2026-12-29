@@ -6,7 +6,7 @@
 
 #define CONFIG_OMI_ENABLE_OFFLINE_STORAGE 1
 #define CONFIG_LOG_DEFAULT_LEVEL 0
-#define CONFIG_BT_L2CAP_TX_MTU 247
+#define CONFIG_BT_L2CAP_TX_MTU 498
 
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/gatt.h>
@@ -42,10 +42,11 @@ static unsigned z_bulk_starts;
 static struct {
     struct bt_conn *conn;
     uint16_t len;
-    uint8_t data[64];
+    uint8_t data[512];
 } z_notifies[Z_MAX_NOTIFIES];
 static int z_notify_count;
 static int z_notify_err;
+static int z_retry_at;
 
 struct bt_conn *bt_conn_ref(struct bt_conn *conn)
 {
@@ -71,7 +72,10 @@ static void z_record_notify(struct bt_conn *conn, const void *data, uint16_t len
     if (z_notify_count < Z_MAX_NOTIFIES) {
         z_notifies[z_notify_count].conn = conn;
         z_notifies[z_notify_count].len = len;
-        memcpy(z_notifies[z_notify_count].data, data, len < 64 ? len : 64);
+        CHECK(len <= sizeof(z_notifies[0].data));
+        if (len <= sizeof(z_notifies[0].data)) {
+            memcpy(z_notifies[z_notify_count].data, data, len);
+        }
     }
     z_notify_count++;
 }
@@ -92,6 +96,10 @@ int bt_gatt_notify_cb(struct bt_conn *conn, struct bt_gatt_notify_params *params
 {
     if (z_notify_err) {
         return z_notify_err;
+    }
+    if (z_retry_at && z_notify_count == z_retry_at) {
+        z_retry_at = 0;
+        return -ENOMEM;
     }
     z_record_notify(conn, params->data, params->len);
     if (params->func) {
@@ -200,7 +208,9 @@ int sd_ring_read(uint64_t start_seq, uint8_t *buf, uint32_t max_bytes, uint32_t 
     if (start_seq + n > z_sd.write_seq) {
         n = (uint32_t) (z_sd.write_seq - start_seq);
     }
-    memset(buf, 0xA5, n * RAW_AUDIO_PACKET_BYTES);
+    for (uint32_t i = 0; i < n * RAW_AUDIO_PACKET_BYTES; i++) {
+        buf[i] = (uint8_t) ((start_seq * RAW_AUDIO_PACKET_BYTES + i) % 251U);
+    }
     *bytes_read = n * RAW_AUDIO_PACKET_BYTES;
     *packets_read = n;
     return 0;
@@ -284,6 +294,7 @@ static void z_reset_all(void)
     z_fast_profile = false;
     z_bulk_starts = 0;
     z_notify_count = 0;
+    z_retry_at = 0;
     z_notify_err = 0;
     z_advance_calls = 0;
     z_clear_calls = 0;
@@ -588,6 +599,36 @@ static void test_status_polls_during_stalled_drain(void)
 /* The worker sleeps on its wake semaphore when idle instead of polling each
  * millisecond. The harness clock only moves when the code calls k_msleep(), so
  * an idle connected worker must leave it untouched. */
+static void test_bulk_payload_across_retry(void)
+{
+    const uint16_t mtus[] = {64, 185, 247, 498};
+    for (size_t m = 0; m < sizeof(mtus) / sizeof(mtus[0]); m++) {
+        z_reset_all();
+        z_conn_b.mtu = mtus[m];
+        z_connect(&z_conn_b);
+        z_retry_at = 3;
+        uint8_t read[9] = {CMD_RING_READ};
+        z_send_cmd(&z_conn_b, read, sizeof(read));
+        z_run(4);
+        CHECK(!z_retry_at && !transfer_active && z_advance_calls == 0);
+        CHECK(z_read_calls == 2 && z_notify_count < Z_MAX_NOTIFIES);
+        uint32_t offset = 0;
+        for (int n = 0; n < z_notify_count && n < Z_MAX_NOTIFIES; n++) {
+            if (z_notifies[n].data[0] != NOTIFY_DATA) {
+                continue;
+            }
+            CHECK(z_notifies[n].len > 1 && z_notifies[n].len <= mtus[m] - 3);
+            for (uint16_t i = 1; i < z_notifies[n].len; i++) {
+                CHECK(z_notifies[n].data[i] == offset % 251U);
+                offset++;
+            }
+        }
+        CHECK(offset == z_sd.write_seq * RAW_AUDIO_PACKET_BYTES);
+        CHECK(z_find_notify(NOTIFY_DONE, &z_conn_b, 0) >= 0);
+    }
+    printf("bulk_payload_across_retry ok\n");
+}
+
 static void test_idle_worker_waits_for_wake(void)
 {
     z_reset_all();
@@ -680,6 +721,7 @@ int main(void)
 #ifndef OMI_CV1_BASELINE_STORAGE_SOURCE
     test_empty_read_and_stop_profile();
     test_idle_worker_waits_for_wake();
+    test_bulk_payload_across_retry();
     test_read_error_ack_retries_on_nomem();
 #endif
     printf("storage harness: %d failures\n", failures);
