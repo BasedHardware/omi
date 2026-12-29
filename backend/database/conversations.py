@@ -4701,10 +4701,9 @@ def _get_conversations_by_id(
                 data, include_discarded=include_discarded, include_recordings=include_recordings
             ):
                 continue
-            data.setdefault('id', doc.id)
-            row = SnapshotRow(data, doc)
-            row['id'] = doc.id
-            conversations_by_id[doc.id] = row
+            data = SnapshotRow(data, doc)
+            data['id'] = doc.id
+            conversations_by_id[doc.id] = data
         else:
             misses += 1
 
