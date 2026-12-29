@@ -16,19 +16,21 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Damaged counts decode failures without identifiers, including repeated reads.
-var Damaged = prometheus.NewCounter(prometheus.CounterOpts{
-	Name: "omi_go_batch_session_audio_damaged_total",
-	Help: "Reads of invalid packed audio spans, including retries (playback-spans-z1, playback-damage-v2).",
-})
+// NewDamageCounter counts decode failures without identifiers, including repeated reads.
+func NewDamageCounter() prometheus.Counter {
+	return prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "omi_go_batch_session_audio_damaged_total",
+		Help: "Reads of invalid packed audio spans, including retries (playback-spans-z1, playback-damage-v2).",
+	})
+}
 
 var errInvalid = errors.New("invalid packed audio spans")
 
 // File expands one packed file without changing its source map or numeric timestamp types.
-func File(file map[string]any) (map[string]any, error) {
+func File(file map[string]any, onDamage func()) (map[string]any, error) {
 	out, err := decode(file)
-	if err != nil {
-		Damaged.Inc()
+	if err != nil && onDamage != nil {
+		onDamage()
 	}
 	return out, err
 }
@@ -72,20 +74,26 @@ func decode(file map[string]any) (map[string]any, error) {
 }
 
 // Expand replaces packed files on the given row without mutating shared storage slices.
-func Expand(row map[string]any) error {
-	return expand(row, false)
+func Expand(row map[string]any, onDamage func()) error {
+	out, err := expand(row, false, onDamage)
+	if out != nil {
+		row["audio_files"] = out
+	}
+	return err
 }
 
 // ForPlayback keeps damaged files addressable by ID. A string left after expansion
 // denotes unavailable audio and must never authorize signing or building that file.
-func ForPlayback(row map[string]any) {
-	_ = expand(row, true)
+func ForPlayback(row map[string]any, onDamage func()) {
+	if out, err := expand(row, true, onDamage); err == nil && out != nil {
+		row["audio_files"] = out
+	}
 }
 
-func expand(row map[string]any, partial bool) error {
+func expand(row map[string]any, partial bool, onDamage func()) ([]any, error) {
 	files, ok := row["audio_files"].([]any)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	var out []any
 	for i, raw := range files {
@@ -98,38 +106,38 @@ func expand(row map[string]any, partial bool) error {
 		}
 		expanded, err := decode(f)
 		if err != nil {
-			if row["deleted"] != true {
-				Damaged.Inc()
+			if row["deleted"] != true && onDamage != nil {
+				onDamage()
 			}
 			if partial {
 				continue
 			}
-			return err
+			return nil, err
 		}
 		if out == nil {
 			out = slices.Clone(files)
 		}
 		out[i] = expanded
 	}
-	if out != nil {
-		row["audio_files"] = out
-	}
-	return nil
+	return out, nil
 }
 
 // ForDisplay expands a response without modifying the stored row. Omit only broken
 // files and the artifact that depends on them. Playback routes use ForPlayback to retain IDs.
-func ForDisplay(row map[string]any) map[string]any {
-	files, _ := row["audio_files"].([]any)
+func ForDisplay(row map[string]any, onDamage func()) map[string]any {
+	files, ok := row["audio_files"].([]any)
+	if !ok {
+		return row
+	}
 	var out []any
 	for i, raw := range files {
-		f, _ := raw.(map[string]any)
-		if _, packed := f["chunk_spans"].(string); packed {
+		f, valid := raw.(map[string]any)
+		if _, packed := f["chunk_spans"].(string); valid && packed {
 			if out == nil {
 				out = make([]any, i, len(files))
 				copy(out, files[:i])
 			}
-			expanded, err := File(f)
+			expanded, err := File(f, onDamage)
 			if err != nil {
 				continue
 			}

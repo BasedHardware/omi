@@ -65,6 +65,7 @@ type span struct{ start, end float64 }
 
 // recordingLook is one read of an owner's conversations: how many it may read, and what it found.
 type recordingLook struct {
+	onDamage     func()
 	unknown      map[capture][]span // damaged recording, neither a repeat nor safe to release
 	limit, reads int
 	audio        map[capture][]span // has its words
@@ -164,6 +165,7 @@ func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []
 			return err
 		}
 	}
+	look.onDamage = s.ObserveDamage
 	return s.Plans.recordedAudio(ctx, a, disjoint(around), look)
 }
 
@@ -204,43 +206,16 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 		look.through = as[time.Time](row.Fields["started_at"]).Sub(time.Unix(0, 0)).Seconds()
 		return true, nil
 	}
-	if err := audiospans.Expand(row.Fields); err != nil {
+	if err := audiospans.Expand(row.Fields, look.onDamage); err != nil {
 		if row.Fields["v3_derived"] == true {
 			return false, nil
 		}
-		start, _ := epoch(row.Fields["started_at"])
-		finish, _ := epoch(row.Fields["finished_at"])
-		last, _ := epoch(row.Fields["server_batch_audio_end"])
-		end := max(finish, last)
-		if end <= start {
-			end = start + longestRecording
-		}
-		// A close can precede stored sound. Allow a minute per key and keep any longer
-		// projected file extent. Without keys the hold still belongs to this row alone.
-		for _, raw := range as[[]any](row.Fields["audio_files"]) {
-			file := as[map[string]any](raw)
-			first, hasFirst := epoch(file["started_at"])
-			hasKey := false
-			for _, stamp := range as[[]any](file["chunk_timestamps"]) {
-				if at, ok := epoch(stamp); ok && at > 0 && !math.IsInf(at, 0) {
-					hasKey = true
-					start, end = min(start, at), max(end, at+60)
-					if !hasFirst || at < first {
-						first, hasFirst = at, true
-					}
-				}
-			}
-			if duration, ok := epoch(file["duration"]); hasFirst && ok && duration > 0 && !math.IsInf(duration, 0) {
-				start, end = min(start, first), max(end, first+duration)
-			} else if !hasKey && finish > 0 {
-				end = max(end, finish+60)
-			}
-		}
+		at := damagedRecordingSpan(row)
 		if look.unknown == nil {
 			look.unknown = map[capture][]span{}
 		}
 		by := recordedBy(row)
-		look.unknown[by] = append(look.unknown[by], span{start, end})
+		look.unknown[by] = append(look.unknown[by], at)
 		return false, nil
 	}
 	by, spans := conversationAudio(row)
@@ -249,6 +224,38 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 		look.waiting[recordedBy(row)] = append(look.waiting[recordedBy(row)], open)
 	}
 	return false, nil
+}
+
+func damagedRecordingSpan(row docstore.ScanRow) span {
+	start, _ := epoch(row.Fields["started_at"])
+	finish, _ := epoch(row.Fields["finished_at"])
+	last, _ := epoch(row.Fields["server_batch_audio_end"])
+	end := max(finish, last)
+	if end <= start {
+		end = start + longestRecording
+	}
+	// A close can precede stored sound. Allow a minute per key and keep any longer
+	// projected file extent. Without keys the hold still belongs to this row alone.
+	for _, raw := range as[[]any](row.Fields["audio_files"]) {
+		file := as[map[string]any](raw)
+		first, hasFirst := epoch(file["started_at"])
+		hasKey := false
+		for _, stamp := range as[[]any](file["chunk_timestamps"]) {
+			if at, ok := epoch(stamp); ok && at > 0 && !math.IsInf(at, 0) {
+				hasKey = true
+				start, end = min(start, at), max(end, at+60)
+				if !hasFirst || at < first {
+					first, hasFirst = at, true
+				}
+			}
+		}
+		if duration, ok := epoch(file["duration"]); hasFirst && ok && duration > 0 && !math.IsInf(duration, 0) {
+			start, end = min(start, first), max(end, first+duration)
+		} else if !hasKey && finish > 0 {
+			end = max(end, finish+60)
+		}
+	}
+	return span{start, end}
 }
 
 func recordedBy(row docstore.ScanRow) capture {

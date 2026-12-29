@@ -243,6 +243,7 @@ func TestPackedRecordedCoverage(t *testing.T) {
 	if err := store.RegisterAudioEvents(reg); err != nil {
 		t.Fatal(err)
 	}
+	look.onDamage = store.ObserveDamage
 	const metric = "omi_go_batch_session_audio_damaged_total"
 	before := audioTotals(t, reg)[metric]
 	row.Fields["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{10.1249}, "chunk_spans": "z1:bad"}}
@@ -279,12 +280,14 @@ func TestDamagedRecordingHoldsOnlyOverlappingAudio(t *testing.T) {
 func TestDisplayDamageIsMetered(t *testing.T) {
 	var store Store
 	reg := prometheus.NewRegistry()
+	// apid registers the counter before wiring the session store.
+	reg.MustRegister(audiospans.NewDamageCounter())
 	if err := store.RegisterAudioEvents(reg); err != nil {
 		t.Fatal(err)
 	}
 	const name = "omi_go_batch_session_audio_damaged_total"
 	before := audioTotals(t, reg)[name]
-	audiospans.ForDisplay(map[string]any{"audio_files": []any{map[string]any{"chunk_spans": "z1:bad"}}})
+	audiospans.ForDisplay(map[string]any{"audio_files": []any{map[string]any{"chunk_spans": "z1:bad"}}}, store.ObserveDamage)
 	wantAudio(t, reg, map[string]float64{name: before + 1})
 }
 

@@ -13,7 +13,7 @@ func TestPackedSpans(t *testing.T) {
 	keys := []any{10.1249, 12.5}
 	original := map[string]any{"chunk_timestamps": keys, "chunk_spans": packed}
 	row := map[string]any{"audio_files": []any{original}}
-	if err := Expand(row); err != nil {
+	if err := Expand(row, nil); err != nil {
 		t.Fatal(err)
 	}
 	files, ok := row["audio_files"].([]any)
@@ -39,7 +39,7 @@ func TestPackedSpans(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"z2:", "z1:!!!", packed[:len(packed)-4], packed + "AAAA"} {
-		if _, err := File(map[string]any{"chunk_spans": bad, "chunk_timestamps": keys}); err == nil {
+		if _, err := File(map[string]any{"chunk_spans": bad, "chunk_timestamps": keys}, nil); err == nil {
 			t.Fatal("accepted corrupt data")
 		}
 	}

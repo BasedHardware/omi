@@ -65,6 +65,8 @@ type Store struct {
 	observeInterrupted func(route session.Route, cause VendorFailure, outcome string, count int)
 	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).
 	observeAudioEvent func(AudioEvent)
+	// ObserveDamage counts invalid packed audio reads, including retries.
+	ObserveDamage func()
 	// observeReleaseFailed counts a releaseSettled transaction that failed.
 	observeReleaseFailed func()
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.

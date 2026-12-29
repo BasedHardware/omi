@@ -74,12 +74,13 @@ func serve(ctx context.Context, cfg playbackwire.MergeConfig) (err error) {
 	codec := crypt.New(cfg.Secret)
 	sources := pw.Chunks{Docs: docs, Objects: storage.Objects, Codec: &codec, Regional: cfg.Regional, AAC: cfg.AAC(), DisableGapped: cfg.DisableGapped,
 		RawEnabled: func(string) bool { return cfg.ReadArchive() }, Buckets: owner.buckets, Opus: func(rate int) (pw.Decoder, error) { return opusdec.NewOpus(rate) }}
-	w, err := pw.New(startup, pw.Config{Docs: docs, Redis: redis, Stage: cfg.Stage, Bucket: owner.bucket, CheckWrite: writeGate(pushdowner.Store{Docs: docs, Clock: clock.System{}}), Cutover: owner.cutover,
+	damaged := audiospans.NewDamageCounter()
+	w, err := pw.New(startup, pw.Config{ObserveDamage: damaged.Inc, Docs: docs, Redis: redis, Stage: cfg.Stage, Bucket: owner.bucket, CheckWrite: writeGate(pushdowner.Store{Docs: docs, Clock: clock.System{}}), Cutover: owner.cutover,
 		Objects: storage.Objects, Sources: sources, Queue: queue, Clock: clock.System{}, OnDemand: cfg.OnDemand(), MaxAttempts: cfg.MaxAttempts()})
 	if err != nil {
 		return err
 	}
-	server, err := listener(cfg, w, idtoken.Validate)
+	server, err := listener(cfg, w, damaged, idtoken.Validate)
 	if err != nil {
 		return err
 	}
@@ -106,7 +107,7 @@ func dispatcher(ctx context.Context, cfg cloudtasks.Config) (*cloudtasks.Dispatc
 	return cloudtasks.New(cfg)
 }
 
-func listener(cfg playbackwire.MergeConfig, w synchttp.AudioMerge, validate apix.TokenValidator) (*apix.Server, error) {
+func listener(cfg playbackwire.MergeConfig, w synchttp.AudioMerge, damaged prometheus.Counter, validate apix.TokenValidator) (*apix.Server, error) {
 	auth, err := apix.NewInternalOIDC(apix.OIDCConfig{Audience: cfg.Tasks.Audience, Invoker: cfg.Tasks.ServiceAccount}, validate)
 	if err != nil {
 		return nil, err
@@ -118,7 +119,7 @@ func listener(cfg playbackwire.MergeConfig, w synchttp.AudioMerge, validate apix
 	auths := make(apix.Authenticators)
 	auths[apix.AuthInternalOIDC] = auth
 	reg := prometheus.NewRegistry()
-	reg.MustRegister(audiospans.Damaged)
+	reg.MustRegister(damaged)
 	s, err := apix.New(cfg.Shell, auths, unused{}, unused{}, reg, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err

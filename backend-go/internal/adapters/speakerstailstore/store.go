@@ -40,6 +40,7 @@ type Store struct {
 	Audio             Audio
 	Effects           Effects
 	CacheFailure      func()
+	ObserveDamage     func()
 }
 
 var _ api.Speakers = (*Store)(nil)
@@ -238,7 +239,7 @@ func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, er
 		if (w.PromptID == nil) != (w.EvidenceID == nil) {
 			return api.ErrStale
 		}
-		if err := audiospans.Expand(m); err != nil {
+		if err := audiospans.Expand(m, s.ObserveDamage); err != nil {
 			return api.ErrNoAudio
 		}
 		src.Files = array(m["audio_files"])

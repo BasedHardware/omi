@@ -299,9 +299,9 @@ func (s *Store) projectList(rows []readmodel.Row, admissions map[string]readmode
 		served = append(served, out)
 	}
 	if compact {
-		return convwire.EncodeCompactList(served)
+		return convwire.EncodeCompactList(served, s.ObserveDamage)
 	}
-	return convwire.EncodeList(served)
+	return convwire.EncodeList(served, s.ObserveDamage)
 }
 
 // listPage is the served page: the encoded rows, list_page_headers.apply's inputs, and the

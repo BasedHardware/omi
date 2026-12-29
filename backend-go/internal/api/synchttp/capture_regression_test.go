@@ -137,13 +137,19 @@ func TestDamagedAliasSourceDoesNotSignItsWholeRecording(t *testing.T) {
 	}, Dispatch: func(context.Context, apix.Call, string, []byte, time.Time) (bool, error) { return true, nil }}
 	c := apitest.CallForTest(t, "u")
 	o, err := p.urls(t.Context(), c, "c", card)
-	body, _ := json.Marshal(o.Body)
-	if err != nil || strings.Count(string(body), "unavailable") != 1 || !strings.Contains(string(body), "pending") {
-		t.Fatal(string(body), err)
+	body, marshalErr := json.Marshal(o.Body)
+	if err != nil || marshalErr != nil || strings.Count(string(body), "unavailable") != 1 || !strings.Contains(string(body), "pending") {
+		t.Fatal(string(body), err, marshalErr)
 	}
-	recording["audio_files"] = append(recording["audio_files"].([]any), fields{"id": "more", "chunk_timestamps": []any{3.0}, "started_at": time.Unix(3, 0)})
-	card["audio_files"] = append(card["audio_files"].([]any), fields{"id": "more", "recording_id": "r"})
-	card["recording_pieces"] = append(card["recording_pieces"].([]any), fields{"recording_id": "r", "audio_file_id": "more", "start": 0.0, "end": 1.0})
+	files, filesOK := recording["audio_files"].([]any)
+	aliases, aliasesOK := card["audio_files"].([]any)
+	pieces, piecesOK := card["recording_pieces"].([]any)
+	if !filesOK || !aliasesOK || !piecesOK {
+		t.Fatal("missing recording files, aliases or pieces")
+	}
+	recording["audio_files"] = append(files, fields{"id": "more", "chunk_timestamps": []any{3.0}, "started_at": time.Unix(3, 0)})
+	card["audio_files"] = append(aliases, fields{"id": "more", "recording_id": "r"})
+	card["recording_pieces"] = append(pieces, fields{"recording_id": "r", "audio_file_id": "more", "start": 0.0, "end": 1.0})
 	fp, err := p.pieceFingerprint(t.Context(), c, "c", card, &playbackWindows{})
 	if err != nil {
 		t.Fatal(err)
@@ -151,15 +157,15 @@ func TestDamagedAliasSourceDoesNotSignItsWholeRecording(t *testing.T) {
 	card["conversation_audio_artifact_fingerprint"] = fp
 	card["conversation_audio"] = fields{"audio_files_fingerprint": fp, "spans": []any{fields{"file_id": "good", "wall_offset": 1.0, "artifact_offset": 0.0, "len": 1.0}}}
 	o, err = p.urls(t.Context(), c, "c", card)
-	body, _ = json.Marshal(o.Body)
-	if err != nil || strings.Count(string(body), "cached-conversation-") != 1 || !strings.Contains(string(body), "artifact_offset") {
-		t.Fatal(string(body), err)
+	body, marshalErr = json.Marshal(o.Body)
+	if err != nil || marshalErr != nil || strings.Count(string(body), "cached-conversation-") != 1 || !strings.Contains(string(body), "artifact_offset") {
+		t.Fatal(string(body), err, marshalErr)
 	}
 	card["recording_pieces"] = []any{}
 	card["audio_files"] = []any{fields{"id": "bad", "recording_id": "r", "chunk_spans": "z1:bad"}}
 	o, err = p.urls(t.Context(), c, "c", card)
-	body, _ = json.Marshal(o.Body)
-	if err != nil || strings.Count(string(body), "unavailable") != 2 {
-		t.Fatal(string(body), err)
+	body, marshalErr = json.Marshal(o.Body)
+	if err != nil || marshalErr != nil || strings.Count(string(body), "unavailable") != 2 {
+		t.Fatal(string(body), err, marshalErr)
 	}
 }

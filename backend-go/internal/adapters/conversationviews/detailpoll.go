@@ -98,7 +98,7 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 	}
 	if unreadable {
 		// Only emit a preview after the tenant read and all disclosure checks succeeded.
-		preview, err := convwire.EncodePreview(readmodel.Served(row))
+		preview, err := convwire.EncodePreview(readmodel.Served(row), s.ObserveDamage)
 		if err != nil {
 			return nil, refusal{reasonTranscript, conversations.TranscriptUnavailableError{}}
 		}
@@ -107,7 +107,7 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 	if q.CanForwardDetail && mayRepeatSync(row) {
 		return nil, apix.ErrForwardDetail
 	}
-	return convwire.Encode(readmodel.Served(row))
+	return convwire.Encode(readmodel.Served(row), s.ObserveDamage)
 }
 
 // mayRepeatSync reports a stored row whose device-sync lines sit beside live lines. Python hides what the copy

@@ -69,9 +69,11 @@ func (s *Store) RegisterAudioEvents(reg *prometheus.Registry) error {
 		return err
 	}
 	s.observeReleaseFailed = releaseFailed.Inc
-	if _, err = registerOnce(reg, audiospans.Damaged); err != nil {
+	damaged, err := registerOnce(reg, audiospans.NewDamageCounter())
+	if err != nil {
 		return err
 	}
+	s.ObserveDamage = damaged.Inc
 	for _, event := range []string{"admitted", "failed"} {
 		correctness.WithLabelValues(event)
 	}

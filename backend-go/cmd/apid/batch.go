@@ -76,6 +76,7 @@ type batch struct {
 	addMCPUnreadable  func(float64)
 	redisRequired     bool
 	metrics           *prometheus.Registry
+	observeDamage     func()
 	sampleSkipped     prometheus.Counter
 	flags             *edgestore.Flags
 	github            *githubreleases.Client
@@ -149,11 +150,13 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	auth := make(apix.Authenticators)
+	damaged := audiospans.NewDamageCounter()
+	b.observeDamage = damaged.Inc
 	if err = b.openSelected(startup, opt, selected, auth); err != nil {
 		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
-	b.metrics.MustRegister(audiospans.Damaged)
+	b.metrics.MustRegister(damaged)
 	b.registerSampleCounter()
 	var records func(method, pattern string) bool
 	if readOnlyRecordingOn(opt.mode, os.Getenv) {

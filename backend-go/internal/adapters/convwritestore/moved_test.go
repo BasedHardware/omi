@@ -73,7 +73,7 @@ func TestPackedMutationResponse(t *testing.T) {
 		if err != nil || file["chunk_spans"] != data {
 			t.Fatalf("snapshot failed or changed storage: %v", err)
 		}
-		files, _ := body["audio_files"].([]any)
+		files := list(body["audio_files"])
 		if data == "z1:bad" {
 			if body["audio_status"] != "sound unavailable" || len(files) != 0 {
 				t.Fatal("did not isolate damaged audio")
@@ -83,7 +83,7 @@ func TestPackedMutationResponse(t *testing.T) {
 		if len(files) != 1 {
 			t.Fatal("lost file")
 		}
-		spans, _ := obj(files[0])["chunk_spans"].([]any)
+		spans := list(obj(files[0])["chunk_spans"])
 		if len(spans) != 2 || obj(spans[0])["start"] != 10.125 {
 			t.Fatal("missing logical spans")
 		}

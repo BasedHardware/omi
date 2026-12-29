@@ -72,6 +72,14 @@ func (p AudioPorts) urls(ctx context.Context, c apix.Call, id string, row fields
 	if entry["status"] == "pending" {
 		poll = 3000
 	}
+	list, ok := windows.fileURLs(files, list, pieces, entry)
+	if !ok {
+		return internalFailure()
+	}
+	return reply(200, fields{"audio_files": list, "conversation_audio": entry, "poll_after_ms": poll, "original_file_ids": originals}), nil
+}
+
+func (windows *playbackWindows) fileURLs(files []fields, list []AudioURL, pieces bool, entry fields) ([]AudioURL, bool) {
 	if pieces && (windows.damaged || entry["status"] != "cached") {
 		// Only the conversation artifact has the trimmed timeline. Never repeat its URL per alias.
 		for _, file := range files {
@@ -84,12 +92,12 @@ func (p AudioPorts) urls(ctx context.Context, c apix.Call, id string, row fields
 		}
 	}
 	if len(list) > 0 && !setDurations(files, list, pieces) {
-		return internalFailure()
+		return nil, false
 	}
 	if windows.damaged && entry["status"] == "cached" {
 		list = slices.DeleteFunc(list, func(item AudioURL) bool { return windows.usable[item.ID] })
 	}
-	return reply(200, fields{"audio_files": list, "conversation_audio": entry, "poll_after_ms": poll, "original_file_ids": originals}), nil
+	return list, true
 }
 
 func (p AudioPorts) emptyURLs(row fields) (output, error) {
@@ -155,7 +163,8 @@ func (p AudioPorts) conversationURL(ctx context.Context, c apix.Call, id string,
 	pieces := row["recording_pieces"] != nil
 	var fingerprint string
 	var err error
-	if pieces {
+	switch {
+	case pieces:
 		if len(items(row["recording_pieces"])) == 0 && slices.ContainsFunc(audioFiles(row), damaged) {
 			return fields{"status": "unavailable"}, nil
 		}
@@ -163,14 +172,18 @@ func (p AudioPorts) conversationURL(ctx context.Context, c apix.Call, id string,
 		if err == nil && windows.damaged && len(windows.usable) == 0 {
 			return fields{"status": "unavailable"}, nil
 		}
-	} else if slices.ContainsFunc(audioFiles(row), damaged) {
+	case slices.ContainsFunc(audioFiles(row), damaged):
 		return fields{"status": "unavailable"}, nil
-	} else {
+	default:
 		fingerprint, err = p.fingerprint(row, p.Demand)
 	}
 	if err != nil {
 		return nil, err
 	}
+	return p.resolveConversationURL(ctx, c, id, row, pieces, fingerprint)
+}
+
+func (p AudioPorts) resolveConversationURL(ctx context.Context, c apix.Call, id string, row fields, pieces bool, fingerprint string) (fields, error) {
 	stamp := heldMap(row["conversation_audio"])
 	stamped := plain(stamp["audio_files_fingerprint"])
 	key, immutable, err := p.artifactKey(row, pieces, fingerprint, stamped)
