@@ -1,6 +1,7 @@
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/ui/format/omi_duration.dart';
 import 'package:omi/ui/format/speaker_names.dart';
 import 'package:omi/backend/schema/gen/conversation_wire.g.dart' as wire;
 
@@ -15,6 +16,7 @@ class TranscriptSegment {
   late int idx;
 
   String text;
+  String? originalText;
   String? speaker;
   late int speakerId;
   bool isUser;
@@ -24,10 +26,46 @@ class TranscriptSegment {
   List<Translation> translations = [];
   bool speechProfileProcessed;
   String? sttProvider;
+  String? speakerIdScope;
+
+  static final _streamSpeakerNumber = RegExp(r'^SPEAKER_(\d+)$');
+
+  (String, String)? get recordingVoice {
+    final scope = speakerIdScope;
+    final label = speaker;
+    if (scope == null || scope.isEmpty || label == null || label.isEmpty) return null;
+    final match = _streamSpeakerNumber.firstMatch(label);
+    return (scope, match == null ? label : 'SPEAKER_${int.parse(match[1]!)}');
+  }
+
+  bool sameRecordingVoice(TranscriptSegment other) => recordingVoice == null
+      ? other.recordingVoice == null && speakerId == other.speakerId
+      : recordingVoice == other.recordingVoice;
+
+  String? get _nameLabel => isUser ? 'user' : (personId?.isEmpty ?? true ? null : personId);
+
+  /// Whether a whole-voice save from [tapped] naming [newPersonId] relabels this line, as the server
+  /// decides with `tapped_line`: the tapped line, unnamed lines, and lines with its label or the new one.
+  bool wholeVoiceRelabels(TranscriptSegment tapped, String newPersonId) =>
+      id == tapped.id ||
+      _nameLabel == null ||
+      _nameLabel == tapped._nameLabel ||
+      _nameLabel == (newPersonId.isEmpty ? null : newPersonId);
+
+  /// Speech the batch diarizer could not place with any voice. The server gives every such stretch a
+  /// label of its own, so the label says nothing about who spoke: it is never a speaker to count.
+  bool get isUnplacedSpeech => speaker?.startsWith('BATCH_UNASSIGNED_') ?? false;
+
+  /// How this label was made: `manual`, `auto`, `carried`, or null for an unnamed speaker.
+  String? speakerLabelSource;
+
+  /// Somebody put this name here, or said it is them.
+  bool get hasManualName => speakerLabelSource == 'manual' && (isUser || (personId?.isNotEmpty ?? false));
 
   TranscriptSegment({
     required this.id,
     required this.text,
+    this.originalText,
     required this.speaker,
     required this.isUser,
     required this.personId,
@@ -36,6 +74,8 @@ class TranscriptSegment {
     required this.translations,
     this.speechProfileProcessed = true,
     this.sttProvider,
+    this.speakerIdScope,
+    this.speakerLabelSource,
     int? speakerId,
   }) {
     final parts = speaker?.split('_') ?? [];
@@ -48,14 +88,10 @@ class TranscriptSegment {
   }
 
   String getTimestampString() {
-    var start = Duration(seconds: this.start.toInt());
-    var end = Duration(seconds: this.end.toInt());
+    final start = Duration(seconds: OmiDuration.offsetSeconds(this.start).floor());
+    final end = Duration(seconds: OmiDuration.offsetSeconds(this.end).floor());
     return '${start.inHours.toString().padLeft(2, '0')}:${(start.inMinutes % 60).toString().padLeft(2, '0')}:${(start.inSeconds % 60).toString().padLeft(2, '0')} - ${end.inHours.toString().padLeft(2, '0')}:${(end.inMinutes % 60).toString().padLeft(2, '0')}:${(end.inSeconds % 60).toString().padLeft(2, '0')}';
   }
-
-  /// Whitespace-delimited word count. Shared with [ServerConversation.isFailedTitleRecoverable]
-  /// so the ≥5-word "real content" heuristic has one source of truth.
-  int get wordCount => text.split(RegExp(r'\s+')).where((word) => word.isNotEmpty).length;
 
   // Factory constructor to create a new Message instance from a map
   factory TranscriptSegment.fromJson(Map<String, dynamic> json) {
@@ -67,6 +103,7 @@ class TranscriptSegment {
     return TranscriptSegment(
       id: generated.id ?? '',
       text: generated.text,
+      originalText: generated.originalText,
       speakerId: generated.speakerId,
       speaker: generated.speaker ?? 'SPEAKER_00',
       isUser: generated.isUser,
@@ -76,6 +113,8 @@ class TranscriptSegment {
       translations: generated.translations ?? const [],
       speechProfileProcessed: generated.speechProfileProcessed,
       sttProvider: generated.sttProvider,
+      speakerIdScope: generated.speakerIdScope,
+      speakerLabelSource: generated.speakerLabelSource,
     );
   }
 
@@ -83,6 +122,7 @@ class TranscriptSegment {
     return wire.GeneratedTranscriptSegment(
       id: id,
       text: text,
+      originalText: originalText,
       speaker: speaker,
       speakerId: speakerId,
       isUser: isUser,
@@ -92,6 +132,8 @@ class TranscriptSegment {
       translations: translations,
       speechProfileProcessed: speechProfileProcessed,
       sttProvider: sttProvider,
+      speakerIdScope: speakerIdScope,
+      speakerLabelSource: speakerLabelSource,
     );
   }
 
@@ -187,30 +229,38 @@ class TranscriptSegment {
     List<Person>? people,
     String? ownerName,
     List<TranscriptSegment>? numberingSegments,
+    bool unresolved = false,
   }) {
     final names = SpeakerNames.forSegments(
       numberingSegments ?? segments,
       people: people ?? SharedPreferencesUtil().cachedPeople,
       ownerName: ownerName ?? SharedPreferencesUtil().givenName,
       l10n: l10n ?? SpeakerNames.contextFreeL10n(),
+      unresolved: unresolved,
     );
     final buffer = StringBuffer();
     includeTimestamps = includeTimestamps && TranscriptSegment.canDisplaySeconds(segments);
     for (final segment in segments) {
       final timestampStr = includeTimestamps ? '[${segment.getTimestampString()}]' : '';
-      buffer.write('$timestampStr ${names.forSegment(segment)}: ${segment.text.trim()} ');
+      final name = names.forSegment(segment);
+      final label = name.isEmpty ? '' : '$name: ';
+      buffer.write('$timestampStr $label${segment.text.trim()} ');
       buffer.write('\n\n');
     }
     return buffer.toString().trim();
   }
 
+  /// Whether no segment starts or ends after a later one: the pairwise check
+  /// `a.start > b.end || a.end > b.start` for every earlier `a`, in one pass
+  /// against the largest earlier start and end (opening a 1,200-line
+  /// conversation used to cost 720k pair comparisons on the UI isolate).
   static bool canDisplaySeconds(List<TranscriptSegment> segments) {
-    for (var i = 0; i < segments.length; i++) {
-      for (var j = i + 1; j < segments.length; j++) {
-        if (segments[i].start > segments[j].end || segments[i].end > segments[j].start) {
-          return false;
-        }
-      }
+    var maxStart = double.negativeInfinity;
+    var maxEnd = double.negativeInfinity;
+    for (final segment in segments) {
+      if (maxStart > segment.end || maxEnd > segment.start) return false;
+      if (segment.start > maxStart) maxStart = segment.start;
+      if (segment.end > maxEnd) maxEnd = segment.end;
     }
     return true;
   }

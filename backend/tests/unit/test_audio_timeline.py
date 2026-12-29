@@ -23,6 +23,7 @@ from utils.audio_timeline import (
     ProviderEpochTranslator,
     SendMap,
     covered_window,
+    windows_covered,
     coverage_outcome,
     is_audio_timeline_v2,
     segment_wall_window,
@@ -123,6 +124,29 @@ class TestCaptureTimelineExactPosition:
         _, _, anchored = timeline.accept(_pcm(3200), arrival_wall=110.1, arrival_monotonic=0.1)
         assert anchored is False
 
+    def test_compaction_advances_compacted_below_sample_and_fails_closed_in_wall_strict(self):
+        """Monotonically advance compacted_below_sample so wall_strict refuses evicted interior intervals."""
+        timeline = CaptureTimeline(sample_rate=RATE)
+        wall = 1000.0
+        frame = _pcm(1600)
+
+        # Trigger first compaction (> MAX_ANCHORS)
+        for _ in range(70):
+            timeline.accept(frame, arrival_wall=wall + 3.0, arrival_monotonic=wall + 3.0)
+            wall += 4.0
+        assert timeline.compacted_below_sample is not None
+        first_compacted = timeline.compacted_below_sample
+        assert timeline.wall_strict(first_compacted - 100) is None
+
+        # Trigger second compaction
+        for _ in range(70):
+            timeline.accept(frame, arrival_wall=wall + 3.0, arrival_monotonic=wall + 3.0)
+            wall += 4.0
+        assert timeline.compacted_below_sample > first_compacted
+        # Sample evicted during second compaction must fail closed in wall_strict
+        evicted_sample = (first_compacted + timeline.compacted_below_sample) // 2
+        assert timeline.wall_strict(evicted_sample) is None
+
 
 class TestSendMap:
     def test_map_interval_through_preroll_and_skipped_silence(self):
@@ -186,6 +210,20 @@ class TestSendMap:
         assert '_capture_start_sample' not in translated[1]
         assert translated[1]['start'] == 9.0
         assert translator.rejected_segments == 1
+
+    def test_segment_starting_on_post_gap_send_boundary_is_placed(self):
+        timeline = CaptureTimeline(sample_rate=RATE)
+        timeline.accept(_pcm(16000), arrival_wall=100.0, arrival_monotonic=0.0)
+        translator = ProviderEpochTranslator(timeline, RATE, project_times=False)
+        translator.note_accepted(0, 8000)
+        translator.note_accepted(11200, 4800)
+        segment = {'start': 0.5, 'end': 0.6, 'text': 'post_gap'}
+        translated = translator.translate([dict(segment)])
+        assert len(translated) == 1
+        assert translated[0]['text'] == 'post_gap'
+        assert translated[0].get('audio_alignment') != 'unplaced'
+        assert translated[0].get('_capture_start_sample') == 11200
+        assert translated[0].get('_capture_end_sample') == 11200 + int(0.1 * RATE)
 
     def test_edge_tolerance_accepts_provider_tail_overshoot(self):
         sm = SendMap(RATE)
@@ -350,6 +388,19 @@ class TestWallWindowAndCoverage:
         assert not is_audio_timeline_v2({'audio_timeline': {'version': 1}})
         assert not is_audio_timeline_v2({})
 
+    def test_windows_covered_gives_the_answer_of_covered_window(self):
+        spans = [(100.0, 130.0), (130.0005, 160.0), (163.0, 190.0), (190.05, 191.0)]
+        files = [{'chunk_spans': [{'start': start, 'end': end} for start, end in spans]}]
+        edges = sorted(
+            {edge + shift for span in spans for edge in span for shift in (-0.02, -0.0005, 0.0, 0.0005, 0.02)}
+        )
+        windows = [(start, end) for start in edges for end in edges]
+        answers = [covered_window(files, *window) for window in windows]
+        assert [windows_covered(files, [window]) for window in windows] == answers and len(set(answers)) == 2
+        held = [window for window, answer in zip(windows, answers) if answer]
+        assert windows_covered(files, held) is True and windows_covered(files, held + [(161.0, 162.0)]) is False
+        assert windows_covered([{'chunk_timestamps': [100.0]}], held) is None
+
     def test_covered_window_requires_validated_spans(self):
         files = [{'chunk_spans': [{'start': 100.0, 'end': 160.0}, {'start': 160.0, 'end': 220.0}]}]
         assert covered_window(files, 100.0, 220.0)
@@ -406,3 +457,12 @@ class TestWallWindowAndCoverage:
     def test_anchor_gap_constant_is_jitter_guard(self):
         # The 2 s trigger is only an initial jitter guard, documented as such.
         assert ANCHOR_GAP_SECONDS == 2.0
+
+
+def test_admitted_capture_seconds_exclude_vad_gaps_and_clip_ring_edges():
+    from utils.audio_timeline import SendMap
+
+    send_map = SendMap(16000)
+    send_map.add_accepted_spans(((0, 16000), (10 * 16000, 16000), (20 * 16000, 16000)))
+    assert send_map.accepted_samples_in_capture_range(8000, 20 * 16000 + 8000) == 2 * 16000
+    assert send_map.accepted_samples_in_capture_range(2 * 16000, 9 * 16000) == 0

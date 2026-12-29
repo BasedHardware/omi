@@ -1,10 +1,21 @@
 import pytest
+from types import SimpleNamespace
 
-from models.transcript_segment import TranscriptSegment
+from models.transcript_segment import TranscriptSegment, transcript_segment_for_client
 
 
 def _segment(text, speaker="SPEAKER_00", is_user=False, start=0.0, end=1.0):
     return TranscriptSegment(text=text, speaker=speaker, is_user=is_user, start=start, end=end)
+
+
+def test_transcript_export_clamps_each_offset_without_changing_the_segment():
+    early = _segment("Ready?", start=-5, end=3)
+    normal = _segment("Yes.", start=65.9, end=3665)
+    text = TranscriptSegment.segments_as_string([early, normal], include_timestamps=True)
+    assert "[0:00:00 - 0:00:03]" in text
+    assert "[0:01:05 - 1:01:05]" in text
+    assert early.start == -5
+    assert _segment("Hello", start=-5, end=-2).get_timestamp_string() == "0:00:00 - 0:00:00"
 
 
 def _concat_texts(texts):
@@ -399,7 +410,7 @@ def test_explicit_scoped_speaker_ids_keep_padded_provider_labels_distinct():
     assert deepgram.speaker_id != modulate.speaker_id
 
 
-def test_internal_speaker_identity_fields_persist_without_widening_client_schema():
+def test_recording_voice_scope_is_public_but_identification_status_stays_internal():
     segment = TranscriptSegment(
         text="Owner statement",
         speaker="SPEAKER_00",
@@ -416,7 +427,8 @@ def test_internal_speaker_identity_fields_persist_without_widening_client_schema
 
     assert payload['speaker_id_scope'] == "connection-a:0"
     assert payload['speaker_identity_status'] == "no_match"
-    assert 'speaker_id_scope' not in properties
+    assert 'speaker_id_scope' in properties
+    assert 'speaker_id_scope' not in TranscriptSegment.model_json_schema().get('required', [])
     assert 'speaker_identity_status' not in properties
 
 
@@ -593,16 +605,24 @@ def test_segments_as_string_uses_configured_user_name():
 
     assert "Stephen: Hi, this is me." in rendered
     assert "User:" not in rendered
-    assert "Speaker 1: Nice to meet you." in rendered
+    assert "Speaker A: Nice to meet you." in rendered
 
 
 def test_segments_as_string_defaults_to_user_when_name_missing():
-    """No configured name (None) falls back to the generic 'User' label — unchanged behavior."""
+    """No configured name (None) falls back to the 'You' label."""
     segs = [_segment("Hello.", speaker="SPEAKER_00", is_user=True, start=0.0, end=1.0)]
 
     rendered = TranscriptSegment.segments_as_string(segs, user_name=None)
 
-    assert rendered.startswith("User: Hello.")
+    assert rendered.startswith("You: Hello.")
+
+
+def test_segments_as_string_labels_missing_speaker_id_as_unknown():
+    segment = SimpleNamespace(text='Unattributed words.', is_user=False, person_id=None, speaker_id=None)
+
+    rendered = TranscriptSegment.segments_as_string([segment])
+
+    assert rendered == 'Unknown speaker: Unattributed words.'
 
 
 def test_cross_speaker_repair_skipped_for_late_arriving_segment():
@@ -658,3 +678,226 @@ def test_cross_speaker_repair_still_applies_to_adjacent_segments():
     assert segments[0].speaker == "SPEAKER_01"
     assert segments[0].text == "How are you doing today?"
     assert removed_ids == [existing.id]
+
+
+def test_same_speaker_merge_skipped_for_late_arriving_segment():
+    """A same-speaker segment that starts before the current tail is not its continuation.
+
+    Unlike the cross-speaker repair above, this path only checked the gap between
+    a.end and b.start, not their relative order: a late arrival from an earlier batch
+    landed within 3 seconds of the tail's end and was absorbed into it, reversing the
+    text order and producing an end that preceded the start.
+    """
+    existing = _segment("This is the later statement.", speaker="SPEAKER_00", start=10.0, end=12.0)
+    late_arrival = _segment("This was the earlier statement.", speaker="SPEAKER_00", start=2.0, end=5.0)
+
+    segments, _, removed_ids = TranscriptSegment.combine_segments([existing], [late_arrival])
+
+    assert len(segments) == 2
+    assert segments[0].text == "This is the later statement."
+    assert segments[0].start == pytest.approx(10.0)
+    assert segments[0].end == pytest.approx(12.0)
+    assert segments[1].text == "This was the earlier statement."
+    assert segments[1].start == pytest.approx(2.0)
+    assert removed_ids == []
+
+
+def test_lowercase_continuation_merge_skipped_for_late_arriving_segment():
+    """Same guard for the lowercase-continuation predicate, which had no order check at all."""
+    existing = _segment("this is the later statement", speaker="SPEAKER_00", start=10.0, end=12.0)
+    late_arrival = _segment("this was the earlier statement", speaker="SPEAKER_00", start=2.0, end=5.0)
+
+    segments, _, removed_ids = TranscriptSegment.combine_segments([existing], [late_arrival])
+
+    assert len(segments) == 2
+    assert segments[0].text == "this is the later statement"
+    assert segments[0].start == pytest.approx(10.0)
+    assert segments[1].text == "this was the earlier statement"
+    assert segments[1].start == pytest.approx(2.0)
+    assert removed_ids == []
+
+
+def _sync_source(start, end):
+    return {'type': 'sync', 'start': start, 'end': end}
+
+
+def test_same_speaker_merge_unions_consistent_sync_sources():
+    a = _segment("first part", speaker="SPEAKER_00", start=0.0, end=4.0)
+    b = _segment("second part", speaker="SPEAKER_00", start=4.0, end=7.0)
+    a.audio_source = _sync_source(100.0, 104.0)
+    b.audio_source = _sync_source(104.0, 107.0)
+
+    segments, _, _ = TranscriptSegment.combine_segments([], [a, b])
+
+    assert len(segments) == 1
+    assert segments[0].audio_source == {'type': 'sync', 'start': 100.0, 'end': 107.0}
+
+
+def test_merge_clears_source_whose_window_outlives_its_segment():
+    """A source window wider than its segment would launder unproven audio
+    into the merged union; the union is refused, not repaired."""
+    a = _segment("first part", speaker="SPEAKER_00", start=0.0, end=4.0)
+    b = _segment("second part", speaker="SPEAKER_00", start=4.0, end=7.0)
+    a.audio_source = _sync_source(100.0, 104.5)
+    b.audio_source = _sync_source(104.0, 107.0)
+
+    segments, _, _ = TranscriptSegment.combine_segments([], [a, b])
+
+    assert len(segments) == 1
+    assert segments[0].audio_source is None
+
+
+def test_same_speaker_merge_unions_overlapping_consistent_sources():
+    a = _segment("first part", speaker="SPEAKER_00", start=0.0, end=4.5)
+    b = _segment("second part", speaker="SPEAKER_00", start=4.0, end=7.0)
+    a.audio_source = _sync_source(100.0, 104.5)
+    b.audio_source = _sync_source(104.0, 107.0)
+
+    segments, _, _ = TranscriptSegment.combine_segments([], [a, b])
+
+    assert len(segments) == 1
+    assert segments[0].audio_source == {'type': 'sync', 'start': 100.0, 'end': 107.0}
+
+
+def test_merge_clears_source_when_only_one_side_carries_it():
+    a = _segment("first part", speaker="SPEAKER_00", start=0.0, end=4.0)
+    b = _segment("second part", speaker="SPEAKER_00", start=4.0, end=7.0)
+    a.audio_source = _sync_source(100.0, 104.0)
+
+    segments, _, _ = TranscriptSegment.combine_segments([], [a, b])
+
+    assert len(segments) == 1
+    assert segments[0].audio_source is None
+
+
+@pytest.mark.parametrize(
+    'bad_source',
+    [
+        {'type': 'other', 'start': 104.0, 'end': 107.0},
+        {'type': 'sync', 'start': 'x', 'end': 107.0},
+        {'type': 'sync', 'start': 107.0, 'end': 104.0},
+        {'type': 'sync'},
+        'sync',
+    ],
+)
+def test_merge_clears_source_on_malformed_side(bad_source):
+    a = _segment("first part", speaker="SPEAKER_00", start=0.0, end=4.0)
+    b = _segment("second part", speaker="SPEAKER_00", start=4.0, end=7.0)
+    a.audio_source = _sync_source(100.0, 104.0)
+    b.audio_source = bad_source
+
+    segments, _, _ = TranscriptSegment.combine_segments([], [a, b])
+
+    assert len(segments) == 1
+    assert segments[0].audio_source is None
+
+
+def test_merge_clears_source_on_inconsistent_offset():
+    """B's source sits on a different clock: the union would claim coverage the
+    merged window cannot honestly map, so the proof is dropped, not averaged."""
+    a = _segment("first part", speaker="SPEAKER_00", start=0.0, end=4.0)
+    b = _segment("second part", speaker="SPEAKER_00", start=4.0, end=7.0)
+    a.audio_source = _sync_source(100.0, 104.0)
+    b.audio_source = _sync_source(500.0, 503.0)
+
+    segments, _, _ = TranscriptSegment.combine_segments([], [a, b])
+
+    assert len(segments) == 1
+    assert segments[0].audio_source is None
+
+
+def test_merge_clears_source_across_an_absolute_hiatus():
+    a = _segment("first part", speaker="SPEAKER_00", start=0.0, end=4.0)
+    b = _segment("second part", speaker="SPEAKER_00", start=4.0, end=7.0)
+    a.audio_source = _sync_source(100.0, 104.0)
+    b.audio_source = _sync_source(106.0, 109.0)
+
+    segments, _, _ = TranscriptSegment.combine_segments([], [a, b])
+
+    assert len(segments) == 1
+    assert segments[0].audio_source is None
+
+
+@pytest.mark.parametrize(
+    'end_mismatch',
+    [
+        {'type': 'sync', 'start': 100.0, 'end': 104.4},
+        {'type': 'sync', 'start': 99.9, 'end': 104.0},
+    ],
+)
+def test_merge_clears_source_whose_endpoint_does_not_match_its_segment(end_mismatch):
+    a = _segment("first part", speaker="SPEAKER_00", start=0.0, end=4.0)
+    b = _segment("second part", speaker="SPEAKER_00", start=4.0, end=7.0)
+    a.audio_source = end_mismatch
+    b.audio_source = _sync_source(104.0, 107.0)
+
+    segments, _, _ = TranscriptSegment.combine_segments([], [a, b])
+
+    assert len(segments) == 1
+    assert segments[0].audio_source is None
+
+
+def test_backward_merge_redistribution_clears_sync_sources():
+    """Partial sentence redistribution across speakers cannot be honestly
+    proven by either side's window: both are cleared, not guessed."""
+    a = _segment("Hello there. and then", speaker="SPEAKER_00", start=0.0, end=4.0)
+    b = _segment("we continue speaking.", speaker="SPEAKER_01", start=4.0, end=7.0)
+    a.audio_source = _sync_source(100.0, 104.0)
+    b.audio_source = _sync_source(104.0, 107.0)
+
+    segments, _, _ = TranscriptSegment.combine_segments([], [a, b])
+
+    assert len(segments) == 2
+    assert all(segment.audio_source is None for segment in segments)
+
+
+def test_delayed_merge_with_unknown_side_clears_earlier_union():
+    a = _segment("first part", speaker="SPEAKER_00", start=0.0, end=4.0)
+    b = _segment("second part", speaker="SPEAKER_00", start=4.0, end=7.0)
+    a.audio_source = _sync_source(100.0, 104.0)
+    b.audio_source = _sync_source(104.0, 107.0)
+
+    segments, _, _ = TranscriptSegment.combine_segments([], [a, b])
+    assert segments[0].audio_source is not None
+
+    c = _segment("third part", speaker="SPEAKER_00", start=7.0, end=9.0)
+    segments, _, _ = TranscriptSegment.combine_segments(segments, [c])
+
+    assert len(segments) == 1
+    assert segments[0].audio_source is None
+
+
+def test_absorbed_sentence_without_enlarged_window_clears_source():
+    a = _segment("an incomplete thought", speaker="SPEAKER_00", start=0.0, end=4.0)
+    b = _segment("that continues", speaker="SPEAKER_01", start=4.0, end=7.0)
+    a.audio_source = _sync_source(100.0, 104.0)
+    b.audio_source = _sync_source(104.0, 107.0)
+
+    segments, _, _ = TranscriptSegment.combine_segments([], [a, b])
+
+    assert len(segments) == 1
+    assert segments[0].audio_source is None
+
+
+def test_audio_source_persists_python_only_and_is_stripped_for_clients():
+    segment = TranscriptSegment(
+        text="sync line",
+        speaker="SPEAKER_00",
+        speaker_id=0,
+        is_user=False,
+        start=0.0,
+        end=1.0,
+        audio_source={'type': 'sync', 'start': 100.0, 'end': 101.0},
+    )
+
+    python_dump = segment.model_dump()
+    assert python_dump['audio_source'] == {'type': 'sync', 'start': 100.0, 'end': 101.0}
+    json_dump = segment.model_dump(mode='json')
+    assert 'audio_source' not in json_dump
+    assert 'audio_source' not in transcript_segment_for_client(python_dump)
+    assert 'audio_source' not in TranscriptSegment.model_json_schema().get('properties', {})
+    restored = TranscriptSegment(**python_dump)
+    assert restored.audio_source == {'type': 'sync', 'start': 100.0, 'end': 101.0}
+
+    plain = TranscriptSegment(text="no source", speaker="SPEAKER_00", speaker_id=0, is_user=False, start=0.0, end=1.0)
+    assert 'audio_source' not in plain.model_dump()

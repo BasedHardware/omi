@@ -50,6 +50,21 @@ class SystemAudioCaptureService: @unchecked Sendable {
   private var aggregateDeviceID: AudioObjectID = kAudioObjectUnknown
   private var ioProcID: AudioDeviceIOProcID?
   private var isCapturing = false
+  private let streamActivity = CaptureStreamActivity()
+  /// Polls `streamActivity` while capturing; owned by `audioQueue`.
+  private var stallWatchdog: DispatchSourceTimer?
+  private var stallReported = false
+  /// Fires once per start, on the main queue, when the tap has delivered no PCM for
+  /// `CaptureStreamActivity.freshnessWindow`. A process tap delivers silence as PCM, so no
+  /// frames at all means the tap died (route change, sleep) — not that the room is quiet.
+  /// `capturing` stays true, which is why the owner never rebuilt it (SCA-8953).
+  /// Locked: the owner assigns it on main while the watchdog reads it on audioQueue.
+  var onStreamStalled: (@Sendable () -> Void)? {
+    get { stallHandlerLock.withLock { stallHandler } }
+    set { stallHandlerLock.withLock { stallHandler = newValue } }
+  }
+  private let stallHandlerLock = NSLock()
+  private var stallHandler: (@Sendable () -> Void)?
   private var onAudioChunk: AudioChunkHandler?
   private var onAudioLevel: AudioLevelHandler?
 
@@ -209,6 +224,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
       log("SystemAudioCapture: Already capturing")
       return
     }
+    streamActivity.reset()
 
     // All CoreAudio HAL calls (CreateTap, CreateAggregateDevice, AudioDeviceStart) are
     // synchronous IPC to coreaudiod via mach_msg. After wake from sleep the daemon can
@@ -237,6 +253,9 @@ class SystemAudioCaptureService: @unchecked Sendable {
 
   /// Performs all blocking CoreAudio HAL setup. Must be called on audioQueue, not the main thread.
   private func startCaptureOnQueue() throws {
+    // A stopped IOProc can finish after startCapture's caller-side reset.
+    // Clear its evidence again after the serial queue has drained that stop.
+    streamActivity.reset()
     // 1. Create tap description for all system audio
     let tapDescription = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
     tapDescription.uuid = tapUUID
@@ -338,13 +357,17 @@ class SystemAudioCaptureService: @unchecked Sendable {
     }
 
     isCapturing = true
+    streamActivity.arm()
+    startStallWatchdog()
     log("SystemAudioCapture: Started capturing system audio")
   }
 
   /// Stop capturing system audio
   func stopCapture() {
+    streamActivity.reset()
     guard isCapturing else { return }
     isCapturing = false
+    audioQueue.async { [weak self] in self?.cancelStallWatchdog() }
 
     // Capture values for background cleanup to avoid blocking main thread
     let procID = self.ioProcID
@@ -390,6 +413,36 @@ class SystemAudioCaptureService: @unchecked Sendable {
   /// Check if currently capturing
   var capturing: Bool {
     return isCapturing
+  }
+
+  /// A started tap alone is not proof that system audio survived a route failure.
+  var hasRecentAudioFrames: Bool { capturing && streamActivity.hasRecentFrames }
+
+  /// Must run on audioQueue.
+  private func startStallWatchdog() {
+    cancelStallWatchdog()
+    stallReported = false
+    let timer = DispatchSource.makeTimerSource(queue: audioQueue)
+    timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(250))
+    timer.setEventHandler { [weak self] in
+      guard let self, self.isCapturing else { return }
+      let stalled = self.streamActivity.isStalled
+      // PCM resumed after a report the owner kept: re-arm, so a later death is reported too.
+      if !stalled { self.stallReported = false }
+      guard stalled, !self.stallReported else { return }
+      self.stallReported = true
+      log("SystemAudioCapture: no PCM for \(Int(CaptureStreamActivity.freshnessWindow))s — tap stalled")
+      let handler = self.onStreamStalled
+      DispatchQueue.main.async { handler?() }
+    }
+    stallWatchdog = timer
+    timer.resume()
+  }
+
+  /// Must run on audioQueue.
+  private func cancelStallWatchdog() {
+    stallWatchdog?.cancel()
+    stallWatchdog = nil
   }
 
   // MARK: - Private Methods
@@ -557,6 +610,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
     }
 
     // Send to callback
+    streamActivity.notePCM(byteCount: byteData.count)
     onAudioChunk?(byteData)
   }
 
@@ -598,6 +652,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
     // remaining references, so no concurrent audioQueue work can touch it, and
     // these HAL calls are thread-safe — a direct call completes cleanup before
     // deallocation (which `audioQueue.async` could not guarantee).
+    stallWatchdog?.cancel()
     let procID = self.ioProcID
     let aggDevID = self.aggregateDeviceID
     let tID = self.tapID

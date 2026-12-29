@@ -1,0 +1,7 @@
+{
+  "change": "If you paused Omi, it stays paused after you sign out and sign in again.",
+  "platforms": [
+    "ios",
+    "android"
+  ]
+}

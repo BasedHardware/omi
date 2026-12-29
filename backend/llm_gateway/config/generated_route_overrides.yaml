@@ -1,9 +1,30 @@
-# Gateway-only model and reasoning policy. These overrides are applied after
-# model_config.py generates a lane, so legacy product routing remains unchanged.
+# Gateway model and reasoning policy. The profile supplies the managed default;
+# these overrides pin gateway dispatch while request-scoped BYOK remains separate.
 generated_route_overrides:
+  - feature: conversation_v3_early_name
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
+    request_timeout_ms: 12000
+  - feature: conversation_v3_live_title
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
+    request_timeout_ms: 12000
+  - feature: conversation_v3_outline
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
+  - feature: conversation_v3_summary
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: low}
+    request_timeout_ms: 147000
+  - feature: conversation_v3_summary_open
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: low}
   - feature: app_generator
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: medium}
+  - feature: app_integration
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   # Function tools on /v1/chat/completions require reasoning_effort=none for gpt-6-luna
   # (OpenAI rejects tools + medium/high effort on that surface).
   - feature: chat_agent
@@ -25,14 +46,14 @@ generated_route_overrides:
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: conv_app_select
-    primary: {provider: openai, model: gpt-5-nano}
+    primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: conv_discard
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: conv_folder
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: conv_structure
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
@@ -40,17 +61,20 @@ generated_route_overrides:
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: daily_summary_simple
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
-  - feature: desktop_proactive_extraction
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
-  - feature: desktop_proactive_reasoning
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
+  - feature: episode_composer
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
+  - feature: episode_incremental
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: external_structure
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
+  - feature: followup
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   # File chat is no-tools single-shot completions capped at 2048 output tokens.
   # Unpinned effort rides the provider default, which can spend that cap on
   # hidden reasoning before any answer text (desktop proactivity's truncation
@@ -81,15 +105,8 @@ generated_route_overrides:
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: memory_category
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
-  - feature: memory_conflict
     primary: {provider: openai, model: gpt-6-luna}
-    provider_options: {reasoning_effort: low}
-  - feature: memory_conflict_flex
-    primary: {provider: openai, model: gpt-6-luna}
-    provider_options: {reasoning_effort: low}
-    request_timeout_ms: 900000
+    provider_options: {reasoning_effort: none}
   - feature: memory_l2_flex
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: medium}
@@ -104,14 +121,23 @@ generated_route_overrides:
   - feature: memory_l2
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: medium}
+  - feature: onboarding
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: notifications
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: low}
+  - feature: open_loop_card
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
+  - feature: open_loop_daily
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: openglass
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: persona_chat
-    primary: {provider: openai, model: gpt-5-nano}
+    primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: persona_chat_premium
     primary: {provider: openai, model: gpt-6-luna}
@@ -122,12 +148,30 @@ generated_route_overrides:
   - feature: proactive_notification
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
+  - feature: screen_frame_judge
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
+  - feature: session_titles
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: smart_glasses
-    primary: {provider: openai, model: gpt-5-nano}
-    provider_options: {reasoning_effort: minimal}
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
+  - feature: sync_redrive_title
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
+  - feature: trends
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
+  - feature: translation
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}
   - feature: what_matters_now
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
   - feature: wake_word_adjudication
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: high}
+  - feature: wrapped_analysis
+    primary: {provider: openai, model: gpt-6-luna}
+    provider_options: {reasoning_effort: none}

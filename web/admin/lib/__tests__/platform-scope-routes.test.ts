@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { testIdentity } from "./support/test-identity";
 
 /**
  * Query-capture coverage for every platform-aware PostHog route the platform
@@ -14,9 +15,10 @@ let releaseBoundaryTimestamp: string | null = null;
 let releasePosthogFailure = false;
 
 vi.mock("@/lib/auth", () => ({
-  verifyAdmin: vi.fn(async () => ({ uid: "test" })),
+  requireScope: vi.fn(async () => testIdentity(undefined, "test")),
 }));
 vi.mock("@/lib/payload-cache", () => ({
+  MAX_PRECOMPUTED_AGE_MS: 3 * 60 * 60 * 1000,
   getPayload: vi.fn(async () => null),
   setPayload: vi.fn(async () => undefined),
   withFreshness: (data: Record<string, unknown>, freshAt: number) => ({
@@ -46,14 +48,6 @@ vi.mock("@/lib/posthog", () => ({
     }
   ),
   POSTHOG_SERVED_MAX_ROWS: 50_000,
-}));
-// k-factor reads the Firestore referral ledger alongside PostHog.
-vi.mock("@/lib/firebase/admin", () => ({
-  getDb: () => ({
-    collection: () => ({
-      where: () => ({ limit: () => ({ get: async () => ({ docs: [] }) }) }),
-    }),
-  }),
 }));
 
 const MACOS_FILTER = "$os_name = 'macOS'";
@@ -166,13 +160,14 @@ describe("k-factor route", () => {
     expect(
       queries.some((q) => q.includes("min_ts") && q.includes(MACOS_FILTER))
     ).toBe(true);
-    // …while the server-emitted referral funnel and share-email events have
-    // no client OS and must not be OS-filtered.
-    const funnel = queries.filter((q) =>
-      q.includes("desktop_operator_month_v1")
+    // …while the server-emitted share-email event has no client OS and must
+    // not be OS-filtered.
+    const shares = queries.filter((q) =>
+      q.includes("Conversation Summary Shared")
     );
-    expect(funnel).toHaveLength(3);
-    for (const q of funnel) expect(q).not.toContain("$os_name");
+    expect(shares.length).toBeGreaterThan(0);
+    for (const q of shares)
+      expect(q).toContain("OR event = 'Conversation Summary Shared')");
   });
 });
 

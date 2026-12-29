@@ -27,6 +27,7 @@ enum CaptureListeningLogic {
   /// `isLiveCapturing`, which the live-transcript surfaces read directly.
   static func listeningStatus(appState: AppState) -> HomeStatusState {
     if appState.transcriptionServiceError != nil { return .blocked }
+    if appState.isMicrophoneSignalMissing, appState.isLiveCapturing { return .blocked }
     if appState.isWaitingForMicrophone { return .armed }
     if appState.isLiveCapturing { return .active }
     return appState.isAwaitingMeeting ? .armed : .inactive
@@ -169,7 +170,7 @@ enum CaptureListeningLogic {
     }
 
     screenAnalysisEnabled.wrappedValue = enabled
-    AssistantSettings.shared.screenAnalysisEnabled = enabled
+    SettingsSyncManager.shared.setUserScreenAnalysisEnabled(enabled)
     AnalyticsManager.shared.settingToggled(setting: "monitoring", enabled: enabled)
 
     if enabled {

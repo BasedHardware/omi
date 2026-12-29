@@ -33,6 +33,7 @@ import type {
   WhatsNewPayload,
   AutomationPlan,
   StepResult,
+  TranslationResult,
   CodingAgentCommandOverrides,
   CodingAgentEvent,
   CodingAgentId,
@@ -44,7 +45,8 @@ import type {
   VoiceHubSeedContextArgs,
   VoiceToolExecuteArgs,
   VoiceTurnOutboxInput,
-  AiUserProfileRecord,
+  AiProfileResult,
+  AiUserProfile,
   AssistantSettingsView,
   ActionItemRecord,
   TaskCreateFields,
@@ -70,6 +72,8 @@ import type {
 } from '../shared/mcpExports'
 import { GPU_CONTEXT_LOST_CHANNEL } from '../shared/types'
 
+let checkoutRequestId = 0
+
 const omi: OmiBridgeApi = {
   getCaptureSources: () => ipcRenderer.invoke('capture:getSources'),
   remapConversationId: (fromId: string, toId: string) =>
@@ -78,8 +82,9 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('db:insertLocalConversation', c),
   getLocalConversation: (id: string) => ipcRenderer.invoke('db:getLocalConversation', id),
   listLocalConversations: () => ipcRenderer.invoke('db:listLocalConversations'),
+  pruneSyncedRecording: (id, cloudId, endedAt, transcript) =>
+    ipcRenderer.invoke('db:pruneSyncedRecording', id, cloudId, endedAt, transcript),
   deleteLocalConversation: (id: string) => ipcRenderer.invoke('db:deleteLocalConversation', id),
-  deleteJitConversationKeyframe: (id: string) => ipcRenderer.invoke('jit:conversationDeleted', id),
   updateLocalConversationTitle: (id: string, title: string) =>
     ipcRenderer.invoke('db:updateLocalConversationTitle', id, title),
   updateLocalConversationSync: (id: string, patch: ConversationSyncPatch) =>
@@ -93,6 +98,11 @@ const omi: OmiBridgeApi = {
   deleteConversationFolder: (id: string) => ipcRenderer.invoke('db:deleteConversationFolder', id),
   claimConversationForPosting: (id: string, resetAttempts?: boolean) =>
     ipcRenderer.invoke('db:claimConversationForPosting', id, resetAttempts),
+  beginUpload: () => ipcRenderer.invoke('uploads:begin'),
+  mayUpload: (ticket: number | null) => ipcRenderer.invoke('uploads:may', ticket),
+  endUpload: (id: string) => ipcRenderer.invoke('uploads:end', id),
+  pauseUploads: () => ipcRenderer.invoke('uploads:pause'),
+  resumeUploads: () => ipcRenderer.invoke('uploads:resume'),
   // --- PR8: LiveNotes (local-only AI + manual notes during a live recording) ---
   createTranscriptionSession: (session: { id: string; startedAt: number; createdAt: number }) =>
     ipcRenderer.invoke('db:createTranscriptionSession', session),
@@ -108,7 +118,8 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('db:markVoiceTurnAcked', idempotencyKey),
   recordVoiceTurnFailure: (idempotencyKey: string, error: string) =>
     ipcRenderer.invoke('db:recordVoiceTurnFailure', idempotencyKey, error),
-  wipeUserData: () => ipcRenderer.invoke('db:wipeUserData'),
+  wipeUserData: (uid: string | null, change: 'sign-out' | 'switch') =>
+    ipcRenderer.invoke('db:wipeUserData', uid, change),
   onRecordHotkey: (cb: (choice: CaptureChoice) => void) => {
     const listener = (_e: Electron.IpcRendererEvent, choice: CaptureChoice): void => cb(choice)
     ipcRenderer.on('recorder:hotkey', listener)
@@ -167,7 +178,21 @@ const omi: OmiBridgeApi = {
   getChatScreenshotSharing: () => ipcRenderer.invoke('chat:getScreenshotSharing'),
   setChatScreenshotSharing: (enabled: boolean) =>
     ipcRenderer.invoke('chat:setScreenshotSharing', enabled),
-  openCheckout: (url: string) => ipcRenderer.invoke('billing:openCheckout', url),
+  openCheckout: async (url, onShown) => {
+    const requestId = ++checkoutRequestId
+    const detach = (): void => { ipcRenderer.removeListener('billing:checkoutShown', handleShown) }
+    const handleShown = (_event: Electron.IpcRendererEvent, shownId: number): void => {
+      if (shownId !== requestId) return
+      detach()
+      onShown()
+    }
+    ipcRenderer.on('billing:checkoutShown', handleShown)
+    try {
+      return await ipcRenderer.invoke('billing:openCheckout', url, requestId)
+    } finally {
+      detach()
+    }
+  },
   openExternalUrl: (url: string) => ipcRenderer.invoke('billing:openExternal', url),
   checkAppSetup: (args: { url: string; uid: string }) =>
     ipcRenderer.invoke('apps:checkSetup', args),
@@ -215,13 +240,13 @@ const omi: OmiBridgeApi = {
   aiProfileSetSession: (
     session: { apiBase: string; desktopApiBase: string; token: string } | null
   ) => ipcRenderer.invoke('aiProfile:setSession', session),
-  aiProfileGenerateNow: (session?: { apiBase: string; desktopApiBase: string; token: string }) =>
-    ipcRenderer.invoke('aiProfile:generateNow', session) as Promise<AiUserProfileRecord>,
-  aiProfileGetLatest: () =>
-    ipcRenderer.invoke('aiProfile:getLatest') as Promise<AiUserProfileRecord | null>,
-  aiProfileEdit: (id: number, text: string) => ipcRenderer.invoke('aiProfile:edit', id, text),
-  aiProfileDelete: (id: number) => ipcRenderer.invoke('aiProfile:delete', id),
-  aiProfileDeleteAll: () => ipcRenderer.invoke('aiProfile:deleteAll'),
+  aiProfileGet: () =>
+    ipcRenderer.invoke('aiProfile:get') as Promise<AiProfileResult<AiUserProfile | null>>,
+  aiProfileRefresh: () =>
+    ipcRenderer.invoke('aiProfile:refresh') as Promise<AiProfileResult<AiUserProfile>>,
+  aiProfileEdit: (text: string) =>
+    ipcRenderer.invoke('aiProfile:edit', text) as Promise<AiProfileResult<AiUserProfile>>,
+  aiProfileDelete: () => ipcRenderer.invoke('aiProfile:delete') as Promise<AiProfileResult<null>>,
   // --- Main-process token PULL (session freshness) ---
   onSessionTokenRequest: (cb: (requestId: number) => void) => {
     const listener = (_e: Electron.IpcRendererEvent, requestId: number): void => cb(requestId)
@@ -296,31 +321,6 @@ const omi: OmiBridgeApi = {
   // waiting for a natural context switch.
   focusAnalyzeNow: () =>
     ipcRenderer.invoke('focus:analyzeNow') as Promise<{ ok: boolean; reason?: string }>,
-  // Dev/QA only (handlers registered on dev builds): observe the REAL Insight
-  // privacy/cost gates. debugActivity returns only distinct app names from the
-  // real Phase-1 aggregate; debugSql returns only a row count from the real
-  // execute_sql closure; debugIsEnabled returns the real isEnabled() (optionally
-  // after applying a notifications patch).
-  insightDebugActivity: (denylist: string[]) =>
-    ipcRenderer.invoke('insight:debugActivity', denylist) as Promise<{
-      apps: string[]
-      rowCount: number
-    }>,
-  insightDebugSql: (query: string, denylist: string[]) =>
-    ipcRenderer.invoke('insight:debugSql', query, denylist) as Promise<{
-      rowCount: number
-      error?: string
-    }>,
-  insightDebugIsEnabled: (patch?: {
-    notificationsEnabled?: boolean
-    notificationFrequency?: number
-  }) =>
-    ipcRenderer.invoke('insight:debugIsEnabled', patch) as Promise<{
-      isEnabled: boolean
-      insightEnabled: boolean
-      notificationsEnabled: boolean
-      notificationFrequency: number
-    }>,
   memoriesBulkDelete: (args: { token: string; ids: string[] }) =>
     ipcRenderer.invoke('memories:bulkDelete', args),
   onMemoriesDeleteProgress: (
@@ -338,17 +338,10 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('rewind:framesSampled', from, to),
   rewindDayBounds: () => ipcRenderer.invoke('rewind:dayBounds'),
   rewindFrameCount: () => ipcRenderer.invoke('rewind:frameCount'),
-  rewindFrameById: (id: number) => ipcRenderer.invoke('rewind:frameById', id),
-  rewindFocusFrame: (id: number) => ipcRenderer.invoke('rewind:focusFrame', id),
   onRewindCaptured: (cb: () => void) => {
     const listener = (): void => cb()
     ipcRenderer.on('rewind:captured', listener)
     return () => ipcRenderer.removeListener('rewind:captured', listener)
-  },
-  onRewindFocusFrame: (cb: (frameId: number) => void) => {
-    const listener = (_e: Electron.IpcRendererEvent, frameId: number): void => cb(frameId)
-    ipcRenderer.on('rewind:focus-frame', listener)
-    return () => ipcRenderer.removeListener('rewind:focus-frame', listener)
   },
   rewindSearch: (query: string) => ipcRenderer.invoke('rewind:search', query),
   // --- Track 4 (Rewind semantic search) --- Phase 2 of a search: the same results
@@ -396,8 +389,6 @@ const omi: OmiBridgeApi = {
   chatGetEngine: () => ipcRenderer.invoke('chat:getEngine'),
   mainChatSend: (args: MainChatSendArgs) => ipcRenderer.invoke('mainChat:send', args),
   mainChatCancel: (runId: string) => ipcRenderer.invoke('mainChat:cancel', runId),
-  setJitRendererConversationKey: (key: string | null) =>
-    ipcRenderer.invoke('jit:rendererSelectionChanged', key),
   onMainChatEvent: (cb: (event: MainChatEvent) => void) => {
     const listener = (_e: Electron.IpcRendererEvent, event: MainChatEvent): void => cb(event)
     ipcRenderer.on('mainChat:event', listener)
@@ -504,6 +495,7 @@ const omi: OmiBridgeApi = {
     ipcRenderer.on('rewind:settings', listener)
     return () => ipcRenderer.removeListener('rewind:settings', listener)
   },
+  rewindSetAccount: (uid: string | null) => ipcRenderer.invoke('rewind:setAccount', uid),
   rewindGetCaptureDirective: () => ipcRenderer.invoke('rewind:getCaptureDirective'),
   onRewindCaptureDirective: (cb: (d: RewindCaptureDirective) => void) => {
     const listener = (_e: unknown, d: RewindCaptureDirective): void => cb(d)
@@ -519,26 +511,11 @@ const omi: OmiBridgeApi = {
   relaunchApp: () => ipcRenderer.send('app:relaunch'),
   insightGetSettings: () => ipcRenderer.invoke('insight:getSettings'),
   insightSetSettings: (patch) => ipcRenderer.invoke('insight:setSettings', patch),
-  insightAdd: (p) => ipcRenderer.invoke('insight:add', p),
-  insightRecent: (limit) => ipcRenderer.invoke('insight:recent', limit),
-  insightDismissRecord: (id) => ipcRenderer.invoke('insight:dismissRecord', id),
-  insightDismissAll: () => ipcRenderer.invoke('insight:dismissAll'),
-  insightClearAll: () => ipcRenderer.invoke('insight:clearAll'),
-  insightShow: (p) => ipcRenderer.send('insight:show', p),
   insightDismiss: () => ipcRenderer.send('insight:dismiss'),
   insightHoverStart: () => ipcRenderer.send('insight:hoverStart'),
   insightHoverEnd: () => ipcRenderer.send('insight:hoverEnd'),
   insightTest: () => ipcRenderer.send('insight:test'),
-  jitFeedback: (input: {
-    eventId: string
-    lane: 'planned' | 'ambient'
-    action: 'useful' | 'false_positive' | 'snooze' | 'disable' | 'missed_or_late'
-    subjectId: string
-    triggerRevision: number | null
-    accountGeneration: number
-    snoozedUntil?: string | null
-  }) => ipcRenderer.invoke('jit:feedback', input),
-  jitFeedbackDrain: () => ipcRenderer.invoke('jit:feedbackDrain'),
+
   onInsightShow: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, p: InsightPayload): void => cb(p)
     ipcRenderer.on('insight:payload', listener)
@@ -558,6 +535,7 @@ const omi: OmiBridgeApi = {
     ipcRenderer.on('whatsnew:toast', listener)
     return () => ipcRenderer.removeListener('whatsnew:toast', listener)
   },
+  whatsNewShow: () => ipcRenderer.send('whatsnew:show'),
   whatsNewGetPending: () => ipcRenderer.invoke('whatsnew:getPending'),
   whatsNewOpenNotes: () => ipcRenderer.send('whatsnew:openNotes'),
   openMicPrivacySettings: () => ipcRenderer.send('settings:openMicPrivacy'),
@@ -605,6 +583,20 @@ const omi: OmiBridgeApi = {
     const listener = (): void => cb()
     ipcRenderer.on('conversations:changed', listener)
     return () => ipcRenderer.removeListener('conversations:changed', listener)
+  },
+  onDeepgramSignUpdate: (cb: (result: TranslationResult) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, result: TranslationResult): void => cb(result)
+    ipcRenderer.on('omi-sign-update', listener)
+    return () => ipcRenderer.removeListener('omi-sign-update', listener)
+  },
+  signLanguageSetEnabled: (enabled: boolean) =>
+    ipcRenderer.invoke('integrations:signLanguage:setEnabled', enabled),
+  signLanguageGetEnabled: (): Promise<boolean> =>
+    ipcRenderer.invoke('integrations:signLanguage:getEnabled'),
+  onSignLanguageEnabledChanged: (cb: (enabled: boolean) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, enabled: boolean): void => cb(enabled)
+    ipcRenderer.on('integrations:signLanguage:changed', listener)
+    return () => ipcRenderer.removeListener('integrations:signLanguage:changed', listener)
   },
   // --- Bar chat bridge (main-window side) ---
   onBarChatSend: (cb: (payload: { text: string; fromVoice: boolean }) => void) => {

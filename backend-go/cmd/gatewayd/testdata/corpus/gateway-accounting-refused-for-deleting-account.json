@@ -1,0 +1,94 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-01-02T03:04:05Z",
+  "faults": [],
+  "firestore": {
+   "account_deletions/uid-test-1": {
+    "fields": {
+     "wipe_status": {
+      "stringValue": "pending"
+     }
+    }
+   }
+  },
+  "id_seed": 7,
+  "objects": {},
+  "providers": [
+   {
+    "lane": "llm.chat",
+    "match": {
+     "path": "/v1/chat/completions"
+    },
+    "respond": {
+     "json": {
+      "choices": [
+       {
+        "finish_reason": "stop",
+        "index": 0,
+        "message": {
+         "content": "synthetic answer",
+         "role": "assistant"
+        }
+       }
+      ],
+      "created": 1,
+      "id": "chatcmpl-fake",
+      "model": "provider-model",
+      "object": "chat.completion",
+      "usage": {
+       "completion_tokens": 7,
+       "prompt_tokens": 11,
+       "total_tokens": 18
+      }
+     },
+     "status": 200
+    }
+   }
+  ],
+  "redis": {}
+ },
+ "id": "gateway-accounting-refused-for-deleting-account",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "D1",
+  "SCA-4851",
+  "ledger.fenced"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "gateway",
+ "when": {
+  "headers": [
+   [
+    "authorization",
+    "Bearer test-gateway-service-token"
+   ],
+   [
+    "x-omi-service-caller",
+    "backend"
+   ],
+   [
+    "x-omi-user-uid",
+    "uid-test-1"
+   ],
+   [
+    "x-omi-request-id",
+    "7d1f5c0a-93a1-4a52-8a41-0c2f6f1f3b10"
+   ]
+  ],
+  "json": {
+   "messages": [
+    {
+     "content": "synthetic prompt",
+     "role": "user"
+    }
+   ],
+   "model": "omi:auto:conv-structure"
+  },
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "query": []
+ }
+}

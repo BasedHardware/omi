@@ -9,18 +9,24 @@ import 'package:omi/utils/logger.dart';
 import 'device_transport.dart';
 
 class WatchTransport extends DeviceTransport {
-  final WatchRecorderHostAPI _hostAPI = WatchRecorderHostAPI();
+  final WatchRecorderHostAPI _hostAPI;
   final StreamController<DeviceTransportState> _connectionStateController;
   final Map<String, StreamController<List<int>>> _streamControllers = {};
   final Map<String, Timer> _periodicTimers = {};
 
   DeviceTransportState _state = DeviceTransportState.disconnected;
 
+  /// Set before the app gives this link up by itself, to link again or because linking failed: what the Watch
+  /// records goes on. Without it the link ends with the recording, as Disconnect and Forget do.
+  bool leaveRecording = false;
+
   static AppleWatchFlutterBridge? _bridge;
   static final List<StreamController<List<int>>> _audioControllers = [];
   static final List<StreamController<List<int>>> _batteryControllers = [];
 
-  WatchTransport() : _connectionStateController = StreamController<DeviceTransportState>.broadcast() {
+  WatchTransport({WatchRecorderHostAPI? hostAPI})
+      : _hostAPI = hostAPI ?? WatchRecorderHostAPI(),
+        _connectionStateController = StreamController<DeviceTransportState>.broadcast() {
     _ensureWatchBridgeSetup();
   }
 
@@ -31,7 +37,7 @@ class WatchTransport extends DeviceTransport {
   Stream<DeviceTransportState> get connectionStateStream => _connectionStateController.stream;
 
   void _updateState(DeviceTransportState newState) {
-    if (_state != newState) {
+    if (_state != newState && !_connectionStateController.isClosed) {
       _state = newState;
       _connectionStateController.add(_state);
     }
@@ -126,6 +132,12 @@ class WatchTransport extends DeviceTransport {
     }
 
     _updateState(DeviceTransportState.disconnecting);
+
+    try {
+      if (!leaveRecording) await stopRecording();
+    } catch (e) {
+      Logger.debug('Watch Transport: Error stopping recording during disconnect: $e');
+    }
 
     for (final timer in _periodicTimers.values) {
       timer.cancel();
@@ -295,17 +307,14 @@ class WatchTransport extends DeviceTransport {
     }
   }
 
-  Future<void> requestMainAppMicrophonePermission() async {
-    try {
-      await _hostAPI.requestMainAppMicrophonePermission();
-    } catch (e) {
-      Logger.debug('Watch Transport: Error requesting mic permission: $e');
-      rethrow;
-    }
-  }
-
   @override
   Future<void> dispose() async {
+    try {
+      if (!leaveRecording) await stopRecording();
+    } catch (e) {
+      Logger.debug('Watch Transport: Error stopping recording during dispose: $e');
+    }
+
     for (final timer in _periodicTimers.values) {
       timer.cancel();
     }

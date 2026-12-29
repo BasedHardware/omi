@@ -1,4 +1,4 @@
-FROM node:20-alpine AS base
+FROM mirror.gcr.io/library/node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS base
 
 # Set working directory
 WORKDIR /app
@@ -9,7 +9,9 @@ RUN apk add --no-cache libc6-compat
 WORKDIR /app/web/frontend
 
 # Copy only the lock and package files
-COPY web/frontend/package.json web/frontend/yarn.lock* web/frontend/package-lock.json* web/frontend/pnpm-lock.yaml* ./
+COPY web/frontend/package.json web/frontend/.npmrc web/frontend/yarn.lock* web/frontend/package-lock.json* web/frontend/pnpm-lock.yaml* ./
+
+COPY web/packages/note-shared /app/web/packages/note-shared
 
 RUN \
   if [ -f yarn.lock ]; then yarn --frozen-lockfile; \

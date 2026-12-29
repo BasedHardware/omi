@@ -14,11 +14,12 @@ from typing import Any, Callable
 from google.cloud import firestore
 
 from database._client import get_data_plane_firestore_client
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.firestore_index_registry import (
     CONVERSATION_KEYFRAME_JOBS_DEVICE_STATE_QUERY,
     SCREEN_ACTIVITY_KEYFRAME_QUERY,
 )
-from database.frame_requests import enqueue_frame_request
+from database.frame_requests import FrameRequestQuotaExceeded, enqueue_frame_request
 from utils.retrieval.keyframe_policy import KeyframeCandidate, select_conversation_keyframe
 from utils.integration_telemetry import emit_posthog_event
 from utils.retrieval.frame_request_policy import FRAME_REQUEST_MAX_TTL_SECONDS
@@ -87,6 +88,8 @@ def _select_screen_pages(
 
 def ensure_conversation_keyframe_job(uid: str, conversation: Any, *, firestore_client: Any | None = None) -> bool:
     """Persist one idempotent desktop keyframe intent; return whether eligible."""
+    if account_deletion_blocks_user_work(uid):
+        return False
     source = getattr(getattr(conversation, "source", None), "value", getattr(conversation, "source", None))
     started = getattr(conversation, "started_at", None)
     finished = getattr(conversation, "finished_at", None)
@@ -128,6 +131,8 @@ def reconcile_conversation_keyframe_jobs(
     limit: int = 16,
 ) -> int:
     """Select and enqueue one deterministic eligible frame for pending jobs."""
+    if account_deletion_blocks_user_work(uid):
+        return 0
     client = firestore_client or get_data_plane_firestore_client()
     user = client.collection("users").document(uid)
     jobs = CONVERSATION_KEYFRAME_JOBS_DEVICE_STATE_QUERY.build(
@@ -201,6 +206,10 @@ def reconcile_conversation_keyframe_jobs(
                 device_retention_seconds=device_retention,
                 firestore_client=client,
             )
+        except FrameRequestQuotaExceeded:
+            # Leave the outbox job pending. Screen sync will still list live
+            # requests and prune expired ones, making room for a later sync.
+            break
         except ValueError as exc:
             if "already has an active frame request" not in str(exc):
                 raise
@@ -235,6 +244,8 @@ def prune_expired_conversation_keyframe_jobs(
 
     if not 1 <= limit <= 128:
         raise ValueError("keyframe job cleanup limit is outside the bounded window")
+    if account_deletion_blocks_user_work(uid):
+        return 0
     current = _utc(now or datetime.now(timezone.utc))
     rows = (
         (firestore_client or get_data_plane_firestore_client())

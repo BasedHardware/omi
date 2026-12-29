@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Older synced recordings stay in wal_index.sqlite instead of memory; Offline Sync, playback, retention and storage clearing read them from there with no visible change."
+}

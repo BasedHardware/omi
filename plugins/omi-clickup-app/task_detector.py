@@ -139,7 +139,7 @@ class TaskDetector:
 
         try:
             response = await client.chat.completions.create(
-                model="gpt-4o",
+                model="gpt-6-luna",
                 messages=[
                     {
                         "role": "system",
@@ -271,8 +271,8 @@ CRITICAL RULES:
                         "content": f"Voice command after trigger: {all_segments_text}\n\nExtract task details:"
                     }
                 ],
-                temperature=0.3,
-                max_tokens=300
+                reasoning_effort="none",
+                max_completion_tokens=300
             )
 
             result = response.choices[0].message.content.strip()
@@ -386,9 +386,9 @@ CRITICAL RULES:
                 print(f"⚠️  List '{list_name}' not found in workspace", flush=True)
                 return None, list_name, task_name, description, priority, due_date, assignee_ids
 
-            print(f"✅ Extracted - List: {list_name}, Task: '{task_name}', Priority: {priority}", flush=True)
+            print(f"✅ Extracted - List: {list_name}, Task: {len(task_name or '')} chars, Priority: {priority}", flush=True)
             if description:
-                print(f"   Description: '{description}'", flush=True)
+                print(f"   Description: {len(description)} chars", flush=True)
             if due_date:
                 print(f"   Due Date: '{due_date}'", flush=True)
             if assignee_ids:
@@ -425,7 +425,7 @@ CRITICAL RULES:
 
         try:
             response = await client.chat.completions.create(
-                model="gpt-4o",
+                model="gpt-6-luna",
                 messages=[
                     {
                         "role": "system",
@@ -454,8 +454,8 @@ User said: "xyz123" (not in list) → NONE"""
                         "content": f"User said list: '{spoken_list}'\n\nBest match from available lists:"
                     }
                 ],
-                temperature=0.1,
-                max_tokens=20
+                reasoning_effort="none",
+                max_completion_tokens=20
             )
 
             matched = response.choices[0].message.content.strip()

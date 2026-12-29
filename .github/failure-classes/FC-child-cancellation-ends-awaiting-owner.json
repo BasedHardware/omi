@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-child-cancellation-ends-awaiting-owner",
+  "family": "resource-lifecycle",
+  "violated_contract": "Cancelling an optional child task ends only that child. A loop that awaits the child receives the same CancelledError as for its own cancellation, and 'except Exception' does not catch it. If the loop does not tell the two apart, closing an optional stream while it reopens ends the recording session that was only waiting for it.",
+  "canonical_prevention": "Where a required loop awaits a task that another task may cancel, catch CancelledError at that await, re-raise only when the current task itself is being cancelled (asyncio.current_task().cancelling()), and treat every other case as a failed optional send. Test with the real loop: cancel the child during the wait and assert that the next frame is still archived, and cancel the loop itself and assert that it ends. This covers the wait only, not work already queued for the child or the child's own clean-up.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_watched_stream_reopen_cancel.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/listen/",
+    "backend/utils/stt/soniox_idle.py"
+  ],
+  "status": "open"
+}

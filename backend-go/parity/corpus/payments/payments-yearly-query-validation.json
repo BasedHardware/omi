@@ -1,0 +1,78 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {},
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "payments-yearly-query-validation",
+  "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "payments.yearly"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "input": "sometimes",
+          "loc": [
+            "query",
+            "preview"
+          ],
+          "msg": "Input should be a valid boolean, unable to interpret input",
+          "type": "bool_parsing"
+        },
+        {
+          "input": "",
+          "loc": [
+            "query",
+            "first_year_offer"
+          ],
+          "msg": "Input should be a valid boolean, unable to interpret input",
+          "type": "bool_parsing"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/yearly-switch",
+    "query": [
+      [
+        "preview",
+        "sometimes"
+      ],
+      [
+        "first_year_offer",
+        ""
+      ]
+    ]
+  }
+}

@@ -57,21 +57,13 @@ steps:
       result.detail.rating: "5"
 
   - id: S5b
-    name: A 5-star rating proposes refer-a-friend
+    name: A 5-star rating shows the thank-you state
     bridge.action:
       name: rating_prompt_state
     expect:
       ok: true
       result.detail.thank_you: "5"
       result.detail.visible: "false"
-
-  - id: S5c
-    name: The proposal opens the referral sheet
-    bridge.action:
-      name: rating_prompt_refer
-    expect:
-      ok: true
-      result.detail.opened: "true"
 
   - id: S6
     name: Further questions never re-show a rated prompt
@@ -158,7 +150,7 @@ steps:
       result.detail.rating: "2"
 
   - id: S7h
-    name: A low score thanks without the refer proposal
+    name: A low score shows the thank-you state too
     bridge.action:
       name: rating_prompt_state
     expect:

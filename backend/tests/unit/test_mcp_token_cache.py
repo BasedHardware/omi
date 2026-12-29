@@ -12,11 +12,14 @@ import hashlib
 import json
 import os
 import time
+from datetime import timedelta
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import Mock
 
 import google.api_core.retry  # noqa: F401 — land the real module in sys.modules before the firestore stub
 import pytest
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from testing.import_isolation import load_module_fresh, stub_modules
 
@@ -105,7 +108,7 @@ class _DB:
         self._collections.setdefault(name, _Collection())
         return self._collections[name]
 
-    def transaction(self):
+    def transaction(self, **_kwargs):
         return _Transaction()
 
 
@@ -123,7 +126,7 @@ class _FailDB:
     def collection(self, name):
         raise AssertionError(f"Firestore touched on cache hit: {name}")
 
-    def transaction(self):
+    def transaction(self, **kwargs):
         raise AssertionError("Firestore touched on cache hit")
 
 
@@ -279,6 +282,24 @@ def test_cache_hit_serves_identity_with_zero_firestore_access(_fake_redis):
     assert identity["uid"] == "hit-user"
     assert identity["grant_id"] == grant["id"]
     assert identity["scopes"] == ["memories.read"]
+
+
+def test_opt_in_cleanup_scope_survives_token_cache_hit(_fake_redis):
+    grant, pair = _issue_token("cleanup-user", scopes=["people.cleanup"])
+    assert mcp_oauth.validate_access_token(pair["access_token"], mcp_oauth.MCP_RESOURCE_URL)["scopes"] == [
+        "people.cleanup"
+    ]
+
+    real_db = mcp_oauth.db
+    mcp_oauth.db = _FailDB()
+    try:
+        identity = mcp_oauth.validate_access_token(pair["access_token"], mcp_oauth.MCP_RESOURCE_URL)
+    finally:
+        mcp_oauth.db = real_db
+
+    assert identity["uid"] == "cleanup-user"
+    assert identity["grant_id"] == grant["id"]
+    assert identity["scopes"] == ["people.cleanup"]
 
 
 def test_cached_entry_ttl_capped_at_sixty_seconds(_fake_redis):
@@ -503,6 +524,9 @@ def test_replay_outage_propagates_and_retry_completes_revocation(_fake_redis):
     mcp_oauth.validate_access_token(pair["access_token"], mcp_oauth.MCP_RESOURCE_URL)
     rotated = mcp_oauth.rotate_refresh_token(pair["refresh_token"], "omi-chatgpt-prod", mcp_oauth.MCP_RESOURCE_URL)
     mcp_oauth.validate_access_token(rotated["access_token"], mcp_oauth.MCP_RESOURCE_URL)
+    mcp_oauth.db.collection('mcp_oauth_refresh_tokens').document(mcp_oauth.hash_secret(pair['refresh_token'])).update(
+        {'used_at': mcp_oauth._now() - timedelta(minutes=10)}
+    )
 
     fake_redis.failing = True
     with pytest.raises(token_cache.McpTokenStoreUnavailable):
@@ -541,7 +565,10 @@ def test_refresh_replay_revokes_and_invalidates_cached_token(_fake_redis):
     rotated = mcp_oauth.rotate_refresh_token(pair["refresh_token"], "omi-chatgpt-prod", mcp_oauth.MCP_RESOURCE_URL)
     mcp_oauth.validate_access_token(rotated["access_token"], mcp_oauth.MCP_RESOURCE_URL)
 
-    # Replaying the used refresh token revokes the whole grant family.
+    # Replaying beyond the grace window revokes the whole grant family.
+    mcp_oauth.db.collection('mcp_oauth_refresh_tokens').document(mcp_oauth.hash_secret(pair['refresh_token'])).update(
+        {'used_at': mcp_oauth._now() - timedelta(minutes=10)}
+    )
     assert mcp_oauth.rotate_refresh_token(pair["refresh_token"], "omi-chatgpt-prod", mcp_oauth.MCP_RESOURCE_URL) is None
     assert fake_redis.exists(_revoked_key(grant["id"])) == 1
     assert mcp_oauth.validate_access_token(rotated["access_token"], mcp_oauth.MCP_RESOURCE_URL) is None
@@ -614,6 +641,17 @@ def test_cimd_grant_document_id_is_sanitized_but_preregistered_id_unchanged(_fak
 
 
 # --- Outage semantics --------------------------------------------------------
+
+
+def test_redis_read_timeout_bypasses_token_cache_without_retry(_fake_redis, monkeypatch):
+    grant, pair = _issue_token("timeout-user")
+    token = pair["access_token"]
+    get = Mock(side_effect=RedisTimeoutError("read timed out"))
+    monkeypatch.setattr(_fake_redis, "get", get)
+    identity = mcp_oauth.validate_access_token(token, mcp_oauth.MCP_RESOURCE_URL)
+    assert identity["grant_id"] == grant["id"]
+    get.assert_called_once_with(_at_key(token))
+    assert _at_key(token) not in _fake_redis.strings
 
 
 def test_redis_outage_validates_against_firestore_only(_fake_redis):

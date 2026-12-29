@@ -62,19 +62,10 @@ final class LimitlessBatchAudioWriter: BaseBatchAudioWriter {
 
     private func appendLocked(_ frames: [Data], pageTimestampMs: Int64) -> Bool {
         let nowMs = CheckedIntegerConversion.epochMs()
-        // Pendant clock sanity: pages recorded before the first msg6 time-sync carry
-        // a bogus epoch. Inside an open session inherit the last valid timestamp so a
-        // bogus page can't fake a session gap; otherwise fall back to drain wall-clock.
-        let ts: Int64
-        if pageTimestampMs > minValidTsMs {
-            ts = pageTimestampMs
-        } else if lastPageTimestampMs > 0 {
-            ts = lastPageTimestampMs
-        } else {
-            ts = nowMs
-        }
-
-        if isOpen, lastPageTimestampMs > 0, abs(ts - lastPageTimestampMs) > sessionGapMs {
+        // Keep pages with unknown capture times separate. A download time
+        // cannot establish who recorded them.
+        let ts = pageTimestampMs > minValidTsMs ? pageTimestampMs : 0
+        if isOpen, abs(ts - lastPageTimestampMs) > sessionGapMs {
             closeCurrentLocked("session_gap")
         }
         if isOpen, currentFrames >= maxAudioSeconds * framesPerSecond {
@@ -85,14 +76,13 @@ final class LimitlessBatchAudioWriter: BaseBatchAudioWriter {
             guard let dir = UserDefaults.standard.string(forKey: "flutter.batchAudioDir"), !dir.isEmpty else {
                 return false
             }
-            var startSec = ts / 1000
-            // A finalize replaces an existing same-name .bin — never reuse a taken name.
-            while FileManager.default.fileExists(
-                atPath: "\(dir)/audio_\(Self.deviceMarker)_opus_fs320_16000_1_fs320_\(startSec).bin"
-            ) {
-                startSec += 1
+            let startSec = ts / 1000
+            let stem = "audio_\(Self.deviceMarker)_opus_fs320_16000_1_fs320"
+            var name = "\(stem)_\(startSec).bin.\(partSuffix)"
+            if FileManager.default.fileExists(atPath: "\(dir)/\(name)") ||
+                FileManager.default.fileExists(atPath: "\(dir)/\(stem)_\(startSec).bin") {
+                name = "\(stem)_\(UUID().uuidString)_\(startSec).bin.\(partSuffix)"
             }
-            let name = "audio_\(Self.deviceMarker)_opus_fs320_16000_1_fs320_\(startSec).bin.\(partSuffix)"
             guard openLocked(dirPath: dir, fileName: name, startSec: startSec, nowMs: nowMs) else {
                 return false // storage full or open failed
             }

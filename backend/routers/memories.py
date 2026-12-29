@@ -1,20 +1,25 @@
+from utils.conversations.retry_unreadable import retry_if_unreadable
+from utils.generated_compute import require_generated_compute, generated_compute_configured
 import base64
 import hashlib
 import hmac
+import inspect
 import json
 import logging
 import time
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, cast
+from datetime import datetime
+from functools import wraps
+from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Tuple, cast
 
+from config import firestore_read_levers
+from config.memory_own_sensitive import own_sensitive_enabled
 import database._client as db_client_module
-from database.legal_holds import DestructiveOperationInProgress
 from utils.executors import db_executor, llm_executor, postprocess_executor, run_blocking, submit_with_context
-from utils.other.account_gate_http import account_gate_busy_http_exception
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from database.memory_imports import ingest_memory_import_batch
@@ -22,13 +27,15 @@ from database import review_queue
 from models.memories import MemoryDB, Memory, MemoryCategory
 from models.memory_imports import MemoryImportBatchRequest, MemoryImportBatchResponse
 from utils.apps import update_personas_async
+from utils.memory.canonical_memory_adapter import CanonicalVisibilityRetryError, visibility_mutation_budget
 from utils.memory.memory_service import (
+    MEMORY_LIST_SCAN_BUDGET_DETAIL,
     MemoryBackingStoreUnavailable,
     MemoryPayload,
     MemoryService,
     fetch_memory_dict,
+    visibility_retry_http_exception,
 )
-from utils.memory.canonical_memory_adapter import mint_direct_user_write_authority
 from utils.observability.fallback import record_fallback
 from utils.product_metrics import record_product_event
 from utils.feedback import record_memory_feedback
@@ -38,10 +45,8 @@ from utils.memory.import_write_guard import (
     import_write_violation_for_guard,
     is_per_file_local_import_tags,
 )
-from utils.jit_rollout import JITDecisionStage, resolve_jit_rollout_sync
 from utils.memory.memory_api_contract import MemoryApiExposure
 from utils.memory.memory_api_response import memory_item_response, memory_list_response
-from utils.memory.belief_model import belief_model_enabled, normalize_temporal_read_view
 from utils.memory.universal_list_cursor import UniversalListCursorError, cursor_secret, cursor_ttl_seconds
 from utils.memory.memory_system import MemorySystem
 from utils.other.list_budget import (
@@ -56,8 +61,74 @@ from utils.other import endpoints as auth
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+
+class MemoriesRoute(APIRoute):
+    """Log every handler-emitted 503, including cursor and mutation paths."""
+
+    def __init__(self, path: str, endpoint: Callable[..., Any], **kwargs: Any) -> None:
+        # include_router reconstructs APIRoutes with the already wrapped endpoint.
+        # Preserve one log per failure across nested router registration.
+        if getattr(endpoint, '_memories_503_logged', False):
+            super().__init__(path, endpoint, **kwargs)
+            return
+        signature = inspect.signature(endpoint)
+
+        def log_failure(exc: HTTPException, started: float, args: tuple[Any, ...], call_kwargs: dict[str, Any]) -> None:
+            if exc.status_code != 503:
+                return
+            uid = signature.bind_partial(*args, **call_kwargs).arguments.get('uid')
+            fields = {
+                'event': 'memories_503',
+                'endpoint': path,
+                'uid_hashed': hashlib.sha256(str(uid).encode()).hexdigest()[:16] if uid else 'unknown',
+                'exception_class': type(exc.__cause__ or exc).__name__,
+                'elapsed_ms': round((time.monotonic() - started) * 1000, 2),
+            }
+            logger.error('memories_503 %s', json.dumps(fields, sort_keys=True), extra=fields)
+
+        wrapped: Callable[..., Any]
+        if inspect.iscoroutinefunction(endpoint):
+
+            @wraps(endpoint)
+            async def async_wrapped(*args: Any, **call_kwargs: Any) -> Any:
+                started = time.monotonic()
+                try:
+                    return await endpoint(*args, **call_kwargs)
+                except HTTPException as exc:
+                    log_failure(exc, started, args, call_kwargs)
+                    raise
+
+            wrapped = async_wrapped
+        else:
+
+            @wraps(endpoint)
+            def sync_wrapped(*args: Any, **call_kwargs: Any) -> Any:
+                started = time.monotonic()
+                try:
+                    return endpoint(*args, **call_kwargs)
+                except HTTPException as exc:
+                    log_failure(exc, started, args, call_kwargs)
+                    raise
+
+            wrapped = sync_wrapped
+
+        setattr(wrapped, '_memories_503_logged', True)
+        super().__init__(path, wrapped, **kwargs)
+
+
+router = APIRouter(route_class=MemoriesRoute)
 _auth_module = cast(Any, auth)
+
+
+def _sanitize_memories_error(exc: Exception, fallback: str) -> str:
+    """Sanitize query parameter and temporal view error details while preserving debug logging."""
+    logger.warning("Memories query operation failed: %s: %s", type(exc).__name__, exc)
+    msg = str(exc).strip()
+    if msg.startswith("unsupported memory read view:"):
+        return "unsupported memory read view"
+    if msg == "device_scope must be one of: all, current, explicit":
+        return msg
+    return fallback
 
 
 class MemoryMutationResponse(BaseModel):
@@ -113,8 +184,6 @@ _MEMORY_CANONICAL_LIFECYCLE_EXPOSED_HEADER = 'X-Omi-Memory-Canonical-Lifecycle-E
 _MEMORY_DEVICE_SCOPE_SUPPORTED_HEADER = 'X-Omi-Memory-Device-Scope-Supported'
 _MEMORY_DEFAULT_DELETE_SUPPORTED_HEADER = 'X-Omi-Memory-Default-Delete-Supported'
 _MEMORY_NEXT_CURSOR_HEADER = 'X-Omi-Memory-Next-Cursor'
-_MEMORY_BELIEF_ENABLED_HEADER = 'X-Omi-Memory-Belief-Enabled'
-_MEMORY_AS_OF_HEADER = 'X-Omi-Memory-As-Of'
 
 
 def _normalize_memory_list_cursor(cursor: Optional[str]) -> Optional[str]:
@@ -166,6 +235,8 @@ def _decode_ledger_history_cursor(cursor: str, uid: str) -> tuple[datetime, str]
     if len(parts) != 3 or parts[0] != _LEDGER_HISTORY_CURSOR_PREFIX:
         raise HTTPException(status_code=400, detail='invalid_or_stale_cursor:malformed_cursor')
     _, segment, signature = parts
+    if not segment.isascii() or not signature.isascii():
+        raise HTTPException(status_code=400, detail='invalid_or_stale_cursor:malformed_cursor')
     expected = (
         base64.urlsafe_b64encode(hmac.new(secret, segment.encode('ascii'), hashlib.sha256).digest())
         .decode('ascii')
@@ -317,7 +388,8 @@ def _resolve_get_memories_device_scope(
             x_device_id_hash=x_device_id_hash,
         )
     except DeviceScopeValidationError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        detail = _sanitize_memories_error(exc, "device_scope must be one of: all, current, explicit")
+        raise HTTPException(status_code=400, detail=detail) from exc
 
 
 def _validate_device_scope_request(device_scope: str, resolved_device_id: Optional[str]) -> None:
@@ -381,14 +453,13 @@ async def extract_memory_log(
     Does not write Firestore. Desktop onboarding/import should call this instead of inventing
     memories via Anthropic Haiku chat completions, then persist via the normal memory write APIs.
     """
+    if generated_compute_configured():
+        await run_blocking(db_executor, require_generated_compute, uid, 'memories')
     # Deferred with the LLM helper: this router is covered by a module-isolation test
     # that stubs a minimal dependency graph, and utils.subscription pulls database.users
     # in at import time.
     from utils.llm import memories as memories_llm
-    from utils.subscription import is_trial_paywalled
 
-    if await run_blocking(db_executor, is_trial_paywalled, uid, 'desktop'):
-        raise HTTPException(status_code=402, detail='trial_expired')
     source = (body.text_source or "memory_log").strip() or "memory_log"
     existing = [m.strip()[:MAX_EXISTING_MEMORY_CHARS] for m in body.existing_memories if m.strip()][:200]
     extraction = await run_blocking(
@@ -461,7 +532,6 @@ async def create_memory(
             operation="create_memory",
             upsert_vector=False,
             require_canonical_promotion=True,
-            direct_user_authority=mint_direct_user_write_authority(),
         )
     except HTTPException:
         raise
@@ -561,7 +631,6 @@ async def create_memories_batch(
             operation="batch_create_memory",
             upsert_vectors=False,
             require_canonical_promotion=True,
-            direct_user_authority=mint_direct_user_write_authority(),
         )
     except HTTPException:
         raise
@@ -656,8 +725,19 @@ def get_memories(
     ),
     device_scope: str = Query('all'),
     client_device_id: Optional[str] = Query(None),
+    # Released clients may still send these retired belief-view selectors.
+    # Accept them for wire compatibility while always serving the released view.
     view: str = 'released',
     as_of: Optional[datetime] = None,
+    include_own_sensitive: Annotated[
+        bool,
+        Query(
+            description=(
+                "When true, also list the signed-in owner's own sensitive memories. "
+                "Every such row carries owner_only: true. Ignored for any other caller."
+            )
+        ),
+    ] = False,
     uid: str = Depends(auth.get_current_user_uid),
     x_app_platform: str = Header(None, alias='X-App-Platform'),
     x_device_id_hash: str = Header(None, alias='X-Device-Id-Hash'),
@@ -668,21 +748,6 @@ def get_memories(
     partial array with the ``X-Omi-List-Truncated: true`` header and no
     ``X-Omi-Memory-Next-Cursor`` instead of a bare middleware 504 (#11831).
     """
-    if view == 'released':
-        # Keep the direct-import/stub compatibility path cheap and preserve
-        # the exact released behavior when the selector is omitted.
-        temporal_view = 'released'
-    else:
-        try:
-            temporal_view = normalize_temporal_read_view(view)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if not belief_model_enabled():
-            temporal_view = 'released'
-    if as_of is not None and (as_of.tzinfo is None or as_of.utcoffset() is None):
-        raise HTTPException(status_code=422, detail='as_of must be timezone-aware')
-    if as_of is not None:
-        as_of = as_of.astimezone(timezone.utc)
 
     scope_request = _resolve_get_memories_device_scope(
         device_scope,
@@ -695,6 +760,11 @@ def get_memories(
     _set_canonical_lifecycle_exposure_header(response, exposed=True)
     _set_default_delete_capability_header(response, supported=True)
     db_client = getattr(db_client_module, 'db', None)
+    own_sensitive_kwargs: Dict[str, Any] = (
+        {'include_own_sensitive': True}
+        if include_own_sensitive and own_sensitive_enabled() and auth.is_signed_in_owner(request, uid)
+        else {}
+    )
     bounded_limit = max(1, min(limit, 500))
     bounded_offset = max(0, offset)
 
@@ -708,11 +778,8 @@ def get_memories(
         _MEMORY_DEVICE_SCOPE_SUPPORTED_HEADER: 'true',
         _MEMORY_CANONICAL_LIFECYCLE_EXPOSED_HEADER: 'true',
         _MEMORY_DEFAULT_DELETE_SUPPORTED_HEADER: 'true',
-        _MEMORY_BELIEF_ENABLED_HEADER: 'true' if belief_model_enabled() else 'false',
         'Cache-Control': 'no-store',
     }
-    if as_of is not None:
-        response_headers[_MEMORY_AS_OF_HEADER] = as_of.isoformat()
 
     def _finalize(page_memories: List[MemoryDB], *, truncated: bool, next_cursor: Optional[str]) -> JSONResponse:
         if next_cursor and not truncated:
@@ -729,6 +796,37 @@ def get_memories(
     # Cursor and legacy offset paging are mutually exclusive. Cursor mode owns
     # accounts beyond the bounded offset compatibility window.
     cursor = _normalize_memory_list_cursor(cursor)
+    if cursor is not None and firestore_read_levers.lever_enabled('memory_list_index_window', uid):
+        try:
+            page = MemoryService(db_client=db_client).read_page(
+                uid,
+                limit=bounded_limit,
+                cursor=cursor,
+                device_scope_request=scope_request,
+                include_pending_processing=True,
+                include_archive=include_archive,
+                request_budget=budget,
+                **own_sensitive_kwargs,
+            )
+        except HTTPException as exc:
+            if exc.status_code != 400 or not str(exc.detail).startswith('invalid_or_stale_cursor:'):
+                raise
+            record_fallback(
+                component='firestore_read',
+                from_mode='cursor_page',
+                to_mode='cursor_page' if bounded_offset == 0 else 'offset_read',
+                reason='other',
+                outcome='degraded',
+                log=logger,
+            )
+            cursor = None
+        else:
+            if bounded_offset != 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Memory cursor pagination cannot be combined with offset",
+                )
+            return _finalize(page.memories, truncated=page.truncated or budget.truncated, next_cursor=page.next_cursor)
     if cursor is not None and bounded_offset != 0:
         raise HTTPException(
             status_code=400,
@@ -744,8 +842,7 @@ def get_memories(
             include_pending_processing=True,
             include_archive=include_archive,
             request_budget=budget,
-            view=temporal_view,
-            as_of=as_of,
+            **own_sensitive_kwargs,
         )
         return _finalize(page.memories, truncated=page.truncated or budget.truncated, next_cursor=page.next_cursor)
 
@@ -761,17 +858,26 @@ def get_memories(
                 include_pending_processing=True,
                 include_archive=include_archive,
                 request_budget=budget,
-                view=temporal_view,
-                as_of=as_of,
+                **own_sensitive_kwargs,
             )
         except MemoryBackingStoreUnavailable as exc:
-            # First page must succeed whenever the legacy offset read can serve
-            # it. Catch the typed backing-store failure — not detail strings —
-            # so a renamed or newly added unavailable message still degrades
-            # instead of escaping as a hard 503. The cursor path, both keyset
-            # scans, and the scan-row budget all raise this type. Unrelated
-            # errors (4xx, other 503s) propagate. The fallback runs on the
-            # SAME request budget, never a fresh unbudgeted window (#11831).
+            if exc.detail == MEMORY_LIST_SCAN_BUDGET_DETAIL:
+                # The keyset walk already holds the honest prefix. Do not
+                # restart through the offset reader: that path used to stream
+                # the entire canonical collection and return an empty 200 when
+                # the request budget died (#11831).
+                logger.warning(
+                    "memories first-page keyset scan budget exhausted; not falling back to offset read stream=%s",
+                    exc.stream,
+                )
+                return _finalize([], truncated=True, next_cursor=None)
+            # Other backing-store failures (cursor secret, a historical index
+            # still building) may still use the offset reader. That reader
+            # walks the canonical keyset and the budgeted historical index —
+            # never the unbounded canonical collection stream. Catch the typed
+            # failure, not detail strings, so a renamed unavailable message
+            # still degrades. Unrelated errors propagate. The fallback runs on
+            # the SAME request budget, never a fresh unbudgeted window.
             record_fallback(
                 component='firestore_read',
                 from_mode='cursor_page',
@@ -799,25 +905,12 @@ def get_memories(
         "include_pending_processing": True,
         "include_archive": include_archive,
         "budget": budget,
+        **own_sensitive_kwargs,
     }
-    if temporal_view != 'released':
-        # Apply the temporal admission before offset/limit slicing inside the
-        # service read; post-filtering one already-paged released window would
-        # drop history rows and underfill every offset page.
-        read_kwargs["view"] = temporal_view
-        if as_of is not None:
-            read_kwargs["as_of"] = as_of
     memories = MemoryService(db_client=db_client).read(uid, **read_kwargs)
-    if temporal_view != 'released':
-        from utils.memory.belief_model import temporal_view_allows_record
-
-        clock = as_of or datetime.now(timezone.utc)
-        memories = [
-            memory
-            for memory in memories
-            if temporal_view_allows_record(memory, view=temporal_view, now=clock, include_archive=include_archive)
-        ]
-    return _finalize(memories, truncated=budget.truncated, next_cursor=None)
+    # Offset zero reaches this reader only after a failed cursor scan. Its
+    # bounded scan can return even an empty prefix without proving exhaustion.
+    return _finalize(memories, truncated=bounded_offset == 0 or budget.truncated, next_cursor=None)
 
 
 @router.get('/v3/memories/ledger-history', tags=['memories'], response_model=List[MemoryDB])
@@ -842,21 +935,6 @@ def get_ledger_history(
     ``X-Omi-List-Truncated: true``.  Tombstoned and hidden rows are never
     resurrected for history UI.
     """
-
-    # The mobile client calls this on every memories-tab load for every user.
-    # Outside the JIT rollout no ledger history can exist, so answer empty
-    # without paying the bounded 501-row provider scan for the whole fleet.
-    # Unknown/error rollout states also take this cheap path (fail closed).
-    rollout = resolve_jit_rollout_sync(uid, stage=JITDecisionStage.READ_ONLY)
-    if not rollout.permits_work:
-        return memory_list_response(
-            [],
-            MemoryApiExposure.CANONICAL,
-            headers={
-                'Cache-Control': 'no-store',
-                _MEMORY_BELIEF_ENABLED_HEADER: 'true' if belief_model_enabled() else 'false',
-            },
-        )
 
     db_client = getattr(db_client_module, 'db', None)
     budget = list_read_budget_for_request(request, route='memories-ledger-history')
@@ -884,7 +962,6 @@ def get_ledger_history(
         raise HTTPException(status_code=503, detail="Ledger history unavailable") from exc
 
     headers = {'Cache-Control': 'no-store'}
-    headers[_MEMORY_BELIEF_ENABLED_HEADER] = 'true' if belief_model_enabled() else 'false'
     next_cursor = None
     next_start_after_raw = getattr(page, 'next_start_after', None)
     if isinstance(next_start_after_raw, tuple):
@@ -916,31 +993,8 @@ def list_memory_review_queue(
         cast(Callable[..., str], _auth_module.with_rate_limit(auth.get_current_user_uid, "memories:review"))
     ),
 ):
-    return review_queue.list_review_conflicts(uid, status=status, limit=limit)
-
-
-class MemoryReviewItemResponse(BaseModel):
-    model_config = {"extra": "allow"}
-
-    review_id: str
-    status: str = 'pending'
-
-
-@router.get('/v3/memories/review-queue/{review_id}', response_model=MemoryReviewItemResponse, tags=['memories'])
-def get_memory_review_item(
-    review_id: str,
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "memories:review")),
-):
-    """Fetch a single memory review conflict by id.
-
-    The list endpoint only returns conflicts in the 'pending' status, so once a conflict is
-    resolved it can no longer be retrieved. This fetches any of the user's review conflicts
-    by id regardless of status, returning 404 if it does not exist.
-    """
-    conflict = review_queue.get_review_conflict(uid, review_id)
-    if conflict is None:
-        raise HTTPException(status_code=404, detail='Review item not found')
-    return conflict
+    with retry_if_unreadable('conversation_visibility'):
+        return review_queue.list_review_conflicts(uid, status=status, limit=limit)
 
 
 @router.post(
@@ -957,14 +1011,15 @@ def resolve_memory_review_item(
 ):
     if request.decision not in ('accept', 'reject', 'correct', 'timeout'):
         raise HTTPException(status_code=400, detail='Invalid review decision')
-    result = review_queue.resolve_review_conflict(
-        uid,
-        review_id,
-        request.decision,
-        correction=request.correction,
-        reason=request.reason,
-        current_veracity=request.current_veracity,
-    )
+    with retry_if_unreadable('conversation_visibility'):
+        result = review_queue.resolve_review_conflict(
+            uid,
+            review_id,
+            request.decision,
+            correction=request.correction,
+            reason=request.reason,
+            current_veracity=request.current_veracity,
+        )
     if result.get('status') == 'not_found':
         raise HTTPException(status_code=404, detail='Review item not found')
     return result
@@ -1003,8 +1058,6 @@ def delete_memories_batch(
     except HTTPException:
         # Preserve service-owned 402/404/413 mappings and observability details.
         raise
-    except DestructiveOperationInProgress as exc:
-        raise account_gate_busy_http_exception() from exc
     except ValueError:
         raise HTTPException(status_code=404, detail='Memory not found')
     record_product_event('memory_deleted', request=http_request, count=len(memory_ids))
@@ -1021,8 +1074,6 @@ def delete_memory(
 ):
     try:
         MemoryService(db_client=getattr(db_client_module, 'db', None)).delete(uid, memory_id)
-    except DestructiveOperationInProgress as exc:
-        raise account_gate_busy_http_exception() from exc
     except ValueError:
         raise HTTPException(status_code=404, detail='Memory not found')
     record_product_event('memory_deleted', request=http_request)
@@ -1131,7 +1182,21 @@ def edit_memory(
     return {'status': 'ok'}
 
 
-@router.patch('/v3/memories/{memory_id}/visibility', tags=['memories'], response_model=MemoryMutationResponse)
+@router.patch(
+    '/v3/memories/{memory_id}/visibility',
+    tags=['memories'],
+    response_model=MemoryMutationResponse,
+    responses={
+        409: {
+            'description': 'Visibility write contention exhausted its retry budget',
+            'headers': {'Retry-After': {'schema': {'type': 'integer'}}},
+        },
+        503: {
+            'description': 'Visibility write temporarily unavailable',
+            'headers': {'Retry-After': {'schema': {'type': 'integer'}}},
+        },
+    },
+)
 def update_memory_visibility(
     memory_id: str,
     request: Optional[MemoryValueRequest] = Body(default=None),
@@ -1151,8 +1216,12 @@ def update_memory_visibility(
     if mutation_value not in ['public', 'private']:
         raise HTTPException(status_code=400, detail='Invalid visibility value')
     db_client = getattr(db_client_module, 'db', None)
-    _validate_mutable_memory(uid, memory_id, db_client=db_client)
-    MemoryService(db_client=db_client).update_visibility(uid, memory_id, mutation_value)
+    try:
+        with visibility_mutation_budget(db_client):
+            _validate_mutable_memory(uid, memory_id, db_client=db_client)
+            MemoryService(db_client=db_client).update_visibility(uid, memory_id, mutation_value)
+    except CanonicalVisibilityRetryError as exc:
+        raise visibility_retry_http_exception(exc) from exc
     submit_with_context(postprocess_executor, update_personas_async, uid)
     record_product_event('memory_updated', request=http_request, op='visibility')
     return {'status': 'ok'}

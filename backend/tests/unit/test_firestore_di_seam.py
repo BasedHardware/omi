@@ -138,3 +138,19 @@ def test_create_memory_uses_injected_firestore_for_data_protection(monkeypatch, 
     assert memory["data_protection_level"] == "standard"
     assert saved["data_protection_level"] == "standard"
     assert saved["content"] == memory["content"]
+
+
+def test_a_cursor_that_names_the_document_by_reference_goes_on_after_it():
+    from google.cloud.firestore import Query
+
+    client = setup_fake_firestore()
+    try:
+        rows = client.collection('pages')
+        for index in range(5):
+            rows.document(f'd{index}').set({'at': index // 2})
+        query = rows.order_by('at', direction=Query.DESCENDING).order_by('__name__')
+        first = [doc.id for doc in query.limit(3).stream()]
+        rest = query.start_after({'at': 1, '__name__': rows.document(first[-1])})
+        assert first == ['d4', 'd2', 'd3'] and [doc.id for doc in rest.stream()] == ['d0', 'd1']
+    finally:
+        teardown_fake_firestore()

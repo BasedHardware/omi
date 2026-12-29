@@ -40,6 +40,7 @@ from routers.listen.receiver import ListenReceiver
 from routers.listen.transcripts import ConversationCache, TranscriptProcessor
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.audio_timeline import CaptureTimeline, ProviderEpochTranslator, UNPLACED_SEGMENT_OFFSET
+from utils.stt.transcript_admission import AdmissionState
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator
 
 RATE = 16000
@@ -317,7 +318,13 @@ def _seed_row(store, cid, *, started_at, segments=(), status='in_progress'):
 
 
 def _processor(monkeypatch, store, *, current: Optional[str], photos_sink=None):
+    # Historical-clock transport replay exercises the live persistence rollback.
+    monkeypatch.setenv('LATE_AUDIO_SYNC_INTAKE_ENABLED', 'false')
     monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: store)
+    from database import capture_coverage as coverage_store
+    from routers.listen.coverage import record_committed
+
+    monkeypatch.setattr(coverage_store, '_client', lambda: store)
 
     def _row(cid):
         return store.rows.get(('users', UID, 'conversations', cid)) or {}
@@ -333,8 +340,10 @@ def _processor(monkeypatch, store, *, current: Optional[str], photos_sink=None):
     class _Persistence:
         @staticmethod
         async def call(fn, *args, **kwargs):
-            if fn is conversations_db.update_conversation_segments:
+            if fn is conversations_db.update_conversation_segments or fn is record_committed:
                 return fn(*args, **kwargs)
+            if fn is conversations_db.sync_conversation_search_index_public:
+                return True
             if fn is conversations_db.update_conversation_finished_at:
                 _uid, cid, finished = args
                 _row(cid)['finished_at'] = finished
@@ -366,7 +375,7 @@ def _processor(monkeypatch, store, *, current: Optional[str], photos_sink=None):
     state.first_audio_byte_timestamp = T0
     state.speaker_id_enabled = False
     host = SimpleNamespace(
-        request=SimpleNamespace(uid=UID, websocket=SimpleNamespace(send_json=send_json), codec='pcm16'),
+        request=SimpleNamespace(uid=UID, websocket=SimpleNamespace(send_json=send_json), codec='pcm16', source='omi'),
         state=state,
         persistence=_Persistence(),
         speakers=SimpleNamespace(
@@ -380,6 +389,7 @@ def _processor(monkeypatch, store, *, current: Optional[str], photos_sink=None):
         onboarding_handler=None,
         transcript_send=None,
         pusher_enabled=True,
+        is_multi_channel=False,
         user_has_credits=True,
         client_kind='test',
         language='en',
@@ -390,6 +400,7 @@ def _processor(monkeypatch, store, *, current: Optional[str], photos_sink=None):
     )
     processor = object.__new__(TranscriptProcessor)
     processor.host = host
+    processor.media_admission = AdmissionState()
     processor.cache = ConversationCache(loader)
     processor.segment_buffer = deque(maxlen=host.limits.max_segment_buffer_size)
     processor.photo_buffer = deque()
@@ -753,8 +764,20 @@ async def test_fresh_v2_row_still_pins_marker(monkeypatch):
     assert row['started_at'].timestamp() == pytest.approx(T0 + 1.0)
 
 
-async def test_terminal_owner_final_is_persisted_on_send_owner(monkeypatch):
+@pytest.mark.parametrize('stage', [None, 'unknown', 'dev'])
+async def test_terminal_owner_final_is_persisted_on_send_owner(monkeypatch, stage):
+    from routers.listen import transcripts
     from routers.listen.contracts import ConversationCaptureOrigin
+
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    if stage is None:
+        monkeypatch.delenv('OMI_ENV_STAGE', raising=False)
+    else:
+        monkeypatch.setenv('OMI_ENV_STAGE', stage)
+    reports = []
+    monkeypatch.setattr(transcripts, 'record_fallback', lambda **kwargs: reports.append(kwargs))
+    monkeypatch.setattr(transcripts.tail_repair, 'enqueue', lambda *args: pytest.fail('unexpected queue write'))
+    monkeypatch.setattr(transcripts.tail_repair, 'remember', lambda *args: pytest.fail('unexpected repair marker'))
 
     store = StrictFirestore()
     old = _seed_row(store, 'conv-old', started_at=datetime.fromtimestamp(T0 - 60, tz=timezone.utc), status='completed')
@@ -773,6 +796,8 @@ async def test_terminal_owner_final_is_persisted_on_send_owner(monkeypatch):
         ('late final', -1.0, -1.0, 'unplaced')
     ]
     assert current['status'] == 'completed'
+    failures = [report['reason'] for report in reports if report['from_mode'] == 'end_tail']
+    assert failures == ([] if stage == 'dev' else ['unconfigured'])
 
 
 async def test_rollover_recovery_does_not_reuse_failed_owner_offsets_or_marker(monkeypatch):
@@ -807,3 +832,80 @@ async def test_rollover_recovery_does_not_reuse_failed_owner_offsets_or_marker(m
     )
     assert [(s['start'], s['end'], s['audio_alignment']) for s in stored] == [(-1.0, -1.0, 'unplaced')]
     assert 'audio_timeline' not in fresh
+
+
+async def test_legacy_live_persist_failure_is_retained_and_not_fatal(monkeypatch):
+    """A failing flag-off live persist must not crash process_loop (the stream_transcript lifetime
+    task) and must not drop the drained segments. The v2 sibling retains-and-retries; the
+    legacy branch — the production path, since AUDIO_TIMELINE_V2 defaults off — did neither."""
+    store = StrictFirestore()
+    _seed_row(store, 'conv-legacy', started_at=datetime.fromtimestamp(T0, tz=timezone.utc))
+    processor, _ = _processor(monkeypatch, store, current='conv-legacy')
+    processor.host.state.capture_timeline_v2 = False
+    processor.host.state.first_audio_byte_timestamp = T0
+    processor.host.state.speaker_map_dirty = False
+    processor.segment_buffer.append(
+        {'id': 's1', 'text': 'hi', 'start': 0.0, 'end': 1.0, 'speaker': 'SPEAKER_00', 'is_user': True}
+    )
+
+    original = processor._update_live_conversation
+    calls = 0
+
+    async def fail_once(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError('temporary store outage')
+        return await original(*args, **kwargs)
+
+    processor._update_live_conversation = fail_once
+    processor.host.state.active = False
+    processor.host.wait = lambda seconds: asyncio.sleep(0, result=False)
+    processor.host.speakers.tasks = []
+    processor.host.speakers.drain = _async_noop
+    processor.flush_speaker_assignments = _async_noop
+
+    # Before the fix the RuntimeError escaped process_loop (supervisor crash, session teardown).
+    await asyncio.wait_for(processor.process_loop(), timeout=3)
+
+    # The failure neither escaped nor dropped the drain: it was re-queued and retried.
+    assert calls >= 2, 'the failed legacy persist must be retried, not dropped'
+
+
+@pytest.mark.parametrize('reconnect_seconds,first_word_seconds', [(0, 485), (480, 5)])
+@pytest.mark.parametrize('stored_start', ['capture', None, 'unparseable'])
+async def test_delayed_first_live_words_keep_capture_start(
+    monkeypatch, reconnect_seconds, first_word_seconds, stored_start
+):
+    store = StrictFirestore()
+    start = datetime.fromtimestamp(T0, tz=timezone.utc)
+    saved = start if stored_start == 'capture' else stored_start
+    row = _seed_row(store, 'conv-delayed', started_at=saved)
+    processor, _ = _processor(monkeypatch, store, current='conv-delayed')
+    processor.host.state.capture_timeline_v2 = False
+    processor.host.state.first_audio_byte_timestamp = T0 + reconnect_seconds
+    processor.host.state.speaker_map_dirty = False
+    processor.segment_buffer.append(
+        {
+            'id': 'delayed',
+            'text': 'first words',
+            'start': first_word_seconds,
+            'end': first_word_seconds + 1,
+            'speaker': 'SPEAKER_00',
+            'is_user': False,
+        }
+    )
+    processor.host.state.active = False
+    processor.host.wait = lambda seconds: asyncio.sleep(0, result=False)
+    processor.host.speakers.tasks = []
+    processor.host.speakers.drain = _async_noop
+    processor.flush_speaker_assignments = _async_noop
+    await asyncio.wait_for(processor.process_loop(), timeout=3)
+    expected_origin = T0 if stored_start == 'capture' else T0 + reconnect_seconds
+    assert row['started_at'].timestamp() == expected_origin
+    segments = conversations_db._decode_transcript_segments_strict(
+        UID, row.get('transcript_segments', []), bool(row.get('transcript_segments_compressed'))
+    )
+    assert len(segments) == 1
+    assert segments[0]['start'] == pytest.approx(T0 + 485 - expected_origin)
+    assert row['started_at'].timestamp() + segments[0]['start'] == pytest.approx(T0 + 485)

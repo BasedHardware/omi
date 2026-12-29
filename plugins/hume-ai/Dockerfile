@@ -1,4 +1,4 @@
-FROM python:3.11-slim AS builder
+FROM mirror.gcr.io/library/python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS builder
 
 WORKDIR /app
 
@@ -7,7 +7,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --user -r requirements.txt
 
 
-FROM python:3.11-slim AS runner
+FROM mirror.gcr.io/library/python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS runner
 
 RUN apt-get update && apt-get -y dist-upgrade && rm -rf /var/lib/apt/lists/*
 
@@ -19,6 +19,7 @@ COPY --from=builder /root/.local /root/.local
 # Copy application code
 COPY main.py .
 COPY app.py .
+COPY hume_tools_auth.py .
 COPY emotion_config.json .
 COPY templates/ templates/
 

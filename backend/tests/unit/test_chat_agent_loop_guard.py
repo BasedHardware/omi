@@ -6,14 +6,33 @@ gate because search_conversations shares a date window and defaults; only
 """
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from utils.retrieval.safety import AgentSafetyGuard, CollectedContextReady, SafetyGuardError
+from utils.retrieval.safety import AgentSafetyGuard, CollectedContextReady, SafetyGuardError, ToolLimitReached
 
-from tests.unit.test_chat_agent_provider_retry import _FakeChatModel, _openai_chunk
-from tests.unit.test_prompt_cache_integration import _get_agentic_module
+
+@pytest.fixture(scope='module', autouse=True)
+def agentic_module():
+    from utils.retrieval import agentic
+
+    return agentic
+
+
+class _FakeChatModel:
+    def __init__(self, scripts):
+        self.scripts = iter(scripts)
+        self.bound = []
+
+    def bind(self, **kwargs):
+        self.bound.append(kwargs)
+        return self
+
+    async def astream(self, messages):
+        for chunk in next(self.scripts):
+            yield chunk
 
 
 def _search_params(query: str) -> dict:
@@ -50,11 +69,19 @@ class TestSearchConversationsLoopGuard:
         with pytest.raises(CollectedContextReady):
             guard.validate_tool_call('search_conversations', dict(params), collected_results=collected)
 
+    def test_the_call_after_the_limit_is_refused(self):
+        guard = AgentSafetyGuard(max_tool_calls=2)
+        guard.validate_tool_call('search_conversations', _search_params('one'))
+        guard.validate_tool_call('search_conversations', _search_params('two'))
+        with pytest.raises(ToolLimitReached):
+            guard.validate_tool_call('search_conversations', _search_params('three'))
+
 
 @pytest.mark.asyncio
 async def test_abort_with_collected_results_is_forbidden():
     """The canned stuck message must not replace an answer once retrieval collected hits."""
-    agentic_mod = _get_agentic_module()
+    from utils.retrieval import agentic as agentic_mod
+
     guard = AgentSafetyGuard()
     collected = [{'id': 'conv-1'}]
     tool_calls = [
@@ -65,7 +92,7 @@ async def test_abort_with_collected_results_is_forbidden():
     full_response = []
 
     with patch.object(agentic_mod, '_execute_tool', new=AsyncMock(return_value='found dinner')):
-        results = await agentic_mod._execute_independent_tool_calls(
+        results = await agentic_mod.execute_independent_tool_calls(
             tool_calls,
             name_of=lambda call: call['name'],
             input_of=lambda call: call['input'],
@@ -87,7 +114,8 @@ async def test_abort_with_collected_results_is_forbidden():
 @pytest.mark.asyncio
 async def test_parallel_tool_calls_in_one_turn_overlap():
     """Two tool_use blocks in one turn must start concurrently, not wait serially."""
-    agentic_mod = _get_agentic_module()
+    from utils.retrieval import agentic as agentic_mod
+
     started: list[str] = []
 
     async def fake_execute(tool_name, _tool_input, _registry, _configurable):
@@ -105,7 +133,7 @@ async def test_parallel_tool_calls_in_one_turn_overlap():
     ]
 
     async def go():
-        return await agentic_mod._execute_independent_tool_calls(
+        return await agentic_mod.execute_independent_tool_calls(
             tool_calls,
             name_of=lambda call: call['name'],
             input_of=lambda call: call['input'],
@@ -129,7 +157,8 @@ async def test_parallel_tool_calls_in_one_turn_overlap():
 
 @pytest.mark.asyncio
 async def test_managed_loop_runs_two_tool_calls_without_serial_wait():
-    agentic_mod = _get_agentic_module()
+    from utils.retrieval import agentic as agentic_mod
+
     started: list[str] = []
 
     async def fake_execute(tool_name, _tool_input, _registry, _configurable):
@@ -152,7 +181,7 @@ async def test_managed_loop_runs_two_tool_calls_without_serial_wait():
                 },
             )()
         ],
-        [_openai_chunk('both done')],
+        [SimpleNamespace(content='both done', tool_call_chunks=[])],
     ]
     safety_guard = AgentSafetyGuard()
     callback = agentic_mod.AsyncStreamingCallback()
@@ -180,3 +209,44 @@ async def test_managed_loop_runs_two_tool_calls_without_serial_wait():
     assert set(started) == {'lookup_a', 'lookup_b'}
     assert safety_guard.tool_call_count == 2
     assert 'both done' in ''.join(full_response)
+
+
+def _lookup_chunk(query: str):
+    call = {'index': 0, 'id': f'call_{query}', 'name': 'lookup', 'args': '{"query": "%s"}' % query}
+    return SimpleNamespace(content='', tool_call_chunks=[call])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('last_turn_answers', [True, False])
+async def test_the_tool_limit_ends_in_an_answer_from_what_was_found(last_turn_answers):
+    """The person got a fixed English "ask a simpler question" here, whatever they had asked and in any language."""
+    from utils.retrieval import agentic as agentic_mod
+
+    answer = 'La cita es el martes. No encontré la hora.'
+    last_turn = [SimpleNamespace(content=answer, tool_call_chunks=[])] if last_turn_answers else [_lookup_chunk('x')]
+    model = _FakeChatModel([*([_lookup_chunk(str(n))] for n in range(4)), last_turn])
+    execute = AsyncMock(return_value='found')
+    full_response: list[str] = []
+    with patch.object(agentic_mod, 'get_llm', return_value=model), patch.object(
+        agentic_mod, '_execute_tool', new=execute
+    ), patch.object(agentic_mod, 'handle_llm_error_async', new=AsyncMock()):
+        result = await asyncio.wait_for(
+            agentic_mod._run_openai_agent_stream(
+                'SYSTEM',
+                [{'role': 'user', 'content': '¿Cuándo es la cita?'}],
+                [],
+                {'lookup': MagicMock()},
+                agentic_mod.AsyncStreamingCallback(),
+                full_response,
+                AgentSafetyGuard(max_tool_calls=3),
+                {},
+            ),
+            timeout=5.0,
+        )
+
+    assert execute.await_count == 3
+    assert [bound['tool_choice'] for bound in model.bound] == ['auto', 'none']
+    if last_turn_answers:
+        assert (result, ''.join(full_response)) == (None, answer)
+    else:
+        assert (result, ''.join(full_response)) == ('empty_answer', agentic_mod.AGENT_EMPTY_ANSWER_MESSAGE)

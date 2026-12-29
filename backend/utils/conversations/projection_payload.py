@@ -79,6 +79,26 @@ def omit_null_processing_state(payload: dict[str, Any]) -> dict[str, Any]:
     """
     if payload.get('processing_state') is None:
         payload.pop('processing_state', None)
+    # Same discipline for the dead-letter's ``summary_retryable`` marker: only
+    # the finalization dead-letter writes it, never a generic persist's null.
+    if payload.get('summary_retryable') is None:
+        payload.pop('summary_retryable', None)
+    return payload
+
+
+def clear_summary_retryable(payload: dict[str, Any]) -> dict[str, Any]:
+    """A processing result answers a pending summary retry.
+
+    Used by the enrichment persists: a row that carried
+    ``summary_retryable=True`` now holds the outcome of a new processing pass,
+    so the retry affordance must go. merge=True keeps an omitted key, so a set
+    marker is cleared with an explicit null; an absent or null marker is
+    omitted so enrichment never stamps a new key onto every conversation.
+    """
+    if payload.get('summary_retryable') is None:
+        payload.pop('summary_retryable', None)
+    else:
+        payload['summary_retryable'] = None
     return payload
 
 
@@ -93,8 +113,7 @@ def client_processing_mutation(projection: Any) -> dict[str, Any]:
 
     1. Merge into a document-create payload (``create_processing_conversation``
        / ``create_completed_conversation`` when this persist IS the conversation's
-       first write). ``_store_projected_conversation`` /
-       ``_store_deterministic_minimum`` do this only for
+       first write). ``_store_budget_waiting`` do this only for
        ``CreateConversation`` / ``ExternalIntegrationCreateConversation``.
     2. Pass to ``update_conversation`` after the coordinator returns. This is
        the working way for a route whose conversation already exists (from-segments
@@ -108,3 +127,31 @@ def client_processing_mutation(projection: Any) -> dict[str, Any]:
     """
     dumped = projection.model_dump(mode='json') if hasattr(projection, 'model_dump') else projection
     return {'client_processing': dumped}
+
+
+# Provenance is untrusted client input. Bound it before it reaches a log
+# record so a newline / C0 control / oversized token cannot forge a second line.
+def projection_provenance_for_log(raw: Any) -> tuple[Any, Any, Any]:
+    """Pull provenance for logs. Never raises; never returns body text."""
+    try:
+        if raw is None or isinstance(raw, (str, bytes, list, tuple, int, float, bool)):
+            return None, None, None
+        if isinstance(raw, dict):
+            provenance = raw.get('provenance')
+        else:
+            provenance = getattr(raw, 'provenance', None)
+        if provenance is None or isinstance(provenance, (str, bytes, list, tuple, int, float, bool)):
+            return None, None, None
+        if isinstance(provenance, dict):
+            return (
+                sanitize_untrusted_provenance_field(provenance.get('model_id')),
+                sanitize_untrusted_provenance_field(provenance.get('runtime')),
+                sanitize_untrusted_provenance_field(provenance.get('device_class')),
+            )
+        return (
+            sanitize_untrusted_provenance_field(getattr(provenance, 'model_id', None)),
+            sanitize_untrusted_provenance_field(getattr(provenance, 'runtime', None)),
+            sanitize_untrusted_provenance_field(getattr(provenance, 'device_class', None)),
+        )
+    except Exception:
+        return None, None, None

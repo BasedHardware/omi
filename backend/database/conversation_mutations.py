@@ -1,5 +1,6 @@
 """Durable, idempotent conversation mutations for offline-capable clients."""
 
+from database import conversation_markers
 import copy
 import hashlib
 import json
@@ -12,6 +13,7 @@ from google.cloud import firestore
 from ._client import get_firestore_client, run_transactional
 from .conversation_revisions import ensure_timezone_aware, firestore_revision_datetime
 from .conversations import conversations_collection
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 _RECEIPTS_COLLECTION = 'mutation_receipts'
 
@@ -83,10 +85,12 @@ def _apply_operation(current: Dict[str, Any], operation: Dict[str, Any]) -> tupl
         structured = next_state.get('structured')
         current_structured_title = structured.get('title') if isinstance(structured, Mapping) else None
         patch = (
-            {'structured.title': title, 'user_title': title}
+            {'structured.title': title, 'user_title': title, 'summary_due_at': None}
             if current.get('user_title') != title or current_structured_title != title
             else {}
         )
+        if patch:
+            next_state['summary_due_at'] = None
         next_state['user_title'] = title
         if not isinstance(structured, dict):
             structured = {}
@@ -123,9 +127,8 @@ def apply_conversation_sync_mutation(
     a document's old ``update_time`` when an update changes no values.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    conversation_ref = (
-        client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
-    )
+    owner = client.collection('users').document(uid)
+    conversation_ref = owner.collection(conversations_collection).document(conversation_id)
     receipt_ref = conversation_ref.collection(_RECEIPTS_COLLECTION).document(_receipt_id(client_mutation_id))
     fingerprint = _fingerprint(base_revision, operation)
     replayed = False
@@ -136,6 +139,12 @@ def apply_conversation_sync_mutation(
         # Firestore requires every read to finish before the first write.
         receipt_snapshot = receipt_ref.get(transaction=transaction)
         conversation_snapshot = conversation_ref.get(transaction=transaction)
+        current = (conversation_snapshot.to_dict() or {}) if getattr(conversation_snapshot, 'exists', False) else {}
+        # Before the receipt: an earlier answer holds the title too.
+        if conversation_markers.deleted_in(transaction, owner, conversation_id, current.get('id')):
+            raise ConversationMutationNotFoundError(conversation_id)
+        if current.get('deleted') or is_pre_pairing_quarantined(current):
+            raise ConversationMutationNotFoundError(conversation_id)
 
         if getattr(receipt_snapshot, 'exists', False):
             receipt = receipt_snapshot.to_dict() or {}
@@ -155,7 +164,6 @@ def apply_conversation_sync_mutation(
         if not getattr(conversation_snapshot, 'exists', False):
             raise ConversationMutationNotFoundError(conversation_id)
 
-        current = conversation_snapshot.to_dict() or {}
         if current.get('is_locked', False):
             raise ConversationMutationLockedError(conversation_id)
         current_revision = _normalized_revision(getattr(conversation_snapshot, 'update_time', None))

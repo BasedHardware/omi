@@ -49,8 +49,8 @@ actor RewindDatabase {
   /// on open does not break the in-flight-close detection in `initialize()`.
   private var poolEpoch: Int = 0
 
-  /// Lock-gated (`OSAllocatedUnfairLock`) so concurrent access from the actor,
-  /// `MainActor` (`AgentVMService`), and nonisolated shutdown is race-free (SCA-8).
+  /// Lock-gated (`OSAllocatedUnfairLock`) so concurrent access from the actor
+  /// and nonisolated shutdown is race-free (SCA-8).
   private static let currentUserIdLock = OSAllocatedUnfairLock<String?>(initialState: nil)
   static var currentUserId: String? {
     get { currentUserIdLock.withLock { $0 } }
@@ -156,7 +156,7 @@ actor RewindDatabase {
   }
 
   /// Handle corruption/I/O failures from cleanup and other maintenance operations.
-  /// Those paths can otherwise run repeatedly and emit the same Sentry error forever.
+  /// Those paths can otherwise run repeatedly and emit the same error forever.
   private func recoverFromMaintenanceError(_ error: Error, operation: String) async {
     guard dbQueue != nil else { return }
     guard isRecoverableDatabaseError(error) else { return }
@@ -183,118 +183,6 @@ actor RewindDatabase {
   func reportQuerySuccess() {
     if consecutiveQueryIOErrors > 0 {
       consecutiveQueryIOErrors = 0
-    }
-  }
-
-  /// Return true for SQLite failures that specifically implicate action_items_fts.
-  /// Keep this narrow so unrelated write/constraint failures are never hidden by an FTS repair retry.
-  func isActionItemsFTSError(_ error: Error) -> Bool {
-    guard let dbError = error as? DatabaseError else { return false }
-    let message = "\(dbError)".lowercased()
-    guard message.contains("action_items_fts") || message.contains("vtable constructor failed") else {
-      return false
-    }
-
-    return dbError.resultCode == .SQLITE_IOERR
-      || dbError.resultCode == .SQLITE_CORRUPT
-      || message.contains("no such table")
-      || message.contains("malformed")
-      || message.contains("database disk image is malformed")
-      || dbError.extendedResultCode.rawValue == 6922
-  }
-
-  /// Rebuild only the action_items full-text-search table and triggers from durable action_items rows.
-  /// This intentionally never drops or rewrites action_items itself.
-  func repairActionItemsFTS(reason: String) async throws {
-    guard let queue = dbQueue else {
-      throw DatabaseError(resultCode: .SQLITE_MISUSE, message: "database is not initialized")
-    }
-    try await repairActionItemsFTS(in: queue, reason: reason)
-  }
-
-  /// Rebuild action_items_fts on a specific database queue. Callers that caught an FTS-trigger
-  /// write failure should pass the same queue they will retry on, avoiding stale queue races.
-  func repairActionItemsFTS(in queue: DatabasePool, reason: String) async throws {
-    try await queue.write { db in
-      try Self.recreateActionItemsFTS(in: db)
-    }
-    log("RewindDatabase: Rebuilt action_items_fts after \(reason)")
-  }
-
-  private static let actionItemsFTSShadowTables = [
-    "action_items_fts_data",
-    "action_items_fts_idx",
-    "action_items_fts_content",
-    "action_items_fts_docsize",
-    "action_items_fts_config",
-  ]
-
-  private static func recreateActionItemsFTS(in db: Database) throws {
-    try dropActionItemsFTSIfPresent(in: db)
-    try installActionItemsFTS(in: db, populateExistingRows: true)
-  }
-
-  private static func installActionItemsFTS(in db: Database, populateExistingRows: Bool) throws {
-    try db.execute(
-      sql: """
-        CREATE VIRTUAL TABLE action_items_fts USING fts5(
-            description,
-            content='action_items',
-            content_rowid='id',
-            tokenize='unicode61'
-        )
-        """)
-
-    try db.execute(
-      sql: """
-        CREATE TRIGGER action_items_fts_ai AFTER INSERT ON action_items BEGIN
-            INSERT INTO action_items_fts(rowid, description)
-            VALUES (new.id, new.description);
-        END
-        """)
-
-    try db.execute(
-      sql: """
-        CREATE TRIGGER action_items_fts_ad AFTER DELETE ON action_items BEGIN
-            INSERT INTO action_items_fts(action_items_fts, rowid, description)
-            VALUES ('delete', old.id, old.description);
-        END
-        """)
-
-    try db.execute(
-      sql: """
-        CREATE TRIGGER action_items_fts_au AFTER UPDATE ON action_items BEGIN
-            INSERT INTO action_items_fts(action_items_fts, rowid, description)
-            VALUES ('delete', old.id, old.description);
-            INSERT INTO action_items_fts(rowid, description)
-            VALUES (new.id, new.description);
-        END
-        """)
-
-    guard populateExistingRows else { return }
-    try db.execute(
-      sql: """
-        INSERT INTO action_items_fts(rowid, description)
-        SELECT id, description FROM action_items
-        """)
-  }
-
-  private static func dropActionItemsFTSIfPresent(in db: Database) throws {
-    try db.execute(sql: "DROP TRIGGER IF EXISTS action_items_fts_ai")
-    try db.execute(sql: "DROP TRIGGER IF EXISTS action_items_fts_ad")
-    try db.execute(sql: "DROP TRIGGER IF EXISTS action_items_fts_au")
-
-    do {
-      try db.execute(sql: "DROP TABLE IF EXISTS action_items_fts")
-    } catch {
-      try dropActionItemsFTSShadowsIfPresent(in: db)
-      try db.execute(sql: "DROP TABLE IF EXISTS action_items_fts")
-    }
-  }
-
-  private static func dropActionItemsFTSShadowsIfPresent(in db: Database) throws {
-    for table in actionItemsFTSShadowTables {
-      try db.execute(sql: "DROP TABLE IF EXISTS \(table)")
     }
   }
 
@@ -480,9 +368,7 @@ actor RewindDatabase {
     try FileManager.default.createDirectory(at: omiDir, withIntermediateDirectories: true)
 
     // Migrate data from legacy path if this is first launch with per-user paths.
-    // Remember an anonymous-directory source so context-bucket migration can
-    // fall back to the signed-out legacy defaults key after an early init.
-    let migratedLegacyOwnerID = migrateFromLegacyPathIfNeeded(to: omiDir)
+    migrateFromLegacyPathIfNeeded(to: omiDir)
 
     let dbPath = omiDir.appendingPathComponent("omi.db").path
     let flagPath = omiDir.appendingPathComponent(".omi_running").path
@@ -558,9 +444,20 @@ actor RewindDatabase {
         if isCorrupted && FileManager.default.fileExists(atPath: dbPath) {
           try Task.checkCancellation()
           log("RewindDatabase: Database is corrupted (error: \(retryError)), attempting recovery...")
-          try await handleCorruptedDatabase(at: dbPath, in: omiDir, triggerError: retryError)
-          // Retry with recovered or fresh database
-          queue = try DatabasePool(path: dbPath, configuration: config)
+          let installedRecovered = try await handleCorruptedDatabase(
+            at: dbPath, in: omiDir, triggerError: retryError)
+          // Retry with recovered or fresh database. The corrupted original is already in
+          // backups/, so a recovered database that will not open is replaced by a fresh one.
+          do {
+            queue = try DatabasePool(path: dbPath, configuration: config)
+          } catch {
+            guard installedRecovered else { throw error }
+            log("RewindDatabase: Recovered database failed to open (\(error)), creating fresh database")
+            recoveredDatabaseAwaitingMigration = nil
+            recoveredRecordCount = 0
+            Self.removeDatabaseFiles(at: dbPath)
+            queue = try DatabasePool(path: dbPath, configuration: config)
+          }
         } else {
           throw retryError
         }
@@ -606,13 +503,27 @@ actor RewindDatabase {
     // tables do not match the code. Leaving both unset means the next
     // initialize() retries the migration from the top.
     do {
-      try migrate(
-        activeQueue,
-        ownerID: expectedUserId,
-        legacyOwnerFallback: migratedLegacyOwnerID)
+      try migrate(activeQueue, ownerID: expectedUserId)
     } catch {
       try? activeQueue.close()
-      throw error
+      guard recoveredDatabaseAwaitingMigration == dbPath else { throw error }
+      // The recovered ledger passed validation but its schema still disagrees with the
+      // ladder. The corrupted original is already in backups/; start fresh rather than
+      // fail here on every launch.
+      recoveredDatabaseAwaitingMigration = nil
+      log("RewindDatabase: Recovered database failed migration (\(error)), creating fresh database")
+      Self.removeDatabaseFiles(at: dbPath)
+      recoveredRecordCount = 0
+      activeQueue = try DatabasePool(path: dbPath, configuration: config)
+      do {
+        try migrate(activeQueue, ownerID: expectedUserId)
+      } catch {
+        try? activeQueue.close()
+        throw error
+      }
+    }
+    if recoveredDatabaseAwaitingMigration == dbPath {
+      recoveredDatabaseAwaitingMigration = nil
     }
 
     dbQueue = activeQueue
@@ -648,9 +559,6 @@ actor RewindDatabase {
 
   // MARK: - Legacy Migration
 
-  /// Migrate data from the legacy shared path (Omi/) or from the anonymous fallback
-  /// (Omi/users/anonymous/) to the per-user path (Omi/users/{userId}/).
-  /// Handles both first-time migration (DB move) and partial re-runs (directory merges).
   /// Fold a directory's `omi.db-wal` into its `omi.db` so committed-but-
   /// uncheckpointed writes survive the migration cleanup that deletes WAL/SHM.
   /// Returns `true` when there is nothing to checkpoint or the checkpoint
@@ -681,48 +589,32 @@ actor RewindDatabase {
     }
   }
 
-  private func migrateFromLegacyPathIfNeeded(to userDir: URL) -> String? {
+  /// The pre-account storage root (`Omi/`), when it still holds a database and a
+  /// signed-in account is there to receive it. `users/anonymous` is never a
+  /// source: what it holds has no known owner, so it stays where it is.
+  static func legacyMigrationSource(omiDir: URL, targetUserId: String, fileManager: FileManager = .default) -> URL? {
+    guard targetUserId != "anonymous",
+      fileManager.fileExists(atPath: omiDir.appendingPathComponent("omi.db").path)
+    else { return nil }
+    return omiDir
+  }
+
+  /// Migrate data from the legacy shared path (Omi/) to the per-user path
+  /// (Omi/users/{userId}/). Handles both first-time migration (DB move) and
+  /// partial re-runs (directory merges).
+  private func migrateFromLegacyPathIfNeeded(to userDir: URL) {
     // The legacy `Omi` root is shared historical state. A named bundle that
     // now has an identity-derived profile must never claim it: the first
     // bundle to launch would otherwise move data belonging to Omi/Omi Dev
     // or another old named bundle into its isolated root.
     guard Self.shouldMigrateLegacyStorage(isolatedStorage: DesktopLocalProfile.usesIsolatedStorage) else {
-      return nil
+      return
     }
     let fileManager = FileManager.default
     let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
     let omiDir = appSupport.appendingPathComponent("Omi", isDirectory: true)
 
-    // Determine migration source: prefer legacy root (Omi/omi.db), fall back to anonymous dir.
-    // The anonymous fallback covers the case where TierManager or another early caller
-    // triggered initialize() before configure(userId:) was called, causing data to land
-    // in users/anonymous/ instead of the real user's directory.
-    let legacyDB = omiDir.appendingPathComponent("omi.db")
-    let anonymousDir =
-      omiDir
-      .appendingPathComponent("users", isDirectory: true)
-      .appendingPathComponent("anonymous", isDirectory: true)
-
-    let effectiveUserId = targetUserId()
-    let sourceDir: URL
-    if fileManager.fileExists(atPath: legacyDB.path) {
-      sourceDir = omiDir
-    } else if effectiveUserId != "anonymous",
-      fileManager.fileExists(atPath: anonymousDir.path)
-    {
-      // Check if anonymous dir has anything worth migrating (DB, Videos, Screenshots, backups)
-      let hasContent = ["omi.db", "Screenshots", "Videos", "backups"].contains {
-        fileManager.fileExists(atPath: anonymousDir.appendingPathComponent($0).path)
-      }
-      guard hasContent else { return nil }
-      sourceDir = anonymousDir
-    } else {
-      return nil  // Nothing to migrate
-    }
-
-    // Don't migrate to ourselves
-    guard sourceDir.path != userDir.path else { return nil }
-    let migratedLegacyOwnerID = sourceDir.path == anonymousDir.path ? "signed-out" : nil
+    guard let sourceDir = Self.legacyMigrationSource(omiDir: omiDir, targetUserId: targetUserId()) else { return }
 
     log("RewindDatabase: Migrating data from \(sourceDir.path) to \(userDir.path)")
 
@@ -751,10 +643,10 @@ actor RewindDatabase {
     // dest intact. initialize() retries migration on the next launch, once the
     // transient cause (locked DB, momentary IO error) has likely cleared.
     guard checkpointWALBeforeMigration(in: userDir, label: "dest", fileManager: fileManager) else {
-      return nil
+      return
     }
     guard checkpointWALBeforeMigration(in: sourceDir, label: "source", fileManager: fileManager) else {
-      return nil
+      return
     }
 
     // Delete WAL/SHM and running flag at source AND destination — do NOT migrate them.
@@ -810,17 +702,7 @@ actor RewindDatabase {
       }
     }
 
-    // Clean up source dir if it's now empty (don't leave empty anonymous/ dirs around)
-    if sourceDir != omiDir {
-      let remaining = try? fileManager.contentsOfDirectory(atPath: sourceDir.path)
-      if remaining?.isEmpty == true {
-        try? fileManager.removeItem(at: sourceDir)
-        log("RewindDatabase: Removed empty source dir \(sourceDir.lastPathComponent)")
-      }
-    }
-
     log("RewindDatabase: Legacy migration complete")
-    return migratedLegacyOwnerID
   }
 
   static func shouldMigrateLegacyStorage(isolatedStorage: Bool) -> Bool {
@@ -882,75 +764,70 @@ actor RewindDatabase {
   /// Number of records recovered from corrupted database (0 if none)
   private(set) var recoveredRecordCount: Int = 0
 
-  /// Handle corrupted database: attempt recovery, backup, and recreate
+  /// `omi.db` path that corruption recovery just replaced with a recovered database, until
+  /// that database has been migrated. If the ladder still fails on it, initialization
+  /// starts fresh instead of failing on every launch.
+  private var recoveredDatabaseAwaitingMigration: String?
+
+  /// Handle corrupted database: move it aside, attempt recovery, and leave either the
+  /// recovered database or nothing at `dbPath` (the caller then creates a fresh one).
+  ///
+  /// - Returns: true when a recovered database was installed at `dbPath`.
+  @discardableResult
   private func handleCorruptedDatabase(
     at dbPath: String,
     in omiDir: URL,
     triggerError: Error? = nil
-  ) async throws {
+  ) async throws -> Bool {
     let fileManager = FileManager.default
-
-    // Create backup directory
     let backupDir = omiDir.appendingPathComponent("backups", isDirectory: true)
-    try fileManager.createDirectory(at: backupDir, withIntermediateDirectories: true)
 
     // Generate backup filename with timestamp
     let formatter = DateFormatter()
     formatter.dateFormat = "yyyyMMdd_HHmmss"
     let timestamp = formatter.string(from: Date())
-    let backupPath = backupDir.appendingPathComponent("omi_corrupted_\(timestamp).db")
+    var backupPath = backupDir.appendingPathComponent("omi_corrupted_\(timestamp).db").path
+    if fileManager.fileExists(atPath: backupPath) {
+      backupPath = backupDir.appendingPathComponent("omi_corrupted_\(timestamp)_\(UUID().uuidString.prefix(8)).db").path
+    }
 
-    // Backup the corrupted database (for potential manual recovery)
-    log("RewindDatabase: Backing up corrupted database to \(backupPath.path)")
-    try fileManager.copyItem(atPath: dbPath, toPath: backupPath.path)
+    // Move the corrupted database out of `omi.db` (kept in backups/ for potential manual
+    // recovery) BEFORE attempting recovery, so no failure, timeout, or quit below can make
+    // the next launch start over on the same file.
+    log("RewindDatabase: Moving corrupted database aside to \(backupPath)")
+    let salvageSource = try Self.moveCorruptedDatabaseAside(dbPath: dbPath, backupPath: backupPath)
 
     // Attempt to recover data from corrupted database
     let recoveredPath = omiDir.appendingPathComponent("omi_recovered.db").path
-    let recoveredCount = await attemptDataRecovery(from: dbPath, to: recoveredPath)
-    recoveredRecordCount = recoveredCount
+    let recovery = await attemptDataRecovery(from: salvageSource, to: recoveredPath)
+    recoveredRecordCount = recovery.screenshotCount ?? 0
 
-    if recoveredCount > 0 {
-      log("RewindDatabase: Recovered \(recoveredCount) screenshot records from corrupted database")
-      // Use recovered database instead of creating fresh one
-      try fileManager.removeItem(atPath: dbPath)
-      try fileManager.moveItem(atPath: recoveredPath, toPath: dbPath)
-
-      // Remove WAL/SHM files from corrupted database
-      for ext in ["-wal", "-shm", "-journal"] {
-        let file = dbPath + ext
-        if fileManager.fileExists(atPath: file) {
-          try? fileManager.removeItem(atPath: file)
-        }
-      }
-
-      log("RewindDatabase: Using recovered database with \(recoveredCount) records")
-    } else {
-      // No data recovered, remove corrupted database and start fresh
-      log("RewindDatabase: No data could be recovered, creating fresh database")
-
-      // Clean up recovery attempt if it exists
-      if fileManager.fileExists(atPath: recoveredPath) {
-        try? fileManager.removeItem(atPath: recoveredPath)
-      }
-
-      // Remove corrupted database and associated WAL/SHM files
-      let filesToRemove = [
-        dbPath,
-        dbPath + "-wal",
-        dbPath + "-shm",
-        dbPath + "-journal",
-      ]
-
-      for file in filesToRemove {
-        if fileManager.fileExists(atPath: file) {
-          try fileManager.removeItem(atPath: file)
-          log("RewindDatabase: Removed \(file)")
-        }
+    var installedRecovered = false
+    if let recoveredCount = recovery.screenshotCount {
+      do {
+        try fileManager.moveItem(atPath: recoveredPath, toPath: dbPath)
+        installedRecovered = true
+        recoveredDatabaseAwaitingMigration = dbPath
+        log("RewindDatabase: Using recovered database with \(recoveredCount) screenshot records")
+      } catch {
+        log("RewindDatabase: Could not install recovered database (\(error.localizedDescription))")
       }
     }
+    if !installedRecovered {
+      log("RewindDatabase: No data could be recovered, creating fresh database")
+      Self.removeDatabaseFiles(at: recoveredPath)
+    }
+
+    DesktopDiagnosticsManager.shared.recordFallback(
+      area: "rewind_database",
+      from: "corrupted_db",
+      to: installedRecovered ? recovery.method : "fresh_db",
+      reason: recovery.failureReason,
+      outcome: installedRecovered && recovery.method == "recovered_db" ? .recovered : .degraded)
 
     logError(
-      "RewindDatabase: Corrupted database backed up and removed. A fresh database will be created.",
+      "RewindDatabase: Corrupted database moved aside to backups. "
+        + (installedRecovered ? "A recovered database will be used." : "A fresh database will be created."),
       context: StorageFailureDiagnostics.context(
         pathClass: "rewind-db",
         containingURL: omiDir,
@@ -958,184 +835,65 @@ actor RewindDatabase {
         error: triggerError,
         appIsTerminating: Self.isTerminationInProgress))
 
-    // Clean up old backups (keep only last 5)
-    try await cleanupOldBackups(in: backupDir, keepCount: 5)
+    // Clean up old backups (keep only last 5). Never let this fail the recovery: the
+    // database at `dbPath` is already settled.
+    do {
+      try await cleanupOldBackups(in: backupDir, keepCount: 5)
+    } catch {
+      log("RewindDatabase: Failed to clean up old backups: \(error.localizedDescription)")
+    }
+    return installedRecovered
   }
 
-  /// Attempt to recover data from a corrupted database using sqlite3 .recover
-  /// Returns the number of screenshot records recovered
-  private func attemptDataRecovery(from corruptedPath: String, to recoveredPath: String) async -> Int {
-    let fileManager = FileManager.default
+  private struct DataRecoveryResult {
+    /// Screenshots in the database left at `recoveredPath`; nil when there is none to use.
+    var screenshotCount: Int?
+    /// `recovered_db` (sqlite3 `.recover`) or `salvaged_screenshots` (direct-table fallback).
+    var method: String
+    /// Why `.recover` could not be used (`none` when it was).
+    var failureReason: String
+  }
 
-    // Remove any existing recovered database
-    if fileManager.fileExists(atPath: recoveredPath) {
-      try? fileManager.removeItem(atPath: recoveredPath)
+  /// Rebuild a usable database at `recoveredPath` from the corrupted file moved aside to
+  /// `corruptedPath`: first with a bounded `sqlite3 .recover`, then, if that fails, by
+  /// copying screenshots, recordings, tasks and memories directly.
+  private func attemptDataRecovery(from corruptedPath: String?, to recoveredPath: String) async -> DataRecoveryResult {
+    Self.removeDatabaseFiles(at: recoveredPath)
+    guard let corruptedPath else {
+      return DataRecoveryResult(screenshotCount: nil, method: "fresh_db", failureReason: "other")
     }
+    let ownerID = targetUserId()
 
-    // Run sqlite3 recovery in a detached task to avoid blocking the actor
-    // Process.waitUntilExit() is synchronous and would deadlock the actor
-    let (success, recoveredSQL) = await withCheckedContinuation {
-      (continuation: CheckedContinuation<(Bool, Data), Never>) in
-      Task.detached {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
-        process.arguments = [corruptedPath, ".recover"]
-
-        let outputPipe = Pipe()
-        process.standardOutput = outputPipe
-        process.standardError = FileHandle.nullDevice
-
-        do {
-          try process.run()
-          process.waitUntilExit()
-
-          if process.terminationStatus == 0 {
-            let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
-            continuation.resume(returning: (true, data))
-          } else {
-            continuation.resume(returning: (false, Data()))
-          }
-        } catch {
-          continuation.resume(returning: (false, Data()))
-        }
+    let outcome = await RewindSQLiteRecoveryPipeline.run(corruptedPath: corruptedPath, recoveredPath: recoveredPath)
+    let failureReason: String
+    switch outcome {
+    case .completed:
+      if let count = Self.validatedRecoveredScreenshotCount(at: recoveredPath, ownerID: ownerID) {
+        return DataRecoveryResult(screenshotCount: count, method: "recovered_db", failureReason: "none")
       }
-    }
-
-    if success && !recoveredSQL.isEmpty {
-      // Import recovered SQL into new database (also in detached task)
-      let importSuccess = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-        Task.detached {
-          let importProcess = Process()
-          importProcess.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
-          importProcess.arguments = [recoveredPath]
-
-          let inputPipe = Pipe()
-          importProcess.standardInput = inputPipe
-          importProcess.standardOutput = FileHandle.nullDevice
-          importProcess.standardError = FileHandle.nullDevice
-
-          do {
-            try importProcess.run()
-            inputPipe.fileHandleForWriting.write(recoveredSQL)
-            inputPipe.fileHandleForWriting.closeFile()
-            importProcess.waitUntilExit()
-            continuation.resume(returning: importProcess.terminationStatus == 0)
-          } catch {
-            continuation.resume(returning: false)
-          }
-        }
-      }
-
-      if importSuccess && fileManager.fileExists(atPath: recoveredPath) {
-        return countRecoveredScreenshots(at: recoveredPath)
-      }
+      log("RewindDatabase: sqlite3 .recover output is not a usable database")
+      failureReason = "other"
+    case .timedOut:
+      log("RewindDatabase: sqlite3 .recover timed out and was terminated")
+      failureReason = "timeout"
+    case .launchFailed:
+      log("RewindDatabase: sqlite3 .recover could not be launched")
+      failureReason = "process_exited"
+    case .exited(let recoverStatus, let importStatus):
+      log("RewindDatabase: sqlite3 .recover failed (recover=\(recoverStatus), import=\(importStatus))")
+      failureReason = "process_exited"
     }
 
     // Fallback: Try to read screenshots table directly
-    return await attemptDirectTableRecovery(from: corruptedPath, to: recoveredPath)
-  }
-
-  /// Fallback recovery: try to read the screenshots table directly
-  private func attemptDirectTableRecovery(from corruptedPath: String, to recoveredPath: String) async -> Int {
-    var config = Configuration()
-    config.readonly = true
-
-    do {
-      let corruptedQueue = try DatabaseQueue(path: corruptedPath, configuration: config)
-
-      // Try to read screenshot records
-      let screenshots:
-        [(timestamp: Date, appName: String, windowTitle: String?, videoChunkPath: String?, frameOffset: Int?)] =
-          try await corruptedQueue.read { db in
-            var results: [(Date, String, String?, String?, Int?)] = []
-
-            // Try to fetch what we can from screenshots table
-            let rows = try? Row.fetchAll(
-              db,
-              sql: """
-                    SELECT timestamp, appName, windowTitle, videoChunkPath, frameOffset
-                    FROM screenshots
-                    ORDER BY timestamp DESC
-                    LIMIT 100000
-                """)
-
-            for row in rows ?? [] {
-              if let timestamp: Date = row["timestamp"],
-                let appName: String = row["appName"]
-              {
-                results.append(
-                  (
-                    timestamp,
-                    appName,
-                    row["windowTitle"] as String?,
-                    row["videoChunkPath"] as String?,
-                    row["frameOffset"] as Int?
-                  ))
-              }
-            }
-            return results
-          }
-
-      if screenshots.isEmpty {
-        return 0
-      }
-
-      // Create new database with recovered data
-      let recoveredQueue = try DatabaseQueue(path: recoveredPath)
-
-      try await recoveredQueue.write { db in
-        // Create minimal screenshots table
-        try db.execute(
-          sql: """
-                CREATE TABLE IF NOT EXISTS screenshots (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    timestamp DATETIME NOT NULL,
-                    appName TEXT NOT NULL,
-                    windowTitle TEXT,
-                    imagePath TEXT NOT NULL DEFAULT '',
-                    videoChunkPath TEXT,
-                    frameOffset INTEGER,
-                    ocrText TEXT,
-                    ocrDataJson TEXT,
-                    isIndexed INTEGER NOT NULL DEFAULT 0,
-                    focusStatus TEXT,
-                    extractedTasksJson TEXT,
-                    adviceJson TEXT
-                )
-            """)
-
-        // Insert recovered records
-        for screenshot in screenshots {
-          try db.execute(
-            sql: """
-                  INSERT INTO screenshots (timestamp, appName, windowTitle, imagePath, videoChunkPath, frameOffset, isIndexed)
-                  VALUES (?, ?, ?, '', ?, ?, 0)
-              """,
-            arguments: [
-              screenshot.timestamp, screenshot.appName, screenshot.windowTitle, screenshot.videoChunkPath,
-              screenshot.frameOffset,
-            ])
-        }
-      }
-
-      return screenshots.count
-
-    } catch {
-      log("RewindDatabase: Direct table recovery failed: \(error)")
-      return 0
+    Self.removeDatabaseFiles(at: recoveredPath)
+    let salvaged = await Self.rebuildScreenshotsFromCorruptedDatabase(
+      at: corruptedPath, into: recoveredPath, ownerID: ownerID)
+    let records = Self.salvageUserRecords(from: corruptedPath, into: recoveredPath, ownerID: ownerID)
+    guard salvaged > 0 || records > 0 else {
+      return DataRecoveryResult(screenshotCount: nil, method: "fresh_db", failureReason: failureReason)
     }
-  }
-
-  /// Count screenshots in recovered database
-  private func countRecoveredScreenshots(at path: String) -> Int {
-    do {
-      let queue = try DatabaseQueue(path: path)
-      return try queue.read { db in
-        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM screenshots") ?? 0
-      }
-    } catch {
-      return 0
-    }
+    log("RewindDatabase: Salvaged \(salvaged) screenshots and \(records) other records from corrupted database")
+    return DataRecoveryResult(screenshotCount: salvaged, method: "salvaged_screenshots", failureReason: failureReason)
   }
 
   /// Clean up old database backups, keeping only the most recent ones
@@ -1155,9 +913,12 @@ actor RewindDatabase {
       return date1 > date2
     }
 
-    // Remove files beyond keepCount
+    // Remove files beyond keepCount, with the WAL/journal moved aside alongside them
     for file in sortedFiles.dropFirst(keepCount) {
       try fileManager.removeItem(at: file)
+      for suffix in ["-wal", "-journal"] where fileManager.fileExists(atPath: file.path + suffix) {
+        try? fileManager.removeItem(atPath: file.path + suffix)
+      }
       log("RewindDatabase: Removed old backup \(file.lastPathComponent)")
     }
   }
@@ -1193,9 +954,23 @@ actor RewindDatabase {
   /// published, so the owner-scoped migrations cannot read it back off the actor.
   private func migrate(
     _ queue: DatabasePool,
-    ownerID: String? = nil,
-    legacyOwnerFallback: String? = nil
+    ownerID: String? = nil
   ) throws {
+    let contextBucketOwnerID = ownerID ?? openedForUserId ?? targetUserId()
+    let migrator = Self.makeMigrator(
+      contextBucketOwnerID: contextBucketOwnerID,
+      legacyOwnerFallback: nil)
+    try migrator.migrate(queue)
+    try ContextBucketSchema.removeMigratedLegacyDefaults(
+      afterMigrating: queue,
+      defaults: .standard,
+      ownerID: contextBucketOwnerID)
+  }
+
+  /// The full schema ladder, in registration order. Corruption recovery uses the same
+  /// ladder to validate a `.recover`ed database's migration ledger and to build the
+  /// fallback database, so neither can drift from what `migrate` will later apply.
+  static func makeMigrator(contextBucketOwnerID: String, legacyOwnerFallback: String?) -> DatabaseMigrator {
     var migrator = DatabaseMigrator()
 
     // Migration 1: Create screenshots table
@@ -1837,7 +1612,7 @@ actor RewindDatabase {
 
     // Migration 19: Create FTS5 virtual table on action_items.description for keyword search
     migrator.registerMigration("createActionItemsFTS") { db in
-      try Self.installActionItemsFTS(in: db, populateExistingRows: true)
+      try RewindFTSDefinition.actionItems.install(in: db, populateExistingRows: true)
     }
 
     // Migration 20: Create ai_user_profiles table for daily AI-generated user profile history
@@ -2624,7 +2399,6 @@ actor RewindDatabase {
       }
     }
 
-    let contextBucketOwnerID = ownerID ?? openedForUserId ?? targetUserId()
     ContextBucketSchema.registerMigration(
       on: &migrator,
       defaults: .standard,
@@ -2648,20 +2422,35 @@ actor RewindDatabase {
 
     Self.registerMemoryLedgerEvidenceMigrations(on: &migrator)
     Self.registerFabricatedActionItemTombstoneRepair(on: &migrator)
-    JITTriggerMirrorSchema.registerMigration(on: &migrator)
-    KnowledgeLedgerMirrorStagingSchema.registerMigration(on: &migrator)
     Self.registerClientProcessingProjectionMigration(on: &migrator)
     Self.registerConversationSummarySectionsMigration(on: &migrator)
     Self.registerConversationLocalSummaryMigration(on: &migrator)
     Self.registerConversationCaptureGroupMigration(on: &migrator)
+    migrator.registerMigration("addActionItemPendingEditFields") { db in
+      try db.alter(table: "action_items") { t in t.add(column: "pendingEditFields", .text) }
+    }
+    migrator.registerMigration("addMemoryDeletePending") { db in
+      try db.alter(table: "memories") { t in
+        t.add(column: "deletePending", .boolean).notNull().defaults(to: false)
+      }
+    }
+    migrator.registerMigration("addActionItemRepeatKey") { db in
+      try db.alter(table: "action_items") { t in
+        t.add(column: "completionChangedAt", .datetime)
+        t.add(column: "repeatKey", .text)
+      }
+      try db.create(
+        index: "idx_action_items_repeat_key", on: "action_items", columns: ["repeatKey"], options: .unique,
+        condition: Column("repeatKey") != nil)
+    }
     SiriMemoryExpirySchema.registerMigration(on: &migrator)
     LocalEmbeddingStore.registerMigration(on: &migrator)
-    try migrator.migrate(queue)
-    try ContextBucketSchema.removeMigratedLegacyDefaults(
-      afterMigrating: queue,
-      defaults: .standard,
-      ownerID: contextBucketOwnerID)
+    ProactivityRetirementMigration.registerMigration(on: &migrator)
+    migrator = addingSpeakerLabelSourceMigration(migrator)
+    RewindHotPathSchema.registerMigrations(on: &migrator)
+    return migrator
   }
+
   /// Kept as one callable migration boundary so a populated legacy table can be exercised in a
   /// focused test without reproducing the entire historical migration ledger.
   static func installScreenActivitySyncStateSchema(_ db: Database) throws {
@@ -2771,10 +2560,8 @@ actor RewindDatabase {
     }
   }
 
-  /// A dogfood or QA machine can already carry one of these columns from an earlier build of the
-  /// same branch, where the migration ran under a different identifier. A bare `ADD COLUMN` there
-  /// fails with "duplicate column name" and kills the whole ladder, so probe the table first —
-  /// the same guard `KnowledgeLedgerMirrorStagingSchema` uses.
+  /// Probe the table before adding a column so older installations that already
+  /// carry it can safely continue through the migration ladder.
   static func addMemoryColumnIfMissing(
     _ db: Database,
     name: String,
@@ -2989,6 +2776,23 @@ actor RewindDatabase {
     }
   }
 
+  /// Whether a chunk has rows with more than a rebuild from its video could restore.
+  func hasDescribedScreenshots(videoChunkPath: String) throws -> Bool {
+    guard let dbQueue = dbQueue else {
+      throw RewindError.databaseNotInitialized
+    }
+    return try dbQueue.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS(
+            SELECT 1 FROM screenshots
+            WHERE videoChunkPath = ? AND (appName <> 'Unknown' OR ocrText IS NOT NULL))
+          """,
+        arguments: [videoChunkPath]) ?? false
+    }
+  }
+
   /// Update OCR text for a screenshot (legacy - without bounding boxes)
   func updateOCRText(id: Int64, ocrText: String) throws {
     guard let dbQueue = dbQueue else {
@@ -3073,13 +2877,7 @@ actor RewindDatabase {
       throw RewindError.databaseNotInitialized
     }
 
-    return try dbQueue.read { db in
-      try Screenshot
-        .filter(Column("skippedForBattery") == true)
-        .order(Column("timestamp").asc)
-        .limit(limit)
-        .fetchAll(db)
-    }
+    return try dbQueue.read { db in try Self.batterySkippedRequest(limit: limit).fetchAll(db) }
   }
 
   /// Clear skippedForBattery flag for a screenshot that can't be processed (e.g. missing file)
@@ -3342,7 +3140,10 @@ actor RewindDatabase {
     // (the suggestion grounding path) never saw this; the Rewind search UI passes raw titles
     // and did. Splitting here makes the expansion safe for both rather than relying on every
     // caller to clean up first.
-    let words = trimmed.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    // AND, OR, NOT and NEAR are FTS5 operators only in capitals, and matching ignores case.
+    let words = trimmed.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map {
+      ["AND", "OR", "NOT", "NEAR"].contains($0) ? $0.lowercased() : String($0)
+    }
 
     let expandedWords = words.compactMap { word -> String? in
       var parts: [String] = [word]

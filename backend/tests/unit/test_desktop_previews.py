@@ -8,11 +8,11 @@ from database.desktop_previews import (
     _build_preview_delisting,
     _build_preview_pointer,
     _delist_preview_transaction,
-    get_current_preview,
-    get_preview_manifest,
     normalize_preview_manifest,
     preview_identity,
+    publish_preview,
 )
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
 SLUG = "new-onboarding"
 SOURCE_SHA = "a" * 40
@@ -131,46 +131,22 @@ class TestPreviewPointers:
         transaction.delete.assert_not_called()
 
 
-class TestPreviewLookup:
-    def test_resolves_immutable_manifest_from_preview_only_collection(self):
-        snapshot = MagicMock(exists=True)
-        snapshot.to_dict.return_value = _manifest()
-        ref = MagicMock()
-        ref.get.return_value = snapshot
-        collection = MagicMock()
-        collection.document.return_value = ref
-        client = MagicMock()
-        client.collection.return_value = collection
+class TestPreviewPublish:
+    def test_first_publish_of_a_build_creates_its_manifest_and_advances_the_pointer(self):
+        client = StrictFirestore()
 
-        result = get_preview_manifest(SLUG, SOURCE_SHA, firestore_client=client)
+        result = publish_preview(_manifest(), expected_generation=0, firestore_client=client)
 
-        assert result is not None
-        assert result["dmg_url"].endswith("/Omi-Preview.dmg")
-        client.collection.assert_called_once_with(PREVIEW_MANIFESTS_COLLECTION)
-        collection.document.assert_called_once_with(f"{SLUG}:{SOURCE_SHA}")
+        assert result["pointer"]["generation"] == 1
+        assert client.rows[(PREVIEW_MANIFESTS_COLLECTION, f"{SLUG}:{SOURCE_SHA}")]["source_sha"] == SOURCE_SHA
+        assert client.rows[(PREVIEW_POINTERS_COLLECTION, SLUG)]["source_sha"] == SOURCE_SHA
 
-    def test_current_pointer_resolves_its_immutable_manifest(self):
-        pointer_snapshot = MagicMock(exists=True)
-        pointer_snapshot.to_dict.return_value = {"slug": SLUG, "source_sha": SOURCE_SHA, "generation": 2}
-        manifest_snapshot = MagicMock(exists=True)
-        manifest_snapshot.to_dict.return_value = _manifest()
+    def test_republishing_the_same_build_leaves_the_pointer_alone(self):
+        client = StrictFirestore()
+        publish_preview(_manifest(), firestore_client=client)
 
-        pointer_ref = MagicMock()
-        pointer_ref.get.return_value = pointer_snapshot
-        manifest_ref = MagicMock()
-        manifest_ref.get.return_value = manifest_snapshot
-        pointer_collection = MagicMock()
-        pointer_collection.document.return_value = pointer_ref
-        manifest_collection = MagicMock()
-        manifest_collection.document.return_value = manifest_ref
-        client = MagicMock()
-        client.collection.side_effect = lambda name: {
-            PREVIEW_POINTERS_COLLECTION: pointer_collection,
-            PREVIEW_MANIFESTS_COLLECTION: manifest_collection,
-        }[name]
+        result = publish_preview(_manifest(), expected_generation=1, firestore_client=client)
 
-        result = get_current_preview(SLUG, firestore_client=client)
-
-        assert result is not None
-        assert result["pointer"]["generation"] == 2
-        assert result["manifest"]["source_sha"] == SOURCE_SHA
+        assert result["pointer"]["generation"] == 1
+        assert client.transactions[-1].creates == []
+        assert client.transactions[-1].sets == []

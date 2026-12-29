@@ -149,6 +149,34 @@ final class RewindVideoFrameCursorTests: XCTestCase {
       Self.expectedNames[4])
   }
 
+  /// OCR input bytes for a video frame are encoded straight from the decoded CGImage; they must be
+  /// a JPEG of the frame's own pixels at its own size.
+  func testScreenshotDataIsJPEGOfTheDecodedFrame() async throws {
+    let path = try await Self.makeChunk("ocr-jpeg")
+    let screenshot = Screenshot(
+      timestamp: Date(),
+      appName: "Cursor Test",
+      windowTitle: "frame 2",
+      imagePath: nil,
+      videoChunkPath: path,
+      frameOffset: 2
+    )
+
+    let data = try await RewindStorage.shared.loadScreenshotData(for: screenshot)
+    XCTAssertEqual(Array(data.prefix(2)), [0xFF, 0xD8])
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
+    XCTAssertEqual(bitmap.pixelsWide, 96)
+    XCTAssertEqual(bitmap.pixelsHigh, 64)
+    let sample = try XCTUnwrap(
+      bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.deviceRGB))
+    XCTAssertEqual(
+      Self.dominantChannel(
+        red: Int(sample.redComponent * 255),
+        green: Int(sample.greenComponent * 255),
+        blue: Int(sample.blueComponent * 255)),
+      Self.expectedNames[2])
+  }
+
   // MARK: - Helpers
 
   // Static so a concurrent test can start several of these at once: an `async let` on an

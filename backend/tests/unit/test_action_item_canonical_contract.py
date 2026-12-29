@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
+from tests.unit._account_gate import answered
 from fastapi import HTTPException
 from pydantic import ValidationError
 
@@ -16,11 +17,6 @@ from models.action_item import (
 )
 import routers.action_items as action_items_router
 from utils.task_intelligence import task_links
-
-
-@pytest.fixture(autouse=True)
-def _isolate_task_change_wake(monkeypatch):
-    monkeypatch.setattr(action_items_router, 'run_task_changed_wake', lambda *_args, **_kwargs: None)
 
 
 def test_create_update_and_response_round_trip_every_canonical_field():
@@ -362,12 +358,12 @@ def test_action_item_router_maps_exhausted_contention_to_retryable_503(monkeypat
         'create_action_item',
         MagicMock(side_effect=FirestoreContentionExhausted('contention')),
     )
+    request = ActionItemCreateRequest(description='Retry me')
 
-    with pytest.raises(HTTPException) as error:
-        action_items_router.create_action_item(ActionItemCreateRequest(description='Retry me'), uid='user-1')
+    error = answered('POST', '/v1/action-items', lambda: action_items_router.create_action_item(request, uid='user-1'))
 
-    assert error.value.status_code == 503
-    assert error.value.detail == 'Service temporarily unavailable'
+    assert error.status_code == 503
+    assert error.detail == 'Service temporarily unavailable'
 
 
 def test_action_item_batch_router_maps_exhausted_contention_to_retryable_503(monkeypatch):
@@ -376,12 +372,11 @@ def test_action_item_batch_router_maps_exhausted_contention_to_retryable_503(mon
         'create_action_items_batch',
         MagicMock(side_effect=FirestoreContentionExhausted('contention')),
     )
+    requests = [ActionItemCreateRequest(description='Retry me')]
 
-    with pytest.raises(HTTPException) as error:
-        action_items_router.create_action_items_batch(
-            [ActionItemCreateRequest(description='Retry me')],
-            uid='user-1',
-        )
+    error = answered(
+        'POST', '/v1/action-items/batch', lambda: action_items_router.create_action_items_batch(requests, uid='user-1')
+    )
 
-    assert error.value.status_code == 503
-    assert error.value.detail == 'Service temporarily unavailable'
+    assert error.status_code == 503
+    assert error.detail == 'Service temporarily unavailable'

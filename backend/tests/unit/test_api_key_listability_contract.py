@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from unittest.mock import MagicMock
 
+from google.api_core.exceptions import NotFound
 from google.cloud import firestore
 import pytest
 
@@ -14,6 +15,18 @@ os.environ.setdefault(
 
 import database.dev_api_key as dev_api_key_db
 import database.mcp_api_key as mcp_api_key_db
+import database.api_key_cache as api_key_cache
+from tests.unit.fixtures.api_key_revocation_fakes import AtomicKeyBatch, RedisStore
+
+
+@pytest.fixture(autouse=True)
+def _local_revocation_store(monkeypatch):
+    store = RedisStore()
+    monkeypatch.setattr(redis_db, "r", store)
+    monkeypatch.setattr(api_key_cache, "_redis", lambda: redis_db.r)
+    return store
+
+
 import database.redis_db as redis_db
 from database.api_key_metadata import (
     ApiKeyAuthRepair,
@@ -71,16 +84,25 @@ class _DocumentReference:
         self._collection._records[self.id] = {"data": dict(data), "create_time": None}
 
     def update(self, data: dict[str, Any]) -> None:
-        record = self._collection._records.setdefault(self.id, {"data": {}, "create_time": None})
+        from google.cloud.firestore_v1 import _helpers
+        from google.cloud.firestore_v1.field_path import FieldPath
+
+        record = self._collection._records.get(self.id)
+        if record is None:
+            raise NotFound("update requires an existing document")
+        _helpers.DocumentExtractorForUpdate(data)
         target = record["data"]
         for path, value in data.items():
-            parts = path.split(".")
+            parts = FieldPath.from_api_repr(path).parts
             parent = target
-            for part in parts[:-1]:
-                parent = parent.setdefault(part, {})
             if value is firestore.DELETE_FIELD:
-                parent.pop(parts[-1], None)
+                for part in parts[:-1]:
+                    parent = parent.get(part) if isinstance(parent, dict) else None
+                if isinstance(parent, dict):
+                    parent.pop(parts[-1], None)
             else:
+                for part in parts[:-1]:
+                    parent = parent.setdefault(part, {})
                 parent[parts[-1]] = value
 
     def delete(self) -> None:
@@ -124,6 +146,9 @@ class _Collection:
 
 
 class _Firestore:
+    def batch(self):
+        return AtomicKeyBatch()
+
     def __init__(self):
         self._collections: dict[str, _Collection] = {}
 
@@ -155,6 +180,14 @@ class _Redis:
             return ApiKeyCacheReadResult(mode=ApiKeyCacheReadMode.MISS)
         return ApiKeyCacheReadResult(mode=ApiKeyCacheReadMode.HIT, data=dict(self.mcp_context))
 
+    def claim_mcp_key_first_use(self, key_id, ttl=None):
+        claimed = getattr(self, "_first_use_claims", set())
+        self._first_use_claims = claimed
+        if key_id in claimed:
+            return False
+        claimed.add(key_id)
+        return True
+
     def cache_mcp_api_key_auth_context(
         self,
         _hashed_key: str,
@@ -164,6 +197,7 @@ class _Redis:
         app_id: Optional[str] = None,
         memory_grant_seeded: bool = True,
         auth_context_version: int = mcp_api_key_db.MCP_API_KEY_AUTH_CONTEXT_VERSION,
+        agent: Optional[str] = None,
     ) -> bool:
         self.mcp_context = {
             "user_id": user_id,
@@ -209,13 +243,14 @@ class _Redis:
         return True
 
 
-class _RedisKeyValueStore:
+class _RedisKeyValueStore(RedisStore):
     def __init__(self):
         self.values: dict[str, object] = {}
 
-    def set(self, key: str, value: object, ex: Optional[int] = None) -> None:
+    def set(self, key: str, value: object, ex: Optional[int] = None) -> bool:
         del ex
         self.values[key] = value
+        return True
 
     def get(self, key: str) -> object:
         value = self.values.get(key)
@@ -234,7 +269,8 @@ class _FailingRedisKeyValueStore(_RedisKeyValueStore):
 
 class _ReadFailingRedisKeyValueStore(_RedisKeyValueStore):
     def get(self, key: str) -> object:
-        del key
+        if key.startswith("api_key:revoked:"):
+            return super().get(key)
         raise RuntimeError("redis read unavailable")
 
 
@@ -291,12 +327,16 @@ def test_mcp_key_authentication_metadata_projection_and_revocation_share_documen
     auth_result = mcp_api_key_db.get_api_key_auth_result(raw_token)
     auth = auth_result.context
 
-    assert auth == {
+    authorization = {name: auth[name] for name in ("user_id", "scopes", "key_id", "app_id")}
+    assert authorization == {
         "user_id": "user-1",
         "scopes": sorted(mcp_api_key_db.MCP_FULL_ACCESS_SCOPES),
         "key_id": "canonical-mcp-id",
         "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
     }
+    # The rest of the context is telemetry only (agent label, first use) and never authorizes.
+    assert set(auth) - set(authorization) == {"agent", "first_use", "key_created_at"}
+    assert auth["first_use"] is False
     assert auth_result.repairs == {
         ApiKeyAuthRepair.DOCUMENT_ID,
         ApiKeyAuthRepair.APP_ID,
@@ -692,7 +732,7 @@ def test_developer_auth_reports_cache_read_error_after_firestore_recovery(monkey
     assert auth_result.repairs == {ApiKeyAuthRepair.CACHE_READ}
 
 
-def test_cache_delete_failure_preserves_mcp_document_grant_and_current_auth(monkeypatch):
+def test_cache_delete_failure_preserves_mcp_document_grant_but_fences_auth(monkeypatch):
     raw_token = "omi_mcp_dddddddddddddddddddddddddddddddd"
     hashed_key = mcp_api_key_db.hash_api_key(raw_token.removeprefix("omi_mcp_"))
     db = _Firestore()
@@ -731,10 +771,10 @@ def test_cache_delete_failure_preserves_mcp_document_grant_and_current_auth(monk
     ]
     assert db.collection("mcp_api_keys").document("mcp-revoke-failure").get().exists is True
     assert set(_mcp_grant_keys(db, "user-1")) == {"mcp-revoke-failure"}
-    assert mcp_api_key_db.get_user_and_scopes_by_api_key(raw_token)["key_id"] == "mcp-revoke-failure"
+    assert mcp_api_key_db.get_user_and_scopes_by_api_key(raw_token) is None
 
 
-def test_cache_delete_failure_preserves_developer_document_and_current_auth(monkeypatch):
+def test_cache_delete_failure_preserves_developer_document_but_fences_auth(monkeypatch):
     raw_token = "omi_dev_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
     hashed_key = dev_api_key_db.hash_dev_api_key(raw_token.removeprefix("omi_dev_"))
     db = _Firestore()
@@ -768,7 +808,7 @@ def test_cache_delete_failure_preserves_developer_document_and_current_auth(monk
     assert store.delete_calls == [(f"dev_api_key:{hashed_key}",)]
     assert db.collection("dev_api_keys").document("dev-revoke-failure").get().exists is True
     remove_grant.assert_not_called()
-    assert dev_api_key_db.get_user_and_scopes_by_api_key(raw_token)["key_id"] == "dev-revoke-failure"
+    assert dev_api_key_db.get_user_and_scopes_by_api_key(raw_token) is None
 
 
 @pytest.mark.parametrize("corrupt_hash", [None, "", " ", 7, "not-a-hash"])

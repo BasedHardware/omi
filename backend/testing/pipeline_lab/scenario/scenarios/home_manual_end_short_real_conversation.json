@@ -1,0 +1,78 @@
+{
+  "name": "home_manual_end_short_real_conversation",
+  "description": "A short manually finished conversation stays on Home without wearer recognition.",
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        30
+      ],
+      "transcript_at": 90,
+      "speech": [
+        {
+          "at": 1,
+          "end": 4,
+          "text": "lantern harbor maple pebble orchard canvas meadow",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 5,
+          "end": 8,
+          "text": "copper willow saffron beacon thistle juniper quarry",
+          "speaker": "SPEAKER_01"
+        },
+        {
+          "at": 9,
+          "end": 13,
+          "text": "marble hazel tundra velvet cobalt fennel lantern",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 14,
+          "end": 17,
+          "text": "harbor maple pebble orchard canvas meadow",
+          "speaker": "SPEAKER_01"
+        }
+      ]
+    }
+  ],
+  "finish": {
+    "at": 28,
+    "fast_finish": true,
+    "provisional_latency": 15
+  },
+  "expect": [
+    {
+      "label": "short_finish_on_home",
+      "conversation_of": "@finish",
+      "recordings": [
+        "A"
+      ],
+      "manual_end": true,
+      "visible": true,
+      "on_home": true
+    }
+  ],
+  "budget": {
+    "reads": 205,
+    "writes": 59,
+    "deletes": 1,
+    "noop_writes": 5,
+    "vendor_calls": {
+      "stt": 1,
+      "llm": 8
+    },
+    "note": "Measured 2026-11-28 on lane/home-visibility-lab (186 reads, 53 writes, 1 delete(s), 5 no-op, 1 STT, 7 LLM; caps about +10%). noop_writes=5 is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease until at the instant it was claimed (the lab clock does not move inside one event)."
+  }
+}

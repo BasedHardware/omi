@@ -1,5 +1,6 @@
 """Bounded speaker outcomes; user edits are a biased precision proxy, not FAR."""
 
+import hashlib
 import logging
 from typing import Any, Sequence
 
@@ -36,10 +37,12 @@ def record_speaker_review(
         new_identity = ('user', None) if new.get('is_user') else ('person', new.get('person_id'))
         outcome = 'confirmed' if old_identity == new_identity else 'corrected'
         SYNC_SPEAKER_REVIEWS.labels(outcome=outcome).inc()
-        logger.info(
-            'speaker_id_review surface=sync uid=%s conversation=%s segment=%s outcome=%s',
-            uid,
-            conversation_id,
-            old.get('id'),
-            outcome,
-        )
+        logger.info('speaker_id_review surface=sync outcome=%s', outcome)
+
+
+def speaker_assignment(segment) -> str:
+    if segment.is_user:
+        return 'self'
+    if segment.person_id:
+        return f"person:{hashlib.sha256(str(segment.person_id).encode('utf-8')).hexdigest()[:16]}"
+    return 'unassigned'

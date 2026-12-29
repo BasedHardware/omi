@@ -1,15 +1,12 @@
-"""GET and PATCH /v1/folders/{folder_id} must 404 a malformed folder doc, not 500.
+"""PATCH /v1/folders/{folder_id} must 404 a folder it leaves malformed, not write it and then 500.
 
-Both routes returned the stored Firestore dict straight into `response_model=Folder`. A legacy
-or malformed doc (missing `name` / `created_at`, or a required field stored as null) failed
-response validation, so the client got HTTP 500. PATCH wrote to Firestore before that 500, so
-the update landed on a folder the API could not return.
+The route wrote the update, then returned the stored doc into `response_model=Folder`. A legacy or
+malformed doc (missing `name` / `created_at`, or a required field stored as null) failed response
+validation, so the client got HTTP 500 for a write that had landed.
 
-`GET /v1/folders` already skips such docs (`Folder.model_validate` + `ValidationError`). The
-single-folder routes now apply the same check and answer 404 "Folder not found". PATCH makes it
-on the folder as the update would leave it, before writing: an update that leaves the folder
-malformed is rejected with no write, and one that supplies a valid value for the bad field still
-repairs the folder and returns 200, as it did before.
+`GET /v1/folders` already skips such docs. PATCH now checks the folder as the update would leave it,
+before writing: an update that leaves the folder malformed is a 404 with no write, and one that
+supplies a valid value for the bad field still repairs the folder and returns 200, as it did before.
 """
 
 from datetime import datetime, timezone
@@ -18,7 +15,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.unit.memory_import_isolation import install_database_client_stub
+
+install_database_client_stub()
+
 import routers.folders as folders
+from database.ports.folders import FolderEntity
 
 NOW = datetime(2026, 9, 1, tzinfo=timezone.utc)
 
@@ -49,6 +51,7 @@ REPAIRING_PATCHES = {
     'null_name': ({'name': None}, {'name': 'Fixed'}),
     'null_color': ({'color': None}, {'color': '#10B981'}),
     'null_order': ({'order': None}, {'order': 2}),
+    'null_updated_at': ({'updated_at': None}, {'name': 'Fixed'}),
     'overlong_description': ({'description': 'x' * 501}, {'description': 'short'}),
 }
 
@@ -64,21 +67,16 @@ def client():
 def _fake_store(monkeypatch, doc):
     """Serve `doc` from folders_db and apply updates on top of it. Returns the stored versions."""
     versions = [dict(doc)]
-    monkeypatch.setattr(folders.folders_db, 'get_folder', lambda uid, folder_id: dict(versions[-1]))
+
+    def update_folder(uid, folder_id, data):
+        versions.append({**versions[-1], **data.model_dump(exclude_unset=True), 'updated_at': NOW})
+        return FolderEntity.model_construct(**versions[-1])
+
     monkeypatch.setattr(
-        folders.folders_db, 'update_folder', lambda uid, folder_id, data: versions.append({**versions[-1], **data})
+        folders.folders_db, 'get_folder', lambda uid, folder_id: FolderEntity.model_construct(**versions[-1])
     )
+    monkeypatch.setattr(folders.folders_db, 'update_folder', update_folder)
     return versions
-
-
-@pytest.mark.parametrize('doc', MALFORMED_FOLDERS.values(), ids=MALFORMED_FOLDERS.keys())
-def test_get_malformed_folder_is_not_found(client, monkeypatch, doc):
-    _fake_store(monkeypatch, doc)
-
-    response = client.get('/v1/folders/f_bad')
-
-    assert response.status_code == 404
-    assert response.json() == {'detail': 'Folder not found'}
 
 
 @pytest.mark.parametrize('doc, body', UNREPAIRED_PATCHES.values(), ids=UNREPAIRED_PATCHES.keys())
@@ -103,10 +101,11 @@ def test_patch_repairing_malformed_folder_is_saved(client, monkeypatch, damage, 
     assert len(versions) == 2
 
 
-def test_get_valid_folder_is_served(client, monkeypatch):
-    _fake_store(monkeypatch, VALID_FOLDER)
+def test_empty_patch_on_a_valid_folder_returns_it_without_a_write(client, monkeypatch):
+    versions = _fake_store(monkeypatch, VALID_FOLDER)
 
-    response = client.get('/v1/folders/f_valid')
+    response = client.patch('/v1/folders/f_valid', json={})
 
     assert response.status_code == 200
     assert response.json()['name'] == 'Work'
+    assert versions == [VALID_FOLDER]

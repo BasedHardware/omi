@@ -46,6 +46,7 @@ import {
   type ChatEvidenceReferenceEnvelope
 } from '../../../shared/knowledgeLedger'
 import { createChatQuotaGate, type ChatQuotaGate } from '../lib/chatQuotaGate'
+import { toast } from '../lib/toast'
 import { showUsageLimit } from '../lib/usageLimit'
 
 // Main-window pre-send quota gate (Mac AgentBridge.quotaExceeded parity).
@@ -142,7 +143,12 @@ export type UseChat = {
   // plan, approval + execution happen via a NATIVE Windows dialog (main process),
   // so it works identically from the main window and the bar. `fromVoice`
   // requests that the assistant's reply be spoken (TTS) once it's assembled.
-  send: (text: string, opts?: { fromVoice?: boolean; idempotencyKey?: string }) => Promise<void>
+  /** `onRefused` runs when nothing was sent (usage limit, a file that did not
+   *  upload), so the caller can put the typed text back. */
+  send: (
+    text: string,
+    opts?: { fromVoice?: boolean; idempotencyKey?: string; onRefused?: () => void }
+  ) => Promise<void>
   /** Clear the thread to a fresh conversation. */
   reset: () => void
   /** Record a COMPLETED native realtime-hub voice turn (user transcript + assistant
@@ -268,16 +274,6 @@ export function useChat(): UseChat {
   const selectedAppIdRef = useRef<string | null>(null)
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null)
 
-  // JIT ownership follows the renderer-visible selection, not whichever chat
-  // turn happened to finish most recently. The optional bridge guard keeps the
-  // hook compatible with an older preload during staged rollouts.
-  const syncRendererConversationKey = (key: string | null): void => {
-    const setter = window.omi.setJitRendererConversationKey
-    if (typeof setter !== 'function') return
-    void setter(key).catch(() => {
-      /* A transient main-process teardown must not interrupt chat UI. */
-    })
-  }
   const startedAtRef = useRef<number>(0)
   // Synchronous mirror of `sending` for the re-entrancy guard. The `sending` state
   // captured in a `send` closure can be stale (e.g. a queued/auto-sent voice
@@ -318,12 +314,22 @@ export function useChat(): UseChat {
     setSending(busy)
   }
 
+  // Each load starts with empty history. Voice turns and cards can arrive before
+  // it resolves without changing the generation. Keep live rows in their original
+  // order even if the read echoes just the assistant half of a voice turn.
+  const applyLoadedHistory = (loaded: ChatMsg[]): void => {
+    setHistory((live) => {
+      if (!live.length) return loaded
+      const ids = new Set(live.map((row) => row.id))
+      return [...loaded.filter((row) => !row.id || !ids.has(row.id)), ...live]
+    })
+  }
+
   // Project the shared-thread agent cards (B4, INV-CHAT-1) for a thread into
   // `history`, merging by block id so a card seen both on load and via the live
   // event de-dupes. Generation-guarded so a slower load a newer switch/reset
   // supersedes never paints stale cards over the current thread. Fail-open: no
-  // cards == empty. Declared here (above its first use in the mount loader) so the
-  // load sites can call it after they replace `history`.
+  // cards == empty.
   const loadAgentCards = (chatId: string, isCurrent: () => boolean): void => {
     const getCards = window.omi.getAgentCardsForChat
     if (typeof getCards !== 'function') return
@@ -357,7 +363,7 @@ export function useChat(): UseChat {
         // synchronously at the top of send()).
         if (cancelled || sendingRef.current || genRef.current !== myGen || !c?.messages) return
         startedAtRef.current = c.startedAt || Date.now()
-        setHistory(
+        applyLoadedHistory(
           c.messages.map((m) => {
             const evidence = parseChatEvidenceFromRecord(m)
             return {
@@ -374,8 +380,6 @@ export function useChat(): UseChat {
         /* no prior conversation — start empty */
       })
       .finally(() => {
-        // Project this thread's shared-thread agent cards AFTER the history load has
-        // settled, so the load's setHistory can't clobber the merged cards.
         if (!cancelled && genRef.current === myGen && !sendingRef.current && chatIdRef.current) {
           loadAgentCards(chatIdRef.current, () => !cancelled && genRef.current === myGen)
         }
@@ -385,12 +389,6 @@ export function useChat(): UseChat {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  // Selection-without-send: JIT must know the owning renderer session even when
-  // the user has only opened/switched a chat and has not typed a message yet.
-  useEffect(() => {
-    syncRendererConversationKey(chatIdRef.current)
-  }, [currentThreadId, selectedAppId])
 
   // Read the chat engine once at mount into engineRef (main appSettings is the
   // single source of truth). Guarded on the getter existing so the hook stays inert
@@ -469,8 +467,7 @@ export function useChat(): UseChat {
   // completion at terminal). The subscription reads chatIdRef.current so it stays
   // correct across thread switches; a card whose producing chatId doesn't match the
   // active thread is ignored here and picked up by loadAgentCards when that thread
-  // later opens. Initial loads happen in each thread's history-load path (below),
-  // AFTER that path replaces `history`, so a card is never clobbered by the load.
+  // later opens.
   useEffect(() => {
     const onEvent = window.omi.onAgentCardEvent
     if (typeof onEvent !== 'function') return
@@ -1036,7 +1033,7 @@ export function useChat(): UseChat {
 
   const send = async (
     text: string,
-    opts?: { fromVoice?: boolean; idempotencyKey?: string }
+    opts?: { fromVoice?: boolean; idempotencyKey?: string; onRefused?: () => void }
   ): Promise<void> => {
     // Re-entrancy latch (sendingRef is the always-current mirror of `sending`).
     // A send is allowed with text OR with staged attachments (Mac parity —
@@ -1049,9 +1046,9 @@ export function useChat(): UseChat {
       const verdict = await mainChatQuotaGate.check()
       if (verdict.blocked) {
         showUsageLimit('chat')
+        opts?.onRefused?.()
         return
       }
-      mainChatQuotaGate.recordQuery()
     }
     const fromVoice = !!opts?.fromVoice
     setBusy(true)
@@ -1059,7 +1056,6 @@ export function useChat(): UseChat {
     // next send. Publish that key before any async upload/planner work begins.
     if (!chatIdRef.current) {
       chatIdRef.current = `chat-${crypto.randomUUID()}`
-      syncRendererConversationKey(chatIdRef.current)
     }
     // Open a new generation. reset()/dismiss bumps genRef, so `isCurrent()` goes
     // false for this send and every write it attempts thereafter is dropped —
@@ -1078,6 +1074,21 @@ export function useChat(): UseChat {
     let sentAttachments: ChatAttachment[] | undefined
     if (getPendingAttachments().length > 0) {
       await awaitUploadsSettled()
+      // Dismissed, or another chat opened, during the upload: the latch, the box and
+      // the pending files belong to whatever came next.
+      if (!isCurrent()) return
+      // A file that did not upload stops the send, as on macOS: the question is
+      // usually about that file. Only for a caller that can take the text back.
+      const failed = getPendingAttachments().filter((a) => a.status === 'failed')
+      if (failed.length > 0 && opts?.onRefused) {
+        toast('Message not sent', {
+          tone: 'error',
+          body: `Couldn’t upload ${failed.map((a) => a.name).join(', ')}. Remove it or add it again, then send.`
+        })
+        setBusy(false)
+        opts.onRefused()
+        return
+      }
       const uploaded = getPendingAttachments().filter((a) => a.status === 'uploaded' && a.serverId)
       sendFileIds = uploaded.map((a) => a.serverId as string)
       sentAttachments = uploaded.map((a) => ({
@@ -1097,6 +1108,8 @@ export function useChat(): UseChat {
       // The message now owns these files; clear the composer's pending list.
       clearAttachments()
     }
+    // Counted only here: nothing above has sent anything yet.
+    if (auth.currentUser) mainChatQuotaGate.recordQuery()
     const userMsg: ChatMsg = {
       id: crypto.randomUUID(),
       role: 'user',
@@ -1173,13 +1186,14 @@ export function useChat(): UseChat {
       content
     })
     const buildThread = (assistant: ChatMsg): ChatMsg[] => [...baseHistory, userMsg, assistant]
-    // Replace the last (assistant) bubble in-place with `msg`, but only while this
-    // generation is still current — a stale reader must never touch state.
+    // Task cards can arrive after the placeholder while this reply streams.
     const renderAssistant = (msg: ChatMsg): void => {
       if (!isCurrent()) return
       setHistory((h) => {
+        const index = h.findIndex((row) => row.id === assistantId)
+        if (index < 0) return h
         const next = [...h]
-        next[next.length - 1] = msg
+        next[index] = msg
         return next
       })
     }
@@ -1474,7 +1488,6 @@ export function useChat(): UseChat {
     if (mode !== 'infinite') {
       chatIdRef.current = null
       startedAtRef.current = 0
-      syncRendererConversationKey(null)
     }
   }
 
@@ -1592,7 +1605,6 @@ export function useChat(): UseChat {
     setCurrentThreadId(id)
     const appId = selectedAppIdRef.current
     chatIdRef.current = id ?? (appId ? `app-${appId}` : resolveDefaultChatId())
-    syncRendererConversationKey(chatIdRef.current)
     startedAtRef.current = 0
 
     // Load the target's transcript. Capture the generation so a slower load a newer
@@ -1606,7 +1618,7 @@ export function useChat(): UseChat {
       void getSessionMessages({ sessionId: id })
         .then((msgs) => {
           if (!isCurrent()) return
-          setHistory(
+          applyLoadedHistory(
             msgs.map((m) => {
               const evidence = parseChatEvidenceFromRecord(m)
               return {
@@ -1618,8 +1630,6 @@ export function useChat(): UseChat {
               }
             })
           )
-          // Project this thread's shared-thread agent cards after the load replaced
-          // history, so the load can't clobber them (B4, INV-CHAT-1).
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {
@@ -1631,7 +1641,7 @@ export function useChat(): UseChat {
       void getSessionMessages({ appId })
         .then((msgs) => {
           if (!isCurrent()) return
-          setHistory(
+          applyLoadedHistory(
             msgs.map((m) => {
               const evidence = parseChatEvidenceFromRecord(m)
               return {
@@ -1643,8 +1653,6 @@ export function useChat(): UseChat {
               }
             })
           )
-          // Project this thread's shared-thread agent cards after the load replaced
-          // history, so the load can't clobber them (B4, INV-CHAT-1).
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {
@@ -1658,7 +1666,7 @@ export function useChat(): UseChat {
         .then((c) => {
           if (!isCurrent() || !c?.messages) return
           startedAtRef.current = c.startedAt || Date.now()
-          setHistory(
+          applyLoadedHistory(
             c.messages.map((m) => {
               const evidence = parseChatEvidenceFromRecord(m)
               return {
@@ -1670,8 +1678,6 @@ export function useChat(): UseChat {
               }
             })
           )
-          // Project this thread's shared-thread agent cards after the load replaced
-          // history, so the load can't clobber them (B4, INV-CHAT-1).
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {
@@ -1710,7 +1716,6 @@ export function useChat(): UseChat {
     sessionIdRef.current = null
     setCurrentThreadId(null)
     chatIdRef.current = appId ? `app-${appId}` : resolveDefaultChatId()
-    syncRendererConversationKey(chatIdRef.current)
     startedAtRef.current = 0
 
     const myGen = genRef.current
@@ -1721,7 +1726,7 @@ export function useChat(): UseChat {
       void getSessionMessages({ appId })
         .then((msgs) => {
           if (!isCurrent()) return
-          setHistory(
+          applyLoadedHistory(
             msgs.map((m) => {
               const evidence = parseChatEvidenceFromRecord(m)
               return {
@@ -1733,8 +1738,6 @@ export function useChat(): UseChat {
               }
             })
           )
-          // Project this thread's shared-thread agent cards after the load replaced
-          // history, so the load can't clobber them (B4, INV-CHAT-1).
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {
@@ -1748,7 +1751,7 @@ export function useChat(): UseChat {
         .then((c) => {
           if (!isCurrent() || !c?.messages) return
           startedAtRef.current = c.startedAt || Date.now()
-          setHistory(
+          applyLoadedHistory(
             c.messages.map((m) => {
               const evidence = parseChatEvidenceFromRecord(m)
               return {
@@ -1760,8 +1763,6 @@ export function useChat(): UseChat {
               }
             })
           )
-          // Project this thread's shared-thread agent cards after the load replaced
-          // history, so the load can't clobber them (B4, INV-CHAT-1).
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {

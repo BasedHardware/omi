@@ -99,14 +99,14 @@ def test_unexpected_error_is_not_swallowed(monkeypatch):
 def test_task_responses_from_snapshots_skips_malformed(monkeypatch):
     _stub_validate(monkeypatch, 'ActionItemResponse')
     snaps = [_snapshot({'id': 't1'}), _snapshot({'id': 'bad', '_bad': True}), _snapshot({'id': 't2'})]
-    result = ws._task_responses_from_snapshots(snaps, context='goal_detail')
+    result = ws._task_responses_from_snapshots(snaps, context='goal_detail', uid='u', client=None, events=[])[0]
     assert result == [{'id': 't1'}, {'id': 't2'}]  # one malformed task must not 500 the detail page
 
 
 def test_task_responses_from_snapshots_skips_deleted(monkeypatch):
     _stub_validate(monkeypatch, 'ActionItemResponse')
     snaps = [_snapshot({'id': 't1'}), _snapshot({'id': 't2', 'deleted': True})]
-    result = ws._task_responses_from_snapshots(snaps, context='workstream_detail')
+    result = ws._task_responses_from_snapshots(snaps, context='workstream_detail', uid='u', client=None, events=[])[0]
     assert result == [{'id': 't1'}]  # a soft-deleted task is filtered before validation
 
 
@@ -117,7 +117,9 @@ def test_task_responses_unexpected_error_propagates(monkeypatch):
 
     monkeypatch.setattr(ws.ActionItemResponse, 'model_validate', staticmethod(boom))
     with pytest.raises(RuntimeError):
-        ws._task_responses_from_snapshots([_snapshot({'id': 't1'})], context='goal_detail')
+        ws._task_responses_from_snapshots(
+            [_snapshot({'id': 't1'})], context='goal_detail', uid='u', client=None, events=[]
+        )[0]
 
 
 def test_workstream_presentation_read_skips_malformed_snapshot(monkeypatch):
