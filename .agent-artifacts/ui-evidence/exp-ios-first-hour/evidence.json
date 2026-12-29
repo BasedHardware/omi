@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-first-hour.png",
+      "platform": "mobile-ios",
+      "description": "First-hour invitation in the Flutter test shell with no existing recording highlight",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
