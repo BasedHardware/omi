@@ -35,6 +35,25 @@ class AudioExportNoSpace implements Exception {
   String toString() => 'AudioExportNoSpace($neededBytes)';
 }
 
+/// A file sheet can outlive its account, and a WAL can change in place while a WAV is built.
+/// Hold the selected sources, not just device/second IDs shared by unrelated files.
+class RecordingShareSelection {
+  RecordingShareSelection(List<Wal> rows) : _rows = [for (final row in rows) (row, walRowKey(row))];
+
+  final int _session = SharedPreferencesUtil().accountSession;
+  final List<(Wal, String)> _rows;
+
+  bool get isCurrent {
+    final prefs = SharedPreferencesUtil();
+    if (prefs.accountSession != _session) return false;
+    for (final (row, key) in _rows) {
+      if (row.ownerUid != null && row.ownerUid != prefs.uid) return false;
+      if (walRowKey(row) != key) return false;
+    }
+    return true;
+  }
+}
+
 class AudioPlayerUtils extends ChangeNotifier {
   // Singleton pattern
   static final AudioPlayerUtils _instance = AudioPlayerUtils._internal();
@@ -471,26 +490,30 @@ class AudioPlayerUtils extends ChangeNotifier {
   }
 
   /// One WAV for a whole recording, oldest file first: a recording can be hundreds of short files,
-  /// and sharing them one at a time is not practical. Files with no audio on the phone are left out.
+  /// and sharing them one at a time is not practical. Recovery can skip unavailable files. When sharing the entire
+  /// recording, require every selected file to contribute audio before opening the share sheet.
   /// Per-file decode and WAV combination run in a background isolate so multi-hour recordings do
   /// not block the UI isolate; the caller opens the share sheet on the main isolate.
   @visibleForTesting
-  Future<File?> writeRecordingWav(List<Wal> wals, {required String outputPath}) async {
+  Future<File?> writeRecordingWav(List<Wal> wals, {required String outputPath, bool requireAllParts = false}) async {
     final sorted = [...wals]..sort((a, b) => a.timerStart.compareTo(b.timerStart));
     final playable = sorted.where(canPlayOrShare).toList();
-    if (playable.isEmpty) return null;
+    if (playable.isEmpty || (requireAllParts && playable.length != wals.length)) return null;
 
     final tempDir = await getTemporaryDirectory();
     final items = <WalWavWorkItem>[];
     for (final wal in playable) {
-      final item = await _prepareWalWavWorkItem(wal, tempDir: tempDir);
+      // A complete share needs every original, even if a cached copy could still play.
+      final item = await _prepareWalWavWorkItem(wal, tempDir: tempDir, reusePlayback: !requireAllParts);
+      if (requireAllParts && item == null) return null;
       if (item != null) items.add(item);
     }
     if (items.isEmpty) return null;
 
     final result = await compute(
       buildRecordingWavInIsolate,
-      RecordingWavJob(items: items, outputPath: outputPath, tempDirectory: tempDir.path),
+      RecordingWavJob(
+          items: items, outputPath: outputPath, tempDirectory: tempDir.path, requireAllParts: requireAllParts),
       debugLabel: 'writeRecordingWav',
     );
     _lastWorkerIsolateName = result.isolateName;
@@ -503,14 +526,17 @@ class AudioPlayerUtils extends ChangeNotifier {
     return date == null ? 'Omi Audio Recording' : 'Omi Audio Recording - ${date.toString().split('.')[0]}';
   }
 
-  Future<void> shareRecordingAsAudio(List<Wal> wals) async {
+  Future<void> shareRecordingAsAudio(List<Wal> wals, {bool requireAllParts = false}) async {
+    final selection = requireAllParts ? RecordingShareSelection(wals) : null;
+    if (selection?.isCurrent == false) return;
     final generation = _beginAudioJob();
     final start = wals.map((w) => w.timerStart).reduce((a, b) => a < b ? a : b);
     final tempDir = await getTemporaryDirectory();
     final shareDir = await tempDir.createTemp('omi-recording-');
     try {
-      final file = await writeRecordingWav(wals, outputPath: '${shareDir.path}/omi_recording_$start.wav');
-      if (!_isCurrent(generation)) return;
+      final file = await writeRecordingWav(wals,
+          requireAllParts: requireAllParts, outputPath: '${shareDir.path}/omi_recording_$start.wav');
+      if (!_isCurrent(generation) || selection?.isCurrent == false) return;
       if (file == null) throw Exception('No audio on this phone for this recording');
       await SharePlus.instance.share(ShareParams(
         files: [XFile(file.path, mimeType: 'audio/wav')],
@@ -525,10 +551,10 @@ class AudioPlayerUtils extends ChangeNotifier {
   Future<WalWavWorkItem?> _prepareWalWavWorkItem(
     Wal wal, {
     Directory? tempDir,
+    bool reusePlayback = true,
     String? outputPath,
   }) async {
-    // Playback, waveform and Share all read the same decoded WAV.
-    final cachedPath = _audioFileCache[walRowKey(wal)];
+    final cachedPath = reusePlayback ? _audioFileCache[walRowKey(wal)] : null;
     if (cachedPath != null && await File(cachedPath).exists()) {
       return WalWavWorkItem.cached(walId: wal.id, cachedWavPath: cachedPath);
     }
