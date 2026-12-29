@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1577,6 +1578,13 @@ void main() {
     ('reaches a card 121 s later', -400, 20, null, 141, false),
     ('starts after the card before', 40, 400, -81, null, true),
     ('reaches back into the card before', 130, 400, 9, null, false),
+    ('reaches back 1 s, which can be rounding', 1, 400, 1, null, true),
+    ('reaches back 2 s', 2, 400, 2, null, false),
+    ('reaches on 1 s', -400, 149, null, 149, true),
+    ('reaches on 2 s', -400, 148, null, 148, false),
+    ('reaches back 1 s and ends long after the deleted card', 1, 60, 1, null, true),
+    ('lies in the deleted card where a kept one shares its time', -10, 400, 20, null, true),
+    ('lies in the deleted card with a kept one around it', -10, 400, 500, null, false),
   ]) {
     test('a native file that $name: held $held', () async {
       final row = await nativeFile('omibatchpark');
@@ -1602,7 +1610,16 @@ void main() {
     ('shares time with the file and the deleted card', 40, 400, -300, 60, true),
     ('starts inside the file, after the deleted card', -400, 110, 120, 500, true),
     ('starts inside the deleted card and outlasts the file', -400, 110, 100, 500, true),
-    ('is around the deleted card', 40, 110, -300, 500, true),
+    ('reaches the file by 1 s, which can be rounding', 1, 400, -300, 1, false),
+    ('reaches the file by 2 s', 2, 400, -300, 2, true),
+    ('reaches the end of the file by 1 s', -400, 149, 149, 500, false),
+    ('reaches the end of the file by 2 s', -400, 148, 148, 500, true),
+    ('reaches the file by 1 s, long before its end', 1, 60, -300, 1, false),
+    ('shares 89 % of the deleted card', 40, 140, -300, 129, true),
+    ('shares 90 % of the deleted card, so it may be that card again', 40, 140, -300, 130, false),
+    ('is the deleted card again, a little wider', 3, 147, 2.5, 147.5, false),
+    ('is around the deleted card', 40, 110, -300, 500, false),
+    ('ends at a deleted card without length', 40, 40, -300, 40, true),
     ('ends before the file', 40, 400, -300, -5, false),
     ('starts after the file', -400, 110, 160, 500, false),
     ('shares the start of a file wholly inside the deleted card', -10, 400, -300, 100, false),
@@ -1639,6 +1656,119 @@ void main() {
       });
     }
   }
+
+  // Seconds from the start of a 150 s file: the deleted cards and the one that is kept.
+  for (final (name, cards, living, released) in [
+    ('lies where the deleted two meet', [(-90, 10), (10, 210)], (5, 15), false),
+    ('lies where the deleted two meet 1 s apart', [(-90, 10), (11, 210)], (5, 15), false),
+    ('lies where the deleted two meet 2 s apart', [(-90, 10), (12, 210)], (5, 15), true),
+    ('lies where the first two of three meet', [(-90, 10), (10, 60), (60, 210)], (5, 15), false),
+    ('lies before the deleted two', [(40, 90), (90, 210)], (-300, 40), true),
+    ('lies after the deleted two', [(-90, 60), (60, 110)], (110, 500), true),
+    ('lies between the deleted two', [(-90, 10), (100, 210)], (10, 100), true),
+  ]) {
+    for (final backwards in [false, true]) {
+      for (final known in ['at the deletion', 'later', 'before the file joins']) {
+        test('deleted cards and a kept one that $name: sent $released, backwards $backwards, known $known', () async {
+          final row = await nativeFile('omibatchpark');
+          final zero = row().timerStart, name = row().filePath!;
+          final audio = await audioOf(row()), late = <Wal>[];
+          if (known == 'before the file joins') {
+            await sync.stop();
+            final rows = await WalFileManager.loadIndexedWals();
+            late.addAll(rows.where((w) => w.filePath == name));
+            expect(await WalFileManager.saveWals([...rows.where((w) => w.filePath != name)]), isTrue);
+            await reopen();
+          }
+          final loaded = [...cards, if (known == 'at the deletion') living];
+          for (final card in backwards ? cards.reversed : cards) {
+            loaded.remove(card);
+            final (start, end) = card;
+            // The edges that ConversationProvider saves with a deletion.
+            var after = 0.0, before = double.infinity;
+            for (final (from, to) in loaded) {
+              from <= start ? after = max(after, zero + to.toDouble()) : before = min(before, zero + from.toDouble());
+            }
+            await deleteCard(['first', 'second', 'third'][cards.indexOf(card)],
+                time: (start: zero + start.toDouble(), end: zero + end.toDouble(), after: after, before: before));
+          }
+          await SharedPreferencesUtil().keepConversationsNextToDeleted(
+              {'living': (start: zero + living.$1.toDouble(), end: zero + living.$2.toDouble())});
+          if (late.isNotEmpty) {
+            await sync.stop();
+            expect(await WalFileManager.saveWals([...await WalFileManager.loadIndexedWals(), ...late]), isTrue);
+            await reopen();
+          }
+          final posts = await peer({s1c1, parkedPair});
+          for (var pass = 0; pass < 2; pass++) {
+            await sendAll(manual: false);
+            await sendAll(manual: true);
+            await reopen();
+          }
+          expect(posts.where((p) => p.body.contains(name)).map((p) => (p.pair, p.body.contains(audio))),
+              [if (released) (parkedPair, true)]);
+          expect((row().status, row().ofDeletedConversation, await audioOf(row())),
+              (released ? WalStatus.uploaded : WalStatus.synced, !released, audio));
+        });
+      }
+    }
+  }
+
+  for (final pass in [false, true]) {
+    test('a file the server took is not sent again when its job is gone and a card loads: send pass between $pass',
+        () async {
+      final row = await nativeFile('omibatchpark');
+      final zero = row().timerStart.toDouble();
+      final posts = await peer({s1c1, parkedPair});
+      int sent() => posts.where((p) => p.body.contains(row().filePath!)).length;
+      await sendAll(manual: false);
+      expect((sent(), row().status), (1, WalStatus.uploaded));
+      await deleteCard('second', time: (start: zero + 40, end: zero + 400, after: 0, before: double.infinity));
+
+      await reopen(jobStatus: (_) async => const SyncJobFetch(SyncJobFetchOutcome.notFound));
+      for (var read = 0; read < 2; read++) {
+        await sync.reconcileUploadedWals();
+        tick(const Duration(minutes: 6));
+      }
+      expect((row().status, row().jobId), (WalStatus.miss, null));
+      if (pass) await sendAll(manual: false);
+      await SharedPreferencesUtil().keepConversationsNextToDeleted({'living': (start: zero - 300, end: zero + 60)});
+      expect(row().onDeviceUploadFailure, 'conversation_deleted');
+      tick(const Duration(days: 1));
+      await sendAll(manual: false);
+      await sendAll(manual: true);
+      expect((sent(), row().status), (1, WalStatus.synced));
+    });
+  }
+
+  test('a file without a session that names its card is not held by a time next to it', () async {
+    final row = await nativeFile('omibatchpark');
+    final zero = row().timerStart.toDouble();
+    row().conversationId = 'living';
+    await sync.persistRetryMetadata(row());
+    await deleteCard('second', time: (start: zero - 5, end: zero + 400, after: 0, before: double.infinity));
+    expect((row().status, row().onDeviceUploadFailure), (WalStatus.miss, null));
+    final posts = await peer({s1c1, parkedPair, (null, 'living')});
+    await sendAll(manual: false);
+    expect(posts.where((p) => p.body.contains(row().filePath!)).map((p) => p.pair), [(null, 'living')]);
+  });
+
+  test('a release that waits its turn does nothing once the account has changed', () async {
+    final row = await nativeFile('omibatchpark');
+    final zero = row().timerStart.toDouble(), held = row();
+    await deleteCard('second', time: (start: zero + 40, end: zero + 400, after: 0, before: double.infinity));
+    final barrier = Completer<void>();
+    final queued = sync.testQueueWalIo(barrier.future);
+    final release =
+        SharedPreferencesUtil().keepConversationsNextToDeleted({'living': (start: zero - 300, end: zero + 60)});
+    await pumpEventQueue();
+    sync.clearUserData();
+    SharedPreferencesUtil().uid = 'owner-b';
+    barrier.complete();
+    await queued;
+    await release;
+    expect((held.status, held.onDeviceUploadFailure), (WalStatus.synced, 'conversation_deleted_unsent'));
+  });
 
   test('a card that loads next to a deleted one releases no file linked to the deleted card', () async {
     await parkInsideSplitCard(parked: true);
@@ -1727,14 +1857,19 @@ void main() {
     expect((row().status, row().onDeviceUploadFailure), (WalStatus.synced, 'conversation_deleted_unsent'));
   });
 
-  test('a held file whose audio was removed from the phone is not offered again when a card loads', () async {
-    final row = await nativeFile('omibatchpark');
-    final zero = row().timerStart.toDouble(), held = row();
-    await deleteCard('second', time: (start: zero + 40, end: zero + 400, after: 0, before: double.infinity));
-    held.markAudioReclaimed();
-    await SharedPreferencesUtil().keepConversationsNextToDeleted({'living': (start: zero - 300, end: zero + 60)});
-    expect((held.status, held.ofDeletedConversation), (WalStatus.synced, true));
-  });
+  for (final (name, change, status) in [
+    ('was removed from the phone', (Wal wal) => wal.markAudioReclaimed(), WalStatus.synced),
+    ('is gone', (Wal wal) => wal.markCorrupted(), WalStatus.corrupted),
+  ]) {
+    test('a held file whose audio $name is not offered again when a card loads', () async {
+      final row = await nativeFile('omibatchpark');
+      final zero = row().timerStart.toDouble(), held = row();
+      await deleteCard('second', time: (start: zero + 40, end: zero + 400, after: 0, before: double.infinity));
+      change(held);
+      await SharedPreferencesUtil().keepConversationsNextToDeleted({'living': (start: zero - 300, end: zero + 60)});
+      expect((held.status, held.ofDeletedConversation), (status, true));
+    });
+  }
 
   test('a card that loads while the ledger is closed releases the file at the next load', () async {
     final row = await nativeFile('omibatchpark');

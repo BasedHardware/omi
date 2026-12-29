@@ -27,9 +27,10 @@ extension _WalDiscard on LocalWalSyncImpl {
   Future<bool> _settleDeletedCard(String owner, String id) async {
     if (!_walReady.isCompleted) return false;
     final generation = _sessionGeneration;
-    final time = SharedPreferencesUtil().deletedConversationTimes(owner)[id];
+    final times = SharedPreferencesUtil().deletedConversationTimes(owner), time = times[id];
     bool ofCard(Wal wal) =>
-        _walOwnedBy(wal, owner) && (wal.conversationId == id || (time != null && _recordedDuring(wal, time)));
+        _walOwnedBy(wal, owner) &&
+        (wal.conversationId == id || (time != null && _recordedDuring(wal, time, times.values)));
     if (!_ledgerRows.any(ofCard)) return true;
     try {
       return await _enqueueBuffer(() async {
@@ -45,34 +46,35 @@ extension _WalDiscard on LocalWalSyncImpl {
     }
   }
 
+  /// The first mark stays: a file the server took waits again when its job is gone, and must not look unsent then.
   void _markCardDeleted(Wal wal) {
-    if (wal.status != WalStatus.miss || wal.isSyncing || !wal.canAttemptCloudUpload) {
-      if (!wal.ofDeletedConversation) wal.onDeviceUploadFailure = WalProcessingPolicy.conversationDeleted;
-      return;
+    final waiting = wal.status == WalStatus.miss && !wal.isSyncing && wal.canAttemptCloudUpload;
+    if (!wal.ofDeletedConversation) {
+      wal.onDeviceUploadFailure =
+          waiting ? WalProcessingPolicy.conversationDeletedUnsent : WalProcessingPolicy.conversationDeleted;
     }
-    wal.onDeviceUploadFailure = WalProcessingPolicy.conversationDeletedUnsent;
+    if (!waiting) return;
     wal.status = WalStatus.synced;
     if (wal.syncedAt == 0) wal.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
   }
 
   /// Undoes [_markCardDeleted] on the files that a deletion held by its time alone, once a conversation next to it
-  /// has loaded. A file linked to a card, one the server took, and one whose saved time is gone keep the mark.
+  /// has loaded. A file linked to a card, one the server took or was being sent, and one whose saved time is gone
+  /// keep the mark.
   Future<void> _releaseKeptRecordings(String owner) async {
     final generation = _sessionGeneration;
     await _walReady.future;
     if (!_isCurrent(generation)) return;
-    bool unsent(Wal wal) =>
-        wal.onDeviceUploadFailure == WalProcessingPolicy.conversationDeletedUnsent ||
-        wal.ofDeletedConversation && wal.status != WalStatus.synced && wal.status != WalStatus.uploaded;
     List<Wal> released() {
       final times = SharedPreferencesUtil().deletedConversationTimes(owner).values;
       return [
         for (final wal in _ledgerRows)
-          if (unsent(wal) &&
+          if (wal.onDeviceUploadFailure == WalProcessingPolicy.conversationDeletedUnsent &&
+              wal.status == WalStatus.synced &&
               !wal.audioReclaimed &&
               _walOwnedBy(wal, owner) &&
-              times.any((time) => _recordedDuring(wal, time, nextToKept: true)) &&
-              !times.any((time) => _recordedDuring(wal, time)))
+              times.any((time) => _sharesTime(wal, time)) &&
+              !times.any((time) => _recordedDuring(wal, time, times)))
             wal,
       ];
     }
@@ -82,10 +84,10 @@ extension _WalDiscard on LocalWalSyncImpl {
       await _enqueueBuffer(() async {
         if (!_isCurrent(generation)) return;
         for (final wal in released()) {
-          wal.onDeviceUploadFailure = null;
-          if (wal.status != WalStatus.synced) continue;
-          wal.status = WalStatus.miss;
-          wal.syncedAt = 0;
+          wal
+            ..onDeviceUploadFailure = null
+            ..status = WalStatus.miss
+            ..syncedAt = 0;
         }
         await _saveWalsToFile(generation);
         _notifyUpdated(generation);

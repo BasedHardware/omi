@@ -231,8 +231,8 @@ deletion was interrupted. Purge failures emit `wal_coverage_purge_failed`.
 
 While the store is the index, the phone ledger holds only its working set in RAM: every
 resident row (`WalSqliteStore.residentRow`: anything not terminal, held for the user, on-device,
-a playback copy, a batch hold or unconfirmed) plus the newest 200 terminal rows
-(`walWarmTerminalRows`). Every older terminal row is *cold*: it stays in `wal_index.sqlite` only.
+a playback copy, a batch hold, held unsent by a conversation deletion or unconfirmed) plus the newest
+200 terminal rows (`walWarmTerminalRows`). Every older terminal row is *cold*: it stays in `wal_index.sqlite` only.
 The boundary is fixed per load (`WalFileManager.sqliteColdBefore`); the JSON index (kill switch)
 always loads every row. `wal_working_set.dart` owns it.
 
@@ -477,15 +477,18 @@ it, because the server never confirmed its audio. Automatic retention does not r
 A park or background file without a capture session names no card, and the server would make a new card
 from it. So a deletion also saves when the pendant recorded the card (`deletedConversationTimes`), and
 such a file is held and marked the same way when it shares any time with it. A file that also reaches the
-card before or after it is sent. So is every such file when the card's time is unknown, it was not recorded by
-a pendant, or another pendant card lies inside it. The time outlives the marker, because an open or native
-file joins the ledger later.
+card before or after it is sent, if at least 2 s of it on that side lie in no deleted card: starts are
+whole seconds, so less can be rounding. A file is also sent when a kept card is around the deleted one,
+when the card's time is unknown, when it was not recorded by a pendant, or when another pendant card lies
+inside it. The time outlives the marker, because an open or native file joins the ledger later.
 
 The card next to a deleted one may load only later, for example after a restart or from an older page.
 Then the saved time gets the edge it lacked (`keepConversationsNextToDeleted`), and a file held by its time
-alone becomes waiting again, once, if it lies partly outside the deleted time and reaches the loaded card. A
-file linked to the deleted card, a file wholly inside the deleted time and a file the server took are never
-released. Neither is a file whose saved time is gone: only the newest 200 deletions keep one.
+alone becomes waiting again, once, by the same rule. A loaded card that shares 90 % of a deleted time can be the
+deleted card under a new id, so it changes nothing. A file linked to the deleted card, a file inside the deleted
+time and a file the server took, also after its job is gone, are never released. The first mark on a row stays for
+that reason: a file that was being uploaded at the deletion and did not arrive keeps `conversation_deleted` and
+stays on the phone. A file whose saved time is gone stays too: only the newest 200 deletions keep one.
 
 Not covered: a file the server took before the deletion, a deletion made on
 another device, and audio outside the time the card had when it was deleted. Guard:

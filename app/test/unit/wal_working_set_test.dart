@@ -1170,6 +1170,22 @@ void main() {
       expect(frame.sourceClockEpoch, 2);
     });
 
+    test('a recording held by a deletion is let go however old it is', () async {
+      final held = _row(0, file: 'audio_omibatchpark1_opus_16000_1_fs160_0.bin')
+        ..device = 'omibatchpark1'
+        ..audioEvidence = null
+        ..onDeviceUploadFailure = 'conversation_deleted_unsent';
+      await seed([held, for (var i = 1; i < 30; i++) _row(i)], files: true);
+      final prefs = SharedPreferencesUtil();
+      await prefs.recordConfirmedConversationDelete('deleted',
+          time: (start: _t0 + 20, end: _t0 + 400, after: 0, before: double.infinity));
+      final sync = await startLedger();
+      expect(sync.testWals.where((w) => w.filePath == _row(1).filePath), isEmpty, reason: 'its neighbours are cold');
+      await prefs.keepConversationsNextToDeleted({'living': (start: _t0 - 300, end: _t0 + 20)});
+      final row = store((s) => s.byFilePath(held.filePath!)).single;
+      expect((row['status'], row['on_device_upload_failure'], onDisk(held)), ('miss', null, true));
+    });
+
     test('Free up space and Delete everything remove cold rows and their files', () async {
       final rows = [
         for (var i = 0; i < 30; i++) _row(i),

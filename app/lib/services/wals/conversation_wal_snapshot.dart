@@ -11,9 +11,9 @@ bool _uploadTargetDeleted(Wal wal) {
   final owner = _currentWalOwnerUid();
   if (!_walOwnedBy(wal, owner)) return false;
   final prefs = SharedPreferencesUtil();
-  return card.isEmpty
-      ? prefs.deletedConversationTimes(owner).values.any((time) => _recordedDuring(wal, time))
-      : prefs.isConversationDeleteConfirmed(card);
+  if (card.isNotEmpty) return prefs.isConversationDeleteConfirmed(card);
+  final deleted = prefs.deletedConversationTimes(owner).values;
+  return deleted.any((time) => _recordedDuring(wal, time, deleted));
 }
 
 /// Recorded in a park or in the background after the live session. The server places it by its time alone.
@@ -21,13 +21,38 @@ bool _namesNoRecording(Wal wal) =>
     wal.parkedWithoutSession ||
     (wal.recordingSessionId == null && (wal.device.startsWith('omibatchpark') || isMobileStandardBatchWal(wal)));
 
-/// [wal] names neither a recording nor a card, and shares time with the deleted card and no card kept next to it.
+/// [wal] names neither a recording nor a card, and shares time with the deleted [card].
 /// Any shared time counts: a file starts before the card's first word and records silence after its last.
-/// [nextToKept]: also when it does reach a kept card.
-bool _recordedDuring(Wal wal, DeletedConversationTime card, {bool nextToKept = false}) {
+bool _sharesTime(Wal wal, DeletedConversationTime card) {
   if (wal.conversationId != null || wal.onDeviceConversation != null || !_namesNoRecording(wal)) return false;
   final (:start, :end) = syncUploadAudioBounds([wal]);
-  return start < card.end && end > card.start && (nextToKept || start >= card.after && end <= card.before);
+  return start < card.end && end > card.start;
+}
+
+/// Files start on whole seconds, so less than this outside the deleted time can be rounding.
+const _keptAudioSeconds = 2;
+
+/// [wal] shares time with the deleted [card] and has no audio of a card kept next to it. What lies in another of the
+/// [deleted] cards is not audio of the kept one. A kept card around the deleted one, a duplicate of it, has the same
+/// audio and lets the file go.
+bool _recordedDuring(Wal wal, DeletedConversationTime card, Iterable<DeletedConversationTime> deleted) {
+  if (!_sharesTime(wal, card)) return false;
+  final (:start, :end) = syncUploadAudioBounds([wal]);
+  final back = start < card.after, on = end > card.before;
+  if (!back && !on) return true;
+  if (card.after >= card.end) return false;
+  final kept = (back ? _notDeleted(start, card.start, deleted) : 0) + (on ? _notDeleted(card.end, end, deleted) : 0);
+  return kept < _keptAudioSeconds;
+}
+
+/// Seconds between [from] and [to] that lie in none of the [deleted] cards.
+double _notDeleted(double from, double to, Iterable<DeletedConversationTime> deleted) {
+  var seconds = 0.0;
+  for (final time in deleted.toList()..sort((a, b) => a.start.compareTo(b.start))) {
+    seconds += max(0, min(time.start, to) - from);
+    from = max(from, time.end);
+  }
+  return seconds + max(0, to - from);
 }
 
 /// A frame's place in its capture. The epoch grows whenever the source restarts its frame count.

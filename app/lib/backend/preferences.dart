@@ -1901,15 +1901,24 @@ class SharedPreferencesUtil {
       '$id ${time.start} ${time.end} ${time.after} ${time.before}';
 
   /// [kept] conversations are loaded now. One that loaded after a deletion next to it lets go of the recordings that
-  /// reach it and lie partly outside the deleted time. A recording wholly inside that time stays held.
+  /// reach it and lie partly outside the deleted time. A recording wholly inside that time stays held. One that has
+  /// 90 % of a deleted time can be the deleted conversation come back under a new id, so it is no neighbour.
   Future<void> keepConversationsNextToDeleted(Map<String, ({double start, double end})> kept) async {
     final ownerUid = uid;
     final saved = deletedConversationTimes(ownerUid);
     if (saved.isEmpty) return;
+    final neighbours = [
+      for (final MapEntry(key: id, value: card) in kept.entries)
+        if (!saved.containsKey(id) &&
+            !saved.values.any((time) {
+              final shared = min(card.end, time.end) - max(card.start, time.start);
+              return shared > 0 && shared >= 0.9 * (time.end - time.start);
+            }))
+          card,
+    ];
     final times = saved.map((id, time) {
       var (:start, :end, :after, :before) = time;
-      for (final MapEntry(key: other, value: card) in kept.entries) {
-        if (saved.containsKey(other)) continue;
+      for (final card in neighbours) {
         if (card.start < start) after = max(after, min(card.end, start));
         if (card.end > end) before = min(before, max(card.start, end));
       }

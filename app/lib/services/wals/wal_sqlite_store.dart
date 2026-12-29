@@ -195,6 +195,7 @@ class WalSqliteStore {
       row['hold_for_user'] == true ||
       row['on_device_only'] == true ||
       row['on_device_conversation'] != null ||
+      row['on_device_upload_failure'] == WalProcessingPolicy.conversationDeletedUnsent ||
       row['playback_copy'] == true ||
       row['mobile_batch_hold_state'] != null ||
       row['batch_live_session'] != null ||
