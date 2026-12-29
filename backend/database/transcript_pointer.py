@@ -53,6 +53,23 @@ except ValueError:  # Test isolation reloads this module against the same regist
     collectors = REGISTRY._names_to_collectors  # pyright: ignore[reportPrivateUsage]
     reference_refusals = cast(Counter, collectors['omi_transcript_reference_refusals_total'])
 
+# Service label pairs start at zero.
+REFERENCE_WRITERS = (
+    'prepare',
+    'upsert',
+    'processing',
+    'create',
+    'update',
+    'builder',
+    'rederive_undo',
+    'review',
+    'review_undo',
+)
+REFERENCE_KINDS = ('partial', 'multipart', 'lake')
+for _writer in REFERENCE_WRITERS:
+    for _kind in REFERENCE_KINDS:
+        reference_refusals.labels(_writer, _kind)
+
 
 def require_own_reference(uid: str, cid: str | None, row: Mapping[str, Any], writer: str) -> None:
     if count_reference_mismatch(uid, cid, row, writer):

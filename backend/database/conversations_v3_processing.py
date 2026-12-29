@@ -2,7 +2,7 @@
 
 from database import conversations_v3_leases as leases, summary_auto_retry_arm
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
-from database.conversations_v3_fence import permits_native_source, wake_repairs
+from database.conversations_v3_fence import first_notes_patch, permits_native_source, wake_repairs
 from utils.conversations.v3.finish_stamp import (
     FINALIZATION_FINISH_OBSERVED_AT,
     FINALIZATION_JOB_PATH,
@@ -273,7 +273,8 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         end_repair = conversations.end_record_repair(uid, current)
         if end_repair is None:
             raise Conflict('summary_transcript_pending')
-        if not permits_native_source(tx, client, uid, current, repairs=repairs):
+        sources = []
+        if not permits_native_source(tx, client, uid, current, repairs=repairs, sources=sources):
             return _STALE_NATIVE_SOURCE
         if current.get('user_overview'):
             # The user's own summary stands alone: shared pages show sections first.
@@ -316,8 +317,10 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
                 telemetry['shown'] = current
         # On-open notes are a notes write too: a row whose background notes failed and the user then
         # opened owes the same single created delivery once it is visible and completed.
+        quiet = first_notes_patch(current, sources) if settled and not clearing else {}
         armed = bool(
             settled
+            and not quiet
             and not clearing
             and policy.created_eligible(
                 {
@@ -332,6 +335,7 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         )
         changes = {
             **patch,
+            **quiet,
             **open_lock,
             **end_repair,
             'summary_covers_through': covers,
@@ -447,7 +451,12 @@ def settle_processing(
                 if not row.get('v3_backfill_process_pending'):
                     tx.update(ref, {'v3_process_retry_after': datetime.now(timezone.utc) + PROCESS_DECLINE_BACKOFF})
                 return False, False, None, False, None, None
-        if not skipped and not row.get('deleted') and not permits_native_source(tx, client, uid, row, repairs=repairs):
+        sources = []
+        if (
+            not skipped
+            and not row.get('deleted')
+            and not permits_native_source(tx, client, uid, row, repairs=repairs, sources=sources)
+        ):
             return _STALE_NATIVE_SOURCE
         absorbed_landing = False
         if (not skipped or content_hash) and not row.get('deleted') and row.get('sync_content_revision') != revision:
@@ -457,6 +466,8 @@ def settle_processing(
                     raise Conflict('processing_source_changed')
                 absorbed_landing = True
         written = bool(notes and not skipped and not row.get('deleted'))
+        quiet = first_notes_patch(row, sources) if written else {}
+        row.update(quiet)
         armed = written and policy.created_eligible(
             {**row, 'v3_notes_written': True, 'v3_process_failed': False, 'v3_process_pending': False}
         )
@@ -520,6 +531,7 @@ def settle_processing(
                     if not skipped and not row.get('home_hidden') and (row.get('structured') or {}).get('title')
                     else {}
                 ),
+                **quiet,
                 # A quiet repair writes only notes. Its memories come from their own stage, which sends nothing.
                 **(memory_patch(content_hash) if written and row.get('v3_quiet_repair') else {}),
                 **({'v3_notes_written': True} if written else {}),
