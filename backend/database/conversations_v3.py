@@ -22,9 +22,7 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from database import recording_facts
-from database import home_visibility_index
-from database import capture_end as capture_end_store
+from database import capture_end as capture_end_store, home_visibility_index, recording_facts
 from database.conversations_v3_projection_budget import (
     encoded_bytes as _encoded_bytes,
     log_largest_write,

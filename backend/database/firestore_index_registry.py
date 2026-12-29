@@ -2318,16 +2318,13 @@ def firebase_index_manifest() -> dict[str, list[dict[str, Any]]]:
             raise ValueError(
                 f'Firestore field {collection_group}.{field_path} is both an additive requirement and an exemption'
             )
+        release_ttl = (collection_group, field_path) == ('llm_gateway_attempts', 'ledger_expires_at')
         field_overrides.append(
             {
                 'collectionGroup': collection_group,
                 'fieldPath': field_path,
                 # Release owns this TTL policy separately. Declare only the index change.
-                **(
-                    {}
-                    if (collection_group, field_path) == ('llm_gateway_attempts', 'ledger_expires_at')
-                    else {'ttl': False}
-                ),
+                **({} if release_ttl else {'ttl': False}),
                 'indexes': [],
             }
         )

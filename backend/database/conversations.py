@@ -4424,14 +4424,7 @@ def delete_conversation_photos(uid: str, conversation_id: str) -> int:
 
 
 def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
-    """Remove the capture's sibling ledger row; a deleted capture must not leave one.
-
-    The ledger is a sibling collection, not a child of the conversation, so the
-    recursive child sweep in :func:`delete_conversation` never reaches it. A
-    failure is raised, not swallowed: a deletion that reports success must not
-    leave the user-owned row behind until its TTL. The delete is idempotent, so
-    the caller's retry completes it.
-    """
+    """Idempotently delete both sibling stores. Propagate failures so the caller retries."""
     db.collection('users').document(uid).collection('pipeline_ledger').document(conversation_id).delete()
     recording_facts.delete_for_conversation(uid, conversation_id, firestore_client=db)
 

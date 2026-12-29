@@ -2812,15 +2812,14 @@ def delete_conversation(
             # The delete on record covered less than this one does.
             wider = deleted and cascade and wider_delete.adds(uid, conversation_id, everything)
             asked_again = asked_again or (wider and observed_row is None)
+            already_deleted = deleted and observed_row is None and not asked_again
+            if already_deleted:
+                recording_facts.delete_for_conversation(uid, conversation_id)
         except Exception as error:
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
             ) from error
-        if (deleted and observed_row is None and not asked_again) or (
-            observed_row and observed_row.get('sync_merged_into')
-        ):
-            if deleted and observed_row is None:
-                recording_facts.delete_for_conversation(uid, conversation_id)
+        if already_deleted or (observed_row and observed_row.get('sync_merged_into')):
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
 
     try:

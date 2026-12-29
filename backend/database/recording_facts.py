@@ -39,6 +39,11 @@ def summary(transaction, conversation_ref, stages) -> None:
         emit(transaction, conversation_ref, 'silent')
 
 
+def landed(transaction, conversation_ref, notes_outputs, native_silent_finish) -> None:
+    if notes_outputs or native_silent_finish:
+        emit(transaction, conversation_ref, 'words_saved' if notes_outputs else 'silent')
+
+
 def project(transaction, conversation_ref, row) -> None:
     if not enabled() or row.get('deleted') or row.get('discarded'):
         return

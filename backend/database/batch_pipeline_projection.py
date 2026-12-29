@@ -14,8 +14,7 @@ from math import isfinite
 from time import time
 from typing import Any
 
-from database import recording_facts
-from database import archive_links, batch_pipeline_queue_flow as flow
+from database import archive_links, batch_pipeline_queue_flow as flow, recording_facts
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
@@ -1605,15 +1604,11 @@ class ProjectionStore:
                 and landed_row.get('record_sealed_at') == sealed_at
                 and landed_row.get(capture_end.UNITS_LANDED_FIELD) != sealed_at
             ):
-                # Every unit of this seal landed, committed with the sibling completion: the durable proof the v3
-                # successor hold releases on (database/conversations_v3._capture_landed); the ledger's transcribed,
-                # written after this commit, is best-effort. Last in the transaction: the row was read above.
+                # Commit v3's successor proof with the final unit. The later ledger write is best effort.
                 recording = self.client.collection('users').document(binding.owner_id).collection('conversations')
-                transaction.update(recording.document(cid), {capture_end.UNITS_LANDED_FIELD: sealed_at})
-                if notes_outputs or native_silent_finish:
-                    recording_facts.emit(
-                        transaction, recording.document(cid), 'words_saved' if notes_outputs else 'silent'
-                    )
+                ref = recording.document(cid)
+                transaction.update(ref, {capture_end.UNITS_LANDED_FIELD: sealed_at})
+                recording_facts.landed(transaction, ref, notes_outputs, native_silent_finish)
                 landed = True
             return result, True, captured_seconds
 
