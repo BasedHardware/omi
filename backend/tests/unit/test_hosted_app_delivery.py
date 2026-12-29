@@ -10,7 +10,7 @@ from prometheus_client import REGISTRY
 
 from utils import app_integrations as apps, webhook_delivery
 
-URL = 'https://93.184.216.34/hook'  # A public literal needs no DNS lookup.
+URL = 'https://app.example/hook'
 
 
 @pytest.fixture
@@ -32,6 +32,7 @@ def delivery(monkeypatch):
     monkeypatch.setattr(apps, 'is_app_webhook_disabled', lambda app_id: False)
     monkeypatch.setattr(apps, 'as_sent', lambda *a, **kw: conversation)
     monkeypatch.setattr(apps, '_delivery_payload', lambda conv: {})
+    monkeypatch.setattr(apps, 'safe_request_target', lambda url: (url, {'headers': {}, 'extensions': {}}))
     monkeypatch.setattr(apps, 'get_webhook_client', lambda: client)
     monkeypatch.setattr(apps, 'get_webhook_circuit_breaker', lambda url: cb)
     monkeypatch.setattr(apps, 'get_webhook_semaphore', lambda: slot)
