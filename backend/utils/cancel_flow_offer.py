@@ -24,6 +24,10 @@ either is never offered again, and neither is one with a refunded or disputed ch
 live coupon ``COUPON_ID`` (US$70.91 off once) on the US$269.91 yearly price; any other amount refuses
 the offer, so the price shown is the price charged. Writes are serialized per customer and carry fixed
 idempotency keys, the same scheme as ``utils.retention_offer``.
+
+A second rule, ``EXTEND_FLAG_KEY`` (product/experiments/cancel-trial-extension.md), decides first. It gives any
+trial canceller, whatever the reason, a longer trial counted from its start: 7 days become 30, 30 become 45.
+Its arm names are its own, so an app build without its screen shows and records nothing.
 """
 
 from __future__ import annotations
@@ -50,11 +54,20 @@ CONTROL = 'control'
 OFFER = 'offer'
 ARMS = (CONTROL, OFFER)
 
+EXTEND_FLAG_KEY = 'cancel-trial-extension'
+EXTEND_ARM_HASH_KEY = 'cancel-trial-extension-arm'
+EXTEND_CONTROL = 'extend_control'
+EXTEND_OFFER = 'extend_offer'
+EXTEND_CONTROL_SHARE = 0.1
+
 # What the ``offer`` arm shows.
 TRIAL_EXTENSION = 'trial_extension'
 FIRST_YEAR = 'first_year_199'  # yearly trial or paid yearly: the coming year at US$199
 SWITCH_TO_YEARLY = 'yearly_first_year_199'  # monthly trial: switch to yearly, first year at US$199
 OFFERS = (TRIAL_EXTENSION, FIRST_YEAR, SWITCH_TO_YEARLY)
+# Trial length in days -> (offer, new length), both counted from the trial's start.
+TRIAL_TOTALS = {7: ('trial_to_30', 30), 30: ('trial_to_45', 45)}
+EXTEND_OFFERS = tuple(offer for offer, _ in TRIAL_TOTALS.values())
 
 # Test 1 (trial only on yearly) stores its arm on the user document; any stored arm keeps a reader out.
 TRIAL_TERMS_TEST_FIELD = 'trial_terms'
@@ -92,6 +105,7 @@ class Decision:
     arm: Optional[str] = None
     reason: Optional[str] = None
     terms: Optional[Terms] = None
+    experiment: str = OFFER_FLAG_KEY
 
 
 def _get(obj: Any, key: str, default: Any = None) -> Any:
@@ -106,6 +120,10 @@ def arm_for(uid: str) -> str:
     """``control`` or ``offer``, half each, from a hash of the uid alone."""
     index = int(omi_flags.rollout_hash(ARM_HASH_KEY, uid) * len(ARMS))
     return ARMS[min(index, len(ARMS) - 1)]
+
+
+def extend_arm_for(uid: str) -> str:
+    return EXTEND_CONTROL if omi_flags.rollout_hash(EXTEND_ARM_HASH_KEY, uid) < EXTEND_CONTROL_SHARE else EXTEND_OFFER
 
 
 def exclusive_with(payload: Optional[str]) -> Optional[tuple[str, ...]]:
@@ -202,6 +220,7 @@ def evaluate(
     coupon: Callable[[], Any],
     yearly_price: Callable[[str], Any],
     now: Optional[int] = None,
+    extend: bool = False,
 ) -> tuple[Optional[Terms], str]:
     """The offer this subscription would get, or (None, why not). Stripe lookups run only as needed."""
     now = int(now if now is not None else time.time())
@@ -232,7 +251,14 @@ def evaluate(
     group = _group(sub, now)
     if group is None:
         return None, 'not_offered'
-    offer = _offer_for(group, reason)
+    total_days = 0
+    if extend:
+        length = int(_get(sub, 'trial_end') or 0) - int(_get(sub, 'trial_start') or 0)
+        offer, total_days = TRIAL_TOTALS.get(round(length / 86400), (None, 0))
+        if group == 'paid_yearly':
+            offer = None
+    else:
+        offer = _offer_for(group, reason)
     if offer is None:
         return None, 'no_offer'
     price = _get(items[0], 'price')
@@ -250,6 +276,22 @@ def evaluate(
         return None, refusal
 
     trial_end = int(_get(sub, 'trial_end') or 0)
+    if extend:
+        renewal = int(_get(price, 'unit_amount') or 0)
+        new_end = int(_get(sub, 'trial_start')) + total_days * 86400
+        if renewal <= 0 or new_end <= trial_end:
+            return None, 'not_offered'
+        return (
+            Terms(
+                offer=offer,
+                group=group,
+                trial_end=new_end,
+                extension_days=round((new_end - trial_end) / 86400),
+                renewal_amount=renewal,
+                charge_date=new_end,
+            ),
+            'eligible',
+        )
     if offer == TRIAL_EXTENSION:
         new_end = trial_end + EXTENSION_DAYS * 86400
         return Terms(offer=offer, group=group, trial_end=new_end, extension_days=EXTENSION_DAYS), 'eligible'
@@ -299,11 +341,16 @@ def decide(
     reason: Optional[str],
     *,
     resolve: Callable[[str, str], Optional[omi_flags.Resolved]],
-    terms: Callable[[], tuple[Optional[Terms], str]],
+    terms: Callable[..., tuple[Optional[Terms], str]],
     paywall_tests: Callable[[], Optional[dict]],
 ) -> Decision:
-    """Whether this reader is in the test and in which arm. ``paywall_tests`` (the stored onboarding test arms)
-    and ``terms`` (Stripe) run only when the rule enrolls the reader."""
+    """Whether this reader is in a test and in which arm. ``paywall_tests`` (the stored onboarding test arms)
+    and ``terms`` (Stripe) run only when a rule enrolls the reader."""
+    extend_rule = resolve(EXTEND_FLAG_KEY, uid)
+    if extend_rule is not None and extend_rule.enabled:
+        extend_terms, why = terms(extend=True)
+        arm = extend_arm_for(uid) if extend_terms is not None else None
+        return Decision(arm=arm, reason=why, terms=extend_terms, experiment=EXTEND_FLAG_KEY)
     rule = resolve(OFFER_FLAG_KEY, uid)
     if rule is None or not rule.enabled:
         return Decision(reason='not_enrolled')
@@ -347,13 +394,15 @@ def _lookups() -> dict:
     return {'charges': stripe.Charge.list, 'coupon': coupon, 'yearly_price': stripe.Price.retrieve}
 
 
-def terms_for(subscription_id: Optional[str], reason: Optional[str]) -> tuple[Optional[Terms], str]:
+def terms_for(
+    subscription_id: Optional[str], reason: Optional[str], extend: bool = False
+) -> tuple[Optional[Terms], str]:
     """Never raises: a Stripe failure keeps the reader out of the test (today's screen)."""
     if not subscription_id:
         return None, 'no_subscription'
     try:
         sub, customer = offer_redemption.retrieve_subscription(subscription_id)
-        return evaluate(sub, customer, reason, **_lookups())
+        return evaluate(sub, customer, reason, **_lookups(), extend=extend)
     except Exception as exc:  # noqa: BLE001 - the offer is optional
         logger.warning('cancel flow offer lookup failed: %s', type(exc).__name__)
         return None, 'unavailable'
@@ -361,6 +410,13 @@ def terms_for(subscription_id: Optional[str], reason: Optional[str]) -> tuple[Op
 
 def apply_params(sub: Any, terms: Terms) -> dict:
     """The one Stripe write for this offer. Never charges now: every change bills at the next invoice."""
+    if terms.offer in EXTEND_OFFERS:
+        # Leaves cancel_at_period_end alone: a cancellation made meanwhile stays the reader's.
+        return {
+            'metadata': {offer_redemption.CANCEL_APPLIED: terms.offer},
+            'trial_end': terms.trial_end,
+            'proration_behavior': 'none',
+        }
     params: dict = {'cancel_at_period_end': False, 'metadata': {offer_redemption.CANCEL_APPLIED: terms.offer}}
     if terms.offer == TRIAL_EXTENSION:
         params.update(trial_end=terms.trial_end, proration_behavior='none')
@@ -410,6 +466,8 @@ def accept(
                 offer_redemption.STAY_CLAIM
             ):
                 raise ValueError('already_used')
+            if applied in EXTEND_OFFERS:
+                return Terms(offer=applied)
             # Switching to yearly changes the cohort. Match the stored offer, never re-price the changed plan.
             requested = (FIRST_YEAR, SWITCH_TO_YEARLY) if reason == TOO_EXPENSIVE else (TRIAL_EXTENSION,)
             if applied not in requested:
@@ -419,11 +477,11 @@ def accept(
             uid,
             reason,
             resolve=resolve,
-            terms=lambda: evaluate(sub, customer, reason, **_lookups()),
+            terms=lambda extend=False: evaluate(sub, customer, reason, **_lookups(), extend=extend),
             paywall_tests=paywall_tests,
         )
-        if decision.arm != OFFER or decision.terms is None:
-            raise ValueError('control' if decision.arm == CONTROL else decision.reason)
+        if decision.arm not in (OFFER, EXTEND_OFFER) or decision.terms is None:
+            raise ValueError('control' if decision.arm in (CONTROL, EXTEND_CONTROL) else decision.reason)
         terms = decision.terms
         offer_redemption.hold_lock(customer_id, token)
         offer_redemption.claim(customer_id, subscription_id, offer_redemption.CANCEL_CLAIM)
