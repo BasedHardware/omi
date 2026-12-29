@@ -28,6 +28,7 @@ from models.frame_request import (
     FrameRequestState,
 )
 from utils.observability.queue_flow import record_queue_rows
+from utils.retrieval.frame_request_storage import PERMANENT_STORAGE_PREFIX
 from utils.retrieval.frame_request_policy import (
     FRAME_REQUEST_MAX_BATCH,
     FRAME_REQUEST_MAX_BYTES_PER_DEVICE,
@@ -45,6 +46,7 @@ USERS_COLLECTION = "users"
 FRAME_REQUESTS_COLLECTION = "frame_requests"
 FRAME_UPLOAD_ORPHANS_COLLECTION = "frame_upload_orphans"
 FRAME_DELETION_OUTBOX_COLLECTION = "frame_deletion_outbox"
+CONVERSATION_DELETION_TOMBSTONES_COLLECTION = "deleted_conversations"
 
 
 class FrameRequestQuotaExceeded(ValueError):
@@ -244,6 +246,16 @@ def attach_frame_request_to_conversation(
             return _request_data(request)
         if request.state != FrameRequestState.uploaded or not request.storage_id:
             raise ValueError("only uploaded frame requests may be promoted")
+
+        deletion_tombstone = (
+            client.collection(USERS_COLLECTION)
+            .document(uid.strip())
+            .collection(CONVERSATION_DELETION_TOMBSTONES_COLLECTION)
+            .document(conversation_id)
+            .get(transaction=transaction)
+        )
+        if deletion_tombstone.exists:
+            raise KeyError("conversation not found")
 
         conversation_snapshot = conversation_ref.get(transaction=transaction)
         conversation_data = conversation_snapshot.to_dict() if conversation_snapshot.exists else None
@@ -922,7 +934,13 @@ def list_all_frame_request_storage_ids(
     page_size: int = 500,
     max_pages: int = 1000,
 ) -> list[str]:
-    """Exhaustively enumerate opaque storage IDs with a truncation fence."""
+    """Enumerate request objects, including an in-flight promotion target.
+
+    Conversation-scoped deletion also includes the deterministic permanent
+    destination for uploaded rows. A promotion can have copied that object
+    before its attach transaction commits, while the request row still names
+    only the temporary source.
+    """
 
     if not 1 <= page_size <= 10000 or not 1 <= max_pages <= 10000:
         raise ValueError("invalid frame-request storage page bounds")
@@ -939,9 +957,14 @@ def list_all_frame_request_storage_ids(
             query = query.start_after(last_snapshot)
         rows = list(query.stream())
         for snapshot in rows:
-            value = (snapshot.to_dict() or {}).get("storage_id")
+            data = snapshot.to_dict() or {}
+            value = data.get("storage_id")
             if isinstance(value, str) and value.strip() and "/" not in value and "\\" not in value:
                 result.append(value.strip())
+            if conversation_id is not None and data.get("state") == FrameRequestState.uploaded.value:
+                request_id = str(getattr(snapshot, "id", "") or "").strip()
+                if request_id and "/" not in request_id and "\\" not in request_id:
+                    result.append(f"{PERMANENT_STORAGE_PREFIX}{request_id.removeprefix('frame-')}")
         if len(rows) < page_size:
             return result
         last_snapshot = rows[-1]

@@ -215,7 +215,14 @@ class _FakeSnapshot:
         return self._data
 
 
-def test_attach_frame_request_rejects_soft_deleted_conversation_tombstone():
+@pytest.mark.parametrize(
+    ("conversation_data", "deletion_tombstone_exists"),
+    [
+        ({"id": "conversation-1", "deleted": True}, False),
+        ({"id": "conversation-1", "deleted": False}, True),
+    ],
+)
+def test_attach_frame_request_rejects_soft_deleted_conversation_tombstone(conversation_data, deletion_tombstone_exists):
     uid = "user-1"
     request_id = "frame-1"
     device_id = "desktop-1"
@@ -250,16 +257,24 @@ def test_attach_frame_request_rejects_soft_deleted_conversation_tombstone():
         path=f"users/{uid}/frame_requests/{request_id}",
     )
     conv_snap = _FakeSnapshot(
-        {"id": conversation_id, "deleted": True, "data_protection_level": "standard"},
+        {**conversation_data, "data_protection_level": "standard"},
         exists=True,
         doc_id=conversation_id,
         path=f"users/{uid}/conversations/{conversation_id}",
+    )
+    tombstone_snap = _FakeSnapshot(
+        {},
+        exists=deletion_tombstone_exists,
+        doc_id=conversation_id,
+        path=f"users/{uid}/deleted_conversations/{conversation_id}",
     )
 
     req_doc = MagicMock()
     req_doc.get.return_value = req_snap
     conv_doc = MagicMock()
     conv_doc.get.return_value = conv_snap
+    tombstone_doc = MagicMock()
+    tombstone_doc.get.return_value = tombstone_snap
 
     user_doc = MagicMock()
 
@@ -268,6 +283,8 @@ def test_attach_frame_request_rejects_soft_deleted_conversation_tombstone():
             return MagicMock(document=lambda _id: req_doc)
         if name == "conversations":
             return MagicMock(document=lambda _id: conv_doc)
+        if name == "deleted_conversations":
+            return MagicMock(document=lambda _id: tombstone_doc)
         return MagicMock()
 
     user_doc.collection.side_effect = user_doc_collection
@@ -291,11 +308,19 @@ def test_attach_frame_request_rejects_soft_deleted_conversation_tombstone():
 @pytest.mark.asyncio
 async def test_promote_frame_request_maps_tombstone_rejection_to_404(monkeypatch):
     request = _request(FrameRequestState.uploaded)
+    deleted = []
+    acknowledged = []
     monkeypatch.setattr(frame_requests, "_authorize", _allow)
     monkeypatch.setattr(frame_requests, "get_frame_request", lambda uid, request_id: request)
     monkeypatch.setattr(frame_requests, "reserve_frame_promotion_copy", lambda *args: None)
     monkeypatch.setattr(frame_requests, "reserve_frame_storage_cleanup", lambda *args: None)
     monkeypatch.setattr(frame_requests, "copy_frame_request_pixels_to_permanent", lambda *args: None)
+    monkeypatch.setattr(frame_requests, "delete_frame_request_pixels", lambda uid, sid: deleted.append((uid, sid)))
+    monkeypatch.setattr(
+        frame_requests,
+        "acknowledge_frame_storage_cleanup",
+        lambda uid, sid: acknowledged.append((uid, sid)),
+    )
 
     def attach_tombstone_fail(*args, **kwargs):
         raise KeyError("conversation not found")
@@ -310,3 +335,5 @@ async def test_promote_frame_request_maps_tombstone_rejection_to_404(monkeypatch
         )
     assert exc.value.status_code == 404
     assert exc.value.detail == "frame_request_not_found"
+    assert deleted == [("user-1", "permanent-1")]
+    assert acknowledged == [("user-1", "permanent-1")]

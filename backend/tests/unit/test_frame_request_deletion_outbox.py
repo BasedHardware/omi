@@ -74,3 +74,15 @@ def test_duplicate_frame_ack_emits_only_one_drain(monkeypatch):
     for _ in range(2):
         frame_requests.acknowledge_conversation_frame_deletion('u', 'c', 's', firestore_client=client)
     assert seen == [('frame_deletion_outbox', 'done')]
+
+
+def test_conversation_frame_inventory_includes_uncommitted_promotion_destination():
+    client = _Client()
+    requests = client.collection('users').document('u').collection('frame_requests')
+    requests.document('frame-abc').set({'state': 'uploaded', 'storage_id': 'temporary-abc'})
+
+    assert frame_requests.list_all_frame_request_storage_ids('u', conversation_id='c', firestore_client=client) == [
+        'temporary-abc',
+        'permanent-abc',
+    ]
+    assert frame_requests.list_all_frame_request_storage_ids('u', firestore_client=client) == ['temporary-abc']

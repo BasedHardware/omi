@@ -75,16 +75,19 @@ def delete_conversation_and_frame_evidence(
         raise object_lake.LakeFetchError('Lake conversation inventory unavailable') from None
     source_ids = [sid for sid in (conversation.get("sync_merged_from") or []) if sid != conversation_id]
     lake_wipe.purge_conversation_lake_objects(uid, conversation_id, source_ids)
+    # Drain frame objects while the conversation and request rows are still
+    # present. A storage failure leaves both the outbox and a retryable delete
+    # request instead of removing the only request-path consumer.
+    for storage_id in storage_ids:
+        try:
+            delete_frame_request_pixels_for_user(uid, [storage_id])
+            frame_requests_db.acknowledge_conversation_frame_deletion(uid, conversation_id, storage_id)
+        except Exception as error:
+            raise object_lake.LakeFetchError("Frame evidence storage deletion is unavailable") from error
     if default_deleter is not None:
         default_deleter(uid, conversation_id, conversation_row=conversation)
     else:
         deleter(uid, conversation_id)
-    for storage_id in storage_ids:
-        try:
-            delete_frame_request_pixels_for_user(uid, [storage_id])
-        except Exception:
-            continue
-        frame_requests_db.acknowledge_conversation_frame_deletion(uid, conversation_id, storage_id)
     frame_requests_db.delete_frame_requests_for_conversation(uid, conversation_id)
 
 

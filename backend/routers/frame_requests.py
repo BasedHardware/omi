@@ -534,16 +534,28 @@ async def promote_frame_request(
         # The frame row, photo metadata, and one-keyframe invariant are one
         # Firestore transaction. This makes concurrent promotion idempotent:
         # one caller wins and the retry observes the committed attached row.
-        frame_request = await run_blocking(
-            db_executor,
-            attach_frame_request_to_conversation,
-            uid,
-            request_id,
-            device_id=promotion.device_id,
-            account_generation=promotion.account_generation,
-            conversation_id=promotion.conversation_id,
-            permanent_storage_id=permanent_storage_id,
-        )
+        try:
+            frame_request = await run_blocking(
+                db_executor,
+                attach_frame_request_to_conversation,
+                uid,
+                request_id,
+                device_id=promotion.device_id,
+                account_generation=promotion.account_generation,
+                conversation_id=promotion.conversation_id,
+                permanent_storage_id=permanent_storage_id,
+            )
+        except (KeyError, ValueError):
+            # These are definitive rejections, unlike an ambiguous transaction
+            # transport error. Do not leave the already-copied permanent object
+            # behind when its conversation is gone or cannot accept the frame.
+            try:
+                await run_blocking(storage_executor, delete_frame_request_pixels, uid, permanent_storage_id)
+            except Exception:
+                pass
+            else:
+                await run_blocking(db_executor, acknowledge_frame_storage_cleanup, uid, permanent_storage_id)
+            raise
         # The attached row now references the permanent object. Temporary
         # deletion is idempotent; a failure is retried by its durable receipt.
         try:

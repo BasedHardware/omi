@@ -32,13 +32,16 @@ There is no scheduled retention worker: the `frame-request-retention-hourly`
 Scheduler target, the `frame-request-retention-job` Cloud Run job, and the
 maintenance service that drove deletion retries were removed on 2026-12-10
 (SCA-7990) because prod never provisioned the bucket or job and the projected
-full-scan cost exceeded the Firestore read budget. Deletion-retry receipts
-written to `frame_deletion_outbox` and `frame_upload_orphans` now drain only
-through account deletion, which enumerates all queue pages, deletion outbox
-entries, and photo subcollections before deleting opaque objects. Conversation
-deletion persists an object-deletion outbox before deleting conversation
-metadata, so an external storage failure remains recoverable. An attached
-permanent object is never selected by temporary-request cleanup.
+full-scan cost exceeded the Firestore read budget. Promotion retries use the
+request ID's deterministic permanent object name and clear a copied object on
+definitive attach rejection. Conversation deletion includes that destination
+for uploaded rows, persists its deletion outbox, and drains the objects before
+removing conversation metadata. A storage failure returns a retryable error
+while the conversation and its request rows remain available for the same
+delete request to resume. Account deletion remains the exhaustive fallback: it
+enumerates all queue pages, deletion outbox entries, and photo subcollections
+before deleting opaque objects. An attached permanent object is never selected
+by temporary-request cleanup.
 
 Deployment evidence must include both exact bucket names, the permanent
 bucket's absence of an object-expiration lifecycle rule, the temporary bucket's
