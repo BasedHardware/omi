@@ -1484,12 +1484,18 @@ async def test_tail_retries_pick_up_raw_pack_sample_rate_correction(monkeypatch,
     assert pending.get('record_tail_refusals') == (3 if metadata_reuse == 'on' else None)
     pack.metadata['sample_rate'] = '16000'
     pack.metageneration += 1
-    monkeypatch.setattr(live, '_native_record_cohort_contains', AsyncMock(return_value=True))
-    route = AsyncMock(return_value={'outcome': 'go'})
-    monkeypatch.setattr(live.go_native_record, 'route', route)
-    assert await live.admit_recording(store, pending, now=now) == {'outcome': 'go'}
+
+    class TailValidated(Exception):
+        pass
+
+    def check_tail(units, finish):
+        assert units[-1][:2] == (100.0, 2.0)
+        raise TailValidated
+
+    monkeypatch.setattr(live, 'validate_record_tail', check_tail)
+    with pytest.raises(TailValidated):
+        await live.admit_recording(store, pending, now=now)
     assert pack.download_as_bytes.call_count == 4
-    assert route.await_args.args[3][0][:2] == (100.0, 2.0)
 
 
 async def test_unchanged_tail_refusal_skips_download_until_inputs_change_or_rollback(monkeypatch, tail_recording):

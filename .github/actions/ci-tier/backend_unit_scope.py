@@ -44,7 +44,6 @@ EMULATOR_PROOF_PATHS = (
     "backend/models/product_memory.py",
     "backend/scripts/*_emulator_test.py",
     "backend/tests/integration/test_record_custody_append_emulator.py",
-    "backend/tests/unit/test_record_seal_nojob_emulator.py",
     "backend/testing/lifecycle_properties/**",
     "backend/testing/lifecycle_sim/**",
     "backend/scripts/run-emulator-proofs.sh",

@@ -9,7 +9,6 @@ from unittest.mock import patch
 import pytest
 
 from utils.batch_pipeline import record_producer_proof as proof_module
-from utils.batch_pipeline import record_seal_sweeper as sweeper_module
 
 ROOT = Path(__file__).resolve().parents[3]
 BACKEND = ROOT / 'backend'
@@ -37,7 +36,6 @@ def _lease_off(monkeypatch):
     # run_probe pins the mode itself; monkeypatch restores the process env afterwards.
     monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'off')
     monkeypatch.setenv('ENCRYPTION_SECRET', 'producer-proof-probe-test-key-0000000')
-    monkeypatch.delenv('RECORD_PRODUCER_PROOF_COVERAGE', raising=False)
 
 
 _STATIC = []
@@ -87,7 +85,11 @@ def test_probe_fails_always_dead_fixture(monkeypatch):
 
 def test_probe_fails_pusher_only_reader_fixture(monkeypatch):
     # The reader ignores the coverage key and keeps today's pusher-only LIST.
-    monkeypatch.setattr(sweeper_module, 'producer_proof_coverage', lambda: proof_module.DEFAULT_COVERAGE)
+    monkeypatch.setattr(
+        proof_module,
+        'pod_list_path',
+        lambda _: '/api/v1/namespaces/prod-omi-backend/pods?labelSelector=app.kubernetes.io/name=pusher',
+    )
     result = _run()
     assert result['static']['dual_selector'] is False
     assert {'R1', 'R2', 'R4'} <= _mismatched(result)

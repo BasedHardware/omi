@@ -463,9 +463,8 @@ def entries():
                 f'utils.conversations.v3.service.{phase}',
                 base={'client': CLIENT, 'now': FROZEN_NOW, 'users': set()},
                 neutrals={'attempted': (None, 'shared owner allowance only limits the number of pages')},
-                setup=_full_sweep_probe if phase == '_sweep_stale_owners' else None,
             )
-            for phase in ('_sweep_stale_owners', '_sweep_processing')
+            for phase in ('_sweep_processing',)
         ),
         DriverEntry('utils.conversations.v3.service._sweep_audio_purges', base={'client': CLIENT, 'now': FROZEN_NOW}),
         DriverEntry('utils.conversations.v3.unopened.has_agent_credentials', base={'uid': SHAPE_UID}),

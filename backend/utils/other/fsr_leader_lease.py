@@ -488,8 +488,6 @@ def release_loop_leases(*, clear_tick: bool = False) -> None:
 _LOOPS = (
     'reconcile_pending_deletion_wipes',
     'reconcile_listen_finalization_jobs',
-    'reconcile_stale_processing_conversations',
-    'reconcile_stale_in_progress_conversations',
     'reconcile_abandoned_byok_finalization_jobs',
     'reconcile_conversation_batch_purges',
     'reconcile_go_paid_releases',

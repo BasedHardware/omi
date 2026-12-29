@@ -2,7 +2,8 @@
 """Bounded parallel saves sharing one pod budget. Only workerd decides when a claim can be retried."""
 
 from concurrent.futures import FIRST_COMPLETED, wait
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+import logging
 from contextvars import Context
 import os
 from pathlib import Path
@@ -22,9 +23,30 @@ from prometheus_client import Counter, Gauge, start_http_server
 
 from utils.batch_pipeline import audio_saver_budget, go_session, go_session_audio
 from utils.batch_pipeline.audio_saver_budget import Budget
-from utils.batch_pipeline.record_seal_cluster_repair import silent_dependencies
 from utils.executors import MonitoredThreadPoolExecutor
 from utils.other import storage
+
+
+@contextmanager
+def silent_dependencies():
+    """Also suppress native SDK output; never store provider errors or inputs."""
+    logging.disable(logging.CRITICAL)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    saved = [os.dup(1), os.dup(2)]
+    try:
+        with open(os.devnull, 'wb') as sink:
+            os.dup2(sink.fileno(), 1)
+            os.dup2(sink.fileno(), 2)
+        yield
+    finally:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.dup2(saved[0], 1)
+        os.dup2(saved[1], 2)
+        for fd in saved:
+            os.close(fd)
+
 
 SPENT = Counter(
     'omi_go_audio_saver_spent_usd', 'Estimated Google Cloud cost of playback saves, at list prices.', ['kind']

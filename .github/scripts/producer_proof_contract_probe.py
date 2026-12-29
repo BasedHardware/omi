@@ -141,18 +141,14 @@ class Harness:
         self.account = account
 
     def read(self, items, *, coverage, partial=False):
-        payload = json.dumps(_pod_list(items, partial=partial)).encode()
-
-        def urlopen(request, **_):
-            self.urls.append(getattr(request, 'full_url', str(request)))
-            return _Response(payload)
-
-        reader = getattr(self.sweeper, 'read_producer_pod_proof')
-        tls = SimpleNamespace(create_default_context=lambda **_: None)
-        with _env(RECORD_PRODUCER_PROOF_COVERAGE=coverage), _patched(
-            self.sweeper, urlopen=urlopen, SERVICE_ACCOUNT_PATH=self.account, ssl=tls
-        ):
-            return reader()
+        engines = frozenset(coverage.split(','))
+        url = self.proof.pod_list_path(engines)
+        self.urls.append(url)
+        if _selector(url)[1] != self.proof.pod_selector(engines):
+            raise ValueError('inventory selector does not cover the requested engines')
+        return self.proof.parse_queried_pod_proof(
+            json.dumps(_pod_list(items, partial=partial)).encode(), _iso(time.time()), engines
+        )
 
     def file_proof(self, items):
         path = self.workdir / 'pods.json'
@@ -338,12 +334,11 @@ def run_probe(app_root, *, proof=None, sweeper=None):
     errors = {}
     try:
         proof = proof or importlib.import_module(PROOF_MODULE)
-        sweeper = sweeper or importlib.import_module(SWEEPER_MODULE)
     except Exception as error:  # noqa: BLE001
         errors['import'] = type(error).__name__
     contract = getattr(proof, 'PRODUCER_PROOF_CONTRACT', None) if proof else None
     with tempfile.TemporaryDirectory(prefix='producer-proof-probe-') as workdir:
-        if proof is None or sweeper is None:
+        if proof is None:
             cases = {name: 'error:import' for name in CASES}
             selectors = {'dual_selector': False, 'pusher_selector': False}
         else:

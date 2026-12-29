@@ -31,7 +31,6 @@ from utils.other.audio_frame_table import FRAME_SCHEMA
 from utils.other.gcs_read_reuse import ReadMemo
 from utils.other.audio_outbox import commit_capture, commit_pcm_window
 from utils.other.raw_audio import CapturePack, _get_opuslib
-from utils.batch_pipeline import record_orphan_repair as repair
 from tests.unit.test_batch_pipeline_invalid_manifest_hold import serve
 from tests.unit.test_batch_pipeline_quarantine_recovery import row, setup  # noqa: F401
 from tests.unit.test_audio_durable_outbox import remote  # noqa: F401
@@ -361,21 +360,6 @@ def test_decode_returns_captured_samples_without_shifting_the_clock(remote, monk
     ]
 
 
-def test_retained_proof_counts_audio_seconds_without_gap_time(remote, monkeypatch, native_opus):
-    wire(remote, monkeypatch)
-    build_pack(remote, gapped_frames())
-    monkeypatch.setattr(repair, 'privacy_read', lambda *args, **kwargs: None)
-    store = SimpleNamespace(run=lambda fn: fn(None))
-    artifacts = SimpleNamespace(key_for_owner=lambda uid: b'x' * 32)
-    proof = repair.retained_proof(store, UID, CID, 1, client(remote), artifacts)
-    # 800 captured samples = 0.05 s of audio; the 3 s gap is not audio.
-    assert proof['audio_seconds'] == pytest.approx(0.05)
-    # The unit still spans the gap, because that silence is what STT is billed.
-    assert proof['stt_seconds'] == pytest.approx(3.03)
-    assert proof['start'] == pytest.approx(1000.0)
-    assert proof['end'] == pytest.approx(1003.03)
-
-
 def test_materialized_unit_places_audio_at_its_capture_position(remote, monkeypatch, native_opus):
     wire(remote, monkeypatch)
     receipt, _, _, packets = build_pack(remote, gapped_frames())
@@ -482,23 +466,6 @@ def test_retained_zero_sample_frame_is_kept_but_contributes_no_audio(remote, mon
     # runs stay separate rather than being closed into one continuous span.
     assert [(p['timestamp'], p['span']['samples']) for p in packs] == [(1000.0, 320), (1000.04, 320)]
     assert raw_audio_read.read_pack(remote, receipt.path, UID) == decode_packets(packets)
-
-
-def test_retained_proof_reads_a_pack_with_a_zero_sample_frame(remote, monkeypatch, native_opus):
-    wire(remote, monkeypatch)
-    frames = [(1000.0, tone(320, 1)), (1000.02, b''), (1000.04, tone(320, 2))]
-    build_pack(remote, frames)
-    monkeypatch.setattr(repair, 'privacy_read', lambda *args, **kwargs: None)
-    store = SimpleNamespace(run=lambda fn: fn(None))
-    artifacts = SimpleNamespace(key_for_owner=lambda uid: b'x' * 32)
-    # The proof reads through read_reference, not read_pack: the retained
-    # zero-sample packet is not decodable, so the manifest frames must drive it.
-    proof = repair.retained_proof(store, UID, CID, 1, client(remote), artifacts)
-    assert proof['audio_seconds'] == pytest.approx(0.04)
-    # The unit still spans the 20 ms gap between the two captured runs.
-    assert proof['stt_seconds'] == pytest.approx(0.06)
-    assert proof['start'] == pytest.approx(1000.0)
-    assert proof['end'] == pytest.approx(1000.06)
 
 
 def test_kill_switch_restores_the_previous_skip(remote, monkeypatch, native_opus):

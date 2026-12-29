@@ -79,9 +79,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (has .Values.custody (list "off" "live")) -}}
 {{- fail "custody must be off or live" -}}
 {{- end -}}
-{{- if not (has .Values.recordProducerProofCoverage (list "pusher" "pusher,pushd")) -}}
-{{- fail "recordProducerProofCoverage must be \"pusher\" or \"pusher,pushd\"" -}}
-{{- end -}}
 {{- if eq .Values.custody "live" -}}
 {{- if or (ne .Values.mode "serve") (ne .Values.settings "live") -}}
 {{- fail "live custody needs mode=serve and settings=live" -}}
@@ -106,9 +103,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (regexMatch "^(100|[1-9]?[0-9])$" (toString .Values.regionalRawLivePercent)) -}}
 {{- fail "regionalRawLivePercent must be an integer from 0 to 100" -}}
 {{- end -}}
-{{- end -}}
-{{- if ne .Values.recordProducerProofCoverage "pusher,pushd" -}}
-{{- fail "live custody needs recordProducerProofCoverage=pusher,pushd, set only after record seal repair lists pushd pods" -}}
 {{- end -}}
 {{- /* cmd/pushd/adapters.go checkServeMemory: reserve 128 MiB, then 20 + 8 MiB per socket. */ -}}
 {{- $memory := toString .Values.resources.limits.memory -}}

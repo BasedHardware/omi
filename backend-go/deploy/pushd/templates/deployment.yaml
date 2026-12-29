@@ -97,7 +97,6 @@ spec:
                   key: RECORD_REPAIR_HOLD_MANIFEST_JSON
             {{- end }}
             - {name: OMI_ENV_STAGE, value: {{ .Values.environment | quote }}}
-            - {name: RECORD_PRODUCER_PROOF_COVERAGE, value: {{ .Values.recordProducerProofCoverage | quote }}}
             - {name: BUCKET_PRIVATE_CLOUD_SYNC, value: {{ .Values.privateCloudBucket | quote }}}
             - name: ENCRYPTION_SECRET
               valueFrom:

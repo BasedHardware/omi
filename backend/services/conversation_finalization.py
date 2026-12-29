@@ -9,23 +9,18 @@ presents its request-scoped keys.
 from __future__ import annotations
 
 from config.listen_finalization import durable_attempt_cap_enabled, replay_enabled
-from database import conversation_processing_recovery as processing_recovery
 
 import logging
 import os
 import time
-from datetime import datetime, timedelta, timezone
-from functools import partial
+from datetime import datetime
 from concurrent.futures import as_completed
 from typing import Any, Mapping
 
-from google.api_core.exceptions import InvalidArgument
 from prometheus_client import Counter, Gauge
 
 from database import conversation_finalization_jobs as jobs_db
 from database import conversation_quiet_checks as quiet_checks_db
-from database._client import is_document_size_limit_error
-from services.conversation_selfheal import STALE_AFTER, run_selfheal_tick
 from utils.conversations import quiet_finalization
 from utils.executors import quiet_replay_executor, submit_with_context
 from utils.cloud_tasks import (
@@ -35,7 +30,6 @@ from utils.cloud_tasks import (
     is_listen_finalization_tasks_configured,
 )
 from utils.metrics import (
-    CONVERSATION_ORPHANED_UNFINALIZED,
     FINALIZATION_DEAD_LETTER_CAUSES,
     LISTEN_FINALIZATION_BYOK_ABANDONMENTS_TOTAL,
     LISTEN_FINALIZATION_BYOK_SESSION_ABANDONED_TOTAL,
@@ -48,7 +42,6 @@ from utils.metrics import (
     LISTEN_FINALIZATION_OLDEST_DEAD_LETTER_AGE_SECONDS,
     LISTEN_FINALIZATION_SUMMARY_LAST_SUCCESS_TIMESTAMP_SECONDS,
     LISTEN_FINALIZATION_RETRIES_TOTAL,
-    LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL,
     OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL,
     OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL,
     register_listen_finalization_summary_metrics,
@@ -122,71 +115,6 @@ SMART_MERGE_INCOMPLETE_CODES = frozenset(
         'flatten_cleanup_source_invalid',
     }
 )
-
-
-def _skip_capture_wedge(**_: Any) -> dict[str, int]:
-    """The API reconciler owns conversation GC, not user-notification nudges."""
-
-    return {'nudged': 0, 'undeliverable': 0, 'errors': 0}
-
-
-def reconcile_stale_in_progress_conversations(*, firestore_client: Any = None) -> dict[str, Any]:
-    """Admit stale content-bearing ``in_progress`` rows to durable finalization.
-
-    This is the always-on owner for the recovery primitive otherwise exposed by
-    the optional conversation-selfheal job. It deliberately reuses that
-    primitive's bounded scan, persisted CAS cursor, SERVER_RECOVERY admission
-    fences, per-tick cap, and next-tick verification. Capture-wedge notification
-    work remains owned by the dedicated job and is skipped here.
-    """
-
-    if not is_listen_finalization_dispatch_enabled():
-        return {'scanned': 0, 'enqueued': 0, 'verified': 0, 'refused': 0, 'errors': 0, 'mode': 'off'}
-    if not quiet_finalization.enabled():
-        return run_selfheal_tick(
-            firestore_client=firestore_client,
-            mode='heal',
-            dry_run=False,
-            use_configured_uid_allowlist=False,
-            wedge_runner=_skip_capture_wedge,
-            stale_after=STALE_AFTER,
-            content_due_scan=False,
-        )
-    result = run_selfheal_tick(
-        firestore_client=firestore_client,
-        mode='heal',
-        dry_run=False,
-        use_configured_uid_allowlist=False,
-        wedge_runner=_skip_capture_wedge,
-        stale_after=timedelta(minutes=5),
-        content_due_scan=True,
-        cursor_getter=partial(jobs_db.get_in_progress_content_sweep_cursor, quiet=True),
-        cursor_advancer=partial(jobs_db.advance_in_progress_content_sweep_cursor, quiet=True),
-    )
-    CONVERSATION_ORPHANED_UNFINALIZED.inc(result.get('enqueued', 0))
-    # The indexed fast path cannot see markerless photo/transcript rows and
-    # deliberately refuses unknown leases. Keep their existing two-hour
-    # recovery on its own cursor and previous five-minute scan cadence.
-    legacy_cursor = jobs_db.get_in_progress_content_sweep_cursor(firestore_client=firestore_client)
-    updated_at = legacy_cursor.get('updated_at')
-    if isinstance(updated_at, datetime):
-        updated_at = updated_at if updated_at.tzinfo else updated_at.replace(tzinfo=timezone.utc)
-        if datetime.now(timezone.utc) - updated_at < timedelta(minutes=5):
-            return result | {'legacy': {'mode': 'cooldown'}}
-    legacy = run_selfheal_tick(
-        firestore_client=firestore_client,
-        mode='heal',
-        dry_run=False,
-        use_configured_uid_allowlist=False,
-        wedge_runner=_skip_capture_wedge,
-        stale_after=STALE_AFTER,
-        content_due_scan=False,
-    )
-    CONVERSATION_ORPHANED_UNFINALIZED.inc(legacy.get('enqueued', 0))
-    combined = result | {'legacy': legacy}
-    for key in ('scanned', 'enqueued', 'verified', 'refused', 'errors'):
-        combined[key] = int(result.get(key, 0)) + int(legacy.get(key, 0))
-    return combined
 
 
 def _reconcile_quiet_candidate(candidate: dict[str, Any], *, firestore_client: Any = None) -> str:
@@ -470,140 +398,6 @@ def reconcile_listen_finalization_jobs(
         logger.info('event=listen_finalization_replay result=%s', result)
 
     _publish_job_metrics(firestore_client=firestore_client)
-    return result
-
-
-def reconcile_stale_processing_conversations(limit: int = 100, *, firestore_client: Any = None) -> dict[str, int]:
-    """Close processing conversations stranded without an active durable owner.
-
-    The durable replay sweep (``reconcile_listen_finalization_jobs``) only covers
-    nonterminal finalization jobs. A bare-`processing` row admitted by the
-    synchronous legacy route (or a server/merge create) and then lost to a hard
-    crash has no job, so it is never replayed and the recording never resolves.
-    Rows bound to a terminal job are also orphans: the sweep checks that job
-    again inside the completion transaction before ending the lifecycle.
-
-    Eligibility is bounded by the authoritative, server-owned admission fence
-    ``processing_admitted_at`` (never caller-controlled ``created_at``), so a live
-    synchronous run whose admission is still under the conservative threshold can
-    never be terminalized. A legacy row predating the fence is migrated by
-    stamping the fence and deferred to a later sweep rather than completed on
-    sight. Each aged orphan is driven through the truthful terminal ownership CAS
-    (``complete_orphan_conversation``): a row already completed, discarded,
-    superseded by a newer generation, or since bound to an active durable job is fenced
-    out, so the orphan reaches exactly one terminal and its recording stays
-    retrievable. An unfinished idle first-open claim is re-armed for the next
-    explicit detail open. The sweep needs no durable dispatch, so it runs in every
-    deployment mode.
-
-    Eventual discovery is guaranteed by a persisted, rotated sweep cursor: each
-    periodic invocation resumes a bounded window from the cursor and wraps to the
-    top once the collection is exhausted, so a stable excluded prefix larger than
-    the per-invocation bound cannot permanently hide a later orphan.
-
-    Outcomes are recorded on ``LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL``
-    (privacy-safe: aggregate counts only, no user identifiers in success logs).
-    Unexpected per-row failures are counted as ``error``; an expected CAS fencing
-    (the row moved on) is ``skipped``.
-    """
-    result: dict[str, int] = {'completed': 0, 'migrated': 0, 'skipped': 0, 'error': 0}
-    stale_after = jobs_db.get_stale_processing_orphan_after()
-    try:
-        cursor = jobs_db.get_stale_processing_sweep_cursor(firestore_client=firestore_client)
-    except Exception:
-        logger.exception('stale processing sweep cursor read failed; sweeping from the top')
-        cursor = {'resume_after_path': None, 'generation': 0}
-    _path = cursor.get('resume_after_path')
-    resume_after_path: str | None = _path if isinstance(_path, str) else None
-    expected_generation: int = int(cursor.get('generation') or 0)
-    try:
-        sweep = jobs_db.get_stale_processing_orphan_candidates(
-            stale_after=stale_after, limit=limit, resume_after_path=resume_after_path, firestore_client=firestore_client
-        )
-    except Exception:
-        logger.exception('stale processing conversation reconciliation query failed')
-        LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL.labels(outcome='error').inc()
-        return result | {'error': 1}
-    next_cursor = None if sweep['exhausted'] else sweep['resume_after_path']
-    try:
-        jobs_db.advance_stale_processing_sweep_cursor(
-            expected_generation, next_cursor, firestore_client=firestore_client
-        )
-    except Exception:
-        logger.exception('stale processing sweep cursor advance failed; coverage is still guaranteed')
-    for candidate in sweep['candidates']:
-        uid = candidate.get('uid')
-        conversation_id = candidate.get('conversation_id')
-        if not isinstance(uid, str) or not isinstance(conversation_id, str):
-            result['skipped'] += 1
-            LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL.labels(outcome='skipped').inc()
-            continue
-        try:
-            if candidate.get('legacy'):
-                # A stranded pre-fence row: stamp the server-owned admission
-                # instant so a later sweep bounds recovery by admission age. Never
-                # terminalize on first sight.  Only a successful stamp counts as
-                # ``migrated``; a CAS loss (already stamped / status changed /
-                # absent) is an expected ``skipped`` fencing, never a migration.
-                try:
-                    stamped = processing_recovery.stamp_processing_admission_if_absent(
-                        uid, conversation_id, firestore_client=firestore_client
-                    )
-                except InvalidArgument as error:
-                    if not is_document_size_limit_error(error):
-                        raise
-                    # The row is at Firestore's 1 MiB document ceiling, so the
-                    # fence can never be stamped: migration would fail on every
-                    # future sweep and the conversation would stay `processing`
-                    # for good. Terminalize it on the server-owned last-write
-                    # instant instead — that shrinking write is the one update
-                    # the document still accepts.
-                    record_fallback(
-                        component='pusher',
-                        from_mode='admission_stamp',
-                        to_mode='unstampable_terminal',
-                        reason='other',
-                        outcome='degraded',
-                        log=logger,
-                    )
-                    if processing_recovery.complete_unstampable_orphan_conversation(
-                        uid, conversation_id, stale_after=stale_after, firestore_client=firestore_client
-                    ):
-                        result['completed'] += 1
-                        LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL.labels(outcome='completed').inc()
-                    else:
-                        result['skipped'] += 1
-                        LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL.labels(outcome='skipped').inc()
-                    continue
-                if stamped:
-                    result['migrated'] += 1
-                    LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL.labels(outcome='migrated').inc()
-                else:
-                    result['skipped'] += 1
-                    LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL.labels(outcome='skipped').inc()
-                continue
-            completed = processing_recovery.complete_orphan_conversation(
-                uid,
-                conversation_id,
-                expected_admitted_at=candidate.get('processing_admitted_at'),
-                expected_idle_open_at=candidate.get('idle_open_claim_at'),
-                firestore_client=firestore_client,
-            )
-        except Exception:
-            # An unexpected per-row failure (e.g. Firestore unavailable) is an
-            # error, distinct from an expected CAS fencing skip below.
-            logger.exception('stale processing conversation reconciliation failed for one row')
-            result['error'] += 1
-            LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL.labels(outcome='error').inc()
-            continue
-        if completed:
-            result['completed'] += 1
-            LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL.labels(outcome='completed').inc()
-        else:
-            result['skipped'] += 1
-            LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL.labels(outcome='skipped').inc()
-    if result['completed'] or result['migrated']:
-        logger.info('stale processing conversation reconciliation: %s', result)
     return result
 
 

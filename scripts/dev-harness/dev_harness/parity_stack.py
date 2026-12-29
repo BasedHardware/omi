@@ -316,34 +316,6 @@ def voice_embedding_env(cfg: config.HarnessConfig) -> dict[str, str]:
     )
 
 
-def record_seal_worker_enabled() -> bool:
-    """Production runs a CPU worker that seals finished recordings. Its settings are
-    in no tracked file the harness can compose from, so it starts only when a
-    production snapshot describes it."""
-    snapshot = production_snapshot()
-    return snapshot is not None and "record-seal-worker" in snapshot.services
-
-
-def record_seal_worker_env(cfg: config.HarnessConfig) -> dict[str, str]:
-    """The seal worker's production settings with the stack's stores."""
-    snapshot = production_snapshot()
-    if snapshot is None or "record-seal-worker" not in snapshot.services:
-        raise safety.SafetyError("the record seal worker needs a production snapshot that describes it")
-    local_topology = topology(cfg)
-    composed = prod_parity.compose(cfg.repo_root, local_topology)
-    env = prod_parity.localized(snapshot.services["record-seal-worker"].values, local_topology)
-    env.update(
-        {
-            **_store_bindings(cfg),
-            "POD_NAMESPACE": "local",  # production takes it from the pod
-            "HOME": str(cfg.layout.state_root),
-            "BUCKET_BATCH_PIPELINE": composed["backend-sync"]["BUCKET_BATCH_PIPELINE"],
-            **_trust_env(cfg),
-        }
-    )
-    return _child_env(cfg, env)
-
-
 def _plain_env(cfg: config.HarnessConfig) -> dict[str, str]:
     env = safety.build_child_env(provider_mode=cfg.provider_mode, extra={"PYTHONUNBUFFERED": "1"})
     env.update(_trust_env(cfg))
@@ -501,18 +473,6 @@ def processes(cfg: config.HarnessConfig) -> list[Process]:
                 backend_import=True,
             )
         )
-    if record_seal_worker_enabled():
-        result.append(
-            Process(
-                "record-seal-worker",
-                # Production's own command (charts/batch-pipeline-worker/templates/record-seal-worker.yaml).
-                [python, "scripts/record_seal_worker.py"],
-                backend_dir,
-                0,
-                record_seal_worker_env(cfg),
-                backend_import=True,
-            )
-        )
     result.append(
         Process(
             "backend",
@@ -529,9 +489,7 @@ def processes(cfg: config.HarnessConfig) -> list[Process]:
 
 def is_process(name: str) -> bool:
     """A process only this profile starts and that has no HTTP health route of its own."""
-    return name in ("task-queue", "scheduler", "record-seal-worker", "voice-embedding") or name.startswith(
-        "batch-worker"
-    )
+    return name in ("task-queue", "scheduler", "voice-embedding") or name.startswith("batch-worker")
 
 
 def health_checks(cfg: config.HarnessConfig) -> dict[str, tuple[str | None, dict[str, str] | None]]:

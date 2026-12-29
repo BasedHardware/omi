@@ -651,10 +651,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "Owner cancel of a queued batch upload: writes batch jobs, queues, allowance holds and the intake (owner_cancel.py:210-218). 'status' is the content-ledger doc's (:222). No conversation row is written.",
     ),
-    'backend/utils/batch_pipeline/record_seal_cluster_repair.py::_run': _writer(
-        NOT_LIVE,
-        "Writes repair cursors and prunes custody receipts. 'deleted' is a progress-dict key (:1158). Discovery filters status=='completed' (:300).",
-    ),
     'backend/utils/conversations/demand_processing.py::process_recent': _writer(
         NOT_LIVE,
         'A Redis rate key (demand_processing.py:324) and response dicts.',
@@ -670,10 +666,7 @@ INVENTORY: dict[str, Writer] = {
     'backend/utils/conversations/lifecycle.py::_finish_registered_capture': _writer(
         BUMP,
         'Both guarded registration transactions retire an in_progress capture and publish its Home state.',
-        (
-            'backend/utils/batch_pipeline/record_orphan_repair.py::apply_repair',
-            'backend/utils/batch_pipeline/record_retry_partial.py::commit',
-        ),
+        ('backend/utils/batch_pipeline/record_retry_partial.py::commit',),
     ),
     'backend/utils/conversations/media_disclosure.py::visible_cards': _writer(
         NOT_LIVE,

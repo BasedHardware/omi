@@ -470,15 +470,6 @@ def test_inline_replay_off_preserves_today_behavior(store, monkeypatch, inline_r
     inline_replay.assert_not_called()
 
 
-def test_inline_replay_binding_does_not_enable_stale_admission(store, monkeypatch, inline_replay):
-    heal = Mock()
-    monkeypatch.setattr(service, 'run_selfheal_tick', heal)
-    for enabled in ('true', 'false'):
-        monkeypatch.setenv('LISTEN_FINALIZATION_REPLAY_ENABLED', enabled)
-        assert service.reconcile_stale_in_progress_conversations(firestore_client=store)['mode'] == 'off'
-    heal.assert_not_called()
-
-
 def test_replay_kill_switch_also_stops_cloud_tasks_host(store, monkeypatch, inline_replay):
     monkeypatch.setenv('LISTEN_FINALIZATION_DISPATCH_MODE', 'cloud_tasks')
     monkeypatch.setenv('LISTEN_FINALIZATION_REPLAY_ENABLED', 'false')

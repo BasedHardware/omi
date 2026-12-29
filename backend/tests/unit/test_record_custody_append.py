@@ -19,7 +19,6 @@ from utils.sync import record_token_lease as request
 from tests.unit.test_record_token_lease import PATH, ROW, NOW
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
 from utils.batch_pipeline.record_producer_proof import producer_tokens_dead
-from utils.batch_pipeline.record_seal_repair import seal_refusal
 
 
 def custody_client(rows):
@@ -345,10 +344,6 @@ async def test_session_only_upload_fences_resolved_target_for_the_whole_archive(
         assert session in row['record_upload_sessions']
         clock[0] = NOW + lease.token_lease_seconds() + 1
         assert row['record_upload_sessions'][session]['lease_expires_at'] > clock[0]
-        assert (
-            seal_refusal({'state': 'record_pending', 'record_content_id': 'synthetic', 'owner_id': uid}, row)
-            == 'upload_pending'
-        )
         assert not row.get('record_audio_closed')
         return ['committed-object']
 
@@ -416,10 +411,8 @@ def test_begin_after_accepted_finish_replays_without_fencing_seal(monkeypatch):
     job = {'state': 'record_pending', 'record_content_id': 'synthetic', 'owner_id': 'synthetic'}
 
     assert database.begin('synthetic', 'record', session, firestore_client=client)
-    assert seal_refusal(job, client.rows[PATH]) == 'upload_pending'
     assert not database.finish('synthetic', 'record', session, accepted=True, firestore_client=client)
     assert not client.rows[PATH]['record_upload_sessions']
-    assert seal_refusal(job, client.rows[PATH]) is None
     before = deepcopy(client.rows)
     counter = metrics.LATE_APPEND._value.get()
 
@@ -430,7 +423,6 @@ def test_begin_after_accepted_finish_replays_without_fencing_seal(monkeypatch):
     assert client.rows == before
     assert not client.rows[PATH]['record_upload_sessions']
     assert client.rows[PATH]['record_upload_revision'] == 8
-    assert seal_refusal(job, client.rows[PATH]) is None
     assert metrics.LATE_APPEND._value.get() == counter
 
 

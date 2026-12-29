@@ -22,35 +22,21 @@ logger = logging.getLogger(__name__)
 # cannot spend the sweep's deadline before the phases that do not need the queue.
 WAKE_FAILURE_LIMIT = 3
 
-# 525s including client setup. The route reserves another 30s for planned backfills, leaving
-# 45s for authentication, scheduling and the response under the 600s POST / Scheduler deadline.
+# Client setup and all phases share the scheduler deadline.
 CLIENT_SECONDS = 15
 BACKFILL_SECONDS = 30
 PHASE_SECONDS = {
-    'stale_owners': 240,
     'processing': 90,
     'audio_purges': 60,
     'transcript_parts': 45,
     'memory': 75,
 }
-# Stop between rows while there is still time for one in-flight call and the resume hint.
-STALE_WORK_SECONDS = 210
-# At 30-minute intervals, each marker gets five or six chances in the priority window.
-RECENT_AGE = timedelta(hours=3)
 MAX_PENDING_AGE = quiet_late.SWEEP_MAX_AGE
 # One wave on the builder queue (256 concurrent, 40/s in deploy/ops/prod.yaml).
-# Reserve half for owed summaries, and a quarter of the builder half for older recordings.
 OWNER_LIMIT = 256
-STALE_OWNER_LIMIT = OWNER_LIMIT // 2
-RECENT_OWNER_LIMIT = STALE_OWNER_LIMIT * 3 // 4
-PROBE_ROWS = 64
-STALE_ROWS = 512  # includes the probe
-OLDER_RESERVE = 128
 PROCESSING_ROWS = 256
 PROCESSING_WORK_SECONDS = 65
 PROCESSING_CURSOR_KEY = 'v3:sweep:processing'
-RECENT_CURSOR_KEY = 'v3:sweep:recent'
-STALE_CURSOR_KEY = 'v3:sweep:stale'
 
 
 def failure(phase, error):

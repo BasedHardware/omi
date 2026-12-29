@@ -1,6 +1,5 @@
-"""Controls for the independent in-cluster repair CronJob."""
+"""Shared runtime checks for recording admission, partials and projection rebuilds."""
 
-import json
 import os
 
 from config import record_partial
@@ -41,14 +40,6 @@ def settings():
     if mode not in {'apply', 'plan'}:
         raise ValueError('invalid repair mode')
     return workers, row_seconds, run_seconds, mode
-
-
-def server_flags():
-    from utils.batch_pipeline.record_seal_nojob import validate_server_flags
-
-    flags = json.loads(os.environ['RECORD_SEAL_REPAIR_SERVER_FLAGS'])
-    validate_server_flags(flags)
-    return flags
 
 
 def cursor_secret() -> bytes:

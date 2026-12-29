@@ -3002,9 +3002,7 @@ FIELD_SITES = {
             ('content', 'redaction_status', 'soft_pruned_at', 'status'),
         ),
     ],
-    'database/stale_conversation_recovery.py': [
-        ('get_stale_recovery_page', 'status', "'in_progress'", ('cutoff', 'status'))
-    ],
+    'database/listen_reconnect_page.py': [('get_stale_recovery_page', 'status', "'in_progress'", ('cutoff', 'status'))],
     'database/pipeline_ledger_census.py': [
         # Read-only aggregate: the coverage status is a response field, not a write.
         (
@@ -3704,17 +3702,6 @@ FIELD_SITES = {
                 'vendor_overflow',
             ),
         )
-    ],
-    'utils/batch_pipeline/record_seal_nojob.py': [
-        ('apply_backfill.commit', 'record_audio_closed', 'True', ('record_audio_closed', 'record_upload_sessions')),
-        ('apply_backfill.commit', 'record_upload_failed', 'False', ('record_upload_failed',)),
-        ('apply_backfill.commit', 'record_upload_sessions', '{}', ('record_audio_closed', 'record_upload_sessions')),
-        ('refusal', 'state', "'record_pending'", ('owner_id', 'record_content_id', 'state')),
-    ],
-    'utils/batch_pipeline/record_seal_repair.py': [
-        ('apply_seals.commit', 'record_audio_closed', 'True', ('record_audio_closed',)),
-        ('apply_seals.commit', 'record_upload_failed', 'False', ('record_upload_failed',)),
-        ('apply_seals.commit', 'record_upload_sessions', '{}', ('record_upload_sessions',)),
     ],
     # Original custody states only. No processing job or conversation status changes.
     'utils/batch_pipeline/record_wal_cleanup.py': [

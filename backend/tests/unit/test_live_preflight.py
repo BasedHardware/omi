@@ -1247,7 +1247,7 @@ class LivePreflightTest(unittest.TestCase):
 
         self.assertEqual(names('backend/llm_gateway/main.py'), {'llm-gateway'})
         self.assertEqual(names('backend/pusher/main.py'), {'pusher'})
-        self.assertEqual(names('backend/scripts/record_seal_worker.py'), {'record-seal-worker'})
+        self.assertNotIn('record-seal-worker', names('backend/omi_logging.py'))
         self.assertEqual(names('backend/parakeet/main.py'), set())
         self.assertEqual(names('backend/scripts/verify_pusher_cohost_env_diff.py'), set())
         self.assertIn('backend', names('backend/scripts/no_contract.py'))
@@ -1259,11 +1259,11 @@ class LivePreflightTest(unittest.TestCase):
         self.assertNotIn('llm-gateway', names('backend/routers/users.py'))
         self.assertIn('llm-gateway', names('backend/routers/users.py', legacy=True))
         shared = names('backend/omi_logging.py')
-        self.assertLessEqual({'backend', 'llm-gateway', 'pusher', 'record-seal-worker'}, shared)
+        self.assertLessEqual({'backend', 'llm-gateway', 'pusher'}, shared)
         self.assertNotIn('parakeet', shared)
         for unknown in ('backend/pusher_extra/new.py', 'backend/new.py'):
-            self.assertLessEqual({'backend', 'llm-gateway', 'pusher', 'record-seal-worker'}, names(unknown))
-        inventory['derived_services']['record-seal-worker']['source_paths'] = []
+            self.assertLessEqual({'backend', 'llm-gateway', 'pusher'}, names(unknown))
+        inventory['services']['pusher']['source_paths'] = []
         with self.assertRaises(ValueError):
             names('backend/pusher/main.py')
 

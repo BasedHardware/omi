@@ -310,9 +310,6 @@ async def test_external_native_live_admission_preserves_sync_pin_and_funding(mon
     assert pending.get('record_validated_byok', False) == (validated_owner == uid)
     store.client.rows['users', uid]['byok'] = {'active': byok}
     store.rows['users', uid] = store.client.rows['users', uid]
-    monkeypatch.setattr(live.go_native_record, 'session_log_configured', lambda: True)
-    funded = TranscriptionAllowance('managed', None, 'plan_unlimited', limit_seconds=None)
-    monkeypatch.setattr(live.go_native_record, 'resolve_transcription_allowance', lambda uid, **kw: funded)
     pcm = bytes(4 * RATE)
     ref = dict(
         bucket='fixture',
@@ -326,21 +323,9 @@ async def test_external_native_live_admission_preserves_sync_pin_and_funding(mon
     monkeypatch.setattr(live, 'retained_record_units', lambda *a, **kw: (unit for unit in [(100, 2, [ref])]))
     monkeypatch.setattr(live, 'read_reference', lambda *a, **kw: pcm)
 
-    def workerd(method, path, owner_id, body=None, **kwargs):
-        assert method == 'POST' and path == go_session.ADMISSION_PATH and owner_id == uid
-        wire = json.loads(body)
-        assert wire['kind'] == 'native_record' and wire['lane'] == 'fresh'
-        assert kwargs['byok'] is byok and 'byok' not in wire
-        assert wire['chunks'][0]['meta']['engine_epoch'] == 7
-        handle = 'bp_go_' + wire['chunk_keys'][0]
-        posts.append(handle)
-        return {'version': 1, 'disposition': 'accepted', 'upload_id': handle}
-
-    monkeypatch.setattr(go_session, '_call', workerd)
     result = await live.admit_recording(store, pending, now=110)
-    fallback = byok and validated_owner != uid
-    assert result['outcome'] == ('batch' if fallback else 'go')
-    assert posts == ([sync_handle] if fallback else [sync_handle, result['job_id']])
-    assert bool(staged) == fallback
+    assert result['outcome'] == 'batch'
+    assert posts == [sync_handle]
+    assert staged
     assert store.rows['content', f'{uid}/{content}']['job_id'] == result['job_id']
     assert pin_fields(store.rows[owner]) == pin

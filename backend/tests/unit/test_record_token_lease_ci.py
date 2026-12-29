@@ -19,7 +19,6 @@ def test_transaction_and_lifecycle_proofs_are_in_the_emulator_ci_lane():
     events = workflow.get('on', workflow.get(True))
     files = [
         'backend/tests/integration/test_record_custody_append_emulator.py',
-        'backend/tests/unit/test_record_seal_nojob_emulator.py',
     ]
     # The proof scope list lives with the scope resolver, not in the trigger.
     import importlib.util

@@ -16,7 +16,7 @@ from database.batch_pipeline_store import FirestoreTransaction
 from database.legal_holds import external_write_fence
 from utils import encryption
 from utils.batch_pipeline.record_gap_fill import RATE, gap_fill_chunk_path
-from utils.batch_pipeline.record_orphan_repair import row_state
+from utils.batch_pipeline.record_registration import row_state
 from utils.batch_pipeline.record_retry_partial import capture_digest
 from utils.batch_pipeline.record_retry_next import Candidate as Continuation
 

@@ -9,10 +9,9 @@ import wave
 import pytest
 
 from database.record_audio import mark_record_upload_failed, seal_record_audio
-from utils.batch_pipeline import live, record_seal_repair as repair
+from utils.batch_pipeline import live
 from utils.batch_pipeline.record_barrier import validate_record_tail
 from utils.batch_pipeline.source_audio import MAGIC, materialize
-from tests.unit.test_record_seal_repair import source, PATH
 
 
 def overlap_source(monkeypatch, starts=(100, 159), lengths=(60, 60)):
@@ -60,19 +59,6 @@ def test_divergent_partial_overlap_proof_and_reader_agree(monkeypatch):
         validate_record_tail(units, datetime.fromtimestamp(220, timezone.utc), require_finish=True)
     # The actual repair proof consumes the identical walk and validates both
     # current and frozen finishes before granting eligibility.
-    monkeypatch.setattr(repair, 'list_audio_chunks', lambda *a, **kw: chunks)
-    artifacts = SimpleNamespace(authorize=lambda _: None, key_for_owner=lambda _: b'')
-    row = {'finished_at': datetime.fromtimestamp(219, timezone.utc)}
-    job = {
-        'owner_id': 'synthetic',
-        'conversation_id': 'capture',
-        'segment_id': 'pending',
-        'privacy_generation': 0,
-        'record_snapshot': row,
-    }
-    proof_counts = {}
-    assert repair.retained_tail_proof(job, row, None, artifacts, diagnostics=proof_counts) == repair.plan_digest(units)
-    assert proof_counts == diagnostics
 
 
 def test_wholly_covered_divergent_object_keeps_union_end_and_precheck_defers(monkeypatch):
@@ -88,7 +74,6 @@ def test_wholly_covered_divergent_object_keeps_union_end_and_precheck_defers(mon
     assert units[0][:2] == (100, 60)
     assert len(units[0][2]) == 1
     row = {'finished_at': datetime.fromtimestamp(160, timezone.utc)}
-    repair.precheck_record_tail('synthetic', 'capture', chunks, None, b'', row, {'record_snapshot': row})
     validate_record_tail(units, row['finished_at'], require_finish=True)
     assert diagnostics == {'trimmed_divergent_overlaps': 1}
 
@@ -178,93 +163,3 @@ def test_half_frame_quantization_uses_same_boundary_for_proof_and_reader(monkeyp
         frames = stream.readframes(stream.getnframes())
     assert frames[:2] == b'\x01\x00'
     assert refs[1]['start_frame'] >= refs[0]['frames']
-
-
-def failed_plan(source):
-    store, client, artifacts = source
-    client.rows[PATH]['record_upload_failed'] = True
-    return repair.plan_seals(store, ['pending'], None, artifacts, repair_upload_failed=True)
-
-
-def test_upload_failed_clear_requires_explicit_repair_and_full_proof(source, monkeypatch):
-    monkeypatch.setattr(repair, 'time', SimpleNamespace(time=lambda: 1000))
-    store, client, artifacts = source
-    plan = failed_plan(source)
-    assert plan['entries'][0]['disposition'] == 'eligible'
-    assert repair.plan_seals(store, ['pending'], None, artifacts)['entries'][0]['disposition'] == 'upload_failed'
-    assert seal_record_audio('synthetic', 'record', firestore_client=client) == 'upload_failed'
-    # StrictFirestore has no update_time; model the newer committed revision
-    # supplied by Firestore for this successful full-proof recovery.
-    ledger = client.rows[('users', 'synthetic', 'pipeline_ledger', 'record')]
-    ledger['revision'] = 2
-    revisions = iter([2, 3])  # Plan/source revision is stale; committed revision is newer.
-    monkeypatch.setattr(repair.pipeline_ledger, 'source_revision', lambda snapshot: next(revisions))
-    assert repair.apply_seals(store, plan, plan['plan_sha256']) == {'upload_failed_cleared': 1}
-    assert client.rows[PATH]['record_audio_closed']
-    assert client.rows[PATH]['record_upload_failed'] is False
-    seal_tx = next(
-        tx
-        for tx in client.transactions
-        if any(path == PATH and patch.get('record_audio_closed') for path, patch in tx.updates)
-    )
-    assert seal_tx.updates == [
-        (
-            PATH,
-            {
-                'record_audio_closed': True,
-                'record_upload_failed': False,
-                'record_admitted_at': client.rows[PATH]['record_admitted_at'],
-                'record_sealed_at': 1000,
-            },
-        )
-    ]
-    assert client.rows[('users', 'synthetic', 'pipeline_ledger', 'record')]['stage'] == 'sealed'
-    assert client.rows[('users', 'synthetic', 'pipeline_ledger', 'record')]['revision'] == 3
-
-
-@pytest.mark.parametrize(
-    'change',
-    [
-        {'finished_at': datetime.fromtimestamp(103, timezone.utc)},
-        {'finished_at': None},
-        {'record_upload_sessions': {'unproven': True}},
-        {'private_cloud_sync_enabled': False},
-    ],
-)
-def test_failed_full_proof_keeps_failure_flag(source, change):
-    store, client, _ = source
-    client.rows[PATH].update(change)
-    plan = failed_plan(source)
-    assert plan['entries'][0]['disposition'] != 'eligible'
-    repair.apply_seals(store, plan, plan['plan_sha256'])
-    assert client.rows[PATH]['record_upload_failed']
-    assert not client.rows[PATH].get('record_audio_closed')
-    assert all(not tx.updates for tx in client.transactions)
-
-
-def test_fresh_repeated_failure_after_plan_is_fenced(source):
-    store, client, _ = source
-    plan = failed_plan(source)
-    for revision in (1, 2):
-        assert mark_record_upload_failed('synthetic', 'record', firestore_client=client)
-        assert client.rows[PATH]['record_upload_revision'] == revision
-    assert repair.apply_seals(store, plan, plan['plan_sha256']) == {'state_changed': 1}
-    assert client.rows[PATH]['record_upload_failed']
-    assert not client.rows[PATH]['record_audio_closed']
-
-
-def test_upload_failed_switch_off_at_plan_or_apply_restores_refusal(source, monkeypatch):
-    store, client, _ = source
-    approved = failed_plan(source)
-    monkeypatch.setenv('RECORD_SEAL_UPLOAD_FAILED_REPAIR_ENABLED', 'false')
-    assert failed_plan(source)['entries'][0]['disposition'] == 'upload_failed'
-    assert repair.apply_seals(store, approved, approved['plan_sha256']) == {'upload_failed': 1}
-    assert client.rows[PATH]['record_upload_failed']
-    assert all(not tx.updates for tx in client.transactions)
-
-
-def test_overlap_switch_off_invalidates_existing_plan(source, monkeypatch):
-    store, _, artifacts = source
-    plan = repair.plan_seals(store, ['pending'], None, artifacts)
-    monkeypatch.setenv('RECORD_SEAL_OVERLAP_TRIM_ENABLED', 'false')
-    assert repair.apply_seals(store, plan, plan['plan_sha256']) == {'state_changed': 1}

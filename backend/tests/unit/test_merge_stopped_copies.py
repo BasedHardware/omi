@@ -23,7 +23,7 @@ from tests.unit.test_merge_carries_raw_audio import (  # noqa: F401 (checksums i
 )
 from tests.unit.test_merge_keeps_skipped_audio import START, UID, world  # noqa: F401 (fixture)
 from utils import cloud_tasks
-from utils.batch_pipeline import record_orphan_repair
+from utils.batch_pipeline import record_registration
 from utils.conversations import merge_conversations as merge
 from utils.conversations.merge_conversations_job import reconcile
 from utils.other import storage
@@ -141,7 +141,7 @@ def test_no_job_or_listing_meets_the_copies(stopped):
     assert stopped.recover() == 'rolled_back'
     assert ('users', UID, 'conversations', stopped.target) not in stopped.rows.rows
     assert [path for path in stopped.rows.rows if stopped.target in path] == []
-    assert record_orphan_repair.candidate_refusal({}, stopped.clock) == 'not_candidate'
+    assert record_registration.candidate_refusal({}, stopped.clock) == 'not_candidate'
     assert heard('a') == stopped.sound
 
 

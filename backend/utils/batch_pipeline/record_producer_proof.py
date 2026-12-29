@@ -30,19 +30,6 @@ class _ReaderCoverage(frozenset):
     """Engines the reader's own query covered. Only ``parse_queried_pod_proof`` makes one."""
 
 
-def producer_proof_coverage(value=None):
-    """``RECORD_PRODUCER_PROOF_COVERAGE``: absent or ``pusher`` is today's query; ``pusher,pushd`` is dual.
-
-    Any other value raises, so a typo never widens or narrows the proof silently.
-    """
-    if value is None:
-        value = lease.producer_proof_coverage_value()
-    engines = frozenset(part.strip() for part in value.split(',') if part.strip()) or DEFAULT_COVERAGE
-    if engines not in (DEFAULT_COVERAGE, DUAL_COVERAGE):
-        raise ValueError('record producer proof coverage must be "pusher" or "pusher,pushd"')
-    return engines
-
-
 def pod_selector(coverage):
     """The label selector a reader with this coverage must query, in one LIST."""
     if coverage == DEFAULT_COVERAGE:

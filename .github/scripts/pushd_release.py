@@ -86,19 +86,9 @@ def ready(deploy, minimum):
 
 
 def preflight(receipt):
+    # A legacy repair writer could clear a live pushd lease from a pusher-only inventory.
     for name in ("record-seal-repair", "record-seal-sweeper"):
-        job = get("cronjob", name)["spec"]
-        (worker,) = job["jobTemplate"]["spec"]["template"]["spec"]["containers"]
-        flags = {e["name"]: e.get("value") for e in worker["env"]}
-        prefix = name.upper().replace("-", "_")
-        require(
-            not job.get("suspend")
-            and worker["image"] == receipt["proof_images"][name]
-            and flags.get(prefix + "_ENABLED") == "true"
-            and flags.get(prefix + "_MODE") == "apply"
-            and flags.get("RECORD_PRODUCER_PROOF_COVERAGE") == "pusher,pushd",
-            f"{name} lacks pinned dual producer proof",
-        )
+        require(not get("cronjob", name, "--ignore-not-found"), f"{name} still installed")
     python = get("deployment", "prod-omi-pusher")
     require(ready(python, max(1, int(receipt["python_min_ready"]))), "Python rollback capacity unavailable")
     slots = [
@@ -252,8 +242,6 @@ def install(digest, invoker):
             "image.digest=" + digest,
             "--set-string",
             "chartSourceCommit=" + source,
-            "--set-string",
-            r"recordProducerProofCoverage=pusher\,pushd",
             "--set",
             "appIntegrations.authorizationApproved=true,appIntegrations.headroomApproved=true",
             "--set-string",

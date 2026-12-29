@@ -37,20 +37,14 @@ var metadataWriters = map[string]map[string]string{
 		"HoldContent":    "added by go_backfill for a held upload",
 		"HoldAcceptedAt": "no sender has it yet; without it released words count as ordinary ones",
 	},
-	"backend/utils/batch_pipeline/go_native_record.py": {
-		"Geolocation": liveRow, "ClientPlatform": liveRow, "V3": liveRow,
-
-		"PhoneRetry":  "the phone does not hold this audio",
-		"HoldContent": heldPython, "HoldAcceptedAt": heldPython,
-	},
 }
 
 // storeOnly are the fields that no writer sets, because the session store marks them later.
 var storeOnly = []string{"VendorResend"}
 
 const (
-	replay  = "replays fixtures and compares text, never shown to a person"
-	liveRow = "the listen session already wrote it on the conversation"
+	replay = "replays fixtures and compares text, never shown to a person"
+
 	// Held audio takes one road to workerd.
 	heldPython = "only go_session_intake.py sends held audio"
 )

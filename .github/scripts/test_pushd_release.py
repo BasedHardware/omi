@@ -106,9 +106,8 @@ class PushdReleaseTest(unittest.TestCase):
             run.assert_not_called()
             route.assert_called_once_with("serve:100", get.return_value)
 
-    def test_preflight_requires_both_proofs_and_finalization(self):
-        proof_images = {"record-seal-repair": "repair-image", "record-seal-sweeper": "sweeper-image"}
-        gate = dict(proof_images=proof_images, python_min_ready=30, listen_image="listener")
+    def test_preflight_requires_retired_repair_jobs_and_finalization(self):
+        gate = dict(python_min_ready=30, listen_image="listener")
         env = dict(
             LISTEN_FINALIZATION_DISPATCH_MODE="cloud_tasks",
             LISTEN_LOCAL_BYOK_FINALIZATION_ENABLED="true",
@@ -134,8 +133,7 @@ class PushdReleaseTest(unittest.TestCase):
             ],
         )
         deployment["spec"]["template"] = {"spec": pod}
-        coverage = {name: "pusher,pushd" for name in proof_images}
-
+        installed = {}
         slots = {"prod-omi-backend-listen": {}, "prod-omi-backend-listen-slot-b": deployment}
 
         def get(kind, name, *args):
@@ -143,16 +141,7 @@ class PushdReleaseTest(unittest.TestCase):
                 return {"data": env}
             if kind == "deployment":
                 return slots.get(name, deployment)
-            prefix = name.upper().replace("-", "_")
-            worker = dict(
-                image=proof_images[name],
-                env=[
-                    dict(name=prefix + "_ENABLED", value="true"),
-                    dict(name=prefix + "_MODE", value="apply"),
-                    dict(name="RECORD_PRODUCER_PROOF_COVERAGE", value=coverage[name]),
-                ],
-            )
-            return dict(spec=dict(jobTemplate=dict(spec=dict(template=dict(spec=dict(containers=[worker]))))))
+            return installed.get(name)
 
         with patch.object(release, "get", side_effect=get):
             release.preflight(gate)
@@ -163,8 +152,8 @@ class PushdReleaseTest(unittest.TestCase):
                 release.preflight(gate)
             with patch.dict(slots, {"prod-omi-backend-listen-slot-b": {}}), self.assertRaises(SystemExit):
                 release.preflight(gate)
-            for name in coverage:
-                with patch.dict(coverage, {name: "pusher"}), self.assertRaises(SystemExit):
+            for name in ("record-seal-repair", "record-seal-sweeper"):
+                with patch.dict(installed, {name: {"spec": {}}}), self.assertRaises(SystemExit):
                     release.preflight(gate)
             for key in env:
                 with patch.dict(env, {key: "invalid"}), self.assertRaises(SystemExit):
