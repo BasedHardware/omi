@@ -4,6 +4,13 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Manual merge and live audio
 
+`MANUAL_CONVERSATION_MERGE_ENABLED` defaults to true. Set it to false on the API to
+reject new authenticated `POST /v1/conversations/merge` requests with HTTP 409 and
+`manual_merge_unavailable` before the merge quota or any source lookup. This is a
+definitive refusal without `Retry-After`. The client can leave both cards in place.
+Already admitted jobs, recovery and automatic merges continue. Restore true
+to reopen admission. The audio purge pause is independent.
+
 Listen registers writers before intake. Manual merges keep their existing behavior until
 [Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
 Privacy deletion remains independent.

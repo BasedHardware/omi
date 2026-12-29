@@ -788,6 +788,8 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # Restore 'true' on backend, backend-sync and backend-integration to reopen manual admission.
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # David 2026-12-14 & 2026-12-28 (#28603): enforce shared per-UID daily MCP/developer API caps (basic 100/d
           # with once-daily 80% nudge; legacy paid plans bypass). Rollback: set 'false' (never delete: Cloud Run carries omitted keys).
@@ -1410,6 +1412,7 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # Nonempty pin binds the matching Secret Manager version during composition.
           RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
@@ -2525,6 +2528,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
           # SCA-11369: off after the one-hour CPU sampler run. Never delete the lines while a serving revision
           # has the sampler on: the deployer carries omitted keys over from it.
           OMI_CPU_SAMPLER: {value: '0', category: rollout}
