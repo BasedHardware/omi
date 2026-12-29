@@ -1,15 +1,18 @@
 """Hosted MCP daily cap: plain-English cap text, the once-per-day approaching-cap nudge, plan_tier pass-through."""
 
+import asyncio
 import json
 from datetime import datetime, timezone
-from unittest.mock import Mock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
 import fakeredis
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request, Response
 
 import database.ladder_v1 as daily_db
 import database.users as users_db
+import dependencies
 import utils.mcp_analytics as mcp_analytics
 import utils.mcp_server.transport as mcp_transport
 from models.users import PlanType, Subscription, SubscriptionStatus
@@ -175,3 +178,55 @@ def test_account_keeps_explicit_firestore_client_uncached(monkeypatch):
     entitlement = ladder.account("u-direct", firestore_client=fake_client)
     assert entitlement is not None and entitlement["plan_id"] == "basic"
     uncached_reader.assert_called_once_with("u-direct", (users_db.PROMO_FIELD,), firestore_client=fake_client)
+
+
+def _http_request(path: str = "/v1/mcp/chat/wait") -> Request:
+    return Request({"type": "http", "method": "GET", "path": path, "headers": []})
+
+
+def test_get_mcp_api_key_auth_reauth_on_same_request_charges_daily_cap_once(monkeypatch):
+    monkeypatch.setenv("LADDER_V1_MCP_DAILY_CAPS_ENABLED", "true")
+    auth_result = SimpleNamespace(
+        context={"user_id": "u-wait", "scopes": ["chat.read"], "app_id": "mcp-api", "key_id": "k1"},
+        repairs=(),
+    )
+    monkeypatch.setattr(dependencies.mcp_api_key_db, "get_api_key_auth_result", lambda token: auth_result)
+    monkeypatch.setattr(dependencies, "schedule_mcp_key_first_used", lambda data: None)
+    monkeypatch.setattr(dependencies, "_enforce_account_deletion_access", AsyncMock())
+    monkeypatch.setattr(dependencies, "_enforce_cutover_access", AsyncMock())
+    monkeypatch.setattr(dependencies.directory_routing, "routing_off", lambda: True)
+    monkeypatch.setattr(dependencies.feature_activity, "note", lambda uid, surface: None)
+
+    calls = 0
+
+    def reserve_once(uid: str) -> dict:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise HTTPException(status_code=429, detail={"error": "mcp_daily_cap", "used": 100, "limit": 100})
+        return {
+            "allowed": True,
+            "used": 100,
+            "limit": 100,
+            "reset_at": RESET_AT,
+            "state": "nudge",
+            "plan_id": "basic",
+            "upgrade_plan": "plus",
+        }
+
+    monkeypatch.setattr(dependencies, "enforce_daily_cap", reserve_once)
+    token = "Bearer omi_mcp_" + "a" * 32
+    request = _http_request()
+    response = Response()
+
+    first = asyncio.run(dependencies.get_mcp_api_key_auth(token, request, response))
+    second = asyncio.run(dependencies.get_mcp_api_key_auth(token, request, response))
+    assert first.uid == second.uid == "u-wait"
+    assert calls == 1
+    assert response.headers["X-Omi-Usage-State"] == "nudge"
+    assert response.headers["X-Omi-Storefront-Trigger"] == "mcp_daily_cap"
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(dependencies.get_mcp_api_key_auth(token, _http_request(), Response()))
+    assert exc.value.status_code == 429
+    assert calls == 2
