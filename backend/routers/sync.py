@@ -54,7 +54,7 @@ from database.batch_pipeline_store import FirestoreStore
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadDeadline, status_read_scope
 from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
-from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
+from utils.sync.deleted_conversation import is_conversation_deleted
 from utils.sync import designed_refusal
 from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
@@ -121,7 +121,7 @@ from config.go_batch import byok_held_on_python, session_log_configured
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.sync.cap_hold import hold_capture_if_exhausted
 from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
-from utils.sync.admission_responses import privacy_blocked_response
+from utils.sync.admission_responses import privacy_blocked_response, source_deleted_response
 from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
@@ -986,11 +986,7 @@ async def sync_local_files_v2(
             )
         except BatchPrivacyBlocked as error:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-            return (
-                JSONResponse(status_code=200, content=deleted_conversation_result(0))
-                if is_conversation_deleted(error)
-                else privacy_blocked_response(error)
-            )
+            return source_deleted_response() if is_conversation_deleted(error) else privacy_blocked_response(error)
         conversation_id = None  # No stale record wait, live-owner lookup or explicit binding for unknown time.
     if repair_identity is None and (recent_wait := await memoized_record_wait(uid, conversation_id)) is not None:
         # An old file must reach live authority and coverage checks even
@@ -1394,11 +1390,7 @@ async def sync_local_files_v2(
                 )
             except BatchPrivacyBlocked as error:
                 future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-                return (
-                    JSONResponse(status_code=200, content=deleted_conversation_result(0))
-                    if is_conversation_deleted(error)
-                    else privacy_blocked_response(error)
-                )
+                return source_deleted_response() if is_conversation_deleted(error) else privacy_blocked_response(error)
             # Old WALs may carry a live conversation stamp. Keep custody proof
             # authenticated against the submitted ID, but never use it as a
             # temporal target for this isolated recovery source.

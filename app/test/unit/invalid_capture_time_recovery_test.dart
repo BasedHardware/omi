@@ -97,6 +97,7 @@ void main() {
   late List<List<String>> uploadAttempts;
   late Set<String> refuseNames;
   Object? refuseWith;
+  Object? refuseNamesWith;
   late DateTime testClock;
 
   setUp(() async {
@@ -115,6 +116,7 @@ void main() {
     uploadAttempts = [];
     refuseNames = {};
     refuseWith = null;
+    refuseNamesWith = null;
     testClock = DateTime.now();
     sync = LocalWalSyncImpl(
       _MockListener(),
@@ -134,7 +136,7 @@ void main() {
           uploadAttempts.add(names);
           if (refuseWith != null) throw refuseWith!;
           if (names.any(refuseNames.contains)) {
-            throw const SyncInvalidCaptureTimeException(serverReason: 'invalid timestamp');
+            throw refuseNamesWith ?? const SyncInvalidCaptureTimeException(serverReason: 'invalid timestamp');
           }
           return UploadFilesResult.queued('job-${uploadAttempts.length}');
         },
@@ -294,6 +296,38 @@ void main() {
     expect(wal.status, WalStatus.uploadRejected);
     expect(wal.uploadRejectionReason, WalUploadRejection.serverRefused);
     expect(uploadAttempts, hasLength(1), reason: 'no time repair happens for a non-time refusal');
+  });
+
+  test('a file whose named conversation was deleted stays on the phone, and the phone stops asking', () async {
+    // The exact answer of the server (`source_deleted_response`).
+    const body = '{"code":"capture_source_deleted",'
+        '"detail":"The conversation named for this audio was deleted; local audio was not consumed"}';
+    final answer = (decodeSyncUploadRefusal(http.Response(body, 400)) as ApiSuccess<SyncUploadRefusalBody>).data;
+    final now = testClock.millisecondsSinceEpoch ~/ 1000;
+    final named = _wal(timerStart: now - 600);
+    final other = _wal(timerStart: now - 300);
+    final file = await writeAudio(named);
+    await writeAudio(other);
+    final bytes = await file.readAsBytes();
+    sync.testWals = [named, other];
+    refuseNamesWith = SyncUploadHttpException(400, 'refused', reasonCode: answer.reasonCode);
+    refuseNames.add(named.filePath!);
+
+    await sync.syncAll();
+    expect(uploadAttempts, hasLength(3), reason: 'the batch, then each file once on its own');
+    expect(other.status, WalStatus.uploaded);
+
+    int asked() => uploadAttempts.where((names) => names.contains(named.filePath)).length;
+    for (var day = 0; day < 60; day++) {
+      if (day == 8) expect(asked(), inInclusiveRange(2, 9), reason: 'once a day for the first week');
+      if (day == 8) uploadAttempts.clear();
+      testClock = testClock.add(const Duration(days: 1));
+      await sync.syncAll();
+    }
+    expect(asked(), 0, reason: 'never again after the first week');
+    expect(named.status, WalStatus.uploadRejected, reason: 'refused is never delivered, so no cleanup takes it');
+    expect(await sync.getAllWals(), contains(named));
+    expect(await file.readAsBytes(), bytes);
   });
 
   test('refusal bodies decode explicitly and preserve code versus legacy detail', () {
