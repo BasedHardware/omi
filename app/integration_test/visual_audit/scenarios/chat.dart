@@ -1,4 +1,4 @@
-// Ask Omi: starters, composing, a reply and its actions, the Chat Apps drawer and Clear Chat.
+// Ask Omi: starters, composing, a reply and its actions, and Clear Chat.
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -123,16 +123,19 @@ final chatScenarios = <AuditScenario>[
     },
   ),
   AuditScenario(
-    id: 'chat-apps-drawer',
-    title: 'Chat Apps drawer and the Clear Chat confirmation',
+    id: 'chat-clear',
+    title: 'Clear Chat in the attach menu and its confirmation',
     page: _page,
-    state: 'No saved personal data and no enabled chat apps',
+    state: 'One question answered by the fixture backend; no chat app chooser in the composer',
     run: (a) async {
+      a.server.assistantReplyText = 'You agreed to send Alex the revised design notes on Friday.';
       await a.pump(const ChatPage());
-      await a.tap(find.bySemanticsLabel('Chat Apps'));
-      await a.shot('Open the Chat Apps drawer', step: 'drawer');
-      await a.tap(find.text('Clear Chat').first);
-      await a.shot('Tap Clear Chat at the bottom of the drawer', step: 'clear-confirm');
+      expect(find.bySemanticsLabel('Chat Apps'), findsNothing);
+      await _ask(a, 'What did I agree to?');
+      await a.tap(find.byTooltip('Add attachment'));
+      await a.shot('Open the attach menu', step: 'menu');
+      await a.tap(find.text('Clear Chat'));
+      await a.shot('Tap Clear Chat at the end of the menu', step: 'clear-confirm');
     },
   ),
   AuditScenario(
