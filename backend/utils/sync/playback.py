@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 import logging
 import wave
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -169,7 +169,7 @@ def _run_parallel_precache(
             logger.error(f"Error in parallel {error_label}: {e}")
 
 
-def _unpack_files(files):
+def _unpack_files(files: list[dict[str, Any]]) -> Iterator[dict[str, Any] | None]:
     for file in files:
         try:
             yield unpack_audio_file(file)
@@ -578,7 +578,7 @@ def get_audio_signed_urls(
             for file, logical in zip(audio_files, expanded, strict=True)
             if file.get('id')
         ]
-        result.update(audio_files=ordered, conversation_audio={'status': 'unavailable'})
+        result = {**result, 'audio_files': ordered, 'conversation_audio': {'status': 'unavailable'}}
     return result
 
 
