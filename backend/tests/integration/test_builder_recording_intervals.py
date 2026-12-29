@@ -303,7 +303,7 @@ async def test_live_pass_skips_range_queries(pair, monkeypatch, batch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('case', ['pending', 'append', 'gap', 'gap_append', 'missing_part', 'timeout'])
+@pytest.mark.parametrize('case', ['pending', 'append', 'gap', 'gap_append', 'missing_part', 'timeout', 'deadline'])
 async def test_open_multipart_claim(pair, monkeypatch, case):
     from database import transcript_multipart as parts, transcript_pointer
 
@@ -332,6 +332,9 @@ async def test_open_multipart_claim(pair, monkeypatch, case):
         cut()
     source = arm.coll.document('b')
     source.set(b)
+    live_mp: dict | None = recording('live_mp', start - timedelta(hours=5), 36) if case == 'deadline' else None
+    if live_mp is not None:
+        arm.coll.document('live_mp').set(live_mp)
     # Use small parts to exercise real publication, loading and verification on a short recording.
     monkeypatch.setattr(parts, '_SEGMENTS_PER_PART', 12)
     with monkeypatch.context() as first:
@@ -359,17 +362,45 @@ async def test_open_multipart_claim(pair, monkeypatch, case):
             }
         )
     claims = source.get().get('claims')
-    if case in ('missing_part', 'timeout'):
-        if case == 'missing_part':
+    live_card_id = None
+    if case in ('missing_part', 'timeout', 'deadline'):
+        if case == 'deadline':
+            assert live_mp is not None
+            live_card_id = arm.conversation_of('live_mp')
+            assert parts.is_multipart(arm.coll.document(live_card_id).get().get('transcript_segments'))
+            live_extra = [segment('live_mp', i) for i in range(36, 39)]
+            arm.coll.document('live_mp').update(
+                {
+                    'transcript_segments': live_mp['transcript_segments'] + live_extra,
+                    'finished_at': live_mp['started_at'] + timedelta(seconds=312),
+                }
+            )
+            assert store.mark_pending(arm.user.id, 'live_mp', firestore_client=arm.client)
+            clock = [1000.0]
+            monkeypatch.setattr(parts, 'monotonic', lambda: clock[0])
+            real_load = parts.Manifest.load_parts
+
+            def slow_b_parts(self, uid_arg, keys, **kwargs):
+                if self.conversation_id == card.id:
+                    clock[0] += recording_intervals.CLAIM_HYDRATION_SECONDS + 1.0
+                    deadline = kwargs.get('deadline') or parts.current_read_deadline()
+                    assert deadline is not None
+                    deadline.remaining()
+                return real_load(self, uid_arg, keys, **kwargs)
+
+            monkeypatch.setattr(parts.Manifest, 'load_parts', slow_b_parts)
+            arm.coll.document('live').set(recording('live', start - timedelta(hours=3), 12))
+        elif case == 'missing_part':
             card.collection(parts.COLLECTION).document(manifest.parts[0]).delete()
+            arm.coll.document('live').set(recording('live', start - timedelta(hours=5), 12))
         else:
             monkeypatch.setattr(parts.Manifest, 'load_parts', Mock(side_effect=TimeoutError))
-        arm.coll.document('live').set(recording('live', start - timedelta(hours=5), 12))
+            arm.coll.document('live').set(recording('live', start - timedelta(hours=5), 12))
     transcript_pointer.clear_memo()
     assert store.mark_pending(arm.user.id, 'b', firestore_client=arm.client)
     result = await arm.run(monkeypatch)
     assert result['result'] == 'committed'
-    if case in ('missing_part', 'timeout'):
+    if case in ('missing_part', 'timeout', 'deadline'):
         lease = arm.user.collection('conversation_v3_leases').document('builder').get().to_dict()
         assert not lease.get('v3_backoff_until') and lease['open_id'] == card.id
         assert set(lease[recording_intervals.RETRIES]) == {'b'}
@@ -381,6 +412,8 @@ async def test_open_multipart_claim(pair, monkeypatch, case):
         assert source.get().get('v3_pending') and source.get().get('claims') == claims
         assert card.get().update_time == before.update_time
         assert complete(arm, 'live')['v3_recording_ids'] == ['live']
+        if live_card_id:
+            assert arm.coll.document(live_card_id).get().exists
         return
     after = store.decode_row(arm.user.id, card.get())
     assert after and [(s['id'], s['text']) for s in after['transcript_segments']] == [

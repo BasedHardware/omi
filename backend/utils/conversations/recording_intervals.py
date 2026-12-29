@@ -335,8 +335,11 @@ def _published(row, existing):
             yield claim, {s['id'] for s in segments if s.get('id')}, {line_key(s) for s in segments if not s.get('id')}
 
 
+CLAIM_HYDRATION_SECONDS = 5.0
+
+
 def _preserve_published(uid, row, existing, omitted):
-    from database import conversations_v3
+    from database import conversations_v3, transcript_multipart
     from database.transcript_pointer import TranscriptPointerError
 
     # Only the stored transcript proves membership. The incoming lines cannot fill gaps in a claim.
@@ -349,7 +352,8 @@ def _preserve_published(uid, row, existing, omitted):
     if not claimed:
         return True
     try:
-        conversations_v3.hydrate_multipart_candidates(uid, existing, (), claimed=claimed)
+        with transcript_multipart.use_read_deadline(transcript_multipart.ReadDeadline.start(CLAIM_HYDRATION_SECONDS)):
+            conversations_v3.hydrate_multipart_candidates(uid, existing, (), claimed=claimed)
     except (
         Conflict,
         TranscriptPointerError,
