@@ -54,6 +54,7 @@ from routers import (
     speaker_tag_prompts,
     speaker_labels,
     people,
+    first_hour,
     users,
     support,
     legacy_referral_links,
@@ -233,6 +234,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(speaker_tag_prompts),
     Mount(speaker_labels),
     Mount(people),
+    Mount(first_hour),
     Mount(notifications),
     Mount(integration),
     Mount(users, roles=API_WORKERS),  # Cloud Tasks: account-deletion wipes + conversation batch purges

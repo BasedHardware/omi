@@ -13,6 +13,8 @@ import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/home/widgets/first_hour_home.dart';
+import 'package:omi/services/experiments/first_hour_session.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
@@ -313,7 +315,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
       setState(() => setup.answerGuide(guide));
     }
 
-    return switch (prompt) {
+    final normal = switch (prompt) {
       HomePrompt.payment => const PaymentIssueRow(),
       HomePrompt.monthlyMove => MonthlyMoveRow(move: moved!, onAnswered: () => setState(() {})),
       HomePrompt.phoneOnly => PhoneOnlyAlertCard(alert: phoneOnly!),
@@ -369,5 +371,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
           ),
         ),
     };
+    if (!FirstHourSession.enabled) return normal;
+    return FirstHourHome(available: homeActive && onTop && prompt == null, fallback: normal);
   }
 }

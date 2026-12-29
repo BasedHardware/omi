@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/services/experiments/first_hour_session.dart';
 import 'package:omi/pages/paywall/code_check_page.dart';
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/pages/paywall/outline_paywall_page.dart';
@@ -118,6 +119,7 @@ abstract final class PaywallRouter {
       const TypedEvents().emit(PaywallVariantShown(variant: variantWire(resolved.variant), source: sourceWire(source)));
     }
     if (!opensPage) return false;
+    FirstHourSession.presented(source, resolved.variant.name);
 
     if (trackOpen && counted) {
       final plan = usage.subscription?.subscription.plan.wireName ?? 'unknown';

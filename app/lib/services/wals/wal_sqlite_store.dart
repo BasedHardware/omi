@@ -481,6 +481,14 @@ class WalSqliteStore {
   List<Map<String, dynamic>> _payloads(ResultSet rows) =>
       [for (final row in rows) jsonDecode(row['payload_json'] as String) as Map<String, dynamic>];
 
+  /// Disk audio overlapping [from, until) in device seconds, including terminal
+  /// rows no longer kept in memory. Run on a reader worker only.
+  List<Map<String, dynamic>> recordedInWindow(String uid, {required int from, required int until}) =>
+      _payloads(_db.select(
+          'SELECT payload_json FROM wals WHERE owner_uid=? AND resident IN (0,1) '
+          "AND storage='disk' AND timer_start < ? AND timer_start + seconds > ?",
+          [uid, until, from]));
+
   /// The rows the UI isolate holds: every resident row of [ownerUids] (null
   /// matches unstamped legacy rows), plus, per owner, the newest
   /// [recentTerminal] terminal rows and, when given, every terminal row that

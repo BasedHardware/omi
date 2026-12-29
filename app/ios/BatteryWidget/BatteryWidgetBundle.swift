@@ -7,6 +7,7 @@ struct BatteryWidgetBundle: WidgetBundle {
         OmiBatteryWidget()
         if #available(iOS 16.1, *) {
             OmiCaptureLiveActivity()
+            OmiFirstHourActivity()
         }
         OmiUpNextWidget()
         OmiLatestWidget()

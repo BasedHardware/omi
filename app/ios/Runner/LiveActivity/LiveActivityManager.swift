@@ -85,6 +85,11 @@ final class LiveActivityManager {
                 }
                 result(nil)
             }
+        case "firstHour":
+            let values = call.arguments as? [String: Any]
+            enqueue {
+                result(await Self.updateFirstHour(values))
+            }
         case "availability":
             result(["supported": true, "authorized": ActivityAuthorizationInfo().areActivitiesEnabled])
         case "setEnabled":
@@ -96,6 +101,7 @@ final class LiveActivityManager {
                 self.enabled = value
                 try? SafeDefaults.store(.bool(value), forKey: "omi.captureLiveActivityEnabled")
                 if value { self.suppressedRecordingId = nil }
+                if !value { _ = await Self.updateFirstHour(nil) }
                 await self.reconcile()
                 result(nil)
             }
@@ -357,5 +363,35 @@ private final class CaptureIntentReply {
         timeout?.cancel()
         timeout = nil
         if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+    }
+}
+
+@available(iOS 16.1, *)
+extension LiveActivityManager {
+    private static func updateFirstHour(_ values: [String: Any]?) async -> Bool {
+        let cards = Activity<OmiFirstHourAttributes>.activities
+        guard let minutes = values?["minutes"] as? Int, (0...60).contains(minutes),
+              let end = values?["end"] as? NSNumber,
+              let ready = values?["ready"] as? Bool,
+              ActivityAuthorizationInfo().areActivitiesEnabled else {
+            for card in cards { await card.end(using: nil, dismissalPolicy: .immediate) }
+            return false
+        }
+        let deadline = Date(timeIntervalSince1970: end.doubleValue / 1000)
+        let state = OmiFirstHourAttributes.ContentState(minutes: minutes, ready: ready)
+        for card in cards where card.attributes.deadline != deadline {
+            await card.end(using: nil, dismissalPolicy: .immediate)
+        }
+        if let card = cards.first(where: { $0.attributes.deadline == deadline }) {
+            await card.update(using: state)
+            return true
+        }
+        guard UIApplication.shared.applicationState == .active, deadline > Date.now else { return false }
+        do {
+            _ = try Activity.request(attributes: OmiFirstHourAttributes(deadline: deadline), contentState: state)
+            return true
+        } catch {
+            return false
+        }
     }
 }

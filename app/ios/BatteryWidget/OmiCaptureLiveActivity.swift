@@ -916,3 +916,31 @@ struct CaptureNoticeLockScreenView: View {
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 }
+
+@available(iOS 16.1, *)
+struct OmiFirstHourActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: OmiFirstHourAttributes.self) { context in
+            VStack(alignment: .leading, spacing: 8) {
+                Text("First hour").font(.caption)
+                Text(context.state.title).font(.headline)
+                ProgressView(value: Double(context.state.minutes), total: 60)
+            }
+            .padding()
+            .activityBackgroundTint(.black)
+            .foregroundStyle(.white)
+            .widgetURL(omiWidgetURL("/conversations"))
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.center) { Text(context.state.title) }
+            } compactLeading: {
+                Text("Omi")
+            } compactTrailing: {
+                Text("\(context.state.minutes)m")
+            } minimal: {
+                Image(systemName: context.state.ready ? "checkmark" : "hourglass")
+            }
+            .widgetURL(omiWidgetURL("/conversations"))
+        }
+    }
+}

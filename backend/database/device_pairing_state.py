@@ -45,6 +45,11 @@ def _extract_pairing_state(
     return device_first_paired_at is not None, device_first_paired_at, earliest, account_created
 
 
+def earliest_account_pairing(user_data: Mapping[str, Any]) -> datetime | None:
+    """Account timestamp including older per-pendant entries written before the aggregate existed."""
+    return _extract_pairing_state(user_data, '')[2]
+
+
 def _resolve_account_created_at(uid: str, doc_created_at: datetime | None) -> datetime | None:
     if doc_created_at is not None:
         return doc_created_at

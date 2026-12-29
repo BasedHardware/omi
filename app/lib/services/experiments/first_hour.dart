@@ -32,7 +32,9 @@ abstract final class FirstHour {
         firstPairedAt == null ||
         !onboardingComplete ||
         connectedDevice != DeviceType.omi ||
-        !homeUnobstructed) return null;
+        !homeUnobstructed) {
+      return null;
+    }
     final elapsed = now.difference(firstPairedAt);
     if (elapsed.isNegative || elapsed >= day) return null;
 

@@ -56,3 +56,18 @@ enum CaptureActionError: LocalizedError {
     case unavailable
     var errorDescription: String? { NSLocalizedString("Open Omi to control this recording", comment: "Live Activity action failure") }
 }
+
+/// Separate from capture controls. Content on a locked phone is limited to counters.
+@available(iOS 16.1, *)
+struct OmiFirstHourAttributes: ActivityAttributes {
+    let deadline: Date
+    struct ContentState: Codable, Hashable {
+        let minutes: Int
+        let ready: Bool
+
+        var title: String {
+            if ready { return "Your first recap is ready" }
+            return "\(minutes) of 60 min with Omi"
+        }
+    }
+}

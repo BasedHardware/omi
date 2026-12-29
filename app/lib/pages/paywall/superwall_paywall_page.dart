@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:superwallkit_flutter/superwallkit_flutter.dart' as sw;
 
+import 'package:omi/services/experiments/first_hour_session.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/paywall/held_account_button.dart';
 import 'package:omi/pages/paywall/code_check_page.dart';
@@ -292,6 +293,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
       _variantId = variantId;
     });
     // Same pacing as today's paywalls: this is the account's latest one.
+    FirstHourSession.presented(widget.source, 'superwall.$experimentId.$variantId');
     PaywallPacing.markShown();
     const TypedEvents().emit(SuperwallPaywallShown(experimentId: experimentId, variantId: variantId));
     widget.onPresented?.call();
