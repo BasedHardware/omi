@@ -76,7 +76,7 @@ func (s *Store) sharedCard(ctx context.Context, tx docstore.TenantReadTx, owner 
 	if err != nil || !ok {
 		return Detail{}, ErrUnsupported
 	}
-	card, err := cards.Shared(detailread.PresentSharedNote(row))
+	card, err := cards.WithClaimedSources().Shared(detailread.PresentSharedNote(row))
 	if errors.Is(err, disclosure.ErrHidden) {
 		return Detail{}, ErrMissing
 	}

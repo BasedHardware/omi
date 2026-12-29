@@ -14,6 +14,7 @@ DELIVERY_CHECKS = reuse_or_create(
     'Delivery checks by event type and result, including retries.',
     ['event_type', 'result'],
 )
+CHECK_AGAIN_SECONDS = 0.2
 # Bind only known events. Never use a supplied webhook name directly as a label.
 _CHECKS = {
     event: {result: DELIVERY_CHECKS.labels(event, result) for result in ('allowed', 'blocked', 'unavailable')}
@@ -54,12 +55,23 @@ def delivery_check_for_attempt(uid: str, event_type: str):
     return before_attempt
 
 
-async def check_delivery(uid: str, *, event_type: str, fresh: bool = True) -> None:
+async def _blocked(uid: str, fresh: bool) -> bool:
+    # Waiting for an outbound slot can outlast a check. Bound the read inside the slot, just before sending.
+    async with asyncio.timeout(1):
+        return await run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=fresh)
+
+
+async def check_delivery(uid: str, *, event_type: str, fresh: bool = True, again: bool = False) -> None:
+    """``again`` reads once more after a failed read, for a sender without a quick retry of its own."""
     checks = _CHECKS.get(event_type)
     try:
-        # Waiting for an outbound slot can outlast a check. Bound the read inside the slot, just before sending.
-        async with asyncio.timeout(1):
-            blocked = await run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=fresh)
+        try:
+            blocked = await _blocked(uid, fresh)
+        except Exception:
+            if not again:
+                raise
+            await asyncio.sleep(CHECK_AGAIN_SECONDS)
+            blocked = await _blocked(uid, fresh)
     except Exception as exc:
         if checks:
             checks['unavailable'].inc()
