@@ -462,6 +462,7 @@ def test_conversation_majority_keeps_primary_and_changes_only_on_sustained_speec
     assert soniox_hints('multi', profile) == ['en']
     for _ in range(9):
         final('es')  # delayed from first
+        final('es', owner=None)  # no capture proof
     final('es', owner='second')
     assert soniox_hints('multi', profile) == ['en']
 
@@ -470,13 +471,17 @@ def test_undetermined_words_age_the_vote_without_promoting_noise():
     profile = LiveLanguageProfile.create('multi', multi=True, uid='u', current_conversation_id=lambda: 'active')
     observations = LiveLanguageObservations(profile)
     for _ in range(9):
-        observations.observe({'text': 'a', '_provider_language': 'es'}, 'soniox', None)
+        observations.observe({'text': 'a', '_provider_language': 'es', '_conversation_id': 'active'}, 'soniox', None)
     assert soniox_hints('multi', profile) == []
     for code in ('ur', 'hi', 'ur', 'hi', 'ur', 'hi', 'ur'):
-        observations.observe({'text': 'sample', '_provider_language': code}, 'soniox', None)
+        observations.observe(
+            {'text': 'sample', '_provider_language': code, '_conversation_id': 'active'}, 'soniox', None
+        )
     assert soniox_hints('multi', profile) == ['hi', 'ur']
     for code in ('xx', 'multi', None, {}, 'und', None, None, None, None):
-        observations.observe({'text': 'sample', '_provider_language': code}, 'soniox', None)
+        observations.observe(
+            {'text': 'sample', '_provider_language': code, '_conversation_id': 'active'}, 'soniox', None
+        )
     assert soniox_hints('multi', profile) == []
 
 

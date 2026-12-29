@@ -50,7 +50,7 @@ class ConversationLanguageVotes:
 
     def observe(self, segment_owner: str | None, code: str, letters: int) -> None:
         owner = self.current_id()
-        if not owner or (segment_owner and segment_owner != owner):
+        if not owner or segment_owner != owner:
             return  # A late final belongs to the conversation that sent its audio.
         if self.owner != owner:
             self.recent.clear()
@@ -302,13 +302,18 @@ class LiveLanguageObservations:
 
     def observe(self, segment: dict[str, Any], provider: str, spawn: Any) -> None:
         # Provider metadata is ephemeral; never persist it with transcript text.
+        owner = segment.pop('_language_owner', segment.get('_conversation_id'))
         language = segment.pop('_provider_language', None)
         code = canonical_language(language if isinstance(language, str) else None)
         language = code if re.fullmatch(r'[a-z]{2,3}', code) else None
         text = str(segment.get('text') or '')[:MAX_DETECTION_CHARS]
         letters = sum(c.isalpha() for c in text)
-        if self.profile.conversation and provider in ('soniox', 'modulate'):
-            self.profile.conversation.observe(segment.get('_conversation_id'), code, letters)
+        if (
+            self.profile.conversation
+            and provider in ('soniox', 'modulate')
+            and segment.get('audio_alignment') != 'unplaced'
+        ):
+            self.profile.conversation.observe(owner, code, letters)
         eligible = letters >= MIN_LETTERS
         if language or (not self.profile.expected and not self.profile.learning_enabled) or not eligible:
             self._record(provider, classify_output(text, self.profile, language), vote=eligible)
@@ -385,6 +390,7 @@ def observe_live_segments(host: Any, segments: list[dict[str, Any]], provider: s
     if getattr(host, 'use_custom_stt', False) or not isinstance(observations, LiveLanguageObservations):
         for segment in segments:
             segment.pop('_provider_language', None)
+            segment.pop('_language_owner', None)
         return
     for segment in segments:
         try:
@@ -392,6 +398,7 @@ def observe_live_segments(host: Any, segments: list[dict[str, Any]], provider: s
         except Exception:
             # Telemetry must never interrupt a provider callback or transcript delivery.
             segment.pop('_provider_language', None)
+            segment.pop('_language_owner', None)
             observations.warn_once()
 
 

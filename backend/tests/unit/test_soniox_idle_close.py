@@ -91,6 +91,8 @@ async def test_idle_reopen_uses_final_word_majority_and_forgets_rotated_conversa
     seen = []
 
     def receive(segments):
+        for segment in segments:
+            segment['_conversation_id'] = 'first'
         observe_live_segments(host, segments, 'soniox')
         seen.extend(segments)
 
