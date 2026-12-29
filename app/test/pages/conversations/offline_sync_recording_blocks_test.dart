@@ -142,7 +142,7 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   bool canPlayOrShareWal(Wal wal) => wal.filePath != null;
   @override
-  Future<void> shareRecordingAsWav(List<Wal> wals) async => shared.add(wals);
+  Future<void> shareRecordingAsWav(List<Wal> wals, {bool requireAllParts = false}) async => shared.add(wals);
 
   @override
   List<Wal> get retryableAttentionWals => wals.where((w) => isRetryableSyncState(w.syncDisplayState)).toList();

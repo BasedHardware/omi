@@ -60,7 +60,8 @@ class _UpdateAppPageState extends State<UpdateAppPage> {
             child: Scaffold(
               backgroundColor: OmiColors.surface0,
               extendBody: true,
-              appBar: AppBar(
+              appBar: OmiPageBar(
+                isStep: true,
                 leading: const OmiBackButton(),
                 title: Text(l10n.manageYourApp),
                 backgroundColor: OmiColors.surface0,
@@ -68,10 +69,11 @@ class _UpdateAppPageState extends State<UpdateAppPage> {
                   if (provider.selectedCapabilities.any((c) => c.id == 'external_integration') &&
                       provider.chatToolsManifestUrlController.text.isNotEmpty)
                     provider.isRefreshingManifest
-                        ? const SizedBox(
-                            width: kOmiMinTapTarget,
-                            height: kOmiMinTapTarget,
-                            child: Center(child: OmiSpinner(size: OmiSpinnerSize.small)),
+                        ? const OmiSymbol(
+                            child: SizedBox.square(
+                              dimension: kOmiMinTapTarget,
+                              child: Center(child: OmiSpinner(size: OmiSpinnerSize.small)),
+                            ),
                           )
                         : OmiIconButton(
                             icon: const Icon(Icons.refresh),

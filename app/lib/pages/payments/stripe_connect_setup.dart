@@ -85,7 +85,7 @@ class _StripeConnectSetupState extends State<StripeConnectSetup> with SingleTick
           },
           child: Scaffold(
             backgroundColor: OmiColors.surface0,
-            appBar: AppBar(leading: const OmiBackButton()),
+            appBar: const OmiPageBar(isStep: true, leading: OmiBackButton()),
             body: SafeArea(
               child: LayoutBuilder(
                 builder: (context, constraints) {

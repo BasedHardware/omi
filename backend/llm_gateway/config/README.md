@@ -12,6 +12,29 @@ provider request options such as `reasoning_effort` or Anthropic `effort`.
 Generated lanes use `openai.chat_completions`, including `chat_agent`, which is pinned to the OpenAI-compatible Luna
 route. Anthropic Messages remains a separate provider surface for lanes that explicitly select Anthropic.
 
+## OpenAI Responses
+
+Authenticated `POST /v1/responses` accepts an `omi:auto:*` generation lane with
+an OpenAI primary, including `omi:auto:chat-agent`. Dedicated `openai.responses`
+lanes are also supported. The caller sends native `input`, `instructions`,
+function tools and tool results. Caller `reasoning.effort` or `reasoning_effort`
+overrides route defaults and goes upstream as `reasoning.effort`, including
+when tools are present. This endpoint does not change the Chat Completions
+tool sanitizer or move any existing caller. Storage defaults to `false`.
+To chain stored responses, explicitly request `store: true` on the prior call
+and pass its `previous_response_id` on the next one.
+
+Only eligible OpenAI attempts can run before output. Reserved routes, pilot,
+proactivity and capped conversation work keep their existing admission paths.
+Luna uses explicit cache options and native input-part breakpoints. Models
+using the legacy retention contract receive `prompt_cache_retention` instead.
+Provider usage includes cache writes within input and reasoning within output.
+
+The `openai_responses` surface passes through SSE events. Only
+`response.completed` is successful. `response.failed` and `response.incomplete`
+also close the attempt and retain any reported usage. An interrupted stream
+without a terminal event emits a content-free error and is never replayed.
+
 ## Runtime credential and readiness contract
 
 The managed Anthropic `/v1/messages` path is active when an active generated route uses an Anthropic primary. In

@@ -573,7 +573,7 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
                 self.assertNotIn("xcode: edge", body)
 
     def test_mobile_ios_compile_and_ship_workflows_match_the_pin(self):
-        """Required iOS CI uses stable Xcode 26.6; TestFlight uses Xcode 27."""
+        """Required iOS CI uses stable Xcode 26.6; TestFlight uses Xcode 27.2."""
         mobile = MOBILE_WORKFLOW_PATH.read_text(encoding="utf-8")
         compile_job = _job_text(mobile, "ios-compile-check")
         self.assertIn("runs-on: macos-26", compile_job)
@@ -586,7 +586,8 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
             with self.subTest(workflow=workflow_id):
                 body = _job_text(codemagic, workflow_id)
                 self.assertIn("instance_type: mac_mini_m2", body)
-                self.assertRegex(body, r"(?m)^\s+xcode:\s*27\.0\s*$")
+                # The iOS 27.1 SDK is what tells iPhone Duo's side strip where the system's items end.
+                self.assertRegex(body, r"(?m)^\s+xcode:\s*27\.2\s*$")
 
     def test_optional_siri_lane_uses_xcode_27_without_gating_team_ci(self):
         text = _workflow_text()

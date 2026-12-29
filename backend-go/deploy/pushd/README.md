@@ -54,9 +54,9 @@ after those readbacks are recorded.
 **Serve overlay** (`values-prod-serve.yaml`, margin-50 row 22E): every adapter live, 4Gi
 pods at `maxSessions: 140` (140 × 28 MiB + 128 MiB fits 4 GiB; request equals limit), the
 ClusterIP Service and a CPU HPA at 10–12 pods (the 10 × 140 floor carries Python's ~1,033 peak sockets plus a reconnect burst).
-It refuses to render until the app-integration approvals, the speaker-learning readback and
-bindings, and `recordProducerProofCoverage: "pusher,pushd"` are set, and Listen sends pushd no
-traffic while `LISTEN_PUSHD_ROUTE_MODE=off`. Live settings read Redis as the Python pusher
+The chart rejects `devWebhooks: live` even with every other approval and binding in place.
+The binary requires live developer webhooks to serve and refuses them until it can check
+delivery before each POST. Keep `LISTEN_PUSHD_ROUTE_MODE=off`. Live settings read Redis as the Python pusher
 does: host from `<env>-omi-backend-config`, port 13151, password from `redisSecret`. Live
 custody adds `BUCKET_PRIVATE_CLOUD_SYNC`, `ENCRYPTION_SECRET` (from `encryptionSecret`),
 `OMI_ENV_STAGE`, `RECORD_PRODUCER_PROOF_COVERAGE`, the `RECORD_TOKEN_LEASE_*` settings from the

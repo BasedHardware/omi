@@ -135,7 +135,7 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         'database': _package('database', BACKEND_DIR / 'database'),
         'database.account_deletion_marker': _module(
             'database.account_deletion_marker',
-            account_deletion_blocks_user_work=lambda _uid: False,
+            account_deletion_blocks_user_work=lambda _uid, *, fresh=False: False,
         ),
         'database.pushd_app_integration_claims': _module(
             'database.pushd_app_integration_claims',

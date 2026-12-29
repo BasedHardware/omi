@@ -159,26 +159,28 @@ class _DayTasksPageState extends State<DayTasksPage> {
     final dates = OmiDateFormat.of(context);
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
         backgroundColor: OmiColors.surface0,
         elevation: 0,
         leading: Center(child: OmiBackButton.circled(fillColor: OmiColors.surface3)),
-        title: Text('${l10n.tasks} · ${dates.dayHeader(_day)}', style: OmiType.headline),
+        title: Text('${l10n.tasks} · ${dates.dayHeader(_day)}'),
         actions: [
-          OmiIconButton.filled(
+          OmiStaysInPage(
+              child: OmiIconButton.filled(
             key: const ValueKey('day_previous'),
             icon: const Icon(Icons.navigate_before),
             label: l10n.previousDay,
             fillColor: OmiColors.surface3,
             onPressed: () => _goToDay(DateTime(_day.year, _day.month, _day.day - 1)),
-          ),
-          OmiIconButton.filled(
+          )),
+          OmiStaysInPage(
+              child: OmiIconButton.filled(
             key: const ValueKey('day_next'),
             icon: const Icon(Icons.navigate_next),
             label: l10n.nextDay,
             fillColor: OmiColors.surface3,
             onPressed: _isToday ? null : () => _goToDay(DateTime(_day.year, _day.month, _day.day + 1)),
-          ),
+          )),
           const SizedBox(width: OmiSpacing.xs),
         ],
       ),

@@ -164,6 +164,8 @@ void main() {
         _app(VoiceProfilePage(entry: VoiceProfileEntry.settings, deviceConnected: false, capture: capture)),
       );
       await tester.pump();
+      expect(tester.widget<OmiPageBar>(find.byType(OmiPageBar)).isStep, isTrue,
+          reason: 'the side rail offers no tab that would leave the microphone running');
       await tester.tap(find.byKey(const Key('first_memory_allow_microphone')));
       await tester.pumpAndSettle();
       expect(capture.starts, 2, reason: 'Allow starts the capture again');

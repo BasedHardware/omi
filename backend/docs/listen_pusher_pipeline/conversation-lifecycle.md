@@ -725,8 +725,10 @@ offline BYOK is not supported without a separately reviewed credential broker;
 the worker must never silently use Omi keys.
 
 An app webhook failure is retryable (`ExternalIntegrationFanoutError`) only for a
-retryable HTTP response, a request transport error or an open circuit. Local transport
-configuration and unexpected processing errors stay deterministic, so the terminal
+retryable HTTP response, a request transport error, an open circuit or an unavailable
+delivery check. Each app gets a fresh check inside the outbound slot just before POST.
+A blocked check ends the obligation as refused. Neither check outcome changes endpoint
+health. Local transport configuration and unexpected processing errors stay deterministic, so the terminal
 attempt never drops them as undeliverable.
 
 #### Keyed managed notes
@@ -904,6 +906,21 @@ rows and all audio remain intact, and late content or a new pending generation
 immediately releases the rule. False restores the old wire.
 The [phase-1 change note](changes/2026-11-05-home-transcribing-hold.md)
 records rollback, surface coverage, telemetry gaps and unmeasured acceptance.
+
+### Resuming large conversation pages
+
+On `GET /v1/conversations` with `limit > 50`, sending `X-Omi-List-Resume: 1`
+opts into verified partial pages. A partial response carries `X-Omi-List-Truncated: true`,
+`X-Omi-Has-More: true` and a positive `X-Omi-Conversation-Page-Size`. Advance the
+offset by that storage count even when all consumed rows were hidden. Send
+`X-Omi-Next-Cursor` as `cursor` when present. A marker timeout resumes after the
+last prepared row. Keep the local index intact until traversal reaches a complete end.
+
+Without opt-in the server can scan one extra window of hidden rows under the
+same budget. If the page still cannot be filled or confirmed final, retry the
+same position on 429 after `Retry-After`. Budget exhaustion and a timeout before
+any verified checkpoint retain that retry for both clients. See the
+[change note](changes/2026-12-27-large-list-resume.md).
 
 ### Home processing presentation age
 

@@ -292,6 +292,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             directory = directory,
             ownerUid = settings.uid,
             recordingSessionId = session,
+            postHandoff = !preferences.claimJournalHandoff(settings.uid, settings.config.deviceId, session),
             codec = settings.config.codec,
             deviceId = settings.config.deviceId,
             startEpochSeconds = nowMs() / 1000,

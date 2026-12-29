@@ -57,6 +57,11 @@ import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
+import 'package:omi/pages/home/widgets/page_rail_foot.dart';
+import 'package:omi/pages/settings/settings_drawer.dart';
+import 'package:omi/pages/goals/goals_page.dart';
+import 'package:omi/pages/search/global_search.dart';
+import 'package:omi/utils/other/temp.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/providers/user_provider.dart';
@@ -321,6 +326,39 @@ void main() {
         await _closePanes(tester);
       });
     }
+
+    testWidgets('closed, Settings is a page with the rail, and its Tasks tab leads home', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await _pumpHomeInPanes(tester, size: closed, padding: edgeClosed, sideRail: true);
+        final home = tester.element(find.byType(HomePage)).read<HomeProvider>();
+        final strip = closed.width - column;
+        unawaited(SettingsDrawer.show(tester.element(find.byType(HomePage))));
+        await settleRenderFrames(tester, frames: 40);
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(tester.getRect(find.byType(OmiBackButton)).left, greaterThan(strip));
+        expect(tester.getRect(find.byKey(const Key('page_rail_ask_omi'))).left, greaterThan(strip));
+
+        unawaited(routeToPage(tester.element(find.byType(SettingsDrawer)), const GoalsPage()));
+        await settleRenderFrames(tester, frames: 40);
+        await tester.tap(find.byKey(OmiKeys.homeTabTasks));
+        await settleRenderFrames(tester, frames: 40);
+        expect(find.byType(GoalsPage, skipOffstage: false), findsNothing);
+        expect(find.byType(SettingsDrawer, skipOffstage: false), findsNothing);
+        expect(home.selectedIndex, HomeProvider.tasksTab);
+
+        unawaited(showGlobalSearch(tester.element(find.byType(HomePage))));
+        await settleRenderFrames(tester, frames: 40);
+        expect(tester.getRect(find.byKey(const ValueKey('global_search_close'))).left, greaterThan(strip));
+        await tester.tap(find.byKey(OmiKeys.homeTabHome).last);
+        await settleRenderFrames(tester, frames: 40);
+        expect(find.byKey(const ValueKey('global_search_close')), findsNothing);
+        expect(home.selectedIndex, HomeProvider.homeTab);
+        await _closePanes(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
 
     for (final (name, side) in [('', edge), ('_as_reported', edgeClosed)]) {
       testWidgets('closed, Home and a chat opened over it end where it starts$name', (tester) async {
@@ -852,7 +890,7 @@ Future<void> _pumpHomeInPanes(
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: const [Locale('en')],
               theme: renderEvidenceTheme(brightness: brightness),
-              builder: (_, child) => OmiPanes(controller: panes, child: child!),
+              builder: (_, child) => OmiPanes(controller: panes, railFoot: pageRailFoot, child: child!),
               onGenerateRoute: (_) => omiPageRoute<void>(builder: (_) => page),
             ),
           )));

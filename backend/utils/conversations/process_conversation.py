@@ -423,6 +423,7 @@ def _get_structured_steps(
     live_recap: bool = False,
     summary_app_selected: bool = False,
     relevance_observer: Optional[Callable[[RelevanceDecision], None]] = None,
+    output_language_observer: Callable[[str], None] | None = None,
     recovery_transcript_decoded: bool = True,
     recovery_minimum_fallback_observer: Optional[Callable[[], None]] = None,
     llm_hashes: dict[str, str] | None = None,
@@ -464,6 +465,8 @@ def _get_structured_steps(
         tz_str: str = tz or ''
         require_request_budget()
         user_language = resolve_output_language(uid, language_code, getattr(conversation, 'transcript_segments', None))
+        if output_language_observer is not None:
+            output_language_observer(user_language)
         yield
         require_request_budget()
         if not live_recap:
@@ -976,6 +979,7 @@ def trigger_conversation_apps(
     resumable_usage_commit: Optional[Callable[[str, UsageHistoryType], bool]] = None,
     resumable_effect_authorizer: Optional[Callable[[], None]] = None,
     first_party_only: bool = False,
+    output_language_code: str | None = None,
 ) -> bool:
     """Run the selected summary app for ``conversation``.
 
@@ -991,16 +995,9 @@ def trigger_conversation_apps(
             AppUsageAttribution.NON_USER_REPROCESS if is_reprocess else AppUsageAttribution.AUTOMATIC_PROCESSING
         )
 
-    # User's installed apps (only used for preferred app lookup and reprocessing)
-    apps: List[App] = get_available_apps(uid, enabled_only=True)
-    conversation_apps = [app for app in apps if app.works_with_memories() and app.enabled]
-
-    # Dict for looking up preferred apps or specific app_id requests
-    all_apps_dict = {app.id: app for app in conversation_apps}
-
+    apps = get_available_apps(uid, enabled_only=True)
+    all_apps_dict = {app.id: app for app in apps if app.works_with_memories() and app.enabled}
     app_to_run: Optional[App] = None
-
-    # If a specific app_id is provided (for reprocessing), find and use it.
     if app_id:
         if explicit_app is None or explicit_app.id != app_id:
             raise ValueError('explicit app selection must be validated before conversation processing')
@@ -1016,12 +1013,8 @@ def trigger_conversation_apps(
             app_to_run = cast(App, all_apps_dict.get(preferred_app_id))
             logger.info(f"Using user's preferred app: {app_to_run.name} (id: {preferred_app_id})")
         elif preferred_app_id:
-            # The set-preferred route admits any app `get_available_app_by_id`
-            # can see (routers/users.py); it never requires the enabled-installed
-            # slice this dict is built from. A default whose enablement never
-            # landed (e.g. the template create flow's enable call failed) was
-            # therefore accepted by the setter and silently ignored here (#10074).
-            # Resolve through the setter's own authority instead of re-deciding.
+            # The setter accepts visible apps outside the enabled slice (#10074).
+            # Use its authority even if template enablement failed.
             candidate = get_available_app_model_by_id(preferred_app_id, uid)
             if candidate and candidate.works_with_memories():
                 app_to_run = candidate
@@ -1042,14 +1035,9 @@ def trigger_conversation_apps(
     if not filtered_apps:
         logger.info(f"No summarization app selected for conversation {conversation.id} {uid}")
 
-    # ``replace_selected_result`` (every user reprocess): the run replaces
-    # only its own app's result and keeps every other app's
-    # result. Released clients display the first non-empty entry, so the fresh
-    # result is placed first. When no app runs (a plain "regenerate" with no
-    # preferred app) the user asked for the Omi summary; clearing keeps that
-    # summary on screen for released clients, exactly as before.
-    # An automatic refresh asked for nothing, so it never clears: it replaces its own
-    # app's result once there is new text and keeps everything else.
+    # Released clients display the first result. Put the selected app first and preserve other apps.
+    # Plain regenerate without a preferred app clears results to show Omi notes.
+    # Automatic refresh replaces its own result only after it has new text.
     automatic_refresh = is_reprocess and not replace_selected_result and not app_id
     replace_mode = (replace_selected_result or automatic_refresh) and not preserve_existing_results
     if not preserve_existing_results and not automatic_refresh and not (replace_mode and filtered_apps):
@@ -1089,7 +1077,7 @@ def trigger_conversation_apps(
                 transcript,
                 conversation.photos,
                 app,
-                language_code=language_code,
+                language_code=normalize_language(output_language_code) or language_code,
                 prompt_prefix=prompt_prefix,
             )
         if isinstance(app_result, EmptyAppResult):
@@ -3317,6 +3305,14 @@ def _process_conversation_steps(
     require_request_budget()
     people = _conversation_people(uid, conversation)
 
+    # Reuse the notes decision for the selected template, including deferred effects.
+    # The prefix still describes the capture. Do not fetch the preference a second time.
+    notes_language: str | None = None
+
+    def remember_language(code: str) -> None:
+        nonlocal notes_language
+        notes_language = code
+
     decisions: list[RelevanceDecision] = []
     llm_hashes: dict[str, str] = {}
     # Empty on dedupe/minimum paths: preserve stored open-loop extractions.
@@ -3345,6 +3341,7 @@ def _process_conversation_steps(
         user_kept=user_kept,
         summary_app_selected=bool(app_id or first_party_only),
         relevance_observer=decisions.append,
+        output_language_observer=remember_language,
         recovery_transcript_decoded=recovery_transcript_decoded,
         recovery_minimum_fallback_observer=_mark_recovery_minimum_fallback,
         llm_hashes=None if v3_policy.explicit_retry(conversation, trigger) else llm_hashes,
@@ -3690,6 +3687,7 @@ def _process_conversation_steps(
                         explicit_app=explicit_app,
                         usage_attribution=app_usage_attribution,
                         language_code=language_code,
+                        output_language_code=notes_language,
                         people=people,
                         replace_selected_result=user_reprocess,
                         first_party_only=first_party_only and not app_id,
