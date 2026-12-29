@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "Audio fără o copie de rezervă confirmată ({duration}) se poate pierde definitiv.",
     "exportIncomplete": "Omi nu a putut include toate datele tale. Nu a fost partajat niciun fișier.",
     "exportSaveFailed": "Nu s-a putut salva exportul pe acest dispozitiv. Verifică spațiul de stocare disponibil și încearcă din nou.",
-    "syncInvalidFile": "Omi nu a putut încărca un fișier în acest format. Contactează echipa de suport pentru ajutor."
+    "syncInvalidFile": "Omi nu a putut încărca un fișier în acest format. Contactează echipa de suport pentru ajutor.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

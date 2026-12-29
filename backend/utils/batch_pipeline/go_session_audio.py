@@ -519,6 +519,8 @@ def _save_piece(save: 'Save', piece: dict) -> str | None:
                     return None  # A partial piece stays owed. A retry will recognize the cuts already stored.
             else:
                 result = save.store(at, pcm, created)
+                if result in REFUSED:
+                    return result
             results.append(result)
     except BatchPrivacyBlocked:
         raise

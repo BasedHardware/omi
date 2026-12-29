@@ -18478,4 +18478,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi ei voinut ladata tiedostoa tällaisessa muodossa. Ota yhteyttä tukeen.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

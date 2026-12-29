@@ -18514,4 +18514,7 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi tidak dapat memuat naik fail dalam format ini. Sila hubungi sokongan untuk bantuan.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }
