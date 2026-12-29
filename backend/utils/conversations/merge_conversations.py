@@ -8,13 +8,13 @@ This module provides functions for merging multiple conversations into one.
 
 """
 
+from utils.conversations.index_delete_reason import delete_for
 from utils.conversations.layer import read_product as read_product_conversation
 import config.speaker_match_scores as match_scores
 from config import historical_tier
 from config.batch_pipeline import PLACEMENT_RUN_FIELD
 from config.conversations_v3 import released_audio_purge_paused
 from config.record_wal_storage import canonical_regional_bucket
-
 import copy
 import functools
 import json
@@ -1463,7 +1463,7 @@ def _delete_conversation_and_related_data(
         # in-flight worker may still be uploading to that immutable source ID.
         # Propagate errors so the durable ancestry can replay cleanup on retry.
         delete_vector(uid, conversation_id)
-        conversations_db._delete_conversation_search_index(uid, conversation_id)
+        delete_for("merge", conversations_db._delete_conversation_search_index, uid, conversation_id)
         return
 
     try:
