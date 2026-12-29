@@ -133,6 +133,18 @@ async def begin_upload(uid: str, cid: str | None, job_id: str, *, recording_sess
         state.pop('session')
 
 
+def detach_upload() -> None:
+    """Leave the original fence for custody_upload to finish as unaccepted.
+
+    The ordinary batch archive must neither renew this record nor count as
+    its durable append. The wrapper retains its state and resets the context.
+    """
+    state = _upload.get()
+    if state is not None:
+        state['no_append'] = True
+        _upload.set(None)
+
+
 def stored(paths: Sequence[str], archives: Sequence[str]) -> None:
     state = _upload.get()
     if state is not None and paths and not archives:

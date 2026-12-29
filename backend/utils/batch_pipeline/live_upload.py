@@ -8,6 +8,7 @@ An unproven/late tail remains client-owned; it never starts a second GPU job.
 """
 
 from dataclasses import fields
+from functools import cache
 from datetime import datetime, timedelta, timezone
 from enum import Enum, StrEnum
 from email.utils import format_datetime
@@ -17,6 +18,7 @@ import io
 import hashlib
 import json
 import logging
+import math
 import os
 import shutil
 import tempfile
@@ -24,7 +26,7 @@ from time import time
 import wave
 
 from fastapi.responses import JSONResponse
-from prometheus_client import Counter
+from prometheus_client import REGISTRY, Counter
 
 from config.batch_pipeline import (
     known_unsupported_batch_language,
@@ -32,10 +34,12 @@ from config.batch_pipeline import (
 )
 from config.go_batch import record_wal_route_enabled
 from config.policy import resolve_batch_policy
+from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
+from config.refactor_modes import default_on
 from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, has_retained_custody
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, has_device_original, has_retained_custody
 from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner
 from config.batch_pipeline_coverage_wait import (
     coverage_recovery_canary,
@@ -641,6 +645,97 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
         # Same answer as the Python path: the merged donor's copy is parked.
         response.headers[RECOVERY_HEADER] = 'retain'
     return response
+
+
+@cache
+def post_seal_unbind_counter() -> Counter:
+    name = 'omi_sync_post_seal_unbound_total'
+    try:
+        return Counter(name, 'Session-only WAL uploads routed outside a sealed recording', ['engine'])
+    except ValueError:
+        return REGISTRY._names_to_collectors[name]  # type: ignore[attr-defined]
+
+
+def post_seal_recording(
+    uid, session, content_id, source, device, file_start, claimed_start, claimed_end
+) -> str | JSONResponse | None:
+    """A session hint alone cannot own audio captured after the record closed.
+
+    Resolve the binding, privacy, seal and exact WAL receipt in one snapshot.
+    Go and Python seal the same conversation fields. The recording's engine
+    labels this decision only. The existing admission pin still routes new work.
+    """
+    if not device or not file_start or not math.isfinite(file_start) or not default_on('SYNC_POST_SEAL_UNBIND_ENABLED'):
+        return None
+    start = file_start
+    if claimed_start is not None:
+        if not math.isfinite(claimed_start):
+            return None
+        start = min(start, claimed_start)
+    if claimed_end is not None and (not math.isfinite(claimed_end) or claimed_end < (claimed_start or start)):
+        return None
+
+    def read(tx):
+        ref = tx.client.collection('users').document(uid).collection('recording_sessions').document(session)
+        binding = ref.get(transaction=tx.transaction, timeout=tx.read_budget.timeout(2), retry=None).to_dict() or {}
+        cid = binding.get('conversation_id')
+        if (
+            binding.get('uid') != uid
+            or binding.get('recording_session_id') != session
+            or binding.get('lifecycle_phase') != 'completed'
+            or not isinstance(cid, str)
+            or not cid
+        ):
+            return None
+        rows = {}
+        read_batch_owner_snapshot(
+            tx.client,
+            tx.transaction,
+            uid,
+            conversation_ids=(cid,),
+            expected_generation=None,
+            snapshots=rows,
+            read_budget=tx.read_budget,
+        )
+        row = rows['conversations'][cid]
+        if (
+            row.get('record_lane_owner') != OWNER
+            or row.get('source') != source
+            or row.get('client_device_id') != device
+            or row.get('record_audio_closed') is not True
+            or row.get('server_batch_audio_closed') is False
+            or any(
+                row.get(k)
+                for k in (
+                    'deleted',
+                    'discarded',
+                    'sync_merged_into',
+                    'record_audio_partial',
+                    'record_upload_failed',
+                    'record_wal_handoff_present',
+                )
+            )
+            or has_retained_custody(row)
+            or has_device_original(row)
+        ):
+            return None
+        seal = row.get('record_sealed_at')
+        end = row.get('server_batch_audio_end')
+        if end is None:
+            end = seal
+        if not all(type(t) in (float, int) and 0 < t < float('inf') for t in (seal, end)):
+            return None
+        if start <= max(seal, end) + CLOCK_SKEW_SECONDS or tx.get('content', f'{uid}/{content_id}'):
+            return None
+        return 'go' if _go_recording(tx, uid, cid, content_id) else 'python'
+
+    try:
+        return FirestoreStore(f'batch_pipeline_{current_stage()}').run_read_only(read)
+    except BatchPrivacyBlocked as error:
+        return _privacy_blocked(error)
+    except Exception as error:
+        logger.warning('event=sync_post_seal_check outcome=unavailable type=%s', type(error).__name__)
+        return None
 
 
 def _go_recording(tx, uid, cid, content_id) -> bool:

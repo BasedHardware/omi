@@ -281,6 +281,8 @@ from utils.batch_pipeline.live_upload import (
     RecordUploadRoute,
     has_conversation_wait_hint,
     memoized_record_wait,
+    post_seal_recording,
+    post_seal_unbind_counter,
     record_wait_expired,
     registered_record_response,
 )
@@ -1509,6 +1511,34 @@ async def sync_local_files_v2(
         ledger = None if session_pin else await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
         if ledger and ledger.get('status') == 'owner_cancelled':
             return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
+
+        # Only the session-only hint can expire. An explicit conversation, checkpoint,
+        # recovery grant or repaired clock still follows its original custody protocol.
+        if (
+            recording_session_id
+            and not (supplied_conversation_id or conversation_id or end_id or repair_identity or ledger or byok_enabled)
+            and not (early_capture_received_at or capture_clock_policy or recovery_hint or x_omi_wal_coverage_recovery)
+            and lane_decision.trust != CaptureTimeTrust.UNTRUSTED
+        ):
+            stale = await run_blocking(
+                db_executor,
+                post_seal_recording,
+                uid,
+                recording_session_id,
+                content_id,
+                source.value,
+                client_device_context.client_device_id,
+                lane_decision.oldest_capture_at,
+                audio_start_seconds,
+                audio_end_seconds,
+            )
+            if isinstance(stale, str):
+                custody_lease.detach_upload()
+                recording_session_id = None
+                post_seal_unbind_counter().labels(stale).inc()
+                logger.info('event=sync_record_upload outcome=post_seal_unbound engine=%s', stale)
+            elif stale is not None:
+                return stale
 
         archive_paths = None
         archived_at = 0.0

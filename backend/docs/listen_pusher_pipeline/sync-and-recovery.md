@@ -813,6 +813,11 @@ authorization.
 
 ### Sync admission: no-audio clips and bounded refusals
 
+`SYNC_POST_SEAL_UNBIND_ENABLED` defaults on. When only a session ID targets a completed live recording, the
+earliest file start and any supplied start must both be more than ten minutes past the later of the seal and
+the recorded audio end. After privacy and receipt checks, [ordinary intake](changes/2026-12-29-post-seal-sync.md)
+then receives no session target. Set false, 0, off or no to restore the prior route.
+
 `POST /v2/sync-local-files` answers a framed clip with no audio payload (at most
 the four-byte length prefix) with a 200 empty result before clock or age
 admission. Nonempty members of a mixed request continue through normal intake.
