@@ -12,6 +12,7 @@ import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
+import 'package:omi/services/bridges/apple_watch_bridge.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
@@ -57,6 +58,8 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'lastAnnouncementCheckTime',
   PendantAbsence.lastSurfaceDayKey,
   PendantAbsence.questionReceiptsKey,
+  // Who an Apple Watch recorded for last
+  AppleWatchFlutterBridge.recordedForKey,
   // Audio of accounts deleted from this phone is purged by the WAL index on load
   deletedAccountUidsKey,
   // Except of those that came back and wait for the server's answer

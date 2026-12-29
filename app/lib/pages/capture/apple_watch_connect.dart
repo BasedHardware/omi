@@ -33,6 +33,9 @@ import 'package:omi/widgets/apple_watch_setup_bottom_sheet.dart';
 /// transcription socket, on a bad network until that gives up after 15 seconds, and then goes on without it.
 const _recordLimit = Duration(seconds: 45);
 
+/// How long a start on its way may take to be answered, when something else ends the connect first.
+const _answerLimit = Duration(seconds: 5);
+
 /// How long the app may take to drop a Watch that is let go.
 const _dropLimit = Duration(seconds: 10);
 
@@ -90,13 +93,17 @@ Future<bool> _connectWatch(BuildContext context, BtDevice device, OnboardingProv
     if (allowed != true) return false;
   }
 
+  // A phone recording may have begun on the pages before.
+  _requireFreeCapture(devices);
+  // Only one the app streams: a link without its sound is made anew.
+  final linkedBefore = devices.capturedDeviceId == device.id && SharedPreferencesUtil().btDevice.id == device.id;
   AppleWatchFlutterBridge.recording.value = WatchRecording.unknown;
   devices.tryDevice(device.id);
   try {
     await _linkAndRecord(device, devices);
     await devices.keepTriedDevice();
   } catch (_) {
-    await _letGo(device, devices);
+    await _letGo(device, devices, linkedBefore: linkedBefore);
     rethrow;
   } finally {
     devices.endTry();
@@ -125,15 +132,24 @@ Future<void> _linkAndRecord(BtDevice watch, DeviceProvider devices) async {
   final changes = Listenable.merge(
     [devices, devices.captureProvider, AppleWatchFlutterBridge.recording, PhoneCallProvider.callStateListenable],
   );
-  final recorded = await _until(changes, _recordLimit, () {
-    _requireFreeCapture(devices);
-    return switch (AppleWatchFlutterBridge.recording.value) {
-      WatchRecording.unknown => false,
-      WatchRecording.started || WatchRecording.running => devices.isConnected && devices.capturedDeviceId == watch.id,
-      WatchRecording.microphoneDenied => throw _NotConnected((l10n) => l10n.permissionNotGrantedYet),
-      WatchRecording.failed => throw _NotConnected((l10n) => l10n.couldNotStartRecording),
-    };
-  });
+  final answer = AppleWatchFlutterBridge.recording;
+  final bool recorded;
+  try {
+    recorded = await _until(changes, _recordLimit, () {
+      _requireFreeCapture(devices);
+      return switch (answer.value) {
+        WatchRecording.unknown => false,
+        WatchRecording.started || WatchRecording.running => devices.isConnected && devices.capturedDeviceId == watch.id,
+        WatchRecording.microphoneDenied => throw _NotConnected((l10n) => l10n.permissionNotGrantedYet),
+        WatchRecording.failed => throw _NotConnected((l10n) => l10n.couldNotStartRecording),
+      };
+    });
+  } on _NotConnected {
+    // A phone recording or call can end this with the start still on its way. Its answer says whose recording it
+    // is, and a start that failed is with the iPhone by then, where letting go replaces it.
+    await _until(answer, _answerLimit, () => answer.value != WatchRecording.unknown);
+    rethrow;
+  }
   if (!recorded) throw _NotConnected((l10n) => l10n.appleWatchNotReachable);
 }
 
@@ -152,17 +168,17 @@ void _requireFreeCapture(DeviceProvider devices) {
 /// Ends the link to [watch]. Returns once the app no longer counts the Watch as connected, as onboarding goes on
 /// by itself with a connected device.
 ///
-/// It stops only a recording that began with this connect. One that ran before goes on; its file comes later.
-Future<void> _letGo(BtDevice watch, DeviceProvider devices) async {
+/// It stops only a recording that began with this connect. One that ran before goes on; its file comes later. A
+/// Watch [linkedBefore] that did not start stays linked: without the link its next recording has no live words.
+Future<void> _letGo(BtDevice watch, DeviceProvider devices, {required bool linkedBefore}) async {
   final link = ServiceManager.instance().device.connectionFor(watch.id)?.transport;
-  if (link is WatchTransport && AppleWatchFlutterBridge.recording.value != WatchRecording.started) {
-    link.leaveRecording = true;
-    // Replaces a start the iPhone still holds for a Watch it did not reach, which would begin when Omi opens there.
-    unawaited(link.getWatchInfo());
-  }
+  final started = AppleWatchFlutterBridge.recording.value == WatchRecording.started;
+  // Replaces a start the iPhone still holds for a Watch it did not reach, which would begin when Omi opens there.
+  if (link is WatchTransport && !started) unawaited(link.getWatchInfo());
+  if (linkedBefore && !started) return;
   // The Watch itself saved before may still come back on its own.
   final saved = SharedPreferencesUtil().btDevice.id == watch.id;
-  await ServiceManager.instance().device.disconnectDevice(watch.id, userInitiated: !saved);
+  await ServiceManager.instance().device.disconnectDevice(watch.id, userInitiated: !saved, leaveRecording: !started);
   await _until(devices, _dropLimit, () => devices.connectedDevice?.id != watch.id);
 }
 

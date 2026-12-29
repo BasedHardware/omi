@@ -1240,8 +1240,7 @@ class AnalyticsManager {
     setUserProperty('hardware_family', hardwareFamily);
   }
 
-  void devicePaired(String firstPairedAt) {
-    final device = _preferences.btDevice;
+  void devicePaired(String firstPairedAt, BtDevice device) {
     final hardwareFamily = DeviceUtils.analyticsHardwareFamily(device);
     track('Device Paired', properties: _deviceConnectionEventProperties(device));
     _setUserPropertiesBatch({
