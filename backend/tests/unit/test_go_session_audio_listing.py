@@ -351,6 +351,26 @@ def test_an_old_recordings_wrong_off_is_still_corrected(listing, monkeypatch):
     w.wake.assert_not_called()
 
 
+def test_an_old_row_without_the_flag_gets_it_in_the_same_save(listing):
+    w = listing
+    for row in (w.row, w.card):
+        row.pop('private_cloud_sync_enabled', None)
+    assert save()['saved'] == 1
+    assert w.row['private_cloud_sync_enabled'] is True and w.card['private_cloud_sync_enabled'] is True
+    assert w.row['audio_files'] and w.card['audio_files'] and w.card['recording_pieces']
+    w.wake.assert_not_called()
+
+
+def test_a_conversation_the_person_finished_is_listed(listing):
+    w = listing
+    w.row.update(v3_manual_end=True, v3_manual_end_requested=True)
+    w.card['manual_end'] = True
+    assert save()['saved'] == 1
+    assert w.row['audio_files'] and w.card['audio_files'] and w.card['recording_pieces']
+    assert w.card['manual_end'] is True
+    w.wake.assert_not_called()
+
+
 def test_a_failure_logs_its_type_only(listing, monkeypatch, caplog):
     w = listing
     monkeypatch.setattr(quiet, 'run_transactional', Mock(side_effect=RuntimeError('secret ' + w.cid)))

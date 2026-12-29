@@ -25,10 +25,10 @@ RECORDINGS = Counter('omi_go_session_audio_quiet_listings_total', 'Old recording
 RETRY = ('failed', 'changed', 'held', 'deferred')
 REFUSED = ('deleted', 'transferred', 'merged', 'cut', 'withheld', 'storage_off', 'legal_hold')
 BOTH = ('unchanged', 'too_large', 'invalid', 'failed', 'changed', *REFUSED, *(r.value for r in BatchPrivacyReason))
-for _outcome in ('updated', 'unclaimed', *BOTH):
-    CARDS.labels(_outcome)
-for _outcome in ('applied', 'no_chunks', 'held', 'deferred', 'disabled', *BOTH):
-    RECORDINGS.labels(_outcome)
+for _name in ('updated', 'unclaimed', *BOTH):
+    CARDS.labels(_name)
+for _name in ('applied', 'no_chunks', 'held', 'deferred', 'disabled', *BOTH):
+    RECORDINGS.labels(_name)
 
 
 def old_recording(row):
@@ -49,7 +49,8 @@ def _check(uid, cid, row):
         raise _Skip('transferred')
     if row.get('sync_merged_into') or row.get('status') == 'merging' or row.get('merge_job_id'):
         raise _Skip('merged')
-    if row.get('deleted_spans') or row.get(planner.CUT_FIELD) or row.get('manual_end') or row.get('v3_manual_end'):
+    # A recording or card its owner merely finished keeps its claims, so its sound is listed like any other.
+    if row.get('deleted_spans') or row.get(planner.CUT_FIELD):
         raise _Skip('cut')
     if (
         is_withheld(row)
