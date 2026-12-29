@@ -149,3 +149,19 @@ def test_opening_a_recording_whose_list_was_refused_stops_asking(monkeypatch):
     monkeypatch.setattr(rebuild, 'rebuild', lambda *_a: 'too_large')
     monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', lambda *_a, **_k: {'audio_files': []})
     assert playback_metadata._refresh('u', 'c') == {'audio_files': []} and retired == ['v1']
+
+
+@pytest.mark.parametrize(
+    'version,switch,allowed',
+    [(None, 'true', False), ('unknown', 'true', False), ('z1', 'false', False), ('z1', 'true', True)],
+)
+def test_packing_needs_serving_readers_and_respects_the_kill_switch(apply, monkeypatch, version, switch, allowed):
+    if version is None:
+        monkeypatch.delenv('PLAYBACK_SPAN_READER_VERSION', raising=False)
+    else:
+        monkeypatch.setenv('PLAYBACK_SPAN_READER_VERSION', version)
+    monkeypatch.setenv('PLAYBACK_PACK_SPANS_ENABLED', switch)
+    keys = [START + i * 0.75 for i in range(2100)]
+    file = {'id': 'source', 'chunk_timestamps': keys, 'chunk_spans': [{'start': t, 'end': t + 0.5} for t in keys]}
+    assert estimate_firestore_value_bytes([file]) > jobs.MAX_AUDIO_LIST_BYTES
+    assert apply([file]) == ((True, 1) if allowed else ('too_large', 0))

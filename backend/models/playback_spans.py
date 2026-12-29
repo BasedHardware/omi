@@ -40,3 +40,26 @@ def unpack_audio_file(file: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError('invalid packed audio bounds')
         spans.append({'start': start, 'end': end})
     return {**file, 'chunk_spans': spans}
+
+
+def pack_audio_file(file: dict) -> dict:
+    """Only compress exact pairs from the projection. Leave legacy and custom representations unchanged."""
+    spans = file.get('chunk_spans')
+    keys = file.get('chunk_timestamps')
+    if not isinstance(spans, list) or not isinstance(keys, list) or not 0 < len(spans) == len(keys) <= MAX_PAIRS:
+        return file
+    raw = bytearray()
+    for span in spans:
+        if not isinstance(span, dict) or span.keys() != {'start', 'end'}:
+            return file
+        start, end = span['start'], span['end']
+        if not (
+            isinstance(start, float)
+            and isinstance(end, float)
+            and math.isfinite(start)
+            and math.isfinite(end)
+            and end > start
+        ):
+            return file
+        raw.extend(PAIR.pack(start, end))
+    return {**file, 'chunk_spans': PREFIX + base64.b64encode(zlib.compress(raw)).decode('ascii')}

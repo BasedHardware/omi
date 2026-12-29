@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from google.cloud import firestore
 from google.api_core.exceptions import FailedPrecondition, NotFound
 
+from config.sync_playback_audio_files import pack_spans_enabled
+from models.playback_spans import pack_audio_file
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database._client import get_firestore_client, run_transactional
 from utils.firestore_document_size import estimate_firestore_document_bytes, estimate_firestore_value_bytes
@@ -204,18 +206,27 @@ def apply_projection(
             raise AudioFilesChanged('audio projection changed')
         current = row.get('audio_files') or []
         projected = retain_aliases(payload['audio_files'], current)
+        current_size = estimate_firestore_value_bytes(current)
+
+        def too_large(files):
+            size = estimate_firestore_value_bytes(files)
+            return size > current_size and (
+                size > MAX_AUDIO_LIST_BYTES
+                or estimate_firestore_document_bytes({**row, 'audio_files': files}, None) > MAX_ROW_BYTES
+            )
+
+        if too_large(projected):
+            if not pack_spans_enabled():
+                return 'too_large'
+            projected = [pack_audio_file(file) for file in projected]
+            if too_large(projected):
+                return 'too_large'
         if skip_unchanged and projected == current:
             if row.get('record_upload_sessions'):
                 return None
             # An existing recording marker may owe a wake after a previous
             # write committed and the worker stopped before marking v3 pending.
             return 'wake_pending' if row.get('recording') else 'unchanged'
-        size = estimate_firestore_value_bytes(projected)
-        if size > estimate_firestore_value_bytes(current) and (
-            size > MAX_AUDIO_LIST_BYTES
-            or estimate_firestore_document_bytes({**row, 'audio_files': projected}, None) > MAX_ROW_BYTES
-        ):
-            return 'too_large'
         tx.update(ref, {'audio_files': projected})
         # A retained socket worker may still publish a later tail. Its existing
         # producer fence is read-only here: repair never clears or seals it.
