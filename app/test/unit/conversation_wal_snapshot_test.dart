@@ -1666,6 +1666,8 @@ void main() {
     ('lies before the deleted two', [(40, 90), (90, 210)], (-300, 40), true),
     ('lies after the deleted two', [(-90, 60), (60, 110)], (110, 500), true),
     ('lies between the deleted two', [(-90, 10), (100, 210)], (10, 100), true),
+    ('lies before a deleted one and around an earlier one', [(-2000, -1990), (139, 400)], (-3461, 139), true),
+    ('lies after a deleted one and around a later one', [(-400, 11), (2000, 2010)], (11, 3611), true),
   ]) {
     for (final backwards in [false, true]) {
       for (final known in ['at the deletion', 'later', 'before the file joins']) {
@@ -1713,6 +1715,24 @@ void main() {
       }
     }
   }
+
+  test('a held file stays when a deleted card comes back under a new id next to another deleted one', () async {
+    final row = await nativeFile('omibatchpark');
+    final zero = row().timerStart.toDouble();
+    await deleteCard('first', time: (start: zero + 5, end: zero + 60, after: 0, before: double.infinity));
+    await deleteCard('second', time: (start: zero + 60, end: zero + 210, after: 0, before: double.infinity));
+    await SharedPreferencesUtil().keepConversationsNextToDeleted({'again': (start: zero, end: zero + 60)});
+    expect((row().status, row().onDeviceUploadFailure), (WalStatus.synced, 'conversation_deleted_unsent'));
+  });
+
+  test('a held file is released by a kept card that loads with a deleted one under a new id', () async {
+    final row = await nativeFile('omibatchpark');
+    final zero = row().timerStart.toDouble();
+    await deleteCard('second', time: (start: zero + 40, end: zero + 400, after: 0, before: double.infinity));
+    await SharedPreferencesUtil().keepConversationsNextToDeleted(
+        {'again': (start: zero + 40, end: zero + 400), 'living': (start: zero - 300, end: zero + 40)});
+    expect((row().status, row().onDeviceUploadFailure), (WalStatus.miss, null));
+  });
 
   for (final pass in [false, true]) {
     test('a file the server took is not sent again when its job is gone and a card loads: send pass between $pass',

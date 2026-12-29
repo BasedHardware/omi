@@ -30,7 +30,7 @@ extension _WalDiscard on LocalWalSyncImpl {
     final times = SharedPreferencesUtil().deletedConversationTimes(owner), time = times[id];
     bool ofCard(Wal wal) =>
         _walOwnedBy(wal, owner) &&
-        (wal.conversationId == id || (time != null && _recordedDuring(wal, time, times.values)));
+        (wal.conversationId == id || (time != null && _recordedDuring(_unnamedTime(wal), time, times.values)));
     if (!_ledgerRows.any(ofCard)) return true;
     try {
       return await _enqueueBuffer(() async {
@@ -67,14 +67,15 @@ extension _WalDiscard on LocalWalSyncImpl {
     if (!_isCurrent(generation)) return;
     List<Wal> released() {
       final times = SharedPreferencesUtil().deletedConversationTimes(owner).values;
+      bool kept(_FileTime? file) =>
+          times.any((time) => _sharesTime(file, time)) && !times.any((time) => _recordedDuring(file, time, times));
       return [
         for (final wal in _ledgerRows)
           if (wal.onDeviceUploadFailure == WalProcessingPolicy.conversationDeletedUnsent &&
               wal.status == WalStatus.synced &&
               !wal.audioReclaimed &&
               _walOwnedBy(wal, owner) &&
-              times.any((time) => _sharesTime(wal, time)) &&
-              !times.any((time) => _recordedDuring(wal, time, times)))
+              kept(_unnamedTime(wal)))
             wal,
       ];
     }
