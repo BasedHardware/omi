@@ -17,7 +17,7 @@ type CaptureResult struct {
 // Decode from the original fields, including any multipart manifest, only when needed.
 func CaptureList(row map[string]any, decode func() readmodel.Transcript) (map[string]any, readmodel.Transcript, CaptureResult) {
 	cuts, valid := captureCuts(row)
-	if valid && len(cuts.removed) == 0 {
+	if valid && cuts.empty() {
 		return row, decode(), CaptureResult{}
 	}
 	out := pick(row, "id", "recording", "created_at", "updated_at", "started_at", "finished_at",
@@ -85,40 +85,76 @@ func captureFieldsChanged(row, out map[string]any, original, lines []any) bool {
 	return false
 }
 
-// A card named by either range field cannot protect its own time. Only another
-// card's valid claim on this recording contributes to the union of held time.
-func captureCuts(row map[string]any) (claims, bool) {
-	var c claims
+type captureRanges struct {
+	applied []window
+	waiting []window
+	allowed claims
+}
+
+func (r *captureRanges) empty() bool { return len(r.applied) == 0 && len(r.waiting) == 0 }
+
+// Point spans (start == end) cover [start, start+1µs); reversed or missing bounds fail closed.
+func captureSpan(item any) (window, string, bool) {
+	span, ok := item.(map[string]any)
+	if !ok {
+		return window{}, "", false
+	}
+	a, okA := instant(span["start"])
+	b, okB := instant(span["end"])
+	if !okA || !okB || b.Before(a) {
+		return window{}, "", false
+	}
+	if b.Equal(a) {
+		b = a.Add(time.Microsecond)
+	}
+	return window{a, b}, as[string](span["conversation_id"]), true
+}
+
+// Applied deleted_spans are never overridden by live claims; only waiting
+// send_blocked_spans can be kept by another card's valid claim on this recording.
+func captureCuts(row map[string]any) (captureRanges, bool) {
+	var r captureRanges
 	removed := map[string]bool{}
-	for _, key := range []string{"deleted_spans", "send_blocked_spans"} {
-		items, ok := field(row, key, []any{}).([]any)
+	for _, spec := range []struct {
+		key string
+		dst *[]window
+	}{
+		{"deleted_spans", &r.applied},
+		{"send_blocked_spans", &r.waiting},
+	} {
+		items, ok := field(row, spec.key, []any{}).([]any)
 		if !ok {
-			return c, false
+			return r, false
 		}
 		for _, item := range items {
-			if c.remove(item) != nil {
-				return c, false
+			w, cid, valid := captureSpan(item)
+			if !valid {
+				return r, false
 			}
-			removed[as[string](as[map[string]any](item)["conversation_id"])] = true
+			*spec.dst = append(*spec.dst, w)
+			removed[cid] = true
 		}
 	}
-	if len(c.removed) == 0 {
-		return c, true
+	if len(r.waiting) == 0 {
+		return r, true
 	}
 	for _, item := range as[[]any](row["claims"]) {
 		claim := as[map[string]any](item)
 		id, ok := validID(claim["conversation_id"])
 		if w, err := claimWindow(claim); ok && !removed[id] && err == nil {
-			c.allowed = append(c.allowed, w)
+			r.allowed.allowed = append(r.allowed.allowed, w)
 		}
 	}
-	return c, true
+	return r, true
 }
 
-func (c *claims) captureLines(origin time.Time, lines []any) ([]any, bool) {
-	first := slices.MinFunc(c.removed, func(a, b window) int { return a.start.Compare(b.start) })
-	last := slices.MaxFunc(c.removed, func(a, b window) int { return a.end.Compare(b.end) })
-	owned := c.owned(window{first.start, last.end})
+func (r *captureRanges) captureLines(origin time.Time, lines []any) ([]any, bool) {
+	var owned []window
+	if len(r.waiting) > 0 {
+		first := slices.MinFunc(r.waiting, func(a, b window) int { return a.start.Compare(b.start) })
+		last := slices.MaxFunc(r.waiting, func(a, b window) int { return a.end.Compare(b.end) })
+		owned = r.allowed.owned(window{first.start, last.end})
+	}
 	out := make([]any, 0, len(lines))
 	claimed := false
 	for _, line := range lines {
@@ -126,7 +162,7 @@ func (c *claims) captureLines(origin time.Time, lines []any) ([]any, bool) {
 		if !ok || at.start < 0 || at.start >= at.end {
 			continue
 		}
-		keep, held := c.captureLine(origin, at, owned)
+		keep, held := r.captureLine(origin, at, owned)
 		if keep {
 			claimed = claimed || held
 			out = append(out, map[string]any(pick(as[map[string]any](line),
@@ -136,9 +172,15 @@ func (c *claims) captureLines(origin time.Time, lines []any) ([]any, bool) {
 	return out, claimed
 }
 
-// Every intersection must be covered in full. A line can cross several cuts.
-func (c *claims) captureLine(origin time.Time, at offsets, owned []window) (keep, held bool) {
-	for _, cut := range c.removed {
+// Applied cuts always drop overlapping lines. Waiting cuts drop unless every
+// intersection is covered in full by another card's live claims.
+func (r *captureRanges) captureLine(origin time.Time, at offsets, owned []window) (keep, held bool) {
+	for _, cut := range r.applied {
+		if max(at.start, seconds(origin, cut.start)) < min(at.end, seconds(origin, cut.end)) {
+			return false, false
+		}
+	}
+	for _, cut := range r.waiting {
 		start, end := max(at.start, seconds(origin, cut.start)), min(at.end, seconds(origin, cut.end))
 		if start >= end {
 			continue

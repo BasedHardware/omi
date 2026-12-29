@@ -162,7 +162,7 @@ func (f listFixture) checkRangeCounters(name string) {
 		counts["ranged"], counts["changed"] = 0, 0
 	case "malformed", "null":
 		counts["malformed"] = 2
-	case "deleted_spans protected", "send_blocked_spans protected":
+	case "send_blocked_spans protected":
 		counts["claim_kept"] = 2
 	}
 	for outcome, want := range counts {
@@ -297,4 +297,59 @@ func TestCaptureListMalformedKeepsRow(t *testing.T) {
 		t.Fatalf("malformed capture %s", body)
 	}
 	checkCapture(t, rows[0], rangeAnswer{Title: "My colors"})
+}
+
+func TestCaptureListPointAndReversedSpans(t *testing.T) {
+	t.Parallel()
+	data := loadCaptures(t)
+	origin, ok := data.Base["started_at"].(time.Time)
+	if !ok {
+		t.Fatal("missing capture origin")
+	}
+	at := func(sec int) time.Time { return origin.Add(time.Duration(sec) * time.Second) }
+
+	t.Run("applied point span drops overlapping start and keeps boundary end", func(t *testing.T) {
+		t.Parallel()
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		row := maps.Clone(data.Base)
+		// Base lines: 0=[0,2), 1=[2,4), 2=[4,6), 3=[6,8). Point cut at 2s => [2s, 2s+1us).
+		row["deleted_spans"] = []any{map[string]any{"conversation_id": "gone", "start": at(2), "end": at(2)}}
+		row["claims"] = []any{map[string]any{"conversation_id": "other", "start": at(1), "end": at(5)}}
+		f.capture("capture", listNow, row)
+		rows, _ := f.capturePage(false, "1")
+		if len(rows) != 1 {
+			t.Fatalf("got %d rows", len(rows))
+		}
+		checkCapture(t, rows[0], rangeAnswer{IDs: []string{"0", "2", "3"}, Translations: []string{"Rouge", "Vert", "Jaune"}})
+	})
+
+	t.Run("waiting point span stays protected by live claim", func(t *testing.T) {
+		t.Parallel()
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		row := maps.Clone(data.Base)
+		row["send_blocked_spans"] = []any{map[string]any{"conversation_id": "wait", "start": at(2), "end": at(2)}}
+		row["claims"] = []any{map[string]any{"conversation_id": "other", "start": at(2), "end": at(4)}}
+		f.capture("capture", listNow, row)
+		rows, _ := f.capturePage(false, "1")
+		if len(rows) != 1 {
+			t.Fatalf("got %d rows", len(rows))
+		}
+		checkCapture(t, rows[0], rangeAnswer{IDs: []string{"0", "1", "2", "3"}, Translations: []string{"Rouge", "Bleu", "Vert", "Jaune"}})
+	})
+
+	t.Run("reversed span fails closed as malformed", func(t *testing.T) {
+		t.Parallel()
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		row := maps.Clone(data.Base)
+		row["deleted_spans"] = []any{map[string]any{"conversation_id": "bad", "start": at(4), "end": at(2)}}
+		f.capture("capture", listNow, row)
+		rows, _ := f.capturePage(false, "1")
+		if len(rows) != 1 {
+			t.Fatalf("got %d rows", len(rows))
+		}
+		checkCapture(t, rows[0], rangeAnswer{})
+		if got := f.counted("omi_apid_conversation_capture_ranges_total", map[string]string{"outcome": "malformed"}); got != 1 {
+			t.Errorf("malformed counter = %v, want 1", got)
+		}
+	})
 }
