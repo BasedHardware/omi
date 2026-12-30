@@ -281,3 +281,27 @@ def test_serve_cooldown_returns_terminal_outcome_instead_of_pending(monkeypatch)
     row = {'id': 'c', 'audio_files': []}
     assert demand.derive_on_open('u', 'c', row, 'urls') == 'no_objects'
     assert demand.derive_on_open('u', 'c', {'id': 'c', 'audio_files': []}, 'urls') == 'no_objects'
+
+
+def test_apply_index_distinguishes_committed_live_write_from_no_write_hold(monkeypatch):
+    from database import record_projection_rebuild as rpr
+
+    committed_list = [_part()]
+
+    def fake_committed(*args, wrote_out=None, **kwargs):
+        wrote_out.append(committed_list)
+        return None
+
+    _patch(monkeypatch, {(rpr, 'apply_projection'): fake_committed})
+    assert rpr.apply_index('u', 'c', {'audio_files': []}, 1, committed_list) == committed_list
+
+    def fake_held(*args, wrote_out=None, **kwargs):
+        return None
+
+    _patch(monkeypatch, {(rpr, 'apply_projection'): fake_held})
+    try:
+        rpr.apply_index('u', 'c', {'audio_files': []}, 1, committed_list)
+    except rpr.IndexUnavailable as exc:
+        assert str(exc) == 'held'
+    else:
+        raise AssertionError('expected IndexUnavailable(held) on no-write None return')

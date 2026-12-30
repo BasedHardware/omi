@@ -274,6 +274,7 @@ def apply_index(uid, cid, row, generation, files, *, firestore_client=None):
         if account_recording_policy_denies(owner):
             raise IndexUnavailable('held')
 
+    wrote_out: list[list[dict]] = []
     try:
         applied = apply_projection(
             uid,
@@ -284,6 +285,7 @@ def apply_index(uid, cid, row, generation, files, *, firestore_client=None):
             skip_unchanged=True,
             guard=guard,
             expected_generation=generation,
+            wrote_out=wrote_out,
         )
     except IndexUnavailable:
         raise
@@ -291,21 +293,13 @@ def apply_index(uid, cid, row, generation, files, *, firestore_client=None):
         raise IndexUnavailable('gone')
     if applied == 'too_large':
         raise IndexUnavailable('held')
-    current = get_firestore_client() if firestore_client is None else firestore_client
-    snapshot = (
-        current.collection('users')
-        .document(uid)
-        .collection('conversations')
-        .document(cid)
-        .get(field_paths=['audio_files'])
-    )
-    stored = (snapshot.to_dict() or {}).get('audio_files') or []
     if applied is None:
-        # apply_projection returns None after a committed write while a live producer still holds the row.
-        if stored and stored != expected:
-            return stored
+        # apply_projection returns None both on no-write holds and after a
+        # committed write while a live producer still holds the row.
+        if wrote_out:
+            return wrote_out[-1]
         raise IndexUnavailable('held')
-    return stored or files
+    return wrote_out[-1] if wrote_out else (expected or files)
 
 
 def apply_projection(
@@ -319,6 +313,7 @@ def apply_projection(
     chunks_only=False,
     guard=None,
     expected_generation=None,
+    wrote_out=None,
 ):
     """Deletion intent and projection CAS share the commit. ``too_large`` wrote nothing: the row keeps the list it
     has, and pieces past it stay stored but unlisted."""
@@ -329,6 +324,8 @@ def apply_projection(
 
     @firestore.transactional
     def commit(tx):
+        if wrote_out is not None:
+            wrote_out.clear()
         snapshot = ref.get(transaction=tx)
         if not snapshot.exists:
             return False
@@ -378,6 +375,8 @@ def apply_projection(
             # An existing recording marker may owe a wake after a previous
             # write committed and the worker stopped before marking v3 pending.
             return 'wake_pending' if row.get('recording') else 'unchanged'
+        if wrote_out is not None:
+            wrote_out.append(projected)
         tx.update(ref, {'audio_files': projected})
         # A retained socket worker may still publish a later tail. Its existing
         # producer fence is read-only here: repair never clears or seals it.
