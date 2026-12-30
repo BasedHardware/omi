@@ -2088,8 +2088,6 @@ def get_conversations(
         if finish_deadline is not None and time.monotonic() >= finish_deadline:
             raise ListReadBudgetExhausted('deadline')
 
-    pending = {}
-
     def finish_page():
         check_finish_deadline()
         if not budget.truncated and (not wall_budget or budget.remaining_seconds > _LIST_PAGE_FINISH_SECONDS):
@@ -2109,12 +2107,35 @@ def get_conversations(
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
         history = history_gate.HistoryGate(uid)
+        # Take deletion evidence at disclosure time, after all page reads, lock recovery
+        # and admissions. Never clear the page with an earlier account snapshot.
         prefetched = {}
-        if pending:
-            wait(tuple(pending.values()), timeout=min(2.0, budget.remaining_seconds))
-            for key, future in pending.items():
-                if future.done() and not future.cancelled() and future.exception() is None:
-                    prefetched[key] = future.result()
+        if (
+            rows
+            and budget is not None
+            and not budget.truncated
+            and budget.remaining_seconds > 2.0
+            and budget.remaining_documents >= 131
+            and not include_discarded
+            and status_filter != ['in_progress']
+        ):
+            timeout = min(2.0, budget.rpc_timeout())
+            pending = {}
+            try:
+                for field in media_disclosure.copies.PROBE_FIELDS:
+                    pending[field] = db_executor.submit(media_disclosure.copies.probe, uid, field, timeout)
+                with suppress(ConversationMarkersUnavailable):
+                    prefetched['markers'] = media_disclosure.has_markers(uid, timeout_limit=timeout)
+                for key, future in pending.items():
+                    # Never wait on queued work in the same pool. The ordinary reader
+                    # handles missing results, with the remaining request budget.
+                    if not future.cancel():
+                        wait((future,), timeout=min(timeout, budget.remaining_seconds))
+                        if future.done() and future.exception() is None:
+                            prefetched[key] = future.result()
+            finally:
+                for future in pending.values():
+                    future.cancel()
         views = media_disclosure.page_views(
             uid,
             rows,
@@ -2148,21 +2169,6 @@ def get_conversations(
 
     run_finish = trace.worker(finish_page, 'finish') if trace is not None else finish_page
     try:
-        # A probe older than the page cannot clear a concurrent deletion. Overlap these
-        # reads with lock recovery and admissions, reserving two 65-row probes and one marker.
-        if (
-            rows
-            and budget is not None
-            and not budget.truncated
-            and budget.remaining_seconds > 2.0
-            and budget.remaining_documents >= 131
-            and not include_discarded
-            and status_filter != ['in_progress']
-        ):
-            timeout = min(2.0, budget.rpc_timeout())
-            for field in media_disclosure.copies.PROBE_FIELDS:
-                pending[field] = db_executor.submit(media_disclosure.copies.probe, uid, field, timeout)
-            pending['markers'] = db_executor.submit(media_disclosure.has_markers, uid, timeout_limit=timeout)
         if wall_budget:
             _within_list_page_deadline(run_finish, finish_deadline, executor=db_executor)
         else:
@@ -2192,10 +2198,6 @@ def get_conversations(
             'storage_rows': 0,
             'has_more': bool(scanned) or bool(page_result.get('has_more')),
         }
-
-    finally:
-        for future in pending.values():
-            future.cancel()
 
     # Finishing can itself exhaust the budget. Keep the same-page retry in
     # that case even if the reader supplied a resumable prefix.

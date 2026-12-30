@@ -945,3 +945,35 @@ def test_home_keeps_withdrawal_checks(pair, monkeypatch, case):
         arm.user.id, [row], None, Mock(), prefetched={**probes, 'markers': case != 'untrusted'}
     )
     assert views == {'card': None}
+
+
+@pytest.mark.asyncio
+async def test_home_checks_deletion_committed_during_admissions(pair, monkeypatch):
+    arm = pair.old
+    row: dict = recording(
+        'card',
+        DAY,
+        3,
+        recording=False,
+        v3_pending=False,
+        v3_derived=True,
+        v3_recording_ids=['source'],
+        deleted=False,
+        discarded=False,
+        structured={'title': 'Colors'},
+    )
+    arm.coll.document('card').set(row)
+    arm.coll.document('source').set(
+        recording('source', DAY, 3, v3_pending=False, claims=[span(8, 22, 'card'), span(0, 8, 'neighbor')])
+    )
+
+    def admit(*args, **kwargs):
+        arm.user.collection('deleted_conversations').document('neighbor').set({'id': 'neighbor'})
+        return {}
+
+    async with client_for(arm.user.id, monkeypatch) as client:
+        monkeypatch.setattr(routes.transcribing_hold, 'read_admissions', admit)
+        response = await client.get('/v1/conversations?limit=50')
+    assert response.status_code == 200
+    [card] = response.json()
+    assert [s['id'] for s in card['transcript_segments']] == ['card-s1', 'card-s2']
