@@ -287,6 +287,7 @@ spec:
             {{- end }}
             - {name: GO_RECORDING_STATE_READS, value: {{ .Values.GO_RECORDING_STATE_READS | quote }}}
             - {name: GO_OWNER_RETRY, value: {{ .Values.GO_OWNER_RETRY | quote }}}
+            - {name: GO_RECORD_SEAL, value: {{ .Values.GO_RECORD_SEAL | quote }}}
             - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
             - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ .Values.firstWeekSummaryGuaranteeEnabled | quote }}}
             {{- if not (has "ROLLOUT_POD_TEMPLATE_HASH" $preserveLiveEnv) }}

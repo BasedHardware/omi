@@ -293,6 +293,16 @@ def check_static(root):
     """Call-site and pods-reader scans over the image's source tree."""
     out = {'repair_uses_dual_reader': True, 'proof_callers_enumerated': True, 'only_predicate_reads_pods': True}
     findings = []
+    # Both the planner and transaction must use the ownership-aware refusal.
+    repair = root / 'utils/batch_pipeline/record_seal_repair.py'
+    if repair.exists():
+        tree = ast.parse(repair.read_text(encoding='utf-8'))
+        functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+        if 'record_seal_engine' not in ast.unparse(functions['seal_refusal']) or any(
+            'seal_refusal' not in _names(functions[name]) for name in ('plan_seals', 'apply_seals')
+        ):
+            findings.append('missing_go_engine_fence')
+            out['repair_uses_dual_reader'] = False
     seen = set()
     for rel, text in _sources(root):
         if rel != PROOF_PATH and PODS_READ.search(text):

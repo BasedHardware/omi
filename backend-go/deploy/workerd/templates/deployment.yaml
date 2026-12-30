@@ -30,7 +30,7 @@ spec:
         omi_image_revision: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 40 | quote }}
     spec:
       serviceAccountName: {{ .Release.Name }}
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ eq (toString .Values.GO_RECORD_SEAL) "true" }}
       # Allow two 25s shutdown phases plus up to 3s to release claims.
       terminationGracePeriodSeconds: 65
       securityContext:
@@ -69,6 +69,7 @@ spec:
             - {name: GO_OWNER_RETRY, value: {{ .Values.GO_OWNER_RETRY | quote }}}
             - {name: GO_OWNER_RETRY_DAILY_HOURS, value: {{ .Values.GO_OWNER_RETRY_DAILY_HOURS | quote }}}
             - {name: GO_ALLOWANCE_COLDLINE_COPY_ENABLED, value: {{ .Values.GO_ALLOWANCE_COLDLINE_COPY_ENABLED | quote }}}
+            - {name: GO_RECORD_SEAL, value: {{ .Values.GO_RECORD_SEAL | quote }}}
             - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
             - name: DATABASE_URL
               valueFrom:

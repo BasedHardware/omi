@@ -323,6 +323,7 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "GO_RECORDING_STATE_READS": "false",
         "GO_OWNER_RETRY": "false",
         "GO_RECORDING_SHADOW": "false",
+        "GO_RECORD_SEAL": "false",
         "GOOGLE_CLOUD_PROJECT": "based-hardware-dev",
         "HOSTED_LID_API_URL": "",
         "HOSTED_PARAKEET_API_URL": "http://parakeet.omiapi.com",

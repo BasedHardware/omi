@@ -548,6 +548,7 @@ class SelectionTests(unittest.TestCase):
                 "product-file-line-count-ratchet",
                 "product-invariants",
                 "company-metrics-guard",
+                "no-dual-backend-paired-patch",
                 "prose-hold-guard",
             },
         )

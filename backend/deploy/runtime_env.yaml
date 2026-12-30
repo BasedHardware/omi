@@ -27,6 +27,9 @@ environments:
           GO_OWNER_RETRY:
             value: 'false'
             category: ops_kill
+          GO_RECORD_SEAL:
+            value: 'false'
+            category: ops_kill
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
@@ -512,6 +515,9 @@ environments:
           GO_OWNER_RETRY:
             value: 'false'
             category: ops_kill
+          GO_RECORD_SEAL:
+            value: 'false'
+            category: ops_kill
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
@@ -905,6 +911,9 @@ environments:
         GO_OWNER_RETRY:
           value: 'false'
           category: ops_kill
+        GO_RECORD_SEAL:
+          value: 'false'
+          category: ops_kill
         GO_RECORDING_SHADOW:
           value: 'false'
           category: ops_kill
@@ -1059,6 +1068,9 @@ environments:
               value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
+            GO_RECORD_SEAL:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
@@ -1516,6 +1528,9 @@ environments:
             GO_OWNER_RETRY:
               value: 'false'
               category: ops_kill
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -1964,6 +1979,9 @@ environments:
             GO_OWNER_RETRY:
               value: 'false'
               category: ops_kill
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2391,6 +2409,9 @@ environments:
             GO_OWNER_RETRY:
               value: 'false'
               category: ops_kill
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2813,6 +2834,9 @@ environments:
             GO_OWNER_RETRY:
               value: 'false'
               category: ops_kill
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2910,6 +2934,9 @@ environments:
             GO_OWNER_RETRY:
               value: 'false'
               category: ops_kill
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2981,6 +3008,9 @@ environments:
               value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
+            GO_RECORD_SEAL:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
@@ -3057,6 +3087,9 @@ environments:
               value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
+            GO_RECORD_SEAL:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
@@ -3173,6 +3206,9 @@ environments:
             value: 'false'
             category: ops_kill
           GO_OWNER_RETRY:
+            value: 'false'
+            category: ops_kill
+          GO_RECORD_SEAL:
             value: 'false'
             category: ops_kill
           GO_RECORDING_SHADOW:
@@ -3822,6 +3858,9 @@ environments:
           GO_OWNER_RETRY:
             value: 'false'
             category: ops_kill
+          GO_RECORD_SEAL:
+            value: 'false'
+            category: ops_kill
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
@@ -4232,6 +4271,9 @@ environments:
         GO_OWNER_RETRY:
           value: 'false'
           category: ops_kill
+        GO_RECORD_SEAL:
+          value: 'false'
+          category: ops_kill
         GO_RECORDING_SHADOW:
           value: 'false'
           category: ops_kill
@@ -4503,6 +4545,9 @@ environments:
               value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
+            GO_RECORD_SEAL:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
@@ -5306,6 +5351,9 @@ environments:
             GO_OWNER_RETRY:
               value: 'false'
               category: ops_kill
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -6099,6 +6147,9 @@ environments:
             GO_OWNER_RETRY:
               value: 'false'
               category: ops_kill
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -6829,6 +6880,9 @@ environments:
               value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
+            GO_RECORD_SEAL:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
@@ -7562,6 +7616,9 @@ environments:
             GO_OWNER_RETRY:
               value: 'false'
               category: ops_kill
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -7685,6 +7742,9 @@ environments:
             GO_OWNER_RETRY:
               value: 'false'
               category: ops_kill
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -7763,6 +7823,9 @@ environments:
               value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
+            GO_RECORD_SEAL:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
@@ -7844,6 +7907,9 @@ environments:
               value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
+              value: 'false'
+              category: ops_kill
+            GO_RECORD_SEAL:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:

@@ -255,6 +255,8 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 }
 
 func (s *sessionRuntime) publishOne(ctx context.Context, target sessionprivacy.PublicationTarget, now time.Time) error {
+	// Publish records words_saved only after commit. Its ordinary v3 wake
+	// stays on the fast path even when the independent due loop is disabled.
 	// A shutdown stops new attempts but lets this one finish. Its four seconds
 	// fit in the pod's grace period, and serve waits for it before closing the stores.
 	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)

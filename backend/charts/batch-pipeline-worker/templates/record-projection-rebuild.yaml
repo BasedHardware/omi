@@ -59,6 +59,7 @@ spec:
 {{- include "batch-pipeline-worker.canonicalAudioEnv" $root | nindent 16 }}
                 - {name: GO_RECORDING_STATE_READS, value: {{ $root.Values.GO_RECORDING_STATE_READS | quote }}}
                 - {name: GO_OWNER_RETRY, value: {{ $root.Values.GO_OWNER_RETRY | quote }}}
+                - {name: GO_RECORD_SEAL, value: {{ $root.Values.GO_RECORD_SEAL | quote }}}
                 - {name: GO_RECORDING_SHADOW, value: {{ $root.Values.GO_RECORDING_SHADOW | quote }}}
                 - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ $root.Values.firstWeekSummaryGuaranteeEnabled | quote }}}
                 - {name: OMI_ENV_STAGE, value: prod}

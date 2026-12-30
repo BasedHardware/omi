@@ -64,6 +64,7 @@ overlay:
       env:
         GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
         GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+        GO_RECORD_SEAL: {value: 'false', category: ops_kill}
         GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
         LISTEN_DRAIN_JITTER_SECONDS: {value: '80', category: reliability}
         CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
@@ -380,6 +381,7 @@ overlay:
       env:
         GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
         GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+        GO_RECORD_SEAL: {value: 'false', category: ops_kill}
         GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
         CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
@@ -637,6 +639,7 @@ overlay:
     env:
       GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
       GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+      GO_RECORD_SEAL: {value: 'false', category: ops_kill}
       GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
       CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
       # SCA-4247 2026-12-18: #29092 falsifier hit (desktop Flex 429 fallback 5-12% vs 5%). Kill switch off;
@@ -802,6 +805,7 @@ overlay:
         env:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           # Restore 'true' on backend, backend-sync and backend-integration to reopen manual admission.
           MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
@@ -1430,6 +1434,7 @@ overlay:
         env:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
@@ -2051,6 +2056,7 @@ overlay:
         env:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # Nonempty pin binds the matching Secret Manager version during composition.
@@ -2554,6 +2560,7 @@ overlay:
         env:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
           # SCA-11369: off after the one-hour CPU sampler run. Never delete the lines while a serving revision
@@ -3054,6 +3061,7 @@ overlay:
         env:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           # SCA-6618 2026-12-17: retried after #28856 (paged cohorts) passed at 7200. Rollback: set explicitly to '7200' because job deploys merge env vars.
           DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '64800', category: config}
@@ -3112,6 +3120,7 @@ overlay:
         env:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
@@ -3134,6 +3143,7 @@ overlay:
         env:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
@@ -3148,6 +3158,7 @@ overlay:
         env:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}

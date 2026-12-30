@@ -36,6 +36,7 @@ type sessionHTTP struct {
 	retryEnabled   bool
 	retrySeconds   float64
 	retryWriter    sessionstore.RetryWriter
+	recordingSeal  bool
 	intake         session.Intake
 	store          *sessionstore.Store
 	queue          *queue.Store

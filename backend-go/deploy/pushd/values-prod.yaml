@@ -1,5 +1,6 @@
 GO_RECORDING_STATE_READS: "false"
 GO_OWNER_RETRY: "false"
+GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
 environment: prod
 # SCA-5987: keep out of us-central1-f, which has no pusher, workerd or batch nodes (every hop

@@ -123,6 +123,8 @@ env:
     value: "false"
   - name: GO_OWNER_RETRY
     value: "false"
+  - name: GO_RECORD_SEAL
+    value: "false"
   - name: GO_RECORDING_SHADOW
     value: "false"
   # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
