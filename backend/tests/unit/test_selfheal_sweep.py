@@ -25,6 +25,11 @@ FRESH = NOW - timedelta(hours=1)
 ANCIENT = NOW - timedelta(hours=20)
 
 
+@pytest.fixture(autouse=True)
+def _allow_test_users_through_deletion_fence(monkeypatch):
+    monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', lambda _uid: False)
+
+
 def test_api_reconciler_runs_the_fenced_selfheal_primitive_in_heal_mode(monkeypatch):
     calls = []
     monkeypatch.setattr(finalization_service, 'is_listen_finalization_dispatch_enabled', lambda: True)
@@ -34,18 +39,27 @@ def test_api_reconciler_runs_the_fenced_selfheal_primitive_in_heal_mode(monkeypa
         lambda **kwargs: calls.append(kwargs) or {'enqueued': 1, 'verified': 0, 'errors': 0},
     )
 
+    monkeypatch.setattr(
+        finalization_service.jobs_db,
+        'get_in_progress_content_sweep_cursor',
+        lambda **kw: {'updated_at': datetime.now(timezone.utc)},
+    )
     result = finalization_service.reconcile_stale_in_progress_conversations(firestore_client='db')
 
     assert result['enqueued'] == 1
-    assert calls == [
-        {
-            'firestore_client': 'db',
-            'mode': 'heal',
-            'dry_run': False,
-            'use_configured_uid_allowlist': False,
-            'wedge_runner': finalization_service._skip_capture_wedge,
-        }
-    ]
+    assert len(calls) == 1
+    fast_call = calls[0]
+    assert fast_call.pop('cursor_getter').keywords == {'quiet': True}
+    assert fast_call.pop('cursor_advancer').keywords == {'quiet': True}
+    assert fast_call == {
+        'firestore_client': 'db',
+        'mode': 'heal',
+        'dry_run': False,
+        'use_configured_uid_allowlist': False,
+        'wedge_runner': finalization_service._skip_capture_wedge,
+        'stale_after': timedelta(minutes=5),
+        'content_due_scan': True,
+    }
 
 
 def test_api_reconciler_is_inert_without_durable_dispatch(monkeypatch):
@@ -225,6 +239,17 @@ def test_heal_enqueues_and_records_pending_verification(capsys):
     assert len(enqueued) == 1 and enqueued[0]['uid'] == 'u1'
 
 
+def test_pending_deletion_user_is_skipped_before_recovery_admission(monkeypatch):
+    monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', lambda _uid: True)
+    state, kwargs = _harness([_row('u1', 'c1', _eligible_data())], mode='heal')
+
+    counters = sweep.run_selfheal_tick(**kwargs)
+
+    assert counters['enqueued'] == 0
+    assert counters['skipped'] == 1
+    assert state['finalization_calls'] == []
+
+
 def test_heal_caps_admissions_at_ten_per_tick():
     rows = [_row('u1', f'c{i}', _eligible_data()) for i in range(12)]
     state, kwargs = _harness(rows, mode='heal')
@@ -295,6 +320,30 @@ def test_noop_route_from_admission_counts_as_refused(capsys):
     assert counters['refused'] == 1
     refused_events = [e for e in _stdout_events(capsys) if e.get('outcome') == 'refused']
     assert refused_events[0]['reason'] == 'refused_not_stale'
+
+
+def test_sweep_revisits_archive_after_late_close(capsys):
+    data = _eligible_data(
+        record_lane_owner='batch_live_v1',
+        server_batch_only=True,
+        server_batch_audio_received=True,
+        has_content=False,
+        audio_files=[{'id': 'retained-audio'}],
+    )
+    state, kwargs = _harness([_row('u1', 'c1', data)], mode='heal')
+
+    assert sweep.run_selfheal_tick(**kwargs)['enqueued'] == 0
+    assert state['finalization_calls'] == []
+    assert any(
+        event.get('reason') == 'server_batch_archive_unready' and event.get('outcome') == 'skipped'
+        for event in _stdout_events(capsys)
+    )
+
+    data.update(
+        has_content=True, server_batch_audio_start=1000, server_batch_audio_end=1002, server_batch_audio_closed=True
+    )
+    assert sweep.run_selfheal_tick(**kwargs)['enqueued'] == 1
+    assert len(state['finalization_calls']) == 1
 
 
 def test_dispatch_unavailable_is_a_refusal_not_an_enqueue():
@@ -893,3 +942,231 @@ def test_dry_run_pages_verification_refusals_without_mutating_cursor(reason, cap
     assert counters['refused'] == 1 and state['advances'] == []
     criticals = [r.getMessage() for r in caplog.records if r.levelname == 'CRITICAL']
     assert len(criticals) == 1 and f'reason={reason}' in criticals[0]
+
+
+def test_fast_recovery_selects_due_content_within_minutes():
+    rows = [_row('u1', 'c1', _eligible_data(finished_at=NOW - timedelta(minutes=6)))]
+    state, kwargs = _harness(rows, mode='heal')
+    counters = sweep.run_selfheal_tick(**kwargs, stale_after=timedelta(minutes=5), content_due_scan=True)
+    assert counters['enqueued'] == 1
+    assert state['scan_calls'][0]['content_due_before'] == NOW - timedelta(minutes=5)
+    assert state['finalization_calls'][0]['recovery_cutoff'] == NOW - timedelta(minutes=5)
+
+
+def test_kill_switch_restores_legacy_sweep_threshold(monkeypatch):
+    monkeypatch.setenv('LISTEN_QUIET_FINALIZATION_ENABLED', 'false')
+    monkeypatch.setattr(finalization_service, 'is_listen_finalization_dispatch_enabled', lambda: True)
+    calls = []
+    monkeypatch.setattr(finalization_service, 'run_selfheal_tick', lambda **kw: calls.append(kw) or {'enqueued': 0})
+    finalization_service.reconcile_stale_in_progress_conversations()
+    assert calls[0]['stale_after'] == timedelta(hours=2)
+    assert calls[0]['content_due_scan'] is False
+
+
+def test_fast_recovery_preserves_the_legacy_always_on_fallback(monkeypatch):
+    monkeypatch.setenv('LISTEN_QUIET_FINALIZATION_ENABLED', 'true')
+    monkeypatch.setattr(finalization_service, 'is_listen_finalization_dispatch_enabled', lambda: True)
+    monkeypatch.setattr(finalization_service.jobs_db, 'get_in_progress_content_sweep_cursor', lambda **kw: {})
+    calls = []
+    monkeypatch.setattr(finalization_service, 'run_selfheal_tick', lambda **kw: calls.append(kw) or {'enqueued': 1})
+    observations = []
+    monkeypatch.setattr(finalization_service.CONVERSATION_ORPHANED_UNFINALIZED, 'inc', observations.append)
+    result = finalization_service.reconcile_stale_in_progress_conversations()
+    assert observations == [1, 1]
+    assert len(calls) == 2
+    assert calls[0]['content_due_scan'] is True
+    assert calls[1]['content_due_scan'] is False
+    assert calls[1]['stale_after'] == timedelta(hours=2)
+    assert result['enqueued'] == 2
+
+
+def test_fast_recovery_pages_past_a_refused_lease_prefix():
+    rows = [_row('u1', f'unknown-{i}', _eligible_data()) for i in range(sweep.MAX_ELIGIBLE_PER_TICK)]
+    rows.append(_row('u1', 'expired', _eligible_data()))
+    state, kwargs = _harness(rows, mode='heal')
+    admitted = kwargs['request_finalization_fn']
+
+    def scan_fn(**options):
+        path = options['resume_after_path']
+        start = next((i + 1 for i, row in enumerate(rows) if row['path'] == path), 0)
+        remaining = rows[start:]
+        return {'rows': remaining, 'scanned': len(remaining), 'exhausted': True, 'resume_after_path': None}
+
+    def advance(generation, path, *, pending_verifications, **_options):
+        state['cursor'].update(
+            generation=generation + 1, resume_after_path=path, pending_verifications=pending_verifications
+        )
+        return True
+
+    def request(uid, cid, **options):
+        assert options['require_expired_recording_lease'] is True
+        if cid != 'expired':
+            return {'created': False, 'reason': 'refused_recording_lease_unknown'}
+        return admitted(uid, cid, **options)
+
+    kwargs.update(scan_fn=scan_fn, cursor_advancer=advance, request_finalization_fn=request)
+    options = dict(stale_after=timedelta(minutes=5), content_due_scan=True)
+    first = sweep.run_selfheal_tick(**kwargs, **options)
+    assert first['enqueued'] == 0
+    assert state['cursor']['resume_after_path'] == rows[-2]['path']
+    second = sweep.run_selfheal_tick(**kwargs, **options)
+    assert second['enqueued'] == 1
+    assert [call['conversation_id'] for call in state['finalization_calls']] == ['expired']
+    assert state['cursor']['resume_after_path'] is None
+
+
+def test_scan_uses_the_same_cutoff_as_recovery_admission():
+    state, kwargs = _harness([_row('u1', 'c1', _eligible_data())], mode='heal')
+    sweep.run_selfheal_tick(**kwargs)
+    assert state['scan_calls'][0]['finished_before'] == NOW - sweep.STALE_AFTER
+    assert state['finalization_calls'][0]['recovery_cutoff'] == state['scan_calls'][0]['finished_before']
+
+
+def _rotating(rows, *, refuse=frozenset(), max_scan=sweep.MAX_SCAN):
+    """A legacy heal sweep over a fixed collection, resuming like Firestore's start_after."""
+    state, kwargs = _harness(rows, mode='heal')
+    admitted = kwargs['request_finalization_fn']
+
+    def scan_fn(**options):
+        state['scan_calls'].append(options)
+        path = options['resume_after_path']
+        start = next((i + 1 for i, row in enumerate(rows) if row['path'] == path), 0)
+        window = rows[start : start + max_scan]
+        exhausted = start + max_scan >= len(rows)
+        return {
+            'rows': window,
+            'scanned': len(window),
+            'exhausted': exhausted,
+            'resume_after_path': None if exhausted else window[-1]['path'],
+        }
+
+    def advance(generation, path, *, pending_verifications, **_options):
+        state['advances'].append(path)
+        state['cursor'].update(
+            generation=generation + 1, resume_after_path=path, pending_verifications=pending_verifications
+        )
+        return True
+
+    def request(uid, cid, **options):
+        if cid in refuse:
+            state['finalization_calls'].append({'uid': uid, 'conversation_id': cid, **options})
+            return {'created': False, 'route': 'noop', 'status': 'refused_not_quiet'}
+        return admitted(uid, cid, **options)
+
+    kwargs.update(scan_fn=scan_fn, cursor_advancer=advance, request_finalization_fn=request)
+    # Admitted jobs verify on the next tick, so capacity reflects only this tick.
+    kwargs['job_reader'] = lambda job_id, **_: None
+    return state, kwargs
+
+
+def test_admission_cap_resumes_at_the_first_unadmitted_eligible_row():
+    rows = [_row('u1', f'c{i:02d}', _eligible_data()) for i in range(12)]
+    state, kwargs = _rotating(rows)
+
+    first = sweep.run_selfheal_tick(**kwargs)
+    assert first['enqueued'] == sweep.MAX_HEAL_ADMISSIONS_PER_TICK
+    assert state['cursor']['resume_after_path'] == rows[9]['path']
+    second = sweep.run_selfheal_tick(**kwargs)
+
+    assert state['scan_calls'][1]['resume_after_path'] == rows[9]['path']
+    assert second['enqueued'] == 2
+    attempted = [call['conversation_id'] for call in state['finalization_calls']]
+    assert attempted == [row['conversation_id'] for row in rows]
+    assert state['cursor']['resume_after_path'] is None
+
+
+def test_eligible_cap_resumes_after_the_considered_window_in_the_legacy_scan():
+    # Refusals consume eligibility, not admissions: the eligible cap truncates.
+    rows = []
+    for i in range(30):
+        rows.append(_row('u1', f'c{i:02d}', _eligible_data()))
+        rows.append(_row('u1', f'desktop-{i:02d}', _eligible_data(source='desktop')))
+    refused = frozenset(f'c{i:02d}' for i in range(25))
+    state, kwargs = _rotating(rows, refuse=refused)
+
+    first = sweep.run_selfheal_tick(**kwargs)
+    assert first['enqueued'] == 0 and first['refused'] == 25
+    assert state['cursor']['resume_after_path'] == 'users/u1/conversations/c24'
+    second = sweep.run_selfheal_tick(**kwargs)
+
+    assert second['enqueued'] == 5
+    attempted = [call['conversation_id'] for call in state['finalization_calls']]
+    assert attempted == [f'c{i:02d}' for i in range(30)]
+
+
+def test_a_permanently_refused_prefix_is_passed_once_per_rotation():
+    rows = [_row('u1', f'r{i:02d}', _eligible_data()) for i in range(40)]
+    rows += [_row('u2', f'ok{i}', _eligible_data()) for i in range(5)]
+    refused = frozenset(row['conversation_id'] for row in rows[:40])
+    state, kwargs = _rotating(rows, refuse=refused)
+
+    ticks = 0
+    while ticks < 10:
+        ticks += 1
+        sweep.run_selfheal_tick(**kwargs)
+        if state['cursor']['resume_after_path'] is None:
+            break
+
+    assert ticks == 2
+    attempted = [call['conversation_id'] for call in state['finalization_calls']]
+    assert attempted == [row['conversation_id'] for row in rows]
+    # The cursor only moves forward within a rotation.
+    assert state['advances'] == ['users/u1/conversations/r24', None]
+
+
+def _pending_verifications(count):
+    return [{'uid': 'p', 'conversation_id': f'p{i}', 'job_id': f'job-p{i}', 'admitted_at': NOW} for i in range(count)]
+
+
+def test_full_verification_capacity_keeps_the_cursor_on_unadmitted_rows():
+    rows = [_row('u1', f'c{i}', _eligible_data()) for i in range(4)]
+    state, kwargs = _rotating(rows)
+    queued = {'status': 'queued', 'created_at': NOW}
+    kwargs['job_reader'] = lambda job_id, **_: queued
+    pending = _pending_verifications(sweep.jobs_db.SELFHEAL_MAX_PENDING_VERIFICATIONS)
+    state['cursor'].update(resume_after_path=rows[0]['path'], pending_verifications=pending)
+
+    counters = sweep.run_selfheal_tick(**kwargs)
+
+    assert counters['enqueued'] == 0
+    assert state['finalization_calls'] == []
+    assert state['advances'] == [rows[0]['path']]
+    assert state['cursor']['resume_after_path'] == rows[0]['path']
+
+
+def test_mid_tick_verification_capacity_resumes_after_the_last_admitted_row():
+    rows = [_row('u1', f'c{i}', _eligible_data()) for i in range(5)]
+    state, kwargs = _rotating(rows)
+    queued = {'status': 'queued', 'created_at': NOW}
+    hold = {'pending': True}
+    kwargs['job_reader'] = lambda job_id, **_: queued if hold['pending'] else None
+    capacity = sweep.jobs_db.SELFHEAL_MAX_PENDING_VERIFICATIONS
+    state['cursor'].update(pending_verifications=_pending_verifications(capacity - 2))
+
+    first = sweep.run_selfheal_tick(**kwargs)
+    assert first['enqueued'] == 2
+    assert state['cursor']['resume_after_path'] == rows[1]['path']
+    hold['pending'] = False
+    second = sweep.run_selfheal_tick(**kwargs)
+
+    assert state['scan_calls'][1]['resume_after_path'] == rows[1]['path']
+    assert second['enqueued'] == 3
+    attempted = [call['conversation_id'] for call in state['finalization_calls']]
+    assert attempted == [row['conversation_id'] for row in rows]
+
+
+def test_rows_past_the_eligible_cap_still_count_toward_the_backlog():
+    rows = [_row('u1', f'c{i:02d}', _eligible_data()) for i in range(30)]
+    rows[27]['data']['finished_at'] = ANCIENT
+    rows.append(_row('u1', 'locked', _eligible_data(is_locked=True)))
+    refused = frozenset(f'c{i:02d}' for i in range(25))
+    state, kwargs = _rotating(rows, refuse=refused)
+
+    counters = sweep.run_selfheal_tick(**kwargs)
+
+    assert state['cursor']['resume_after_path'] == 'users/u1/conversations/c24'
+    assert len(state['finalization_calls']) == 25
+    assert counters['scanned'] == 31
+    assert counters['content_holding'] == 31
+    assert counters['content_holding_over_12h'] == 1
+    assert counters['oldest_age_seconds'] == (NOW - ANCIENT).total_seconds()

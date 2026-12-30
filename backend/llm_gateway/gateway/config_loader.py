@@ -8,10 +8,19 @@ from typing import Any, TypeAlias, cast
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from config.jev_decisions import JEV_AUTO_LANE_ID, JEV_GATEWAY_REQUEST_MS, JEV_MODEL, JEV_PROVIDER
+from config.jev_decisions import (
+    JEV_AUTO_LANE_ID,
+    JEV_GATEWAY_REQUEST_MS,
+    JEV_MODEL,
+    JEV_PROVIDER,
+    SCREEN_TASK_JEV_AUTO_LANE_ID,
+    SCREEN_TASK_JEV_MODEL,
+)
+from llm_gateway.gateway.cache_policy import POLICY_FILE, validate_policy_coverage
 from llm_gateway.gateway.dream_lanes import DREAM_LANES, dream_lane_items, validate_dream_route
 from llm_gateway.gateway.schemas import FeatureBundle, GeneratedRouteOverride, LaneConfig, RouteArtifact
 from utils.llm import vertex_pt_routing as ptr
+from utils.llm.model_constants import LUNA_MODEL
 from utils.llm.gateway_client import feature_auto_lane_id
 from utils.llm.model_config import (
     get_all_configured_features,
@@ -20,6 +29,15 @@ from utils.llm.model_config import (
     get_route_options,
     is_structured_output_feature,
 )
+
+# Conversations v3 gateway-only features (never part of the legacy route fingerprint).
+V3_FEATURES = {
+    'conversation_v3_early_name': (LUNA_MODEL, 'openai'),
+    'conversation_v3_live_title': (LUNA_MODEL, 'openai'),
+    'conversation_v3_outline': (LUNA_MODEL, 'openai'),
+    'conversation_v3_summary': (LUNA_MODEL, 'openai'),
+    'conversation_v3_summary_open': (LUNA_MODEL, 'openai'),
+}
 
 DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[1] / 'config'
 PROD_ENV_VAR = 'OMI_LLM_GATEWAY_PROD'
@@ -83,6 +101,12 @@ def load_gateway_config(config_dir: str | Path | None = None, *, prod_mode: bool
     _validate_lane_routes(lanes, route_artifacts)
     _validate_feature_bundles(feature_bundles, lanes)
 
+    if resolved_prod_mode:
+        try:
+            validate_policy_coverage(set(lanes), path=resolved_config_dir / POLICY_FILE.name)
+        except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
+            raise ConfigValidationError(f'Invalid production cache policy: {exc}') from exc
+
     return GatewayConfig(lanes=lanes, route_artifacts=route_artifacts, feature_bundles=feature_bundles)
 
 
@@ -94,7 +118,7 @@ def load_generated_route_overrides(
         resolved_config_dir / GENERATED_ROUTE_OVERRIDES_FILE,
         'generated_route_overrides',
     )
-    configured_features = get_all_configured_features()
+    configured_features = get_all_configured_features() | V3_FEATURES.keys()
     overrides: dict[str, GeneratedRouteOverride] = {}
     for item in items:
         override = GeneratedRouteOverride.model_validate(item)
@@ -232,9 +256,9 @@ def _generated_feature_route_items(
     lanes: list[dict[str, Any]] = []
     artifacts: list[dict[str, Any]] = []
     bundles: list[dict[str, Any]] = []
-    for feature in sorted(get_all_configured_features()):
-        legacy_model = get_model(feature)
-        legacy_provider = get_provider(feature)
+    for feature in sorted(get_all_configured_features() | V3_FEATURES.keys()):
+        legacy_model = V3_FEATURES[feature][0] if feature in V3_FEATURES else get_model(feature)
+        legacy_provider = V3_FEATURES[feature][1] if feature in V3_FEATURES else get_provider(feature)
         override = route_overrides.get(feature)
         model = override.primary.model if override is not None else legacy_model
         provider = override.primary.provider if override is not None else legacy_provider
@@ -476,12 +500,7 @@ def _generated_embedding_items() -> tuple[list[ConfigItem], list[ConfigItem]]:
 
 
 def _generated_systemone_items() -> tuple[list[ConfigItem], list[ConfigItem]]:
-    """The one decision-model lane (``omi:auto:jev-decisions``, #14835).
-
-    Pinned to one Jev version on OpenRouter's systemone endpoint. One provider
-    attempt and no fallback: callers treat any failure as "no answer" and keep
-    their safe default, so a second provider would only add latency.
-    """
+    """Decision-model lanes pinned to their reviewed Jev model versions."""
     capabilities = {
         'text_input': True,
         'streaming': False,
@@ -489,50 +508,64 @@ def _generated_systemone_items() -> tuple[list[ConfigItem], list[ConfigItem]]:
         'tools': False,
         'translation': False,
     }
-    route_id = 'route.jev-decisions.systemone.001'
-    lane = {
-        'lane_id': JEV_AUTO_LANE_ID,
-        'surface': 'openrouter.systemone',
-        'capabilities': capabilities,
-        'objective': {'quality': 0.4, 'latency': 0.5, 'cost': 0.1},
-        'credential_policy': _credential_policy(),
-        'active_route': route_id,
-        'last_known_good': route_id,
-    }
-    artifact = {
-        'route_artifact_id': route_id,
-        'lane_id': JEV_AUTO_LANE_ID,
-        'surface': 'openrouter.systemone',
-        'primary': {'provider': JEV_PROVIDER, 'model': JEV_MODEL},
-        'fallbacks': [],
-        'provider_options': {},
-        'output_budget': None,
-        'timeouts': {'request_ms': JEV_GATEWAY_REQUEST_MS},
-        'retry': {'max_attempts': 1},
-        'capabilities': capabilities,
-        'evidence': {
-            'benchmark_snapshot': 'jev_pilots_2026_09_23',
-            'eval_report': 'github.com/BasedHardware/omi/issues/14835',
-            'benchmark_source': 'omi_eval',
-            'dev_only': False,
-        },
-        'rollout': {'stage': 'active', 'percent': 100},
-        'credential_policy': _credential_policy(),
-        'fallback_policy': {
-            'fallback_on': [],
-            'never_fallback_on': [
-                'byok_auth',
-                'byok_quota',
-                'byok_rate_limit',
-                'byok_unsupported_provider',
-                'missing_byok_key',
-                'capability_mismatch',
-                'provider_invalid_request',
-                'invalid_config',
-            ],
-        },
-    }
-    return [lane], [artifact]
+    lanes: list[ConfigItem] = []
+    artifacts: list[ConfigItem] = []
+    for lane_id, model, route_id, benchmark in (
+        (JEV_AUTO_LANE_ID, JEV_MODEL, 'route.jev-decisions.systemone.001', 'jev_pilots_2026_09_23'),
+        (
+            SCREEN_TASK_JEV_AUTO_LANE_ID,
+            SCREEN_TASK_JEV_MODEL,
+            'route.screen-task.jev.systemone.001',
+            'jev_screen_task_1_14_2026_10_18',
+        ),
+    ):
+        lanes.append(
+            {
+                'lane_id': lane_id,
+                'surface': 'openrouter.systemone',
+                'capabilities': capabilities,
+                'objective': {'quality': 0.4, 'latency': 0.5, 'cost': 0.1},
+                'credential_policy': _credential_policy(),
+                'active_route': route_id,
+                'last_known_good': route_id,
+            }
+        )
+        artifacts.append(
+            {
+                'route_artifact_id': route_id,
+                'lane_id': lane_id,
+                'surface': 'openrouter.systemone',
+                'primary': {'provider': JEV_PROVIDER, 'model': model},
+                'fallbacks': [],
+                'provider_options': {},
+                'output_budget': None,
+                'timeouts': {'request_ms': JEV_GATEWAY_REQUEST_MS},
+                'retry': {'max_attempts': 1},
+                'capabilities': capabilities,
+                'evidence': {
+                    'benchmark_snapshot': benchmark,
+                    'eval_report': 'github.com/BasedHardware/omi/issues/14835',
+                    'benchmark_source': 'omi_eval',
+                    'dev_only': False,
+                },
+                'rollout': {'stage': 'active', 'percent': 100},
+                'credential_policy': _credential_policy(),
+                'fallback_policy': {
+                    'fallback_on': [],
+                    'never_fallback_on': [
+                        'byok_auth',
+                        'byok_quota',
+                        'byok_rate_limit',
+                        'byok_unsupported_provider',
+                        'missing_byok_key',
+                        'capability_mismatch',
+                        'provider_invalid_request',
+                        'invalid_config',
+                    ],
+                },
+            }
+        )
+    return lanes, artifacts
 
 
 def _surface_for_feature(feature: str, provider: str) -> str:
@@ -542,13 +575,14 @@ def _surface_for_feature(feature: str, provider: str) -> str:
 
 
 def _capabilities_for_feature(feature: str, *, provider: str, surface: str) -> dict[str, Any]:
-    structured_output = 'json_schema' if is_structured_output_feature(feature) else 'none'
+    structured_output = 'json_schema' if is_structured_output_feature(feature) or feature in V3_FEATURES else 'none'
     anthropic_messages = surface == 'anthropic.messages'
     return {
         'text_input': True,
         'streaming': anthropic_messages or provider in {'openai', 'openrouter', 'perplexity', 'gemini'},
         'structured_output': structured_output,
-        'tools': anthropic_messages or feature in {'chat_agent', 'memory_l2'},
+        # conv_structure: agentic meeting notes call read-only tools before a terminal submit.
+        'tools': anthropic_messages or feature in {'chat_agent', 'memory_l2', 'conv_structure'},
         'translation': feature == 'translation',
     }
 

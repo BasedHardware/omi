@@ -1,10 +1,12 @@
 """Sync/WAL adapter for the shared triage, diarizer and assignment seam."""
 
 import io
+import logging
 import time
 import math
 import os
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from database.redis_db import create_bounded_redis_client
@@ -17,7 +19,9 @@ from utils.stt.conversation_speakers import resolve_conversation_speakers
 from utils.stt.speaker_embedding import extract_embedding_from_bytes, speaker_embedding_configured
 from utils.stt.sync_speaker_evidence import collect_speaker_audio
 
-# Cloud Run runs one Python worker per instance. Refuse rather than queue;
+logger = logging.getLogger(__name__)
+
+# Refuse rather than queue when the instance slot is occupied;
 # the shared hourly reservation additionally bounds a horizontally scaled fleet.
 _slots = threading.BoundedSemaphore(1)
 _RESERVE_SCRIPT = """
@@ -58,7 +62,7 @@ def _reserve_budget(seconds):
 
 
 def _skipped_budget():
-    OUTCOMES.labels(outcome='skipped_budget').inc()
+    OUTCOMES.labels(lane='legacy', outcome='skipped_budget').inc()
     record_fallback(
         component='stt_selection',
         from_mode='sync_final_pass',
@@ -69,13 +73,21 @@ def _skipped_budget():
     return None, {'outcome': 'skipped_budget'}
 
 
-def run_sync_final_pass(uid, audio, words, segments, cache, *, scope, owner_reserved):
-    if not _slots.acquire(blocking=False):
-        return _skipped_budget()
+@contextmanager
+def _final_pass_slot():
+    acquired = _slots.acquire(blocking=False)
     try:
-        return _run_sync_final_pass(uid, audio, words, segments, cache, scope=scope, owner_reserved=owner_reserved)
+        yield acquired
     finally:
-        _slots.release()
+        if acquired:
+            _slots.release()
+
+
+def run_sync_final_pass(uid, audio, words, segments, cache, *, scope, owner_reserved):
+    with _final_pass_slot() as acquired:
+        if not acquired:
+            return _skipped_budget()
+        return _run_sync_final_pass(uid, audio, words, segments, cache, scope=scope, owner_reserved=owner_reserved)
 
 
 def _run_sync_final_pass(uid, audio, words, segments, cache, *, scope, owner_reserved):
@@ -121,8 +133,9 @@ def _run_sync_final_pass(uid, audio, words, segments, cache, *, scope, owner_res
             segment.start = round(round(segment.start, 2) - first_word, 2)
             segment.end = round(round(segment.end, 2) - first_word, 2)
         return passed, outcome
-    except Exception:
-        OUTCOMES.labels(outcome='failed:sync_audio').inc()
+    except Exception as exc:
+        logger.warning('Sync final pass failed exception_type=%s', type(exc).__name__)
+        OUTCOMES.labels(lane='legacy', outcome='failed:sync_audio').inc()
         record_fallback(
             component='stt_selection',
             from_mode='sync_final_pass',

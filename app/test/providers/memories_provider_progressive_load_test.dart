@@ -73,6 +73,7 @@ Memory _revertReplacement(Memory source) => Memory(
 
 class _RecordingIndex extends SiriIndexApi {
   final calls = <String>[];
+  final upserted = <List<String>>[];
   final reconcileStarted = Completer<void>();
 
   @override
@@ -82,7 +83,10 @@ class _RecordingIndex extends SiriIndexApi {
   }
 
   @override
-  Future<void> upsertMemories(String uid, List<SiriMemory> rows) async => calls.add('upsert');
+  Future<void> upsertMemories(String uid, List<SiriMemory> rows) async {
+    calls.add('upsert');
+    upserted.add([for (final row in rows) row.id]);
+  }
 
   @override
   Future<void> deleteEntities(String uid, String type, List<String> ids) async => calls.add('delete');
@@ -94,7 +98,7 @@ FetchMemoriesCursorRequest _gatedPages(
   void Function(int pageIndex)? onPage,
 }) {
   var index = 0;
-  return ({int limit = 100, int offset = 0, bool thisDeviceOnly = false, String? cursor, MemoryReadView? view}) {
+  return ({int limit = 100, int offset = 0, bool thisDeviceOnly = false, String? cursor}) {
     final pageIndex = index < pages.length ? index++ : pages.length - 1;
     onPage?.call(pageIndex);
     if (pageIndex == 1 && gate != null) {
@@ -106,6 +110,8 @@ FetchMemoriesCursorRequest _gatedPages(
 
 FetchLedgerHistoryRequest _noHistory() =>
     ({int limit = 500, int offset = 0}) async => const GetLedgerHistoryResult([], supported: false);
+FetchLedgerHistoryRequest _completeHistory() =>
+    ({int limit = 500, int offset = 0}) async => const GetLedgerHistoryResult([], supported: true);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -161,12 +167,28 @@ void main() {
     expect(provider.memories.map((m) => m.id), ['m1']);
   });
 
+  test('a memory waiting to sync stays listed when the refresh fails', () async {
+    final prefs = SharedPreferencesUtil();
+    prefs.cachedMemories = [_row('m1')];
+    prefs.addPendingMemory(_row('draft'));
+    final provider = MemoriesProvider(
+      fetchMemoriesRequest: ({int limit = 100, int offset = 0, bool thisDeviceOnly = false}) async =>
+          const GetMemoriesResult([], true, statusCode: 503, failureReason: MemoriesFetchFailureReason.httpError),
+      fetchLedgerHistoryRequest: _noHistory(),
+    );
+    addTearDown(provider.dispose);
+
+    await provider.loadMemories();
+
+    expect(provider.memories.map((m) => m.id), ['m1', 'draft']);
+    expect(prefs.cachedMemories.map((m) => m.id), ['m1']);
+  });
+
   test('a thrown continuation retains first-page rows and releases the loader', () async {
     final gate = Completer<void>();
     var index = 0;
     final provider = MemoriesProvider(
-      fetchMemoriesCursorRequest: (
-          {int limit = 100, int offset = 0, bool thisDeviceOnly = false, String? cursor, MemoryReadView? view}) {
+      fetchMemoriesCursorRequest: ({int limit = 100, int offset = 0, bool thisDeviceOnly = false, String? cursor}) {
         if (index++ == 0) {
           return Future.value(GetMemoriesResult([_row('m1')], true, nextCursor: 'c2'));
         }
@@ -237,13 +259,11 @@ void main() {
     expect(provider.memories, isEmpty);
   });
 
-  test('a superseding view prevents a late page from the retired traversal publishing', () async {
+  test('a local collection view change does not restart or discard an in-flight page', () async {
     final gate = Completer<void>();
-    final arrived = Completer<void>();
     var index = 0;
     final provider = MemoriesProvider(
-      fetchMemoriesCursorRequest: (
-          {int limit = 100, int offset = 0, bool thisDeviceOnly = false, String? cursor, MemoryReadView? view}) {
+      fetchMemoriesCursorRequest: ({int limit = 100, int offset = 0, bool thisDeviceOnly = false, String? cursor}) {
         final call = index++;
         if (call == 0) {
           return Future.value(GetMemoriesResult([_row('m1')], true, nextCursor: 'c2'));
@@ -251,8 +271,7 @@ void main() {
         if (call == 1) {
           return gate.future.then((_) => GetMemoriesResult([_row('m2')], true));
         }
-        if (!arrived.isCompleted) arrived.complete();
-        return Future.value(GetMemoriesResult(call == 2 ? [_row('m3')] : <Memory>[], true));
+        return Future.value(const GetMemoriesResult([], true));
       },
       fetchLedgerHistoryRequest: _noHistory(),
     );
@@ -262,13 +281,12 @@ void main() {
     await pumpEventQueue();
     expect(provider.memories.map((m) => m.id), ['m1']);
 
-    provider.setCollectionView(MemoryCollectionView.all);
-    await arrived.future;
+    provider.setCollectionView(MemoryCollectionView.history);
+    expect(index, 2, reason: 'a presentation-only view change does not start another server read');
     gate.complete();
-    await pumpEventQueue();
-    expect(provider.memories.map((m) => m.id), ['m3']);
-    expect(provider.memories.map((m) => m.id).contains('m2'), isFalse);
     await load;
+    expect(provider.memories.map((m) => m.id), ['m1', 'm2']);
+    expect(index, 2);
   });
 
   test('a ledger projection change while pending blocks late publication', () async {
@@ -356,7 +374,7 @@ void main() {
         GetMemoriesResult([_row('m1')], true, nextCursor: 'c2'),
         GetMemoriesResult([_row('m2')], true),
       ], gate: gate),
-      fetchLedgerHistoryRequest: _noHistory(),
+      fetchLedgerHistoryRequest: _completeHistory(),
     );
     addTearDown(provider.dispose);
 
@@ -430,7 +448,7 @@ void main() {
         GetMemoriesResult([_row('m1')], true, nextCursor: 'c2'),
         GetMemoriesResult([_row('m2')], true),
       ], gate: gate),
-      fetchLedgerHistoryRequest: _noHistory(),
+      fetchLedgerHistoryRequest: _completeHistory(),
     );
     addTearDown(provider.dispose);
 
@@ -444,6 +462,26 @@ void main() {
     gate.complete();
     await load;
     await SiriIntegration.current.drainIndexForTest();
+    expect(host.calls.last, 'reconcile');
+  });
+
+  test('each page sends Siri only its own rows, then the finished list once', () async {
+    final host = _RecordingIndex();
+    SiriIntegration.testInstance = SiriIntegration.forTest(host, _uid);
+    final provider = MemoriesProvider(
+      fetchMemoriesCursorRequest: _gatedPages([
+        for (var i = 1; i < 10; i++) GetMemoriesResult([_row('m$i')], true, nextCursor: 'c${i + 1}'),
+        GetMemoriesResult([_row('m10')], true),
+      ]),
+      fetchLedgerHistoryRequest: _completeHistory(),
+    );
+    addTearDown(provider.dispose);
+
+    await provider.loadMemories(limit: 1);
+    await SiriIntegration.testInstance!.drainIndexForTest();
+    expect(host.upserted, [
+      for (var i = 1; i <= 10; i++) ['m$i'],
+    ]);
     expect(host.calls.last, 'reconcile');
   });
 
@@ -570,8 +608,7 @@ void main() {
     SiriIntegration.testInstance = SiriIntegration.forTest(host, _uid);
     final gate = Completer<void>();
     final provider = MemoriesProvider(
-      fetchMemoriesCursorRequest: (
-          {int limit = 100, int offset = 0, bool thisDeviceOnly = false, String? cursor, MemoryReadView? view}) {
+      fetchMemoriesCursorRequest: ({int limit = 100, int offset = 0, bool thisDeviceOnly = false, String? cursor}) {
         if (cursor == null) return Future.value(GetMemoriesResult([_row('m1')], true, nextCursor: 'c2'));
         return gate.future.then((_) => throw StateError('offline'));
       },

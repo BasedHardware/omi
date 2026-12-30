@@ -33,17 +33,31 @@ SPEC.loader.exec_module(renderer)
 IMAGE = 'gcr.io/based-hardware-dev/backend@sha256:' + 'a' * 64
 
 
-@pytest.mark.parametrize('runtime_source', ['committed', 'composed'])
-def test_stable_recovery_flag_is_scoped_to_prod_listen(runtime_source):
-    flag = 'STT_FAILOVER_RECOVERY_ENABLED'
-    # Use the equivalent safe C parser for the large committed manifest so
-    # this scope contract fits the fast-unit CPU budget on CI runners.
+@pytest.fixture(scope='module', params=['committed', 'composed'])
+def runtime_manifest(request):
     loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
     manifest = (
         yaml.load((ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=loader)
-        if runtime_source == 'committed'
+        if request.param == 'committed'
         else compose_manifest()
     )
+    return loader, manifest
+
+
+def test_prod_listen_drain_fits_http_timeout(runtime_manifest):
+    loader, manifest = runtime_manifest
+    listen = manifest['environments']['prod']['gke']['backend-listen']
+    values = yaml.load((ROOT / listen['values_file']).read_text(), Loader=loader)
+    key = 'LISTEN_DRAIN_JITTER_SECONDS'
+    window = listen['env'][key]['value']
+    assert [entry for entry in values['env'] if entry['name'] == key] == [{'name': key, 'value': window}]
+    # Allow 10s scheduling slack before the default TimeoutMiddleware POST deadline.
+    assert 0 < float(window) <= 120 - 20 - 10 - 10
+
+
+def test_stable_recovery_flag_is_scoped_to_prod_listen(runtime_manifest):
+    flag = 'STT_FAILOVER_RECOVERY_ENABLED'
+    loader, manifest = runtime_manifest
 
     def declarations(node, path=()):
         if isinstance(node, dict):
@@ -85,15 +99,9 @@ def test_stable_recovery_code_default_remains_off(monkeypatch, value):
         current_recovery_enabled.reset(token)
 
 
-@pytest.mark.parametrize('runtime_source', ['committed', 'composed'])
-def test_stable_idle_close_is_scoped_to_prod_listen(runtime_source):
+def test_idle_close_prod_listen_uses_twenty_seconds_and_other_environments_use_the_default(runtime_manifest):
     flag = 'SONIOX_IDLE_CLOSE_SECONDS'
-    loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
-    manifest = (
-        yaml.load((ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=loader)
-        if runtime_source == 'committed'
-        else compose_manifest()
-    )
+    loader, manifest = runtime_manifest
 
     def declarations(node, path=()):
         if isinstance(node, dict):
@@ -106,8 +114,10 @@ def test_stable_idle_close_is_scoped_to_prod_listen(runtime_source):
             for index, value in enumerate(node):
                 yield from declarations(value, (*path, index))
 
+    # Prod listen closes idle Soniox transports at the 20 s floor (SCA-3656); dev
+    # and every other host keep the 45 s code default.
     assert dict(declarations(manifest)) == {
-        ('environments', 'prod', 'gke', 'backend-listen', 'env'): {'value': '45', 'category': 'rollout'},
+        ('environments', 'prod', 'gke', 'backend-listen', 'env'): {'value': '20', 'category': 'rollout'}
     }
     prod_values = yaml.load(
         (ROOT / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml').read_text(),
@@ -117,18 +127,22 @@ def test_stable_idle_close_is_scoped_to_prod_listen(runtime_source):
         (ROOT / 'backend/charts/backend-listen/dev_omi_backend_listen_values.yaml').read_text(),
         Loader=loader,
     )
-    assert [entry for entry in prod_values['env'] if entry['name'] == flag] == [{'name': flag, 'value': '45'}]
+    assert [entry for entry in prod_values['env'] if entry['name'] == flag] == [{'name': flag, 'value': '20'}]
     assert [entry for entry in dev_values['env'] if entry['name'] == flag] == []
 
 
-@pytest.mark.parametrize('value', [None, '0', '-1', 'nope'], ids=['unset', 'zero', 'negative', 'invalid'])
-def test_stable_idle_close_code_default_remains_off(monkeypatch, value):
+@pytest.mark.parametrize(
+    'value,expected',
+    [(None, 45.0), ('nope', 45.0), ('0', 0.0), ('-1', 0.0), ('off', 0.0)],
+    ids=['unset', 'invalid', 'zero', 'negative', 'off'],
+)
+def test_idle_close_code_default_is_on_with_kill_switch(monkeypatch, value, expected):
     flag = 'SONIOX_IDLE_CLOSE_SECONDS'
     if value is None:
         monkeypatch.delenv(flag, raising=False)
     else:
         monkeypatch.setenv(flag, value)
-    assert idle_close_seconds() == 0.0
+    assert idle_close_seconds() == expected
 
 
 @pytest.mark.parametrize('environment', ['prod', 'dev'])
@@ -153,8 +167,16 @@ def test_canary_renders_only_independent_pinned_deployment(environment):
     container = pod['spec']['containers'][0]
     assert container['image'] == IMAGE
     assert container['resources'] == baseline['spec']['template']['spec']['containers'][0]['resources']
-    assert pod['spec']['terminationGracePeriodSeconds'] == 120
-    assert container['lifecycle']['preStop']['exec']['command'] == ['sh', '-c', 'sleep 15']
+    assert pod['spec']['terminationGracePeriodSeconds'] == 360
+    assert container['lifecycle']['preStop']['exec']['command'] == [
+        'curl',
+        '-sf',
+        '-m',
+        '220',
+        '-X',
+        'POST',
+        'http://127.0.0.1:8080/__internal/drain?wait=true',
+    ]
     assert [e for e in container['env'] if e['name'] == 'STT_FAILOVER_RECOVERY_ENABLED'] == [
         {'name': 'STT_FAILOVER_RECOVERY_ENABLED', 'value': 'true'}
     ]
@@ -201,7 +223,7 @@ def _adapter_query_result(query, series):
     metric, matchers = parsed.groups()
     predicates = []
     for matcher in matchers.split(',') if matchers else []:
-        parsed_matcher = re.fullmatch(r'([a-zA-Z_][a-zA-Z0-9_]*)(!=|=)("[^"]*")', matcher)
+        parsed_matcher = re.fullmatch(r'([a-zA-Z_][a-zA-Z0-9_]*)(!=|=~|!~|=)("[^"]*")', matcher)
         assert parsed_matcher, f'Unsupported matcher: {matcher}'
         label, operator, value = parsed_matcher.groups()
         predicates.append((label, operator, json.loads(value)))
@@ -209,14 +231,16 @@ def _adapter_query_result(query, series):
         tuple(sorted(labels.items())): value
         for labels, value in series
         if labels['__name__'] == metric
-        and all(
-            (labels.get(label, '') == expected) if operator == '=' else (labels.get(label, '') != expected)
-            for label, operator, expected in predicates
-        )
+        and all(_label_matches(labels.get(label, ''), operator, expected) for label, operator, expected in predicates)
     }
     if average:
         return {(): sum(selected.values()) / len(selected)} if selected else {}
     return selected
+
+
+def _label_matches(actual, operator, expected):
+    matches = re.fullmatch(expected, actual) is not None if operator.endswith('~') else actual == expected
+    return not matches if operator.startswith('!') else matches
 
 
 @pytest.fixture
@@ -294,6 +318,31 @@ def test_adapter_queries_preserve_old_results_except_canaries(listen_adapter_ser
             assert new_result == old_result
         else:
             assert new_result != old_result
+
+
+def test_weighted_slot_b_websockets_feed_only_the_slot_b_hpa(listen_adapter_series):
+    adapter = yaml.safe_load(
+        (ROOT / 'backend/charts/monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml').read_text()
+    )
+    metrics = {rule['name']['as']: rule for rule in adapter['rules']['external']}
+    slot_a = metrics['backend_listen_active_ws_connections_per_pod']
+    slot_b = metrics['backend_listen_active_ws_connections_per_pod_slot_b']
+    weighted_pod = {
+        '__name__': 'backend_listen_active_ws_connections',
+        'job': 'backend-listen-metrics',
+        'namespace': 'prod-omi-backend',
+        'pod': 'prod-omi-backend-listen-slot-b-abc',
+    }
+    series = [*listen_adapter_series, (weighted_pod, 1000)]
+    queries = (ROOT / 'backend/docs/runbooks/listen-stt-canary-queries.promql').read_text()
+
+    assert _adapter_query_result(slot_a['seriesQuery'], series) == _adapter_query_result(
+        slot_a['seriesQuery'], listen_adapter_series
+    )
+    assert _adapter_query_result(slot_a['metricsQuery'], series) == {(): 35}
+    assert _adapter_query_result(slot_b['seriesQuery'], series) == {tuple(sorted(weighted_pod.items())): 1000}
+    assert _adapter_query_result(slot_b['metricsQuery'], series) == {(): 1000}
+    assert slot_b['metricsQuery'] in queries
 
 
 @pytest.mark.parametrize('image', ['gcr.io/based-hardware/backend:latest', 'gcr.io/based-hardware/backend:abc1234'])

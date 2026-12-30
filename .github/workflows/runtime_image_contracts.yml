@@ -1,66 +1,116 @@
 name: Runtime Image Contracts
 
 on:
-  pull_request:
-    paths:
-      - 'backend/**'
-      - 'plugins/**'
-      - 'Makefile'
-      - '.github/workflows/runtime_image_contracts.yml'
-      - '.github/workflows/desktop_backend_auto_dev.yml'
-      - '.github/workflows/gcp_*.yml'
+  # Nightly calls run these same jobs against one immutable main snapshot.
+  # The authenticated image-smoke lane was removed 2026-11-01: its
+  # GCP_CREDENTIALS existed only in the `development` environment, which no
+  # job here ever bound, so the authenticated path could never resolve and
+  # had silently skipped since <=2026-09-23. image-smoke remains as a
+  # dispatch-only retirement notice so the nightly reusable-job contract
+  # (job set, runner) stays stable.
+  workflow_call:
+    inputs:
+      nightly_main_sha:
+        description: Main SHA pinned by the unfiltered nightly caller
+        type: string
+        required: false
+        default: ''
+
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  # A newer push to the same pull request supersedes this run; main pushes,
+  # dispatches and nightly calls never cancel. The literal prefix keeps this
+  # workflow's group its own when called (github.workflow names the caller).
+  group: runtime-image-contracts-${{ github.event.pull_request.number || github.sha }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
+  # retries instead of hanging 7-10 min until the TCP reset (#22890).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   source-closure:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    # Admits the 10-minute checkout, its 10-minute recovery and the closure check.
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the recovery step below: actions/checkout's own retries
+        # span only ~40s, shorter than a brief github.com outage
+        # (FC-shallow-checkout-fetch-outage-terminal).
+        continue-on-error: true
+        timeout-minutes: 10
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+
+      - name: Recover checkout after a truncated fetch
+        # A shallow checkout has no recovery inside actions/checkout, so a
+        # runner egress outage that outlasts its ~40s built-in retry reds a
+        # clean commit unless this step waits it out
+        # (FC-shallow-checkout-fetch-outage-terminal).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: |
+          # Ride out a transient github.com outage inside the step ceiling.
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout attempt ${attempt}"
+            # A failed or timed-out checkout can leave its index lock or shallow
+            # fetch lock behind, blocking every retry until it is removed.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock" "$(git rev-parse --absolute-git-dir)/shallow.lock"
+            if git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --depth=1 origin "$TARGET_SHA" \
+               && git checkout --progress --force "$TARGET_SHA" \
+               && git diff --quiet HEAD --; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
+
       - name: Check final-image first-party source closures
         run: make runtime-image-source-closure
-      - id: matrix
-        name: Resolve registered PR image-smoke matrix
-        run: echo "matrix=$(python3 backend/scripts/runtime_image_contracts.py pull-request-matrix)" >> "$GITHUB_OUTPUT"
-    outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
 
   image-smoke:
-    needs: source-closure
-    # PRs run source-closure only. The old PR matrix consumed runners merely
-    # to print "Skipping" without credentials. Explicit dispatch retains the
-    # authenticated private-base smoke when that credential is configured.
-    if: github.event_name == 'workflow_dispatch'
-    permissions:
-      contents: read
-      id-token: write
+    if: inputs.nightly_main_sha == '' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    env:
-      GCP_CREDENTIALS_AVAILABLE: ${{ secrets.GCP_CREDENTIALS != '' }}
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.source-closure.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v7
-      - name: Skip image smoke when GCP credentials are unavailable
-        if: env.GCP_CREDENTIALS_AVAILABLE != 'true'
+      - name: Report the retired image-smoke lane
         run: >-
-          echo "Skipping ${{ matrix.service }} image smoke because GCP_CREDENTIALS is not available to this run."
-      - name: Authenticate to GCP
-        if: env.GCP_CREDENTIALS_AVAILABLE == 'true'
-        uses: google-github-actions/auth@v3
-        with:
-          credentials_json: ${{ secrets.GCP_CREDENTIALS }}
-      - uses: google-github-actions/setup-gcloud@v3
-        if: env.GCP_CREDENTIALS_AVAILABLE == 'true'
-      - name: Configure Docker for GCR
-        if: env.GCP_CREDENTIALS_AVAILABLE == 'true'
-        run: gcloud auth configure-docker --quiet
-      - name: Build and smoke the registered image
-        if: env.GCP_CREDENTIALS_AVAILABLE == 'true'
-        run: >-
-          make runtime-image-smoke
-          SERVICE=${{ matrix.service }}
-          IMAGE=omi-runtime-contract-${{ matrix.service }}:${{ github.sha }}
+          echo "The authenticated image-smoke lane was removed 2026-11-01; its
+          GCP_CREDENTIALS existed only in the development environment, which
+          this workflow never bound. source-closure remains the gate."

@@ -44,7 +44,7 @@ final class SBOnboardingCloudContextStateTests: XCTestCase {
 
     model.begin()
 
-    let signals = DesktopDiagnosticsManager.shared.currentSnapshotsForSentry().filter {
+    let signals = DesktopDiagnosticsManager.shared.currentSnapshots().filter {
       $0["seam"] as? String == DesktopStateAuthoritySeam.onboardingSetupState.rawValue
     }
     XCTAssertEqual(
@@ -113,6 +113,27 @@ final class SBOnboardingCloudContextStateTests: XCTestCase {
     XCTAssertEqual(resolution.state, "on")
     XCTAssertNil(resolution.detail)
     XCTAssertFalse(resolution.shouldOpenSignIn)
+  }
+
+  @MainActor
+  func testSignedOutGoogleImportAsksForSignIn() async throws {
+    let testDefaults = try makeDefaults()
+    defer { testDefaults.defaults.removePersistentDomain(forName: testDefaults.suiteName) }
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    await owners.establish(authOwnerID: nil)
+    let model = SBOnboardingModel(
+      appState: AppState(), chatProvider: ChatProvider(),
+      importConnectorStatusStore: ImportConnectorStatusStore(
+        defaults: testDefaults.defaults, sessionUserID: "test-user"),
+      onComplete: nil)
+
+    model.connectContext("gmail")
+
+    XCTAssertEqual(model.contextStates["gmail"], "error")
+    XCTAssertEqual(
+      model.contextDetails["gmail"], UserFacingErrorPresentation.message(for: APIError.unauthorized, while: .onboarding)
+    )
+    await owners.restore()
   }
 
   @MainActor

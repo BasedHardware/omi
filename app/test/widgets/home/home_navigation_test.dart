@@ -1,21 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/providers/home_provider.dart';
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/http/api/memories.dart' show GetMemoriesResult;
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/backend/schema/phone_call.dart';
-import 'package:omi/pages/conversation_capturing/page.dart';
+import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/home/home_deep_links.dart';
 import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/pages/home/home_prompt_gate.dart';
+import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/utils/enums.dart';
+
+import '../../pages/settings/connect_agent/connect_agent_fixture.dart';
 
 /// Home shell navigation: links open inside the one Home (nav #3, #18), prompts wait while the
 /// person is busy (onboarding-home #23), and Settings changes are compared after the sheet closes
@@ -73,14 +79,12 @@ void main() {
   group('promptsBlocked', () {
     bool blocked({
       RecordingState recording = RecordingState.stop,
-      bool batch = false,
       bool micInterrupted = false,
       PhoneCallState call = PhoneCallState.idle,
       bool firmware = false,
     }) =>
         promptsBlocked(
           recordingState: recording,
-          phoneMicBatchRecording: batch,
           micInterruptedByCall: micInterrupted,
           callState: call,
           firmwareUpdateInProgress: firmware,
@@ -96,7 +100,6 @@ void main() {
       expect(blocked(recording: RecordingState.record), isTrue);
       expect(blocked(recording: RecordingState.initialising), isTrue);
       expect(blocked(recording: RecordingState.systemAudioRecord), isTrue);
-      expect(blocked(batch: true), isTrue);
       expect(blocked(micInterrupted: true), isTrue);
       expect(blocked(call: PhoneCallState.active), isTrue);
       expect(blocked(call: PhoneCallState.ringing), isTrue);
@@ -234,7 +237,7 @@ void main() {
     expect(opened, ['task-150']);
   });
 
-  testWidgets('a Live Activity link for a recording that ended shows Home and opens nothing', (tester) async {
+  testWidgets('a Live Activity link for a recording that ended shows Home, says so and opens nothing', (tester) async {
     final capture = CaptureProvider(localSegmentStore: LocalSegmentStore.disabled());
     addTearDown(capture.dispose);
     final home = HomeProvider()..selectedIndex = HomeProvider.tasksTab;
@@ -245,7 +248,11 @@ void main() {
           ChangeNotifierProvider<CaptureProvider>.value(value: capture),
           ChangeNotifierProvider<HomeProvider>.value(value: home),
         ],
-        child: const MaterialApp(home: SizedBox(key: Key('capture-link-home'))),
+        child: const MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: [Locale('en')],
+          home: Scaffold(body: SizedBox(key: Key('capture-link-home'))),
+        ),
       ),
     );
     final context = tester.element(find.byKey(const Key('capture-link-home')));
@@ -260,7 +267,51 @@ void main() {
     expect(capture.activeRecordingId, isNull);
     expect(opened, isFalse);
     expect(home.selectedIndex, HomeProvider.homeTab);
-    expect(find.byType(ConversationCapturingPage), findsNothing);
+    expect(find.byType(LiveEpisodePage), findsNothing);
+    // L1 (audit 2026-11-19): it says why nothing opened.
+    expect(find.text('That recording has ended.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('an agent that stopped answering the pendant button links to Integrations', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    await tester.pumpWidget(connectAgentHost(const Scaffold(body: SizedBox(key: Key('integrations-link-home')))));
+    final opened = await openHomeDeepLink(
+      tester.element(find.byKey(const Key('integrations-link-home'))),
+      HomeDeepLink.parse('/integrations')!,
+      openSettings: () async {},
+    );
+    await settle(tester);
+    expect(opened, isTrue);
+    expect(find.byType(IntegrationsPage), findsOneWidget);
+  });
+
+  testWidgets('a link to a memory that no longer exists says so, not "Something went wrong"', (tester) async {
+    final provider = MemoriesProvider();
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<MemoriesProvider>.value(
+        value: provider,
+        child: const MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: [Locale('en')],
+          home: Scaffold(body: SizedBox(key: Key('memory-link-home'))),
+        ),
+      ),
+    );
+    final context = tester.element(find.byKey(const Key('memory-link-home')));
+    final opened = await openHomeDeepLink(
+      context,
+      const HomeDeepLink('memory', id: 'gone'),
+      openSettings: () async {},
+      memoryById: (id) async => null,
+    );
+    await tester.pump();
+    expect(opened, isFalse);
+    expect(find.text('That memory is gone.'), findsOneWidget);
+    expect(find.textContaining('Something went wrong'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('indexed memory opens by backend id outside the visible filter', (tester) async {

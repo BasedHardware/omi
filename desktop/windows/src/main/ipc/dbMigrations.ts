@@ -89,20 +89,18 @@ export const MIGRATIONS: Migration[] = [
       if (!hasFts) return
       d.exec("INSERT INTO rewind_frames_fts(rewind_frames_fts) VALUES('rebuild')")
     }
-  }
-  ,{
+  },
+  {
     version: 3,
-    name: 'retire proactivity trigger runtime',
-    up: (d) => {
-      // Canonical ledger mirrors, keyframe cleanup, Focus, and shared toast
-      // history remain. No backend or user-account data is touched.
-      d.exec('DROP TABLE IF EXISTS jit_trigger_mirror')
-      d.exec('DROP TABLE IF EXISTS jit_snapshot_receipt')
-      d.exec('DROP TABLE IF EXISTS jit_wakeup_receipt')
-      d.exec('DROP TABLE IF EXISTS jit_proactivity_reservation_receipt')
-      d.exec('DROP TABLE IF EXISTS jit_ambient_context_state')
-      d.exec('DROP TABLE IF EXISTS jit_feedback_outbox')
-      d.exec('DROP TABLE IF EXISTS jit_installation_identity')
+    name: 'reserved_ai_user_profiles_noop',
+    up: () => {
+      // Intentionally empty. An unreleased build dropped the old local AI-profile
+      // history table here, but that table can hold the only copy of the newest
+      // profile text or a user edit (the old mirror PATCH was fire-and-forget).
+      // The AI profile service now uploads anything unsynced and drops the table
+      // itself (assistants/aiUserProfile/service.ts + ipc/legacyProfileTable.ts).
+      // The version stays reserved so a database that ran that build (user_version
+      // 3) and one that did not converge on the same numbering.
     }
   }
 ]

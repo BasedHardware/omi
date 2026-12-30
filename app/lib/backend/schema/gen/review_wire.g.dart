@@ -743,16 +743,19 @@ class GeneratedReviewItemV2 {
 }
 
 class GeneratedReviewItemsResponseV2 {
+  final bool incomplete;
   final List<GeneratedReviewItemV2> items;
   final int remainingToday;
 
   const GeneratedReviewItemsResponseV2({
+    this.incomplete = false,
     required this.items,
     required this.remainingToday,
   });
 
   factory GeneratedReviewItemsResponseV2.fromJson(Map<String, dynamic> json) {
     return GeneratedReviewItemsResponseV2(
+      incomplete: _required(_readFieldValue<bool>(_readField(json, const ["incomplete"]), "incomplete", _readBool, requiredField: false, nullable: false, defaultValue: false), "incomplete"),
       items: _required(_readFieldValue<List<GeneratedReviewItemV2>>(_readField(json, const ["items"]), "items", (value) => _readObjectList(value, GeneratedReviewItemV2.fromJson), requiredField: true, nullable: false), "items"),
       remainingToday: _required(_readFieldValue<int>(_readField(json, const ["remaining_today"]), "remaining_today", _readInt, requiredField: true, nullable: false), "remaining_today"),
     );
@@ -760,6 +763,7 @@ class GeneratedReviewItemsResponseV2 {
 
   Map<String, dynamic> toJson() {
     return {
+      'incomplete': incomplete,
       'items': items.map((value) => value.toJson()).toList(),
       'remaining_today': remainingToday,
     };
@@ -807,16 +811,19 @@ class GeneratedReviewAnswerV2 {
 }
 
 class GeneratedReviewItemsResponse {
+  final bool incomplete;
   final List<GeneratedReviewItem> items;
   final int remainingToday;
 
   const GeneratedReviewItemsResponse({
+    this.incomplete = false,
     required this.items,
     required this.remainingToday,
   });
 
   factory GeneratedReviewItemsResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedReviewItemsResponse(
+      incomplete: _required(_readFieldValue<bool>(_readField(json, const ["incomplete"]), "incomplete", _readBool, requiredField: false, nullable: false, defaultValue: false), "incomplete"),
       items: _required(_readFieldValue<List<GeneratedReviewItem>>(_readField(json, const ["items"]), "items", (value) => _readObjectList(value, GeneratedReviewItem.fromJson), requiredField: true, nullable: false), "items"),
       remainingToday: _required(_readFieldValue<int>(_readField(json, const ["remaining_today"]), "remaining_today", _readInt, requiredField: true, nullable: false), "remaining_today"),
     );
@@ -824,6 +831,7 @@ class GeneratedReviewItemsResponse {
 
   Map<String, dynamic> toJson() {
     return {
+      'incomplete': incomplete,
       'items': items.map((value) => value.toJson()).toList(),
       'remaining_today': remainingToday,
     };
@@ -1170,6 +1178,106 @@ class GeneratedReviewChangesResponse {
     return {
       'changes': changes.map((value) => value.toJson()).toList(),
       'next_cursor': nextCursor,
+    };
+  }
+}
+
+class GeneratedOpenLoopCard {
+  final String cardId;
+  final String contextLine;
+  final String date;
+  final String question;
+
+  const GeneratedOpenLoopCard({
+    required this.cardId,
+    required this.contextLine,
+    required this.date,
+    required this.question,
+  });
+
+  factory GeneratedOpenLoopCard.fromJson(Map<String, dynamic> json) {
+    return GeneratedOpenLoopCard(
+      cardId: _required(_readFieldValue<String>(_readField(json, const ["card_id"]), "card_id", _readString, requiredField: true, nullable: false), "card_id"),
+      contextLine: _required(_readFieldValue<String>(_readField(json, const ["context_line"]), "context_line", _readString, requiredField: true, nullable: false), "context_line"),
+      date: _required(_readFieldValue<String>(_readField(json, const ["date"]), "date", _readString, requiredField: true, nullable: false), "date"),
+      question: _required(_readFieldValue<String>(_readField(json, const ["question"]), "question", _readString, requiredField: true, nullable: false), "question"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'card_id': cardId,
+      'context_line': contextLine,
+      'date': date,
+      'question': question,
+    };
+  }
+}
+
+class GeneratedOpenLoopCardsResponse {
+  final List<GeneratedOpenLoopCard>? cards;
+
+  const GeneratedOpenLoopCardsResponse({
+    this.cards,
+  });
+
+  factory GeneratedOpenLoopCardsResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedOpenLoopCardsResponse(
+      cards: _readFieldValue<List<GeneratedOpenLoopCard>>(_readField(json, const ["cards"]), "cards", (value) => _readObjectList(value, GeneratedOpenLoopCard.fromJson), requiredField: false, nullable: true),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'cards': cards?.map((value) => value.toJson()).toList(),
+    };
+  }
+}
+
+class GeneratedOpenLoopAnswerRequest {
+  final String action;
+
+  const GeneratedOpenLoopAnswerRequest({
+    required this.action,
+  });
+
+  factory GeneratedOpenLoopAnswerRequest.fromJson(Map<String, dynamic> json) {
+    return GeneratedOpenLoopAnswerRequest(
+      action: _required(_readFieldValue<String>(_readField(json, const ["action"]), "action", _readString, requiredField: true, nullable: false), "action"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'action': action,
+    };
+  }
+}
+
+class GeneratedOpenLoopAnswerResponse {
+  final String cardId;
+  final String date;
+  final String state;
+
+  const GeneratedOpenLoopAnswerResponse({
+    required this.cardId,
+    required this.date,
+    required this.state,
+  });
+
+  factory GeneratedOpenLoopAnswerResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedOpenLoopAnswerResponse(
+      cardId: _required(_readFieldValue<String>(_readField(json, const ["card_id"]), "card_id", _readString, requiredField: true, nullable: false), "card_id"),
+      date: _required(_readFieldValue<String>(_readField(json, const ["date"]), "date", _readString, requiredField: true, nullable: false), "date"),
+      state: _required(_readFieldValue<String>(_readField(json, const ["state"]), "state", _readString, requiredField: true, nullable: false), "state"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'card_id': cardId,
+      'date': date,
+      'state': state,
     };
   }
 }

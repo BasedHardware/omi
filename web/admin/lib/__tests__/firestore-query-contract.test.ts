@@ -176,9 +176,15 @@ function extract(source: string): { shapes: Shape[]; uncovered: string[] } {
       if (!valid) return null;
       shape.sites.add(node.pos);
     } else if (
-      !["get", "count", "limit", "select", "startAfter", "offset"].includes(
-        method
-      )
+      ![
+        "get",
+        "stream",
+        "count",
+        "limit",
+        "select",
+        "startAfter",
+        "offset",
+      ].includes(method)
     ) {
       return null;
     }
@@ -189,7 +195,7 @@ function extract(source: string): { shapes: Shape[]; uncovered: string[] } {
   for (const call of calls) {
     if (
       !ts.isPropertyAccessExpression(call.expression) ||
-      call.expression.name.text !== "get"
+      !["get", "stream"].includes(call.expression.name.text)
     )
       continue;
     const shape = resolve(call);
@@ -309,9 +315,9 @@ function served(shape: Shape, config = manifest): boolean {
 
 const dynamicFiles = {
   "app/api/omi/fair-use/flagged/route.ts":
-    "aefe1efc684ab222398480099ab3ca1ea8a91072e6fb26cc9a2984ead97d6456",
+    "a823dfce64602337edc567da9985b09342a8b00b1becb98d01fdd7bf5fdc3ce5",
   "lib/services/gateway-ledger.ts":
-    "7968ba2d236bfeb8f26f403c43d6cb37d78051140662f1cfabb12bea6d646e2f",
+    "5d0c81bad9ae5ddded855889252e61621a592c031bccbdceebeb47e1b5f4f55b",
 } as const;
 
 function dynamicFingerprint(source: string): string {

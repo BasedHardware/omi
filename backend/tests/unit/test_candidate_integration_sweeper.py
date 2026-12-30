@@ -121,7 +121,7 @@ def store(monkeypatch):
     monkeypatch.setattr(integration_outbox_db, 'db', database)
     monkeypatch.setattr(integration_outbox_db, 'get_firestore_client', lambda: database)
     monkeypatch.setattr(integration_outbox_db.firestore, 'transactional', transactional)
-    monkeypatch.setattr(candidate_service, 'get_user_deletion_wipe_status', lambda uid: None)
+    monkeypatch.setattr(candidate_service, 'account_deletion_blocks_user_work', lambda uid: False)
     return database
 
 
@@ -517,7 +517,11 @@ def test_account_deletion_skips_provider_dispatch(store, monkeypatch, wipe_statu
     now = _now()
     calls = _allow_sync(monkeypatch, {'synced': True, 'provider_attempt_outcome': 'accepted'})
     path = _put(store, 'deleting', now=now, provider_attempt_outcome='definite_error')
-    monkeypatch.setattr(candidate_service, 'get_user_deletion_wipe_status', lambda uid: wipe_status)
+    monkeypatch.setattr(
+        candidate_service,
+        'account_deletion_blocks_user_work',
+        lambda uid: wipe_status not in {'cancelled', 'billing_failed'},
+    )
 
     counts, _client = _sweep(store, now=now)
 
@@ -535,7 +539,7 @@ def test_deletion_fence_is_fail_closed_when_the_marker_read_fails(store, monkeyp
     def explode(uid):
         raise RuntimeError('marker unavailable')
 
-    monkeypatch.setattr(candidate_service, 'get_user_deletion_wipe_status', explode)
+    monkeypatch.setattr(candidate_service, 'account_deletion_blocks_user_work', explode)
 
     counts, _client = _sweep(store, now=now)
 
@@ -668,7 +672,6 @@ def test_scheduler_job_exists_only_for_prod():
     assert 'candidate-integration-sweep' not in dev_names
     jobs = manifest['environments']['prod']['jobs']
     job = next(item for item in jobs if item['name'] == 'candidate-integration-sweep')
-    sequencer = next(item for item in jobs if item['name'] == 'sync-backfill-uid-sequencer')
     host = 'https://backend-sync-hhibjajaja-uc.a.run.app'
     assert 'lifecycle' not in job  # active: backend-sync serves the route since 7741a1a
     assert job['schedule'] == '*/15 * * * *'
@@ -678,9 +681,9 @@ def test_scheduler_job_exists_only_for_prod():
     assert job['target']['method'] == 'POST'
     assert job['target']['oidc'] == {
         'service_account': 'sync-tasks-invoker@based-hardware.iam.gserviceaccount.com',
-        'audience': sequencer['target']['oidc']['audience'],
+        'audience': host + '/v2/sync-jobs/run',
     }
-    assert job['retry'] == sequencer['retry']
+    assert job['retry'] == {'max_backoff': '3600s', 'max_doublings': 5, 'max_retry': '0s', 'min_backoff': '5s'}
 
 
 @pytest.fixture

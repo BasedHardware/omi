@@ -1,22 +1,33 @@
 """Pure helpers shared by the self-heal recovery admission fence and verifier.
 
-Stdlib-only: ``database/conversation_finalization_jobs`` evaluates these
-inside its outbox transaction, so nothing here may touch Firestore, model
-clients, or a clock. Firestore document dicts and ``Structured`` models go
-through the same definitions so admission and verification cannot drift.
+No Firestore, model clients, or clock: ``database/conversation_finalization_jobs``
+evaluates these inside its outbox transaction, so nothing here may touch those.
+Project imports supply pure policy predicates. Firestore document dicts and
+``Structured`` models go through the same definitions so admission and
+verification cannot drift.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
+from config import server_batch
+from utils.conversations.fragment_visibility import is_relevance_discarded
+from utils.conversations.home_titles import is_fallback_title
+
 RECOVERY_MAX_AUDIO_FILE_IDS = 256
+RECOVERY_QUIET_MINIMUM_MAX_WORDS = 12
 
 _RICH_STRUCTURED_FIELDS = ('overview', 'sections', 'action_items', 'events')
-_PROTECTED_STRUCTURED_TEXT_FIELDS = ('title', 'overview')
+# A gist is content the deterministic minimum would drop, so it protects a row
+# from replacement and from a discard. It is not part of ``structured_is_rich``:
+# that predicate also gates the typed recovery refusal and must stay aligned with
+# ``summary_delivery.present``, which does not treat a gist as a summary.
+_PROTECTED_STRUCTURED_TEXT_FIELDS = ('title', 'overview', 'gist')
 _PROTECTED_STRUCTURED_LIST_FIELDS = ('sections', 'action_items', 'events')
 
 TERMINAL_NO_DERIVED_EFFECTS_FIELD = 'terminal_no_derived_effects'
@@ -32,10 +43,56 @@ def recovery_minimum_terminal_enabled() -> bool:
     }
 
 
+def recovery_empty_structure_minimum_enabled() -> bool:
+    """Kill switch (on unless set off) for completing a keep verdict whose enrichment returned nothing."""
+    value = os.getenv('LISTEN_FINALIZATION_EMPTY_STRUCTURE_MINIMUM_ENABLED')
+    if value is None:
+        return True
+    return value.strip().lower() not in {'0', 'false', 'no', 'off'}
+
+
 def _field(structured: Any, name: str) -> Any:
     if isinstance(structured, Mapping):
         return structured.get(name)
     return getattr(structured, name, None)
+
+
+def recovery_transcript_word_count(conversation: Any) -> int:
+    """Count decoded transcript words without logging or retaining transcript text."""
+    segments = _field(conversation, 'transcript_segments') or []
+    parts = []
+    for segment in segments:
+        text = _field(segment, 'text')
+        if isinstance(text, str) and text.strip():
+            parts.append(text.strip())
+    text = ' '.join(parts)
+    if not text:
+        return 0
+    # Match the relevance floor's CJK approximation: two wide characters per
+    # word. Other scripts use whitespace tokens, which errs toward retaining
+    # a short transcript rather than discarding a real utterance.
+    wide_chars = sum(unicodedata.east_asian_width(char) in ('W', 'F', 'H') for char in text)
+    if wide_chars > len(text) * 0.3:
+        return wide_chars // 2
+    return len(text.split())
+
+
+def recovery_transcript_below_content_floor(conversation: Any) -> bool:
+    """Whether a non-empty recovery transcript is short enough for a quiet minimum.
+
+    This never discards. The existing deterministic relevance rules run first
+    and remain the only path that may discard; short contentful speech is kept
+    with a minimum title rather than requiring an enriched summary.
+    """
+    words = recovery_transcript_word_count(conversation)
+    return 0 < words <= RECOVERY_QUIET_MINIMUM_MAX_WORDS
+
+
+def recovery_terminal_minimum_output(conversation: Any) -> bool:
+    """Whether recovery durably kept a non-empty terminal minimum title."""
+    structured = _field(conversation, 'structured')
+    title = _field(structured, 'title')
+    return bool(_field(conversation, 'terminal_no_derived_effects')) and isinstance(title, str) and bool(title.strip())
 
 
 _RECOVERY_SKIP_RULES = frozenset({'empty_transcript', 'filler_only', 'mic_check', 'no_content_words'})
@@ -70,6 +127,21 @@ def structured_is_rich(structured: Any) -> bool:
     return False
 
 
+def stored_structure_is_replaceable(structured: Any) -> bool:
+    """Whether recovery may replace this stored structure with the deterministic minimum.
+
+    No content and no real title. A placeholder label ("Discussion notes") is not
+    a title, so a row that only carries one is still replaceable; a
+    ``server_minimum`` stand-in is provisional by definition (2026-11-16
+    incident). One owner for the rule: the recovery guard and the
+    post-enrichment eligibility both call this.
+    """
+    if _field(structured, 'title_provenance') == 'server_minimum':
+        # A stand-in title is provisional; only real content blocks replacement.
+        return not structured_is_rich(structured)
+    return not structured_has_protected_content(structured)
+
+
 def verified_recovery_discard(discarded: Any, decision: Any) -> bool:
     """An explicit recovery relevance discard is a valid terminal outcome.
 
@@ -91,8 +163,10 @@ def structured_has_protected_content(structured: Any, user_title: Any = None) ->
     Admission and discard-commit predicate: unlike ``structured_is_rich`` (which verifies new
     enrichment actually landed), a real ``title`` — set by the user or by an
     earlier successful pass — and the user-authored ``user_title`` field each
-    make the row ineligible even with no overview, so recovery never clobbers
-    a useful title for a deterministic-minimum replacement.
+    make the row ineligible even with no notes, so recovery never clobbers a
+    useful title for a deterministic-minimum replacement. A placeholder label
+    ("Discussion notes") is not a real title and protects nothing (2026-11-16
+    incident).
     """
     if isinstance(user_title, str):
         if user_title.strip():
@@ -101,12 +175,27 @@ def structured_has_protected_content(structured: Any, user_title: Any = None) ->
         return True
     for name in _PROTECTED_STRUCTURED_TEXT_FIELDS:
         value = _field(structured, name)
-        if isinstance(value, str) and value.strip():
+        if not isinstance(value, str):
+            continue
+        # A placeholder label is not a real title; every other text field is content.
+        if _real_title(value) if name == 'title' else value.strip():
             return True
-    for name in _PROTECTED_STRUCTURED_LIST_FIELDS:
-        if _field(structured, name):
-            return True
-    return False
+    return any(_field(structured, name) for name in _PROTECTED_STRUCTURED_LIST_FIELDS)
+
+
+def _real_title(value: str) -> bool:
+    """Exactly the stored fallback labels and Home's wait label are not titles."""
+    text = value.strip()
+    return bool(text) and not is_fallback_title(text) and text.rstrip('.…').strip().lower() != 'transcribing'
+
+
+def recovery_batch_audio_pending(conversation: Any) -> bool:
+    """A batch-owned capture with retained audio still owes its batch transcript.
+
+    Its live transcript is only a preview, so a content-free preview proves
+    nothing about the audio; a discard would drop the batch obligation.
+    """
+    return _field(conversation, 'record_lane_owner') == 'batch_live_v1' and bool(_field(conversation, 'audio_files'))
 
 
 def raw_transcript_bytes(conversation: Mapping[str, Any]) -> int:
@@ -141,6 +230,38 @@ def recovery_audio_file_ids(conversation: Mapping[str, Any]) -> list[str] | None
     if not all(isinstance(entry, Mapping) and entry.get('id') for entry in audio_files):
         return None
     return sorted(str(entry['id']) for entry in audio_files)
+
+
+def native_preview_capture_authorized(capture: Mapping[str, Any]) -> bool:
+    """A previously admitted, private native preview may still owe a transcript."""
+    return (
+        capture.get('record_lane_owner') == 'batch_live_v1'
+        and not server_batch.owned(capture)
+        and capture.get('private_cloud_sync_enabled') is True
+        and capture.get('data_protection_level', 'enhanced') in ('standard', 'enhanced')
+        and not is_relevance_discarded(capture)
+        and not any(capture.get(key) for key in ('deleted', 'is_locked', 'uses_custom_stt', 'sync_merged_into'))
+    )
+
+
+def sealed_native_capture_owes_transcript(capture: Mapping[str, Any]) -> bool:
+    """Require the producer's full upload seal and a durable audio reference."""
+    return (
+        native_preview_capture_authorized(capture)
+        and capture.get('record_audio_closed') is True
+        and not any(
+            capture.get(key)
+            for key in (
+                'deferred',
+                'record_audio_partial',
+                'record_upload_failed',
+                'record_upload_sessions',
+                'record_projection_revision',
+                'has_photos',
+            )
+        )
+        and bool(recovery_audio_file_ids(capture))
+    )
 
 
 class RecoveryStructureUnavailableError(RuntimeError):

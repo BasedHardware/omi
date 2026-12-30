@@ -1,7 +1,12 @@
+import 'package:omi/utils/reliability_experiments.dart';
+import '../support/wal_audio_proof.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
+import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -24,6 +29,9 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
+
+import '../support/capture/virtual_capture_time.dart';
 
 /// Minimal listener for testing — records calls without side effects.
 class _MockListener implements IWalSyncListener {
@@ -40,6 +48,9 @@ class _MockListener implements IWalSyncListener {
     syncedWals.add(wal);
   }
 }
+
+/// A fixed day: near [LocalAudioRetention.keepsUploadWindow]'s dates the sweeps keep more.
+final _sweepDay = DateTime.utc(2027, 3);
 
 void main() {
   late LocalWalSyncImpl sync;
@@ -71,48 +82,124 @@ void main() {
     SyncJobPoller.instance.resetForTesting();
   });
 
+  test('pendant counts follow durable WAL admission, dispatch and server receipt', () async {
+    final directory = await Directory.systemTemp.createTemp('pendant-counts');
+    addTearDown(() => directory.delete(recursive: true));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => directory.path,
+    );
+    SharedPreferencesUtil().uid = 'owner';
+    var tick = 120000;
+    final local = LocalWalSyncImpl(
+      listener,
+      loadWals: () async => [],
+      persistWals: (_) async {},
+      uploadGate: SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => null,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          tick += 100;
+          return UploadFilesResult.queued('synthetic-job');
+        },
+      ),
+    );
+    late final CaptureIntervals report;
+    report = CaptureIntervals.active = CaptureIntervals(
+      owner: 'owner',
+      consent: 1000,
+      saved: '',
+      now: () => tick,
+      eligible: () => true,
+      pendingRanges: () => null,
+      pendingWals: () => local.pendingPendantWals(report),
+      save: (_) async => true,
+    );
+    addTearDown(() => CaptureIntervals.active = null);
+    addTearDown(local.stop);
+    local.start();
+    await local.walReady;
+    const name = 'audio_omimobilebatchabc_opus_16000_1_fs320_100.bin';
+    await File('${directory.path}/$name').writeAsBytes([1, 2, 3]);
+    final wal = Wal(
+        timerStart: 100,
+        seconds: 1,
+        totalFrames: 50,
+        storage: WalStorage.disk,
+        device: 'omimobilebatchabc',
+        deviceModel: 'Omi',
+        filePath: name,
+        status: WalStatus.miss,
+        ownerUid: 'owner',
+        codec: BleAudioCodec.opus);
+    await local.addExternalWal(wal, admittedGeneration: local.sessionGeneration);
+    expect(report.intervals(1000, tick).single['persisted_frames'], 50);
+    expect(report.intervals(1000, tick).single['pending_wals'], 1);
+    await local.syncWal(wal: wal);
+    final uploaded = report.intervals(1000, tick).single;
+    expect(uploaded['upload_attempts'], 1);
+    expect(uploaded['receipts'], 1);
+    expect(uploaded['pending_wals'], 0);
+    expect(uploaded['ble_frames'], isNull);
+  });
+
   for (final origin in [WalStorage.sdcard, WalStorage.flashPage]) {
     for (final legacyStamp in [false, true]) {
       test(
-          'historical $origin (legacy=$legacyStamp) import while local remains uploadable after route change and explicit retry',
-          () async {
-        final directory = await Directory.systemTemp.createTemp('historical-import');
-        addTearDown(() => directory.delete(recursive: true));
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
-            const MethodChannel('plugins.flutter.io/path_provider'), (_) async => directory.path);
-        var uploads = 0;
-        var accept = false;
-        final persisted = <Map<String, dynamic>>[];
-        final local = LocalWalSyncImpl(_MockListener(),
+        'historical $origin (legacy=$legacyStamp) import while local remains uploadable after route change and explicit retry',
+        () async {
+          final directory = await Directory.systemTemp.createTemp('historical-import');
+          addTearDown(() => directory.delete(recursive: true));
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            (_) async => directory.path,
+          );
+          var uploads = 0;
+          var accept = false;
+          final persisted = <Map<String, dynamic>>[];
+          final local = LocalWalSyncImpl(
+            _MockListener(),
             loadWals: () async => [],
             persistWals: (wals) async {
               persisted.clear();
               persisted.addAll(wals.map((w) => w.toJson()));
             },
             uploadGate: SyncUploadGate(
-                limiter: SyncRateLimiter.instance,
-                fairUseStatusLoader: () async => null,
-                uploader: (files,
-                    {onUploadProgress,
-                    conversationId,
-                    captureEvidence,
-                    recordingSessionId,
-                    audioStartSeconds,
-                    audioEndSeconds,
-                    claimLiveCapture = false,
-                    geolocation}) async {
-                  uploads++;
-                  if (!accept) throw StateError('synthetic refused upload');
-                  return UploadFilesResult.queued('historical-job');
-                }));
-        addTearDown(local.stop);
-        LocalSttCustody.selectedLocalRoute = true;
-        addTearDown(() => LocalSttCustody.selectedLocalRoute = false);
-        local.start();
-        await local.walReady;
-        const name = 'historical_audio.bin';
-        await File('${directory.path}/$name').writeAsBytes([1, 2, 3]);
-        final imported = Wal(
+              limiter: SyncRateLimiter.instance,
+              fairUseStatusLoader: () async => null,
+              uploader: (
+                files, {
+                onUploadProgress,
+                conversationId,
+                captureEvidence,
+                recordingSessionId,
+                audioStartSeconds,
+                audioEndSeconds,
+                claimLiveCapture = false,
+                geolocation,
+              }) async {
+                uploads++;
+                if (!accept) throw StateError('synthetic refused upload');
+                return UploadFilesResult.queued('historical-job');
+              },
+            ),
+          );
+          addTearDown(local.stop);
+          LocalSttCustody.selectedLocalRoute = true;
+          addTearDown(() => LocalSttCustody.selectedLocalRoute = false);
+          local.start();
+          await local.walReady;
+          const name = 'historical_audio.bin';
+          await File('${directory.path}/$name').writeAsBytes([1, 2, 3]);
+          final imported = Wal(
             timerStart: 100,
             codec: BleAudioCodec.pcm16,
             seconds: 1,
@@ -120,35 +207,138 @@ void main() {
             originalStorage: origin,
             onDeviceOnly: legacyStamp,
             filePath: name,
-            status: WalStatus.miss);
-        final historical = legacyStamp ? Wal.fromJson(imported.toJson()) : imported;
-        await local.addExternalWal(historical, admittedGeneration: local.sessionGeneration);
-        expect(historical.onDeviceOnly, isFalse);
-        LocalSttCustody.selectedLocalRoute = false;
-        expect(isAutoUploadEligible(historical), isTrue);
-        await local.syncAll();
-        expect(uploads, 1);
-        accept = true;
-        await local.syncWal(wal: historical);
-        expect(uploads, 2, reason: 'explicit retry reaches the real uploader after a refused upload');
-        expect(historical.status, WalStatus.uploaded);
-        expect(persisted.single['on_device_only'], isFalse);
-        // Repair a pre-fix persisted stamp without weakening recording-time local consent.
-        final old = historical.toJson()..['on_device_only'] = true;
-        old.remove('captured_on_device_only');
-        final repaired = Wal.fromJson(old);
-        expect(repaired.onDeviceOnly, isFalse);
-        expect(repaired.toJson()['on_device_only'], isFalse);
-        old['captured_on_device_only'] = true;
-        expect(Wal.fromJson(old).onDeviceOnly, isTrue);
-        old.remove('original_storage');
-        old.remove('captured_on_device_only');
-        expect(Wal.fromJson(old).onDeviceOnly, isTrue, reason: 'legacy phone-local custody is preserved');
-      });
+            status: WalStatus.miss,
+          );
+          final historical = legacyStamp ? Wal.fromJson(imported.toJson()) : imported;
+          await local.addExternalWal(historical, admittedGeneration: local.sessionGeneration);
+          expect(historical.onDeviceOnly, isFalse);
+          LocalSttCustody.selectedLocalRoute = false;
+          expect(isAutoUploadEligible(historical), isTrue);
+          await local.syncAll();
+          expect(uploads, 1);
+          accept = true;
+          await local.syncWal(wal: historical);
+          expect(uploads, 2, reason: 'explicit retry reaches the real uploader after a refused upload');
+          expect(historical.status, WalStatus.uploaded);
+          expect(persisted.single['on_device_only'], isFalse);
+          // Repair a pre-fix persisted stamp without weakening recording-time local consent.
+          final old = historical.toJson()..['on_device_only'] = true;
+          old.remove('captured_on_device_only');
+          final repaired = Wal.fromJson(old);
+          expect(repaired.onDeviceOnly, isFalse);
+          expect(repaired.toJson()['on_device_only'], isFalse);
+          old['captured_on_device_only'] = true;
+          expect(Wal.fromJson(old).onDeviceOnly, isTrue);
+          old.remove('original_storage');
+          old.remove('captured_on_device_only');
+          expect(Wal.fromJson(old).onDeviceOnly, isTrue, reason: 'legacy phone-local custody is preserved');
+        },
+      );
     }
   }
 
+  test('import repair retains an existing local conversation and phone-only custody', () {
+    final wal = Wal(
+      timerStart: 1,
+      seconds: 1,
+      originalStorage: WalStorage.sdcard,
+      codec: BleAudioCodec.opus,
+      storage: WalStorage.sdcard,
+      onDeviceOnly: true,
+      onDeviceConversation: {'id': 'local-result'},
+    );
+    final restored = Wal.fromJson(wal.toJson());
+    expect(restored.onDeviceOnly, isTrue);
+    expect(restored.onDeviceConversation?['id'], 'local-result');
+  });
+
+  group('discardRecording (CUSTODY invariant 2: the user discards the recording)', () {
+    test('drops the live frames and every WAL of that recording, and nothing else', () async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      sync.setDeviceInfo('phone-mic', 'Phone Microphone');
+      sync.setActiveRecordingSessionId('recording-discard');
+      sync.onFrameCaptured(WalFrame(payload: [0xAA], syncKey: FrameSyncKey([1])));
+      sync.onFrameCaptured(WalFrame(payload: [0xBB], syncKey: FrameSyncKey([2])));
+      final uploading = Wal(
+        timerStart: now - 4,
+        codec: BleAudioCodec.opus,
+        seconds: 2,
+        status: WalStatus.miss,
+        storage: WalStorage.mem,
+        recordingSessionId: 'recording-discard',
+      )..isSyncing = true;
+      sync.testWals = [
+        Wal(
+          timerStart: now - 3,
+          codec: BleAudioCodec.opus,
+          seconds: 2,
+          status: WalStatus.miss,
+          storage: WalStorage.mem,
+          recordingSessionId: 'recording-discard',
+        ),
+        uploading,
+        Wal(
+          timerStart: now - 600,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.miss,
+          storage: WalStorage.mem,
+          recordingSessionId: 'recording-kept',
+        ),
+      ];
+
+      final removed = await sync.discardRecording('recording-discard');
+
+      expect(removed, 1);
+      expect(sync.testFrames, isEmpty, reason: 'the discarded recording\'s live tail is never written');
+      expect(sync.testFrameSynced, isEmpty);
+      expect(sync.testWals.map((w) => w.recordingSessionId), ['recording-discard', 'recording-kept']);
+      expect(sync.testWals.first, same(uploading), reason: 'a WAL mid-upload is never deleted under it');
+
+      // A late finalize finds nothing to write for the discarded recording.
+      await sync.finalizeCurrentSession();
+      expect(sync.testWals.where((w) => w.recordingSessionId == 'recording-discard' && !w.isSyncing), isEmpty);
+    });
+
+    test('a WAL that was uploading is never picked again and goes once its upload settles', () async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final uploading = Wal(
+        timerStart: now - 4,
+        codec: BleAudioCodec.opus,
+        seconds: 2,
+        status: WalStatus.miss,
+        storage: WalStorage.mem,
+        recordingSessionId: 'recording-discard',
+      )..isSyncing = true;
+      sync.testWals = [uploading];
+
+      expect(await sync.discardRecording('recording-discard'), 0);
+      expect(sync.testWals, [same(uploading)]);
+
+      // The upload failed and released the WAL for retry; the next pass deletes it instead.
+      uploading.isSyncing = false;
+      await sync.syncAll();
+      expect(sync.testWals, isEmpty);
+    });
+
+    test('another recording\'s live frames are kept', () async {
+      sync.setDeviceInfo('phone-mic', 'Phone Microphone');
+      sync.setActiveRecordingSessionId('recording-now');
+      sync.onFrameCaptured(WalFrame(payload: [0xAA], syncKey: FrameSyncKey([1])));
+
+      expect(await sync.discardRecording('recording-earlier'), 0);
+      expect(sync.testFrames, hasLength(1));
+    });
+  });
+
   group('onFrameCaptured', () {
+    test('a captured frame backs the orphan census off to its streaming interval', () {
+      sync.testLastOrphanRecoveryWake = DateTime.now().subtract(const Duration(minutes: 20));
+      expect(sync.orphanRecoveryDueNow, isTrue, reason: 'idle: the 15-minute census is due');
+      sync.onFrameCaptured(WalFrame(payload: [0xAA], syncKey: FrameSyncKey([1])));
+      expect(sync.orphanRecoveryDueNow, isFalse, reason: 'live audio arriving: at most every two hours');
+    });
+
     test('adds frame with synced=false', () {
       final frame = WalFrame(payload: [0xAA, 0xBB], syncKey: FrameSyncKey([1]));
 
@@ -232,13 +422,10 @@ void main() {
       );
       final file = File('${Directory.systemTemp.path}/audio_phonemic_pcm16_16000_1_fs160_1710000000.bin');
       final header = captureEvidenceUploadHeader([wal], [file]);
-      if (const bool.fromEnvironment('CAPTURE_EVIDENCE_V1_DARK_WRITE')) {
-        final parsed = jsonDecode(header!) as Map<String, dynamic>;
-        expect(parsed['version'], 1);
-        expect((parsed['files'] as List).single['source_frame_start'], 42);
-      } else {
-        expect(header, isNull);
-      }
+
+      final parsed = jsonDecode(header!) as Map<String, dynamic>;
+      expect(parsed['version'], 1);
+      expect((parsed['files'] as List).single['source_frame_start'], 42);
     });
 
     test('preserves insertion order for multiple frames', () {
@@ -258,8 +445,9 @@ void main() {
   group('markFrameSynced', () {
     test('local enqueue is not a receipt: audio persists phone-only and cannot cloud-upload', () async {
       LocalSttCustody.selectedLocalRoute = true;
-      await SharedPreferencesUtil()
-          .saveCustomSttConfig(const CustomSttConfig(provider: SttProvider.onDeviceWhisper, sendRawAudioToOmi: false));
+      await SharedPreferencesUtil().saveCustomSttConfig(
+        const CustomSttConfig(provider: SttProvider.onDeviceWhisper, sendRawAudioToOmi: false),
+      );
       addTearDown(() async {
         LocalSttCustody.selectedLocalRoute = false;
         await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
@@ -458,7 +646,51 @@ void main() {
   });
 
   group('upload batching', () {
-    test('newest first, one conversation per batch', () {
+    test('live age is bounded on both sides and unknown clocks stay recoverable', () {
+      const now = 1794700800;
+      Wal at(int timestamp) =>
+          Wal(timerStart: timestamp, codec: BleAudioCodec.opus, seconds: 60, status: WalStatus.miss);
+      expect(isLiveCaptureWal(at(now), now), isTrue);
+      expect(isLiveCaptureWal(at(now - liveCaptureMaxAgeSeconds), now), isTrue);
+      expect(isLiveCaptureWal(at(now - liveCaptureMaxAgeSeconds - 1), now), isFalse);
+      for (final timestamp in [-1, 0, now + 1, 2145916800]) {
+        final wal = at(timestamp);
+        expect(isLiveCaptureWal(wal, now), isFalse);
+        expect(walCaptureTimeClass(wal, now), WalCaptureTimeClass.unknown);
+        expect(nextSyncUploadBatch([wal], now), [wal]);
+        expect(wal.timerStart, timestamp, reason: 'classification must never re-date audio');
+      }
+    });
+
+    test('invalid clocks cannot mix with or lead valid live and historical audio', () {
+      const now = 1794700800;
+      Wal at(int timestamp) =>
+          Wal(timerStart: timestamp, codec: BleAudioCodec.opus, seconds: 60, status: WalStatus.miss);
+      final unknown = at(0);
+      final future = at(2145916800);
+      final older = at(now - 3 * 86400);
+      final recentHistory = at(now - 86400);
+      final live = at(now - 60);
+      final pending = [future, recentHistory, unknown, live, older];
+      expect(nextSyncUploadBatch(pending, now), [live]);
+      pending.remove(live);
+      expect(nextSyncUploadBatch(pending, now), [older, recentHistory]);
+      pending.removeWhere((wal) => wal == older || wal == recentHistory);
+      expect(nextSyncUploadBatch(pending, now), [unknown, future]);
+      expect(pending.every((wal) => wal.status == WalStatus.miss), isTrue);
+    });
+
+    test('the unscoped-5xx pause grows exponentially and caps at 30s', () {
+      expect(syncServerUnavailablePauseSeconds(0), 0);
+      expect(syncServerUnavailablePauseSeconds(1), 2);
+      expect(syncServerUnavailablePauseSeconds(2), 4);
+      expect(syncServerUnavailablePauseSeconds(3), 8);
+      expect(syncServerUnavailablePauseSeconds(4), 16);
+      expect(syncServerUnavailablePauseSeconds(5), 30);
+      expect(syncServerUnavailablePauseSeconds(50), 30);
+    });
+
+    test('live capture leads newest first, historical backlog drains oldest first', () {
       const now = 2000000000;
       final oldNewest = Wal(timerStart: now - 7 * 60 * 60, codec: BleAudioCodec.opus, seconds: 60);
       final liveOlder = Wal(
@@ -477,7 +709,26 @@ void main() {
 
       final batch = nextSyncUploadBatch([oldNewest, liveOlder, oldOldest, liveNewest], now);
 
+      // Live capture still claims its running conversation first, newest WAL
+      // of the conversation leading. The historical pair is ordered by the
+      // 30-day recovery deadline instead: the oldest recording drains first.
       expect(batch.map((wal) => wal.timerStart), [liveNewest.timerStart, liveOlder.timerStart]);
+      final remainder = [oldNewest, oldOldest];
+      expect(
+        nextSyncUploadBatch(remainder, now).map((wal) => wal.timerStart),
+        [oldOldest.timerStart, oldNewest.timerStart],
+      );
+    });
+
+    test('a historical drain picks the oldest WALs, not the newest', () {
+      const now = 2000000000;
+      final dayOld = Wal(timerStart: now - 24 * 60 * 60, codec: BleAudioCodec.opus, seconds: 60);
+      final weekOld = Wal(timerStart: now - 7 * 24 * 60 * 60, codec: BleAudioCodec.opus, seconds: 60);
+      final threeWeeksOld = Wal(timerStart: now - 21 * 24 * 60 * 60, codec: BleAudioCodec.opus, seconds: 60);
+
+      final batch = nextSyncUploadBatch([dayOld, threeWeeksOld, weekOld], now);
+
+      expect(batch.map((wal) => wal.timerStart), [threeWeeksOld.timerStart, weekOld.timerStart, dayOld.timerStart]);
     });
 
     test('does not mix safety WALs from different recording sessions', () {
@@ -540,7 +791,11 @@ void main() {
       final batch = nextSyncUploadBatch(historical.reversed.toList(), now);
 
       expect(batch.length, 5);
-      expect(batch.map((wal) => wal.timerStart), historical.take(5).map((wal) => wal.timerStart));
+      expect(
+        batch.map((wal) => wal.timerStart),
+        historical.reversed.take(5).map((wal) => wal.timerStart),
+        reason: 'the oldest five WALs drain first — they are closest to the recovery deadline',
+      );
     });
 
     test('historical WALs with different recording locations are never uploaded as one conversation batch', () {
@@ -565,8 +820,10 @@ void main() {
 
       final batch = nextSyncUploadBatch(wals, now);
 
-      expect(batch, hasLength(2));
-      expect(batch.every((wal) => identical(wal.geolocation, firstCapture)), isTrue);
+      // Oldest-first: the 8h-old second-location recording leads, so the
+      // batch is that location alone.
+      expect(batch, hasLength(1));
+      expect(batch.every((wal) => identical(wal.geolocation, secondCapture)), isTrue);
     });
 
     test('a conversation too large for one batch does not claim a manifest', () {
@@ -604,7 +861,8 @@ void main() {
       expect(batch.fold<int>(0, (total, wal) => total + wal.seconds), 200);
       expect(
         batch.map((wal) => wal.timerStart),
-        custodyTail.take(syncUploadBatchMaxFiles).map((wal) => wal.timerStart),
+        custodyTail.reversed.take(syncUploadBatchMaxFiles).map((wal) => wal.timerStart),
+        reason: 'the oldest 10s chunks form the first job',
       );
     });
 
@@ -625,9 +883,12 @@ void main() {
       final long = Wal(timerStart: now - 7 * 60 * 60, codec: BleAudioCodec.opus, seconds: 400);
       final older = Wal(timerStart: now - 8 * 60 * 60, codec: BleAudioCodec.opus, seconds: 10);
 
+      // Oldest-first: the 8h-old WAL leads and the 400s WAL does not fit after
+      // it, so the long WAL uploads alone in the next batch.
       final batch = nextSyncUploadBatch([older, long], now);
 
-      expect(batch, [long]);
+      expect(batch, [older]);
+      expect(nextSyncUploadBatch([long], now), [long]);
     });
   });
 
@@ -666,6 +927,85 @@ void main() {
       expect(sync.retentionRisk?.reason, 'count_cap');
     });
 
+    Wal diskCopy({required int timerStart, WalStatus status = WalStatus.miss, int syncedAt = 0}) => Wal(
+          timerStart: timerStart,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          storage: WalStorage.disk,
+          status: status,
+          custodyDigest: confirmedDigest(),
+          audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
+          syncedAt: syncedAt,
+        );
+
+    test('synced copies of unknown sync age are acknowledged, not pending pressure', () async {
+      // Streamed copies are born synced with syncedAt == 0 (transport-only
+      // delivery) and legacy records carry 0 because the field postdates them;
+      // thousands accumulate on a heavy streaming device. None of them waits
+      // on the backend, so none may engage the count cap.
+      sync.testWals = [
+        for (var i = 0; i < maxRetainedCaptureWalCount + 40; i++) diskCopy(timerStart: i, status: WalStatus.synced),
+        for (var i = 0; i < 10; i++) diskCopy(timerStart: 1000 + i, status: WalStatus.synced, syncedAt: 2000000000),
+      ];
+
+      final excess = await sync.enforceRetentionPolicyForTesting();
+
+      expect(excess, 0);
+      expect(sync.retentionRisk, isNull);
+      expect(sync.testWals, hasLength(maxRetainedCaptureWalCount + 50));
+    });
+
+    test('a mixed index counts only not-yet-acknowledged copies toward the cap', () async {
+      final acknowledged = [
+        for (var i = 0; i < maxRetainedCaptureWalCount + 40; i++) diskCopy(timerStart: i, status: WalStatus.synced),
+        for (var i = 0; i < 10; i++) diskCopy(timerStart: 1000 + i, status: WalStatus.synced, syncedAt: 2000000000),
+      ];
+      final pending = [
+        for (var i = 0; i < maxRetainedCaptureWalCount; i++) diskCopy(timerStart: 2000 + i),
+        for (var i = 0; i < 2; i++) diskCopy(timerStart: 4000 + i, status: WalStatus.uploaded),
+      ];
+
+      sync.testWals = [...acknowledged, ...pending];
+
+      final excess = await sync.enforceRetentionPolicyForTesting();
+
+      expect(excess, 2);
+      expect(sync.retentionRisk?.reason, 'count_cap');
+      expect(sync.retentionRisk?.retainedCount, maxRetainedCaptureWalCount + 2);
+      expect(sync.testWals, hasLength(2 * maxRetainedCaptureWalCount + 52));
+    });
+
+    for (final always in [true, false]) {
+      test('storage advisory allows capture and escalates only below the reserve (Always $always)', () async {
+        SharedPreferencesUtil().unlimitedLocalStorageEnabled = always;
+        var free = lowPhoneStorageWarningBytes + 1024;
+        final ledger = LocalWalSyncImpl(listener, freeDiskBytes: () async => free);
+        Future<bool> admit() =>
+            ledger.ensureStorageAdmission(bytes: 1024, admittedGeneration: ledger.sessionGeneration);
+
+        expect(await admit(), isTrue);
+        expect(ledger.lowPhoneStorageSince, isNull);
+        expect(await admit(), isTrue, reason: 'account for the first reservation before warning');
+        final warning = ledger.lowPhoneStorageSince;
+        expect(warning, isNotNull);
+        expect(ledger.retentionRisk, isNull);
+        free = minFreeDiskReserveBytes + 3072;
+        expect(await admit(), isTrue, reason: 'exactly at reserve');
+        expect(ledger.lowPhoneStorageSince, warning);
+        expect(await admit(), isFalse);
+        expect(ledger.lowPhoneStorageSince, isNull);
+        expect(ledger.retentionRisk?.reason, 'disk_reserve');
+
+        free = minFreeDiskReserveBytes + 8192;
+        expect(await admit(), isTrue);
+        expect(ledger.retentionRisk, isNull);
+        expect(ledger.lowPhoneStorageSince, isNotNull);
+        free = 3 * lowPhoneStorageWarningBytes;
+        expect(await admit(), isTrue);
+        expect(ledger.lowPhoneStorageSince, isNull);
+      });
+    }
+
     test('admission refuses when free space would breach the 512MiB reserve', () async {
       const reserve = minFreeDiskReserveBytes;
       final low = LocalWalSyncImpl(listener, freeDiskBytes: () async => reserve + 512);
@@ -683,6 +1023,8 @@ void main() {
   });
 
   group('synced-copy auto-remove (expired synced retention)', () {
+    setUp(() => sync = LocalWalSyncImpl(listener, now: () => _sweepDay, persistWals: (_) async {}));
+
     Wal syncedCopy({
       required int syncedAt,
       WalStatus status = WalStatus.synced,
@@ -694,12 +1036,14 @@ void main() {
           seconds: 60,
           storage: storage,
           status: status,
+          custodyDigest: confirmedDigest(),
+          audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
           syncedAt: syncedAt,
         );
 
     test('removes synced disk copies past the retention window and keeps the rest', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
       final old = syncedCopy(syncedAt: now - 31 * Duration.secondsPerDay);
       final fresh = syncedCopy(syncedAt: now - 3600);
       sync.testWals = [old, fresh];
@@ -711,10 +1055,22 @@ void main() {
       expect(sync.testWals.map((wal) => wal.id), isNot(contains(old.id)));
     });
 
+    test('legacy sweep keeps flagged audio until day 60 after confirmation', () async {
+      SharedPreferencesUtil().autoRemoveSyncedCopies = true;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
+      final ordinary = syncedCopy(syncedAt: now - 31 * Duration.secondsPerDay);
+      final protected = syncedCopy(syncedAt: now - 59 * Duration.secondsPerDay)..markSpeechDetectedNoText();
+      final expired = syncedCopy(syncedAt: now - 60 * Duration.secondsPerDay)..markSpeechDetectedNoText();
+      sync.testWals = [ordinary, protected, expired];
+
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
+      expect(sync.testWals, [protected]);
+    });
+
     test('never removes synced copies with an unknown sync time (syncedAt == 0)', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       final legacy = Wal(
-        timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 400 * Duration.secondsPerDay,
+        timerStart: _sweepDay.millisecondsSinceEpoch ~/ 1000 - 400 * Duration.secondsPerDay,
         codec: BleAudioCodec.opus,
         seconds: 60,
         storage: WalStorage.disk,
@@ -731,7 +1087,7 @@ void main() {
 
     test('removes nothing when the preference is off', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = false;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
       final old = syncedCopy(syncedAt: now - 400 * Duration.secondsPerDay);
       sync.testWals = [old];
 
@@ -743,7 +1099,7 @@ void main() {
 
     test('only ever touches synced disk WALs', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
       final oldSyncedMem = syncedCopy(syncedAt: now - 400 * Duration.secondsPerDay, storage: WalStorage.mem);
       final oldPending = syncedCopy(syncedAt: now - 400 * Duration.secondsPerDay, status: WalStatus.miss);
       sync.testWals = [oldSyncedMem, oldPending];
@@ -756,7 +1112,7 @@ void main() {
 
     test('never touches synced sdcard or pendant flash copies however old', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
       final oldSd = syncedCopy(syncedAt: now - 400 * Duration.secondsPerDay, storage: WalStorage.sdcard);
       final oldFlash = syncedCopy(syncedAt: now - 400 * Duration.secondsPerDay, storage: WalStorage.flashPage);
       sync.testWals = [oldSd, oldFlash];
@@ -770,7 +1126,7 @@ void main() {
     test('honors a non-default retention window', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       SharedPreferencesUtil().autoRemoveSyncedCopiesDays = 7;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
       final eightDaysOld = syncedCopy(syncedAt: now - 8 * Duration.secondsPerDay);
       final fiveDaysOld = syncedCopy(syncedAt: now - 5 * Duration.secondsPerDay);
       sync.testWals = [eightDaysOld, fiveDaysOld];
@@ -1070,6 +1426,7 @@ void main() {
         },
       );
       await WalFileManager.init();
+      await WalFileManager.clearAll();
       await DebugLogManager.setEnabled(true);
       await DebugLogManager.clear();
       staleReports.clear();
@@ -1124,17 +1481,23 @@ void main() {
       List<String> newIds = const [],
       List<String> updatedIds = const [],
       bool missingResult = false,
+      bool? speechDetectedNoText,
       int processedSegments = 0,
       String? reasonCode,
     }) =>
         SyncJobStatusResponse(
           jobId: 'b4b06584',
           status: 'completed',
+          audioDisposition: missingResult || newIds.isNotEmpty || updatedIds.isNotEmpty ? null : 'covered',
           processedSegments: processedSegments,
           reasonCode: reasonCode,
           result: missingResult
               ? null
-              : SyncLocalFilesResponse(newConversationIds: newIds, updatedConversationIds: updatedIds),
+              : SyncLocalFilesResponse.fromJson({
+                  'new_memories': newIds,
+                  'updated_memories': updatedIds,
+                  if (speechDetectedNoText != null) 'speech_detected_no_text': speechDetectedNoText,
+                }),
         );
 
     Future<List<Map<String, dynamic>>> readEvents() async {
@@ -1152,6 +1515,186 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
       fail('Timed out waiting for $type in DebugLogManager.listLogFiles');
+    }
+
+    for (final longPoll in [false, true]) {
+      for (final verdict in ['completed', 'failed', 'processing']) {
+        test('receipt_long_poll=$longPoll applies $verdict only to members still under the polled job', () async {
+          ReliabilityExperiments.overrideForTesting(longPoll ? {'receipt_long_poll'} : {});
+          addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+          final moved = member();
+          final current = member(index: 1);
+          final local = LocalWalSyncImpl(
+            listener,
+            now: () => now,
+            jobStatusFetcher: (id) async {
+              expect(id, 'b4b06584');
+              moved.jobId = 'replacement';
+              return SyncJobFetch(
+                SyncJobFetchOutcome.ok,
+                SyncJobStatusResponse(
+                    jobId: id,
+                    status: verdict,
+                    audioDisposition: verdict == 'completed' ? 'covered' : null,
+                    totalSegments: 2,
+                    reasonCode: verdict == 'processing' ? 'batch_unit_held' : null),
+              );
+            },
+          )..testWals = [moved, current];
+
+          await local.reconcileUploadedWals();
+
+          expect(moved.status, WalStatus.uploaded);
+          expect(moved.jobId, 'replacement');
+          expect(moved.retryCount, 0);
+          expect(moved.needsAudioProofForCleanup, isTrue);
+          expect(moved.serverHeld, isFalse);
+          expect(listener.syncedWals, verdict == 'completed' ? [current] : isEmpty);
+          expect(current.serverHeld, verdict == 'processing');
+          expect(
+              current.status,
+              switch (verdict) {
+                'completed' => WalStatus.synced,
+                'failed' => WalStatus.miss,
+                _ => WalStatus.uploaded,
+              });
+        });
+      }
+    }
+
+    for (final longPoll in [true, false]) {
+      for (final reassigned in [false, true]) {
+        test('mismatched job keeps custody (long poll $longPoll, changed during GET $reassigned)', () async {
+          ReliabilityExperiments.overrideForTesting({if (longPoll) 'receipt_long_poll'});
+          addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+          final wal = member();
+          var fetched = false;
+          final local = LocalWalSyncImpl(listener,
+              now: () => now,
+              jobStatusFetcher: (id) async {
+                fetched = true;
+                if (reassigned) wal.jobId = 'new-job';
+                return SyncJobFetch(
+                    SyncJobFetchOutcome.ok,
+                    SyncJobStatusResponse(
+                        jobId: reassigned ? id : 'wrong-job',
+                        status: 'completed',
+                        result: SyncLocalFilesResponse(newConversationIds: ['other'], updatedConversationIds: [])));
+              });
+          local.testWals = [wal];
+          final response = await local.reconcileUploadedWals();
+          expect(fetched, isTrue);
+          expect(wal.status, WalStatus.uploaded);
+          expect(wal.needsAudioProofForCleanup, isTrue);
+          expect(response.newConversationIds, isEmpty);
+          expect(listener.syncedWals, isEmpty);
+        });
+      }
+    }
+
+    for (final handle in <String?>[null, '', '   ']) {
+      test('orphaned uploaded WAL with job handle "$handle" requeues retained audio durably', () async {
+        var polls = 0;
+        final local = LocalWalSyncImpl(
+          listener,
+          now: () => now,
+          jobStatusFetcher: (_) async {
+            polls++;
+            return SyncJobFetch(SyncJobFetchOutcome.ok, completed());
+          },
+        );
+        final wal = member(retryCount: 2)..jobId = handle;
+        local.testWals = [wal];
+        final path = File('${directory.path}/${wal.filePath}');
+        final original = await path.readAsBytes();
+        final response = await local.reconcileUploadedWals();
+        expect(polls, 0);
+        expect(wal.status, WalStatus.miss);
+        expect(wal.jobId, isNull);
+        expect(wal.retryCount, 2);
+        expect(listener.syncedWals, isEmpty);
+        expect(response.newConversationIds, isEmpty);
+        expect(await path.readAsBytes(), original);
+        final restored = (await WalFileManager.loadWals()).single;
+        expect(restored.status, WalStatus.miss);
+        expect(restored.retryCount, 2);
+      });
+    }
+
+    test('orphaned upload without retained audio stays visible as unavailable, never synced', () async {
+      final local = build(completed());
+      final wal = member()..jobId = null;
+      await File('${directory.path}/${wal.filePath}').delete();
+      local.testWals = [wal];
+      await local.reconcileUploadedWals();
+      expect(wal.status, WalStatus.corrupted);
+      expect(listener.syncedWals, isEmpty);
+      expect((await WalFileManager.loadWals()).single.status, WalStatus.corrupted);
+    });
+
+    for (final emptyAnswer in [true, false]) {
+      test('only a missing job reuploads retained audio (empty=$emptyAnswer)', () async {
+        var clock = now;
+        var uploads = 0;
+        final wal = member();
+        if (!emptyAnswer) wal.jobId = null;
+        final source = File('${directory.path}/${wal.filePath}');
+        final original = await source.readAsBytes();
+        final local = LocalWalSyncImpl(
+          listener,
+          now: () => clock,
+          uploadGate: SyncUploadGate(
+            limiter: SyncRateLimiter.instance,
+            fairUseStatusLoader: () async => {'stage': 'none'},
+            uploader: (
+              files, {
+              onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation,
+            }) async {
+              uploads++;
+              expect(await files.single.readAsBytes(), original);
+              return UploadFilesResult.queued('recovered-job');
+            },
+          ),
+          jobStatusFetcher: (id) async => SyncJobFetch(
+            SyncJobFetchOutcome.ok,
+            SyncJobStatusResponse(
+              jobId: id,
+              status: 'completed',
+              result: SyncLocalFilesResponse(
+                  newConversationIds: id == 'recovered-job' ? ['recovered-conversation'] : [],
+                  updatedConversationIds: []),
+            ),
+          ),
+        );
+        local.testWals = [wal];
+        await local.reconcileUploadedWals();
+        expect(wal.status, emptyAnswer ? WalStatus.synced : WalStatus.miss);
+        expect(await source.readAsBytes(), original);
+        clock = clock.add(const Duration(minutes: 10));
+        await local.syncAll();
+        if (emptyAnswer) {
+          expect(uploads, 0);
+          expect(await source.readAsBytes(), original);
+          return;
+        }
+        expect(uploads, 1);
+        expect(wal.status, WalStatus.uploaded);
+        expect(wal.jobId, 'recovered-job');
+        clock = clock.add(SyncJobPoller.minimumInterval);
+        final result = await local.reconcileUploadedWals();
+        expect(result.newConversationIds, ['recovered-conversation']);
+        expect(wal.status, WalStatus.synced);
+        expect(listener.syncedWals, [wal]);
+        expect((await WalFileManager.loadWals()).single.status, WalStatus.synced);
+        expect(await source.readAsBytes(), original);
+      });
     }
 
     test('queued then completed 0/0/0 acknowledges the WAL and emits a diagnostic', () async {
@@ -1216,23 +1759,86 @@ void main() {
       expect((await readEvents()).where((event) => event['type'] == 'reconcile_completed_empty'), hasLength(1));
     });
 
-    test('completed without a result acknowledges and reports existing retry accounting', () async {
-      final local = build(completed(missingResult: true, processedSegments: 1));
-      final wal = member(retryCount: walMaxAutoRetries)..lastRetryAt = 123;
-      local.testWals = [wal];
+    test('speech verdict persists for all members and survives a replay without the verdict', () async {
+      final local = build(completed(speechDetectedNoText: true));
+      final members = List.generate(2, (index) => member(index: index)..jobId = 'b4b06584');
+      expect(members.first.toJson().containsKey('speech_detected_no_text'), isFalse);
+      local.testWals = members;
+
       await local.reconcileUploadedWals();
-      expect(wal.status, WalStatus.synced);
-      expect(wal.jobId, isNull);
-      expect(wal.retryCount, walMaxAutoRetries);
-      expect(wal.lastRetryAt, 123);
-      expect((await WalFileManager.loadWals()).single.status, WalStatus.synced);
-      final events = await pollEvents('reconcile_completed_empty');
-      final event = events.singleWhere((event) => event['type'] == 'reconcile_completed_empty');
-      expect(event['newConversations'], 0);
-      expect(event['updatedConversations'], 0);
-      expect(event['processedSegments'], 1);
-      expect(event['retryCount'], walMaxAutoRetries);
-      expect(event['retryCountBumped'], false);
+
+      final restored = await WalFileManager.loadWals();
+      expect(restored.map((wal) => wal.status), everyElement(WalStatus.synced));
+      expect(restored.map((wal) => wal.speechDetectedNoText), everyElement(isTrue));
+
+      final replay = build(completed(speechDetectedNoText: false));
+      for (final wal in restored) {
+        wal.status = WalStatus.uploaded;
+        wal.jobId = 'b4b06584';
+      }
+      replay.testWals = restored;
+      await replay.reconcileUploadedWals();
+
+      expect((await WalFileManager.loadWals()).map((wal) => wal.speechDetectedNoText), everyElement(isTrue));
+    });
+
+    for (final disposition in [null, 'unproved', 'conversation_deleted', 'covered', 'silence_proved', 'stored']) {
+      for (final automatic in [true, false]) {
+        test('clean completion stops retries, cleanup requires stored audio: $disposition automatic=$automatic',
+            () async {
+          SharedPreferencesUtil().autoRemoveSyncedCopies = true;
+          final deleted = disposition == 'conversation_deleted';
+          final local = build(SyncJobStatusResponse(
+            jobId: 'b4b06584',
+            status: 'completed',
+            totalFiles: 1,
+            reasonCode: deleted ? disposition : null,
+            audioDisposition: deleted ? null : disposition,
+            result: SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []),
+          ));
+          final wal = member();
+          final file = File('${directory.path}/${wal.filePath}')..writeAsBytesSync([1, 2, 3, 4, 5, 6]);
+          final digest = sha256.convert(file.readAsBytesSync()).toString();
+          wal.custodyDigest = digest;
+          local.testWals = [wal];
+          await local.reconcileUploadedWals();
+          await local.reconcileUploadedWals();
+          expect(wal.status, WalStatus.synced);
+          expect(wal.jobId, isNull);
+          expect(wal.retryCount, 0);
+          expect(listener.syncedWals, [wal]);
+          expect(file.existsSync(), isTrue);
+          expect(wal.custodyDigest, digest);
+          expect(
+              wal.audioEvidence,
+              switch (disposition) {
+                'stored' => WalAudioEvidence.serverAudio,
+                'covered' => WalAudioEvidence.transcriptOnly,
+                _ => null,
+              });
+          wal.syncedAt = now.millisecondsSinceEpoch ~/ 1000 - 65 * Duration.secondsPerDay;
+          if (automatic) {
+            await local.enforceSyncedCopyRetentionForTesting();
+          } else {
+            await local.deleteAllSyncedWals();
+          }
+          expect(file.existsSync(), disposition != 'stored');
+        });
+      }
+    }
+
+    test('receipts without storage preserve existing evidence and digest', () {
+      final wal = member();
+      final digest = sha256.convert([1, 2, 3]).toString();
+      for (final evidence in WalAudioEvidence.values) {
+        wal.audioEvidence = evidence;
+        wal.custodyDigest = digest;
+        for (final value in [null, 'unproved', 'covered', 'silence_proved', 'conversation_deleted']) {
+          applyUploadReceipt(wal, null, disposition: value, conversationDeleted: value == 'conversation_deleted');
+          expect(wal.audioEvidence, evidence);
+          expect(wal.custodyDigest, digest);
+        }
+      }
     });
 
     test('empty completion with a capacity hint acknowledges without applying backoff', () async {
@@ -1253,7 +1859,7 @@ void main() {
         final local = build(
           completed(newIds: updatedOnly ? [] : ['conversation-1'], updatedIds: updatedOnly ? ['conversation-1'] : []),
         );
-        final members = List.generate(5, (index) => member(index: index)..jobId = 'eab86592');
+        final members = List.generate(5, (index) => member(index: index)..jobId = 'b4b06584');
         local.testWals = members;
         final response = await local.reconcileUploadedWals();
         expect(updatedOnly ? response.updatedConversationIds : response.newConversationIds, ['conversation-1']);
@@ -1372,6 +1978,7 @@ void main() {
         LocalWalSyncImpl(
           listener,
           now: now == null ? null : () => now,
+          freeDiskBytes: () async => 64 << 30,
           persistWals: persist ??
               (wals) async {
                 if (persistedSink != null) {
@@ -1726,7 +2333,9 @@ void main() {
       Directory('${directory.path}/$name').createSync();
       final persisted = <Wal>[];
       final local = build(persistedSink: persisted);
-      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1);
+      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1)
+        ..custodyDigest = confirmedDigest()
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       local.testWals = [wal];
 
       await local.deleteAllSyncedWals();
@@ -1749,7 +2358,9 @@ void main() {
       );
       final persisted = <Wal>[];
       final local = build(persistedSink: persisted);
-      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1);
+      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1)
+        ..custodyDigest = confirmedDigest()
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       local.testWals = [wal];
 
       await local.deleteAllSyncedWals();
@@ -1901,7 +2512,9 @@ void main() {
       File('${directory.path}/$name').writeAsBytesSync([1, 2, 3]);
       late LocalWalSyncImpl local;
       local = build();
-      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1);
+      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1)
+        ..custodyDigest = confirmedDigest()
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       local.testWals = [wal];
       final successor = Wal.fromJson(wal.toJson());
 
@@ -1932,14 +2545,16 @@ void main() {
       File('${directory.path}/$nameA').writeAsBytesSync([1]);
       File('${directory.path}/$nameB').writeAsBytesSync([2]);
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      final local = build();
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
+      final local = build(now: _sweepDay);
       final expired = stamped(
         100,
         filePath: nameA,
         status: WalStatus.synced,
         syncedAt: now - 31 * Duration.secondsPerDay,
-      );
+      )
+        ..custodyDigest = confirmedDigest([1])
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       final fresh = stamped(100, filePath: nameB, status: WalStatus.synced, syncedAt: now);
       expect(expired.id, fresh.id);
       local.testWals = [expired, fresh];
@@ -1956,11 +2571,13 @@ void main() {
       const name = 'fenced_audio.bin';
       File('${directory.path}/$name').writeAsBytesSync([1, 2, 3]);
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = DateTime.utc(2026, 12).millisecondsSinceEpoch ~/ 1000;
       late LocalWalSyncImpl local;
       var persisted = <Wal>[];
       local = build(persist: (wals) async => persisted = List<Wal>.from(wals));
-      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: now - 31 * Duration.secondsPerDay);
+      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: now - 31 * Duration.secondsPerDay)
+        ..custodyDigest = confirmedDigest()
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       local.testWals = [wal];
 
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -2332,7 +2949,9 @@ void main() {
   group('syncWal — orphan WAL guard', () {
     // A WAL the user taps "sync" on may already be gone from `_wals` (a
     // concurrent delete/reload). Previously `.first` on the empty match list
-    // threw an uncaught StateError; the guard now bails out to null instead.
+    // threw an uncaught StateError. The local guard bails out to null; the
+    // flash-page guard throws a readable error instead, because Transfer to
+    // Phone shows any normal return as a finished transfer.
     test('LocalWalSyncImpl.syncWal returns null when the WAL is not tracked', () async {
       final orphan = Wal(timerStart: 123, codec: BleAudioCodec.opus, seconds: 10);
 
@@ -2341,13 +2960,11 @@ void main() {
       expect(result, isNull);
     });
 
-    test('FlashPageWalSyncImpl.syncWal returns null when the WAL is not tracked', () async {
+    test('FlashPageWalSyncImpl.syncWal fails when the WAL is not tracked', () async {
       final flashSync = FlashPageWalSyncImpl(listener);
       final orphan = Wal(timerStart: 456, codec: BleAudioCodec.opus, seconds: 10);
 
-      final result = await flashSync.syncWal(wal: orphan);
-
-      expect(result, isNull);
+      await expectLater(flashSync.syncWal(wal: orphan), throwsException);
     });
   });
 
@@ -2389,8 +3006,82 @@ void main() {
     expect(fresh.every((w) => w.filePath != 'old_disk.bin'), isTrue);
   });
 
+  for (final (label, autoSync) in [('allowed', true), ('off', false), ('unknown', false)]) {
+    test('a transport-sent pendant shutdown tail respects automatic sync ($label)', () async {
+      if (label == 'unknown') {
+        await (await SharedPreferences.getInstance()).setString('customSttConfig', '{malformed');
+      } else {
+        SharedPreferencesUtil().autoSyncOfflineRecordings = autoSync;
+      }
+      final legacyHold = Wal(
+        timerStart: 1900000000,
+        codec: BleAudioCodec.opus,
+        seconds: 2,
+        storage: WalStorage.disk,
+        status: WalStatus.miss,
+        holdForUser: true,
+        filePath: 'legacy_held_tail.bin',
+      );
+      final uploads = <String?>[];
+      final local = LocalWalSyncImpl(
+        listener,
+        now: () => DateTime.fromMillisecondsSinceEpoch(2000000000000),
+        loadWals: () async => [legacyHold],
+        persistWals: (_) async {},
+        uploadGate: SyncUploadGate(
+          limiter: SyncRateLimiter.instance,
+          uploader: (
+            files, {
+            onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation,
+          }) async {
+            expect(files, hasLength(1));
+            uploads.add(recordingSessionId);
+            return UploadFilesResult.done(
+              SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: ['c1']),
+            );
+          },
+          fairUseStatusLoader: () async => null,
+        ),
+      );
+      local.setDeviceInfo('pendant', 'Omi');
+      local.setActiveRecordingSessionId('live-tail');
+      local.start();
+      await local.walReady;
+      for (var i = 0; i < 200; i++) {
+        final key = FrameSyncKey([i, 0, 0]);
+        local.onFrameCaptured(WalFrame(payload: [i], syncKey: key));
+        local.markFrameSynced(key);
+      }
+
+      final heldRevision = local.heldRevision.value;
+      await local.stop();
+
+      final tail = local.testWals.singleWhere((wal) => wal.recordingSessionId == 'live-tail');
+      expect(tail.storage, WalStorage.disk);
+      expect(tail.syncedFrameOffset, tail.totalFrames, reason: 'every frame was marked sent by the live socket');
+      expect(tail.status, WalStatus.miss);
+      expect(tail.syncedAt, 0, reason: 'a socket send does not start the confirmed retention clock');
+      expect(tail.holdForUser, !autoSync, reason: 'Home only lists held recordings');
+      expect(local.heldRevision.value, heldRevision + (autoSync ? 0 : 1));
+      expect(isAutoUploadEligible(tail), autoSync);
+      expect(legacyHold.holdForUser, isTrue);
+
+      await local.syncAll();
+
+      expect(uploads, autoSync ? ['live-tail'] : isEmpty);
+      expect(tail.status, autoSync ? WalStatus.synced : WalStatus.miss);
+      expect(legacyHold.status, WalStatus.miss);
+    });
+  }
+
   group('capture evidence batch partition', () {
-    const darkWrite = bool.fromEnvironment('CAPTURE_EVIDENCE_V1_DARK_WRITE');
     const root = '12345678-1234-4234-8234-123456789abc';
     const now = 2000000000;
 
@@ -2442,56 +3133,39 @@ void main() {
           filePath: filePath,
         );
 
-    test('a claimable-newest mixed group uploads only the claimable files', () {
-      final claimableNew = claimWal(100, filePath: 'claim_new.bin');
+    test('a claimable-oldest mixed group uploads only the claimable files', () {
+      final claimableOldest = claimWal(70, filePath: 'claim_old.bin');
       final legacyMid = legacyWal(90, filePath: 'legacy_mid.bin');
-      final claimableOld = claimWal(80, filePath: 'claim_old.bin');
-      final legacyOld = legacyWal(70, filePath: 'legacy_old.bin');
+      final claimableNew = claimWal(100, filePath: 'claim_new.bin');
+      final legacyNew = legacyWal(110, filePath: 'legacy_new.bin');
 
-      final batch = nextSyncUploadBatch([claimableNew, legacyMid, claimableOld, legacyOld], now);
+      final batch = nextSyncUploadBatch([claimableNew, legacyMid, claimableOldest, legacyNew], now);
 
-      if (darkWrite) {
-        expect(batch, [claimableNew, claimableOld]);
-        expect(
-          captureEvidenceUploadHeader(batch, [File('claim_new.bin'), File('claim_old.bin')]),
-          isNotNull,
-        );
-      } else {
-        expect(batch, [claimableNew, legacyMid, claimableOld, legacyOld]);
-        expect(
-          captureEvidenceUploadHeader(batch, [for (final _ in batch) File('x.bin')]),
-          isNull,
-        );
-      }
+      expect(batch, [claimableOldest, claimableNew]);
+      expect(captureEvidenceUploadHeader(batch, [File('claim_old.bin'), File('claim_new.bin')]), isNotNull);
     });
 
-    test('a legacy-newest group drains legacy first, then claimable siblings', () {
-      final legacyNew = legacyWal(100, filePath: 'legacy_new.bin');
+    test('a legacy-oldest group drains legacy first, then claimable siblings', () {
+      final legacyOldest = legacyWal(70, filePath: 'legacy_old.bin');
       final claimableMid = claimWal(90, filePath: 'claim_mid.bin');
-      final claimableOld = claimWal(80, filePath: 'claim_old.bin');
-      final pending = [legacyNew, claimableMid, claimableOld];
+      final claimableNew = claimWal(100, filePath: 'claim_new.bin');
+      final pending = [legacyOldest, claimableMid, claimableNew];
 
       final first = nextSyncUploadBatch(pending, now);
-      if (darkWrite) {
-        expect(first, [legacyNew]);
-        expect(captureEvidenceUploadHeader(first, [File('legacy_new.bin')]), isNull);
 
-        final remainder = pending.where((wal) => !first.contains(wal)).toList();
-        final second = nextSyncUploadBatch(remainder, now);
-        expect(second, [claimableMid, claimableOld]);
-        expect(
-          captureEvidenceUploadHeader(second, [File('claim_mid.bin'), File('claim_old.bin')]),
-          isNotNull,
-        );
-      } else {
-        expect(first, pending);
-      }
+      expect(first, [legacyOldest]);
+      expect(captureEvidenceUploadHeader(first, [File('legacy_old.bin')]), isNull);
+
+      final remainder = pending.where((wal) => !first.contains(wal)).toList();
+      final second = nextSyncUploadBatch(remainder, now);
+      expect(second, [claimableMid, claimableNew]);
+      expect(captureEvidenceUploadHeader(second, [File('claim_mid.bin'), File('claim_new.bin')]), isNotNull);
     });
 
     test('equal timestamps keep their original input order', () {
       final first = legacyWal(100, filePath: 'tie_a.bin');
       final second = legacyWal(100, filePath: 'tie_b.bin');
-      final third = legacyWal(50, filePath: 'tie_c.bin');
+      final third = legacyWal(100, filePath: 'tie_c.bin');
 
       expect(nextSyncUploadBatch([first, second, third], now), [first, second, third]);
       expect(nextSyncUploadBatch([second, first, third], now), [second, first, third]);
@@ -2508,14 +3182,10 @@ void main() {
     });
 
     test('header rejects invalid fields, mismatched lengths, and empty input', () {
-      if (!darkWrite) return;
       final file = File('ok.bin');
       expect(captureEvidenceUploadHeader([], []), isNull);
       expect(captureEvidenceUploadHeader([claimWal(100, filePath: 'ok.bin')], []), isNull);
-      expect(
-        captureEvidenceUploadHeader([claimWal(100, filePath: 'ok.bin')], [file, File('extra.bin')]),
-        isNull,
-      );
+      expect(captureEvidenceUploadHeader([claimWal(100, filePath: 'ok.bin')], [file, File('extra.bin')]), isNull);
       final invalid = <Wal>[
         claimWal(100, filePath: 'ok.bin', sampleRate: 0),
         claimWal(100, filePath: 'ok.bin', sampleRate: -16000),
@@ -2534,7 +3204,7 @@ void main() {
       final batch = nextSyncUploadBatch(wals, now);
 
       expect(batch.length, 5);
-      expect(batch.map((wal) => wal.timerStart), [100, 99, 98, 97, 96]);
+      expect(batch.map((wal) => wal.timerStart), [94, 95, 96, 97, 98]);
     });
 
     test('a legacy member between claimables does not suppress them', () {
@@ -2544,11 +3214,7 @@ void main() {
 
       final batch = nextSyncUploadBatch([claimableNew, legacy, claimableOld], now);
 
-      if (darkWrite) {
-        expect(batch, [claimableNew, claimableOld]);
-      } else {
-        expect(batch, [claimableNew, legacy, claimableOld]);
-      }
+      expect(batch, [claimableOld, claimableNew]);
     });
 
     test('a duplicated file basename stops the claimable batch before it', () {
@@ -2558,50 +3224,36 @@ void main() {
 
       final batch = nextSyncUploadBatch([first, second, third], now);
 
-      if (darkWrite) {
-        expect(batch, [first]);
-      } else {
-        expect(batch, [first, second, third]);
-      }
+      expect(batch, [third, second]);
     });
 
     test('single-file invalid claims keep the whole file in the legacy class', () {
       final cases = <Wal>[
-        claimWal(100, filePath: 'bad_root.bin', captureRoot: 'not-a-uuid'),
-        claimWal(100, filePath: 'neg_start.bin', sourceFrameStart: -1),
-        claimWal(100, filePath: 'neg_epoch.bin', sourceClockEpoch: -5),
-        claimWal(100, filePath: 'no_frames.bin', totalFrames: 0),
-        claimWal(100, filePath: 'stereo.bin', channel: 2),
-        claimWal(100, filePath: 'pcm8.bin', codec: BleAudioCodec.pcm8),
-        claimWal(100, filePath: 'bad name.bin'),
+        claimWal(90, filePath: 'bad_root.bin', captureRoot: 'not-a-uuid'),
+        claimWal(90, filePath: 'neg_start.bin', sourceFrameStart: -1),
+        claimWal(90, filePath: 'neg_epoch.bin', sourceClockEpoch: -5),
+        claimWal(90, filePath: 'no_frames.bin', totalFrames: 0),
+        claimWal(90, filePath: 'stereo.bin', channel: 2),
+        claimWal(90, filePath: 'pcm8.bin', codec: BleAudioCodec.pcm8),
+        claimWal(90, filePath: 'bad name.bin'),
       ];
 
       for (final invalid in cases) {
-        final claimable = claimWal(90, filePath: 'sibling.bin');
+        final claimable = claimWal(110, filePath: 'sibling.bin');
         final batch = nextSyncUploadBatch([invalid, claimable], now);
-        if (darkWrite) {
-          expect(batch, [invalid], reason: 'invalid claim stays a single-file legacy batch');
-          expect(
-            captureEvidenceUploadHeader(batch, [File(invalid.filePath!)]),
-            isNull,
-          );
-        } else {
-          expect(batch, [invalid, claimable]);
-        }
+
+        expect(batch, [invalid], reason: 'invalid claim stays a single-file legacy batch');
+        expect(captureEvidenceUploadHeader(batch, [File(invalid.filePath!)]), isNull);
       }
     });
 
     test('a name over 255 bytes or without a file name is legacy', () {
-      final tooLong = claimWal(100, filePath: 'a' * 256);
-      final claimable = claimWal(90, filePath: 'ok.bin');
+      final tooLong = claimWal(90, filePath: 'a' * 256);
+      final claimable = claimWal(110, filePath: 'ok.bin');
 
       final batch = nextSyncUploadBatch([tooLong, claimable], now);
 
-      if (darkWrite) {
-        expect(batch, [tooLong]);
-      } else {
-        expect(batch, [tooLong, claimable]);
-      }
+      expect(batch, [tooLong]);
     });
 
     test('worst-case claims stay inside the 4096-byte header budget', () {
@@ -2618,17 +3270,14 @@ void main() {
           ),
       ];
 
-      if (darkWrite) {
-        final batch = nextSyncUploadBatch(wals, now);
-        expect(batch.length, 5);
-        final header = captureEvidenceUploadHeader(batch, [for (final wal in batch) File(wal.filePath!)]);
-        expect(header, isNotNull);
-        expect(utf8.encode(header!).length, lessThanOrEqualTo(4096));
-      }
+      final batch = nextSyncUploadBatch(wals, now);
+      expect(batch.length, 5);
+      final header = captureEvidenceUploadHeader(batch, [for (final wal in batch) File(wal.filePath!)]);
+      expect(header, isNotNull);
+      expect(utf8.encode(header!).length, lessThanOrEqualTo(4096));
     });
 
     test('an opus_fs320 WAL claims with the normalized opus codec token', () {
-      if (!darkWrite) return;
       final wal = claimWal(100, filePath: 'audio_fs320.bin', codec: BleAudioCodec.opusFS320, totalFrames: 3000);
 
       final batch = nextSyncUploadBatch([wal], now);
@@ -2640,17 +3289,12 @@ void main() {
     });
 
     test('an oversized claim list still falls back to an unclaimed upload', () {
-      if (!darkWrite) return;
       final wals = [for (var i = 0; i < 20; i++) claimWal(200 - i, filePath: '${'a' * 243}_cap_$i.bin')];
-      expect(
-        captureEvidenceUploadHeader(wals, [for (final wal in wals) File(wal.filePath!)]),
-        isNull,
-      );
+      expect(captureEvidenceUploadHeader(wals, [for (final wal in wals) File(wal.filePath!)]), isNull);
     });
   });
 
   group('syncAll capture evidence partition', () {
-    const darkWrite = bool.fromEnvironment('CAPTURE_EVIDENCE_V1_DARK_WRITE');
     const root = '12345678-1234-4234-8234-123456789abc';
     late Directory directory;
     late List<(List<String> names, String? evidence)> uploads;
@@ -2709,26 +3353,25 @@ void main() {
           loadWals: () async => <Wal>[],
           uploadGate: SyncUploadGate(
             limiter: SyncRateLimiter.instance,
-            uploader: (files,
-                {onUploadProgress,
-                conversationId,
-                captureEvidence,
-                recordingSessionId,
-                audioStartSeconds,
-                audioEndSeconds,
-                claimLiveCapture = false,
-                geolocation}) async {
-              uploads.add((
-                files.map((file) => file.uri.pathSegments.last).toList(),
-                captureEvidence,
-              ));
+            uploader: (
+              files, {
+              onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation,
+            }) async {
+              uploads.add((files.map((file) => file.uri.pathSegments.last).toList(), captureEvidence));
               return UploadFilesResult.queued('job-${uploads.length}');
             },
             fairUseStatusLoader: () async => null,
           ),
         );
 
-    test('a claimable-newest mixed drain sends claims, then the legacy batch goes unclaimed', () async {
+    test('a claimable-oldest mixed drain sends claims first, then the legacy batch goes unclaimed', () async {
       final local = buildSync();
       local.testWals = [
         diskWal(100, 'claim_a.bin', claimable: true),
@@ -2738,25 +3381,19 @@ void main() {
 
       await local.syncAll();
 
-      if (darkWrite) {
-        expect(uploads.length, 2);
-        expect(uploads[0].$1, ['claim_a.bin', 'claim_c.bin']);
-        final parsed = jsonDecode(uploads[0].$2!) as Map<String, dynamic>;
-        expect(
-          (parsed['files'] as List).map((claim) => claim['name']),
-          uploads[0].$1,
-          reason: 'each claim names the exact uploaded file basename',
-        );
-        expect(uploads[1].$1, ['legacy_b.bin']);
-        expect(uploads[1].$2, isNull);
-      } else {
-        expect(uploads.length, 1);
-        expect(uploads.single.$1, ['claim_a.bin', 'legacy_b.bin', 'claim_c.bin']);
-        expect(uploads.single.$2, isNull);
-      }
+      expect(uploads.length, 2);
+      expect(uploads[0].$1, ['claim_c.bin', 'claim_a.bin']);
+      final parsed = jsonDecode(uploads[0].$2!) as Map<String, dynamic>;
+      expect(
+        (parsed['files'] as List).map((claim) => claim['name']),
+        uploads[0].$1,
+        reason: 'each claim names the exact uploaded file basename',
+      );
+      expect(uploads[1].$1, ['legacy_b.bin']);
+      expect(uploads[1].$2, isNull);
     });
 
-    test('a legacy-newest mixed drain goes unclaimed first, then claimable siblings drain', () async {
+    test('a legacy-newest mixed drain sends the claimable siblings first, then the unclaimed legacy batch', () async {
       final local = buildSync();
       local.testWals = [
         diskWal(100, 'legacy_a.bin'),
@@ -2766,18 +3403,12 @@ void main() {
 
       await local.syncAll();
 
-      if (darkWrite) {
-        expect(uploads.length, 2);
-        expect(uploads[0].$1, ['legacy_a.bin']);
-        expect(uploads[0].$2, isNull);
-        expect(uploads[1].$1, ['claim_b.bin', 'claim_c.bin']);
-        final parsed = jsonDecode(uploads[1].$2!) as Map<String, dynamic>;
-        expect((parsed['files'] as List).map((claim) => claim['name']), uploads[1].$1);
-      } else {
-        expect(uploads.length, 1);
-        expect(uploads.single.$1, ['legacy_a.bin', 'claim_b.bin', 'claim_c.bin']);
-        expect(uploads.single.$2, isNull);
-      }
+      expect(uploads.length, 2);
+      expect(uploads[0].$1, ['claim_c.bin', 'claim_b.bin']);
+      final parsed = jsonDecode(uploads[0].$2!) as Map<String, dynamic>;
+      expect((parsed['files'] as List).map((claim) => claim['name']), uploads[0].$1);
+      expect(uploads[1].$1, ['legacy_a.bin']);
+      expect(uploads[1].$2, isNull);
     });
 
     test('split WALs sharing one id still each upload in separate batches', () async {
@@ -2789,18 +3420,11 @@ void main() {
 
       await local.syncAll();
 
-      if (darkWrite) {
-        expect(uploads.length, 2, reason: 'attempted membership uses durable keys, not the colliding wal.id');
-        expect(
-          uploads.map((upload) => upload.$1.single),
-          unorderedEquals(['split_a.bin', 'split_b.bin']),
-        );
-        for (final upload in uploads) {
-          final parsed = jsonDecode(upload.$2!) as Map<String, dynamic>;
-          expect((parsed['files'] as List).single['name'], upload.$1.single);
-        }
-      } else {
-        expect(uploads.length, 1, reason: 'wal.id attempted membership suppresses the same-id sibling');
+      expect(uploads.length, 2, reason: 'attempted membership uses durable keys, not the colliding wal.id');
+      expect(uploads.map((upload) => upload.$1.single), unorderedEquals(['split_a.bin', 'split_b.bin']));
+      for (final upload in uploads) {
+        final parsed = jsonDecode(upload.$2!) as Map<String, dynamic>;
+        expect((parsed['files'] as List).single['name'], upload.$1.single);
       }
     });
 
@@ -2823,7 +3447,16 @@ void main() {
   });
 
   group('capture evidence run construction', () {
-    const darkWrite = bool.fromEnvironment('CAPTURE_EVIDENCE_V1_DARK_WRITE');
+    late ManualScheduler scheduler;
+    setUp(() => scheduler = ManualScheduler(clock: VirtualClock(DateTime.utc(2026))));
+
+    Future<void> persistPeriodicChunk() async {
+      // Exercise the ordinary delayed chunk boundary and its subsequent disk
+      // flush. Shutdown also retains the frames after that boundary.
+      scheduler.elapse(const Duration(seconds: flushIntervalInSeconds + newFrameSyncDelaySeconds));
+      await scheduler.waitForCallbackIo();
+    }
+
     const rootA = '12345678-1234-4234-8234-123456789abc';
     const rootB = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 
@@ -2855,24 +3488,18 @@ void main() {
 
       await local.onAudioCodecChanged(BleAudioCodec.pcm16);
 
-      if (darkWrite) {
-        expect(local.testWals, hasLength(2));
-        final first = local.testWals[0];
-        final second = local.testWals[1];
-        expect((first.captureRoot, first.sourceFrameStart, first.totalFrames), (rootA, 0, 60));
-        expect((second.captureRoot, second.sourceFrameStart, second.totalFrames), (rootB, 0, 40));
-        expect(first.timerStart, second.timerStart, reason: 'both runs land inside the same second');
-        expect(
-          {first.filePath, second.filePath},
-          hasLength(2),
-          reason: 'same-second runs persist under distinct durable filenames',
-        );
-        expect(first.filePath, isNotNull);
-      } else {
-        expect(local.testWals, hasLength(1));
-        expect(local.testWals.single.captureRoot, isNull);
-        expect(local.testWals.single.totalFrames, 100);
-      }
+      expect(local.testWals, hasLength(2));
+      final first = local.testWals[0];
+      final second = local.testWals[1];
+      expect((first.captureRoot, first.sourceFrameStart, first.totalFrames), (rootA, 0, 60));
+      expect((second.captureRoot, second.sourceFrameStart, second.totalFrames), (rootB, 0, 40));
+      expect(first.timerStart, second.timerStart, reason: 'both runs land inside the same second');
+      expect(
+        {first.filePath, second.filePath},
+        hasLength(2),
+        reason: 'same-second runs persist under distinct durable filenames',
+      );
+      expect(first.filePath, isNotNull);
     });
 
     test('the session tail stores each contiguous run as its own WAL', () async {
@@ -2883,24 +3510,19 @@ void main() {
 
       await sync.finalizeCurrentSession();
 
-      if (darkWrite) {
-        expect(sync.testWals, hasLength(3));
+      expect(sync.testWals, hasLength(3));
+      expect(sync.testWals.map((wal) => (wal.captureRoot, wal.sourceFrameStart, wal.totalFrames)).toList(), [
+        (rootA, 0, 10),
+        (null, null, 10),
+        (rootB, 0, 10),
+      ]);
+      for (final wal in sync.testWals) {
+        final path = await Wal.getFilePath(wal.filePath!);
         expect(
-          sync.testWals.map((wal) => (wal.captureRoot, wal.sourceFrameStart, wal.totalFrames)).toList(),
-          [(rootA, 0, 10), (null, null, 10), (rootB, 0, 10)],
+          await File(path!).length(),
+          50,
+          reason: 'each run keeps only its own payload bytes (4-byte length + 1-byte payload per frame)',
         );
-        for (final wal in sync.testWals) {
-          final path = await Wal.getFilePath(wal.filePath!);
-          expect(
-            await File(path!).length(),
-            50,
-            reason: 'each run keeps only its own payload bytes (4-byte length + 1-byte payload per frame)',
-          );
-        }
-      } else {
-        expect(sync.testWals, hasLength(1));
-        expect(sync.testWals.single.captureRoot, isNull);
-        expect(sync.testWals.single.totalFrames, 30);
       }
     });
 
@@ -2914,18 +3536,13 @@ void main() {
 
       await sync.stop();
 
-      if (darkWrite) {
-        expect(sync.testWals, hasLength(3));
-        expect(
-          sync.testWals.map((wal) => (wal.captureRoot, wal.sourceFrameStart, wal.totalFrames)).toList(),
-          [(rootA, 0, 10), (null, null, 10), (rootB, 0, 10)],
-        );
-        expect(sync.testWals.every((wal) => wal.device == 'dev'), isTrue);
-      } else {
-        expect(sync.testWals, hasLength(1));
-        expect(sync.testWals.single.captureRoot, isNull);
-        expect(sync.testWals.single.totalFrames, 30);
-      }
+      expect(sync.testWals, hasLength(3));
+      expect(sync.testWals.map((wal) => (wal.captureRoot, wal.sourceFrameStart, wal.totalFrames)).toList(), [
+        (rootA, 0, 10),
+        (null, null, 10),
+        (rootB, 0, 10),
+      ]);
+      expect(sync.testWals.every((wal) => wal.device == 'dev'), isTrue);
     });
 
     test('an ordinal gap inside one root splits the run', () async {
@@ -2942,17 +3559,11 @@ void main() {
 
       await sync.finalizeCurrentSession();
 
-      if (darkWrite) {
-        expect(sync.testWals, hasLength(2));
-        expect(
-          sync.testWals.map((wal) => (wal.captureRoot, wal.sourceFrameStart, wal.totalFrames)).toList(),
-          [(rootA, 0, 2), (rootA, 5, 2)],
-        );
-      } else {
-        expect(sync.testWals, hasLength(1));
-        expect(sync.testWals.single.captureRoot, isNull);
-        expect(sync.testWals.single.totalFrames, 4);
-      }
+      expect(sync.testWals, hasLength(2));
+      expect(sync.testWals.map((wal) => (wal.captureRoot, wal.sourceFrameStart, wal.totalFrames)).toList(), [
+        (rootA, 0, 2),
+        (rootA, 5, 2),
+      ]);
     });
 
     test('a same-second chunk with a different root becomes a distinct WAL', () async {
@@ -2974,26 +3585,30 @@ void main() {
       final uploads = <(List<String>, String?)>[];
       final local = LocalWalSyncImpl(
         _MockListener(),
+        periodic: scheduler.periodic,
         now: () => DateTime.fromMillisecondsSinceEpoch((timerStart + 16) * 1000),
         persistWals: (wals) async {},
         loadWals: () async => [oldWal],
         uploadGate: SyncUploadGate(
           limiter: SyncRateLimiter.instance,
-          uploader: (files,
-              {onUploadProgress,
-              conversationId,
-              captureEvidence,
-              recordingSessionId,
-              audioStartSeconds,
-              audioEndSeconds,
-              claimLiveCapture = false,
-              geolocation}) async {
+          uploader: (
+            files, {
+            onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation,
+          }) async {
             uploads.add((files.map((file) => file.uri.pathSegments.last).toList(), captureEvidence));
             return UploadFilesResult.queued('job-${uploads.length}');
           },
           fairUseStatusLoader: () async => null,
         ),
       );
+      addTearDown(local.stop);
       local.start();
       await local.walReady;
 
@@ -3003,26 +3618,23 @@ void main() {
           captureRoot: rootB,
         );
       }
-      await local.stop();
+      await persistPeriodicChunk();
 
-      if (darkWrite) {
-        expect(local.testWals, hasLength(2), reason: 'the non-contiguous run must not extend the rooted WAL');
-        expect((oldWal.captureRoot, oldWal.sourceFrameStart, oldWal.totalFrames), (rootA, 0, 60),
-            reason: 'the prior claim is never cleared');
-        final fresh = local.testWals.firstWhere((wal) => wal != oldWal);
-        expect((fresh.captureRoot, fresh.sourceFrameStart, fresh.totalFrames), (rootB, 0, 100));
-        expect({oldWal.filePath, fresh.filePath}, hasLength(2));
+      expect(local.testWals, hasLength(2), reason: 'the non-contiguous run must not extend the rooted WAL');
+      expect(
+        (oldWal.captureRoot, oldWal.sourceFrameStart, oldWal.totalFrames),
+        (rootA, 0, 60),
+        reason: 'the prior claim is never cleared',
+      );
+      final fresh = local.testWals.firstWhere((wal) => wal != oldWal);
+      expect((fresh.captureRoot, fresh.sourceFrameStart, fresh.totalFrames), (rootB, 0, 100));
+      expect({oldWal.filePath, fresh.filePath}, hasLength(2));
 
-        await local.syncAll();
-        expect(uploads, hasLength(1));
-        expect(uploads.single.$1, hasLength(2), reason: 'both same-second runs reach the uploader');
-        final parsed = jsonDecode(uploads.single.$2!) as Map<String, dynamic>;
-        expect((parsed['files'] as List).map((f) => f['capture_root']).toSet(), {rootA, rootB});
-      } else {
-        expect(local.testWals, hasLength(1), reason: 'the colliding chunk extends the in-memory WAL in place');
-        expect(oldWal.captureRoot, isNull, reason: 'the unstable root clears the whole WAL claim');
-        expect(oldWal.totalFrames, 100);
-      }
+      await local.syncAll();
+      expect(uploads, hasLength(1));
+      expect(uploads.single.$1, hasLength(2), reason: 'both same-second runs reach the uploader');
+      final parsed = jsonDecode(uploads.single.$2!) as Map<String, dynamic>;
+      expect((parsed['files'] as List).map((f) => f['capture_root']).toSet(), {rootA, rootB});
     });
 
     test('a same-second entirely legacy chunk extends the in-memory WAL exactly as before', () async {
@@ -3040,32 +3652,36 @@ void main() {
       );
       final local = LocalWalSyncImpl(
         _MockListener(),
+        periodic: scheduler.periodic,
         now: () => DateTime.fromMillisecondsSinceEpoch((timerStart + 16) * 1000),
         persistWals: (wals) async {},
         loadWals: () async => [oldWal],
         uploadGate: SyncUploadGate(
           limiter: SyncRateLimiter.instance,
-          uploader: (files,
-              {onUploadProgress,
-              conversationId,
-              captureEvidence,
-              recordingSessionId,
-              audioStartSeconds,
-              audioEndSeconds,
-              claimLiveCapture = false,
-              geolocation}) async {
+          uploader: (
+            files, {
+            onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation,
+          }) async {
             return UploadFilesResult.queued('job-1');
           },
           fairUseStatusLoader: () async => null,
         ),
       );
+      addTearDown(local.stop);
       local.start();
       await local.walReady;
 
       for (var i = 0; i < 1600; i++) {
         local.onFrameCaptured(WalFrame(payload: [i & 0xFF], syncKey: FrameSyncKey.fromIndex(i)));
       }
-      await local.stop();
+      await persistPeriodicChunk();
 
       expect(local.testWals, hasLength(1), reason: 'a legacy selection keeps the original in-place extension');
       expect(oldWal.captureRoot, isNull);
@@ -3083,9 +3699,8 @@ void main() {
       }
       expect(payloads, hasLength(160), reason: 'payload bytes append exactly like the legacy path');
       expect(payloads.sublist(0, 60).every((frame) => frame.single == 1), isTrue);
-      if (darkWrite) {
-        expect(captureEvidenceUploadHeader([oldWal], [File(path)]), isNull);
-      }
+
+      expect(captureEvidenceUploadHeader([oldWal], [File(path)]), isNull);
     });
 
     test('a rooted chunk with an unsupported codec keeps the original single-WAL path', () async {
@@ -3093,25 +3708,29 @@ void main() {
       SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
       final local = LocalWalSyncImpl(
         _MockListener(),
+        periodic: scheduler.periodic,
         now: () => DateTime.fromMillisecondsSinceEpoch((timerStart + 16) * 1000),
         persistWals: (wals) async {},
         loadWals: () async => <Wal>[],
         uploadGate: SyncUploadGate(
           limiter: SyncRateLimiter.instance,
-          uploader: (files,
-              {onUploadProgress,
-              conversationId,
-              captureEvidence,
-              recordingSessionId,
-              audioStartSeconds,
-              audioEndSeconds,
-              claimLiveCapture = false,
-              geolocation}) async {
+          uploader: (
+            files, {
+            onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation,
+          }) async {
             return UploadFilesResult.queued('job-1');
           },
           fairUseStatusLoader: () async => null,
         ),
       );
+      addTearDown(local.stop);
       local.start();
       await local.walReady;
       await local.onAudioCodecChanged(BleAudioCodec.pcm8);
@@ -3122,33 +3741,35 @@ void main() {
           captureRoot: rootA,
         );
       }
-      await local.stop();
+      await persistPeriodicChunk();
 
       expect(local.testWals, hasLength(1), reason: 'an unsupported codec never enters the run partitioner');
       expect(local.testWals.single.totalFrames, 100);
-      if (darkWrite) {
-        final wal = local.testWals.single;
-        final path = await Wal.getFilePath(wal.filePath);
-        expect(captureEvidenceUploadHeader([wal], [File(path!)]), isNull);
-      }
+
+      final wal = local.testWals.single;
+      final path = await Wal.getFilePath(wal.filePath);
+      expect(captureEvidenceUploadHeader([wal], [File(path!)]), isNull);
     });
 
     LocalWalSyncImpl pinnedSync(Wal prior) => LocalWalSyncImpl(
           _MockListener(),
+          periodic: scheduler.periodic,
           now: () => DateTime.fromMillisecondsSinceEpoch((1700000000 + 16) * 1000),
           persistWals: (wals) async {},
           loadWals: () async => [prior],
           uploadGate: SyncUploadGate(
             limiter: SyncRateLimiter.instance,
-            uploader: (files,
-                {onUploadProgress,
-                conversationId,
-                captureEvidence,
-                recordingSessionId,
-                audioStartSeconds,
-                audioEndSeconds,
-                claimLiveCapture = false,
-                geolocation}) async {
+            uploader: (
+              files, {
+              onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation,
+            }) async {
               return UploadFilesResult.queued('job-1');
             },
             fairUseStatusLoader: () async => null,
@@ -3172,6 +3793,7 @@ void main() {
 
     Future<LocalWalSyncImpl> extendOnce(Wal prior, {required int syncedCount}) async {
       final local = pinnedSync(prior);
+      addTearDown(local.stop);
       local.start();
       await local.walReady;
       for (var i = 0; i < 1600; i++) {
@@ -3181,7 +3803,7 @@ void main() {
         );
         if (i < syncedCount) local.markFrameSynced(frame.syncKey);
       }
-      await local.stop();
+      await persistPeriodicChunk();
       return local;
     }
 
@@ -3190,14 +3812,10 @@ void main() {
       final prior = rootedMemWal(30);
       final local = await extendOnce(prior, syncedCount: 1600);
 
-      if (darkWrite) {
-        expect(local.testWals, hasLength(1));
-        expect((prior.captureRoot, prior.sourceFrameStart, prior.totalFrames), (rootA, 0, 160));
-        expect(prior.syncedFrameOffset, 30, reason: 'the unconfirmed prefix never advances');
-        expect(prior.status, WalStatus.miss);
-      } else {
-        expect((prior.captureRoot, prior.totalFrames), (rootA, 160));
-      }
+      expect(local.testWals, hasLength(1));
+      expect((prior.captureRoot, prior.sourceFrameStart, prior.totalFrames), (rootA, 0, 160));
+      expect(prior.syncedFrameOffset, 30, reason: 'the unconfirmed prefix never advances');
+      expect(prior.status, WalStatus.miss);
     });
 
     test('a confirmed prior prefix plus a confirmed run marks the whole WAL synced', () async {
@@ -3205,14 +3823,10 @@ void main() {
       final prior = rootedMemWal(60, status: WalStatus.synced);
       final local = await extendOnce(prior, syncedCount: 1600);
 
-      if (darkWrite) {
-        expect(local.testWals, hasLength(1));
-        expect((prior.captureRoot, prior.sourceFrameStart, prior.totalFrames), (rootA, 0, 160));
-        expect(prior.syncedFrameOffset, 160);
-        expect(prior.status, WalStatus.synced);
-      } else {
-        expect((prior.captureRoot, prior.totalFrames), (rootA, 160));
-      }
+      expect(local.testWals, hasLength(1));
+      expect((prior.captureRoot, prior.sourceFrameStart, prior.totalFrames), (rootA, 0, 160));
+      expect(prior.syncedFrameOffset, 160);
+      expect(prior.status, WalStatus.synced);
     });
 
     test('a confirmed prior prefix plus a partially confirmed run advances exactly', () async {
@@ -3220,14 +3834,10 @@ void main() {
       final prior = rootedMemWal(60, status: WalStatus.synced);
       final local = await extendOnce(prior, syncedCount: 50);
 
-      if (darkWrite) {
-        expect(local.testWals, hasLength(1));
-        expect((prior.captureRoot, prior.sourceFrameStart, prior.totalFrames), (rootA, 0, 160));
-        expect(prior.syncedFrameOffset, 110, reason: 'only the confirmed incoming prefix advances the offset');
-        expect(prior.status, WalStatus.miss);
-      } else {
-        expect((prior.captureRoot, prior.totalFrames), (rootA, 160));
-      }
+      expect(local.testWals, hasLength(1));
+      expect((prior.captureRoot, prior.sourceFrameStart, prior.totalFrames), (rootA, 0, 160));
+      expect(prior.syncedFrameOffset, 110, reason: 'only the confirmed incoming prefix advances the offset');
+      expect(prior.status, WalStatus.miss);
     });
 
     test('a mismatching same-second sibling neither clears claims nor steals the extension', () async {
@@ -3261,25 +3871,29 @@ void main() {
       );
       final local = LocalWalSyncImpl(
         _MockListener(),
+        periodic: scheduler.periodic,
         now: () => DateTime.fromMillisecondsSinceEpoch((timerStart + 16) * 1000),
         persistWals: (wals) async {},
         loadWals: () async => [walA, walB],
         uploadGate: SyncUploadGate(
           limiter: SyncRateLimiter.instance,
-          uploader: (files,
-              {onUploadProgress,
-              conversationId,
-              captureEvidence,
-              recordingSessionId,
-              audioStartSeconds,
-              audioEndSeconds,
-              claimLiveCapture = false,
-              geolocation}) async {
+          uploader: (
+            files, {
+            onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation,
+          }) async {
             return UploadFilesResult.queued('job-1');
           },
           fairUseStatusLoader: () async => null,
         ),
       );
+      addTearDown(local.stop);
       local.start();
       await local.walReady;
 
@@ -3289,18 +3903,11 @@ void main() {
           captureRoot: rootB,
         );
       }
-      await local.stop();
+      await persistPeriodicChunk();
 
-      if (darkWrite) {
-        expect(local.testWals, hasLength(2),
-            reason: 'the contiguous sibling extends; the mismatching one is untouched');
-        expect((walA.captureRoot, walA.sourceFrameStart, walA.totalFrames), (rootA, 0, 60));
-        expect((walB.captureRoot, walB.sourceFrameStart, walB.totalFrames), (rootB, 200, 160));
-      } else {
-        expect(local.testWals, hasLength(2));
-        expect(walA.captureRoot, isNull);
-        expect(walA.totalFrames, 100);
-      }
+      expect(local.testWals, hasLength(2), reason: 'the contiguous sibling extends; the mismatching one is untouched');
+      expect((walA.captureRoot, walA.sourceFrameStart, walA.totalFrames), (rootA, 0, 60));
+      expect((walB.captureRoot, walB.sourceFrameStart, walB.totalFrames), (rootB, 200, 160));
     });
 
     test('a subsecond rooted split keeps fractional names and fractional upload bounds', () async {
@@ -3314,16 +3921,22 @@ void main() {
         loadWals: () async => <Wal>[],
         uploadGate: SyncUploadGate(
           limiter: SyncRateLimiter.instance,
-          uploader: (files,
-              {onUploadProgress,
-              conversationId,
-              captureEvidence,
-              recordingSessionId,
+          uploader: (
+            files, {
+            onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation,
+          }) async {
+            bounds.add((
+              files.map((file) => file.uri.pathSegments.last).toList(),
               audioStartSeconds,
               audioEndSeconds,
-              claimLiveCapture = false,
-              geolocation}) async {
-            bounds.add((files.map((file) => file.uri.pathSegments.last).toList(), audioStartSeconds, audioEndSeconds));
+            ));
             return UploadFilesResult.queued('job-${bounds.length}');
           },
           fairUseStatusLoader: () async => null,
@@ -3344,20 +3957,17 @@ void main() {
 
       await local.finalizeCurrentSession();
 
-      if (!darkWrite) {
-        expect(local.testWals, hasLength(1));
-        expect(local.testWals.single.captureRoot, isNull);
-        return;
-      }
-
       expect(local.testWals, hasLength(2));
       final first = local.testWals[0];
       final second = local.testWals[1];
       expect(first.timerStart, timerStart);
       expect(second.timerStart, timerStart);
       expect(first.filePath, endsWith('_$timerStart.bin'));
-      expect(second.filePath, endsWith('_$timerStart.6.bin'),
-          reason: 'the second run keeps its 0.6s offset in the persisted name');
+      expect(
+        second.filePath,
+        endsWith('_$timerStart.6.bin'),
+        reason: 'the second run keeps its 0.6s offset in the persisted name',
+      );
 
       final reloaded = Wal.fromJson(second.toJson());
       expect(reloaded.filePath, second.filePath, reason: 'the fractional name survives serialization');
@@ -3366,8 +3976,11 @@ void main() {
       expect(bounds, hasLength(1));
       expect(bounds.single.$1, unorderedEquals([first.filePath, second.filePath]));
       expect(bounds.single.$2, timerStart.toDouble());
-      expect(bounds.single.$3, (timerStart + 1).toDouble(),
-          reason: 'run durations sum through the fractional start, not integer seconds');
+      expect(
+        bounds.single.$3,
+        (timerStart + 1).toDouble(),
+        reason: 'run durations sum through the fractional start, not integer seconds',
+      );
 
       final solo = LocalWalSyncImpl(
         _MockListener(),
@@ -3376,16 +3989,22 @@ void main() {
         loadWals: () async => <Wal>[],
         uploadGate: SyncUploadGate(
           limiter: SyncRateLimiter.instance,
-          uploader: (files,
-              {onUploadProgress,
-              conversationId,
-              captureEvidence,
-              recordingSessionId,
+          uploader: (
+            files, {
+            onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation,
+          }) async {
+            bounds.add((
+              files.map((file) => file.uri.pathSegments.last).toList(),
               audioStartSeconds,
               audioEndSeconds,
-              claimLiveCapture = false,
-              geolocation}) async {
-            bounds.add((files.map((file) => file.uri.pathSegments.last).toList(), audioStartSeconds, audioEndSeconds));
+            ));
             return UploadFilesResult.queued('job-${bounds.length}');
           },
           fairUseStatusLoader: () async => null,
@@ -3400,7 +4019,8 @@ void main() {
       expect(bounds.last.$3, (timerStart + 1).toDouble());
     });
 
-    test('a claimable filename collision inserts the discriminator before the timestamp token', () async {
+    test('a claimable filename collision keeps the managed write discriminator before the terminal timestamp',
+        () async {
       const timerStart = 1735689600;
       SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
       final uploaded = <(List<String>, String?)>[];
@@ -3411,15 +4031,17 @@ void main() {
         loadWals: () async => <Wal>[],
         uploadGate: SyncUploadGate(
           limiter: SyncRateLimiter.instance,
-          uploader: (files,
-              {onUploadProgress,
-              conversationId,
-              captureEvidence,
-              recordingSessionId,
-              audioStartSeconds,
-              audioEndSeconds,
-              claimLiveCapture = false,
-              geolocation}) async {
+          uploader: (
+            files, {
+            onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation,
+          }) async {
             uploaded.add((files.map((file) => file.uri.pathSegments.last).toList(), captureEvidence));
             return UploadFilesResult.queued('job-1');
           },
@@ -3444,18 +4066,17 @@ void main() {
         await local.finalizeCurrentSession();
       }
 
-      if (!darkWrite) {
-        return;
-      }
       expect(local.testWals, hasLength(2));
       final wal = local.testWals.last;
       expect(
         wal.filePath,
-        matches(RegExp(r'_u\d+_\d+\.bin$')),
-        reason: 'the _u<seq> discriminator stays ahead of the terminal timestamp token',
+        matches(RegExp(r'_wr[a-f0-9]{32}_\d+(?:\.\d+)?\.bin$')),
+        reason: 'the managed write ID stays ahead of the terminal timestamp token',
       );
       await local.syncAll();
       final names = uploaded.expand((upload) => upload.$1).toList();
+      expect(names, hasLength(2));
+      expect(names.toSet(), hasLength(2), reason: 'same-second claimable runs keep distinct managed filenames');
       expect(names, contains(wal.filePath));
       final parsed = jsonDecode(uploaded.single.$2!) as Map<String, dynamic>;
       expect(
@@ -3476,8 +4097,11 @@ void main() {
       expect(second.timerStart, t + 1, reason: 'floor(t + 1.1)');
       expect(first.filePath, endsWith('_$t.4.bin'));
       expect(second.filePath, endsWith('_${t + 1}.1.bin'));
-      expect(Wal.fromJson(second.toJson()).filePath, second.filePath,
-          reason: 'the fractional name survives serialization');
+      expect(
+        Wal.fromJson(second.toJson()).filePath,
+        second.filePath,
+        reason: 'the fractional name survives serialization',
+      );
     }
 
     void expectSubsecondBounds(List<Wal> wals, List<(List<String>, double?, double?)> bounds) {
@@ -3492,22 +4116,28 @@ void main() {
     LocalWalSyncImpl boundsSync(List<(List<String>, double?, double?)> bounds, DateTime Function() now) =>
         LocalWalSyncImpl(
           _MockListener(),
+          periodic: scheduler.periodic,
           now: now,
           persistWals: (wals) async {},
           loadWals: () async => <Wal>[],
           uploadGate: SyncUploadGate(
             limiter: SyncRateLimiter.instance,
-            uploader: (files,
-                {onUploadProgress,
-                conversationId,
-                captureEvidence,
-                recordingSessionId,
+            uploader: (
+              files, {
+              onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation,
+            }) async {
+              bounds.add((
+                files.map((file) => file.uri.pathSegments.last).toList(),
                 audioStartSeconds,
                 audioEndSeconds,
-                claimLiveCapture = false,
-                geolocation}) async {
-              bounds
-                  .add((files.map((file) => file.uri.pathSegments.last).toList(), audioStartSeconds, audioEndSeconds));
+              ));
               return UploadFilesResult.queued('job-${bounds.length}');
             },
             fairUseStatusLoader: () async => null,
@@ -3538,11 +4168,6 @@ void main() {
       local.testFrameSynced.addAll(List.filled(80, false));
       await local.finalizeCurrentSession();
 
-      if (!darkWrite) {
-        expect(local.testWals, hasLength(1));
-        expect(local.testWals.single.captureRoot, isNull);
-        return;
-      }
       expectSubsecondSplit(local.testWals);
       await local.syncAll();
       expectSubsecondBounds(local.testWals, bounds);
@@ -3554,17 +4179,17 @@ void main() {
       final bounds = <(List<String>, double?, double?)>[];
       final local = boundsSync(bounds, () => DateTime.fromMillisecondsSinceEpoch(t * 1000 + 16200));
 
+      addTearDown(local.stop);
+      local.start();
+      await local.walReady;
       for (var i = 0; i < 1580; i++) {
         local.onFrameCaptured(
           WalFrame(payload: [i & 0xFF], syncKey: FrameSyncKey.fromIndex(i)),
           captureRoot: i < 70 ? rootA : rootB,
         );
       }
-      await local.stop();
+      await persistPeriodicChunk();
 
-      if (!darkWrite) {
-        return;
-      }
       await local.syncAll();
       final chunked = local.testWals.where((wal) => wal.captureRoot != null).toList();
       expect(chunked, hasLength(2), reason: 'the delayed chunk boundary preserves both rooted runs');
@@ -3585,12 +4210,129 @@ void main() {
       local.testFrameSynced.addAll(List.filled(80, false));
       await local.stop();
 
-      if (!darkWrite) {
-        return;
-      }
       await local.syncAll();
       expectSubsecondSplit(local.testWals);
       expectSubsecondBounds(local.testWals, bounds);
+    });
+  });
+
+  group('deleted-account WAL purge', () {
+    late Directory directory;
+    late List<Map<String, dynamic>> persisted;
+
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('wal_orphan_');
+      persisted = [];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (MethodCall call) async =>
+            const {'getApplicationDocumentsDirectory', 'getApplicationSupportDirectory'}.contains(call.method)
+                ? directory.path
+                : null,
+      );
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        null,
+      );
+      if (directory.existsSync()) directory.deleteSync(recursive: true);
+    });
+
+    Wal owned(String owner, int timerStart, {WalStatus status = WalStatus.miss}) {
+      final name = '${owner}_$timerStart.bin';
+      File('${directory.path}/$name').writeAsBytesSync([1, 2, 3]);
+      return Wal(
+        timerStart: timerStart,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        storage: WalStorage.disk,
+        status: status,
+        filePath: name,
+      )..ownerUid = owner;
+    }
+
+    bool fileExists(Wal wal) => File('${directory.path}/${wal.filePath}').existsSync();
+
+    LocalWalSyncImpl build({List<Wal> loaded = const []}) => LocalWalSyncImpl(
+          _MockListener(),
+          loadWals: () async => List<Wal>.from(loaded),
+          persistWals: (wals) async {
+            persisted = wals.map((w) => w.toJson()).toList();
+          },
+        );
+
+    test('purgeAccountWals removes the deleted account across active, retired and foreign; keeps others', () async {
+      SharedPreferencesUtil().uid = 'dead-account';
+      final local = build();
+      final active = owned('dead-account', 100);
+      final unstamped = owned('dead-account', 101)..ownerUid = null;
+      final retired = owned('dead-account', 102, status: WalStatus.synced);
+      final foreign = owned('dead-account', 103);
+      final other = owned('other-account', 104);
+      final otherRetired = owned('other-account', 105);
+      local.testWals = [active, unstamped];
+      local.testRetiredWals.addAll([retired, otherRetired]);
+      local.testForeignWals.addAll([foreign, other]);
+
+      final removed = await local.purgeAccountWals('dead-account');
+
+      expect(removed, 4);
+      expect(local.testWals, isEmpty);
+      expect(local.testRetiredWals, [otherRetired]);
+      expect(local.testForeignWals, [other]);
+      for (final wal in [active, unstamped, retired, foreign]) {
+        expect(fileExists(wal), isFalse, reason: wal.filePath);
+      }
+      expect(fileExists(other), isTrue);
+      expect(fileExists(otherRetired), isTrue);
+      expect(persisted.map((w) => w['owner_uid']), everyElement('other-account'));
+    });
+
+    test('purgeAccountWals with an empty uid is a no-op', () async {
+      final local = build();
+      final wal = owned('someone', 100)..ownerUid = null;
+      local.testWals = [wal];
+      expect(await local.purgeAccountWals(''), 0);
+      expect(local.testWals, [wal]);
+      expect(fileExists(wal), isTrue);
+    });
+
+    test('load deletes foreign records of remembered deleted accounts and keeps other foreign records', () async {
+      SharedPreferencesUtil().uid = 'current';
+      final mine = owned('current', 100);
+      final deadA = owned('dead-a', 101);
+      final deadA2 = owned('dead-a', 102);
+      final deadB = owned('dead-b', 103);
+      final stranger = owned('stranger', 104);
+
+      await saveDeletedAccountUids(['dead-a', 'dead-b']);
+      addTearDown(() => saveDeletedAccountUids(const []));
+      final local = build(loaded: [mine, deadA, deadA2, deadB, stranger]);
+      addTearDown(local.stop);
+      local.start();
+      await local.walReady;
+
+      expect(local.testWals, [mine]);
+      expect(local.testForeignWals, [stranger]);
+      expect(fileExists(deadA), isFalse);
+      expect(fileExists(deadA2), isFalse);
+      expect(fileExists(deadB), isFalse);
+      expect(fileExists(stranger), isTrue);
+      expect(fileExists(mine), isTrue);
+      expect(persisted.map((w) => w['owner_uid']).toSet(), {'current', 'stranger'});
+    });
+
+    test('foreign records never count toward this account retention pressure', () async {
+      final local = build();
+      local.testForeignWals.addAll(List.generate(maxRetainedCaptureWalCount + 5, (i) => owned('stranger', i)));
+
+      final excess = await local.enforceRetentionPolicyForTesting();
+
+      expect(excess, 0);
+      expect(local.retentionRisk, isNull);
+      expect(local.testForeignWals, hasLength(maxRetainedCaptureWalCount + 5));
     });
   });
 }

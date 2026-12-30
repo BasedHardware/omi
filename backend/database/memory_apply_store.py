@@ -5,12 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from functools import wraps
 import hashlib
 import hmac
 import logging
 import os
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, TypeVar, TypedDict, cast
+from typing import Any, Callable, Dict, Iterable, List, Optional, TypeVar, TypedDict, cast
 
 from pydantic import BaseModel
 
@@ -22,6 +23,10 @@ except ImportError:  # pragma: no cover - local unit tests mock Firestore.
     _firestore_transactional = None
 
 from database._client import data_plane_db as db
+from database.firestore_transaction_retry import run_with_transaction_contention_retry, transaction_with_safe_rollback
+from database.dream_effect_fence import assert_active as assert_dream_effect_active
+from database.required_intake_fence import assert_current as assert_required_intake_sources_current
+from database.conversation_effect_fence import ConversationEffectSource, require_active_account
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -42,7 +47,6 @@ from models.memory_evidence import (
     SourceState,
     SourceStateReason,
 )
-from models.feedback import FeedbackEvent, FeedbackReason, FeedbackSurface, FeedbackTargetKind, MemoryUseFeedback
 from models.memory_contracts import DurablePatchDecision, LifecycleState, deterministic_contract_id
 from models.memory_apply import (
     ApplyResult,
@@ -58,13 +62,10 @@ from models.memory_apply import (
 from models.memory_operations import (
     MemoryLedgerReopenReceipt,
     MemoryOperation,
-    MemoryOperationStatus,
     MemoryOperationType,
 )
-from models.jit_proactivity import JITProactivityEventReceipt
-from models.jit_trigger_feedback import JITTriggerFeedbackReceipt
 from models.memory_promotion import MemoryGraphAssertion, PromotionGraphPlan, build_memory_graph_assertion
-from models.memory_review import build_memory_review_conflict
+from models.memory_review import build_memory_review_conflict, is_review_target
 from models.memory_source_replacement import ConversationSourceReplacementReceipt
 from models.product_memory import (
     RESTRICTED_SENSITIVITY_LABELS,
@@ -75,7 +76,6 @@ from models.product_memory import (
     MemorySubjectScope,
 )
 from models.memory_state_head import trusted_memory_state_head_fields
-from utils.memory.memory_use import MemoryUseConflict, build_memory_use_patch
 
 logger = logging.getLogger(__name__)
 
@@ -110,132 +110,6 @@ class MissingMemoryDocument(MemoryFirestoreApplyError):
     pass
 
 
-_MEMORY_USE_FEEDBACK_EVENTS_COLLECTION = "feedback_events"
-
-
-def memory_use_feedback_event_id(uid: str, feedback_id: str) -> str:
-    """Return the deterministic global feedback-ledger document id.
-
-    The target memory and action are intentionally excluded.  Reusing an id
-    for either is therefore detected as a payload conflict instead of creating
-    a second receipt or silently applying a different owner decision.
-    """
-
-    if not uid.strip() or not feedback_id.strip():
-        raise ValueError("memory-use feedback receipt identity must not be blank")
-    return deterministic_contract_id(
-        "memory-use-feedback",
-        {"uid": uid, "feedback_id": feedback_id},
-    )
-
-
-def _memory_use_feedback_event(feedback: MemoryUseFeedback) -> FeedbackEvent:
-    value_by_action = {"suppress": -1, "allow": 0, "useful": 1}
-    reason = FeedbackReason.not_useful if feedback.action == "suppress" else None
-    return FeedbackEvent(
-        id=memory_use_feedback_event_id(feedback.uid, feedback.feedback_id),
-        uid=feedback.uid,
-        surface=FeedbackSurface.memory,
-        target_kind=FeedbackTargetKind.memory,
-        target_id=feedback.target_memory_id,
-        value=value_by_action[feedback.action],
-        reason=reason,
-        created_at=feedback.created_at,
-    )
-
-
-def _validate_memory_use_feedback_event(existing: FeedbackEvent, expected: FeedbackEvent) -> None:
-    if (
-        existing.id != expected.id
-        or existing.uid != expected.uid
-        or existing.surface != expected.surface
-        or existing.target_kind != expected.target_kind
-        or existing.target_id != expected.target_id
-        or existing.value != expected.value
-        or existing.reason != expected.reason
-    ):
-        raise MemoryFirestoreApplyError("memory-use feedback id was reused with a different payload")
-
-
-def _validate_memory_use_patch(
-    *,
-    uid: str,
-    feedback: MemoryUseFeedback,
-    operation: MemoryOperation,
-    patch_payload: Dict[str, Any],
-    existing_item: MemoryItem,
-) -> None:
-    """Keep owner-use mutations additive and outside truth/currency fields."""
-
-    if existing_item.status != MemoryItemStatus.active:
-        raise MemoryFirestoreApplyError("memory-use feedback target is not active")
-
-    target_memory_id = operation.logical_payload.target_memory_id or operation.target_memory_id
-    if (
-        feedback.uid != uid
-        or target_memory_id != feedback.target_memory_id
-        or operation.operation_type not in {MemoryOperationType.user_mutation, MemoryOperationType.ledger_mutation}
-        or operation.logical_payload.decision != DurablePatchDecision.update.value
-        or patch_payload.get("target_memory_id") != feedback.target_memory_id
-        or patch_payload.get("decision") != DurablePatchDecision.update.value
-        or patch_payload.get("result_status") != LifecycleState.active.value
-    ):
-        raise MemoryFirestoreApplyError("memory-use feedback target authority is stale or invalid")
-
-    allowed_keys = {
-        "patch_id",
-        "packet_id",
-        "run_id",
-        "observed_head_commit_id",
-        "idempotency_key",
-        "decision",
-        "target_memory_id",
-        "result_status",
-        "mutation_metadata",
-        "evidence_ids",
-        "expected_item_revision",
-        "expected_content_hash",
-        "arguments",
-        "curation_weight",
-    }
-    if set(patch_payload) - allowed_keys:
-        raise MemoryFirestoreApplyError("memory-use feedback may only update use state and curation weight")
-    expected_evidence_ids = sorted(evidence.evidence_id for evidence in existing_item.evidence)
-    if sorted(patch_payload.get("evidence_ids") or []) != expected_evidence_ids:
-        raise MemoryFirestoreApplyError("memory-use feedback may not change evidence")
-    if patch_payload.get("expected_item_revision") != existing_item.item_revision:
-        raise MemoryFirestoreApplyError("memory-use feedback item revision fence is stale")
-    if patch_payload.get("expected_content_hash") != existing_item.content_hash:
-        raise MemoryFirestoreApplyError("memory-use feedback content fence is stale")
-    arguments = patch_payload.get("arguments")
-    if not isinstance(arguments, dict):
-        raise MemoryFirestoreApplyError("memory-use feedback arguments must be an object")
-    try:
-        expected_patch = build_memory_use_patch(
-            existing_item,
-            action=feedback.action,
-            feedback_id=feedback.feedback_id,
-            expected_item_revision=existing_item.item_revision,
-        )
-    except (MemoryUseConflict, ValueError) as exc:
-        raise MemoryFirestoreApplyError("memory-use feedback state is stale or conflicting") from exc
-    if arguments != expected_patch.arguments:
-        raise MemoryFirestoreApplyError("memory-use feedback may only update its bounded use state")
-    expected_weight = expected_patch.curation_weight
-    if patch_payload.get("curation_weight", existing_item.curation_weight) != expected_weight:
-        raise MemoryFirestoreApplyError("memory-use feedback curation weight is invalid")
-
-
-_DIRECT_USER_REVIEW_EXTRA_FIELDS = frozenset(
-    {
-        "rationale",
-        "last_corroborated_at",
-        "corroboration_count",
-        "confidence",
-    }
-)
-
-
 def _direct_user_review_value(source_packet_id: str) -> Optional[bool]:
     """Return the review value for the trusted adapter's exact source shape."""
 
@@ -258,25 +132,17 @@ def _validate_direct_user_review_patch(
     existing_item: MemoryItem,
     direct_user_authorized: bool,
 ) -> None:
-    """Bound belief review's extra fields to the opaque user-review capability.
+    """Keep direct user-review operations scoped to review state.
 
-    The source packet is only a shape check.  It never grants authority by
-    itself; callers must also arrive through the direct-user adapter.  Review
-    writes may carry evidence bookkeeping, but they cannot become a general
-    content, scope, lifecycle, or source mutation.
+    The source packet is only a shape check. It never grants authority by
+    itself; callers must also arrive through the direct-user adapter.
     """
 
     review_value = _direct_user_review_value(operation.source_packet_id or "")
-    if review_value is None:
-        if direct_user_authorized and set(patch_payload) & _DIRECT_USER_REVIEW_EXTRA_FIELDS:
-            raise MemoryFirestoreApplyError("belief review extras require the exact review source packet")
-        return
-    if not direct_user_authorized:
-        if set(patch_payload) & _DIRECT_USER_REVIEW_EXTRA_FIELDS:
-            raise MemoryFirestoreApplyError("belief review extras require direct user authority")
+    if review_value is None or not direct_user_authorized:
         return
     if existing_item.status != MemoryItemStatus.active:
-        raise MemoryFirestoreApplyError("belief review target is not active")
+        raise MemoryFirestoreApplyError("user review target is not active")
     target_memory_id = operation.logical_payload.target_memory_id or operation.target_memory_id
     if (
         operation.uid != uid
@@ -288,7 +154,7 @@ def _validate_direct_user_review_patch(
         or patch_payload.get("decision") != DurablePatchDecision.update.value
         or patch_payload.get("result_status") != LifecycleState.active.value
     ):
-        raise MemoryFirestoreApplyError("belief review target authority is stale or invalid")
+        raise MemoryFirestoreApplyError("user review target authority is stale or invalid")
 
     promotion = patch_payload.get("promotion_audit")
     if (
@@ -296,7 +162,7 @@ def _validate_direct_user_review_patch(
         or promotion.get("reviewed") is not True
         or promotion.get("user_review") is not review_value
     ):
-        raise MemoryFirestoreApplyError("belief review promotion does not match the requested value")
+        raise MemoryFirestoreApplyError("user review promotion does not match the requested value")
     expected_evidence_ids = sorted(evidence.evidence_id for evidence in existing_item.evidence)
     if (
         sorted(patch_payload.get("evidence_ids") or []) != expected_evidence_ids
@@ -307,14 +173,14 @@ def _validate_direct_user_review_patch(
         or patch_payload.get("supersedes") not in (None, [])
         or patch_payload.get("clear_graph_assertion") is True
     ):
-        raise MemoryFirestoreApplyError("belief review may not change content, validity, or evidence")
+        raise MemoryFirestoreApplyError("user review may not change content, validity, or evidence")
     if "target_tier" in patch_payload:
         target_tier = patch_payload.get("target_tier")
         target_tier = getattr(target_tier, "value", target_tier)
         if target_tier != getattr(existing_item.tier, "value", existing_item.tier):
-            raise MemoryFirestoreApplyError("belief review may not change tier")
+            raise MemoryFirestoreApplyError("user review may not change tier")
     if "target_visibility" in patch_payload and patch_payload.get("target_visibility") != existing_item.visibility:
-        raise MemoryFirestoreApplyError("belief review may not change visibility")
+        raise MemoryFirestoreApplyError("user review may not change visibility")
     immutable_updates = {
         "subject_scope": existing_item.subject_scope,
         "valid_from": existing_item.valid_from,
@@ -331,109 +197,7 @@ def _validate_direct_user_review_patch(
         actual = getattr(actual, "value", actual)
         expected = getattr(expected, "value", expected)
         if actual != expected:
-            raise MemoryFirestoreApplyError(f"belief review may not change {field}")
-
-    extras_present = set(patch_payload) & _DIRECT_USER_REVIEW_EXTRA_FIELDS
-    if not extras_present:
-        return
-    rationale = patch_payload.get("rationale")
-    if not isinstance(rationale, str) or not rationale.strip():
-        raise MemoryFirestoreApplyError("belief review rationale is required")
-    confidence = patch_payload.get("confidence")
-    expected_count = int(existing_item.corroboration_count or 0)
-    if review_value:
-        corroboration_count = patch_payload.get("corroboration_count")
-        last_corroborated_at = patch_payload.get("last_corroborated_at")
-        if (
-            frozenset(extras_present) != _DIRECT_USER_REVIEW_EXTRA_FIELDS
-            or corroboration_count != expected_count + 1
-            or not isinstance(last_corroborated_at, datetime)
-            or last_corroborated_at.tzinfo is None
-            or last_corroborated_at < (existing_item.last_corroborated_at or existing_item.updated_at)
-            or confidence != 1.0
-        ):
-            raise MemoryFirestoreApplyError("positive belief review must record one corroboration")
-    else:
-        if confidence != 0.0 or "corroboration_count" in extras_present or "last_corroborated_at" in extras_present:
-            raise MemoryFirestoreApplyError("negative belief review may not advance corroboration")
-
-
-_BELIEF_BACKFILL_SOURCE_PREFIX = "user_mutation:belief_backfill:"
-_BELIEF_BACKFILL_PATCH_FIELDS = frozenset(
-    {
-        "patch_id",
-        "packet_id",
-        "run_id",
-        "observed_head_commit_id",
-        "idempotency_key",
-        "decision",
-        "target_memory_id",
-        "result_status",
-        "mutation_metadata",
-        "evidence_ids",
-        "expected_item_revision",
-        "expected_content_hash",
-        "belief_class",
-        "half_life_days",
-    }
-)
-
-
-def _validate_belief_backfill_patch(
-    *,
-    uid: str,
-    operation: MemoryOperation,
-    patch_payload: Dict[str, Any],
-    existing_item: Optional[MemoryItem],
-    required_source_item: Optional[MemoryItem],
-    direct_user_authorized: bool,
-) -> None:
-    """Fence the automated class/horizon backfill to its exact source row.
-
-    The backfill classifier is allowed to fill only the two missing belief
-    fields.  It cannot become a general automated memory editor by smuggling
-    lifecycle, source, content, tier, expiry, or semantic fields through the
-    canonical patch envelope.
-    """
-
-    source_packet_id = operation.source_packet_id or ""
-    if not source_packet_id.startswith(_BELIEF_BACKFILL_SOURCE_PREFIX):
-        return
-    if direct_user_authorized:
-        raise MemoryFirestoreApplyError("belief backfill requires automated authority")
-    if required_source_item is None or existing_item is None:
-        raise MemoryFirestoreApplyError("belief backfill requires an exact source item")
-
-    target_memory_id = operation.logical_payload.target_memory_id or operation.target_memory_id
-    if (
-        operation.uid != uid
-        or operation.operation_type != MemoryOperationType.user_mutation
-        or operation.logical_payload.decision != DurablePatchDecision.update.value
-        or target_memory_id != existing_item.memory_id
-        or target_memory_id != required_source_item.memory_id
-        or required_source_item.uid != uid
-        or required_source_item.model_dump(mode="json") != existing_item.model_dump(mode="json")
-    ):
-        raise MemoryFirestoreApplyError("belief backfill source fence is stale or invalid")
-
-    if set(patch_payload) != set(_BELIEF_BACKFILL_PATCH_FIELDS):
-        raise MemoryFirestoreApplyError(
-            "belief backfill may only update ordinary mutation metadata and belief classification fields"
-        )
-    expected_evidence_ids = sorted(evidence.evidence_id for evidence in existing_item.evidence)
-    if (
-        patch_payload.get("decision") != DurablePatchDecision.update.value
-        or patch_payload.get("target_memory_id") != existing_item.memory_id
-        or patch_payload.get("result_status") != existing_item.status.value
-        or operation.logical_payload.result_status != existing_item.status.value
-        or patch_payload.get("expected_item_revision") != existing_item.item_revision
-        or patch_payload.get("expected_content_hash") != existing_item.content_hash
-        or sorted(patch_payload.get("evidence_ids") or []) != expected_evidence_ids
-        or patch_payload.get("mutation_metadata") != operation.logical_payload.mutation_metadata
-        or "belief_class" not in patch_payload
-        or "half_life_days" not in patch_payload
-    ):
-        raise MemoryFirestoreApplyError("belief backfill patch does not match its source memory")
+            raise MemoryFirestoreApplyError(f"user review may not change {field}")
 
 
 _DIRECT_USER_LEDGER_EVIDENCE_TYPES = {
@@ -720,10 +484,10 @@ def apply_long_term_patch_firestore(
     review_resolution: Optional[CanonicalReviewResolution] = None,
     required_source_item: Optional[MemoryItem] = None,
     ledger_reopen_receipt: Optional[MemoryLedgerReopenReceipt] = None,
-    trigger_feedback_receipt: Optional[JITTriggerFeedbackReceipt] = None,
-    memory_use_feedback: Optional[MemoryUseFeedback] = None,
     allow_ledger_migration: bool = False,
+    effect_source: ConversationEffectSource | None = None,
     _direct_user_authority: object | None = None,
+    single_transaction_attempt: bool = False,
     db_client: Any = db,
 ) -> ApplyResult:
     """Apply a memory Long-term patch through the Firestore transaction boundary.
@@ -733,22 +497,31 @@ def apply_long_term_patch_firestore(
     snapshots for control state, operation state, or evidence/source state.
     """
     require_canonical_intake_enabled()
-    transaction = db_client.transaction()
-    return _apply_long_term_patch_firestore_transaction(
-        transaction,
-        db_client,
-        uid,
-        operation_id,
-        patch_payload,
-        proposed_operation,
-        proposed_evidence,
-        review_resolution,
-        required_source_item,
-        ledger_reopen_receipt,
-        trigger_feedback_receipt,
-        memory_use_feedback,
-        allow_ledger_migration,
-        _direct_user_authority is _DIRECT_USER_WRITE_AUTHORITY,
+
+    def apply(transaction: Any) -> ApplyResult:
+        return _apply_long_term_patch_firestore_transaction(
+            transaction,
+            db_client,
+            uid,
+            operation_id,
+            patch_payload,
+            proposed_operation,
+            proposed_evidence,
+            review_resolution,
+            required_source_item,
+            ledger_reopen_receipt,
+            allow_ledger_migration,
+            _direct_user_authority is _DIRECT_USER_WRITE_AUTHORITY,
+            effect_source,
+        )
+
+    if single_transaction_attempt:
+        return apply(transaction_with_safe_rollback(db_client.transaction(max_attempts=1)))
+    # The SDK retries Aborted only from commit. Two applies for one account can
+    # also lose the lock wait on a read inside the body, which needs a fresh
+    # transaction; the operation journal keeps the replay idempotent.
+    return run_with_transaction_contention_retry(
+        db_client.transaction, apply, operation_name="memory_apply_long_term_patch"
     )
 
 
@@ -762,9 +535,8 @@ def apply_direct_user_long_term_patch_firestore(
     review_resolution: Optional[CanonicalReviewResolution] = None,
     required_source_item: Optional[MemoryItem] = None,
     ledger_reopen_receipt: Optional[MemoryLedgerReopenReceipt] = None,
-    trigger_feedback_receipt: Optional[JITTriggerFeedbackReceipt] = None,
-    memory_use_feedback: Optional[MemoryUseFeedback] = None,
     allow_ledger_migration: bool = False,
+    single_transaction_attempt: bool = False,
     db_client: Any = db,
 ) -> ApplyResult:
     """Apply a mutation admitted only through the trusted user-facing adapter.
@@ -784,9 +556,8 @@ def apply_direct_user_long_term_patch_firestore(
         review_resolution=review_resolution,
         required_source_item=required_source_item,
         ledger_reopen_receipt=ledger_reopen_receipt,
-        trigger_feedback_receipt=trigger_feedback_receipt,
-        memory_use_feedback=memory_use_feedback,
         _direct_user_authority=_DIRECT_USER_WRITE_AUTHORITY,
+        single_transaction_attempt=single_transaction_attempt,
         db_client=db_client,
     )
 
@@ -807,6 +578,7 @@ def replace_conversation_source_firestore(
     writes: List[CanonicalApplyWrite],
     deletion_gate_token: str | None = None,
     require_deletion_gate: bool = True,
+    effect_source: ConversationEffectSource | None = None,
     db_client: Any = db,
 ) -> ConversationSourceReplacementResult:
     """Atomically replace every active item sourced from one conversation.
@@ -833,6 +605,7 @@ def replace_conversation_source_firestore(
         writes,
         deletion_gate_token,
         require_deletion_gate,
+        effect_source,
     )
 
 
@@ -1120,8 +893,6 @@ def _privacy_tombstoned_memory_item(
             "primary_capture_device": None,
             "corroboration_count": 0,
             "last_corroborated_at": None,
-            "half_life_days": None,
-            "belief_class": None,
             "confidence": None,
             "subject_entity_id": None,
             "predicate": None,
@@ -1155,7 +926,7 @@ def _privacy_tombstoned_memory_item(
     )
 
 
-@transactional
+@track_queue_transaction(transactional)
 def _tombstone_memory_items_firestore_transaction(
     transaction: Any,
     db_client: Any,
@@ -1681,6 +1452,21 @@ def _replacement_mutation_count(
     return count
 
 
+def privacy_epoch_commit_id(*, uid: str, control: MemoryControlState, deletion_gate_token: str) -> str:
+    """Next commit id under a held deletion gate, never derived from the erased content."""
+    return (
+        "commit_"
+        + deterministic_contract_id(
+            "memory-privacy-epoch",
+            {
+                "uid": uid,
+                "deletion_gate_token": deletion_gate_token,
+                "commit_sequence": control.commit_sequence + 1,
+            },
+        )[:32]
+    )
+
+
 def _empty_replacement_commit_id(
     *,
     uid: str,
@@ -1700,17 +1486,7 @@ def _empty_replacement_commit_id(
     retry forever.
     """
     if deletion_gate_token is not None:
-        return (
-            "commit_"
-            + deterministic_contract_id(
-                "memory-privacy-epoch",
-                {
-                    "uid": uid,
-                    "deletion_gate_token": deletion_gate_token,
-                    "commit_sequence": bumped_control.commit_sequence + 1,
-                },
-            )[:32]
-        )
+        return privacy_epoch_commit_id(uid=uid, control=bumped_control, deletion_gate_token=deletion_gate_token)
     if require_deletion_gate:
         raise ConversationSourceReplacementConflict(
             f"empty replacement requires privacy gate authority uid={uid} conversation_id={conversation_id}"
@@ -1718,7 +1494,7 @@ def _empty_replacement_commit_id(
     return bumped_control.next_commit_id(replacement_operation.operation_id)
 
 
-@transactional
+@track_queue_transaction(transactional)
 def _replace_conversation_source_firestore_transaction(
     transaction: Any,
     db_client: Any,
@@ -1733,8 +1509,14 @@ def _replace_conversation_source_firestore_transaction(
     writes: List[CanonicalApplyWrite],
     deletion_gate_token: str | None,
     require_deletion_gate: bool,
+    effect_source: ConversationEffectSource | None = None,
 ) -> ConversationSourceReplacementResult:
     collections = MemoryCollections(uid=uid)
+    if effect_source is not None:
+        if effect_source.conversation_id != conversation_id:
+            raise ValueError("replacement effect source must match the conversation")
+        require_active_account(transaction, db_client, uid)
+        effect_source.validate(transaction, db_client, uid)
     if writes or not require_deletion_gate:
         assert_no_destructive_operation_transaction(transaction, db_client, uid=uid)
     else:
@@ -2239,47 +2021,7 @@ def _replace_conversation_source_firestore_transaction(
     )
 
 
-def atomic_bump_source_generation(uid: str, *, db_client: Any) -> MemoryControlState:
-    """Atomically advance canonical apply ``source_generation`` (Q7 reprocess)."""
-    transaction = db_client.transaction()
-    return _atomic_bump_source_generation_transaction(transaction, db_client, uid)
-
-
-@transactional
-def _atomic_bump_source_generation_transaction(
-    transaction: Any,
-    db_client: Any,
-    uid: str,
-) -> MemoryControlState:
-    now = datetime.now(timezone.utc)
-    collections = MemoryCollections(uid=uid)
-    control_ref = db_client.document(collections.memory_apply_control_state)
-    snapshot = control_ref.get(transaction=transaction)
-    if not getattr(snapshot, "exists", False):
-        control = MemoryControlState(
-            uid=uid,
-            head_commit_id="head0",
-            account_generation=1,
-            source_generation=1,
-            updated_at=now,
-        )
-    else:
-        control = parse_snapshot_strict(MemoryControlState, snapshot, payload_from_snapshot=_typed_doc)
-    try:
-        require_writer_admitted(control, MemoryWriterClass.compatibility)
-    except WriterAdmissionError as exc:
-        raise MemoryFirestoreApplyError(str(exc)) from exc
-    bumped = control.model_copy(
-        update={
-            "source_generation": control.source_generation + 1,
-            "updated_at": now,
-        }
-    )
-    transaction.set(control_ref, firestore_data(bumped))
-    return bumped
-
-
-@transactional
+@track_queue_transaction(transactional)
 def _apply_long_term_patch_firestore_transaction(
     transaction: Any,
     db_client: Any,
@@ -2291,16 +2033,17 @@ def _apply_long_term_patch_firestore_transaction(
     review_resolution: Optional[CanonicalReviewResolution],
     required_source_item: Optional[MemoryItem],
     ledger_reopen_receipt: Optional[MemoryLedgerReopenReceipt],
-    trigger_feedback_receipt: Optional[JITTriggerFeedbackReceipt],
-    memory_use_feedback: Optional[MemoryUseFeedback],
     allow_ledger_migration: bool = False,
     direct_user_authorized: bool = False,
+    effect_source: ConversationEffectSource | None = None,
 ) -> ApplyResult:
     collections = MemoryCollections(uid=uid)
     # Canonical writes and destructive privacy cleanup share the same
     # account-wide fence.  Without this transactional read, a delayed legacy
     # review acceptance could recreate content after a tombstone committed but
     # before its required review/correction scrub completed.
+    assert_dream_effect_active(uid, transaction)
+    assert_required_intake_sources_current(uid, transaction, db_client)
     assert_no_destructive_operation_transaction(transaction, db_client, uid=uid)
     # The deletion authority must be part of this very transaction, not only a
     # best-effort preflight.  Otherwise a wipe can race a canonical apply and
@@ -2316,71 +2059,8 @@ def _apply_long_term_patch_firestore_transaction(
     )
     if account_deletion_blocks_access(deletion_status):
         raise MemoryFirestoreApplyError("canonical apply blocked by account deletion fence")
-    feedback_receipt_ref = None
-    existing_feedback_receipt = None
-    feedback_event_ref = None
-    feedback_event_receipt = None
-    memory_use_feedback_event_ref = None
-    existing_memory_use_feedback_event = None
-    expected_memory_use_feedback_event = None
-    if memory_use_feedback is not None:
-        if not direct_user_authorized:
-            raise MemoryFirestoreApplyError("memory-use feedback requires direct user authority")
-        if memory_use_feedback.uid != uid:
-            raise MemoryFirestoreApplyError("memory-use feedback owner mismatch")
-        expected_memory_use_feedback_event = _memory_use_feedback_event(memory_use_feedback)
-        memory_use_feedback_event_ref = db_client.collection(_MEMORY_USE_FEEDBACK_EVENTS_COLLECTION).document(
-            expected_memory_use_feedback_event.id
-        )
-        memory_use_feedback_snapshot = memory_use_feedback_event_ref.get(transaction=transaction)
-        if getattr(memory_use_feedback_snapshot, "exists", False):
-            existing_memory_use_feedback_event = parse_snapshot_strict(
-                FeedbackEvent,
-                memory_use_feedback_snapshot,
-                payload_from_snapshot=_typed_doc,
-            )
-            _validate_memory_use_feedback_event(
-                existing_memory_use_feedback_event,
-                expected_memory_use_feedback_event,
-            )
-    if trigger_feedback_receipt is not None:
-        if trigger_feedback_receipt.uid != uid:
-            raise MemoryFirestoreApplyError("trigger feedback receipt owner mismatch")
-        feedback_receipt_ref = db_client.document(
-            f"{MemoryCollections(uid=uid).jit_trigger_feedback}/{trigger_feedback_receipt.feedback_id}"
-        )
-        feedback_snapshot = feedback_receipt_ref.get(transaction=transaction)
-        if getattr(feedback_snapshot, "exists", False):
-            existing_feedback_receipt = parse_snapshot_strict(
-                JITTriggerFeedbackReceipt,
-                feedback_snapshot,
-                payload_from_snapshot=_typed_doc,
-            )
-            if existing_feedback_receipt.request_hash != trigger_feedback_receipt.request_hash:
-                raise MemoryFirestoreApplyError("trigger feedback id was reused with a different payload")
-        feedback_event_ref = db_client.document(
-            f"{collections.jit_proactivity_events}/{trigger_feedback_receipt.event_id}"
-        )
-        feedback_event_snapshot = feedback_event_ref.get(transaction=transaction)
-        if not getattr(feedback_event_snapshot, "exists", False):
-            raise MemoryFirestoreApplyError("trigger feedback event receipt is unavailable")
-        feedback_event_receipt = parse_snapshot_strict(
-            JITProactivityEventReceipt,
-            feedback_event_snapshot,
-            payload_from_snapshot=_typed_doc,
-        )
-        if (
-            feedback_event_receipt.uid != uid
-            or feedback_event_receipt.operation != "planned_notification"
-            or feedback_event_receipt.account_generation != trigger_feedback_receipt.account_generation
-            or feedback_event_receipt.trigger_memory_id != trigger_feedback_receipt.trigger_memory_id
-            or feedback_event_receipt.trigger_revision != trigger_feedback_receipt.expected_trigger_revision
-            or (
-                feedback_event_receipt.feedback_id is not None
-                and feedback_event_receipt.feedback_id != trigger_feedback_receipt.feedback_id
-            )
-        ):
-            raise MemoryFirestoreApplyError("trigger feedback event authority fence is stale or invalid")
+    if effect_source is not None:
+        effect_source.validate(transaction, db_client, uid)
     review_item = _read_canonical_review_resolution(
         transaction=transaction,
         db_client=db_client,
@@ -2413,30 +2093,6 @@ def _apply_long_term_patch_firestore_transaction(
         raise MemoryFirestoreApplyError("operation_id does not match requested operation document")
     source_packet_id = operation.source_packet_id or ""
 
-    if memory_use_feedback is not None and existing_memory_use_feedback_event is not None:
-        target_memory_id = operation.logical_payload.target_memory_id or operation.target_memory_id
-        if (
-            operation.operation_type not in {MemoryOperationType.user_mutation, MemoryOperationType.ledger_mutation}
-            or operation.logical_payload.decision != DurablePatchDecision.update.value
-            or target_memory_id != memory_use_feedback.target_memory_id
-        ):
-            raise MemoryFirestoreApplyError("memory-use feedback target authority is stale or invalid")
-        current_item = _read_authoritative_target_item(
-            db_client=db_client,
-            transaction=transaction,
-            collections=collections,
-            operation=operation,
-        )
-        if current_item is None or current_item.uid != uid or current_item.status != MemoryItemStatus.active:
-            raise MemoryFirestoreApplyError("memory-use feedback target is unavailable")
-        replay_operation = operation.model_copy(update={"status": MemoryOperationStatus.skipped_idempotent})
-        return ApplyResult(
-            status=ApplyStatus.idempotent_skip,
-            control_state=control_state,
-            operation=replay_operation,
-            memory_items=[current_item],
-        )
-
     committed_replay = apply_long_term_patch_transaction(
         control_state=control_state,
         operation=operation,
@@ -2449,10 +2105,6 @@ def _apply_long_term_patch_firestore_transaction(
                 "canonical review operation was already committed without its projection",
                 review_item=review_item,
             )
-        if trigger_feedback_receipt is not None and existing_feedback_receipt is None:
-            raise MemoryFirestoreApplyError("committed trigger feedback is missing its receipt")
-        if memory_use_feedback is not None and existing_memory_use_feedback_event is None:
-            raise MemoryFirestoreApplyError("committed memory-use operation is missing its feedback receipt")
         return committed_replay
     if committed_replay.status == ApplyStatus.payload_mismatch:
         return committed_replay
@@ -2551,14 +2203,6 @@ def _apply_long_term_patch_firestore_transaction(
     )
     if existing_item is not None:
         authoritative_payload["existing_item"] = existing_item.model_dump(mode="python")
-    _validate_belief_backfill_patch(
-        uid=uid,
-        operation=operation,
-        patch_payload=patch_payload,
-        existing_item=existing_item,
-        required_source_item=required_source_item,
-        direct_user_authorized=direct_user_authorized,
-    )
     if existing_item is not None:
         _validate_direct_user_review_patch(
             uid=uid,
@@ -2567,43 +2211,6 @@ def _apply_long_term_patch_firestore_transaction(
             existing_item=existing_item,
             direct_user_authorized=direct_user_authorized,
         )
-    if memory_use_feedback is not None:
-        if existing_item is None:
-            raise MemoryFirestoreApplyError("memory-use feedback target is unavailable")
-        _validate_memory_use_patch(
-            uid=uid,
-            feedback=memory_use_feedback,
-            operation=operation,
-            patch_payload=patch_payload,
-            existing_item=existing_item,
-        )
-    if trigger_feedback_receipt is not None:
-        if existing_feedback_receipt is not None:
-            raise MemoryFirestoreApplyError("trigger feedback receipt exists without a committed replay")
-        if (
-            not direct_user_authorized
-            or existing_item is None
-            or existing_item.uid != uid
-            or existing_item.kind != MemoryKind.trigger
-            or existing_item.ledger_schema_version != "knowledge_ledger.v1"
-            or existing_item.account_generation != trigger_feedback_receipt.account_generation
-            or control_state.account_generation != trigger_feedback_receipt.account_generation
-            or existing_item.memory_id != trigger_feedback_receipt.trigger_memory_id
-            or existing_item.item_revision != trigger_feedback_receipt.expected_trigger_revision
-            or operation.target_memory_id != trigger_feedback_receipt.trigger_memory_id
-            or not source_packet_id.startswith(
-                f"user_mutation:jit_trigger_feedback:{trigger_feedback_receipt.feedback_id}:"
-            )
-        ):
-            raise MemoryFirestoreApplyError("trigger feedback authority fence is stale or invalid")
-        feedback_arguments = patch_payload.get("arguments")
-        if (
-            not isinstance(feedback_arguments, dict)
-            or "jit_trigger_feedback" not in feedback_arguments
-            or {key: value for key, value in feedback_arguments.items() if key != "jit_trigger_feedback"}
-            != {key: value for key, value in existing_item.arguments.items() if key != "jit_trigger_feedback"}
-        ):
-            raise MemoryFirestoreApplyError("trigger feedback may only update its bounded argument state")
     if allow_ledger_migration:
         migration_prefix = source_packet_id.startswith(
             ("user_mutation:knowledge_ledger_migration:", "user_mutation:legacy_short_term_adjudication:")
@@ -2626,12 +2233,7 @@ def _apply_long_term_patch_firestore_transaction(
             )
         writer_class = MemoryWriterClass.ledger
     elif operation.operation_type != MemoryOperationType.deletion:
-        allowed_direct_user_fields = _DIRECT_USER_MUTATION_PATCH_FIELDS
-        if trigger_feedback_receipt is not None or memory_use_feedback is not None:
-            allowed_direct_user_fields = allowed_direct_user_fields | {"curation_weight"}
-        if direct_user_authorized and _direct_user_review_value(source_packet_id) is not None:
-            allowed_direct_user_fields = allowed_direct_user_fields | _DIRECT_USER_REVIEW_EXTRA_FIELDS
-        invalid_direct_user_fields = set(patch_payload) - allowed_direct_user_fields
+        invalid_direct_user_fields = set(patch_payload) - _DIRECT_USER_MUTATION_PATCH_FIELDS
         direct_user_update = (
             direct_user_authorized
             and existing_item is not None
@@ -2704,7 +2306,7 @@ def _apply_long_term_patch_firestore_transaction(
             mutation_target = review_resolution.mutation_target_memory_id
             if (
                 existing_item is None
-                or not mutation_target
+                or not is_review_target(review_item or {}, mutation_target)
                 or operation.target_memory_id != mutation_target
                 or existing_item.memory_id != mutation_target
                 or operation.logical_payload.decision != DurablePatchDecision.update.value
@@ -2733,10 +2335,6 @@ def _apply_long_term_patch_firestore_transaction(
         control_state=control_state,
         operation=operation,
         patch_payload=authoritative_payload,
-        # Owner memory-use feedback is the other bounded case where an
-        # existing Long-term row may receive an additive argument update. The
-        # store validates this envelope before reaching the pure apply model.
-        allow_trigger_feedback_arguments=(trigger_feedback_receipt is not None or memory_use_feedback is not None),
     )
     # Validate the authoritative source before reporting a row-id collision so
     # a delayed replay from deleted evidence remains fail-closed as
@@ -2784,18 +2382,6 @@ def _apply_long_term_patch_firestore_transaction(
         operation_ref=operation_ref,
         result=result,
     )
-    if result.status == ApplyStatus.committed and memory_use_feedback is not None:
-        if (
-            memory_use_feedback_event_ref is None
-            or expected_memory_use_feedback_event is None
-            or len(result.memory_items) != 1
-            or result.memory_items[0].memory_id != memory_use_feedback.target_memory_id
-        ):
-            raise MemoryFirestoreApplyError("memory-use feedback did not update exactly one memory")
-        transaction.set(
-            memory_use_feedback_event_ref,
-            firestore_data(expected_memory_use_feedback_event),
-        )
     if result.status == ApplyStatus.committed:
         _write_canonical_review_resolution(
             transaction=transaction,
@@ -2813,182 +2399,7 @@ def _apply_long_term_patch_firestore_transaction(
             if replacement.memory_id != ledger_reopen_receipt.replacement_memory_id:
                 raise MemoryFirestoreApplyError("standalone ledger reopen replacement identity mismatch")
             transaction.set(reopen_receipt_ref, firestore_data(ledger_reopen_receipt))
-        if trigger_feedback_receipt is not None:
-            if (
-                feedback_receipt_ref is None
-                or feedback_event_ref is None
-                or feedback_event_receipt is None
-                or len(result.memory_items) != 1
-            ):
-                raise MemoryFirestoreApplyError("trigger feedback did not update exactly one trigger")
-            applied_item = result.memory_items[0]
-            transaction.set(
-                feedback_receipt_ref,
-                firestore_data(
-                    trigger_feedback_receipt.model_copy(update={"applied_trigger_revision": applied_item.item_revision})
-                ),
-            )
-            transaction.set(
-                feedback_event_ref,
-                firestore_data(
-                    feedback_event_receipt.model_copy(update={"feedback_id": trigger_feedback_receipt.feedback_id})
-                ),
-            )
     return result
-
-
-@transactional
-def _read_trigger_feedback_replay_transaction(
-    transaction: Any,
-    db_client: Any,
-    uid: str,
-    feedback_id: str,
-    request_hash: str,
-) -> Optional[Tuple[MemoryItem, JITTriggerFeedbackReceipt]]:
-    collections = MemoryCollections(uid=uid)
-    deletion_ref = db_client.document(f"account_deletions/{uid}")
-    deletion_snapshot = deletion_ref.get(transaction=transaction)
-    deletion_payload = deletion_snapshot.to_dict() if getattr(deletion_snapshot, "exists", False) else {}
-    deletion_status = normalize_account_deletion_status(
-        marker_exists=bool(getattr(deletion_snapshot, "exists", False)),
-        raw_status=deletion_payload.get("wipe_status") if isinstance(deletion_payload, dict) else None,
-    )
-    if account_deletion_blocks_access(deletion_status):
-        raise MemoryFirestoreApplyError("trigger feedback replay blocked by account deletion fence")
-    control = read_model(
-        ref=db_client.document(collections.memory_apply_control_state),
-        transaction=transaction,
-        model=MemoryControlState,
-        label="memory control state",
-    )
-    receipt_ref = db_client.document(f"{collections.jit_trigger_feedback}/{feedback_id}")
-    receipt_snapshot = receipt_ref.get(transaction=transaction)
-    if not getattr(receipt_snapshot, "exists", False):
-        return None
-    receipt = parse_snapshot_strict(
-        JITTriggerFeedbackReceipt,
-        receipt_snapshot,
-        payload_from_snapshot=_typed_doc,
-    )
-    if receipt.uid != uid or receipt.request_hash != request_hash:
-        raise MemoryFirestoreApplyError("trigger feedback id was reused with a different payload")
-    if receipt.account_generation != control.account_generation or receipt.applied_trigger_revision is None:
-        raise MemoryFirestoreApplyError("trigger feedback replay generation is stale")
-    event = read_model(
-        ref=db_client.document(f"{collections.jit_proactivity_events}/{receipt.event_id}"),
-        transaction=transaction,
-        model=JITProactivityEventReceipt,
-        label="JIT proactivity event receipt",
-    )
-    if (
-        event.uid != uid
-        or event.account_generation != receipt.account_generation
-        or event.trigger_memory_id != receipt.trigger_memory_id
-        or event.trigger_revision != receipt.expected_trigger_revision
-        or event.feedback_id != receipt.feedback_id
-    ):
-        raise MemoryFirestoreApplyError("trigger feedback replay event authority is stale")
-    item = read_model(
-        ref=db_client.document(f"{collections.memory_items}/{receipt.trigger_memory_id}"),
-        transaction=transaction,
-        model=MemoryItem,
-        label="trigger feedback target",
-    )
-    if (
-        item.uid != uid
-        or item.account_generation != receipt.account_generation
-        or item.item_revision < receipt.applied_trigger_revision
-        or item.kind != MemoryKind.trigger
-    ):
-        raise MemoryFirestoreApplyError("trigger feedback replay target authority is stale")
-    return item, receipt
-
-
-def read_trigger_feedback_replay_firestore(
-    uid: str,
-    *,
-    feedback_id: str,
-    request_hash: str,
-    db_client: Any = None,
-) -> Optional[Tuple[MemoryItem, JITTriggerFeedbackReceipt]]:
-    client = db_client or db
-    transaction = client.transaction()
-    return _read_trigger_feedback_replay_transaction(
-        transaction,
-        client,
-        uid,
-        feedback_id,
-        request_hash,
-    )
-
-
-@transactional
-def _read_memory_use_feedback_replay_transaction(
-    transaction: Any,
-    db_client: Any,
-    uid: str,
-    feedback: MemoryUseFeedback,
-) -> Optional[MemoryItem]:
-    """Read a memory-use receipt and current item under one read-only fence."""
-
-    assert_no_destructive_operation_transaction(transaction, db_client, uid=uid)
-    deletion_ref = db_client.document(f"account_deletions/{uid}")
-    deletion_snapshot = deletion_ref.get(transaction=transaction)
-    deletion_payload = deletion_snapshot.to_dict() if getattr(deletion_snapshot, "exists", False) else {}
-    deletion_status = normalize_account_deletion_status(
-        marker_exists=bool(getattr(deletion_snapshot, "exists", False)),
-        raw_status=deletion_payload.get("wipe_status") if isinstance(deletion_payload, dict) else None,
-    )
-    if account_deletion_blocks_access(deletion_status):
-        raise MemoryFirestoreApplyError("memory-use feedback replay blocked by account deletion fence")
-    if feedback.uid != uid:
-        raise MemoryFirestoreApplyError("memory-use feedback owner mismatch")
-    control = read_model(
-        ref=db_client.document(MemoryCollections(uid=uid).memory_apply_control_state),
-        transaction=transaction,
-        model=MemoryControlState,
-        label="memory control state",
-    )
-    expected_event = _memory_use_feedback_event(feedback)
-    event_ref = db_client.collection(_MEMORY_USE_FEEDBACK_EVENTS_COLLECTION).document(expected_event.id)
-    event_snapshot = event_ref.get(transaction=transaction)
-    if not getattr(event_snapshot, "exists", False):
-        return None
-    existing_event = parse_snapshot_strict(FeedbackEvent, event_snapshot, payload_from_snapshot=_typed_doc)
-    _validate_memory_use_feedback_event(existing_event, expected_event)
-
-    item_ref = db_client.document(f"{MemoryCollections(uid=uid).memory_items}/{feedback.target_memory_id}")
-    item_snapshot = item_ref.get(transaction=transaction)
-    if not getattr(item_snapshot, "exists", False):
-        raise MemoryFirestoreApplyError("memory-use feedback replay target is missing")
-    item = parse_snapshot_strict(MemoryItem, item_snapshot, payload_from_snapshot=_typed_doc)
-    if (
-        item.uid != uid
-        or item.memory_id != feedback.target_memory_id
-        or item.status != MemoryItemStatus.active
-        or item.account_generation != control.account_generation
-    ):
-        raise MemoryFirestoreApplyError("memory-use feedback replay target is unavailable")
-    return item
-
-
-def read_memory_use_feedback_replay(
-    uid: str,
-    feedback: MemoryUseFeedback,
-    *,
-    db_client: Any = None,
-) -> Optional[MemoryItem]:
-    """Return the current item for a durable owner-use retry, if recorded.
-
-    A missing receipt returns ``None`` so the caller can build the first
-    mutation.  An existing receipt is validated against owner, target, and
-    action before the current item is returned.  The deletion fence is read in
-    the same transaction to prevent a stale retry from crossing a wipe.
-    """
-
-    client = db_client if db_client is not None else db
-    transaction = client.transaction()
-    return _read_memory_use_feedback_replay_transaction(transaction, client, uid, feedback)
 
 
 def _evidence_identity_payload(evidence: MemoryEvidence) -> Dict[str, Any]:
@@ -3261,6 +2672,7 @@ def write_apply_result(
             )
             review_ref = db_client.document(f"{collections.memory_review_queue}/{review_item['review_id']}")
             transaction.set(review_ref, firestore_data(review_item))
+    stage_queue_rows(transaction, 'memory_outbox', 'in', len(result.outbox_events))
     for event in result.outbox_events:
         event_ref = db_client.document(f"{collections.memory_outbox}/{event.event_id}")
         transaction.set(event_ref, firestore_data(event))
@@ -3444,7 +2856,6 @@ __all__ = [
     "MissingMemoryDocument",
     "MemoryFirestoreApplyError",
     "apply_long_term_patch_firestore",
-    "atomic_bump_source_generation",
     "cleanup_expired_memory_deletion_receipts",
     "privacy_deletion_receipt_id",
     "replace_conversation_source_firestore",

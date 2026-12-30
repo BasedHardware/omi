@@ -78,7 +78,9 @@ In normal operation, the browser signs in with Firebase Google or email
 authentication. The client and every protected route require the user UID to
 exist at `adminData/{uid}` in Firestore. Server route handlers verify the
 Firebase ID token with the Firebase Admin SDK; they do not trust the
-client-side check alone.
+client-side check alone. Each route then requires a scope from the member's
+role (`requireScope`); roles, the legacy full-access default and the agent
+proposal API are in [`docs/team-access.md`](docs/team-access.md).
 
 For local work, permissions break down as follows:
 
@@ -101,7 +103,9 @@ For local work, permissions break down as follows:
 ## Delivery path and current gaps
 
 `.github/workflows/gcp_admin.yml` deploys changes under `web/admin/` on pushes
-to `main` or `development`. It builds the Docker image from this directory,
+to `development`. For production, manually dispatch the workflow from `main`
+with the `prod` environment and follow its approval gate. The workflow builds
+the Docker image from this directory,
 bakes public `NEXT_PUBLIC_*` values into the image, injects server secrets at
 Cloud Run runtime, and shifts 100% of traffic to the new revision. The
 repository does not define a pull-request preview deployment, local Firebase

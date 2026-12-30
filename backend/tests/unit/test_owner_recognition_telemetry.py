@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from routers import conversations as conversations_router
 import routers.listen.speakers as speakers_mod
 from routers.listen import speaker_audio
 import utils.conversations.process_conversation as process_conversation_mod
@@ -259,18 +260,20 @@ def test_surface_uses_source_and_scopes():
 
 def test_process_conversation_observes_every_successful_persist():
     text = (BACKEND / 'utils' / 'conversations' / 'process_conversation.py').read_text()
-    body = text[text.index('def process_conversation(') :]
-    assert body.count('_observe_owner_recognition_completion(') == 2
-    report = body[body.index('def report_persistence(') : body.index('is_initial_creation')]
-    assert 'if current and completed is not None:' in report
-    assert '_observe_owner_recognition_completion(completed)' in report
-    fence = body.index('if not persisted:')
-    assert body.index('report_persistence(persisted, completed=conversation)') < fence
     process = next(
         node
         for node in ast.parse(text).body
-        if isinstance(node, ast.FunctionDef) and node.name == 'process_conversation'
+        if isinstance(node, ast.FunctionDef) and node.name == '_process_conversation_steps'
     )
+    body = ast.get_source_segment(text, process)
+    assert body is not None
+    assert body.count('_observe_owner_recognition_completion(') == 2
+    report = body[body.index('def report_persistence(') : body.index('is_initial_creation')]
+    # Backfilled v3 rows skip owner-recognition telemetry (legacy processing observed them); recovery keeps it.
+    assert 'if current and completed is not None and not v3_backfilled:' in report
+    assert '_observe_owner_recognition_completion(completed)' in report
+    fence = body.index('if not persisted:')
+    assert body.index('report_persistence(persisted, completed=conversation)') < fence
     fence_node = next(
         node
         for node in process.body
@@ -283,12 +286,6 @@ def test_process_conversation_observes_every_successful_persist():
     assert isinstance(fence_node.body[-1], ast.Return)
     assert isinstance(fence_node.body[-1].value, ast.Name)
     assert fence_node.body[-1].value.id == 'conversation'
-    for marker in (
-        'report_persistence(\n                persisted,',
-        'if plan.mode == \'store_projection\'',
-        'eager_basic_deny',
-    ):
-        assert marker in body
     assert 'prior_completed' not in body
 
 
@@ -526,6 +523,14 @@ def test_owner_identified_share_alert_is_in_both_exports():
     assert rule['noDataState'] == 'OK'
     assert rule['for'] == '2h'
     assert len(rule['uid']) <= 40
+    # GMP, approved by David on 2026-12-03 despite the 5 % per-point value gate: fire/no-fire matched
+    # at 289/289 shadow points with wide margins (omi-workspace data/run-2026-12-03-core-features-dashboard/alert-shadow/).
+    queries = [node for node in rule['data'] if node['model'].get('expr')]
+    assert [node['refId'] for node in queries] == ['A', 'B', 'C']
+    for node in queries:
+        assert node['datasourceUid'] == 'gmp-cloud-run'
+        assert node['model']['datasource'] == {'type': 'prometheus', 'uid': 'gmp-cloud-run'}
+        assert 'job=~"prod-omi-pusher-bulk|omi-cloud-run-application-metrics"' in node['model']['expr']
     expressions = ' '.join(node['model'].get('expr', '') for node in rule['data'])
     assert 'omi_owner_recognition_conversations_total' in expressions
     assert 'surface=~"live|sync"' in expressions
@@ -580,7 +585,7 @@ def _sync_incoming(key: str, timestamp: int, segment: dict) -> dict:
 def _wire_sync_store(monkeypatch, store):
     from database import conversations as conversations_db
     from utils.conversations import lifecycle
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     assign = conversations_db.assign_sync_conversation
     monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda *args, **kwargs: None)
@@ -600,7 +605,7 @@ def _wire_sync_store(monkeypatch, store):
         return pipeline.conversations_db.prepare_conversation_for_read(deepcopy(plain), uid)
 
     monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', _get)
-    monkeypatch.setattr(pipeline.lifecycle_service, 'discard_by_relevance', lambda *args, **kwargs: True)
+    monkeypatch.setattr(pipeline.lifecycle_service, 'rule_discard_outcome', lambda *args, **kwargs: 'discarded')
     return lifecycle, pipeline
 
 
@@ -645,7 +650,6 @@ def _stub_sync_enrichment(monkeypatch, store):
 
     monkeypatch.setattr(module.conversations_db, 'update_conversation', _update)
     monkeypatch.setattr(module.users_db, 'get_user_speaker_embedding', lambda _uid: [0.2, 0.3])
-    monkeypatch.setattr(module, 'is_trial_paywalled', lambda *args, **kwargs: False)
 
 
 def test_sync_intake_then_first_enrichment_counts_once(monkeypatch):
@@ -676,6 +680,8 @@ def test_sync_intake_then_first_enrichment_counts_once(monkeypatch):
 
 
 def test_promoted_sync_fragment_counts_once(monkeypatch):
+    # The promotion metric covers the legacy fragment-discard rollback.
+    monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')
     store = StrictFirestore()
     lifecycle, pipeline = _wire_sync_store(monkeypatch, store)
     _stub_sync_enrichment(monkeypatch, store)
@@ -739,58 +745,15 @@ def _desktop_projection() -> ClientProcessing:
 
 
 def _stub_desktop_terminal(monkeypatch):
+    from utils.conversations import relevance_io
+
+    # Owner-recognition witnesses use synthetic captures, without episode I/O.
+    monkeypatch.setattr(relevance_io, 'occasion_retention', lambda *args, **kwargs: None)
     module = process_conversation_mod
-    monkeypatch.setattr(module, 'is_trial_paywalled', lambda *args, **kwargs: False)
     monkeypatch.setattr(module, 'link_duplicate_captures', lambda *args, **kwargs: None)
     monkeypatch.setattr(module.lifecycle_service, 'create_completed_conversation', lambda *args, **kwargs: True)
     monkeypatch.setattr(module.lifecycle_service, 'persist_processed_conversation', lambda *args, **kwargs: True)
     monkeypatch.setattr(module.users_db, 'get_user_speaker_embedding', lambda _uid: [0.2])
-
-
-@pytest.mark.parametrize('mode', ['store_projection', 'deterministic_minimum', 'eager_denial'])
-def test_desktop_terminal_paths_count_once(monkeypatch, mode):
-    module = process_conversation_mod
-    _stub_desktop_terminal(monkeypatch)
-    before = _count(
-        OWNER_RECOGNITION_CONVERSATIONS,
-        surface='desktop',
-        source='desktop',
-        outcome='single_speaker_all_owner',
-    )
-    if mode == 'eager_denial':
-        monkeypatch.setattr(module, 'free_tier_local_processing_enabled', lambda uid: False)
-        monkeypatch.setattr(module, 'basic_plan_gate_eager_extraction_enabled', lambda: True)
-        monkeypatch.setattr(
-            module,
-            '_flag_off_identified_basic_deny',
-            lambda *args, **kwargs: module.FreeTierProcessingPlan(
-                mode='deterministic_minimum', reason='basic_not_entitled', decision=None
-            ),
-        )
-        stored = module.process_conversation('uid', 'en', _desktop_capture(), trigger=ProcessingTrigger.FIRST_OPEN)
-    else:
-        monkeypatch.setattr(module, 'free_tier_local_processing_enabled', lambda uid: True)
-        monkeypatch.setattr(
-            module,
-            'resolve_free_tier_processing_plan',
-            lambda **kwargs: module.FreeTierProcessingPlan(mode=mode, reason='basic_not_entitled', decision=None),
-        )
-        stored = module.process_conversation(
-            'uid',
-            'en',
-            _desktop_capture(),
-            client_projection=_desktop_projection() if mode == 'store_projection' else None,
-        )
-    assert stored.status == ConversationStatus.completed
-    assert _count(
-        OWNER_RECOGNITION_CONVERSATIONS,
-        surface='desktop',
-        source='desktop',
-        outcome='single_speaker_all_owner',
-    ) == pytest.approx(before + 1)
-    total = _conversation_total()
-    module.process_conversation('uid', 'en', stored, trigger=ProcessingTrigger.USER_REPROCESS)
-    assert _conversation_total() == pytest.approx(total)
 
 
 def _stub_completed_reprocess(monkeypatch):
@@ -808,18 +771,31 @@ def _stub_completed_reprocess(monkeypatch):
     monkeypatch.setattr(module, '_save_action_items', lambda *args, **kwargs: None)
     monkeypatch.setattr(module, 'submit_with_context', lambda *args, **kwargs: None)
     monkeypatch.setattr(module, 'record_usage', lambda *args, **kwargs: None)
-    monkeypatch.setattr(module, 'conversation_apps_opt_in_only', lambda: False)
     monkeypatch.setattr(module.conversations_db, 'update_conversation', MagicMock())
 
 
-def test_deferred_desktop_projection_counts_on_first_completed_reprocess(monkeypatch):
+@pytest.mark.parametrize(
+    ('switch_value', 'intake_status'),
+    [('on', ConversationStatus.completed), (None, ConversationStatus.processing)],
+)
+def test_deferred_desktop_projection_counts_on_first_completed_reprocess(monkeypatch, switch_value, intake_status):
     module = process_conversation_mod
+    if switch_value is None:
+        monkeypatch.delenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', raising=False)
+    else:
+        monkeypatch.setenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', switch_value)
     _stub_desktop_terminal(monkeypatch)
     _stub_completed_reprocess(monkeypatch)
-    monkeypatch.setattr(module, 'free_tier_local_processing_enabled', lambda uid: False)
     monkeypatch.setattr(module, 'should_defer_desktop_processing', lambda uid: True)
-    monkeypatch.setattr(module, 'basic_plan_gate_eager_extraction_enabled', lambda: False)
     monkeypatch.setattr(module.lifecycle_service, 'create_processing_conversation', lambda *args, **kwargs: True)
+    persisted_row = {}
+
+    def persist_row(_uid, payload):
+        persisted_row.update(deepcopy(payload))
+        return True
+
+    persist = MagicMock(return_value=False)
+    monkeypatch.setattr(module.lifecycle_service, 'persist_processed_conversation', persist)
     before = _conversation_total()
     deferred = module.process_conversation(
         'uid',
@@ -827,7 +803,7 @@ def test_deferred_desktop_projection_counts_on_first_completed_reprocess(monkeyp
         _desktop_capture(),
         client_projection=_desktop_projection(),
     )
-    assert deferred.status == ConversationStatus.processing
+    assert deferred.status == intake_status
     assert deferred.deferred is True
     assert deferred.client_processing is not None
     assert deferred.processing_state is None
@@ -841,24 +817,38 @@ def test_deferred_desktop_projection_counts_on_first_completed_reprocess(monkeyp
         is False
     )
     assert _conversation_total() == pytest.approx(before)
+    persisted_row.update(deferred.model_dump())
+    refused = module.process_conversation(
+        'uid', 'en', deferred.model_copy(deep=True), trigger=ProcessingTrigger.USER_REPROCESS
+    )
+    assert refused.deferred is True
+    assert persisted_row['deferred'] is True
+    assert _conversation_total() == pytest.approx(before)
+    persist.side_effect = persist_row
     stored = module.process_conversation('uid', 'en', deferred, trigger=ProcessingTrigger.USER_REPROCESS)
     assert stored.status == ConversationStatus.completed
+    assert stored.deferred is False
+    assert persisted_row['deferred'] is False
     assert _conversation_total() == pytest.approx(before + 1)
     module.process_conversation('uid', 'en', stored, trigger=ProcessingTrigger.USER_REPROCESS)
     assert _conversation_total() == pytest.approx(before + 1)
+
+    claim = MagicMock()
+    monkeypatch.setattr(conversations_router, '_enrich_deferred_conversation', claim)
+    monkeypatch.setattr(conversations_router, '_get_valid_conversation_by_id', lambda *a, **k: deepcopy(persisted_row))
+    monkeypatch.setattr(conversations_router, 'live_recap_enabled', lambda _uid: False)
+    result = conversations_router.get_conversation_by_id(
+        stored.id, source=None, include_discarded=None, uid='uid', include_translations=False
+    )
+    assert result['status'] == ConversationStatus.completed
+    claim.assert_not_called()
 
 
 def test_observer_failure_cannot_skip_persistence_callbacks(monkeypatch):
     module = process_conversation_mod
     _stub_desktop_terminal(monkeypatch)
-    monkeypatch.setattr(module, 'free_tier_local_processing_enabled', lambda uid: True)
-    monkeypatch.setattr(
-        module,
-        'resolve_free_tier_processing_plan',
-        lambda **kwargs: module.FreeTierProcessingPlan(
-            mode='store_projection', reason='basic_not_entitled', decision=None
-        ),
-    )
+    _stub_completed_reprocess(monkeypatch)
+    monkeypatch.setattr(module, 'should_defer_desktop_processing', lambda uid: False)
 
     def _boom(*args, **kwargs):
         raise RuntimeError('emit failed')
@@ -880,6 +870,7 @@ def test_observer_failure_cannot_skip_persistence_callbacks(monkeypatch):
             'en',
             _desktop_capture(),
             client_projection=_desktop_projection(),
+            defer_derived_effects=True,
             persistence_observer=lambda current: seen.append(('persist', current)),
             derived_effects_disposition_observer=lambda disposition: seen.append(('disposition', disposition)),
         )
@@ -889,5 +880,5 @@ def test_observer_failure_cannot_skip_persistence_callbacks(monkeypatch):
     assert stored.status == ConversationStatus.completed
     assert seen == [
         ('persist', True),
-        ('disposition', module.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS),
+        ('disposition', module.DerivedEffectsDisposition.RUN),
     ]

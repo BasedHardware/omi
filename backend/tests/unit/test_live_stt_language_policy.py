@@ -6,6 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from config.stt_provider_policy import SONIOX_PROVIDER
+from tests.unit.fixtures.live_stt_registry import enabled_live_targets
+from utils.stt import language_policy
 from utils.stt import streaming as st
 from utils.stt.language_policy import (
     MAX_DETECTION_CHARS,
@@ -53,7 +55,7 @@ def test_english_only_learned_sessions_remain_english_only(monkeypatch):
     )
     assert classify_output('hello', profile, 'en') == ('in_profile', 'en')
     assert classify_output('hola', profile, 'es') == ('out_of_profile', 'es')
-    assert soniox_hints('multi', profile) == []
+    assert soniox_hints('multi', profile) == ['en']
 
 
 def test_hash_allocation_is_stable_and_dark_by_default(monkeypatch):
@@ -87,8 +89,6 @@ def test_out_of_scope_sessions_keep_the_existing_selection_and_hints(monkeypatch
 def test_hint_vocabulary_filters_each_code_and_preserves_identification(monkeypatch):
     profile = LiveLanguageProfile.create('mt', multi=True, uid='u')
     assert soniox_hints('multi', profile) == ['en']
-    monkeypatch.setenv('STT_MULTI_LANGUAGE_HINTS', 'false')
-    assert soniox_hints('multi', profile) == []
 
 
 def test_soniox_hints_expand_equivalents_with_deduplication_and_cap():
@@ -163,7 +163,7 @@ def test_english_primary_uses_learned_non_en_arm_and_flag_off(monkeypatch):
         'na',
         'declared',
     )
-    assert soniox_hints('multi', declared) == []
+    assert soniox_hints('multi', declared) == ['en']
 
 
 @pytest.mark.parametrize('configured_order', ['true', 'false'])
@@ -194,8 +194,6 @@ def test_hintable_arm_prefers_soniox_but_respects_exclude_key_and_breaker(monkey
 
 
 def test_hintable_arm_respects_provider_enablement(monkeypatch):
-    from utils.stt import language_policy
-
     monkeypatch.setenv('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', '100')
     monkeypatch.setenv('SONIOX_API_KEY', 'local-test-key')
     monkeypatch.setattr(st, 'stt_service_models', ['modulate-velma-2', 'soniox'])
@@ -221,6 +219,7 @@ def test_explicit_parakeet_preference_keeps_existing_fallback_order(monkeypatch)
 @pytest.mark.parametrize('configured_order', [True, False])
 @pytest.mark.asyncio
 async def test_failed_preferred_soniox_falls_into_normal_chain(monkeypatch, configured_order):
+    enabled_live_targets(monkeypatch)
     monkeypatch.setattr('utils.stt.provider_resilience.STT_FALLBACK_LIVENESS_GRACE_SECONDS', 0)
     monkeypatch.setattr(st, 'stt_service_models', ['modulate-velma-2', 'soniox'])
     monkeypatch.setattr(st, '_soniox_circuit', ProviderCircuitBreaker(failure_threshold=2, cooldown_seconds=30))
@@ -331,10 +330,22 @@ async def test_failed_learning_write_does_not_break_summary(monkeypatch):
     monkeypatch.setattr(
         'utils.stt.language_policy.append_live_language_session', lambda *_: (_ for _ in ()).throw(RuntimeError())
     )
+    spawned = []
+    start_background_task = language_policy.start_background_task
+
+    def capture_background_task(coro, *, name):
+        task = start_background_task(coro, name=name)
+        spawned.append(task)
+        return task
+
+    monkeypatch.setattr(language_policy, 'start_background_task', capture_background_task)
     observations = LiveLanguageObservations(LiveLanguageProfile.create('en', multi=True, uid='u'))
     observations._record('soniox', ('in_profile', 'en'))
     await observations.summarize('u')
-    await asyncio.sleep(0.05)
+    assert len(spawned) == 1
+    # summarize schedules persistence and returns without waiting for the write.
+    assert not spawned[0].done()
+    await asyncio.wait_for(spawned[0], timeout=1.0)
     assert observations.telemetry_failure_logged
 
 
@@ -397,3 +408,87 @@ def test_full_detector_queue_records_one_undetermined_segment():
     segment = {'text': 'a' * 24}
     observations.observe(segment, 'soniox', lambda _coro, name: pytest.fail(f'unexpected spawn: {name}'))
     assert observations.counts == {'undetermined': 1}
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_recorded_multilingual_hint_arm_keeps_its_policy_hash_and_hints(enabled):
+    from dataclasses import replace
+    from config.policy.listen import current_listen_policy, resolve_listen_policy, ListenSessionPolicy
+
+    original = replace(resolve_listen_policy('synthetic'), multi_language_hints=enabled)
+    recorded = ListenSessionPolicy.from_dict(original.to_dict())
+    assert recorded.policy_id == original.policy_id
+    token = current_listen_policy.set(recorded)
+    try:
+        profile = LiveLanguageProfile.create('pt', multi=True, uid='synthetic')
+        assert soniox_hints('multi', profile) == (['pt', 'en'] if enabled else [])
+    finally:
+        current_listen_policy.reset(token)
+
+
+def test_provider_metadata_reports_conformance_but_only_long_text_votes():
+    observations = LiveLanguageObservations(LiveLanguageProfile.create('en', multi=True, uid='u'))
+    for text in ('え', '語' * 23 + '!', '語' * 24):
+        observations.observe({'text': text, '_provider_language': 'ja'}, 'soniox', None)
+    assert observations.out_codes == {'ja': 3}
+    assert observations.language_counts == {'ja': 1}
+
+
+def test_conversation_majority_keeps_primary_and_changes_only_on_sustained_speech():
+    state = SimpleNamespace(current='first')
+    profile = LiveLanguageProfile.create('en-US', multi=True, uid='u', current_conversation_id=lambda: state.current)
+    observations = LiveLanguageObservations(profile)
+
+    def final(code, text='sample', owner='first'):
+        segment = {'text': text, '_provider_language': code, '_conversation_id': owner}
+        observations.observe(segment, 'soniox', None)
+        assert segment == {'text': text, '_conversation_id': owner}
+
+    for _ in range(4):
+        final('ru-RU')
+    final('ja', 'はい')
+    assert soniox_hints('multi', profile) == ['en']
+    final('ru')
+    assert soniox_hints('multi', profile) == ['en', 'ru']
+    for _ in range(3):
+        final('es')
+    assert soniox_hints('multi', profile) == ['en', 'ru', 'es']
+    for _ in range(6):
+        final('es')
+    assert soniox_hints('multi', profile) == ['en', 'es']
+    assert profile.expected == ('en',)
+    assert not observations.language_counts  # short words never enter the learned account profile
+    state.current = 'second'
+    assert soniox_hints('multi', profile) == ['en']
+    for _ in range(9):
+        final('es')  # delayed from first
+        final('es', owner=None)  # no capture proof
+    final('es', owner='second')
+    assert soniox_hints('multi', profile) == ['en']
+
+
+def test_undetermined_words_age_the_vote_without_promoting_noise():
+    profile = LiveLanguageProfile.create('multi', multi=True, uid='u', current_conversation_id=lambda: 'active')
+    observations = LiveLanguageObservations(profile)
+    for _ in range(9):
+        observations.observe({'text': 'a', '_provider_language': 'es', '_conversation_id': 'active'}, 'soniox', None)
+    assert soniox_hints('multi', profile) == []
+    for code in ('ur', 'hi', 'ur', 'hi', 'ur', 'hi', 'ur'):
+        observations.observe(
+            {'text': 'sample', '_provider_language': code, '_conversation_id': 'active'}, 'soniox', None
+        )
+    assert soniox_hints('multi', profile) == ['hi', 'ur']
+    for code in ('xx', 'multi', None, {}, 'und', None, None, None, None):
+        observations.observe(
+            {'text': 'sample', '_provider_language': code, '_conversation_id': 'active'}, 'soniox', None
+        )
+    assert soniox_hints('multi', profile) == []
+
+
+@pytest.mark.parametrize('multi,in_scope', [(False, True), (True, False)])
+def test_language_votes_exclude_single_and_unmanaged_sessions(multi, in_scope):
+    profile = LiveLanguageProfile.create(
+        'en', multi=multi, uid='u', in_scope=in_scope, current_conversation_id=lambda: 'a'
+    )
+    assert profile.conversation is None
+    assert soniox_hints('multi' if multi else 'en', profile) == ([] if multi else ['en'])

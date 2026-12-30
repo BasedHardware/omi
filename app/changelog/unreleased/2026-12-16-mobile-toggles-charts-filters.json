@@ -1,0 +1,3 @@
+{
+  "change": "Fixed Device Diagnostics battery Day/Week charts and 7-day history retention, simplified Home visibility to one Show Filtered Conversations switch, and fixed settings, search, filter, and chart controls that could fall out of sync."
+}

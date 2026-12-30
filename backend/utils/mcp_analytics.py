@@ -1,7 +1,7 @@
 """Privacy-safe product telemetry for hosted MCP tool calls and requests.
 
 ``MCP Tool Call`` is the stable PostHog event contract for the hosted
-Streamable HTTP MCP tool boundary, and ``MCP Active`` is the once-per-uid-
+Streamable HTTP MCP tool boundary, and ``MCP Active`` is the once-per-uid/client-
 per-day transport-presence diagnostic. ``MCP Tool Use Succeeded`` is the
 unsampled per-call success stream for dashboard qualification. The per-POST
 envelope is NOT a PostHog event: it is a structured ``mcp_request`` log line emitted for 100%
@@ -26,7 +26,11 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any, List, Mapping, Optional
 
+from config.mcp_agents import bounded_agent
+from config.on_demand_gates import MCP
 import database.redis_db as redis_db
+from utils import feature_activity
+from utils import mcp_daily_rollup
 from utils.executors import postprocess_executor, submit_with_context
 from utils.product_telemetry import emit_product_event
 from utils.mcp_server.constants import MCP_MAX_BATCH_MESSAGES
@@ -37,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 MCP_TOOL_CALL = "MCP Tool Call"
 MCP_ACTIVE = "MCP Active"
+
 MCP_ANONYMOUS_DISTINCT_ID = "mcp-anonymous"
 
 MCP_REQUEST_LOG_MESSAGE = "mcp_request"
@@ -47,13 +52,13 @@ MCP_TOOL_CALL_USER_SAMPLE_RATE_DEFAULT = 0.25
 # and instances, so it is keyed by an in-code constant, never an env secret.
 MCP_TOOL_CALL_USER_SAMPLE_SALT = "omi:mcp-tool-call:user-sample:v1:"
 
-# One ``MCP Active`` marker per uid per UTC day, deduped by a Redis NX claim
+# One ``MCP Active`` marker per uid/client per UTC day, deduped by a Redis NX claim
 # with a 48-hour TTL so exact-day boundaries never emit twice.
 MCP_ACTIVE_REDIS_PREFIX = "mcp:active"
 MCP_ACTIVE_TTL_SECONDS = 172800
 
 MCP_ACTIVE_LOCAL_SEEN_MAX = 100_000
-_mcp_active_seen_uids: "OrderedDict[str, None]" = OrderedDict()
+_mcp_active_seen_clients: "OrderedDict[tuple[str, str], None]" = OrderedDict()
 _mcp_active_seen_day: Optional[str] = None
 _mcp_active_seen_lock = threading.Lock()
 
@@ -67,23 +72,23 @@ def _mcp_active_seen_reset_day(now: Optional[datetime] = None) -> str:
     global _mcp_active_seen_day
     day = _utc_day(now)
     if _mcp_active_seen_day != day:
-        _mcp_active_seen_uids.clear()
+        _mcp_active_seen_clients.clear()
         _mcp_active_seen_day = day
     return day
 
 
-def _mcp_active_locally_seen(uid: str, *, now: Optional[datetime] = None) -> bool:
+def _mcp_active_locally_seen(uid: str, client_name: str, *, now: Optional[datetime] = None) -> bool:
     with _mcp_active_seen_lock:
         _mcp_active_seen_reset_day(now)
-        return uid in _mcp_active_seen_uids
+        return (uid, client_name) in _mcp_active_seen_clients
 
 
-def _mcp_active_mark_local(uid: str, *, now: Optional[datetime] = None) -> None:
+def _mcp_active_mark_local(uid: str, client_name: str, *, now: Optional[datetime] = None) -> None:
     with _mcp_active_seen_lock:
         _mcp_active_seen_reset_day(now)
-        _mcp_active_seen_uids[uid] = None
-        while len(_mcp_active_seen_uids) > MCP_ACTIVE_LOCAL_SEEN_MAX:
-            _mcp_active_seen_uids.popitem(last=False)
+        _mcp_active_seen_clients[(uid, client_name)] = None
+        while len(_mcp_active_seen_clients) > MCP_ACTIVE_LOCAL_SEEN_MAX:
+            _mcp_active_seen_clients.popitem(last=False)
 
 
 _CHATGPT_CLIENT_IDS = frozenset(
@@ -114,8 +119,10 @@ _RESULT_LIST_KEY_BY_TOOL = {
     "search_memories": "memories",
     "create_memories": "results",
     "get_conversations": "conversations",
+    "get_deleted_conversations": "deleted",
     "get_conversations_by_ids": "conversations",
     "search_conversations": "conversations",
+    "search_transcripts": "matches",
     "search_x_posts": "posts",
     "get_x_posts": "posts",
     "get_action_items": "action_items",
@@ -152,6 +159,9 @@ _MCP_METHODS = frozenset(
         "ping",
         "server/discover",
         "subscriptions/listen",
+        "events/list",
+        "events/subscribe",
+        "events/unsubscribe",
         "unknown",
     }
 )
@@ -275,6 +285,10 @@ def log_mcp_request(
     path: Any,
     duration_ms: float,
     tool_name: Any = None,
+    auth_ms: float = 0,
+    auth_queue_ms: float = 0,
+    admission_ms: float = 0,
+    dispatch_ms: float = 0,
 ) -> None:
     """Write the per-POST ``mcp_request`` envelope as one exact JSON object.
 
@@ -293,6 +307,10 @@ def log_mcp_request(
         "auth_type": _normalize_transport(auth_type),
         "http_status": _bounded_int(http_status, maximum=599),
         "path": path if path in {"canonical", "legacy_sse"} else "other",
+        "auth_ms": _bounded_int(auth_ms, maximum=600_000),
+        "auth_queue_ms": _bounded_int(auth_queue_ms, maximum=600_000),
+        "admission_ms": _bounded_int(admission_ms, maximum=600_000),
+        "dispatch_ms": _bounded_int(dispatch_ms, maximum=600_000),
         "duration_ms": _bounded_int(duration_ms, maximum=60_000),
         "tool": mcp_tool_enum(tool_name),
     }
@@ -303,6 +321,12 @@ def log_mcp_request(
         logger.warning("mcp_request log write failed error=%s", type(exc).__name__)
 
 
+def _active_client_enum(value: Any) -> str:
+    # Transport already normalizes raw clientInfo/User-Agent. Keep this seam
+    # idempotent for enum values, and reject arbitrary/unhashable inputs.
+    return value if isinstance(value, str) and value in _MCP_CLIENT_NAMES else 'unknown'
+
+
 def schedule_mcp_active(
     *,
     uid: Optional[str],
@@ -311,10 +335,13 @@ def schedule_mcp_active(
     protocol_version: Any,
     first_tool: Any = None,
 ) -> None:
-    """Queue the once-per-uid-per-day ``MCP Active`` marker without delaying the response."""
+    """Queue the once-per-uid/client-per-day ``MCP Active`` marker without delaying the response."""
     if not uid or uid == MCP_ANONYMOUS_DISTINCT_ID:
         return
-    if _mcp_active_locally_seen(uid):
+    # The memory gate's MCP activity marker (config.on_demand_gates); once per uid/day/process.
+    feature_activity.note(uid, MCP)
+    client_name = _active_client_enum(client_name)
+    if _mcp_active_locally_seen(uid, client_name):
         return
     try:
         submit_with_context(
@@ -330,7 +357,7 @@ def schedule_mcp_active(
         logger.warning("mcp active analytics scheduling failed error=%s", type(exc).__name__)
 
 
-def _claim_daily_active_marker(uid: str, *, now: Optional[datetime] = None) -> Optional[bool]:
+def _claim_daily_active_marker(uid: str, client_name: str, *, now: Optional[datetime] = None) -> Optional[bool]:
     """Redis ``SET NX EX`` dedupe: True only for the first claim of the UTC day.
 
     Returns ``None`` when Redis errored, so callers skip local caching and
@@ -339,7 +366,9 @@ def _claim_daily_active_marker(uid: str, *, now: Optional[datetime] = None) -> O
     """
     day = _utc_day(now)
     try:
-        claimed = redis_db.r.set(f"{MCP_ACTIVE_REDIS_PREFIX}:{day}:{uid}", "1", nx=True, ex=MCP_ACTIVE_TTL_SECONDS)
+        claimed = redis_db.r.set(
+            f"{MCP_ACTIVE_REDIS_PREFIX}:{day}:{uid}:{client_name}", "1", nx=True, ex=MCP_ACTIVE_TTL_SECONDS
+        )
     except Exception as exc:  # noqa: BLE001 - dedupe failures skip the event
         logger.warning("mcp active marker dedupe failed error=%s", type(exc).__name__)
         return None
@@ -354,18 +383,19 @@ def emit_mcp_active(
     protocol_version: Any,
     first_tool: Any = None,
 ) -> None:
-    """Emit the daily active marker; the NX claim caps it at one per uid per UTC day."""
+    """Emit the daily active marker; the NX claim caps it at one per uid/client per UTC day."""
     now = datetime.now(timezone.utc)
-    if _mcp_active_locally_seen(uid, now=now):
+    client_name = _active_client_enum(client_name)
+    if _mcp_active_locally_seen(uid, client_name, now=now):
         return
-    claimed = _claim_daily_active_marker(uid, now=now)
+    claimed = _claim_daily_active_marker(uid, client_name, now=now)
     if claimed is None:
         return
-    _mcp_active_mark_local(uid, now=now)
+    _mcp_active_mark_local(uid, client_name, now=now)
     if not claimed:
         return
     properties = {
-        "client_name": client_name if client_name in _MCP_CLIENT_NAMES else "unknown",
+        "client_name": client_name,
         "transport": _normalize_transport(transport),
         "protocol_version": mcp_protocol_version_enum(protocol_version),
         "first_tool": mcp_tool_enum(first_tool) if first_tool else "none",
@@ -397,20 +427,80 @@ def mcp_success_op_type(tool_name: str) -> str:
     return "other"
 
 
-def schedule_mcp_tool_use_succeeded(*, uid: str, tool_name: Any, client_name: Any, initiator: str = "unknown") -> None:
-    """Enqueue every application success directly onto the family's SDK queue.
+def schedule_mcp_tool_use_succeeded(
+    *,
+    uid: str,
+    tool_name: Any,
+    client_name: Any,
+    initiator: str = "unknown",
+    agent: Any = "unknown",
+    plan_tier: Any = None,
+) -> None:
+    """Record one application success in the daily rollup.
 
     No current transport signal verifies initiation; never infer it from OAuth,
-    arguments or client names. Keep scheduled_agent successes in the raw stream
-    for downstream qualification and cadence analysis. No sampling or Redis.
+    arguments or client names. The raw ``MCP Tool Use Succeeded`` event is no
+    longer sent (MCP-RAW-100): ingestion already dropped it, and the
+    ``MCP Daily Activity`` snapshot (``utils.mcp_daily_rollup``) is the PostHog
+    record. Historical raw rows remain readable. With the rollup kill switch off
+    the raw event is the only source left, so it is sent again (re-enable it at
+    ingestion before turning the rollup off).
     """
-    emit_mcp_tool_use_succeeded(
+    occurred_at = datetime.now(timezone.utc)
+    if not mcp_daily_rollup.enabled():
+        emit_mcp_tool_use_succeeded(
+            uid=uid,
+            tool_name=tool_name,
+            client_name=client_name,
+            initiator=initiator,
+            occurred_at=occurred_at,
+        )
+        return
+    schedule_mcp_daily_rollup(
         uid=uid,
         tool_name=tool_name,
         client_name=client_name,
         initiator=initiator,
-        occurred_at=datetime.now(timezone.utc),
+        occurred_at=occurred_at,
+        agent=agent,
+        plan_tier=plan_tier,
     )
+
+
+def schedule_mcp_daily_rollup(
+    *,
+    uid: str,
+    tool_name: Any,
+    client_name: Any,
+    initiator: str,
+    occurred_at: Optional[datetime] = None,
+    agent: Any = "unknown",
+    plan_tier: Any = None,
+) -> None:
+    """Queue the Redis accumulation for the ``MCP Daily Activity`` snapshot off the request path.
+
+    ``plan_tier`` is the plan the daily-cap admission already resolved for this
+    call (``None`` when the cap is off or the account is legacy). It never
+    triggers a subscription read: 0 extra Firestore reads per call.
+
+    The UTC day comes from the success time, not from when the queued task runs."""
+    tool = mcp_tool_enum(tool_name)
+    if not uid or uid == MCP_ANONYMOUS_DISTINCT_ID or tool == "unknown" or not mcp_daily_rollup.enabled():
+        return
+    try:
+        submit_with_context(
+            postprocess_executor,
+            mcp_daily_rollup.record_success,
+            uid=uid,
+            client=client_name if client_name in _MCP_CLIENT_NAMES else "unknown",
+            tool=tool,
+            initiator=initiator if initiator in {"user", "scheduled_agent", "unknown"} else "unknown",
+            now=occurred_at or datetime.now(timezone.utc),
+            agent=bounded_agent(agent),
+            plan_tier=mcp_daily_rollup.plan_tier_enum(plan_tier),
+        )
+    except Exception:  # noqa: BLE001 - optional telemetry must fail open
+        mcp_daily_rollup.record_rollup_degradation('executor_submit', 'skip', 'enqueue_failed')
 
 
 def emit_mcp_tool_use_succeeded(
@@ -454,6 +544,7 @@ def schedule_mcp_tool_call(
     client_name: Any = "unknown",
     in_batch: bool = False,
     write_operation: Any = "none",
+    agent: Any = "unknown",
 ) -> None:
     """Queue optional analytics without delaying or changing the MCP response."""
     rate = tool_call_user_sample_rate()
@@ -478,6 +569,7 @@ def schedule_mcp_tool_call(
             in_batch=in_batch,
             write_operation=write_operation,
             user_sample_rate=rate,
+            agent=agent,
         )
     except Exception as exc:  # noqa: BLE001 - optional telemetry must fail open
         logger.warning("mcp analytics scheduling failed error=%s", type(exc).__name__)
@@ -500,12 +592,14 @@ def emit_mcp_tool_call(
     in_batch: bool = False,
     write_operation: Any = "none",
     user_sample_rate: float = MCP_TOOL_CALL_USER_SAMPLE_RATE_DEFAULT,
+    agent: Any = "unknown",
 ) -> None:
     """Emit the shared PostHog event using only bounded, allowlisted values."""
     properties = {
         "tool": _normalize_tool(tool_name),
         "operation": _normalize_operation(tool_name),
         "client": _normalize_client(auth_type, client_id),
+        "agent": bounded_agent(agent),
         "transport": _normalize_transport(auth_type),
         "outcome": outcome if outcome in {"success", "error"} else "error",
         "authorization_outcome": (
@@ -580,6 +674,11 @@ def _normalize_tool(tool_name: object) -> str:
 def _normalize_operation(tool_name: object) -> str:
     normalized_tool = _normalize_tool(tool_name)
     return _TOOL_OPERATIONS.get(normalized_tool, "other")
+
+
+def mcp_client_family(auth_type: object, client_id: Optional[str]) -> str:
+    """Bounded client family (chatgpt, claude, other_registered, api_key, unknown) for metric labels."""
+    return _normalize_client(auth_type, client_id)
 
 
 def _normalize_client(auth_type: object, client_id: Optional[str]) -> str:

@@ -38,6 +38,7 @@ MAX_PRIOR_MEETINGS = 3
 MAX_PRIOR_OPEN_ITEMS = 3
 MAX_PRIOR_GIST_CHARACTERS = 300
 PRIOR_MEETING_LOOKBACK_DAYS = 180
+PRIOR_CONVERSATION_PAGE = 60
 MAX_PEOPLE_DOCS = 100
 MAX_SCREEN_ROWS = 80
 
@@ -95,6 +96,7 @@ def load_people_documents(uid: str) -> list[dict[str, Any]]:
             .collection('users')
             .document(uid)
             .collection('people')
+            .order_by('created_at', direction='DESCENDING')
             .limit(MAX_PEOPLE_DOCS)
             .stream()
         )
@@ -105,7 +107,7 @@ def load_people_documents(uid: str) -> list[dict[str, Any]]:
                 continue
             data.setdefault('id', doc.id)
             documents.append(data)
-        return documents
+        return sorted(documents, key=lambda p: str(p.get('updated_at') or p.get('created_at') or ''), reverse=True)
     except Exception as exc:  # noqa: BLE001 - people context is best effort
         _log_source_failure('people', uid, exc)
         return []
@@ -225,7 +227,7 @@ def _gather_prior_meetings(
         _log_source_failure('meetings', uid, exc)
     try:
         conversations = conversations_db.get_conversations_without_photos(
-            uid, limit=60, start_date=window_start, end_date=started_at
+            uid, limit=PRIOR_CONVERSATION_PAGE, start_date=window_start, end_date=started_at
         )
     except Exception as exc:  # noqa: BLE001 - best effort
         _log_source_failure('prior_conversations', uid, exc)
@@ -243,6 +245,21 @@ def _gather_prior_meetings(
         if window is not None:
             matched_windows.append(window)
 
+    # Someone who records all day fills that page within hours: read the matched meetings' own time too.
+    if len(conversations or []) >= PRIOR_CONVERSATION_PAGE:
+        read_ids = {record.get('id') for record in conversations if isinstance(record, Mapping)}
+        for start, end in sorted(matched_windows, reverse=True)[:MAX_PRIOR_MEETINGS]:
+            try:
+                in_window = conversations_db.get_conversations_without_photos(
+                    uid, limit=10, start_date=start, end_date=end
+                )
+            except Exception as exc:  # noqa: BLE001 - best effort
+                _log_source_failure('prior_conversations', uid, exc)
+                break
+            new_records = [record for record in in_window if record.get('id') not in read_ids]
+            read_ids.update(record.get('id') for record in new_records)
+            conversations = [*conversations, *new_records]
+
     current_id = getattr(conversation, 'id', None)
     candidates: list[tuple[datetime, Mapping[str, Any]]] = []
     for record in conversations or []:
@@ -251,7 +268,7 @@ def _gather_prior_meetings(
         record_id = record.get('id')
         if record_id and current_id and record_id == current_id:
             continue
-        if record.get('discarded'):
+        if record.get('discarded') or record.get('is_locked'):
             continue
         external_data = record.get('external_data')
         context_data = external_data.get('calendar_meeting_context') if isinstance(external_data, Mapping) else None
@@ -311,6 +328,21 @@ def _gather_prior_meetings(
     return tuple(notes)
 
 
+def gather_prior_meetings(
+    uid: str,
+    conversation: Any,
+    roster: MeetingRoster,
+    started_at: Optional[datetime],
+    timezone_name: Optional[str],
+) -> tuple[PriorMeetingNote, ...]:
+    """Public, best-effort form of the prior-meeting source (same series or participants)."""
+    try:
+        return _gather_prior_meetings(uid, conversation, roster, _as_utc(started_at), timezone_name)
+    except Exception as exc:  # noqa: BLE001 - best effort
+        _log_source_failure('prior_meetings', uid, exc)
+        return ()
+
+
 def _person_email_values(person: Mapping[str, Any]) -> set[str]:
     """Collect email-shaped strings from whichever email fields the doc carries."""
     emails: set[str] = set()
@@ -324,7 +356,6 @@ def _person_email_values(person: Mapping[str, Any]) -> set[str]:
 
 
 def _gather_people_facts(roster: MeetingRoster, people: Sequence[Mapping[str, Any]]) -> tuple[PersonFact, ...]:
-    names, emails, person_ids = _roster_identity(roster)
     facts: list[PersonFact] = []
     seen: set[str] = set()
     for person in people:
@@ -332,12 +363,7 @@ def _gather_people_facts(roster: MeetingRoster, people: Sequence[Mapping[str, An
         raw_name = person.get('name')
         name = raw_name if isinstance(raw_name, str) else ''
         person_emails = _person_email_values(person)
-        matched = (
-            (person_id and person_id in person_ids)
-            or (name and name.strip().casefold() in names)
-            or bool(person_emails & emails)
-        )
-        if not matched or not name.strip() or person_id in seen:
+        if person.get('is_dismissed') is True or not name.strip() or (person_id or name.strip().casefold()) in seen:
             continue
         seen.add(person_id or name.strip().casefold())
         relationship = person.get('relationship') or person.get('role')
@@ -358,6 +384,7 @@ def _gather_people_facts(roster: MeetingRoster, people: Sequence[Mapping[str, An
                     else None
                 ),
                 aliases=aliases[:6],
+                emails=tuple(sorted(person_emails)),
             )
         )
         if len(facts) >= 8:
@@ -491,6 +518,7 @@ def gather_meeting_context_pack(
 
 __all__ = [
     'gather_meeting_context_pack',
+    'gather_prior_meetings',
     'load_people_documents',
     'resolve_owner_identity',
 ]

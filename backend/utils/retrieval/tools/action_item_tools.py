@@ -2,7 +2,10 @@
 Tools for accessing and managing user action items.
 """
 
+from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
+from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Any, Dict, List, Optional, Tuple, cast
 import contextvars
 
@@ -12,17 +15,24 @@ from langchain_core.runnables import RunnableConfig
 from utils.messaging.undo import record_write
 from utils.messaging.projection import surface_runtime
 from utils.messaging.turn_context import phone_reminder_confirmation
+from config.action_item_reminder_triggers import action_item_write_affects_reminder
 import database.action_items as action_items_db
-import database.notifications as notification_db
+
+conversations_db: Any = None
 from utils.notifications import (
     send_action_item_completed_notification,
     send_action_item_created_notification,
     send_action_item_data_message,
     sync_action_item_reminder,
 )
-from utils.conversations.render import format_local_time, resolve_display_tz
+from utils.model_text import count_header, format_date, format_instant, truncation_note
+from utils.log_sanitizer import error_type, hash_log_identifier
+from utils.user_clock import clock_for_config
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
+from utils.retrieval.transcript_recall import register_sources
 from utils.retrieval.turn_refs import register_record_ref, resolve_edit_ref
+from utils.retrieval.tool_services.action_items import create_action_item
+from utils.task_intelligence.task_source_validation import TaskSourceValidationError
 import logging
 
 logger = logging.getLogger(__name__)
@@ -44,6 +54,15 @@ MAX_ACTION_ITEMS_FOR_LLM = 200
 MAX_RESULT_CHARS = 60000
 
 
+def _read_back(uid: str, action_item_id: str) -> Optional[Dict[str, Any]]:
+    """The row after a write that already succeeded; a failed read must not turn that write into an error."""
+    try:
+        return action_items_db.get_action_item(uid, action_item_id)
+    except Exception as e:
+        logger.error('Action item saved but not read back: %s', type(e).__name__)
+        return None
+
+
 def _cap_action_items_for_llm(items: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], bool]:
     """Keep at most ``MAX_ACTION_ITEMS_FOR_LLM`` action items for the chat model.
 
@@ -55,7 +74,7 @@ def _cap_action_items_for_llm(items: List[Dict[str, Any]]) -> Tuple[List[Dict[st
     return list(items), False
 
 
-def _bounded_action_items_result(result: str, truncated: bool) -> str:
+def _bounded_action_items_result(result: str, truncated: bool, order: str = "database order") -> str:
     """Apply a hard character budget and, when the set was truncated, append a note telling the
     model to summarize what it has and to offer to narrow, so it answers instead of freezing.
 
@@ -70,10 +89,12 @@ def _bounded_action_items_result(result: str, truncated: bool) -> str:
         result = clipped[:boundary] if boundary > 0 else clipped
         truncated = True
     if truncated:
-        result += (
-            "\n\n[Only the most relevant action items are shown here to stay within limits; more may exist. "
-            "Summarize what is shown and tell the user they can ask about a narrower topic or date range, "
-            "or page with the offset, for the rest.]"
+        result += "\n\n" + truncation_note(
+            shown=len(re.findall(r"(?m)^\d+\. \[", result)),
+            total=None,
+            cut=True,
+            unit="action items",
+            how_to_get_more=f"Rows are ordered {order}. Ask for a narrower topic or date range, or page with the offset.",
         )
     return result
 
@@ -145,8 +166,7 @@ def get_action_items_tool(
     logger.info(f"🚀 get_action_items_tool START - limit: {limit}, offset: {offset}, completed: {completed}")
     logger.info(
         f"🔧 get_action_items_tool called - limit: {limit}, offset: {offset}, completed: {completed}, "
-        f"conversation_id: {conversation_id}, start_date: {start_date}, end_date: {end_date}, "
-        f"due_start_date: {due_start_date}, due_end_date: {due_end_date}"
+        f"has_conversation_id: {conversation_id is not None}"
     )
 
     # Get config from parameter or context variable (like other tools do)
@@ -180,10 +200,11 @@ def get_action_items_tool(
                 f"❌ get_action_items_tool - no user_id in config. Configurable keys: {list(configurable.keys()) if configurable else 'None'}"
             )
             return "Error: User ID not found in configuration"
+        clock = clock_for_config(cfg, uid)
 
         logger.info(f"✅ get_action_items_tool - uid: {uid}, limit: {limit}")
     except Exception as config_error:
-        logger.error(f"❌ get_action_items_tool - error accessing config: {config_error}", exc_info=True)
+        logger.error(f"❌ get_action_items_tool - error accessing config: {error_type(config_error)}")
         return "Error: Configuration error."
 
     # Hard-scope: force conversation_id and intersect creation dates with chat_scope (#4515).
@@ -215,7 +236,7 @@ def get_action_items_tool(
             start_dt = datetime.fromisoformat(start_date.replace('Z', '+00:00'))
             if start_dt.tzinfo is None:
                 return f"Error: start_date must include timezone in user's timezone format YYYY-MM-DDTHH:MM:SS+HH:MM (e.g., '2024-01-19T15:00:00-08:00'): {start_date}"
-            logger.info(f"📅 Parsed start_date '{start_date}' as {start_dt.strftime('%Y-%m-%d %H:%M:%S %Z')}")
+            logger.info("Parsed action-item start_date")
         except ValueError:
             return (
                 f"Error: Invalid start_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {start_date}"
@@ -227,7 +248,7 @@ def get_action_items_tool(
             end_dt = datetime.fromisoformat(end_date.replace('Z', '+00:00'))
             if end_dt.tzinfo is None:
                 return f"Error: end_date must include timezone in user's timezone format YYYY-MM-DDTHH:MM:SS+HH:MM (e.g., '2024-01-19T23:59:59-08:00'): {end_date}"
-            logger.info(f"📅 Parsed end_date '{end_date}' as {end_dt.strftime('%Y-%m-%d %H:%M:%S %Z')}")
+            logger.info("Parsed action-item end_date")
         except ValueError:
             return f"Error: Invalid end_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {end_date}"
 
@@ -241,9 +262,7 @@ def get_action_items_tool(
             due_start_dt = datetime.fromisoformat(due_start_date.replace('Z', '+00:00'))
             if due_start_dt.tzinfo is None:
                 return f"Error: due_start_date must include timezone in user's timezone format YYYY-MM-DDTHH:MM:SS+HH:MM (e.g., '2024-01-19T15:00:00-08:00'): {due_start_date}"
-            logger.info(
-                f"📅 Parsed due_start_date '{due_start_date}' as {due_start_dt.strftime('%Y-%m-%d %H:%M:%S %Z')}"
-            )
+            logger.info("Parsed action-item due_start_date")
         except ValueError:
             return f"Error: Invalid due_start_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {due_start_date}"
 
@@ -253,7 +272,7 @@ def get_action_items_tool(
             due_end_dt = datetime.fromisoformat(due_end_date.replace('Z', '+00:00'))
             if due_end_dt.tzinfo is None:
                 return f"Error: due_end_date must include timezone in user's timezone format YYYY-MM-DDTHH:MM:SS+HH:MM (e.g., '2024-01-19T23:59:59-08:00'): {due_end_date}"
-            logger.info(f"📅 Parsed due_end_date '{due_end_date}' as {due_end_dt.strftime('%Y-%m-%d %H:%M:%S %Z')}")
+            logger.info("Parsed action-item due_end_date")
         except ValueError:
             return f"Error: Invalid due_end_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {due_end_date}"
 
@@ -262,7 +281,7 @@ def get_action_items_tool(
     try:
         logger.info(f"🔍 Calling action_items_db.get_action_items with:")
         logger.info(f"   uid: {uid}")
-        logger.info(f"   conversation_id: {conversation_id}")
+        logger.info(f"   conversation: {hash_log_identifier(conversation_id) if conversation_id else None}")
         logger.info(f"   completed: {completed}")
         logger.info(f"   start_date: {start_dt}")
         logger.info(f"   end_date: {end_dt}")
@@ -281,31 +300,36 @@ def get_action_items_tool(
             due_end_date=due_end_dt,
             limit=limit,
             offset=offset,
+            extra_fields=TASK_SOURCE_FIELDS,
         )
 
+        more_in_db = len(action_items or []) >= limit
+        action_items = visible_action_items(uid, action_items or [], include_evidence=True)
         logger.info(f"🔍 Database call completed - received {len(action_items) if action_items else 0} items")
     except Exception as e:
-        logger.error(f"❌ Error getting action items: {e}", exc_info=True)
+        logger.error(f"❌ Error getting action items: {error_type(e)}")
         return "Error retrieving action items. Please try again."
 
     action_items_count = len(action_items) if action_items else 0
     logger.info(f"📊 get_action_items_tool - found {action_items_count} action items")
 
     if not action_items:
+        if more_in_db:
+            return "No matching tasks on this page. More tasks may be available."
         date_info = ""
         if start_dt and end_dt:
-            date_info = f" created between {start_dt.strftime('%Y-%m-%d')} and {end_dt.strftime('%Y-%m-%d')}"
+            date_info = f" created between {format_date(start_dt, clock)} and {format_date(end_dt, clock)}"
         elif start_dt:
-            date_info = f" created after {start_dt.strftime('%Y-%m-%d')}"
+            date_info = f" created after {format_date(start_dt, clock)}"
         elif end_dt:
-            date_info = f" created before {end_dt.strftime('%Y-%m-%d')}"
+            date_info = f" created before {format_date(end_dt, clock)}"
 
         if due_start_dt and due_end_dt:
-            date_info += f" due between {due_start_dt.strftime('%Y-%m-%d')} and {due_end_dt.strftime('%Y-%m-%d')}"
+            date_info += f" due between {format_date(due_start_dt, clock)} and {format_date(due_end_dt, clock)}"
         elif due_start_dt:
-            date_info += f" due after {due_start_dt.strftime('%Y-%m-%d')}"
+            date_info += f" due after {format_date(due_start_dt, clock)}"
         elif due_end_dt:
-            date_info += f" due before {due_end_dt.strftime('%Y-%m-%d')}"
+            date_info += f" due before {format_date(due_end_dt, clock)}"
 
         status_info = ""
         if completed is True:
@@ -321,19 +345,20 @@ def get_action_items_tool(
     # Bound how much goes back to the chat model so a broad request cannot overflow its context
     # (issue #4927). A full page (len == limit) may mean more rows exist beyond it, so flag the
     # result as truncated in that case too, not only when the per-call row cap trims it.
-    more_in_db = len(action_items) >= limit
     action_items, capped_for_llm = _cap_action_items_for_llm(action_items)
     results_truncated = capped_for_llm or more_in_db
 
     # Format action items. Render timestamps in the user's local timezone so the
     # chat model labels the time of day correctly (issue #4643). A timezone lookup
     # failure must never abort retrieval, so fall back to UTC formatting.
-    try:
-        display_tz, tz_label = resolve_display_tz(notification_db.get_user_time_zone(uid))
-    except Exception as tz_error:
-        logger.warning(f"get_action_items_tool - timezone lookup failed, formatting in UTC: {tz_error}")
-        display_tz, tz_label = timezone.utc, "UTC"
-    header = f"User Action Items ({len(action_items)} shown):\n\n"
+    order = (
+        "pending first, soonest due date first, newest created first (undated last)"
+        if completed is None
+        else "soonest due date first, newest created first (undated last)"
+    )
+    header = (
+        count_header("Action items", shown=len(action_items), order=order, more_may_exist=results_truncated) + "\n\n"
+    )
     result = header
     shown = 0
 
@@ -347,13 +372,13 @@ def get_action_items_tool(
 
         # Add dates if available (rendered in the user's local timezone)
         if item.get('created_at'):
-            result += f"   Created: {format_local_time(item['created_at'], display_tz, tz_label)}\n"
+            result += f"   Created: {format_instant(item['created_at'], clock)}\n"
 
         if item.get('due_at'):
-            result += f"   Due: {format_local_time(item['due_at'], display_tz, tz_label)}\n"
+            result += f"   Due: {format_instant(item['due_at'], clock)}\n"
 
         if item.get('completed_at'):
-            result += f"   Completed: {format_local_time(item['completed_at'], display_tz, tz_label)}\n"
+            result += f"   Completed: {format_instant(item['completed_at'], clock)}\n"
 
         if item.get('conversation_id'):
             result += f"   From conversation: {item['conversation_id']}\n"
@@ -364,14 +389,16 @@ def get_action_items_tool(
             results_truncated = True
             break
         register_record_ref(configurable, 'tasks', item.get('id'))
+        register_sources(configurable, item)
         shown += 1
         channel_items = configurable.get('channel_items')
         if item.get('id') and isinstance(channel_items, list):
             channel_items.append({'kind': 'task', 'id': item['id'], 'title': item.get('description', 'Task')})
 
-    result = f"User Action Items ({shown} shown):\n\n" + result[len(header) :]
+    final_header = count_header("Action items", shown=shown, order=order, more_may_exist=results_truncated) + "\n\n"
+    result = final_header + result[len(header) :]
     logger.info(f"✅ get_action_items_tool END - returning {shown} items")
-    return _bounded_action_items_result(result.strip(), results_truncated)
+    return _bounded_action_items_result(result.strip(), results_truncated, order=order)
 
 
 @tool
@@ -434,16 +461,26 @@ def create_action_item_tool(
         configurable: Any = cfg.get('configurable')
         uid = configurable.get('user_id')
     except (KeyError, TypeError, AttributeError) as e:
-        logger.error(f"❌ create_action_item_tool - error accessing config: {e}", exc_info=True)
+        logger.error(f"❌ create_action_item_tool - error accessing config: {error_type(e)}")
         return "Error: Configuration not available"
 
     if not uid:
         logger.info(f"❌ create_action_item_tool - no user_id in config")
         return "Error: User ID not found in configuration"
+    clock = clock_for_config(cfg, uid)
 
     # Validate description
     if not description or not description.strip():
         return "Error: Description is required to create an action item."
+
+    if conversation_id is not None:
+        conv_db = conversations_db
+        if conv_db is None:
+            import database.conversations as conv_db
+        conversation = read_product_conversation(conv_db.get_conversation, uid, conversation_id)
+        if not conversation or conv_db.is_soft_deleted(conversation):
+            return f"Error: Conversation with ID '{conversation_id}' not found."
+
     # Prepare action item data
     action_item_data: Dict[str, Any] = {
         'description': description.strip(),
@@ -464,7 +501,7 @@ def create_action_item_tool(
         if anchor is None:
             return 'Error: Original message time unavailable. Ask for an explicit reminder time.'
         anchored_relative = channel
-        due_at = (anchor + timedelta(minutes=minutes)).isoformat()
+        due_at = (anchor + timedelta(minutes=minutes)).isoformat()  # not-model-facing: database timestamp input
 
     # Parse or set due date
     if due_at is not None:
@@ -481,7 +518,7 @@ def create_action_item_tool(
                 logger.warning('create_action_item_tool rejected past due_at')
                 return (
                     f"Error: due_at '{due_at}' is in the past. "
-                    f"The current time is {now_utc.strftime('%Y-%m-%dT%H:%M:%SZ')}. "
+                    f"The current time is {format_instant(now_utc, clock)}. "
                     "Please use a future date for the due date."
                 )
             action_item_data['due_at'] = due_dt
@@ -496,16 +533,18 @@ def create_action_item_tool(
 
     # Create the action item
     try:
-        action_item_id = action_items_db.create_action_item(uid, action_item_data)
+        action_item_id = create_action_item(uid, action_item_data)
         if not action_item_id:
             return "Error: Failed to create action item."
 
-        logger.info(f"✅ create_action_item_tool - successfully created action item {action_item_id}")
+        logger.info(
+            f"✅ create_action_item_tool - successfully created action item {hash_log_identifier(action_item_id)}"
+        )
 
         # Get the created item for confirmation
-        created_item = action_items_db.get_action_item(uid, action_item_id)
+        created_item = _read_back(uid, action_item_id)
         if not created_item:
-            return "Action item created, but couldn't retrieve details."
+            return "Action item created, but couldn't retrieve details. It is saved: do not create it again."
 
         # Build concise confirmation message
         task_desc = created_item.get('description', 'Task')
@@ -514,7 +553,7 @@ def create_action_item_tool(
 
         if created_item.get('due_at'):
             due = created_item['due_at']
-            result += f" (due {due.strftime('%b %d')})"
+            result += f" (due {format_instant(due, clock)})"
 
             # Send FCM notification for scheduled reminder
             try:
@@ -525,7 +564,7 @@ def create_action_item_tool(
                         user_id=uid,
                         action_item_id=action_item_id,
                         description=task_desc,
-                        due_at=due.isoformat(),
+                        due_at=due.isoformat(),  # not-model-facing: client notification payload
                         completed=bool(created_item.get('completed')),
                         status=created_item.get('status'),
                         deleted=bool(created_item.get('deleted')),
@@ -533,7 +572,9 @@ def create_action_item_tool(
                     reminder_state = 'requested'
             except Exception as notif_error:
                 reminder_state = 'failed'
-                logger.error(f"⚠️ Failed to send notification: {notif_error}")
+                logger.error(
+                    f"⚠️ Failed to send notification: {error_type(notif_error)} task: {hash_log_identifier(action_item_id)}"
+                )
 
         receipt_data = dict(created_item)
         if channel and reminder_state:
@@ -546,12 +587,16 @@ def create_action_item_tool(
         try:
             send_action_item_created_notification(uid, task_desc)
         except Exception as notif_error:
-            logger.error(f"⚠️ Failed to send creation notification: {notif_error}")
+            logger.error(
+                f"⚠️ Failed to send creation notification: {error_type(notif_error)} task: {hash_log_identifier(action_item_id)}"
+            )
 
         return result
 
+    except TaskSourceValidationError as e:
+        return f'Error: {e} Ask the user to choose an available source; do not retry by dropping the source link.'
     except Exception as e:
-        logger.error(f"❌ Error creating action item: {e}", exc_info=True)
+        logger.error(f"❌ Error creating action item: {error_type(e)}")
         return "Error creating action item. Please try again."
 
 
@@ -598,8 +643,8 @@ def update_action_item_tool(
         Confirmation message about the update.
     """
     logger.info(
-        f"🔧 update_action_item_tool called - action_item_id: {action_item_id}, "
-        f"completed: {completed}, description: {description}, due_at: {due_at}"
+        f"🔧 update_action_item_tool called - task: {hash_log_identifier(action_item_id)}, "
+        f"completed: {completed}, has_description: {description is not None}, has_due_at: {due_at is not None}"
     )
 
     # Get config from parameter or context variable (like other tools do)
@@ -622,21 +667,22 @@ def update_action_item_tool(
         configurable: Any = cfg.get('configurable')
         uid = configurable.get('user_id')
     except (KeyError, TypeError, AttributeError) as e:
-        logger.error(f"❌ update_action_item_tool - error accessing config: {e}", exc_info=True)
+        logger.error(f"❌ update_action_item_tool - error accessing config: {error_type(e)}")
         return "Error: Configuration not available"
 
     if not uid:
         logger.info(f"❌ update_action_item_tool - no user_id in config")
         return "Error: User ID not found in configuration"
+    clock = clock_for_config(cfg, uid)
 
-    # Check if action item exists
+    # Check if action item exists and is not soft-deleted
     resolved_id, ref_error = resolve_edit_ref(configurable, 'tasks', action_item_id, parameter='action_item_id')
     if ref_error:
         return ref_error
     assert resolved_id is not None
     action_item_id = resolved_id
     existing_item = action_items_db.get_action_item(uid, action_item_id)
-    if not existing_item:
+    if not existing_item or existing_item.get('deleted', False) or not visible_action_items(uid, [existing_item]):
         return f"Error: Action item with ID '{action_item_id}' not found. Please use get_action_items_tool first to get the correct ID."
 
     # Prepare update data
@@ -672,17 +718,15 @@ def update_action_item_tool(
             # Reject due dates more than 1 day in the past (allow 1-day grace for timezone differences)
             now_utc = datetime.now(timezone.utc)
             if due_dt < now_utc - timedelta(days=1):
-                logger.warning(
-                    f"⚠️ update_action_item_tool - rejected past due_at: {due_at} (now: {now_utc.isoformat()})"
-                )
+                logger.warning("⚠️ update_action_item_tool - rejected past due_at")
                 return (
                     f"Error: due_at '{due_at}' is in the past. "
-                    f"The current time is {now_utc.strftime('%Y-%m-%dT%H:%M:%SZ')}. "
+                    f"The current time is {format_instant(now_utc, clock)}. "
                     "Please use a future date for the due date."
                 )
 
             update_data['due_at'] = due_dt
-            changes.append(f"due date set to {due_dt.strftime('%Y-%m-%d %H:%M:%S %Z')}")
+            changes.append(f"due date set to {format_instant(due_dt, clock)}")
         except ValueError:
             return f"Error: Invalid due_at format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: {due_at}"
 
@@ -701,11 +745,13 @@ def update_action_item_tool(
         if not success:
             return f"Error: Failed to update action item with ID '{action_item_id}'."
 
-        logger.info(f"✅ update_action_item_tool - successfully updated action item {action_item_id}")
+        logger.info(
+            f"✅ update_action_item_tool - successfully updated action item {hash_log_identifier(action_item_id)}"
+        )
 
         # Get updated item for confirmation
-        updated_item = action_items_db.get_action_item(uid, action_item_id)
-        if not updated_item:
+        updated_item = _read_back(uid, action_item_id)
+        if not updated_item or not visible_action_items(uid, [updated_item]):
             return f"Successfully updated action item '{action_item_id}', but couldn't retrieve details."
         result = f"Successfully updated action item: {updated_item.get('description', 'Unknown')}\n"
         result += f"Changes: {', '.join(changes)}"
@@ -722,12 +768,14 @@ def update_action_item_tool(
             try:
                 send_action_item_completed_notification(uid, updated_item.get('description', 'Task'))
             except Exception as notif_error:
-                logger.error(f"⚠️ Failed to send completion notification: {notif_error}")
+                logger.error(
+                    f"⚠️ Failed to send completion notification: {error_type(notif_error)} task: {hash_log_identifier(action_item_id)}"
+                )
                 # Don't fail the update if notification fails
 
         # Reconcile the scheduled reminder to match the new state — cancel on completion, (re)schedule
-        # only for an open task with a due date (#5085).
-        if 'completed' in update_data or 'due_at' in update_data or 'deleted' in update_data:
+        # only for an open task with a due date (#5085). A rename re-arms it with the new title.
+        if action_item_write_affects_reminder(update_data):
             try:
                 sync_action_item_reminder(
                     uid,
@@ -739,10 +787,21 @@ def update_action_item_tool(
                     deleted=bool(updated_item.get('deleted')),
                 )
             except Exception as notif_error:
-                logger.error(f"⚠️ Failed to sync action item reminder: {notif_error}")
+                logger.error(
+                    f"⚠️ Failed to sync action item reminder: {error_type(notif_error)} task: {hash_log_identifier(action_item_id)}"
+                )
 
         return result
 
+    except chat_edits.UnsupportedChatEditField as e:
+        # The fence refused a field the chat editor cannot write. Name it so the
+        # model can retry with a supported argument instead of the user's edit
+        # failing opaquely.
+        logger.warning(f"⚠️ update_action_item_tool - refused unsupported field(s): {', '.join(e.fields)}")
+        return (
+            f"Error: the chat editor cannot change {', '.join(e.fields)}. "
+            "Retry with completed, description, due_at, clear_due_date, or delete."
+        )
     except Exception as e:
-        logger.error(f"❌ Error updating action item: {e}", exc_info=True)
+        logger.error(f"❌ Error updating action item: {error_type(e)} task: {hash_log_identifier(action_item_id)}")
         return "Error updating action item. Please try again."

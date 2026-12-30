@@ -20,6 +20,8 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from database._client import get_firestore_client
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database import review_queries
+from database.conversation_markers import linked_deleted_in
+from utils.action_item_visibility import task_sources, task_visible
 from models.review import ReviewItem, ReviewItemV2, ReviewAnswerReceipt
 from models.review_context import enrich_spelling
 
@@ -33,6 +35,10 @@ class ReviewNotFound(ValueError):
 
 class ReviewConflict(ValueError):
     pass
+
+
+class ReviewStale(ReviewConflict):
+    """The offered question no longer applies; retrying cannot repair it."""
 
 
 def client():
@@ -243,7 +249,7 @@ def offer_item(uid: str, item: ReviewItem | ReviewItemV2, source: dict, version:
         )
         return True
 
-    return offer(client().transaction())
+    return run_with_transaction_contention_retry(client().transaction, offer, operation_name='review_item_offer')
 
 
 def begin_answer(uid: str, item_id: str, answer_hash: str, now: datetime | None = None) -> dict:
@@ -263,6 +269,12 @@ def begin_answer(uid: str, item_id: str, answer_hash: str, now: datetime | None 
         data = decode_doc(uid, ref.get(transaction=tx).to_dict())
         if not data:
             raise ReviewNotFound('Review item was not offered')
+        if item_id.startswith('task:'):
+            source = data['source']
+            merged = set()
+            removed = {key for key in set(task_sources(source)) if linked_deleted_in(tx, user(uid), key, merged=merged)}
+            if not task_visible(source, removed, merged):
+                raise ReviewNotFound('Review item was not offered')
         if data['state'] in {'answered', 'uncertain'}:
             if data.get('answer_hash') != answer_hash:
                 raise ReviewConflict('Review item already answered')
@@ -280,7 +292,7 @@ def begin_answer(uid: str, item_id: str, answer_hash: str, now: datetime | None 
 
 
 def finish_answer(
-    uid: str, item_id: str, *, applied: bool, uncertain: bool, offered_version: str
+    uid: str, item_id: str, *, applied: bool, uncertain: bool, offered_version: str, stale: bool = False
 ) -> ReviewAnswerReceipt:
     ref = user(uid).collection('review_answers').document(safe_id(item_id))
 
@@ -294,15 +306,20 @@ def finish_answer(
 
         proposal_ref = None
         proposal = None
-        if item_id.startswith(('same_person:', 'spelling:', 'agent_proposal:')) and not uncertain:
+        if (stale or item_id.startswith(('same_person:', 'spelling:', 'agent_proposal:'))) and not uncertain:
             proposal_ref = user(uid).collection('review_proposals').document(safe_id(item_id))
             proposal = decode_doc(uid, proposal_ref.get(transaction=tx).to_dict())
 
+        budget_ref = user(uid).collection('review_attention').document(answer['day']) if stale else None
+        budget = (budget_ref.get(transaction=tx).to_dict() or {}) if budget_ref is not None else {}
+
         tx.update(ref, {'state': 'uncertain' if uncertain else 'answered', 'applied': applied})
+        if budget_ref is not None:
+            tx.set(budget_ref, {'used': max(0, budget.get('used', 0) - 1)}, merge=True)
         # A producer may refresh the stable item id while this answer is
         # applying. Resolve only the exact evidence version the user saw.
         if proposal_ref is not None and proposal and proposal.get('evidence_version') == offered_version:
-            tx.update(proposal_ref, {'status': 'resolved'})
+            tx.update(proposal_ref, {'status': 'resolved', **({'resolution': 'stale'} if stale else {})})
 
     finish(client().transaction())
     return ReviewAnswerReceipt(item_id=item_id, applied=applied, remaining_today=remaining_today(uid))

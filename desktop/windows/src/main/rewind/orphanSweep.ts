@@ -1,6 +1,10 @@
-import { readdir, stat, unlink } from 'fs/promises'
+import { readdir, stat } from 'fs/promises'
 import { join } from 'path'
-import { rewindRoot } from './paths'
+import { DAY_DIR_RE, realSubdirs, rewindAccountDir, rewindRoot } from './paths'
+import { emptyRewindTrash, finishErase } from './eraseHistory'
+import { removeRewindFrame } from './frameFile'
+import { hasHeldRewind, reason } from './heldFile'
+import { getRewindAccount, getRewindAccountEpoch } from './rewindAccount'
 import { rewindImagePathsBetween } from '../ipc/db'
 import {
   selectOrphanFiles,
@@ -17,8 +21,8 @@ import {
  * so retention never deletes it and it wastes disk. (macOS has no equivalent: its
  * capture is in-process and it only does DB-row-driven retention.)
  *
- * This finds `<tsMs>.jpg` files under each day dir with no matching DB row and
- * deletes the ones old enough that they can't be an in-flight insert. Pure
+ * This finds `<tsMs>.jpg` files under each day dir of the signed-in account with no
+ * matching DB row and deletes the ones old enough that they can't be an in-flight insert. Pure
  * selection logic lives in orphanSelection.ts.
  */
 
@@ -27,10 +31,7 @@ const SWEEP_INTERVAL_MS = 6 * 60 * 60 * 1000 // every 6h
 /** Delay the first sweep so it never competes with launch. */
 const SWEEP_STARTUP_DELAY_MS = 60_000
 
-const DAY_DIR_RE = /^\d{4}-\d{2}-\d{2}$/
-
-async function sweepDayDir(dayName: string, nowMs: number): Promise<number> {
-  const dir = join(rewindRoot(), dayName)
+async function sweepDayDir(dir: string, nowMs: number, epoch: number): Promise<number> {
   let entries: string[]
   try {
     entries = await readdir(dir)
@@ -58,12 +59,14 @@ async function sweepDayDir(dayName: string, nowMs: number): Promise<number> {
   const tsValues = files.map((f) => parseFrameTs(f.filename)).filter((n): n is number => n != null)
   const win = deriveKeepSetWindow(tsValues)
   if (!win) return 0 // no parseable frame ts → nothing to bound; skip the query
+  // After an account change the rows are another account's and say nothing about these files.
+  if (epoch !== getRewindAccountEpoch()) return 0
   const dbImagePaths = new Set(rewindImagePathsBetween(win.fromMs, win.toMs))
   const orphans = selectOrphanFiles({ files, dbImagePaths, nowMs, graceMs: ORPHAN_GRACE_MS })
   let removed = 0
   for (const p of orphans) {
     try {
-      await unlink(p)
+      await removeRewindFrame(rewindRoot(), p)
       removed++
     } catch {
       /* best-effort: file may already be gone */
@@ -72,21 +75,23 @@ async function sweepDayDir(dayName: string, nowMs: number): Promise<number> {
   return removed
 }
 
-/** One full sweep across all day dirs. Returns the number of orphaned files deleted. */
+/** One full sweep across the signed-in account's day dirs. Returns the number of orphaned files deleted. */
 export async function sweepOrphanedFramesOnce(nowMs = Date.now()): Promise<number> {
-  let dayNames: string[]
-  try {
-    dayNames = (await readdir(rewindRoot())).filter((n) => DAY_DIR_RE.test(n))
-  } catch {
-    return 0 // rewind root doesn't exist yet (no frames captured)
-  }
+  const account = getRewindAccount()
+  if (account === null || hasHeldRewind(account)) return 0
+  const epoch = getRewindAccountEpoch()
+  const root = rewindAccountDir(account)
+  const dayNames = (await realSubdirs(root)).filter((n) => DAY_DIR_RE.test(n))
   let total = 0
-  for (const day of dayNames) total += await sweepDayDir(day, nowMs)
+  for (const day of dayNames) total += await sweepDayDir(join(root, day), nowMs, epoch)
   return total
 }
 
 export function startOrphanSweep(): void {
   const run = (): void => {
+    void finishErase(null)
+      .catch((e) => console.warn('[rewind] an earlier erase is not finished:', reason(e)))
+      .then(emptyRewindTrash)
     void sweepOrphanedFramesOnce()
       .then((n) => {
         if (n > 0) console.log(`[rewind] orphan sweep removed ${n} stale JPEG(s)`)

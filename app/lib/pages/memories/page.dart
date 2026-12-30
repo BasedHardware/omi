@@ -74,6 +74,10 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
   @override
   void initState() {
     super.initState();
+    // The search lives on the app-wide provider, so it outlives this page: it is still applied when
+    // you come back, and Global Search sets it before opening the page. Show it in the field, or the
+    // list stays filtered under an empty search box with no clear button.
+    _searchController.text = context.read<MemoriesProvider>().searchQuery;
     (() async {
       final provider = context.read<MemoriesProvider>();
       try {
@@ -182,7 +186,13 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
         final visibleMemories = provider.filteredMemories;
         return Scaffold(
           backgroundColor: OmiColors.surface0,
-          appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.memories)),
+          appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(context.l10n.memories), actions: [
+            if (OmiSideRail.shownIn(context) && !_showsFirstMemoryAction(provider))
+              OmiIconButton(
+                  icon: const Icon(Icons.add),
+                  label: context.l10n.createMemoryTooltip,
+                  onPressed: () => _createMemory(provider)),
+          ]),
           body: Stack(
             children: [
               RefreshIndicator(
@@ -210,8 +220,7 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
                             SliverToBoxAdapter(
                               child: MemoriesPartialLoadBanner(onRetry: () => provider.loadMemories()),
                             ),
-                          if (provider.memoryBeliefEnabled &&
-                              provider.showHistory &&
+                          if (provider.showHistory &&
                               (provider.ledgerHistoryTruncated || provider.ledgerHistoryHasMore))
                             SliverToBoxAdapter(
                               child: Padding(
@@ -232,7 +241,8 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
                             )
                           else
                             SliverPadding(
-                              padding: const EdgeInsets.only(top: 8, left: 16, right: 16, bottom: 120),
+                              padding: EdgeInsets.only(
+                                  top: 8, left: 16, right: 16, bottom: OmiPanes.scrollEnd(context, 120)),
                               sliver: SliverList(
                                 delegate: SliverChildBuilderDelegate((context, index) {
                                   final memory = visibleMemories[index];
@@ -254,7 +264,7 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
               ),
               // The empty state's "Add your first memory" is how the page gets its first row (ux-contract
               // §13: one action), so the add button joins once there is a memory.
-              if (!_showsFirstMemoryAction(provider))
+              if (!OmiSideRail.shownIn(context) && !_showsFirstMemoryAction(provider))
                 Positioned(
                   right: 20,
                   bottom: 100,
@@ -285,7 +295,7 @@ class MemoriesPageState extends State<MemoriesPage> with AutomaticKeepAliveClien
 
   Widget _buildShimmerMemoryList() {
     return Padding(
-      padding: const EdgeInsets.only(top: 8, left: 16, right: 16, bottom: 120),
+      padding: EdgeInsets.only(top: 8, left: 16, right: 16, bottom: OmiPanes.scrollEnd(context, 120)),
       child: ListView.builder(
         itemCount: 8, // Show 8 shimmer items
         itemBuilder: (context, index) {

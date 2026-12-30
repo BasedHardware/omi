@@ -23,6 +23,7 @@ import { powerMonitor } from 'electron'
 import { getAppSettings, onAppSettingsChanged } from '../../appSettings'
 import { latestRewindFrame } from '../../ipc/db'
 import { lastRewindCaptureAtMs } from '../../rewind/captureSignal'
+import { getRewindAccount, onRewindAccountChange } from '../../rewind/rewindAccount'
 import type { RewindFrame } from '../../../shared/types'
 import { didContextChange } from './contextDetection'
 import { DEBOUNCE_MS, distributionDecision, fallbackIntervalMs } from './distributionGate'
@@ -66,6 +67,9 @@ export interface ProactiveAssistant {
   /** Drop queued/scheduled work — called when the context changes under it.
    *  Default: no-op. */
   clearPendingWork?(): void | Promise<void>
+  /** The signed-in account changed: drop everything kept from its screen.
+   *  Default: no-op. */
+  forgetAccount?(): void
 }
 
 export type CoordinatorDeps = {
@@ -84,6 +88,8 @@ export type CoordinatorDeps = {
   /** Quiet window after a context switch, during which only opted-in assistants
    *  see frames. Mac default: 60s. */
   analysisDelayMs: () => number
+  /** Whether an account is signed in and its local data is ready. */
+  isSignedIn: () => boolean
   /** Privacy gate — no frame that fails it reaches any assistant. */
   mayAnalyzeFrame: (frame: RewindFrame) => boolean
   /** Tick interval with the machine on mains power. Mac default: 3s. */
@@ -109,6 +115,7 @@ function defaultDeps(): CoordinatorDeps {
     isOnBattery: () => powerMonitor.onBatteryPower === true,
     isScreenAnalysisEnabled: () => getAppSettings().screenAnalysisEnabled,
     analysisDelayMs: () => DEFAULT_ANALYSIS_DELAY_MS,
+    isSignedIn: () => getRewindAccount() !== null,
     mayAnalyzeFrame,
     baseIntervalMs: DEFAULT_BASE_INTERVAL_MS,
     batteryMultiplier: DEFAULT_BATTERY_MULTIPLIER
@@ -217,6 +224,25 @@ export class AssistantCoordinator {
     this.assistants.clear()
     this.analyzing.clear()
     this.lastAnalysisAt.clear()
+    this.resetFrameState()
+    await Promise.allSettled(registered.map((a) => a.stop()))
+  }
+
+  /** The signed-in account changed. The loop and the registry stay. */
+  forgetAccount(): void {
+    this.resetFrameState()
+    // The newest stored frame is from before the change. Wait for the next capture.
+    this.lastCaptureSignalAtRead = this.deps.captureSignal?.() ?? NEVER_READ
+    for (const a of this.assistants.values()) {
+      try {
+        a.forgetAccount?.()
+      } catch (e) {
+        console.warn(`[assistants] ${a.identifier} reset failed:`, (e as Error).name)
+      }
+    }
+  }
+
+  private resetFrameState(): void {
     this.lastFrameKey = null
     this.lastCaptureSignalAtRead = NEVER_READ
     this.lastAllowedFrame = null
@@ -227,13 +253,12 @@ export class AssistantCoordinator {
     this.trackedApp = null
     this.trackedTitle = null
     this.frameNumber = 0
-    await Promise.allSettled(registered.map((a) => a.stop()))
   }
 
   /** One pass of the loop. Public so tests drive it directly — the timer's only
    *  job is to call this. */
   tick(): void {
-    if (!this.deps.isScreenAnalysisEnabled()) return
+    if (!this.deps.isScreenAnalysisEnabled() || !this.deps.isSignedIn()) return
 
     // Cheap pre-check before the DB read: capture is the sole writer of rewind
     // frames, so when its "newest frame" signal has not advanced since our last
@@ -387,6 +412,7 @@ export class AssistantCoordinator {
 let singleton: AssistantCoordinator | null = null
 let powerHooked = false
 let settingsHooked = false
+let accountHooked = false
 
 export function getAssistantCoordinator(): AssistantCoordinator {
   if (!singleton) singleton = new AssistantCoordinator()
@@ -401,6 +427,7 @@ export function registerAssistant(assistant: ProactiveAssistant): void {
   coordinator.register(assistant)
   hookPowerChanges(coordinator)
   hookSettingsChanges()
+  hookAccountChanges()
   syncAssistantCoordinator()
 }
 
@@ -419,6 +446,12 @@ function hookSettingsChanges(): void {
   if (settingsHooked) return
   settingsHooked = true
   onAppSettingsChanged(() => syncAssistantCoordinator())
+}
+
+function hookAccountChanges(): void {
+  if (accountHooked) return
+  accountHooked = true
+  onRewindAccountChange(() => getAssistantCoordinator().forgetAccount())
 }
 
 /** The tick interval depends on the power source, so a change has to reschedule

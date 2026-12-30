@@ -420,10 +420,6 @@ class LaunchContractTests(unittest.TestCase):
             'CI_PREDICTION_SELECTION=$("$PYTHON_BIN" scripts/pre_push_ci_prediction.py',
             pre_push,
         )
-        self.assertIn(
-            '"$PYTHON_BIN" .github/scripts/check_failure_class_guard_ratchet.py',
-            pre_push,
-        )
         self.assertIn('PYRIGHT_PYTHON="$BACKEND_PYTHON" bash scripts/typecheck.sh', pre_push)
         self.assertIn("source scripts/dev-harness/_resolve_python.sh", pr_preflight)
         self.assertIn('exec "$PYTHON_BIN" .github/scripts/pr_preflight.py "$@"', pr_preflight)
@@ -718,6 +714,7 @@ class PythonFloorTests(unittest.TestCase):
     def test_main_rejects_a_below_floor_runner_without_spawning_children(self) -> None:
         env = os.environ.copy()
         env["OMI_PREFLIGHT_STATE_DIR"] = tempfile.mkdtemp(prefix="omi-floor-test-")
+        self.addCleanup(shutil.rmtree, env["OMI_PREFLIGHT_STATE_DIR"], ignore_errors=True)
         fake_version = collections.namedtuple("version_info", "major minor micro releaselevel serial")(3, 9, 6, "final", 0)
         with (
             mock.patch.object(runner.sys, "version_info", fake_version),
@@ -734,6 +731,7 @@ class PythonFloorTests(unittest.TestCase):
             self.skipTest("the running interpreter itself is below the floor")
         env = os.environ.copy()
         env["OMI_PREFLIGHT_STATE_DIR"] = tempfile.mkdtemp(prefix="omi-floor-test-")
+        self.addCleanup(shutil.rmtree, env["OMI_PREFLIGHT_STATE_DIR"], ignore_errors=True)
         with mock.patch.object(runner.sys, "argv", ["preflight_runner.py"]):
             exit_code = runner.main()
         # No command after `--` is its own guard, reached only past the floor gate.

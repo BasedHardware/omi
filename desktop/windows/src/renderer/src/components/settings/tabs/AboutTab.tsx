@@ -13,7 +13,7 @@
 // Privacy Policy is intentionally not a link here: Omi's privacy content lives in
 // the dedicated Privacy tab, and there is no confirmed standalone public URL to
 // link without guessing.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Info,
   Globe,
@@ -62,6 +62,20 @@ export function AboutTab(): React.JSX.Element {
   const [checkMsg, setCheckMsg] = useState<string | null>(null)
   const [beta, setBeta] = useState<boolean | null>(null)
 
+  const [switching, setSwitching] = useState(false)
+  const [channelError, setChannelError] = useState(false)
+  const revision = useRef(0)
+
+  const refreshPending = (): void => {
+    const requested = revision.current
+    void window.omi
+      ?.getPendingUpdate?.()
+      .then((p) => {
+        if (requested === revision.current) setPending(p?.version ?? null)
+      })
+      .catch(() => {})
+  }
+
   useEffect(() => {
     void window.omi?.getAppVersion?.().then((v) => {
       if (!v) return
@@ -70,14 +84,18 @@ export function AboutTab(): React.JSX.Element {
     })
     // The one-shot update:ready event usually fires while Settings is unmounted —
     // query the staged update on mount, and also subscribe for the live case.
-    void window.omi?.getPendingUpdate?.().then((p) => {
-      if (p?.version) setPending(p.version)
-    })
+    refreshPending()
     void window.omi?.getBetaUpdatesOptIn?.().then((v) => setBeta(!!v))
-    return window.omi?.onUpdateReady?.((info) => setPending(info.version))
+    return window.omi?.onUpdateReady?.((info) => {
+      revision.current++
+      setChecking(false)
+      setCheckMsg(null)
+      setPending(info.version)
+    })
   }, [])
 
   const checkForUpdates = async (): Promise<void> => {
+    const requested = revision.current
     setChecking(true)
     setCheckMsg(null)
     try {
@@ -87,9 +105,9 @@ export function AboutTab(): React.JSX.Element {
       // "Update ready / Restart to update" affordance made the button quit the
       // app with nothing staged, so it reopened on the same version (#10509).
       // The staged state comes from main alone (getPendingUpdate/onUpdateReady).
-      if (res) setCheckMsg(checkResultMessage(res))
+      if (requested === revision.current && res) setCheckMsg(checkResultMessage(res))
     } finally {
-      setChecking(false)
+      if (requested === revision.current) setChecking(false)
     }
   }
 
@@ -109,10 +127,25 @@ export function AboutTab(): React.JSX.Element {
   // updater flips its channel + re-checks live; opting IN also kicks a UI check so
   // a newer beta shows up here immediately rather than on the next background poll.
   const toggleBeta = async (on: boolean): Promise<void> => {
-    setBeta(on)
-    const next = await window.omi?.setBetaUpdatesOptIn?.(on)
-    if (typeof next === 'boolean') setBeta(next)
-    if (on) void checkForUpdates()
+    setChannelError(false)
+    setSwitching(true)
+    try {
+      const next = await window.omi?.setBetaUpdatesOptIn?.(on).catch(() => undefined)
+      if (typeof next !== 'boolean' || next === beta) {
+        setChannelError(true)
+        return
+      }
+      // Main invalidates the old channel's download when the preference changes.
+      revision.current++
+      setBeta(next)
+      setChecking(false)
+      setCheckMsg(null)
+      setPending(null)
+      refreshPending()
+      if (next) void checkForUpdates()
+    } finally {
+      setSwitching(false)
+    }
   }
 
   return (
@@ -169,12 +202,12 @@ export function AboutTab(): React.JSX.Element {
         title="Software updates"
         subtitle="Omi updates itself in the background and installs the next time you restart."
         keywords="update upgrade version check for updates release"
-        note={checkMsg && <p className="text-xs text-white/60">{checkMsg}</p>}
+        note={!pending && checkMsg && <p className="text-xs text-white/60">{checkMsg}</p>}
         control={
           <button
             type="button"
             onClick={() => void checkForUpdates()}
-            disabled={checking}
+            disabled={checking || switching || !!pending}
             className="rounded-md border border-white/15 px-3 py-1.5 text-xs text-white transition-colors hover:bg-white/10 disabled:opacity-40"
           >
             {checking ? 'Checking…' : 'Check for updates'}
@@ -186,13 +219,20 @@ export function AboutTab(): React.JSX.Element {
         icon={FlaskConical}
         dot={beta ? 'on' : 'off'}
         title="Receive beta updates"
+        note={
+          channelError && (
+            <p className="text-xs text-white/60">
+              Couldn&apos;t change the update channel. Try again.
+            </p>
+          )
+        }
         subtitle="Get pre-release versions early. Beta builds get new features first but may be less stable. Turn off to stay on stable releases."
         keywords="beta prerelease pre-release channel early access insider unstable updates test"
         control={
           <Toggle
             on={!!beta}
             onChange={(on) => void toggleBeta(on)}
-            disabled={beta === null}
+            disabled={beta === null || switching}
             label="Receive beta updates"
           />
         }
@@ -209,6 +249,7 @@ export function AboutTab(): React.JSX.Element {
             <button
               type="button"
               onClick={() => void restartToUpdate()}
+              disabled={switching}
               className="rounded-md bg-white px-3 py-1.5 text-xs font-medium text-black transition-opacity hover:opacity-90"
             >
               Restart to update

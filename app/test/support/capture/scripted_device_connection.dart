@@ -1,3 +1,4 @@
+import 'package:omi/services/capture/scenarios/native_event_vector.dart';
 import 'dart:async';
 
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -7,6 +8,13 @@ import 'package:omi/services/devices/transports/device_transport.dart';
 /// subscribes to a real connection, and the test pushes frames with [emitAudio]. It records how many
 /// audio subscriptions are open, so a scenario can tell whether the pendant is streaming.
 class ScriptedDeviceConnection implements DeviceConnection {
+  /// When set, packets emitted while capture holds no audio subscription reach
+  /// [OrphanAudioRoute] as NativeBleTransport delivers them (the GATT
+  /// subscription outlives Dart listeners); otherwise they are dropped.
+  ScriptedDeviceConnection({this.orphanDeviceId});
+
+  final String? orphanDeviceId;
+
   @override
   final _ScriptedTransport transport = _ScriptedTransport();
 
@@ -18,13 +26,31 @@ class ScriptedDeviceConnection implements DeviceConnection {
   /// Audio subscriptions the controller currently holds.
   int get openAudioSubscriptions => _open;
 
-  /// A BLE audio packet: a 3-byte header then [payloadLength] bytes of [value].
+  /// Deterministic byte fixtures with distinct BLE packet ids for WAL matching.
+  List<List<int>> emitFixtureFrames(int count, {required int firstFrameIndex}) {
+    final frames = <List<int>>[];
+    for (var i = firstFrameIndex; i < firstFrameIndex + count; i++) {
+      final payload = NativeEventVector.synthesizePcmFrame(i);
+      frames.add(payload);
+      emitRawAudio([i & 255, (i >> 8) & 255, 0, ...payload]);
+    }
+    return frames;
+  }
+
+  /// A BLE audio packet with a three-byte header and a fixed-fill payload.
   void emitAudio({int value = 7, int payloadLength = 80}) {
     emitRawAudio([0, 0, 0, ...List<int>.filled(payloadLength, value)]);
   }
 
   /// Emit a caller-owned packet so capture tests can exercise buffer reuse.
-  void emitRawAudio(List<int> packet) => _audio.add(packet);
+  void emitRawAudio(List<int> packet) {
+    final orphanId = orphanDeviceId;
+    if (_open == 0 && orphanId != null) {
+      OrphanAudioRoute.deliver(orphanId, packet);
+      return;
+    }
+    _audio.add(packet);
+  }
 
   @override
   Future<StreamSubscription?> getBleAudioBytesListener({required void Function(List<int>) onAudioBytesReceived}) async {

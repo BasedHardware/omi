@@ -61,8 +61,11 @@ for this alone. **Node pin:** `>=22.19.0 <23` (`.nvmrc`; 24+ fails pretest).
 - **checks** (ubuntu): `pnpm typecheck`, `pnpm lint` (blocking), `pnpm test`.
 - **build-windows** (real `windows-latest` runner): builds the native `.NET`
   OCR/UI-automation helpers, rebuilds `better-sqlite3`, runs
-  `pnpm build:unpack`. Verifies packaging succeeds; does **not** launch or
-  smoke-test the packaged binary at runtime.
+  `pnpm build:win`, then checks both sign-in buttons in the unpacked app and
+  a fresh per-user NSIS install with separate profiles before artifact upload.
+  Nightly and installer or schema PRs also open the pinned public 1.0.0,
+  upgrade in place, and check a local-only conversation after migration.
+  Interactive sign-in and automatic update delivery require separate runs.
 - **build-linux** (ubuntu): builds the Linux variant, then actually launches
   it under `xvfb-run` and runs targeted integration tests (OCR helper, Wayland
   degradation) against the real running app — more runtime coverage than the

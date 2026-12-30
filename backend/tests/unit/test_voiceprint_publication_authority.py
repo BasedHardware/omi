@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from database import conversations, users, voice_profiles
+from models.audio_file import AudioFile, ChunkSpan
 from models.conversation import Conversation
 from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
@@ -189,17 +190,29 @@ def test_manual_teaching_survives_real_resolution(monkeypatch, target):
         transcript_segments=[TranscriptSegment(**s) for s in segments],
         private_cloud_sync_enabled=True,
     )
-    cache = stage.encode_cache(
-        {
-            's': (12.0, np.array([1.0, 0.0], dtype=np.float32)),
-            'other': (12.0, np.array([0.0, 1.0], dtype=np.float32)),
-        }
-    )
+    # Graduated resolution requires proven audio placement and measured
+    # cache evidence; bare sync-scoped vectors cannot authorize regrouping.
+    origin = NOW.timestamp()
+    entries = {}
+    for index, segment in enumerate(model.transcript_segments):
+        segment.audio_capture_start = origin + segment.start
+        segment.audio_capture_end = origin + segment.end
+        entries[segment.id] = (12.0, np.eye(2, dtype=np.float32)[index])
+    model.audio_files = [
+        AudioFile(
+            id='af',
+            uid='u',
+            conversation_id='c',
+            chunk_timestamps=[origin],
+            duration=27.0,
+            chunk_spans=[ChunkSpan(start=origin, end=origin + 27.0)],
+        )
+    ]
+    cache = stage.encode_cache(entries, evidence_seconds={key: 12.0 for key in entries})
     monkeypatch.setattr(stage.conversations_db, 'get_manual_speaker_receipt', lambda *a: deepcopy(receipt))
     monkeypatch.setattr(stage, 'speaker_embedding_configured', lambda: True)
     monkeypatch.setattr(stage, 'download_speaker_embedding_cache', lambda *a: cache)
     monkeypatch.setattr(stage, 'load_voiceprints_for_resolution', lambda *a, **kw: {})
-    monkeypatch.setattr(stage, '_embed_missing', lambda *a, **kw: (0, 'complete'))
     assert stage.resolve_speakers_for_processing('u', model)
     resolved = [s.model_dump() for s in model.transcript_segments]
     conv['transcript_segments'] = resolved
@@ -240,3 +253,31 @@ def test_owner_window_must_not_include_opted_out_same_voice_segment():
     consented = set(authorized_owner_segments(conv, ['s', 'optout']))
     assert service.owner_clip_window(conv, ['s'], consented=consented) is None, 'clip contains opted-out speech'
     assert service.owner_clip_window(conv, ['s'], consented={'s', 'optout'}) is not None
+
+
+@pytest.mark.parametrize(
+    'state', ['ordinary', 'v3_audio_erased', 'v3_audio_purge_pending', 'deleted_spans', 'send_blocked_spans']
+)
+def test_voice_teaching_uses_only_present_speech(state):
+    from datetime import timedelta
+    from database import speaker_profile_authority as authority
+
+    row = owner_source()
+    row['started_at'] = NOW
+    row['transcript_segments'].append(dict(id='guest', person_id='p', start=10, end=17, is_user=False, text='hello'))
+    row['manual_speaker_assignments']['segments']['guest'] = dict(
+        generation=1, person_id='p', is_user=False, use_for_speech_training=True
+    )
+    partial = state.endswith('_spans')
+    for start, end in [(0, 4), (12, 17)]:
+        if partial:
+            row[state] = [dict(start=NOW + timedelta(seconds=start), end=NOW + timedelta(seconds=end))]
+        elif state != 'ordinary':
+            row[state] = True
+        store = StrictFirestore({USER: {}, CONV: row})
+        user = store.collection('users').document('u')
+        assert authority.person_teaching_authorized(store.transaction(), user, 'p', 'u', 'c', ['guest'], 1) is (
+            state == 'ordinary' or (partial and start == 0)
+        )
+        assert bool(pool(store)) is (state == 'ordinary' or (partial and start == 12))
+        assert bool(pool(store, segment_ids=None)) is (state == 'ordinary')

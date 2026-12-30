@@ -1,6 +1,7 @@
 """Hermetic production-handler tests for the settings page; framework, storage and ClickUp are doubles."""
 import asyncio
 import importlib.util
+import os
 from pathlib import Path
 import sys
 import types
@@ -18,9 +19,20 @@ class Framework:
     post = on_event = get
 
 
+os.environ.setdefault("CLICKUP_SETTINGS_SECRET", "test-clickup-settings-secret")
+
+
 class Response:
-    def __init__(self, **kwargs):
+    def __init__(self, content=None, status_code=200, **kwargs):
+        self.content = content
+        self.status_code = status_code
+        self.cookies = {}
+        self.headers = {}
         self.__dict__.update(kwargs)
+
+    def set_cookie(self, key, value="", **kwargs):
+        self.cookies[key] = {"value": value, **kwargs}
+        self.headers["set-cookie"] = f"{key}={value}"
 
 
 def module(name, **attributes):
@@ -31,7 +43,7 @@ def module(name, **attributes):
 
 stubs = {
     "dotenv": module("dotenv", load_dotenv=lambda: None),
-    "fastapi": module("fastapi", FastAPI=Framework, Request=Framework, Query=Framework, HTTPException=Exception),
+    "fastapi": module("fastapi", FastAPI=Framework, Request=Framework, Query=Framework, Depends=Framework, HTTPException=Exception),
     "fastapi.responses": module("fastapi.responses", HTMLResponse=Response, RedirectResponse=Response, JSONResponse=Response),
     "simple_storage": module("simple_storage", SimpleUserStorage=Mock(), SimpleSessionStorage=Mock()),
     "clickup_client": module("clickup_client", ClickUpClient=Mock),
@@ -42,6 +54,13 @@ spec = importlib.util.spec_from_file_location("clickup_main_under_test", Path(__
 main = importlib.util.module_from_spec(spec)
 with patch.dict(sys.modules, stubs):
     spec.loader.exec_module(main)
+# Account binding is covered by plugins/test_omi_plugin_auth.py; let the page render here.
+main.page_account = lambda request, uid, omi_token=None: uid
+main.start_session = lambda response, uid: response
+# The real state-cookie round trip runs in plugins/test_omi_plugin_auth.py; here each
+# test names the account the browser-bound state resolves to.
+main.clear_oauth = lambda response: response
+main.session_uid = lambda request: None
 
 
 def user_with(lists, team_name="Acme", timezone="UTC"):
@@ -57,7 +76,7 @@ def user_with(lists, team_name="Acme", timezone="UTC"):
 class SettingsPageTests(unittest.TestCase):
     def render(self, lists, uid="u1", team_name="Acme", timezone="UTC"):
         with patch.object(main.SimpleUserStorage, "get_user", return_value=user_with(lists, team_name=team_name, timezone=timezone)):
-            return asyncio.run(main.root(uid=uid)).content
+            return asyncio.run(main.root(None, uid=uid)).content
 
     def test_folder_lists_are_labelled_by_folder(self):
         page = self.render([
@@ -102,7 +121,7 @@ class SettingsPageTests(unittest.TestCase):
     def test_uid_serialized_safely_in_script_and_unauthenticated_page(self):
         # Unauthenticated: uid is properly URL-encoded and attribute-escaped in connect link
         with patch.object(main.SimpleUserStorage, "get_user", return_value=None):
-            unauth_page = asyncio.run(main.root(uid='user"123<script>')).content
+            unauth_page = asyncio.run(main.root(None, uid='user"123<script>')).content
             self.assertIn('href="/auth?uid=user%22123%3Cscript%3E"', unauth_page)
             self.assertNotIn('href="/auth?uid=user"123<script>"', unauth_page)
 
@@ -127,6 +146,114 @@ class SettingsPageTests(unittest.TestCase):
         test_page = asyncio.run(main.test_interface(uid='user" onfocus="alert(1)', dev="true")).content
         self.assertIn('value="user&quot; onfocus=&quot;alert(1)"', test_page)
         self.assertNotIn('value="user" onfocus="alert(1)"', test_page)
+
+    def _req(self, cookies=None, scheme="https"):
+        return types.SimpleNamespace(
+            cookies=cookies or {},
+            url=types.SimpleNamespace(scheme=scheme),
+        )
+
+    def _authed_req(self, uid):
+        return self._req({main.COOKIE_NAME: main.session_value(uid)})
+
+    def test_mutations_fail_closed_503_when_secret_unset(self):
+        with patch.dict(os.environ, {"CLICKUP_SETTINGS_SECRET": ""}):
+            for call in (
+                lambda: asyncio.run(main.update_list(self._req(), uid="u1", list="L2")),
+                lambda: asyncio.run(main.update_timezone(self._req(), uid="u1", timezone="UTC")),
+                lambda: asyncio.run(main.refresh_lists(self._req(), uid="u1")),
+                lambda: asyncio.run(main.logout(self._req(), uid="u1")),
+            ):
+                with self.assertRaises(main.HTTPException) as ctx:
+                    call()
+                self.assertEqual(ctx.exception.status_code, 503)
+
+    def test_mutations_reject_missing_mismatched_and_tampered_cookies(self):
+        bad_requests = [
+            self._req(),
+            self._authed_req("attacker"),
+            self._req({main.COOKIE_NAME: "u1.deadbeef"}),
+        ]
+        for req in bad_requests:
+            for call in (
+                lambda r=req: asyncio.run(main.update_list(r, uid="u1", list="L2")),
+                lambda r=req: asyncio.run(main.update_timezone(r, uid="u1", timezone="UTC")),
+                lambda r=req: asyncio.run(main.refresh_lists(r, uid="u1")),
+                lambda r=req: asyncio.run(main.logout(r, uid="u1")),
+            ):
+                with self.assertRaises(main.HTTPException) as ctx:
+                    call()
+                self.assertEqual(ctx.exception.status_code, 401)
+
+    LINKED = {"access_token": "cu-victim", "team_id": "T-VICTIM", "team_name": "Victim", "clickup_user_id": "1"}
+
+    def _callback(self, team, user_id, *, state_uid="u1", request=None, plugin_session=None, linked=None):
+        with patch.object(main, "finish_oauth", return_value=state_uid) as finish_mock, patch.object(
+            main, "session_uid", return_value=plugin_session
+        ), patch.object(
+            main.SimpleUserStorage, "get_user", return_value=self.LINKED if linked is None else linked
+        ), patch.object(main.SimpleUserStorage, "save_user") as save_mock, patch.object(
+            main.clickup_client, "exchange_code_for_token", return_value={"access_token": "cu-new"}
+        ) as exchange_mock, patch.object(
+            main.clickup_client, "get_authorized_user", return_value={"id": user_id}
+        ), patch.object(
+            main.clickup_client, "get_workspaces", return_value=[{"id": team, "name": "Team"}]
+        ), patch.object(
+            main.clickup_client, "get_all_lists", return_value=[]
+        ) as lists_mock, patch.object(
+            main.clickup_client, "get_workspace_members", return_value=[]
+        ):
+            req = request or self._req()
+            response = asyncio.run(main.auth_callback(req, code="code", state="st"))
+        finish_mock.assert_called_once_with(req, "st")
+        return response, save_mock, exchange_mock, lists_mock
+
+    def test_oauth_callback_rejects_a_state_not_started_in_this_browser(self):
+        response, save_mock, exchange_mock, _ = self._callback("T-VICTIM", 1, state_uid=None)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Invalid State", response.content)
+        exchange_mock.assert_not_called()
+        save_mock.assert_not_called()
+
+    def test_oauth_callback_blocks_cross_workspace_rebind_without_session(self):
+        response, save_mock, _, lists_mock = self._callback("T-ATTACKER", 9)
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Already Connected", response.content)
+        self.assertNotIn(main.COOKIE_NAME, response.cookies)
+        save_mock.assert_not_called()
+        lists_mock.assert_not_called()
+
+    def test_oauth_callback_same_workspace_alone_cannot_rebind(self):
+        response, save_mock, _, _ = self._callback("T-VICTIM", 9)
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn(main.COOKIE_NAME, response.cookies)
+        save_mock.assert_not_called()
+
+    def test_oauth_callback_legacy_link_without_stored_user_needs_a_session(self):
+        legacy = {"access_token": "cu-victim", "team_id": "T-VICTIM"}
+        response, save_mock, _, _ = self._callback("T-VICTIM", 1, linked=legacy)
+        self.assertEqual(response.status_code, 403)
+        save_mock.assert_not_called()
+
+    def test_oauth_callback_same_clickup_user_reconnects_and_sets_cookie(self):
+        response, save_mock, _, _ = self._callback("T-OTHER", 1)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(main.COOKIE_NAME, response.cookies)
+        self.assertTrue(response.cookies[main.COOKIE_NAME]["httponly"])
+        self.assertEqual(response.cookies[main.COOKIE_NAME]["samesite"], "lax")
+        self.assertTrue(response.cookies[main.COOKIE_NAME]["secure"])
+        save_mock.assert_called_once()
+        self.assertEqual(save_mock.call_args.kwargs["clickup_user_id"], "1")
+
+    def test_oauth_callback_rebinds_with_the_plugin_session(self):
+        response, save_mock, _, _ = self._callback("T-ATTACKER", 9, plugin_session="u1")
+        self.assertEqual(response.status_code, 200)
+        save_mock.assert_called_once()
+
+    def test_oauth_callback_plugin_session_for_another_account_cannot_rebind(self):
+        response, save_mock, _, _ = self._callback("T-VICTIM", 9, plugin_session="attacker")
+        self.assertEqual(response.status_code, 403)
+        save_mock.assert_not_called()
 
 
 if __name__ == "__main__":

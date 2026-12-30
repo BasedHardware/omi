@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Union
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_serializer, model_validator
 
 from models.feedback import MAX_COMMENT_LENGTH, FeedbackReason
 
@@ -60,8 +60,10 @@ class MessageConversation(BaseModel):
         return out
 
 
-# Chat Completions `file` content parts (purpose=user_data) accept these document
-# types. Images stay on the separate vision / image_url path and are not listed here.
+# Documents accepted at upload. Chat Completions takes only PDF as a `file` content part; the
+# text of the others is read at upload (utils.media.document_text). A type it cannot read, such
+# as the old binary .doc, is still accepted and explained in the chat reply. Images stay on the
+# separate vision / image_url path and are not listed here.
 # Source: https://platform.openai.com/docs/guides/pdf-files
 # (File inputs → "Accepted file types" and "Full list of accepted file types").
 # Read 2026-09-08 from a saved copy of that page. Non-PDF documents are
@@ -361,6 +363,23 @@ def chat_file_is_document(name: str, mime_type: Optional[str]) -> bool:
     return bool(mime) and mime in CHAT_FILE_DOCUMENT_MIME_TYPES
 
 
+class ChatFileVideo(BaseModel):
+    """A video attachment stored as stills (utils.media.video_frames); the clip itself is not kept.
+
+    The FileChat's own file is the overview contact sheet. The filmstrip holds every sampled
+    frame for closer looks at a time window. ``transcript`` is encrypted at rest like chat text.
+    """
+
+    duration_seconds: float
+    frame_times: List[float] = Field(default_factory=list)
+    strip_file_id: str = ''
+    strip_times: List[float] = Field(default_factory=list)
+    strip_columns: int = 0
+    strip_cell_width: int = 0
+    strip_cell_height: int = 0
+    transcript: str = ''
+
+
 class FileChat(BaseModel):
     id: str
     name: str
@@ -369,6 +388,7 @@ class FileChat(BaseModel):
     openai_file_id: str
     created_at: datetime
     thumb_name: Optional[str] = ""
+    video: Optional[ChatFileVideo] = None
 
     def is_image(self):
         return self.mime_type.startswith("image")
@@ -379,6 +399,13 @@ class FileChat(BaseModel):
     def model_dump(self, **kwargs):
         exclude_fields = {'thumb_name'}
         return super().model_dump(exclude=exclude_fields, **kwargs)
+
+    def client_dump(self) -> Dict[str, Any]:
+        """Upload response: clients get the video length, never the transcript or filmstrip ids."""
+        row = self.model_dump()
+        if self.video:
+            row['video'] = {'duration_seconds': self.video.duration_seconds}
+        return row
 
 
 class ChartDataPoint(BaseModel):
@@ -571,6 +598,25 @@ class Message(BaseModel):
     message_source: Optional[str] = None
     journal_revision: Optional[int] = None
     chart_data: Optional[Union[ChartData, dict]] = None  # Inline chart visualization data
+    # Pendant prompt handed to the user's Lead Agent (utils/voice_inbox.py) instead of Omi's model.
+    routed_to_agent_key_id: Optional[str] = None
+    routed_to_agent_name: Optional[str] = None
+    delivery_status: Optional[str] = None  # 'pending' | 'delivered'
+    delivered_at: Optional[datetime] = None
+    # 'not_connected' | 'limit' | 'failed' | 'unconfirmed' | 'declined' | 'included'
+    delivery_error: Optional[str] = None
+
+    # No return annotation: one would replace the model's response schema with a plain object.
+    @model_serializer(mode='wrap')
+    def _omit_unset_routing(self, handler):
+        """Every message that was not routed keeps its exact released payload."""
+        data = handler(self)
+        if self.routed_to_agent_key_id is None:
+            for field in ('routed_to_agent_key_id', 'routed_to_agent_name', 'delivery_status', 'delivered_at'):
+                data.pop(field, None)
+        if self.delivery_error is None:
+            data.pop('delivery_error', None)
+        return data
 
     @model_validator(mode='before')
     @classmethod

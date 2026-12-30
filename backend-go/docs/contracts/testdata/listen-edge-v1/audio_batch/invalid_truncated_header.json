@@ -1,0 +1,5 @@
+{
+  "description": "Fewer than the 16 header bytes.",
+  "hex": "4c455031010000000000",
+  "error": "truncated"
+}

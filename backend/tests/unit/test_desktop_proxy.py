@@ -1,3 +1,4 @@
+from utils import screen_vector_entitlements as screen_authority
 import asyncio
 from unittest.mock import AsyncMock
 import io
@@ -24,7 +25,7 @@ from routers import desktop_proxy
 from utils.llm import desktop_gemini_telemetry
 from utils.managed_compute import Decision
 from utils.observability import journeys
-from config.plan_catalog import PlanType
+from config.plan_catalog import PlanType, RECOGNIZED_STRIPE_PRICE_PLAN_TYPES
 
 
 def make_request(
@@ -34,6 +35,7 @@ def make_request(
     query_string: bytes = b"",
     workload: str | None = None,
     platform: str | None = None,
+    client_platform: str | None = None,
 ) -> Request:
     sent = False
     pending = asyncio.Event()
@@ -50,6 +52,8 @@ def make_request(
         headers.append((b"x-omi-workload", workload.encode()))
     if platform is not None:
         headers.append((b"x-app-platform", platform.encode()))
+    if client_platform is not None:
+        headers.append((b"x-omi-client-platform", client_platform.encode()))
     return Request(
         {
             "type": "http",
@@ -135,24 +139,6 @@ def test_every_model_the_desktop_client_ships_is_proxy_allowlisted():
     assert client_models <= desktop_proxy._ALLOWED_MODELS
 
 
-def test_shared_desktop_policy_admits_every_model_the_client_ships():
-    """The same static checker over the shared Rust policy's copy of the proxy allowlist.
-
-    desktop/shared-rust carries the pre-cutover Rust gate's allowlist. Pinning only this
-    module let that copy keep the Flash-Lite gap that #10848 closed here, so the client's
-    model table is checked against every in-repo copy of the gate, not just the live one.
-    """
-    qos = BACKEND_DIR.parent / "desktop/macos/Desktop/Sources/ModelQoS.swift"
-    policy = BACKEND_DIR.parent / "desktop/shared-rust/src/model_qos.rs"
-    if not qos.exists() or not policy.exists():  # partial checkouts have no desktop tree
-        pytest.skip("desktop sources are not present in this checkout")
-    client_models = set(re.findall(r'"(gemini-[^"]+)"', qos.read_text()))
-    allowed_body = re.search(r"fn gemini_proxy_allowed\(\).*?\n\}", policy.read_text(), re.DOTALL)
-    assert allowed_body, "gemini_proxy_allowed() is no longer readable in the shared policy"
-    assert client_models
-    assert client_models <= set(re.findall(r'"(gemini-[^"]+)"', allowed_body.group()))
-
-
 def test_vertex_embedding_translation_round_trip():
     request = desktop_proxy._vertex_embedding_request(
         b'{"content":{"parts":[{"text":"hello"}]},"taskType":"RETRIEVAL_QUERY","title":"note"}'
@@ -161,45 +147,6 @@ def test_vertex_embedding_translation_round_trip():
     assert json.loads(
         desktop_proxy._vertex_embedding_response(b'{"predictions":[{"embeddings":{"values":[1,2]}}]}')
     ) == {"embedding": {"values": [1, 2]}}
-
-
-@pytest.mark.asyncio
-async def test_gemini_proxy_rejects_paywalled_desktop_user(monkeypatch):
-    async def run_blocking(_, function, *args, **kwargs):
-        return function(*args, **kwargs)
-
-    monkeypatch.setattr(desktop_proxy, "run_blocking", run_blocking)
-    monkeypatch.setattr(desktop_proxy, "is_desktop_trial_paywalled", lambda uid, platform, **kwargs: True)
-
-    with pytest.raises(HTTPException) as error:
-        await desktop_proxy._authorized_desktop_user(make_request(), "user")
-
-    assert error.value.status_code == 402
-    assert error.value.detail == "trial_expired"
-
-
-@pytest.mark.asyncio
-async def test_luna_route_disables_gemini_byok_trial_exemption(monkeypatch):
-    seen = {}
-
-    async def run_blocking(_, function, *args, **kwargs):
-        return function(*args, **kwargs)
-
-    def not_paywalled(uid, platform, **kwargs):
-        seen.update(uid=uid, platform=platform, **kwargs)
-        return False
-
-    monkeypatch.setattr(desktop_proxy, "run_blocking", run_blocking)
-    monkeypatch.setattr(desktop_proxy, "is_desktop_trial_paywalled", not_paywalled)
-    request = make_request(path="/v1/proxy/gemini/models/gpt-6-luna:generateContent")
-
-    assert await desktop_proxy._authorized_desktop_user(request, "user") == "user"
-    assert seen == {
-        "uid": "user",
-        "platform": "desktop",
-        "required_byok_provider": None,
-        "byok_exempt": False,
-    }
 
 
 def _decision(*, allowed: bool, reason: str, plan: PlanType | None = PlanType.basic) -> Decision:
@@ -349,73 +296,6 @@ async def test_gemini_proxy_allows_paid_generate_to_reach_the_provider(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_gemini_proxy_rejects_basic_embed_content(monkeypatch):
-    """TBD-4 closed: company-paid Vertex :predict single embed is plan-gated.
-
-    red-proof: remove embedContent from _PLAN_GATED_PROXY_ACTIONS and this
-    fails because the provider spy runs.
-    """
-    monkeypatch.setenv("BASIC_PLAN_GATE_PROXY_EMBED_ENABLED", "true")
-    provider_calls = []
-
-    async def should_not_proxy(*_args, **_kwargs):
-        provider_calls.append(True)
-        raise AssertionError("provider must not run for a plan-gated basic user")
-
-    monkeypatch.setattr(desktop_proxy, "run_blocking", _passthrough_run_blocking)
-    monkeypatch.setattr(
-        desktop_proxy,
-        "authorize_managed_compute",
-        lambda *_args, **_kwargs: _decision(allowed=False, reason="basic_not_entitled"),
-    )
-    monkeypatch.setattr(desktop_proxy, "_proxy", should_not_proxy)
-
-    with pytest.raises(HTTPException) as error:
-        await desktop_proxy.gemini_proxy(
-            make_request(),
-            "models/gemini-embedding-001:embedContent",
-            "basic-uid",
-        )
-
-    assert error.value.status_code == 402
-    assert error.value.detail == {
-        "error": "plan_gated",
-        "plan_type": "basic",
-        "reason": "basic_not_entitled",
-    }
-    assert provider_calls == []
-
-
-@pytest.mark.asyncio
-async def test_gemini_proxy_rejects_basic_batch_embed_contents(monkeypatch):
-    monkeypatch.setenv("BASIC_PLAN_GATE_PROXY_EMBED_ENABLED", "true")
-    provider_calls = []
-
-    async def should_not_proxy(*_args, **_kwargs):
-        provider_calls.append(True)
-        raise AssertionError("provider must not run for a plan-gated basic user")
-
-    monkeypatch.setattr(desktop_proxy, "run_blocking", _passthrough_run_blocking)
-    monkeypatch.setattr(
-        desktop_proxy,
-        "authorize_managed_compute",
-        lambda *_args, **_kwargs: _decision(allowed=False, reason="basic_not_entitled"),
-    )
-    monkeypatch.setattr(desktop_proxy, "_proxy", should_not_proxy)
-
-    with pytest.raises(HTTPException) as error:
-        await desktop_proxy.gemini_proxy(
-            make_request(),
-            "models/gemini-embedding-001:batchEmbedContents",
-            "basic-uid",
-        )
-
-    assert error.value.status_code == 402
-    assert error.value.detail["error"] == "plan_gated"
-    assert provider_calls == []
-
-
-@pytest.mark.asyncio
 async def test_gemini_proxy_allows_basic_byok_generate(monkeypatch):
     from fastapi.responses import Response
 
@@ -451,40 +331,6 @@ async def test_gemini_proxy_allows_basic_byok_generate(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_gemini_proxy_embed_gate_is_the_deliberate_tbd4_flip(monkeypatch):
-    """TBD-4 / S24 resolved the other way: embed actions inherit the plan gate.
-
-    The prior contract (embedContent exempt, 'TBD-4 / S24') let a basic uid
-    spend on company-paid Vertex :predict / AI Studio embeddings. This test
-    pins the deliberate flip: the same 402 plan_gated deny as generate, and
-    the release-probe exemption does NOT extend to embed traffic.
-    """
-    monkeypatch.setenv("BASIC_PLAN_GATE_PROXY_EMBED_ENABLED", "true")
-    auth_calls = []
-
-    def authorize(*_args, **_kwargs):
-        auth_calls.append(True)
-        return _decision(allowed=False, reason="basic_not_entitled")
-
-    async def should_not_proxy(*_args, **_kwargs):
-        raise AssertionError("provider must not run for a plan-gated basic user")
-
-    monkeypatch.setattr(desktop_proxy, "run_blocking", _passthrough_run_blocking)
-    monkeypatch.setattr(desktop_proxy, "authorize_managed_compute", authorize)
-    monkeypatch.setattr(desktop_proxy, "_proxy", should_not_proxy)
-
-    with pytest.raises(HTTPException) as error:
-        await desktop_proxy.gemini_proxy(
-            make_request(),
-            "models/gemini-embedding-001:embedContent",
-            "basic-uid",
-        )
-
-    assert error.value.status_code == 402
-    assert auth_calls, "embed traffic must consult the managed-compute gate"
-
-
-@pytest.mark.asyncio
 async def test_gemini_proxy_fails_closed_when_authorization_is_unavailable(monkeypatch):
     provider_calls = []
 
@@ -508,67 +354,6 @@ async def test_gemini_proxy_fails_closed_when_authorization_is_unavailable(monke
         )
 
     assert error.value.status_code == 503
-    assert provider_calls == []
-
-
-@pytest.mark.asyncio
-async def test_gemini_proxy_embed_switch_off_reaches_the_provider_without_authorize(monkeypatch):
-    """Unset embed switch: basic non-BYOK embed is byte-identical to main before #14165."""
-    from fastapi.responses import Response
-
-    auth_calls = []
-    seen = []
-
-    def authorize(*_args, **_kwargs):
-        auth_calls.append(True)
-        return _decision(allowed=False, reason="basic_not_entitled")
-
-    async def fake_proxy(request, path, streaming, uid):
-        seen.append((path, streaming, uid))
-        return Response(b'{"ok":true}', media_type="application/json")
-
-    monkeypatch.delenv("BASIC_PLAN_GATE_PROXY_EMBED_ENABLED", raising=False)
-    monkeypatch.setattr(desktop_proxy, "run_blocking", _passthrough_run_blocking)
-    monkeypatch.setattr(desktop_proxy, "authorize_managed_compute", authorize)
-    monkeypatch.setattr(desktop_proxy, "_proxy", fake_proxy)
-
-    response = await desktop_proxy.gemini_proxy(
-        make_request(),
-        "models/gemini-embedding-001:embedContent",
-        "basic-uid",
-    )
-
-    assert response.status_code == 200
-    assert auth_calls == []
-    assert seen == [("models/gemini-embedding-001:embedContent", False, "basic-uid")]
-
-
-@pytest.mark.asyncio
-async def test_gemini_proxy_generate_stays_gated_when_embed_switch_is_off(monkeypatch):
-    """S14 generate/stream stay live in prod; the embed switch must not disarm them."""
-    provider_calls = []
-
-    async def should_not_proxy(*_args, **_kwargs):
-        provider_calls.append(True)
-        raise AssertionError("provider must not run for a plan-gated basic user")
-
-    monkeypatch.delenv("BASIC_PLAN_GATE_PROXY_EMBED_ENABLED", raising=False)
-    monkeypatch.setattr(desktop_proxy, "run_blocking", _passthrough_run_blocking)
-    monkeypatch.setattr(
-        desktop_proxy,
-        "authorize_managed_compute",
-        lambda *_args, **_kwargs: _decision(allowed=False, reason="basic_not_entitled"),
-    )
-    monkeypatch.setattr(desktop_proxy, "_proxy", should_not_proxy)
-
-    with pytest.raises(HTTPException) as error:
-        await desktop_proxy.gemini_proxy(
-            make_request(),
-            "models/gemini-2.5-flash:generateContent",
-            "basic-uid",
-        )
-
-    assert error.value.status_code == 402
     assert provider_calls == []
 
 
@@ -1096,8 +881,9 @@ async def test_disconnect_cancels_in_flight_provider_call():
     cancelled = asyncio.Event()
 
     class DisconnectingRequest:
-        async def is_disconnected(self):
-            return disconnected.is_set()
+        async def receive(self):
+            await disconnected.wait()
+            return {'type': 'http.disconnect'}
 
     async def provider_call():
         try:
@@ -1120,8 +906,8 @@ async def test_outer_cancellation_cleans_up_in_flight_provider_call():
     cancelled = asyncio.Event()
 
     class ConnectedRequest:
-        async def is_disconnected(self):
-            return False
+        async def receive(self):
+            await asyncio.Event().wait()
 
     async def provider_call():
         started.set()
@@ -1211,7 +997,7 @@ async def test_vertex_embedding_validation_is_typed_at_proxy_boundary(monkeypatc
     _gateway_feature_mode(monkeypatch)
     _install_gateway_doubles(monkeypatch)
     response = await desktop_proxy._proxy(
-        make_request(b'{"contents":[]}'),
+        make_request(b'{"contents":[],"taskType":"RETRIEVAL_QUERY"}'),
         "models/gemini-embedding-001:embedContent",
         False,
         "user",
@@ -2120,7 +1906,7 @@ async def test_company_paid_generate_content_hops_the_gateway_never_vertex_direc
     class FakeResult:
         gemini_payload = {"candidates": [{"content": {"parts": [{"text": "gateway answer"}]}}]}
 
-    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform):
+    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform, workload):
         captured.update(
             body=json.loads(body),
             model=model,
@@ -2180,7 +1966,7 @@ async def test_company_paid_legacy_alias_uses_reserved_gateway_lane_even_when_fl
     class FakeResult:
         gemini_payload = {"candidates": [{"content": {"parts": [{"text": "Luna answer"}]}}]}
 
-    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform):
+    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform, workload):
         captured.update(model=model, action=action, uid=uid)
         return FakeResult()
 
@@ -2198,8 +1984,15 @@ async def test_company_paid_legacy_alias_uses_reserved_gateway_lane_even_when_fl
     }
 
 
+def _grant_cloud_screen_vectors(monkeypatch):
+    entitled = AsyncMock(return_value={"plan_id": "operator", "capabilities": {"cloud_screen_vectors": True}})
+    monkeypatch.setattr(desktop_proxy.screen_vector_gate, "resolve_for_uid", entitled)
+
+
 @pytest.mark.asyncio
 async def test_company_paid_embed_content_hops_the_gateway_embeddings_surface(monkeypatch):
+    monkeypatch.setenv("OMI_DESKTOP_OCR_EMBED_ENABLED", "true")
+    _grant_cloud_screen_vectors(monkeypatch)
     _gateway_feature_mode(monkeypatch)
     _install_gateway_doubles(monkeypatch)
 
@@ -2226,6 +2019,8 @@ async def test_company_paid_embed_content_hops_the_gateway_embeddings_surface(mo
 
 @pytest.mark.asyncio
 async def test_company_paid_batch_embed_contents_hops_the_gateway_embeddings_surface(monkeypatch):
+    monkeypatch.setenv("OMI_DESKTOP_OCR_EMBED_ENABLED", "true")
+    _grant_cloud_screen_vectors(monkeypatch)
     monkeypatch.delenv("OMI_LLM_GATEWAY_FEATURE_MODE", raising=False)
     _install_gateway_doubles(monkeypatch)
 
@@ -2336,7 +2131,7 @@ async def test_explicit_luna_model_is_omi_paid_even_with_gemini_byok_key(monkeyp
     class FakeResult:
         gemini_payload = {"candidates": [{"content": {"parts": [{"text": "Luna"}]}}]}
 
-    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform):
+    async def fake_chat(body, *, model, action, uid, request_id, product_lane, client_platform, workload):
         captured.update(model=model, action=action)
         return FakeResult()
 
@@ -2374,7 +2169,7 @@ async def test_gateway_error_maps_to_the_retryable_proxy_envelope(monkeypatch):
     monkeypatch.delenv("OMI_LLM_GATEWAY_FEATURE_MODE", raising=False)
     _install_gateway_doubles(monkeypatch)
 
-    async def failing_chat(body, *, model, action, uid, request_id, product_lane, client_platform):
+    async def failing_chat(body, *, model, action, uid, request_id, product_lane, client_platform, workload):
         raise DesktopGeminiGatewayError(
             status_code=503, code="provider_unavailable", message="Gemini gateway is temporarily unavailable"
         )
@@ -2503,3 +2298,300 @@ async def test_screen_task_stop_refuses_flagged_screenshot_before_provider(monke
     assert caught.value.status_code == 409
     assert caught.value.detail == {'error': 'screen_task_stopped'}
     assert caught.value.headers['X-Omi-Retryable'] == 'false'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('action', ['embedContent', 'batchEmbedContents'])
+@pytest.mark.parametrize('header', [None, '', 'true', '0', '2', '1'])
+@pytest.mark.parametrize('kill', [None, 'false'])
+@pytest.mark.parametrize('byok', [False, True])
+async def test_embedding_refusal_requires_all_conjunction_predicates(monkeypatch, action, header, kill, byok):
+    from unittest.mock import Mock
+
+    monkeypatch.delenv('CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED', raising=False)
+    if kill is not None:
+        monkeypatch.setenv('CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED', kill)
+    # Retired switches and emergency stop cannot control this entitlement gate.
+    monkeypatch.setenv('BASIC_PLAN_GATE_PROXY_EMBED_ENABLED', 'false' if header == '1' else 'true')
+    monkeypatch.setenv('FREE_TIER_EMERGENCY_STOP', 'true')
+    subscription = Mock(return_value=None)
+    monkeypatch.setattr(screen_authority.users_db, 'get_user_valid_subscription', subscription)
+    monkeypatch.setattr(screen_authority, 'get_customer_firestore_client', lambda: object())
+    monkeypatch.setattr(
+        desktop_proxy, 'get_byok_key', lambda provider: 'validated-key' if byok and provider == 'gemini' else None
+    )
+    monkeypatch.setattr(desktop_proxy, 'get_byok_uid', lambda: 'synthetic')
+    monkeypatch.setattr(desktop_proxy, 'has_validated_byok_keys', lambda: byok)
+    monkeypatch.setattr(desktop_proxy, 'run_blocking', _passthrough_run_blocking)
+    monkeypatch.setattr(
+        desktop_proxy, 'authorize_managed_compute', Mock(side_effect=AssertionError('old gate consulted'))
+    )
+    path = f'models/gemini-embedding-001:{action}'
+    if header == '1' and kill != 'false' and not byok:
+        with pytest.raises(HTTPException) as raised:
+            await desktop_proxy._enforce_managed_plan_gate('synthetic', path, header)
+        assert raised.value.status_code == 402
+        assert raised.value.detail == dict(
+            error='plan_gated',
+            plan_type='basic',
+            reason='ladder_pro_required',
+            trigger='screen_context',
+            upgrade_plan='operator',
+        )
+        subscription.assert_called_once()
+    else:
+        await desktop_proxy._enforce_managed_plan_gate('synthetic', path, header)
+        subscription.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('price,plan', sorted(RECOGNIZED_STRIPE_PRICE_PLAN_TYPES.items()))
+async def test_every_paid_legacy_price_passes_embedding_gate(monkeypatch, price, plan):
+    from datetime import datetime, timezone
+
+    monkeypatch.delenv('CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED', raising=False)
+    monkeypatch.setattr(desktop_proxy, 'get_byok_key', lambda provider: None)
+    monkeypatch.setattr(screen_authority, 'get_customer_firestore_client', lambda: object())
+    monkeypatch.setattr(desktop_proxy, 'run_blocking', _passthrough_run_blocking)
+    monkeypatch.setattr(
+        screen_authority.users_db,
+        'get_user_valid_subscription',
+        lambda *a, **k: {
+            'plan': plan.value,
+            'current_price_id': price,
+            'current_period_end': datetime.now(timezone.utc).timestamp() + 3600,
+        },
+    )
+    for action in ('embedContent', 'batchEmbedContents'):
+        await desktop_proxy._enforce_managed_plan_gate('legacy', f'models/gemini-embedding-001:{action}', '1')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'plan,env_key,allowed', [('plus', 'PLUS', False), ('operator', 'PRO', True), ('architect', 'ARCHITECT', True)]
+)
+async def test_ladder_price_embedding_gate_and_route_use_capability(monkeypatch, plan, env_key, allowed):
+    from datetime import datetime, timezone
+
+    monkeypatch.setenv(f'LADDER_V1_{env_key}_MONTH_PRICE_ID', 'price_fixture_ladder')
+    monkeypatch.delenv('CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED', raising=False)
+    monkeypatch.setattr(desktop_proxy, 'get_byok_key', lambda provider: None)
+    monkeypatch.setattr(screen_authority, 'get_customer_firestore_client', lambda: object())
+    monkeypatch.setattr(desktop_proxy, 'run_blocking', _passthrough_run_blocking)
+    monkeypatch.setattr(
+        screen_authority.users_db,
+        'get_user_valid_subscription',
+        lambda *a, **k: {
+            'plan': plan,
+            'current_price_id': 'price_fixture_ladder',
+            'current_period_end': datetime.now(timezone.utc).timestamp() + 3600,
+        },
+    )
+    called = []
+
+    async def proxy(*args):
+        called.append(True)
+        return Response(b'{}', media_type='application/json')
+
+    monkeypatch.setattr(desktop_proxy, '_proxy', proxy)
+    for route in (desktop_proxy.gemini_proxy, desktop_proxy.gemini_stream_proxy):
+        request = make_request()
+        request.scope['headers'].append((b'x-omi-local-embeddings', b'1'))
+        if allowed:
+            assert (await route(request, 'models/gemini-embedding-001:embedContent', 'synthetic')).status_code == 200
+        else:
+            with pytest.raises(HTTPException) as error:
+                await route(request, 'models/gemini-embedding-001:embedContent', 'synthetic')
+            assert error.value.status_code == 402
+    assert len(called) == (2 if allowed else 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'validated,owner,provider',
+    [(False, 'synthetic', 'gemini'), (True, 'different-owner', 'gemini'), (True, 'synthetic', 'openai')],
+)
+async def test_embedding_byok_exemption_requires_validated_owner_and_gemini_key(
+    monkeypatch, validated, owner, provider
+):
+    monkeypatch.setattr(desktop_proxy, 'get_byok_key', lambda requested: 'key' if requested == provider else None)
+    monkeypatch.setattr(desktop_proxy, 'has_validated_byok_keys', lambda: validated)
+    monkeypatch.setattr(desktop_proxy, 'get_byok_uid', lambda: owner)
+    monkeypatch.setattr(screen_authority, 'get_customer_firestore_client', lambda: object())
+    monkeypatch.setattr(screen_authority.users_db, 'get_user_valid_subscription', lambda *a, **k: None)
+    monkeypatch.setattr(desktop_proxy, 'run_blocking', _passthrough_run_blocking)
+    with pytest.raises(HTTPException) as error:
+        await desktop_proxy._enforce_managed_plan_gate('synthetic', 'models/gemini-embedding-001:embedContent', '1')
+    assert error.value.status_code == 402
+
+
+@pytest.mark.asyncio
+async def test_unknown_embedding_entitlement_is_unavailable_not_a_free_plan_denial(monkeypatch):
+    monkeypatch.setattr(desktop_proxy, 'get_byok_key', lambda _: None)
+    monkeypatch.setattr(screen_authority, 'get_customer_firestore_client', lambda: object())
+    monkeypatch.setattr(
+        screen_authority.users_db, 'get_user_valid_subscription', lambda *a, **k: {'plan': 'future_paid'}
+    )
+    monkeypatch.setattr(desktop_proxy, 'run_blocking', _passthrough_run_blocking)
+    with pytest.raises(HTTPException) as error:
+        await desktop_proxy._enforce_managed_plan_gate('synthetic', 'models/gemini-embedding-001:embedContent', '1')
+    assert error.value.status_code == 503
+
+
+def _ocr_batch(task_type="RETRIEVAL_DOCUMENT"):
+    return json.dumps(
+        {"requests": [{"content": {"parts": [{"text": "frame"}]}, "taskType": task_type} for _ in range(2)]}
+    ).encode()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("client_platform", "user_agent"),
+    [
+        ("macos", None),
+        ("windows", None),
+        (None, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) omi-windows/1.0.35 Chrome/142.0.7444.265 Electron/39.8.10"),
+        (None, "Omi/12144 CFNetwork/3860.600.21 Darwin/25.5.0"),
+    ],
+)
+async def test_company_paid_ocr_document_embedding_is_refused_typed_and_non_retryable(
+    monkeypatch, client_platform, user_agent
+):
+    monkeypatch.delenv("OMI_DESKTOP_OCR_EMBED_ENABLED", raising=False)
+    monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(desktop_proxy.desktop_ocr_embedding, "get_byok_key", lambda _provider: None)
+    provider = AsyncMock()
+    monkeypatch.setattr(desktop_proxy.desktop_gemini_gateway, "gateway_desktop_batch_embed_contents", provider)
+
+    request = make_request(_ocr_batch(), client_platform=client_platform)
+    if user_agent is not None:
+        request.scope["headers"].append((b"user-agent", user_agent.encode()))
+    with pytest.raises(HTTPException) as refused:
+        await desktop_proxy._proxy(
+            request,
+            "models/gemini-embedding-001:batchEmbedContents",
+            False,
+            "user-1",
+        )
+
+    assert refused.value.status_code == 402
+    assert refused.value.detail == {"error": "plan_gated", "reason": "cloud_ocr_embedding_disabled"}
+    assert refused.value.headers["X-Omi-Retryable"] == "false"
+    provider.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ocr_switch", [None, "true"])
+@pytest.mark.parametrize("client_platform", ["linux", "macos", None])
+@pytest.mark.parametrize(
+    "task_types",
+    [
+        [{"taskType": "RETRIEVAL_DOCUMENT"}],
+        [{"taskType": "RETRIEVAL_QUERY"}, {"taskType": "RETRIEVAL_DOCUMENT"}],
+        [{}, {"taskType": "RETRIEVAL_DOCUMENT"}],
+        [{"task_type": "RETRIEVAL_DOCUMENT"}],
+        [{"taskType": " retrieval_document "}],
+    ],
+)
+async def test_free_plan_document_embedding_never_reaches_the_provider(
+    monkeypatch, task_types, client_platform, ocr_switch
+):
+    monkeypatch.delenv("CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED", raising=False)
+    monkeypatch.delenv("OMI_DESKTOP_OCR_EMBED_ENABLED", raising=False)
+    if ocr_switch:
+        monkeypatch.setenv("OMI_DESKTOP_OCR_EMBED_ENABLED", ocr_switch)
+    monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(desktop_proxy.screen_vector_gate, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(desktop_proxy.desktop_ocr_embedding, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(screen_authority.users_db, "get_user_valid_subscription", lambda *a, **k: None)
+    monkeypatch.setattr(screen_authority, "get_customer_firestore_client", lambda: object())
+    monkeypatch.setattr(desktop_proxy, "run_blocking", _passthrough_run_blocking)
+    provider = AsyncMock()
+    body = json.dumps(
+        {"requests": [{"content": {"parts": [{"text": "frame"}]}, **kind} for kind in task_types]}
+    ).encode()
+    monkeypatch.setattr(desktop_proxy.desktop_gemini_gateway, "gateway_desktop_batch_embed_contents", provider)
+
+    with pytest.raises(HTTPException) as refused:
+        await desktop_proxy._proxy(
+            make_request(body, client_platform=client_platform),
+            "models/gemini-embedding-001:batchEmbedContents",
+            False,
+            "free-user",
+        )
+
+    assert refused.value.status_code == 402
+    assert refused.value.detail["error"] == "plan_gated"
+    assert refused.value.headers["X-Omi-Retryable"] == "false"
+    provider.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unreadable_plan_is_reported_as_unavailable_and_nothing_is_sent(monkeypatch):
+    monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(desktop_proxy.screen_vector_gate, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(
+        desktop_proxy.screen_vector_gate, "resolve_for_uid", AsyncMock(side_effect=RuntimeError("down"))
+    )
+    provider = AsyncMock()
+    monkeypatch.setattr(desktop_proxy.desktop_gemini_gateway, "gateway_desktop_batch_embed_contents", provider)
+
+    with pytest.raises(HTTPException) as refused:
+        await desktop_proxy._proxy(
+            make_request(_ocr_batch(), client_platform="linux"),
+            "models/gemini-embedding-001:batchEmbedContents",
+            False,
+            "user-1",
+        )
+
+    assert refused.value.status_code == 503
+    assert refused.value.headers["X-Omi-Error-Class"] == "plan_unavailable"
+    assert refused.value.headers["X-Omi-Retryable"] == "true"
+    provider.assert_not_called()
+
+
+_TASK_TOOLS_BODY = json.dumps(
+    {
+        "contents": [{"parts": [{"text": "screen"}]}],
+        "tools": [
+            {
+                "functionDeclarations": [
+                    {"name": n}
+                    for n in ["search_similar", "search_keywords", "no_task_found", "extract_task", "reject_task"]
+                ]
+            }
+        ],
+    }
+).encode()
+
+
+@pytest.mark.asyncio
+async def test_legacy_screen_task_extraction_for_an_ineligible_owner_gets_the_quiet_refusal(monkeypatch):
+    monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(desktop_proxy.screen_task_eligibility, "eligible", lambda uid: False)
+    monkeypatch.setattr(desktop_proxy, "should_refuse", AsyncMock(side_effect=AssertionError("provider path")))
+
+    response = await desktop_proxy._proxy(
+        make_request(_TASK_TOOLS_BODY), "models/gemini-2.5-flash:generateContent", False, "user-1"
+    )
+
+    assert response.status_code == 200
+    assert response.headers["X-Omi-Error-Class"] == "legacy_task_reservation_inactive"
+    call = json.loads(response.body)["candidates"][0]["content"]["parts"][0]["functionCall"]
+    assert call["name"] == "no_task_found"
+
+
+@pytest.mark.asyncio
+async def test_flagged_screen_task_proxy_for_an_ineligible_owner_is_a_typed_409(monkeypatch):
+    monkeypatch.delenv("SCREEN_TASK_STOP", raising=False)
+    monkeypatch.setattr(desktop_proxy.screen_task_eligibility, "eligible", lambda uid: False)
+    monkeypatch.setattr(desktop_proxy, "_proxy", AsyncMock(side_effect=AssertionError("provider path")))
+    request = make_request()
+    request.scope["headers"].append((b"x-omi-screen-task-gate", b"passed"))
+
+    with pytest.raises(HTTPException) as refused:
+        await desktop_proxy.gemini_proxy(request, "models/gemini-3.8-flash:generateContent", "user-1")
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail == {"error": "screen_task_not_eligible"}
+    assert refused.value.headers["X-Omi-Retryable"] == "false"

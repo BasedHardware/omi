@@ -1,3 +1,4 @@
+import { AcpAdapterOwner } from "./runtime/acp-adapter-owner.js";
 import { ModelCredentialRelay } from "./runtime/model-credentials.js";
 /**
  * ACP Bridge — translates between OMI's JSON-lines protocol and the
@@ -94,6 +95,7 @@ import {
   AcpError,
   AcpRuntimeAdapter,
   beginProviderAuthWithoutBlocking,
+  requestProviderAuthFromHost,
   isAcpProviderAuthFailure,
 } from "./adapters/acp.js";
 import { AdapterRegistry } from "./runtime/adapter-registry.js";
@@ -102,6 +104,7 @@ import { nextJournalPumpDelayMs } from "./runtime/journal-pump-backoff.js";
 import { pumpJournalOutboxDeliveries } from "./runtime/journal-outbox-pump.js";
 import { JsonlTransport, type McpServerBuildContext } from "./runtime/jsonl-transport.js";
 import { AgentRuntimeKernel } from "./runtime/kernel.js";
+import { OMI_TOOLS_MCP_SERVER_NAME, configuredRunTimeoutMs } from "./runtime/kernel-support.js";
 import {
   adapterActivationError,
   adapterIdForHarnessMode,
@@ -1284,14 +1287,19 @@ function startOmiToolsRelay(): Promise<string> {
 
 // --- ACP subprocess management ---
 
-const acpAdapter = new AcpRuntimeAdapter({ log: logErr });
+/** Retire the bridge singleton synchronously before the pool admits another run. */
+const acpAdapterOwner = new AcpAdapterOwner(
+  () => new AcpRuntimeAdapter({ log: logErr }),
+  () => { isInitialized = false; },
+  logErr,
+);
 
 /** Send a JSON-RPC request to the ACP subprocess and wait for the response */
 async function acpRequest(
   method: string,
   params: Record<string, unknown> = {}
 ): Promise<unknown> {
-  return acpAdapter.request(method, params);
+  return acpAdapterOwner.current.request(method, params);
 }
 
 /** Send a JSON-RPC notification (no response expected) to ACP */
@@ -1299,17 +1307,13 @@ function acpNotify(
   method: string,
   params: Record<string, unknown> = {}
 ): void {
-  acpAdapter.notify(method, params);
+  acpAdapterOwner.current.notify(method, params);
 }
 
 /** Start the ACP subprocess */
 async function startAcpProcess(): Promise<void> {
-  await acpAdapter.start();
+  await acpAdapterOwner.current.start();
 }
-
-acpAdapter.onProcessExit = () => {
-  isInitialized = false;
-};
 
 // --- State ---
 
@@ -1324,7 +1328,7 @@ let activeOAuthFlow: OAuthFlowHandle | null = null;
 async function restartAcpProcess(): Promise<void> {
   logErr("Restarting ACP subprocess to pick up new credentials...");
   // State is cleaned up by the exit handler (sessions, handlers, etc.)
-  await acpAdapter.restart();
+  await acpAdapterOwner.current.restart();
 }
 
 /**
@@ -1485,12 +1489,6 @@ function buildMcpServers(
     if (context?.screenContext === true) {
       omiToolsEnv.push({ name: "OMI_SCREEN_CONTEXT", value: "true" });
     }
-    if (context?.jitKnowledgeToolsEnabled === true) {
-      omiToolsEnv.push({ name: "OMI_JIT_KNOWLEDGE_TOOLS_ENABLED", value: "true" });
-    }
-    if (context?.jitProactivity === true) {
-      omiToolsEnv.push({ name: "OMI_JIT_PROACTIVITY_MODE", value: "true" });
-    }
     // Keep the exact surface marker for every typed chat run. Legacy typed
     // chat uses it to project coordinator-only writes (such as create_memory),
     // while the optional chat-first flags remain main-chat rollout-gated below.
@@ -1508,7 +1506,7 @@ function buildMcpServers(
       value: context?.executionRole === "leaf" ? "leaf" : "coordinator",
     });
     servers.push({
-      name: "omi-tools",
+      name: OMI_TOOLS_MCP_SERVER_NAME,
       command: process.execPath,
       args: [omiToolsStdioScript],
       env: omiToolsEnv,
@@ -1667,7 +1665,16 @@ async function main(): Promise<void> {
   const registry = new AdapterRegistry();
   // Adapter registration is availability, not execution authority. Immutable
   // session profiles decide which registered adapter a run may use.
-  registry.register("acp", () => acpAdapter, 1);
+  registry.register("acp", () => acpAdapterOwner.current, 1, {
+    // ACP is a process-wide singleton, so removing the worker slot alone would
+    // let a follow-up worker reuse a process the pool could not prove stopped.
+    // Swap the instance when a worker is recycled; the replacement starts its
+    // own process on demand.
+    onAdapterRetired: () => {
+      logErr("Retiring ACP adapter instance after worker recycle");
+      acpAdapterOwner.retire();
+    },
+  });
   const artifactStorage = new OmiArtifactStorage({ rootDir: agentArtifactsDir() });
   logErr(`Omi artifact root: ${artifactStorage.rootDir}`);
   const prunedToolOutputs = artifactStorage.pruneExpiredToolOutputs();
@@ -1691,6 +1698,7 @@ async function main(): Promise<void> {
     registry,
     artifactStorage,
     recoverRunInput,
+    runTimeoutMs: configuredRunTimeoutMs(),
     onToolCapabilityRejected: (code) => {
       const count = (capabilityRejectionCounts.get(code) ?? 0) + 1;
       capabilityRejectionCounts.set(code, count);
@@ -3949,6 +3957,16 @@ async function main(): Promise<void> {
         break;
       }
 
+      case "start_provider_auth": {
+        requestProviderAuthFromHost({
+          activeAuthUrl: () => activeOAuthFlow?.authUrl,
+          announceAuthUrl: (authUrl) => send({ type: "auth_required", methods: authMethods, authUrl }),
+          startAuthFlow,
+          logErr,
+        });
+        break;
+      }
+
       case "refresh_owner": {
         const owner = msg as RefreshOwnerMessage;
         const transition = establishRuntimeOwner(
@@ -4013,7 +4031,7 @@ async function main(): Promise<void> {
         );
         if (journalPumpTimer) clearTimeout(journalPumpTimer);
         store.close();
-        await acpAdapter.stop();
+        await acpAdapterOwner.stop();
         await Promise.all([...piMonoAdapters].map((adapter) => adapter.stop()));
         await stopLocalAcpAdapters();
         process.exit(0);
@@ -4057,7 +4075,7 @@ async function main(): Promise<void> {
       "Agent runtime stopped during tool execution",
     );
     store.close();
-    void acpAdapter.stop();
+    void acpAdapterOwner.stop();
     void Promise.all([...piMonoAdapters].map((adapter) => adapter.stop()));
     void stopLocalAcpAdapters();
     process.exit(0);

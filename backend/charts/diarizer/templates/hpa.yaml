@@ -17,6 +17,15 @@ spec:
     {{- toYaml .Values.autoscaling.behavior | nindent 4 }}
   {{- end }}
   metrics:
+    {{- if .Values.autoscaling.queueDepthExternalValue }}
+    - type: External
+      external:
+        metric:
+          name: omi_diarization_v2_queue_depth_max
+        target:
+          type: Value
+          value: {{ .Values.autoscaling.queueDepthExternalValue | quote }}
+    {{- end }}
     {{- if .Values.autoscaling.queueDepthAverageValue }}
     - type: Pods
       pods:

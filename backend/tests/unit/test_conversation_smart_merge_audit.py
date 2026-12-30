@@ -21,6 +21,7 @@ from tests.unit.fixtures.strict_firestore_transaction import (
 )
 from tests.unit.test_conversation_smart_merge import UID, World
 from utils import metrics
+from utils.home_feed import projection as home_projection
 from utils.conversations import merge_conversations
 from utils.conversations import smart_merge
 from utils.conversations import smart_merge_audit
@@ -65,7 +66,6 @@ class _Recorder:
 @pytest.fixture
 def world(monkeypatch):
     monkeypatch.setenv(config.SMART_MERGE_MODE_ENV, 'off')
-    monkeypatch.delenv(config.SMART_MERGE_UID_ALLOWLIST_ENV, raising=False)
     monkeypatch.delenv(config.SMART_MERGE_AUDIT_ENV, raising=False)
     return World(monkeypatch)
 
@@ -143,6 +143,8 @@ def test_audit_is_written_once_inside_the_absorb_transaction(world, recorded, re
     assert [path for txn, path in reads if txn is absorb] == [
         ('users', UID, 'conversations', 'p'),
         ('users', UID, 'conversations', 'n'),
+        ('users', UID, 'deleted_conversations', 'n'),
+        ('users', UID, 'deleted_conversations', 'p'),
         MARKER,
         GATE,
     ]
@@ -372,6 +374,8 @@ def test_flag_off_is_the_pre_audit_absorb(world, recorded, reads, monkeypatch, r
     assert [path for txn, path in reads if txn is absorb] == [
         ('users', UID, 'conversations', 'p'),
         ('users', UID, 'conversations', 'n'),
+        ('users', UID, 'deleted_conversations', 'n'),
+        ('users', UID, 'deleted_conversations', 'p'),
     ]
     assert not any(key[:3] == ('users', UID, 'smart_merge_audit') for key in world.store.rows)
     assert recorded.audit == ['disabled']
@@ -389,11 +393,13 @@ def _strip_times(rows):
 
 
 def test_audit_outcome_does_not_change_any_conversation_write(monkeypatch):
+    # Compare logical payloads across independent runs. Home versions are
+    # opaque per-write nonces, and their encrypted display has its own nonce.
+    monkeypatch.setattr(home_projection, 'uuid4', lambda: SimpleNamespace(hex='synthetic-display-version'))
     results = {}
     for scenario in ('on', 'off', 'gate', 'deletion', 'invalid', 'read_error'):
         with monkeypatch.context() as patch:
             patch.setenv(config.SMART_MERGE_MODE_ENV, 'off')
-            patch.delenv(config.SMART_MERGE_UID_ALLOWLIST_ENV, raising=False)
             patch.setenv(config.SMART_MERGE_AUDIT_ENV, 'off' if scenario == 'off' else 'on')
             world = World(patch)
             if scenario == 'gate':
@@ -409,8 +415,14 @@ def test_audit_outcome_does_not_change_any_conversation_write(monkeypatch):
                     lambda *a, **kw: (_ for _ in ()).throw(ConnectionError('unavailable')),
                 )
             assert _merge(world) is True
-            # Decoded: encrypted transcript blobs carry a random nonce per write.
-            results[scenario] = _strip_times({key: world.get(UID, key[-1]) for key in _conversation_rows(world.store)})
+            rows = {key: world.get(UID, key[-1]) for key in _conversation_rows(world.store)}
+            for row in rows.values():
+                if home_projection.DISPLAY in row:
+                    row[home_projection.DISPLAY] = home_projection.reveal_display(UID, row[home_projection.DISPLAY])
+                    assert row[home_projection.DISPLAY] is not None
+            # Transcript and card ciphertexts are compared as decoded content;
+            # every persisted field still participates in the equality check.
+            results[scenario] = _strip_times(rows)
             assert len(world.jev_calls) == 1
     assert all(rows == results['off'] for rows in results.values())
 
@@ -520,21 +532,28 @@ def test_survivor_age_bucket_falls_back_to_the_newest_fragment_end():
     [
         {},
         {'smart_merge': {'role': 'donor', 'merged_at': NOW}},
-        {'smart_merge': {'role': 'survivor', 'last_merged_at': NOW}, 'deleted': True},
+        {'smart_merge': {'role': 'survivor', 'last_merged_at': NOW}, 'deleted': True, 'sync_merged_into': 'q'},
         {'smart_merge': 'not-a-map'},
     ],
 )
-def test_only_live_survivors_are_counted(row):
+def test_only_survivors_that_were_not_merged_away_are_counted(row):
     assert smart_merge_audit.survivor_age_bucket(row, now=NOW) is None
 
 
 def test_survivor_purge_counts_once_after_the_delete(recorded, monkeypatch):
     row = {
         'id': 'p',
+        'deleted': True,  # the delete hides the row before it purges it
         'sync_merged_from': ['n'],
         'smart_merge': {'role': 'survivor', 'last_merged_at': datetime.now(timezone.utc) - timedelta(minutes=5)},
     }
     purged = []
+    monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(merge_conversations.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
+    monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', lambda *_a, **_k: None)
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
+    everything = merge_conversations.conversation_tombstones.DeleteScope.EVERYTHING
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'owner_scope', lambda *_a, **_k: everything)
     monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation', lambda uid, cid: row)
     # Donor tombstone writes bind to their own module-level client; keep the
     # purge hermetic and assert the intent was recorded before the donor purge.
@@ -542,7 +561,7 @@ def test_survivor_purge_counts_once_after_the_delete(recorded, monkeypatch):
     monkeypatch.setattr(
         merge_conversations.conversation_tombstones,
         'record_deletion',
-        lambda uid, cid: tombstones.append(cid),
+        lambda uid, cid, voice_samples_too: tombstones.append(cid),
     )
     monkeypatch.setattr(
         merge_conversations, '_delete_conversation_and_related_data', lambda uid, cid, **kw: purged.append(cid)
@@ -556,6 +575,9 @@ def test_survivor_purge_counts_once_after_the_delete(recorded, monkeypatch):
 
 def test_failed_survivor_delete_is_not_counted(recorded, monkeypatch):
     row = {'smart_merge': {'role': 'survivor', 'last_merged_at': datetime.now(timezone.utc)}}
+    monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', lambda *_a, **_k: None)
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation', lambda uid, cid: row)
 
     def fail(uid, cid):
@@ -568,7 +590,30 @@ def test_failed_survivor_delete_is_not_counted(recorded, monkeypatch):
 
 
 def test_plain_conversation_delete_is_not_counted(recorded, monkeypatch):
+    monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', lambda *_a, **_k: None)
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation', lambda uid, cid: {'id': 'c'})
     monkeypatch.setattr(merge_conversations.conversations_db, 'delete_conversation', lambda uid, cid: None)
     merge_conversations.delete_conversation_with_sync_sources(UID, 'c')
     assert recorded.deleted == []
+
+
+@pytest.fixture(autouse=True)
+def stable_recording_arrival(monkeypatch):
+    from datetime import datetime, timezone
+    from database import conversation_recorded_time
+
+    class ArrivalType(type):
+        def __instancecheck__(cls, value):
+            return isinstance(value, datetime)
+
+    class FixedArrival(datetime, metaclass=ArrivalType):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 10, 20, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(conversation_recorded_time, 'datetime', FixedArrival)
+    from database import conversations
+
+    monkeypatch.setattr(conversations, 'datetime', FixedArrival)

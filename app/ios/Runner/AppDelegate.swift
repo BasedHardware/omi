@@ -4,9 +4,17 @@ import UserNotifications
 import app_links
 import WatchConnectivity
 import AVFoundation
+import FirebaseAuth
+import FirebaseCore
 import Speech
 import WidgetKit
 import BackgroundTasks
+import flutter_background_service_ios
+#if canImport(klaviyo_flutter_sdk)
+import klaviyo_flutter_sdk
+#endif
+import Darwin
+import os
 
 extension FlutterError: Error {}
 // MARK: - Quick Actions Icon Patcher
@@ -85,6 +93,8 @@ final class QuickActionsIconPatcher: NSObject {
   private static let unusedForegroundTaskRefreshIdentifier = "com.pravera.flutter_foreground_task.refresh"
   private var methodChannel: FlutterMethodChannel?
   private var capturePolicyChannel: FlutterMethodChannel?
+  private var phoneBatteryChannel: FlutterMethodChannel?
+  private var phoneBatteryState: UIDevice.BatteryState = .unknown
   private var syncTransferChannel: FlutterMethodChannel?
   private var ttsMp3DecoderChannel: FlutterMethodChannel?
   private var ttsPcmPlayerChannel: FlutterMethodChannel?
@@ -110,14 +120,21 @@ final class QuickActionsIconPatcher: NSObject {
   private var appleHealthChannel: FlutterMethodChannel?
   private let appleRemindersService = AppleRemindersService()
   private let appleHealthService = AppleHealthService()
+  private var deviceCalendarChannel: FlutterMethodChannel?
+  private let deviceCalendarService = DeviceCalendarService()
   private var deviceToolsChannel: FlutterMethodChannel?
+  private var chatVideoSampler: ChatVideoSampler?
+  private var livePreviewPlugin: LivePreviewPlugin?
+  private var livePreviewSetupPlugin: LivePreviewSetupPlugin?
+  private var accessorySetupPlugin: OmiAccessorySetupPlugin?
+  private var livePreviewNotesPlugin: LivePreviewNotesPlugin?
   private let deviceToolsService = DeviceToolsService()
-  private var phoneMicController: PhoneMicController?
   private var notificationTitleOnKill: String?
   private var notificationBodyOnKill: String?
 
   var session: WCSession?
     var flutterWatchAPI: WatchRecorderFlutterAPI?
+    private var watchRecoveryFlutterAPI: BleFlutterApi?
     var rayBanMetaHostApi: RayBanMetaHostApiImpl?
   private var isRecordingActive: Bool = false // Track recording state to handle app restarts
 
@@ -169,6 +186,35 @@ final class QuickActionsIconPatcher: NSObject {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // iOS 18+: Apple's accessory session must be active before any CBCentralManager (OmiBleManager
+    // creates its central through this session's gate). A no-op on iOS 17 and older.
+    OmiAccessorySession.shared.activate()
+    OmiBluetoothLaunchDiagnostics.start()
+    OmiLockedParkUploader.shared.tokenProvider = AppDelegate.lockedParkToken
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(phoneBatteryStateChanged),
+      name: UIDevice.batteryStateDidChangeNotification, object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(enableBackgroundBatteryMonitoring),
+      name: UIApplication.didEnterBackgroundNotification, object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(disableBackgroundBatteryMonitoring),
+      name: UIApplication.willEnterForegroundNotification, object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(recordMemoryWarning),
+      name: UIApplication.didReceiveMemoryWarningNotification, object: nil
+    )
+    // A Bluetooth background launch can run without a Flutter scene.
+    if OmiBluetoothLaunchDiagnostics.enabled {
+      let restoreIDs = launchOptions?[.bluetoothCentrals] as? [String] ?? []
+      if restoreIDs.contains(OmiBleManager.restoreIdentifier) ||
+        !OmiSavedReconnectIntent().saved.isEmpty {
+        _ = OmiBleManager.shared
+      }
+    }
     BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.periodicSyncIdentifier, using: .main) { [weak self] task in
       guard let self = self else {
         task.setTaskCompleted(success: false)
@@ -176,6 +222,17 @@ final class QuickActionsIconPatcher: NSObject {
       }
       self.runPeriodicSync(task)
     }
+    OnDeviceOverflowPlugin.registerBackgroundTask()
+    // MetricKit summaries stay in a bounded in-memory queue until Dart drains
+    // them behind consent, identity and the power-telemetry kill switch.
+    if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.register() }
+    // The plugin registers in its own didFinishLaunching, which runs after launch under UIScene (iOS 18
+    // raises). Register here first; its once-per-process guard makes the plugin's later calls no-ops.
+    SwiftFlutterBackgroundServicePlugin.registerTaskIdentifier(
+      taskIdentifier: SwiftFlutterBackgroundServicePlugin.taskIdentifier
+    )
+    // Same for flutter_foreground_task: its isBgTaskRegistered guard makes the plugin's own call a no-op.
+    SwiftFlutterForegroundTaskPlugin.registerAppRefreshForBackgroundLaunch()
     QuickActionsIconPatcher.shared.startObserving()
     SwiftFlutterForegroundTaskPlugin.setPluginRegistrantCallback { registry in
       GeneratedPluginRegistrant.register(with: registry)
@@ -194,9 +251,114 @@ final class QuickActionsIconPatcher: NSObject {
     return launched
   }
 
+  private static func processStartMicros() -> Int64? {
+    var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.size
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size == MemoryLayout<kinfo_proc>.size else { return nil }
+    let start = info.kp_proc.p_un.__p_starttime
+    guard start.tv_sec > 0 else { return nil }
+    return Int64(start.tv_sec) * 1_000_000 + Int64(start.tv_usec)
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    FlutterMethodChannel(name: "com.omi/launch", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      switch call.method {
+      case "processStartMicros":
+        result(AppDelegate.processStartMicros())
+      case "clearLaunchBadge":
+        // iOS 15 only has a synchronous setter. Leave the existing badge alone there.
+        guard #available(iOS 16.0, *) else { return result(nil) }
+        DispatchQueue.global(qos: .utility).async {
+          UNUserNotificationCenter.current().setBadgeCount(0) { error in
+            DispatchQueue.main.async {
+              if error != nil {
+                result(FlutterError(code: "badge_clear_failed", message: nil, details: nil))
+              } else {
+                result(nil)
+              }
+            }
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    FlutterMethodChannel(name: "com.omi/bee_clipboard", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "copy", let key = call.arguments as? String else { return result(FlutterMethodNotImplemented) }
+      UIPasteboard.general.setItems([["public.utf8-plain-text": key]],
+                                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+      result(nil)
+    }
+    FlutterMethodChannel(name: "com.omi/disk_space", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "getFreeDiskSpaceForPath" else { return result(FlutterMethodNotImplemented) }
+      guard let args = call.arguments as? [String: Any], let path = args["path"] as? String else { return result(nil) }
+      DispatchQueue.global(qos: .utility).async {
+        let bytes = OmiFreeDiskSpace.bytes(at: URL(fileURLWithPath: path))
+        DispatchQueue.main.async { result(bytes) }
+      }
+    }
+    FlutterMethodChannel(name: "com.omi/held_replay", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "directory" else { result(FlutterMethodNotImplemented); return }
+      do {
+        let files = FileManager.default
+        // Preserve the existing held replay queue location across upgrades.
+        var dir = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                appropriateFor: nil, create: true).appendingPathComponent("pendant-journal", isDirectory: true)
+        try files.createDirectory(at: dir, withIntermediateDirectories: true,
+                                  attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try dir.setResourceValues(values)
+        result(dir.path)
+      } catch {
+        result(FlutterError(code: "replay_directory", message: nil, details: nil))
+      }
+    }
+    OmiPostHogSetup.register(messenger: messenger)
+    FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "syncDirectory" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        guard let arguments = call.arguments as? [String: Any], let rawPath = arguments["path"] as? String else {
+          result(FlutterError(code: "invalid_path", message: "directory path is required", details: nil))
+          return
+        }
+        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        DispatchQueue.global(qos: .utility).async {
+          do {
+            try LiveWalReceiptDurability.syncDirectory(rawPath, documentsURL: documentsURL)
+            DispatchQueue.main.async { result(nil) }
+          } catch LiveWalReceiptDurabilityError.invalidPath {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "invalid_path", message: "directory is outside app documents", details: nil))
+            }
+          } catch let LiveWalReceiptDurabilityError.syncFailed(message) {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "directory_sync_failed", message: message, details: nil))
+            }
+          } catch {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "directory_sync_failed", message: error.localizedDescription, details: nil))
+            }
+          }
+        }
+      }
+    // Points of Interest in Power Profiler traces (SCA-9445): locked uplink park transitions and blocker
+    // changes, which a Dart Timeline event never reaches. Rare events only; nothing per packet.
+    let powerLog = OSLog(subsystem: "com.omi.power", category: .pointsOfInterest)
+    FlutterMethodChannel(name: "com.omi/power_signpost", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "event", let args = call.arguments as? [String: Any], let name = args["name"] as? String else {
+        result(FlutterMethodNotImplemented); return
+      }
+      let detail = args["detail"] as? String ?? ""
+      os_signpost(.event, log: powerLog, name: "omi", "%{public}@ %{public}@", name as NSString, detail as NSString)
+      result(nil)
+    }
     FlutterMethodChannel(name: "com.omi/device_health_policy", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "setPolicy", let args = call.arguments as? [String: Any], let epoch = args["epoch"] as? NSNumber else {
         result(FlutterMethodNotImplemented); return
@@ -309,7 +471,8 @@ final class QuickActionsIconPatcher: NSObject {
           watchSession.activate()
 
             flutterWatchAPI = WatchRecorderFlutterAPI(binaryMessenger: messenger)
-            let api: WatchRecorderHostAPI = RecorderHostApiImpl(session: watchSession, flutterWatchAPI: flutterWatchAPI)
+            let api = RecorderHostApiImpl(session: watchSession, flutterWatchAPI: flutterWatchAPI)
+            api.refreshWatchAccountContext()
 
             WatchRecorderHostAPISetup.setUp(binaryMessenger: messenger, api: api)
       }
@@ -319,11 +482,15 @@ final class QuickActionsIconPatcher: NSObject {
       do {
           let messenger = messenger
           let bleFlutterApi = BleFlutterApi(binaryMessenger: messenger)
+          watchRecoveryFlutterAPI = bleFlutterApi
           OmiBleManager.shared.setFlutterApi(bleFlutterApi)
           let bleHostApi = BleHostApiImpl(bleManager: OmiBleManager.shared)
           BleHostApiSetup.setUp(binaryMessenger: messenger, api: bleHostApi)
           NSLog("[OmiBle] BLE Pigeon APIs registered successfully")
       }
+
+      // Apple's accessory picker, migration and removal (iOS 18+; reports unsupported elsewhere).
+      accessorySetupPlugin = OmiAccessorySetupPlugin(messenger: messenger)
 
       // Ray-Ban Meta (Meta Wearables DAT camera + Bluetooth HFP mic) — Pigeon APIs.
       // Registered unconditionally; the impl reports availability mode based on
@@ -336,18 +503,6 @@ final class QuickActionsIconPatcher: NSObject {
           RayBanMetaHostAPISetup.setUp(binaryMessenger: messenger, api: rayBanApi)
       }
 
-      // Native phone-mic capture (conversation recording) — Pigeon APIs.
-      // Self-healing AVAudioEngine capture; interruption/route recovery is
-      // handled natively, Dart only mirrors the state.
-      do {
-          let messenger = messenger
-          let phoneMicFlutterApi = PhoneMicFlutterApi(binaryMessenger: messenger)
-          let micController = PhoneMicController(
-              environment: PhoneMicLiveEnvironment.make(sink: phoneMicFlutterApi))
-          phoneMicController = micController
-          PhoneMicHostApiSetup.setUp(binaryMessenger: messenger, api: PhoneMicHostApiImpl(controller: micController))
-      }
-
       // Native capture admission latch. Mute is applied before Dart persists
       // its preference; unmute is released only after the durable canonical
       // preference matches the requested revision.
@@ -355,7 +510,34 @@ final class QuickActionsIconPatcher: NSObject {
           name: "com.omi/capture_policy",
           binaryMessenger: messenger
       )
-      capturePolicyChannel?.setMethodCallHandler { call, result in
+      capturePolicyChannel?.setMethodCallHandler { [weak self] call, result in
+          if call.method == "enterLockedPark" {
+              let parked = OmiBleManager.shared.enterLockedPark(call.arguments as? [String: Any] ?? [:])
+              // Hear the charger while Dart sleeps: a charging phone may drain its backlog.
+              if parked {
+                  UIDevice.current.isBatteryMonitoringEnabled = true
+                  self?.phoneBatteryState = UIDevice.current.batteryState
+              }
+              result(parked)
+              return
+          }
+          if call.method == "exitLockedPark" {
+              let files = OmiBleManager.shared.exitLockedPark()
+              if UIApplication.shared.applicationState != .background {
+                  UIDevice.current.isBatteryMonitoringEnabled = false
+                  self?.phoneBatteryState = .unknown
+              }
+              result(files.map { file in
+                  let receipt = file.appendingPathExtension("uploaded.json")
+                  return ["path": file.path, "receipt": (try? String(contentsOf: receipt, encoding: .utf8)) ?? ""]
+              })
+              return
+          }
+          if call.method == "claimLockedPark", let names = call.arguments as? [String] {
+              guard !OmiBatchAudioWriter.shared.lockedParkActive else { result(false); return }
+              OmiLockedParkUploader.shared.release(Set(names)) { result(true) }
+              return
+          }
           if call.method == "getRevision" {
               result(CaptureAdmissionPolicy.currentProcessRevision())
               return
@@ -442,23 +624,67 @@ final class QuickActionsIconPatcher: NSObject {
       self?.handleAppleHealthCall(call, result: result)
     }
 
+    // Read-only device calendars (EventKit) for meeting context
+    deviceCalendarChannel = FlutterMethodChannel(name: "com.omi/device_calendar", binaryMessenger: messenger)
+    deviceCalendarChannel?.setMethodCallHandler { [weak self] (call, result) in
+      self?.deviceCalendarService.handleMethodCall(call, result: result)
+    }
+
     // Create the on-device tool surface method channel
     deviceToolsChannel = FlutterMethodChannel(name: "com.omi.device_tools", binaryMessenger: messenger)
     deviceToolsChannel?.setMethodCallHandler { [weak self] (call, result) in
       self?.deviceToolsService.handleMethodCall(call, result: result)
     }
 
+    // Chat video attachments: sample frames + audio on device instead of uploading the clip
+    chatVideoSampler = ChatVideoSampler(messenger: messenger)
+
     // Create Speech Recognition method channel
+    _ = OnDeviceOverflowPlugin(messenger: messenger)
+    // On-device live preview for local-preview listen sessions (display only).
+    livePreviewPlugin = LivePreviewPlugin(messenger: messenger)
+    livePreviewSetupPlugin = LivePreviewSetupPlugin(messenger: messenger)
+    // On-device live notes for those sessions (Apple Foundation Models, display only).
+    livePreviewNotesPlugin = LivePreviewNotesPlugin(messenger: messenger)
     let speechChannel = FlutterMethodChannel(name: "com.omi.ios/speech", binaryMessenger: messenger)
     let speechHandler = SpeechRecognitionHandler()
     speechChannel.setMethodCallHandler { (call, result) in
         speechHandler.handle(call, result: result)
     }
 
-    // Snapshot only: no battery observer or background work. Restore monitoring
-    // so this telemetry read cannot leave UIDevice battery monitoring enabled.
-    let phoneBatteryChannel = FlutterMethodChannel(name: "com.omi/phone_battery", binaryMessenger: messenger)
-    phoneBatteryChannel.setMethodCallHandler { call, result in
+    // `read` is a snapshot and restores monitoring, so foreground telemetry cannot leave it enabled.
+    // While backgrounded (or in native park), monitoring stays on so `onBatteryStateChanged` delivers
+    // both plug-in and unplug edges to BacklogPacing even if native park is disabled or refused.
+    phoneBatteryChannel = FlutterMethodChannel(name: "com.omi/phone_battery", binaryMessenger: messenger)
+    phoneBatteryChannel?.setMethodCallHandler { [weak self] call, result in
+        if call.method == "cpuMillis" {
+            var usage = rusage()
+            guard getrusage(RUSAGE_SELF, &usage) == 0 else { result(nil); return }
+            let seconds = Int64(usage.ru_utime.tv_sec) + Int64(usage.ru_stime.tv_sec)
+            let micros = Int64(usage.ru_utime.tv_usec) + Int64(usage.ru_stime.tv_usec)
+            result(seconds * 1000 + micros / 1000)
+            return
+        }
+        if call.method == "takeMetricKitPayloads" {
+            if #available(iOS 13.0, *) {
+                result(OmiMetricKitSubscriber.shared.take())
+            } else {
+                result([[String: Any]]())
+            }
+            return
+        }
+        if call.method == "clearMetricKitPayloads" {
+            if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.clear() }
+            result(nil)
+            return
+        }
+        if call.method == "setMetricKitCollection" {
+            if #available(iOS 13.0, *) {
+                OmiMetricKitSubscriber.shared.setCollection((call.arguments as? Bool) == true)
+            }
+            result(nil)
+            return
+        }
         guard call.method == "read" else {
             result(FlutterMethodNotImplemented)
             return
@@ -469,6 +695,7 @@ final class QuickActionsIconPatcher: NSObject {
         defer { device.isBatteryMonitoringEnabled = wasMonitoring }
         let level = device.batteryLevel
         let state = device.batteryState
+        if !wasMonitoring { self?.phoneBatteryState = state }
         guard level >= 0, level <= 1, state != .unknown else {
             result(FlutterError(code: "battery_unavailable", message: "Phone battery unavailable", details: nil))
             return
@@ -490,6 +717,18 @@ final class QuickActionsIconPatcher: NSObject {
         result(snapshot)
     }
 
+    // Dart asks again when Firebase has no APNs token: under UIScene the launch-time
+    // delivery can precede Firebase setup or this engine's plugin, and is not repeated.
+    FlutterMethodChannel(name: "com.omi/push_registration", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "registerForRemoteNotifications" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+        result(nil)
+      }
+
     // TestFlight environment detection
     let envChannel = FlutterMethodChannel(name: "com.omi/environment", binaryMessenger: messenger)
     envChannel.setMethodCallHandler { (call, result) in
@@ -503,22 +742,33 @@ final class QuickActionsIconPatcher: NSObject {
 
     // Audio session configuration for Bluetooth microphone support
     let audioSessionChannel = FlutterMethodChannel(name: "com.omi.ios/audioSession", binaryMessenger: messenger)
+    // Voice notes switch the shared session to .playAndRecord + Bluetooth and put it
+    // back on release (left active, HFP keeps the app unsuspended). Calls and Ray-Ban
+    // capture share the session; OmiVoiceNoteAudioSession keeps a release off theirs.
+    let voiceNoteSession = OmiVoiceNoteAudioSession(
+        backend: OmiSharedAudioSessionBackend(),
+        isCallActive: { OmiCallAudioOwnership.isCallActive },
+        isGlassesCaptureRunning: { [weak self] in self?.rayBanMetaHostApi?.isAudioCaptureRunning == true }
+    )
+    OmiCallAudioOwnership.onCallEnded = {
+        let outcome = voiceNoteSession.callEnded()
+        if outcome == .released { NSLog("[AudioSession] released voice-note session deferred by a call") }
+    }
     audioSessionChannel.setMethodCallHandler { (call, result) in
-        if call.method == "configureForBluetooth" {
-            let audioSession = AVAudioSession.sharedInstance()
-            do {
-                try audioSession.setCategory(
-                    .playAndRecord,
-                    mode: .default,
-                    options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
-                )
-                try audioSession.setActive(true)
+        do {
+            switch call.method {
+            case "configureForBluetooth":
+                try voiceNoteSession.configure()
                 result(true)
-            } catch {
-                result(FlutterError(code: "AUDIO_SESSION_ERROR", message: error.localizedDescription, details: nil))
+            case "deactivate":
+                // A deferred release is done as far as Dart is concerned: it runs when the call ends.
+                _ = try voiceNoteSession.release()
+                result(true)
+            default:
+                result(FlutterMethodNotImplemented)
             }
-        } else {
-            result(FlutterMethodNotImplemented)
+        } catch {
+            result(FlutterError(code: "AUDIO_SESSION_ERROR", message: error.localizedDescription, details: nil))
         }
     }
 
@@ -531,28 +781,52 @@ final class QuickActionsIconPatcher: NSObject {
         result(FlutterMethodNotImplemented)
         return
       }
+      // Unchanged values must not launch a widget extension. Mute is painted
+      // only by the battery widget, so it reloads that kind alone.
       switch call.method {
       case "updateBatteryInfo":
-        defaults.map { try? SafeDefaults.store(.string(args["deviceName"] as? String ?? "Omi"), forKey: "widget_device_name", in: $0) }
-        defaults.map { try? SafeDefaults.store(.int(args["batteryLevel"] as? Int ?? -1), forKey: "widget_battery_level", in: $0) }
-        defaults.map { try? SafeDefaults.store(.string(args["deviceType"] as? String ?? "omi"), forKey: "widget_device_type", in: $0) }
-        defaults.map { try? SafeDefaults.store(.bool(args["isConnected"] as? Bool ?? false), forKey: "widget_is_connected", in: $0) }
+        let next = OmiWidgetReloadPolicy.batteryInfo(
+          deviceName: args["deviceName"] as? String,
+          batteryLevel: args["batteryLevel"] as? Int,
+          deviceType: args["deviceType"] as? String,
+          isConnected: args["isConnected"] as? Bool
+        )
+        if let defaults, !OmiWidgetReloadPolicy.shouldWrite(OmiWidgetReloadPolicy.storedBatteryInfo(defaults), next) {
+          result(nil)
+          return
+        }
+        defaults.map { try? SafeDefaults.store(.string(next.deviceName), forKey: "widget_device_name", in: $0) }
+        defaults.map { try? SafeDefaults.store(.int(next.batteryLevel), forKey: "widget_battery_level", in: $0) }
+        defaults.map { try? SafeDefaults.store(.string(next.deviceType), forKey: "widget_device_type", in: $0) }
+        defaults.map { try? SafeDefaults.store(.bool(next.isConnected), forKey: "widget_is_connected", in: $0) }
         defaults.map { try? SafeDefaults.store(.date(Date()), forKey: "widget_last_updated", in: $0) }
         // NOTE: isMuted is intentionally NOT written here — only updateMuteState controls it
         if #available(iOS 14.0, *) {
-          WidgetCenter.shared.reloadTimelines(ofKind: "OmiBatteryWidget")
+          WidgetCenter.shared.reloadTimelines(ofKind: OmiWidgetReloadPolicy.batteryWidgetKind)
         }
       case "updateChargingState":
         let isCharging = (args["isCharging"] as? Bool) ?? (args["isCharging"] as? NSNumber)?.boolValue ?? false
+        if let defaults, !OmiWidgetReloadPolicy.shouldWriteFlag(
+          stored: OmiWidgetReloadPolicy.storedFlag(defaults, key: "widget_is_charging"), next: isCharging
+        ) {
+          result(nil)
+          return
+        }
         defaults.map { try? SafeDefaults.store(.bool(isCharging), forKey: "widget_is_charging", in: $0) }
         if #available(iOS 14.0, *) {
-          WidgetCenter.shared.reloadTimelines(ofKind: "OmiBatteryWidget")
+          WidgetCenter.shared.reloadTimelines(ofKind: OmiWidgetReloadPolicy.batteryWidgetKind)
         }
       case "updateMuteState":
         let isMuted = (args["isMuted"] as? Bool) ?? (args["isMuted"] as? NSNumber)?.boolValue ?? false
+        if let defaults, !OmiWidgetReloadPolicy.shouldWriteFlag(
+          stored: OmiWidgetReloadPolicy.storedFlag(defaults, key: "widget_is_muted"), next: isMuted
+        ) {
+          result(nil)
+          return
+        }
         defaults.map { try? SafeDefaults.store(.bool(isMuted), forKey: "widget_is_muted", in: $0) }
         if #available(iOS 14.0, *) {
-          WidgetCenter.shared.reloadAllTimelines()
+          WidgetCenter.shared.reloadTimelines(ofKind: OmiWidgetReloadPolicy.batteryWidgetKind)
         }
       case "updateWidgetData":
         // A JSON document for a Home Screen widget (Devices, Up next, Latest); a missing one clears it.
@@ -565,7 +839,12 @@ final class QuickActionsIconPatcher: NSObject {
           result(FlutterError(code: "UNKNOWN_WIDGET_KEY", message: "No widget reads this key", details: args["key"]))
           return
         }
-        if let json = args["json"] as? String {
+        let json = args["json"] as? String
+        if let defaults, !OmiWidgetReloadPolicy.shouldWriteDocument(stored: defaults.string(forKey: key), next: json) {
+          result(nil)
+          return
+        }
+        if let json {
           defaults.map { try? SafeDefaults.store(.string(json), forKey: key, in: $0) }
         } else {
           defaults?.removeObject(forKey: key)
@@ -633,7 +912,22 @@ final class QuickActionsIconPatcher: NSObject {
     sceneWindow?.makeKeyAndVisible()
   }
 
+  override func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                            completionHandler: @escaping () -> Void) {
+    guard identifier == OmiLockedParkUploader.identifier else {
+      super.application(application, handleEventsForBackgroundURLSession: identifier, completionHandler: completionHandler)
+      return
+    }
+    OmiLockedParkUploader.shared.reconnect(completionHandler)
+  }
+
+  override func application(_ application: UIApplication,
+                            supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+    OmiOrientationRule.mask(for: window?.windowScene)
+  }
+
   override func applicationDidEnterBackground(_ application: UIApplication) {
+    OmiBluetoothLaunchDiagnostics.record("background")
     super.applicationDidEnterBackground(application)
     OmiBleManager.shared.markBackgroundTelemetryStart()
     if #available(iOS 13.0, *) {
@@ -712,7 +1006,29 @@ final class QuickActionsIconPatcher: NSObject {
           return
       }
 
+      #if canImport(klaviyo_flutter_sdk)
+      let apsPayload = userInfo["aps"] as? [String: Any]
+      if userInfo["_k"] != nil, apsPayload?["alert"] == nil {
+          KlaviyoFlutterSdkPlugin.shared.handleSilentPush(userInfo: userInfo)
+      }
+      #endif
+
       super.application(application, didReceiveRemoteNotification: userInfo, fetchCompletionHandler: completionHandler)
+  }
+
+  override func userNotificationCenter(
+      _ center: UNUserNotificationCenter,
+      didReceive response: UNNotificationResponse,
+      withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+      #if canImport(klaviyo_flutter_sdk)
+      if response.notification.request.content.userInfo["_k"] != nil {
+          KlaviyoFlutterSdkPlugin.shared.handleNotificationResponse(response)
+          completionHandler()
+          return
+      }
+      #endif
+      super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
   }
 
   private func handleAppleRemindersSync(
@@ -736,13 +1052,78 @@ final class QuickActionsIconPatcher: NSObject {
   }
 
   override func applicationWillEnterForeground(_ application: UIApplication) {
+    OmiBluetoothLaunchDiagnostics.record("foreground")
     super.applicationWillEnterForeground(application)
     OmiBleManager.shared.reconnectStalePeripherals()
   }
 
+  @objc private func enableBackgroundBatteryMonitoring() {
+    let device = UIDevice.current
+    if !device.isBatteryMonitoringEnabled {
+      device.isBatteryMonitoringEnabled = true
+      phoneBatteryState = device.batteryState
+    }
+  }
+
+  @objc private func disableBackgroundBatteryMonitoring() {
+    UIDevice.current.isBatteryMonitoringEnabled = false
+    phoneBatteryState = .unknown
+  }
+
+  @objc private func phoneBatteryStateChanged() {
+    let device = UIDevice.current
+    let state = device.batteryState
+    // Turning monitoring on for a `read` also posts this; only a real change is news.
+    guard device.isBatteryMonitoringEnabled, state != .unknown, state != phoneBatteryState,
+          device.batteryLevel >= 0 else { return }
+    phoneBatteryState = state
+    phoneBatteryChannel?.invokeMethod("onBatteryStateChanged", arguments: [
+      "battery_charging": state == .charging || state == .full,
+      "battery_level": Int((device.batteryLevel * 100).rounded()),
+    ])
+  }
+
+  /// A Firebase ID token for a parked upload, refreshed by Firebase when it is about to expire.
+  /// Only reads the signed-in user: unlike `SiriSession.requireFirebaseOwner`, a mismatch signs
+  /// nobody out.
+  private static func lockedParkToken(uid: String, forceRefresh: Bool, completion: @escaping (String?) -> Void) {
+    DispatchQueue.main.async {
+      guard FirebaseApp.app() != nil, let user = Auth.auth().currentUser, user.uid == uid else {
+        completion(nil)
+        return
+      }
+      var task = UIBackgroundTaskIdentifier.invalid
+      var finished = false
+      func finish(_ token: String?) {
+        guard !finished else { return }
+        finished = true
+        completion(token)
+        if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+      }
+      task = UIApplication.shared.beginBackgroundTask(withName: "omi-locked-park-token") { finish(nil) }
+      user.getIDTokenForcingRefresh(forceRefresh) { token, _ in
+        // The account may have changed while Firebase refreshed.
+        finish(Auth.auth().currentUser?.uid == uid ? token : nil)
+      }
+    }
+  }
+
+  @objc private func recordMemoryWarning() {
+    OmiBluetoothLaunchDiagnostics.record("memory_warning")
+  }
+
+  func detachBleFromFlutter() {
+    guard watchRecoveryFlutterAPI != nil else { return }
+    OmiBleManager.shared.detachFlutterApi()
+    watchRecoveryFlutterAPI = nil
+  }
+
   override func applicationWillTerminate(_ application: UIApplication) {
+    detachBleFromFlutter()
+    OmiBluetoothLaunchDiagnostics.record("terminate")
     QuickActionsIconPatcher.shared.stopObserving()
     OmiBleManager.shared.disconnectAllPeripherals()
+    OmiBatchAudioWriter.shared.finishForTermination()
     if #available(iOS 16.1, *) {
       LiveActivityManager.endAllBeforeTermination()
     }
@@ -800,7 +1181,9 @@ func registerPlugins(registry: FlutterPluginRegistry) {
 
 extension AppDelegate: WCSessionDelegate {
     
-    func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) { }
+    func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+        if activationState == .activated { RecorderHostApiImpl(session: session).refreshWatchAccountContext() }
+    }
     
     func sessionDidBecomeInactive(_ session: WCSession) {
         print("Session Watch Become Inactive")
@@ -810,6 +1193,28 @@ extension AppDelegate: WCSessionDelegate {
         print("Session Watch Deactivate")
     }
     
+    func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        guard file.metadata?["method"] as? String == "watchRecordingFile",
+              let encoded = file.metadata?["recording"] as? Data,
+              let metadata = try? JSONDecoder().decode(WatchRecordingMetadata.self, from: encoded),
+              let owner = UserDefaults.standard.string(forKey: "flutter.uid"), !owner.isEmpty else { return }
+        let configuredDirectory = UserDefaults.standard.string(forKey: "flutter.batchAudioDir") ?? ""
+        let directory = configuredDirectory.isEmpty
+            ? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path : configuredDirectory
+        do {
+            // Must finish synchronously: WCSession removes file.fileURL on return.
+            let digest = try WatchRecordingInbox.receive(file.fileURL, metadata: metadata,
+                directory: URL(fileURLWithPath: directory, isDirectory: true), ownerUID: owner)
+            session.transferUserInfo(["method": "watchRecordingReceipt", "fileName": metadata.fileName, "digest": digest])
+            DispatchQueue.main.async {
+                self.watchRecoveryFlutterAPI?.onBatchRecordingFinalized(fileName: metadata.fileName) { _ in }
+            }
+        } catch {
+            // No receipt: the Watch retains its source and retries. Never log audio or account IDs.
+            NSLog("[WatchRecovery] File not accepted; retained on Watch")
+        }
+    }
+
     // Receive a message from watch (foreground/active)
     func session(_ session: WCSession, didReceiveMessage message: [String : Any]) {
         Task {
@@ -1137,7 +1542,17 @@ enum SpeechAnalyzerTranscription {
     }
 }
 
+private enum SpeechRecognitionFailure: Error {
+    case timedOut
+}
+
 class SpeechRecognitionHandler: NSObject {
+    static func requestAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        }
+    }
+
     
     func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         let args = call.arguments as? [String: Any] ?? [:]
@@ -1149,9 +1564,7 @@ class SpeechRecognitionHandler: NSObject {
             case "onDeviceAvailable", "readiness", "prepareSpeech":
                 var readiness = await coordinator.readiness(preferAnalyzer: preferAnalyzer)
                 if call.method == "prepareSpeech", readiness.status == "permission_required" {
-                    _ = await withCheckedContinuation { continuation in
-                        SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
-                    }
+                    _ = await Self.requestAuthorization()
                     readiness = await coordinator.readiness(preferAnalyzer: preferAnalyzer)
                 }
                 result(call.method == "onDeviceAvailable" ? readiness.ready : readiness.wire)
@@ -1163,8 +1576,14 @@ class SpeechRecognitionHandler: NSObject {
                 catch let error as LocalSpeechUnavailable {
                     let status = error.readiness.status
                     result(FlutterError(code: status == "permission_required" || status == "permission_denied" ? "UNAUTHORIZED" : "UNAVAILABLE",
-                        message: "Selected local speech engine needs setup", details: error.readiness.wire))
-                } catch { result(FlutterError(code: "RECOGNITION_ERROR", message: error.localizedDescription, details: nil)) }
+                        message: "Selected local speech engine needs setup", details: error.wire))
+                } catch SpeechRecognitionFailure.timedOut {
+                    result(FlutterError(code: "RECOGNITION_TIMEOUT", message: "On-device recognition timed out", details: nil))
+                } catch {
+                    let native = error as NSError
+                    result(FlutterError(code: "RECOGNITION_ERROR", message: native.localizedDescription,
+                        details: ["nativeErrorDomain": native.domain, "nativeErrorCode": native.code]))
+                }
             default: result(FlutterMethodNotImplemented)
             }
         }
@@ -1194,14 +1613,7 @@ class SpeechRecognitionHandler: NSObject {
         }, legacy: {
             guard let path else { throw LocalSpeechUnavailable(readiness: LocalSpeechReadiness(engine: "sfspeech", status: "unavailable")) }
             return try await withCheckedThrowingContinuation { continuation in
-                self.transcribe(filePath: path, language: language) { value in
-                    if let error = value as? FlutterError {
-                        if error.code == "UNAUTHORIZED" || error.code == "UNAVAILABLE" {
-                            continuation.resume(throwing: LocalSpeechUnavailable(readiness:
-                                LocalSpeechReadiness(engine: "sfspeech", status: error.code == "UNAUTHORIZED" ? "permission_denied" : "unavailable")))
-                        } else { continuation.resume(throwing: NSError(domain: error.code, code: 1)) }
-                    } else { continuation.resume(returning: value as? String ?? "") }
-                }
+                self.transcribe(filePath: path, language: language) { continuation.resume(with: $0) }
             }
         })
     }
@@ -1318,19 +1730,21 @@ class SpeechRecognitionHandler: NSObject {
         }
     }
 
-    private func transcribe(filePath: String, language: String, result: @escaping FlutterResult) {
+    private func transcribe(filePath: String, language: String, result: @escaping (Result<String, Error>) -> Void) {
         // Request authorization first
         SFSpeechRecognizer.requestAuthorization { authStatus in
             DispatchQueue.main.async {
                 if authStatus != .authorized {
-                    result(FlutterError(code: "UNAUTHORIZED", message: "Speech recognition not authorized", details: nil))
+                    result(.failure(LocalSpeechUnavailable(readiness:
+                        LocalSpeechReadiness(engine: "sfspeech", status: "permission_denied"))))
                     return
                 }
 
                 let fileUrl = URL(fileURLWithPath: filePath)
 
                 guard let recognizer = SpeechRecognitionHandler.onDeviceRecognizer(for: language) else {
-                    result(FlutterError(code: "UNAVAILABLE", message: "No on-device speech recognizer available for language \(language)", details: nil))
+                    result(.failure(LocalSpeechUnavailable(readiness:
+                        LocalSpeechReadiness(engine: "sfspeech", status: "unavailable"))))
                     return
                 }
 
@@ -1352,7 +1766,7 @@ class SpeechRecognitionHandler: NSObject {
                 var finished = false
                 var latestText = ""
                 var task: SFSpeechRecognitionTask?
-                let finish: (Any?) -> Void = { value in
+                let finish: (Result<String, Error>) -> Void = { value in
                     guard !finished else { return }
                     finished = true
                     task?.cancel()
@@ -1364,7 +1778,7 @@ class SpeechRecognitionHandler: NSObject {
                         if let recognitionResult = recognitionResult {
                             latestText = recognitionResult.bestTranscription.formattedString
                             if recognitionResult.isFinal {
-                                finish(latestText)
+                                finish(.success(latestText))
                                 return
                             }
                         }
@@ -1374,12 +1788,9 @@ class SpeechRecognitionHandler: NSObject {
                             // error is still the best answer for that clip. Only a failure that
                             // produced nothing is reported as an error.
                             if !latestText.isEmpty || (nsError.domain == "kAFAssistantErrorDomain" && nsError.code == 1110) {
-                                finish(latestText)
+                                finish(.success(latestText))
                             } else {
-                                finish(FlutterError(
-                                    code: "RECOGNITION_ERROR",
-                                    message: "\(nsError.domain) \(nsError.code): \(error.localizedDescription) (locale \(recognizer.locale.identifier))",
-                                    details: nil))
+                                finish(.failure(nsError))
                             }
                         }
                     }
@@ -1388,12 +1799,125 @@ class SpeechRecognitionHandler: NSObject {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
                     guard !finished else { return }
                     if latestText.isEmpty {
-                        finish(FlutterError(code: "RECOGNITION_TIMEOUT", message: "On-device recognition timed out", details: nil))
+                        finish(.failure(SpeechRecognitionFailure.timedOut))
                     } else {
-                        finish(latestText)
+                        finish(.success(latestText))
                     }
                 }
             }
         }
+    }
+}
+
+// Native lifecycle breadcrumbs must work even when no Dart isolate is running.
+enum OmiBluetoothLaunchDiagnostics {
+  static var enabled: Bool {
+    UserDefaults.standard.object(forKey: "omi_ble_native_restore_enabled") as? Bool ?? true
+  }
+
+  private struct Session: Codable {
+    var state: String
+    var endedCleanly: Bool
+  }
+
+  private static let files = FileManager.default
+  private static let sentinel = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("omi_ios_lifecycle.json")
+
+  static func start() {
+    guard enabled else {
+      try? files.removeItem(at: sentinel)
+      return
+    }
+    if let data = try? Data(contentsOf: sentinel),
+       let previous = try? JSONDecoder().decode(Session.self, from: data) {
+      log("previous_session state=\(previous.state) ended_cleanly=\(previous.endedCleanly)")
+    } else {
+      log("previous_session state=unknown ended_cleanly=unknown")
+    }
+    record("launch")
+  }
+
+  private static var recordedAudioDrop = false
+
+  static func recordAudioDropBeforeFlutter() {
+    // Core Bluetooth delivers these callbacks on the main queue. Record once per process.
+    guard enabled, !recordedAudioDrop else { return }
+    recordedAudioDrop = true
+    log("audio_dropped_before_flutter")
+  }
+
+  /// Dart's SharedPreferences key ("flutter." prefix). A background relaunch has no Flutter scene; a
+  /// question native could not keep (nobody signed in, no audio, or the file write failed) is counted
+  /// here and Dart reports the count once its engine runs.
+  static let buttonTapsBeforeFlutterKey = "flutter.pendantButtonTapsBeforeFlutter"
+
+  static func recordButtonTapBeforeFlutter() {
+    let defaults = UserDefaults.standard
+    let count = defaults.integer(forKey: buttonTapsBeforeFlutterKey)
+    guard count < 50 else { return }
+    try? SafeDefaults.store(.int(count + 1), forKey: buttonTapsBeforeFlutterKey, in: defaults)
+    if count == 0 { log("button_tap_dropped_before_flutter") }
+  }
+
+  static func record(_ event: String) {
+    guard enabled else { return }
+    if ["launch", "restore_launch", "background", "foreground", "terminate"].contains(event) {
+      do {
+        try files.createDirectory(at: sentinel.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(Session(state: event, endedCleanly: event == "terminate"))
+        try data.write(to: sentinel, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      } catch {
+        log("session_marker_write_failed")
+      }
+    }
+    log(event)
+  }
+
+  private static func log(_ message: String) {
+    NSLog("[OmiLifecycle] %@", message)
+    appendToSharedLog(type: "ios_lifecycle", message: message)
+  }
+
+  // Also available before Flutter has registered its method channel.
+  static func appendToSharedLog(type: String, message: String) {
+    guard UserDefaults.standard.bool(forKey: "flutter.devLogsToFileEnabled") else { return }
+    let timestamp = ISO8601DateFormatter().string(from: Date())
+    let day = timestamp.prefix(10).replacingOccurrences(of: "-", with: "")
+    let url = files.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("omi_debug_\(day)_ios_lifecycle.log")
+    let previous = (try? Data(contentsOf: url)) ?? Data()
+    guard var line = try? SafeJSON.data(withJSONObject: [
+      "timestamp": timestamp, "level": "EVENT", "type": type, "message": message,
+    ]) else { return }
+    line.append(0x0A)
+    // This stream has one native writer and its own rotation boundary.
+    let contents = previous.count + line.count <= 64 * 1024 ? previous + line : line
+    try? contents.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+}
+
+/// `AVAudioSession.sharedInstance()` as the voice-note channel's backend.
+final class OmiSharedAudioSessionBackend: OmiVoiceNoteSessionBackend {
+    typealias Snapshot = (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)
+
+    private var session: AVAudioSession { AVAudioSession.sharedInstance() }
+
+    func snapshot() -> Snapshot { (session.category, session.mode, session.categoryOptions) }
+
+    var isPlayAndRecord: Bool { session.category == .playAndRecord }
+
+    func configureForBluetooth() throws {
+        try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+        )
+        try session.setActive(true)
+    }
+
+    func deactivate(restoring snapshot: Snapshot) throws {
+        try session.setActive(false, options: .notifyOthersOnDeactivation)
+        try session.setCategory(snapshot.0, mode: snapshot.1, options: snapshot.2)
     }
 }

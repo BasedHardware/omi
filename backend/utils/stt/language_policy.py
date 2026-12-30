@@ -3,21 +3,24 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import os
 import re
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection
 
+from utils.observability.demand_cohort import telemetry_call
 from config.stt_provider_policy import (
+    LANGUAGE_EQUIVALENCE,
+    canonical_language,
     SONIOX_PROVIDER,
     STTServingSurface,
     normalized_stt_language,
     provider_is_enabled,
     soniox_accepts_language_hint,
 )
+from config.policy.listen import current_listen_policy, hintable_allocation, listen_value
 from database.live_language_profile import append_live_language_session
 from langdetect import DetectorFactory, detect_langs
 from utils.executors import db_executor, run_blocking, start_background_task, sync_executor
@@ -30,15 +33,52 @@ MAX_PENDING_DETECTIONS = 32
 MAX_DETECTION_CHARS = 512
 LIVE_PROVIDERS = frozenset({'soniox', 'modulate', 'deepgram', 'parakeet'})
 MIN_LEARNED_SESSIONS = 3
-# Only near-identical spoken language pairs belong here. Codes are normalized
-# to their base form before this intentionally small equivalence map is used.
-LANGUAGE_EQUIVALENCE = {'ur': 'hi', 'hr': 'sr', 'bs': 'sr', 'id': 'ms'}
 MAX_SONIOX_LANGUAGE_HINTS = 3
+VOTE_WINDOW = 9
 
 
-def canonical_language(language: str | None) -> str:
-    code = normalized_stt_language(language)
-    return LANGUAGE_EQUIVALENCE.get(code, code)
+@dataclass
+class ConversationLanguageVotes:
+    """Short-lived evidence for the next provider open, separate from account learning."""
+
+    current_id: Callable[[], str | None]
+    owner: str | None = None
+    recent: deque[tuple[str, int]] = field(default_factory=lambda: deque(maxlen=VOTE_WINDOW))
+    majority_opens: int = 0
+    labelled_triples: int = 0
+    isolated_switches: int = 0
+
+    def observe(self, segment_owner: str | None, code: str, letters: int) -> None:
+        owner = self.current_id()
+        if not owner or segment_owner != owner:
+            return  # A late final belongs to the conversation that sent its audio.
+        if self.owner != owner:
+            self.recent.clear()
+            self.owner = owner
+        if not letters:
+            return
+        # Mixed and unlabelled words age out an old decision without inventing a vote.
+        code = code if soniox_accepts_language_hint(code) else ''
+        if code and len(self.recent) >= 2:
+            first, middle = self.recent[-2][0], self.recent[-1][0]
+            if first and middle:
+                self.labelled_triples += 1
+                if first == code and middle != code:
+                    self.isolated_switches += 1
+        self.recent.append((code, letters))
+
+    def languages(self) -> tuple[str, ...]:
+        if not self.recent or self.owner != self.current_id():
+            return ()
+        counts = Counter(code for code, _ in self.recent if code)
+        # Soniox usually emits one word per segment. Require both a majority of
+        # the full window and enough letters across those words to trust it.
+        if not counts:
+            return ()
+        code, count = counts.most_common(1)[0]
+        if count <= VOTE_WINDOW // 2 or sum(n for lang, n in self.recent if lang == code) < MIN_LETTERS:
+            return ()
+        return (code, *(other for other, n in counts.items() if other != code and n >= 3))
 
 
 def learned_expected(primary: str, sessions: list[dict[str, int]]) -> tuple[str, ...]:
@@ -84,10 +124,15 @@ class LiveLanguageProfile:
     multi: bool
     in_scope: bool = True
     source: str = 'declared'
+    conversation: ConversationLanguageVotes | None = field(default=None, compare=False, repr=False)
 
     @property
     def learning_enabled(self) -> bool:
-        return self.in_scope and self.multi and os.getenv('STT_LEARNED_LANGUAGE_PROFILE', 'false').lower() == 'true'
+        return (
+            self.in_scope
+            and self.multi
+            and str(listen_value('learned_language_profile', 'STT_LEARNED_LANGUAGE_PROFILE', 'false')).lower() == 'true'
+        )
 
     @classmethod
     def create(
@@ -98,31 +143,30 @@ class LiveLanguageProfile:
         uid: str | None,
         in_scope: bool = True,
         learned_sessions: list[dict[str, int]] | None = None,
+        current_conversation_id: Callable[[], str | None] | None = None,
     ) -> LiveLanguageProfile:
         primary = canonical_language(language)
         if not re.fullmatch(r'[a-z]{2,3}', primary):
             primary = ''
         expected = (primary, 'en') if multi and primary not in ('', 'en') else ((primary,) if primary else ())
         source = 'declared'
-        if in_scope and multi and os.getenv('STT_LEARNED_LANGUAGE_PROFILE', 'false').lower() == 'true':
+        if (
+            in_scope
+            and multi
+            and str(listen_value('learned_language_profile', 'STT_LEARNED_LANGUAGE_PROFILE', 'false')).lower() == 'true'
+        ):
             learned = learned_expected(primary, learned_sessions or [])
             if learned:
                 expected, source = learned, 'learned'
         group = 'non_en' if any(code != 'en' for code in expected) else ('en' if primary == 'en' else 'unknown')
         eligible = in_scope and multi and group == 'non_en'
         arm = 'hintable' if eligible and hintable_allocation(uid) else ('control' if eligible else 'na')
-        return cls(primary, expected, group, arm, multi, in_scope, source)
-
-
-def hintable_allocation(uid: str | None) -> bool:
-    if not uid:
-        return False
-    try:
-        percent = min(100.0, max(0.0, float(os.getenv('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', '0'))))
-    except ValueError:
-        percent = 0.0
-    bucket = int.from_bytes(hashlib.sha256(('stt-hintable:' + uid).encode()).digest()[:8], 'big')
-    return bucket / 2**64 * 100 < percent
+        votes = (
+            ConversationLanguageVotes(current_conversation_id)
+            if in_scope and multi and current_conversation_id
+            else None
+        )
+        return cls(primary, expected, group, arm, multi, in_scope, source, votes)
 
 
 def prefer_hintable_soniox(
@@ -147,15 +191,23 @@ def prefer_hintable_soniox(
 
 
 def soniox_hints(language: str, profile: LiveLanguageProfile | None = None) -> list[str]:
+    # Newly resolved sessions always enable hints; honor a recorded older arm.
+    policy = current_listen_policy.get()
     normalized = normalized_stt_language(language)
     if (
         profile
         and profile.in_scope
         and profile.multi
-        and profile.primary_group == 'non_en'
-        and os.getenv('STT_MULTI_LANGUAGE_HINTS', 'true').lower() == 'true'
+        and (normalized == 'multi' or profile.primary_group == 'non_en')
+        and (policy is None or policy.multi_language_hints)
     ):
         candidates = profile.expected
+        spoken = profile.conversation.languages() if profile.conversation else ()
+        if spoken:
+            # Keep a declared primary and established bilingual evidence. A
+            # synthetic English companion alone cannot outweigh recent speech.
+            learned = profile.expected if profile.source == 'learned' else ()
+            candidates = (profile.primary, *spoken, *learned)
     else:
         candidates = (normalized,) if normalized and normalized != 'multi' else ()
         return [code for code in candidates if soniox_accepts_language_hint(code)]
@@ -236,13 +288,13 @@ class LiveLanguageObservations:
         self.constraints.add(constraint)
         LANGUAGE_CONSTRAINT.labels(provider, constraint, self.profile.primary_group, self.profile.arm).inc()
 
-    def _record(self, provider: str, result: tuple[str, str | None]) -> None:
+    def _record(self, provider: str, result: tuple[str, str | None], *, vote: bool = True) -> None:
         conformance, code = result
         code = canonical_language(code) if code else None
         self.counts[conformance] += 1
         if conformance == 'out_of_profile' and code:
             self.out_codes[code] += 1
-        if code:
+        if code and vote:
             self.language_counts[code] += 1
         OUTPUT_LANGUAGE_SEGMENTS.labels(
             provider, self.profile.primary_group, self.profile.arm, conformance, self.profile.source
@@ -250,16 +302,21 @@ class LiveLanguageObservations:
 
     def observe(self, segment: dict[str, Any], provider: str, spawn: Any) -> None:
         # Provider metadata is ephemeral; never persist it with transcript text.
+        owner = segment.pop('_language_owner', segment.get('_conversation_id'))
         language = segment.pop('_provider_language', None)
         code = canonical_language(language if isinstance(language, str) else None)
         language = code if re.fullmatch(r'[a-z]{2,3}', code) else None
         text = str(segment.get('text') or '')[:MAX_DETECTION_CHARS]
+        letters = sum(c.isalpha() for c in text)
         if (
-            language
-            or (not self.profile.expected and not self.profile.learning_enabled)
-            or sum(c.isalpha() for c in text) < MIN_LETTERS
+            self.profile.conversation
+            and provider in ('soniox', 'modulate')
+            and segment.get('audio_alignment') != 'unplaced'
         ):
-            self._record(provider, classify_output(text, self.profile, language))
+            self.profile.conversation.observe(owner, code, letters)
+        eligible = letters >= MIN_LETTERS
+        if language or (not self.profile.expected and not self.profile.learning_enabled) or not eligible:
+            self._record(provider, classify_output(text, self.profile, language), vote=eligible)
             return
         if len(self.pending) >= MAX_PENDING_DETECTIONS:
             self._record(provider, ('undetermined', None))
@@ -285,9 +342,11 @@ class LiveLanguageObservations:
         if self.pending:
             # Bounded so a backed-up executor cannot hold session close.
             await asyncio.wait(tuple(self.pending), timeout=2.0)
+        votes = self.profile.conversation
         logger.info(
             'live_stt_language_summary primary=%s expected=%s providers=%s constraint=%s arm=%s source=%s '
-            'in_profile=%d out_of_profile=%d undetermined=%d top_out_code=%s',
+            'in_profile=%d out_of_profile=%d undetermined=%d top_out_code=%s '
+            'majority_opens=%d isolated_switches=%d labelled_triples=%d',
             self.profile.primary or 'unknown',
             ','.join(self.profile.expected),
             ','.join(sorted(self.providers)),
@@ -298,6 +357,9 @@ class LiveLanguageObservations:
             self.counts['out_of_profile'],
             self.counts['undetermined'],
             self.out_codes.most_common(1)[0][0] if self.out_codes else '',
+            votes.majority_opens if votes else 0,
+            votes.isolated_switches if votes else 0,
+            votes.labelled_triples if votes else 0,
         )
         if (
             uid
@@ -328,6 +390,7 @@ def observe_live_segments(host: Any, segments: list[dict[str, Any]], provider: s
     if getattr(host, 'use_custom_stt', False) or not isinstance(observations, LiveLanguageObservations):
         for segment in segments:
             segment.pop('_provider_language', None)
+            segment.pop('_language_owner', None)
         return
     for segment in segments:
         try:
@@ -335,10 +398,12 @@ def observe_live_segments(host: Any, segments: list[dict[str, Any]], provider: s
         except Exception:
             # Telemetry must never interrupt a provider callback or transcript delivery.
             segment.pop('_provider_language', None)
+            segment.pop('_language_owner', None)
             observations.warn_once()
 
 
 def record_live_connection(host: Any, provider: str) -> None:
+    telemetry_call(host, 'recording_stt', 'connected', provider)
     observations = getattr(host, 'language_observations', None)
     if isinstance(observations, LiveLanguageObservations):
         try:

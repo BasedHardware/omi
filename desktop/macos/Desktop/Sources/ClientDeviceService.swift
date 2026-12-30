@@ -51,15 +51,6 @@ final class ClientDeviceService {
     return digest.map { String(format: "%02x", $0) }.joined().prefix(8).description
   }
 
-  /// The durable, per-installation random identity used as the local key for
-  /// JIT's opaque correlation identifiers. This is deliberately not derived
-  /// from the machine name, account, or captured content. It is persisted in
-  /// the scoped Keychain for production builds and in bundle-scoped defaults
-  /// for development builds, matching the existing device identity lifetime.
-  var installationIdentity: String {
-    resolveInstallId()
-  }
-
   /// Contract: `{platform}_{hash}` — same shape as backend FCM `device_key`.
   var clientDeviceId: String {
     "macos_\(deviceIdHash)"
@@ -89,6 +80,18 @@ final class ClientDeviceService {
     }
     return memory.captureDeviceIds.contains(localId)
   }
+
+  #if DEBUG
+    /// Scope a synthetic installation to a test that also constructs WebSocket requests.
+    @discardableResult
+    func replaceInstallIdForTesting(_ id: String?) -> String? {
+      cacheLock.withLock {
+        let previous = cachedInstallId
+        cachedInstallId = id
+        return previous
+      }
+    }
+  #endif
 
   private func resolveInstallId() -> String {
     cacheLock.lock()

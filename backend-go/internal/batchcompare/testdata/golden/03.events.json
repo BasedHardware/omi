@@ -1,0 +1,331 @@
+[
+  {
+    "record": {
+      "schema": "batch-decision/v1",
+      "envelope": {
+        "side": "python",
+        "emitter": "py-store-tap",
+        "route": "py-firestore",
+        "impl_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "policy_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "case": "synthetic-golden",
+        "emitted_at": "2026-01-02T12:00:00Z"
+      },
+      "key": {
+        "owner": "replay-owner",
+        "subject": {
+          "kind": "unit",
+          "id": "replay-unit"
+        },
+        "boundary": "merge_commit",
+        "seq": 17
+      },
+      "disposition": "committed",
+      "reason": null,
+      "shared": {
+        "log_sequence": 1,
+        "predecessor": null,
+        "late": false,
+        "watermark": "capture-one"
+      },
+      "issued": {},
+      "duration": {
+        "head_wait_s": "0.000"
+      },
+      "instant": {},
+      "digest": {},
+      "edit": null,
+      "external": [],
+      "evidence": {}
+    },
+    "canonical": "{\"digest\":{},\"disposition\":\"committed\",\"duration\":{\"head_wait_s\":\"0.000\"},\"edit\":null,\"envelope\":{\"case\":\"synthetic-golden\",\"emitted_at\":\"2026-01-02T12:00:00Z\",\"emitter\":\"py-store-tap\",\"impl_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"policy_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"route\":\"py-firestore\",\"side\":\"python\"},\"evidence\":{},\"external\":[],\"instant\":{},\"issued\":{},\"key\":{\"boundary\":\"merge_commit\",\"owner\":\"replay-owner\",\"seq\":17,\"subject\":{\"id\":\"replay-unit\",\"kind\":\"unit\"}},\"reason\":null,\"schema\":\"batch-decision/v1\",\"shared\":{\"late\":false,\"log_sequence\":1,\"predecessor\":null,\"watermark\":\"capture-one\"}}"
+  },
+  {
+    "record": {
+      "schema": "batch-decision/v1",
+      "envelope": {
+        "side": "python",
+        "emitter": "py-store-tap",
+        "route": "py-firestore",
+        "impl_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "policy_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "case": "synthetic-golden",
+        "emitted_at": "2026-01-02T12:00:00Z"
+      },
+      "key": {
+        "owner": "replay-owner",
+        "subject": {
+          "kind": "unit",
+          "id": "replay-unit"
+        },
+        "boundary": "projection_assign",
+        "seq": 18
+      },
+      "disposition": "assigned",
+      "reason": null,
+      "shared": {
+        "part_ids": [
+          "test-part-1",
+          "test-part-2"
+        ]
+      },
+      "issued": {
+        "outbox": "synthetic-outbox"
+      },
+      "duration": {},
+      "instant": {},
+      "digest": {},
+      "edit": {
+        "conversation": "replay-conversation",
+        "op": "assign",
+        "units": [
+          "replay-unit"
+        ],
+        "parts": [
+          "test-part-1",
+          "test-part-2"
+        ],
+        "fields_set": [
+          "status",
+          "transcript_segments"
+        ],
+        "status_values": [
+          "processing"
+        ],
+        "transcript": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "speech_s": "2.125"
+      },
+      "external": [],
+      "evidence": {}
+    },
+    "canonical": "{\"digest\":{},\"disposition\":\"assigned\",\"duration\":{},\"edit\":{\"conversation\":\"replay-conversation\",\"fields_set\":[\"status\",\"transcript_segments\"],\"op\":\"assign\",\"parts\":[\"test-part-1\",\"test-part-2\"],\"speech_s\":\"2.125\",\"status_values\":[\"processing\"],\"transcript\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"units\":[\"replay-unit\"]},\"envelope\":{\"case\":\"synthetic-golden\",\"emitted_at\":\"2026-01-02T12:00:00Z\",\"emitter\":\"py-store-tap\",\"impl_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"policy_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"route\":\"py-firestore\",\"side\":\"python\"},\"evidence\":{},\"external\":[],\"instant\":{},\"issued\":{\"outbox\":\"synthetic-outbox\"},\"key\":{\"boundary\":\"projection_assign\",\"owner\":\"replay-owner\",\"seq\":18,\"subject\":{\"id\":\"replay-unit\",\"kind\":\"unit\"}},\"reason\":null,\"schema\":\"batch-decision/v1\",\"shared\":{\"part_ids\":[\"test-part-1\",\"test-part-2\"]}}"
+  },
+  {
+    "record": {
+      "schema": "batch-decision/v1",
+      "envelope": {
+        "side": "python",
+        "emitter": "py-store-tap",
+        "route": "py-firestore",
+        "impl_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "policy_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "case": "synthetic-golden",
+        "emitted_at": "2026-01-02T12:00:00Z"
+      },
+      "key": {
+        "owner": "replay-owner",
+        "subject": {
+          "kind": "unit",
+          "id": "replay-unit"
+        },
+        "boundary": "projection_part",
+        "seq": 19
+      },
+      "disposition": "appended",
+      "reason": null,
+      "shared": {
+        "part_ids": [
+          "test-part-1"
+        ]
+      },
+      "issued": {},
+      "duration": {},
+      "instant": {},
+      "digest": {},
+      "edit": null,
+      "external": [],
+      "evidence": {}
+    },
+    "canonical": "{\"digest\":{},\"disposition\":\"appended\",\"duration\":{},\"edit\":null,\"envelope\":{\"case\":\"synthetic-golden\",\"emitted_at\":\"2026-01-02T12:00:00Z\",\"emitter\":\"py-store-tap\",\"impl_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"policy_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"route\":\"py-firestore\",\"side\":\"python\"},\"evidence\":{},\"external\":[],\"instant\":{},\"issued\":{},\"key\":{\"boundary\":\"projection_part\",\"owner\":\"replay-owner\",\"seq\":19,\"subject\":{\"id\":\"replay-unit\",\"kind\":\"unit\"}},\"reason\":null,\"schema\":\"batch-decision/v1\",\"shared\":{\"part_ids\":[\"test-part-1\"]}}"
+  },
+  {
+    "record": {
+      "schema": "batch-decision/v1",
+      "envelope": {
+        "side": "python",
+        "emitter": "py-store-tap",
+        "route": "py-firestore",
+        "impl_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "policy_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "case": "synthetic-golden",
+        "emitted_at": "2026-01-02T12:00:00Z"
+      },
+      "key": {
+        "owner": "replay-owner",
+        "subject": {
+          "kind": "unit",
+          "id": "replay-unit"
+        },
+        "boundary": "projection_hold",
+        "seq": 20
+      },
+      "disposition": "held",
+      "reason": "outbox_rearm",
+      "shared": {
+        "hold_reason": "outbox_rearm"
+      },
+      "issued": {
+        "outbox": "synthetic-outbox"
+      },
+      "duration": {
+        "due_delay_s": "15.000"
+      },
+      "instant": {},
+      "digest": {},
+      "edit": null,
+      "external": [],
+      "evidence": {}
+    },
+    "canonical": "{\"digest\":{},\"disposition\":\"held\",\"duration\":{\"due_delay_s\":\"15.000\"},\"edit\":null,\"envelope\":{\"case\":\"synthetic-golden\",\"emitted_at\":\"2026-01-02T12:00:00Z\",\"emitter\":\"py-store-tap\",\"impl_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"policy_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"route\":\"py-firestore\",\"side\":\"python\"},\"evidence\":{},\"external\":[],\"instant\":{},\"issued\":{\"outbox\":\"synthetic-outbox\"},\"key\":{\"boundary\":\"projection_hold\",\"owner\":\"replay-owner\",\"seq\":20,\"subject\":{\"id\":\"replay-unit\",\"kind\":\"unit\"}},\"reason\":\"outbox_rearm\",\"schema\":\"batch-decision/v1\",\"shared\":{\"hold_reason\":\"outbox_rearm\"}}"
+  },
+  {
+    "record": {
+      "schema": "batch-decision/v1",
+      "envelope": {
+        "side": "python",
+        "emitter": "py-store-tap",
+        "route": "py-firestore",
+        "impl_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "policy_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "case": "synthetic-golden",
+        "emitted_at": "2026-01-02T12:00:00Z"
+      },
+      "key": {
+        "owner": "replay-owner",
+        "subject": {
+          "kind": "upload",
+          "id": "replay-upload"
+        },
+        "boundary": "followup_ready",
+        "seq": 21
+      },
+      "disposition": "ready",
+      "reason": null,
+      "shared": {
+        "completion_state": "ready"
+      },
+      "issued": {},
+      "duration": {},
+      "instant": {},
+      "digest": {},
+      "edit": null,
+      "external": [],
+      "evidence": {}
+    },
+    "canonical": "{\"digest\":{},\"disposition\":\"ready\",\"duration\":{},\"edit\":null,\"envelope\":{\"case\":\"synthetic-golden\",\"emitted_at\":\"2026-01-02T12:00:00Z\",\"emitter\":\"py-store-tap\",\"impl_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"policy_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"route\":\"py-firestore\",\"side\":\"python\"},\"evidence\":{},\"external\":[],\"instant\":{},\"issued\":{},\"key\":{\"boundary\":\"followup_ready\",\"owner\":\"replay-owner\",\"seq\":21,\"subject\":{\"id\":\"replay-upload\",\"kind\":\"upload\"}},\"reason\":null,\"schema\":\"batch-decision/v1\",\"shared\":{\"completion_state\":\"ready\"}}"
+  },
+  {
+    "record": {
+      "schema": "batch-decision/v1",
+      "envelope": {
+        "side": "python",
+        "emitter": "py-store-tap",
+        "route": "py-firestore",
+        "impl_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "policy_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "case": "synthetic-golden",
+        "emitted_at": "2026-01-02T12:00:00Z"
+      },
+      "key": {
+        "owner": "replay-owner",
+        "subject": {
+          "kind": "upload",
+          "id": "replay-upload"
+        },
+        "boundary": "upload_complete",
+        "seq": 22
+      },
+      "disposition": "completed",
+      "reason": null,
+      "shared": {
+        "completion_state": "completed",
+        "erased_siblings": 0
+      },
+      "issued": {},
+      "duration": {},
+      "instant": {},
+      "digest": {},
+      "edit": null,
+      "external": [],
+      "evidence": {}
+    },
+    "canonical": "{\"digest\":{},\"disposition\":\"completed\",\"duration\":{},\"edit\":null,\"envelope\":{\"case\":\"synthetic-golden\",\"emitted_at\":\"2026-01-02T12:00:00Z\",\"emitter\":\"py-store-tap\",\"impl_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"policy_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"route\":\"py-firestore\",\"side\":\"python\"},\"evidence\":{},\"external\":[],\"instant\":{},\"issued\":{},\"key\":{\"boundary\":\"upload_complete\",\"owner\":\"replay-owner\",\"seq\":22,\"subject\":{\"id\":\"replay-upload\",\"kind\":\"upload\"}},\"reason\":null,\"schema\":\"batch-decision/v1\",\"shared\":{\"completion_state\":\"completed\",\"erased_siblings\":0}}"
+  },
+  {
+    "record": {
+      "schema": "batch-decision/v1",
+      "envelope": {
+        "side": "python",
+        "emitter": "py-store-tap",
+        "route": "py-firestore",
+        "impl_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "policy_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "case": "synthetic-golden",
+        "emitted_at": "2026-01-02T12:00:00Z"
+      },
+      "key": {
+        "owner": "replay-owner",
+        "subject": {
+          "kind": "upload",
+          "id": "replay-upload"
+        },
+        "boundary": "usage_commit",
+        "seq": 23
+      },
+      "disposition": "committed",
+      "reason": null,
+      "shared": {
+        "charged_s": "2.125"
+      },
+      "issued": {},
+      "duration": {},
+      "instant": {},
+      "digest": {},
+      "edit": null,
+      "external": [],
+      "evidence": {}
+    },
+    "canonical": "{\"digest\":{},\"disposition\":\"committed\",\"duration\":{},\"edit\":null,\"envelope\":{\"case\":\"synthetic-golden\",\"emitted_at\":\"2026-01-02T12:00:00Z\",\"emitter\":\"py-store-tap\",\"impl_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"policy_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"route\":\"py-firestore\",\"side\":\"python\"},\"evidence\":{},\"external\":[],\"instant\":{},\"issued\":{},\"key\":{\"boundary\":\"usage_commit\",\"owner\":\"replay-owner\",\"seq\":23,\"subject\":{\"id\":\"replay-upload\",\"kind\":\"upload\"}},\"reason\":null,\"schema\":\"batch-decision/v1\",\"shared\":{\"charged_s\":\"2.125\"}}"
+  },
+  {
+    "record": {
+      "schema": "batch-decision/v1",
+      "envelope": {
+        "side": "python",
+        "emitter": "py-store-tap",
+        "route": "py-firestore",
+        "impl_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "policy_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "case": "synthetic-golden",
+        "emitted_at": "2026-01-02T12:00:00Z"
+      },
+      "key": {
+        "owner": "replay-owner",
+        "subject": {
+          "kind": "upload",
+          "id": "replay-upload"
+        },
+        "boundary": "status_view",
+        "seq": 24
+      },
+      "disposition": "pending",
+      "reason": null,
+      "shared": {
+        "status": "pending",
+        "poll_class": "retry"
+      },
+      "issued": {
+        "job": "py-job"
+      },
+      "duration": {
+        "poll_after_s": "3.000"
+      },
+      "instant": {},
+      "digest": {},
+      "edit": null,
+      "external": [],
+      "evidence": {}
+    },
+    "canonical": "{\"digest\":{},\"disposition\":\"pending\",\"duration\":{\"poll_after_s\":\"3.000\"},\"edit\":null,\"envelope\":{\"case\":\"synthetic-golden\",\"emitted_at\":\"2026-01-02T12:00:00Z\",\"emitter\":\"py-store-tap\",\"impl_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"policy_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"route\":\"py-firestore\",\"side\":\"python\"},\"evidence\":{},\"external\":[],\"instant\":{},\"issued\":{\"job\":\"py-job\"},\"key\":{\"boundary\":\"status_view\",\"owner\":\"replay-owner\",\"seq\":24,\"subject\":{\"id\":\"replay-upload\",\"kind\":\"upload\"}},\"reason\":null,\"schema\":\"batch-decision/v1\",\"shared\":{\"poll_class\":\"retry\",\"status\":\"pending\"}}"
+  }
+]

@@ -4,6 +4,7 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/providers/message_provider.dart';
+import 'package:omi/services/chat_video_sampler.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -11,7 +12,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 // in `chat/page.dart`: they are the catalogued controls (omi.chat.input / omi.chat.send).
 
 /// The soft shadow that lifts the composer card off the transcript.
-List<BoxShadow> get kChatComposerShadow => OmiColors.active == OmiPalette.dark
+List<BoxShadow> get kChatComposerShadow => !OmiColors.isLight
     ? const [
         BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.65), blurRadius: 60, spreadRadius: 14, offset: Offset(0, -16)),
         BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.45), blurRadius: 32, spreadRadius: 6, offset: Offset(0, -8)),
@@ -204,7 +205,10 @@ class ChatSelectedFilesStrip extends StatelessWidget {
             itemCount: provider.selectedFiles.length,
             itemBuilder: (context, index) {
               final file = provider.selectedFiles[index];
-              final isImage = provider.selectedFileTypes[index] == 'image';
+              final isImage = provider.selectedFileTypes[index] == 'image' && !isChatVideo(file.path);
+              // A video shows its poster frame once the upload has sampled it.
+              final poster = provider.videoPosterFor(file);
+              final preview = isImage ? file : poster;
               return Container(
                 margin: const EdgeInsets.only(right: OmiSpacing.xs),
                 width: 60,
@@ -212,11 +216,20 @@ class ChatSelectedFilesStrip extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: OmiColors.surface2,
                   borderRadius: OmiRadius.lgAll,
-                  image: isImage ? DecorationImage(image: FileImage(file), fit: BoxFit.cover) : null,
+                  image: preview != null
+                      ? DecorationImage(image: FileImage(preview), fit: BoxFit.cover, onError: (_, __) {})
+                      : null,
                 ),
                 child: Stack(
                   children: [
-                    if (!isImage) Center(child: Icon(Icons.insert_drive_file, color: OmiColors.textPrimary, size: 24)),
+                    if (preview == null)
+                      Center(
+                        child: Icon(
+                          provider.selectedFileTypes[index] == 'video' ? Icons.videocam : Icons.insert_drive_file,
+                          color: OmiColors.textPrimary,
+                          size: 24,
+                        ),
+                      ),
                     if (provider.isFileUploading(file.path))
                       Container(
                         decoration: BoxDecoration(

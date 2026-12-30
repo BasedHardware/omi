@@ -40,6 +40,8 @@ class _Tasks extends ActionItemsProvider {
     DateTime? dueAt,
     String? conversationId,
     bool completed = false,
+    String? idempotencyKey,
+    String? workstreamId,
   }) {
     writes++;
     savedDueDate = dueAt;

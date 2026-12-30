@@ -11,19 +11,26 @@ and never a zero dollar cost. Cache storage uses the card's
 """
 
 import math
+from fractions import Fraction
 from pathlib import Path
 
 import yaml
 
 from llm_gateway.gateway.accounting import rate_card_for, rounded_micro_usd
 from utils.agent_capabilities.session import serialized_bytes
-from utils.dream_verify import evidence
+from utils.dream_verify import INSTRUCTIONS as VERIFIER_INSTRUCTIONS, batches
 
 RATE_CARD_FILE = Path(__file__).resolve().parents[1] / 'llm_gateway' / 'config' / 'cost_rate_cards.yaml'
 BYTES_PER_TOKEN = 3.5
 TOKENS_PER_MILLION = 1_000_000
 # Verifier run_loop refuses a call once fewer than this many tokens remain.
 VERIFIER_CALL_FLOOR = 1024
+# dream_verify.batches' evidence ceiling, and the falsifier/audit suffix plus seed framing.
+VERIFIER_BATCH_BYTES = 24000
+VERIFIER_FRAMING_BYTES = 512
+# Most of a pass budget the next-turn verification headroom may take. At the
+# smallest production tier (375k) this still funds one full 24000-byte batch.
+HOLD_HEADROOM_SHARE = 0.1
 
 
 def estimate_tokens(nbytes):
@@ -107,6 +114,77 @@ def price_attempt(
     return micro, 'priced'
 
 
+def cached_input_price_ratio(provider, model, prompt_tokens):
+    """Return cached-input cost as a fraction of uncached input cost.
+
+    This deliberately reads the same active rate card and context tier as
+    ``price_attempt``. ``None`` means there is no verified ratio, so callers
+    must count cached input at the full uncached rate.
+    """
+    if type(prompt_tokens) is not int or prompt_tokens < 0:
+        return None
+    card = rate_card_for(provider or '', model or '')
+    if card is None:
+        return None
+    rates = card.effective_rates(prompt_tokens)
+    uncached_rate = rates.input_micro_usd_per_million
+    cached_rate = rates.cached_input_micro_usd_per_million
+    if type(uncached_rate) is not int or uncached_rate <= 0 or type(cached_rate) is not int or cached_rate < 0:
+        return None
+    return Fraction(cached_rate, uncached_rate)
+
+
+def price_weighted_tokens(
+    provider,
+    model,
+    *,
+    prompt_tokens,
+    cached_tokens,
+    completion_tokens,
+    cache_reported=True,
+):
+    """Convert usage to uncached-input-price-equivalent tokens.
+
+    Missing or unreported cache usage gets no discount. Rounding up keeps the
+    pass budget conservative while preserving exact rate-card ratios.
+    """
+    if any(type(count) is not int or count < 0 for count in (prompt_tokens, completion_tokens)):
+        raise ValueError('dream_invalid_usage')
+    if cached_tokens is not None and (type(cached_tokens) is not int or cached_tokens < 0):
+        raise ValueError('dream_invalid_cache_usage')
+    if cached_tokens is not None and cached_tokens > prompt_tokens:
+        raise ValueError('dream_invalid_cache_usage')
+    discountable = cached_tokens or 0
+    if not cache_reported or cached_tokens is None:
+        discountable = 0
+    ratio = cached_input_price_ratio(provider, model, prompt_tokens) if discountable else Fraction(1, 1)
+    if ratio is None:
+        ratio = Fraction(1, 1)
+    return math.ceil(prompt_tokens - discountable + completion_tokens + discountable * ratio)
+
+
+def minute_burndown_tokens(provider, model, *, weighted_tokens, completion_tokens, prompt_tokens=0):
+    """Reserved-capacity burndown for the shared minute ceiling.
+
+    ``weighted_tokens`` already counts cached input at its rate-card fraction and
+    completion at 1; reserved burndown counts output at the output/input price
+    ratio (5 for gemini-3.8-flash), so the completion is topped up to that ratio.
+    Without a verified card the output is counted at 5, never less.
+    """
+    ratio = Fraction(5, 1)
+    card = rate_card_for(provider or '', model or '')
+    if card is not None:
+        rates = card.effective_rates(max(0, int(prompt_tokens)))
+        if (
+            type(rates.input_micro_usd_per_million) is int
+            and rates.input_micro_usd_per_million > 0
+            and type(rates.output_micro_usd_per_million) is int
+            and rates.output_micro_usd_per_million > 0
+        ):
+            ratio = max(Fraction(1, 1), Fraction(rates.output_micro_usd_per_million, rates.input_micro_usd_per_million))
+    return math.ceil(weighted_tokens + completion_tokens * (ratio - 1))
+
+
 def conservative_attempt_micro(provider, model, input_tokens, completion_tokens):
     """Unknown billed usage: the whole input at the uncached rate, plus completion.
 
@@ -122,17 +200,34 @@ def conservative_attempt_micro(provider, model, input_tokens, completion_tokens)
 
 
 def verification_reserve_tokens(staged, *, completion_tokens):
-    """Token hold for two verifier calls, computed from staged evidence only.
+    """Token hold for verifying staged evidence: two calls per verifier batch.
 
-    Each call is charged the evidence-byte estimate plus its bounded completion,
-    and at least the verifier's 1024-token start floor. Nothing is held during
-    the main loop.
+    Batches follow ``dream_verify.batches`` at its 24000-byte evidence ceiling;
+    each call is charged its batch bytes, the framed instructions and its bounded
+    completion, and at least the verifier's 1024-token start floor. Oversized
+    items are never sent, so they reserve nothing.
     """
     if not staged:
         return 0
-    evidence_bytes = sum(serialized_bytes(evidence(item)) for item in staged)
-    per_call = max(VERIFIER_CALL_FLOOR, estimate_tokens(evidence_bytes) + max(0, int(completion_tokens)))
-    return per_call * 2
+    return sum(_batch_call_tokens(serialized_bytes(batch), completion_tokens) * 2 for batch in batches(staged))
+
+
+def verification_hold_tokens(staged, *, completion_tokens, pass_tokens):
+    """Main-loop hold: the staged reserve plus headroom for what the next turn may stage.
+
+    A turn can return proposals and finish together, after the hold was computed,
+    so the hold also pays for one more full batch, up to a share of the pass budget
+    so a small pass is not starved before it stages anything.
+    """
+    headroom = min(
+        2 * _batch_call_tokens(VERIFIER_BATCH_BYTES, completion_tokens), int(pass_tokens * HOLD_HEADROOM_SHARE)
+    )
+    return verification_reserve_tokens(staged, completion_tokens=completion_tokens) + max(0, headroom)
+
+
+def _batch_call_tokens(batch_bytes, completion_tokens):
+    framed = batch_bytes + len(VERIFIER_INSTRUCTIONS.encode()) + VERIFIER_FRAMING_BYTES
+    return max(VERIFIER_CALL_FLOOR, estimate_tokens(framed) + max(0, int(completion_tokens)))
 
 
 def charge_attempts(attempts, *, ceiling, provider, model):
@@ -150,6 +245,7 @@ def charge_attempts(attempts, *, ceiling, provider, model):
     completion = 0
     unreported = 0
     micros = 0
+    price_weighted = 0
     priced = True
     for attempt in attempts:
         if not isinstance(attempt, dict):
@@ -164,6 +260,18 @@ def charge_attempts(attempts, *, ceiling, provider, model):
         partial = prompt_tokens + completion_tokens
         take = partial if complete else max(ceiling, partial)
         tokens += take
+        if complete:
+            price_weighted += price_weighted_tokens(
+                attempt.get('provider') or provider,
+                attempt.get('model') or model,
+                prompt_tokens=prompt_tokens,
+                cached_tokens=cached_tokens,
+                completion_tokens=completion_tokens,
+                cache_reported=attempt.get('cache_field_reported') is True,
+            )
+        else:
+            # Partial or missing cache data is deliberately charged at full price.
+            price_weighted += take
         if complete:
             prompt += prompt_tokens
             completion += completion_tokens
@@ -190,6 +298,7 @@ def charge_attempts(attempts, *, ceiling, provider, model):
             micros += micro
     return {
         'tokens': tokens,
+        'price_weighted_tokens': price_weighted,
         'prompt_tokens': prompt,
         'completion_tokens': completion,
         'cached_tokens': cached,

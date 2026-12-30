@@ -46,8 +46,8 @@ _MAX_PINS = 50
 _CACHE_VERSION = 4
 _CACHE_TTL_SECONDS = 604800  # 7 days
 # Stampede dedup: per-key render lock TTL (bounds how long a crashed holder can
-# wedge waiters), how often waiters poll the cache, and how long they wait
-# before rendering unlocked.
+# wedge waiters), how often waiters poll the cache, and when they fall back
+# to the offline canvas.
 _RENDER_LOCK_TTL_SECONDS = 30
 _RENDER_POLL_INTERVAL_SECONDS = 0.25
 _RENDER_WAIT_TIMEOUT_SECONDS = 15.0
@@ -399,11 +399,9 @@ async def fetch_static_map(
     Returns ``None`` on any upstream failure — callers surface an error and the
     app falls back to its offline canvas; a failure is never cached.
 
-    Stampede dedup: a cache miss takes a short-lived per-key render lock
-    (``r.set(nx=True)``). The lock holder renders once; concurrent misses poll
-    the cache for the holder's result and, if the wait budget expires, render
-    without the lock — a lost lock must never turn into a 502, so every lock
-    error path fails open to a plain fetch.
+    A cache miss requires a short-lived per-key render lock. Concurrent misses
+    wait for the holder's result within the polling budget. When the lock is
+    unavailable or the budget expires, the client uses its offline canvas.
     """
     width, height = _effective_dimensions(width, height)
     key = _cache_key(pins, width, height, theme)
@@ -413,21 +411,14 @@ async def fetch_static_map(
         return cached
 
     lock_key = f'{key}:render-lock'
-    lock_acquired = False
-    # 'acquired' -> we render; 'held' -> wait for the holder; 'unavailable' ->
-    # the lock infrastructure itself is broken, so fail open immediately:
-    # polling a broken cache for 15s would only add latency to every request.
-    lock_state = 'unavailable'
     try:
-        try:
-            acquired = await run_blocking(db_executor, r.set, lock_key, '1', ex=_RENDER_LOCK_TTL_SECONDS, nx=True)
-            lock_state = 'acquired' if acquired else 'held'
-        except Exception as error:
-            # Fail open: lock errors degrade to unprotected rendering.
-            logger.warning('static map render-lock acquire failed error_type=%s', type(error).__name__)
+        lock_acquired = await run_blocking(db_executor, r.set, lock_key, '1', ex=_RENDER_LOCK_TTL_SECONDS, nx=True)
+    except Exception as error:
+        logger.warning('static map render-lock acquire failed error_type=%s', type(error).__name__)
+        return None
 
-        if lock_state == 'acquired':
-            lock_acquired = True
+    if lock_acquired:
+        try:
             # Recheck: the previous holder may have finished between our miss
             # and acquiring the lock.
             cached = await _read_cache(key)
@@ -437,35 +428,17 @@ async def fetch_static_map(
             if image is not None:
                 await _write_cache(key, image)
             return image
-
-        if lock_state != 'held':
-            # Lock unavailable (Redis broken): render immediately, no wait —
-            # the cache write is best-effort like every other Redis touch.
-            image = await _render_from_provider(pins, width, height, theme)
-            if image is not None:
-                await _write_cache(key, image)
-            return image
-
-        # Someone else holds the render lock: wait for their result instead of
-        # stacking a duplicate provider call.
-        deadline = time.monotonic() + _RENDER_WAIT_TIMEOUT_SECONDS
-        while time.monotonic() < deadline:
-            await asyncio.sleep(_RENDER_POLL_INTERVAL_SECONDS)
-            cached = await _read_cache(key)
-            if cached:
-                return cached
-        # Wait budget exhausted (holder crashed or is wedged): fail open and
-        # render without holding the lock.
-        logger.warning('static map render-lock wait timed out; rendering unlocked')
-        image = await _render_from_provider(pins, width, height, theme)
-        if image is not None:
-            await _write_cache(key, image)
-        return image
-    finally:
-        if lock_acquired:
+        finally:
             try:
                 await run_blocking(db_executor, r.delete, lock_key)
             except Exception as error:
-                # The lock has a TTL; failing to release only risks one
-                # duplicate render after this holder is done.
                 logger.warning('static map render-lock release failed error_type=%s', type(error).__name__)
+
+    deadline = time.monotonic() + _RENDER_WAIT_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        await asyncio.sleep(_RENDER_POLL_INTERVAL_SECONDS)
+        cached = await _read_cache(key)
+        if cached:
+            return cached
+    logger.warning('static map render-lock wait timed out')
+    return None

@@ -9,16 +9,46 @@ import 'package:omi/widgets/device_widget.dart';
 
 /// Top of the device page: the device's name, a Connected / Disconnected pill and its picture.
 class DevicePageHeader extends StatelessWidget {
-  const DevicePageHeader({super.key, required this.pairedDevice, required this.connectedDevice});
+  const DevicePageHeader({
+    super.key,
+    required this.pairedDevice,
+    required this.connectedDevice,
+    this.listening = false,
+    this.paused = false,
+    this.pausePending = false,
+    this.resumePending = false,
+  });
 
   final BtDevice? pairedDevice;
   final BtDevice? connectedDevice;
+
+  /// The device is capturing right now ("Listening"), or capture is paused on it ("Paused").
+  final bool listening;
+  final bool paused;
+
+  /// The device has not confirmed the pause and may still be recording.
+  final bool pausePending;
+
+  /// It has not confirmed a Resume and may still be muted.
+  final bool resumePending;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final isConnected = connectedDevice != null;
-    final stateColor = isConnected ? OmiColors.success : OmiColors.textSecondary;
+    final stateColor = isConnected && !paused
+        ? OmiColors.success
+        : isConnected && pausePending
+            ? OmiColors.textPrimary
+            : OmiColors.textSecondary;
+    final stateLabel = !isConnected
+        ? l10n.disconnected
+        : listening
+            ? '${l10n.listening} · ${l10n.connected}'
+            : paused
+                ? '${resumePending ? l10n.waitingForDevice : pausePending ? l10n.captureStillRecording : l10n.paused}'
+                    ' · ${l10n.connected}'
+                : l10n.connected;
     return Column(
       children: [
         Semantics(
@@ -33,21 +63,27 @@ class DevicePageHeader extends StatelessWidget {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
           decoration: BoxDecoration(
-            color: isConnected ? OmiColors.successSurface : OmiColors.surface2,
+            color: isConnected && !paused ? OmiColors.successSurface : OmiColors.surface2,
             borderRadius: OmiRadius.pillAll,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(color: stateColor, shape: BoxShape.circle),
-              ),
+              if (listening)
+                const OmiLiveDot(size: 6)
+              else
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(color: stateColor, shape: BoxShape.circle),
+                ),
               const SizedBox(width: 6),
-              Text(
-                isConnected ? l10n.connected : l10n.disconnected,
-                style: OmiType.footnote.copyWith(color: stateColor, fontWeight: FontWeight.w500),
+              Flexible(
+                child: Text(
+                  stateLabel,
+                  key: const Key('device_status_label'),
+                  style: OmiType.footnote.copyWith(color: stateColor, fontWeight: FontWeight.w500),
+                ),
               ),
             ],
           ),
@@ -89,8 +125,8 @@ class DeviceBatteryGroup extends StatelessWidget {
   }
 
   Color get _color {
-    if (batteryLevel > 75) return OmiColors.success;
-    if (batteryLevel > 20) return OmiColors.warning;
+    // Neutral until critical, as iOS shows battery.
+    if (batteryLevel > 20) return OmiColors.textPrimary;
     return OmiColors.danger;
   }
 
@@ -111,15 +147,16 @@ class DeviceBatteryGroup extends StatelessWidget {
 }
 
 /// Shown instead of the device controls while the device is not connected.
-class DeviceDisconnectedCard extends StatelessWidget {
-  const DeviceDisconnectedCard({super.key});
+class DeviceDisconnectedMessage extends StatelessWidget {
+  const DeviceDisconnectedMessage({super.key, this.message});
+
+  /// Replaces the line asking to connect.
+  final String? message;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(OmiSpacing.xxl),
-      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxl, vertical: OmiSpacing.lg),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -133,7 +170,7 @@ class DeviceDisconnectedCard extends StatelessWidget {
           Text(context.l10n.deviceNotConnected, style: OmiType.headline, textAlign: TextAlign.center),
           const SizedBox(height: OmiSpacing.xs),
           Text(
-            context.l10n.connectDeviceMessage,
+            message ?? context.l10n.connectDeviceMessage,
             textAlign: TextAlign.center,
             style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.4),
           ),

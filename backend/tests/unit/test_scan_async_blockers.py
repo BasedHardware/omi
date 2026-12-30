@@ -74,6 +74,24 @@ def test_direct_local_sync_wrapper_is_reported_at_async_call_site(scanner, tmp_p
     assert call["line"] != call["sink_line"]
 
 
+def test_lazy_async_redis_constructor_is_distinguished_from_sync_redis_factory(scanner, tmp_path):
+    _, results = _scan_source(
+        scanner,
+        tmp_path,
+        """
+        from database.redis_connection import create_async_redis_client as make_async_client
+        from database.redis_connection import create_bounded_redis_client, redis_username_kwargs
+
+        async def read_async():
+            return await make_async_client(**redis_username_kwargs()).get('key')
+
+        async def read_sync():
+            return create_bounded_redis_client(0.1).get('key')
+        """,
+    )
+    assert [finding['function'] for finding in results['async_helpers_with_blocking']] == ['read_sync']
+
+
 def test_transitive_local_sync_wrappers_preserve_full_blocking_path(scanner, tmp_path):
     _source_path, results = _scan_source(
         scanner,
@@ -326,18 +344,18 @@ def test_sync_app_and_subscription_imports_are_db_blockers_with_aliases(scanner,
         tmp_path,
         """
         from utils.apps import get_available_apps as load_apps
-        from utils.subscription import is_trial_paywalled
+        from utils.subscription import get_remaining_transcription_seconds
 
         async def realtime_coordinator(uid, source):
             await checkpoint()
-            if is_trial_paywalled(uid, source):
+            if get_remaining_transcription_seconds(uid, source):
                 return []
             return load_apps(uid)
         """,
     )
 
     finding = results["async_helpers_with_blocking"][0]
-    assert {call["call"] for call in finding["db_calls"]} == {"is_trial_paywalled", "load_apps"}
+    assert {call["call"] for call in finding["db_calls"]} == {"get_remaining_transcription_seconds", "load_apps"}
 
 
 def test_sync_notification_import_is_detected_through_local_helper(scanner, tmp_path):
@@ -368,11 +386,11 @@ def test_app_boundaries_are_clean_on_owned_executor_and_async_notification_seam(
         tmp_path,
         """
         from utils.apps import get_available_apps
-        from utils.subscription import is_trial_paywalled
+        from utils.subscription import get_remaining_transcription_seconds
         from utils.notifications import send_notification_async
 
         async def realtime_coordinator(uid, source):
-            if await run_blocking(db_executor, is_trial_paywalled, uid, source):
+            if await run_blocking(db_executor, get_remaining_transcription_seconds, uid, source):
                 return []
             apps = await run_blocking(db_executor, get_available_apps, uid)
             await send_notification_async(uid, "App says", "hello")
@@ -680,3 +698,170 @@ def test_a_call_asyncio_never_receives_is_still_blocking(scanner, tmp_path):
     )
 
     assert len(results["async_helpers_with_blocking"]) == 1
+
+
+@pytest.fixture
+def database_context_source(tmp_path):
+    database_dir = tmp_path / 'database'
+    database_dir.mkdir()
+    (database_dir / 'scopes.py').write_text(
+        textwrap.dedent('''\
+            from contextlib import contextmanager as cm
+            import contextlib as contexts
+            from database.users import get_user
+
+            @cm
+            def memo_scope(uid):
+                yield {}
+
+            @contexts.contextmanager
+            def other_scope(uid):
+                yield {}
+
+            def read_user(uid):
+                return get_user(uid)
+
+            @cm
+            def blocking_scope(uid):
+                yield read_user(uid)
+
+            @cm
+            def blocking_exit_scope(uid):
+                try:
+                    yield
+                finally:
+                    read_user(uid)
+
+            def not_a_context_manager(uid):
+                return object()
+            '''),
+        encoding='utf-8',
+    )
+
+
+@pytest.mark.parametrize('export', ['memo_scope', 'other_scope'])
+def test_database_context_manager_with_target_is_not_blocking(scanner, tmp_path, database_context_source, export):
+    _, results = _scan_source(
+        scanner,
+        tmp_path,
+        f'''
+        from database.scopes import {export} as scope
+
+        async def helper(uid):
+            with scope(uid):
+                await checkpoint()
+        ''',
+    )
+    assert results['async_helpers_with_blocking'] == []
+    assert results['mixed_await_sync_db'] == []
+
+
+@pytest.mark.parametrize(
+    'export', ['memo_scope', 'not_a_context_manager', 'unknown_scope', 'blocking_scope', 'blocking_exit_scope']
+)
+def test_plain_database_call_remains_blocking(scanner, tmp_path, database_context_source, export):
+    _, results = _scan_source(
+        scanner,
+        tmp_path,
+        f'''
+        from database.scopes import {export}
+
+        async def helper(uid):
+            await checkpoint()
+            return {export}(uid)
+        ''',
+    )
+    assert [call['call'] for finding in results['async_helpers_with_blocking'] for call in finding['db_calls']] == [
+        export
+    ]
+
+
+@pytest.mark.parametrize('export', ['not_a_context_manager', 'unknown_scope', 'blocking_scope', 'blocking_exit_scope'])
+def test_unproven_or_blocking_with_target_stays_blocking(scanner, tmp_path, database_context_source, export):
+    _, results = _scan_source(
+        scanner,
+        tmp_path,
+        f'''
+        from database.scopes import {export}
+
+        async def helper(uid):
+            with {export}(uid):
+                await checkpoint()
+        ''',
+    )
+    assert len(results['async_helpers_with_blocking']) == 1
+
+
+def test_real_mcp_auth_budget_is_not_blocking(scanner):
+    results = scanner.scan_dirs([str(BACKEND_DIR / 'utils' / 'mcp_server')])
+    calls = [call['call'] for finding in results['async_helpers_with_blocking'] for call in finding['db_calls']]
+    assert 'mcp_auth_budget' not in calls
+
+
+def test_other_client_calls_stay_blocking(scanner, tmp_path):
+    _, results = _scan_source(
+        scanner,
+        tmp_path,
+        '''
+        from database._client import get_mcp_auth_firestore_client, recycle_mcp_auth_firestore_client
+
+        async def retire(client):
+            recycle_mcp_auth_firestore_client(client)
+
+        async def connect():
+            return get_mcp_auth_firestore_client()
+        ''',
+    )
+    assert [finding['function'] for finding in results['async_helpers_with_blocking']] == ['connect']
+
+
+def test_missing_database_source_is_not_exempt(scanner, tmp_path):
+    _, results = _scan_source(
+        scanner,
+        tmp_path,
+        '''
+        from database.missing import scope
+
+        async def helper(uid):
+            with scope(uid):
+                await checkpoint()
+        ''',
+    )
+    assert len(results['async_helpers_with_blocking']) == 1
+
+
+def test_context_exemption_does_not_hide_calls_in_arguments_or_body(scanner, tmp_path, database_context_source):
+    _, results = _scan_source(
+        scanner,
+        tmp_path,
+        '''
+        from database.scopes import memo_scope
+        from database.users import get_user
+
+        async def helper(uid):
+            with memo_scope(get_user(uid)):
+                await checkpoint()
+                memo_scope(uid)
+        ''',
+    )
+    calls = results['async_helpers_with_blocking'][0]['db_calls']
+    assert {call['call'] for call in calls} == {'get_user', 'memo_scope'}
+    assert len(calls) == 2
+
+
+def test_context_exemption_does_not_hide_blocking_calls_in_with_body(scanner, tmp_path, database_context_source):
+    _, results = _scan_source(
+        scanner,
+        tmp_path,
+        '''
+        from database.scopes import memo_scope
+        from database.users import get_user
+
+        @router.get('/user')
+        async def endpoint(uid):
+            with memo_scope(uid):
+                await checkpoint()
+                return get_user(uid)
+        ''',
+    )
+    assert [call['call'] for finding in results['mixed_await_sync_db'] for call in finding['db_calls']] == ['get_user']

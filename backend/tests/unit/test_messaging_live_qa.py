@@ -334,8 +334,8 @@ def test_undo_failure_sends_error_and_next_message_runs(monkeypatch):
 
 
 def test_channel_skips_discarded_legacy_prompt_but_keeps_tool_projection(monkeypatch, capsys):
-    from types import SimpleNamespace
     from unittest.mock import AsyncMock
+    from models.chat import Message
     from utils.retrieval import agentic
     from utils.messaging.contracts import Principal
     from utils.messaging.projection import SurfaceRuntime, surface_runtime
@@ -348,7 +348,6 @@ def test_channel_skips_discarded_legacy_prompt_but_keeps_tool_projection(monkeyp
         return 'Discarded legacy prompt'
 
     monkeypatch.setattr(agentic, '_get_agentic_qa_prompt', cold_prompt)
-    monkeypatch.setattr(agentic, '_resolve_jit_conversation_retrieval', AsyncMock(return_value=False))
     monkeypatch.setattr(agentic, 'load_app_tools', lambda *args: [])
 
     async def runner(*args):
@@ -359,6 +358,8 @@ def test_channel_skips_discarded_legacy_prompt_but_keeps_tool_projection(monkeyp
         await args[4].end()
 
     monkeypatch.setattr(agentic, '_run_shaped_chat_stream', runner)
+    now = datetime.now(timezone.utc)
+    asked = Message(id='m1', text='Synthetic request', created_at=now, sender='human', type='text')
 
     async def run():
         token = surface_runtime.set(SurfaceRuntime('channel:fixture', '', Principal('test')))
@@ -368,7 +369,7 @@ def test_channel_skips_discarded_legacy_prompt_but_keeps_tool_projection(monkeyp
                 chunk
                 async for chunk in agentic.execute_agentic_chat_stream(
                     'test',
-                    [SimpleNamespace(text='Synthetic request', sender='human', files_id=[])],
+                    [asked],
                     callback_data=callback,
                     tz='UTC',
                     current_datetime_block='Today',
@@ -401,13 +402,11 @@ def test_private_memories_empty_result_is_not_a_claim_no_facts_exist(monkeypatch
         def __init__(self, **kwargs):
             pass
 
-        def read_page(self, uid, **kwargs):
+        def read(self, uid, **kwargs):
             assert uid == 'test'
-            return SimpleNamespace(memories=[private], truncated=False, next_cursor=None)
+            return [private]
 
     monkeypatch.setattr(memory_tools, 'MemoryService', Service)
-    monkeypatch.setattr(memory_tools, 'belief_model_enabled', lambda: True)
-    monkeypatch.setattr(memory_tools, 'memory_use_suppressed', lambda row: False)
     token = surface_runtime.set(
         SurfaceRuntime('channel:fixture', '', Principal('test'), withhold_private_memories=True)
     )
@@ -816,14 +815,12 @@ def test_channel_memory_search_empty_does_not_claim_no_facts(monkeypatch):
             return [Match()]
 
     monkeypatch.setattr(memory_tools, 'MemoryService', Service)
-    monkeypatch.setattr(memory_tools, 'belief_model_enabled', lambda: False)
-    monkeypatch.setattr(memory_tools.notification_db, 'get_user_time_zone', lambda uid: 'UTC')
     token = surface_runtime.set(
         SurfaceRuntime('channel:fixture', '', Principal('test'), withhold_private_memories=True)
     )
     try:
         result = memory_tools.search_memories_tool.func(
-            query='synthetic query', config={'configurable': {'user_id': 'test'}}
+            query='synthetic query', config={'configurable': {'user_id': 'test', 'user_timezone': 'UTC'}}
         )
     finally:
         surface_runtime.reset(token)

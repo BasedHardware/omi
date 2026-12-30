@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -24,19 +25,27 @@ def test_local_http_batch_archive_acceptance(client, auth_headers, monkeypatch, 
     patch_fresh_sync_lane(monkeypatch)
     router = sys.modules['routers.sync']
     storage = sys.modules['utils.other.storage']
-    scheduled = []
+    from fastapi.responses import JSONResponse
 
-    def hold_pipeline(coro, *, name):
-        scheduled.append(coro)
+    accepted = []
+
+    async def hold_batch_upload(**kwargs):
+        accepted.append(kwargs)
+        return JSONResponse(status_code=202, content={'status': 'queued', 'job_id': kwargs['job_id']})
 
     def unavailable(uid, paths):
         raise OSError('synthetic archive failure')
 
+    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
     monkeypatch.setattr(storage.users_db, 'get_data_protection_level', lambda uid: 'standard')
-    monkeypatch.setattr(router, 'start_background_task', hold_pipeline)
+    monkeypatch.setattr(router, 'accept_batch_upload', hold_batch_upload)
     monkeypatch.setattr(router, 'get_hard_restriction_status', lambda uid: (False, None))
-    monkeypatch.setattr(router, 'has_transcription_credits', lambda uid: True)
-    monkeypatch.setattr(router, 'is_cloud_tasks_dispatch_enabled', lambda: False)
+    monkeypatch.setattr(
+        router,
+        'resolve_transcription_allowance',
+        lambda uid, **_kwargs: SimpleNamespace(managed=True, reason='plan_within_allowance'),
+    )
     monkeypatch.setattr(router, 'has_byok_keys', lambda: False)
     if archive_fails:
         monkeypatch.setattr(router, 'archive_mobile_batch_raw_files', unavailable)
@@ -68,17 +77,15 @@ def test_local_http_batch_archive_acceptance(client, auth_headers, monkeypatch, 
         ]
         if archive_fails:
             assert response.status_code == 500, response.text
-            assert not scheduled
+            assert not accepted
             assert not archived
         else:
             assert response.status_code == 202, response.text
-            assert len(scheduled) == 1
+            assert len(accepted) == 1
             assert len(archived) == 1, str(list(Path(fake_storage).rglob("*")))
             assert archived[0].read_bytes() == raw
     finally:
         server.should_exit = True
         worker.join(timeout=10)
         sock.close()
-        for coro in scheduled:
-            coro.close()
         assert not worker.is_alive()

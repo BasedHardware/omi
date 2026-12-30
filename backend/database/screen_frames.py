@@ -20,16 +20,22 @@ extract rather than excuse.
 """
 
 import copy
+import logging
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 from google.cloud import firestore
+from prometheus_client import Counter
 
 from utils import encryption
 from ._client import db, get_firestore_client
-from .conversations import conversations_collection, prepare_conversation_for_read
+from database import transcript_multipart
+from .conversations import conversations_collection, is_soft_deleted, prepare_conversation_for_read
+from .firestore_retry import FIRESTORE_NO_RETRY
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read
+
+logger = logging.getLogger(__name__)
 
 screen_frames_subcollection = 'screen_frames'
 _ENCRYPTED_TEXT_FIELDS = ('caption', 'screen_summary')
@@ -92,7 +98,7 @@ def get_conversation_screen_frames(uid: str, conversation_id: str) -> List[Dict[
 
 
 @set_data_protection_level(data_arg_name='frames')
-@prepare_for_write(data_arg_name='frames', prepare_func=_prepare_screen_frame_for_write)
+@prepare_for_write(data_arg_name='frames', prepare_func=_prepare_screen_frame_for_write, preserve_result=True)
 def store_conversation_screen_frames(
     uid: str,
     conversation_id: str,
@@ -117,7 +123,8 @@ def store_conversation_screen_frames(
     @firestore.transactional
     def _store(transaction) -> bool:
         conversation_snapshot = conversation_ref.get(transaction=transaction)
-        if not getattr(conversation_snapshot, 'exists', False):
+        raw = conversation_snapshot.to_dict() if getattr(conversation_snapshot, 'exists', False) else None
+        if not raw or is_soft_deleted(raw):
             return False
         for frame in frames:
             frame_id = frame['id']
@@ -179,14 +186,17 @@ def delete_conversation_screen_frame_docs(uid: str, conversation_id: str) -> int
 # ---------------------------------------------------------------------------
 # Per-environment frame state.
 #
-# Dev and prod backends share this Firestore but write screen-frame bytes to
-# different buckets. Every frame doc records the bucket its bytes live in
-# (`storage_bucket`), and the conversation-level markers (revision, the
-# adjudication stamp, the selection fingerprint) are kept per bucket, so one
-# environment's pass can never hide, sign, or skip the other's. Docs and
-# markers written before this split carry no bucket; only dev ever had egress,
-# so they belong to LEGACY_SCREEN_FRAMES_BUCKET and keep their original
-# top-level fields as that bucket's state.
+# Every frame doc records the bucket its bytes live in (`storage_bucket`), and
+# the conversation-level markers (revision, the adjudication stamp, the
+# selection fingerprint) are kept per bucket, so a host whose bucket differs
+# can never hide, sign, or skip another bucket's frames. The bucket follows the
+# customer data plane, not the compute project: the dev backends serve
+# production Firestore, so they use the production bucket too and share its
+# markers with the production hosts. Docs and markers written before the
+# split carry no bucket; only dev ever had egress, so they belong to
+# LEGACY_SCREEN_FRAMES_BUCKET and keep their original top-level fields as that
+# bucket's state. Production-customer frames that dev wrote to that bucket
+# are moved by scripts/migrate_screen_frames_to_data_plane_bucket.py.
 # ---------------------------------------------------------------------------
 
 LEGACY_SCREEN_FRAMES_BUCKET = 'based-hardware-dev-screen-frames'
@@ -204,11 +214,57 @@ def frame_storage_bucket(frame: Dict[str, Any]) -> str:
     return bucket if isinstance(bucket, str) and bucket else LEGACY_SCREEN_FRAMES_BUCKET
 
 
+# Frames a host filtered out because their bytes live in another bucket. Low
+# cardinality: `reason` is `legacy_unstamped` (no `storage_bucket`, mapped to
+# LEGACY_SCREEN_FRAMES_BUCKET) or `foreign_bucket` (stamped with a different
+# bucket). A non-zero rate on a data plane means notes and the screenshot UI
+# are missing frames that the bucket migration has not moved yet.
+SCREEN_FRAMES_FOREIGN_BUCKET_DROPPED_TOTAL = Counter(
+    'screen_frames_foreign_bucket_dropped_total',
+    'Screen-frame docs skipped because their bytes live in a bucket other than this host\'s',
+    ['reason'],
+)
+
+
 def own_frames(frames: Iterable[Dict[str, Any]], bucket: Optional[str]) -> List[Dict[str, Any]]:
-    """Frames whose recorded bucket is ``bucket``; none when no bucket is configured."""
+    """Frames whose recorded bucket is ``bucket``; none when no bucket is configured.
+
+    Every skipped frame is counted and logged (bucket names only, no frame
+    content), so a reader that silently loses frames to another bucket shows up.
+    """
     if not bucket:
         return []
-    return [frame for frame in frames if frame_storage_bucket(frame) == bucket]
+    kept: List[Dict[str, Any]] = []
+    dropped: Dict[str, int] = {}
+    unstamped = 0
+    for frame in frames:
+        frame_bucket = frame_storage_bucket(frame)
+        if frame_bucket == bucket:
+            kept.append(frame)
+            continue
+        dropped[frame_bucket] = dropped.get(frame_bucket, 0) + 1
+        if not _has_stamped_bucket(frame):
+            unstamped += 1
+    if dropped:
+        total = sum(dropped.values())
+        if unstamped:
+            SCREEN_FRAMES_FOREIGN_BUCKET_DROPPED_TOTAL.labels(reason='legacy_unstamped').inc(unstamped)
+        if total - unstamped:
+            SCREEN_FRAMES_FOREIGN_BUCKET_DROPPED_TOTAL.labels(reason='foreign_bucket').inc(total - unstamped)
+        logger.warning(
+            "screen_frame foreign-bucket frames skipped host_bucket=%s kept=%d dropped=%d unstamped=%d by_bucket=%s",
+            bucket,
+            len(kept),
+            total,
+            unstamped,
+            ','.join(f'{name}:{count}' for name, count in sorted(dropped.items())),
+        )
+    return kept
+
+
+def _has_stamped_bucket(frame: Dict[str, Any]) -> bool:
+    bucket = frame.get('storage_bucket')
+    return isinstance(bucket, str) and bool(bucket)
 
 
 # Durable record of screen-frame bytes one environment could not delete from
@@ -254,7 +310,7 @@ def _state_payload(bucket: str, field: str, value: Any) -> Dict[str, Any]:
 
 def _rpc_bounds(rpc_timeout: Optional[float]) -> Dict[str, Any]:
     # A caller with a deadline gets one attempt within it: no library retry past the bound.
-    return {'timeout': rpc_timeout, 'retry': None} if rpc_timeout is not None else {}
+    return {'timeout': rpc_timeout, 'retry': FIRESTORE_NO_RETRY} if rpc_timeout is not None else {}
 
 
 def _read_state(conversation_ref: Any, bucket: str, field: str, rpc_timeout: Optional[float] = None) -> Any:
@@ -272,6 +328,26 @@ def _conversation_ref(uid: str, conversation_id: str) -> Any:
     return db.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
 
 
+def _merge_state_if_live(conversation_ref: Any, payload: Dict[str, Any]) -> bool:
+    """Merge screen-frame state onto a live conversation only.
+
+    A merge-set on a deleted conversation would recreate it as a stub holding
+    nothing but this marker, so the parent is read in the same transaction,
+    exactly like store_conversation_screen_frames.
+    """
+
+    @firestore.transactional
+    def _merge(transaction) -> bool:
+        snapshot = conversation_ref.get(transaction=transaction)
+        raw = snapshot.to_dict() if getattr(snapshot, 'exists', False) else None
+        if not raw or is_soft_deleted(raw):
+            return False
+        transaction.set(conversation_ref, payload, merge=True)
+        return True
+
+    return _merge(db.transaction())
+
+
 def get_conversation_screen_frame_doc(uid: str, conversation_id: str, frame_id: str) -> Dict[str, Any] | None:
     """One frame doc's raw fields (no decryption) — enough to check its bucket."""
     snapshot = _conversation_ref(uid, conversation_id).collection(screen_frames_subcollection).document(frame_id).get()
@@ -283,9 +359,11 @@ def get_conversation_screen_frame_doc(uid: str, conversation_id: str, frame_id: 
 def bump_conversation_screen_frames_revision(uid: str, conversation_id: str, *, bucket: str) -> int:
     """Atomically increment and return this bucket's ConversationScreenFrameSet
     revision counter. Called once per enforcement pass (contract §7) — never per read.
+    A deleted or missing conversation is left alone and reads 0.
     """
     conversation_ref = _conversation_ref(uid, conversation_id)
-    conversation_ref.set(_state_payload(bucket, 'revision', firestore.Increment(1)), merge=True)
+    if not _merge_state_if_live(conversation_ref, _state_payload(bucket, 'revision', firestore.Increment(1))):
+        return 0
     return int(_read_state(conversation_ref, bucket, 'revision') or 0)
 
 
@@ -295,7 +373,7 @@ def get_conversation_screen_frames_revision(uid: str, conversation_id: str, *, b
 
 def mark_conversation_screen_frames_adjudicated(
     uid: str, conversation_id: str, *, selection_fingerprint: str, bucket: str
-) -> datetime:
+) -> Optional[datetime]:
     """Record that an adjudication pass ran for this conversation, whatever it decided.
 
     Distinct from the revision counter on purpose. `screen_frames_revision` only moves when a
@@ -308,6 +386,7 @@ def mark_conversation_screen_frames_adjudicated(
     which turns the privacy gate into a repeating egress of the material it exists to refuse.
 
     Scoped to `bucket`: a dev pass must not make a prod client skip adjudication.
+    Returns None, writing nothing, when the conversation is deleted or missing.
     """
     stamp = datetime.now(timezone.utc)
     payload = _state_payload(bucket, 'adjudicated_at', stamp)
@@ -316,7 +395,8 @@ def mark_conversation_screen_frames_adjudicated(
         payload[_ENV_STATE_FIELD][_state_key(bucket)].update(fingerprint_payload[_ENV_STATE_FIELD][_state_key(bucket)])
     else:
         payload.update(fingerprint_payload)
-    _conversation_ref(uid, conversation_id).set(payload, merge=True)
+    if not _merge_state_if_live(_conversation_ref(uid, conversation_id), payload):
+        return None
     return stamp
 
 
@@ -354,22 +434,35 @@ _CONTENT_WINDOW_FIELDS = [
 
 
 def get_conversation_content_window_fields(
-    uid: str, conversation_id: str, *, rpc_timeout: Optional[float] = None
+    uid: str,
+    conversation_id: str,
+    *,
+    rpc_timeout: Optional[float] = None,
+    deadline_monotonic: Optional[float] = None,
 ) -> Dict[str, Any] | None:
     """Only what the content window needs (decoded segments), in one bounded read."""
-    snapshot = _conversation_ref(uid, conversation_id).get(
-        field_paths=_CONTENT_WINDOW_FIELDS, **_rpc_bounds(rpc_timeout)
+    local_deadline = (
+        transcript_multipart.ReadDeadline.start(rpc_timeout)
+        if rpc_timeout is not None
+        else transcript_multipart.ReadDeadline.start()
     )
-    if not getattr(snapshot, 'exists', False):
-        return None
-    return prepare_conversation_for_read(snapshot.to_dict() or {}, uid)
+    if deadline_monotonic is not None:
+        # Queue time consumes the caller's budget before this worker starts.
+        local_deadline = transcript_multipart.ReadDeadline(min(local_deadline.expires_at, deadline_monotonic))
+    with transcript_multipart.use_read_deadline(local_deadline) as deadline:
+        snapshot = _conversation_ref(uid, conversation_id).get(
+            field_paths=_CONTENT_WINDOW_FIELDS, **_rpc_bounds(deadline.remaining())
+        )
+        if not getattr(snapshot, 'exists', False):
+            return None
+        return prepare_conversation_for_read(snapshot.to_dict() or {}, uid)
 
 
 def get_conversation_screen_frames_selection_fingerprint(uid: str, conversation_id: str, *, bucket: str):
     return _read_state(_conversation_ref(uid, conversation_id), bucket, 'selection_fingerprint')
 
 
-def get_conversation_screenshot_sharing_enabled(conversation: Dict[str, Any]) -> bool:
+def get_conversation_screenshot_sharing_enabled(conversation: Mapping[str, Any]) -> bool:
     """Default true for a conversation that predates this field (David's
     ruling 2026-08-20)."""
     value = conversation.get('screenshot_sharing_enabled')

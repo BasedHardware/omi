@@ -83,10 +83,14 @@ enum OmiDateFormat {
     return date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated).locale(locale))
   }
 
+  static func offsetSeconds(_ seconds: Double) -> Int {
+    max(0, Int(seconds.rounded(.down)))
+  }
+
   /// A position inside a recording: "3:38", "1:02:05". Hours appear once the recording needs them,
   /// so an hour-long meeting never reads "62:05".
   static func offset(_ seconds: Double) -> String {
-    let total = max(0, Int(seconds.rounded(.down)))
+    let total = offsetSeconds(seconds)
     let hours = total / 3600
     let minutes = (total % 3600) / 60
     let secs = total % 60

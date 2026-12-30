@@ -51,8 +51,9 @@ def client(monkeypatch):
 
 def test_cardinality_and_generated_contract():
     assert json.loads((ROOT / 'fleet_schema.json').read_text()) == schema(registry())
-    assert max_series() == 3962
-    assert max_series() < 5000
+    assert len(registry()['sync_backlog']['builds']) <= 6
+    assert max_series() == 9330
+    assert max_series() < 10_000
     assert not set(registry()['server_observed_events']) & set(registry()['events'])
 
 
@@ -127,14 +128,14 @@ def test_histogram_conservation_and_cumulative_deltas(client):
     payload = summary()
     payload['histograms'] = [histogram()]
     payload['counters'][0]['event'] = registry()['histograms'][payload['histograms'][0]['name']]['event']
-    collector = fleet.FleetHistograms()
+    collector = fleet.FleetHistograms(fleet.BASE_DIMENSIONS, lambda name: registry()['histograms'][name]['buckets'])
     h = payload['histograms'][0]
     for _ in range(2):
-        collector.add(h['name'], 'ios', 'stable', h['buckets'])
-    samples = list(collector.collect())[0].samples
-    buckets = [sample for sample in samples if sample.name.endswith('_bucket')]
+        collector.add(h['name'], ('ios', 'stable'), [bucket['count'] for bucket in h['buckets']])
+    samples = [sample for family in collector.collect() for sample in family.samples]
+    buckets = [sample for sample in samples if sample.name.endswith('_bucket_total')]
     assert [s.value for s in buckets] == [2 * b['count'] for b in h['buckets']]
-    assert samples[-1].name.endswith('_count')
+    assert samples[-1].name.endswith('_count_total')
     assert samples[-1].value == h['buckets'][-1]['count'] * 2
     assert not any(s.name.endswith('_sum') for s in samples)
     assert client.post('/v1/telemetry/fleet', json=payload).status_code == 200
@@ -149,6 +150,115 @@ def test_histogram_conservation_and_cumulative_deltas(client):
         else:
             invalid['counters'] = []
         assert client.post('/v1/telemetry/fleet', json=invalid).status_code == 422
+
+
+def backlog_summary():
+    end = datetime.now(timezone.utc)
+    start = end.replace(minute=0, second=0, microsecond=0)
+    return {
+        **summary(),
+        'window_start': start.isoformat(),
+        'window_end': (start + timedelta(microseconds=1)).isoformat(),
+        'counters': [],
+        'sync_backlog': {
+            'on_phone_audio_seconds': 0,
+            'awaiting_server_audio_seconds': 180,
+            'oldest_awaiting_server_age_seconds': 21600,
+            'on_device_bytes': 0,
+            'ring': {
+                'drain_cohort': 'holdout',
+                'fw_band': 'ge_3_0_20',
+                'fill_ratio': 0.5,
+                'full_observed': 0,
+                'net_drain_packets_per_second': -4,
+                'passes': {'abandoned': 1},
+            },
+        },
+    }
+
+
+def test_fleet_snapshot_exports_one_observation_and_preserves_missing_ages(client):
+    response = client.post('/v1/telemetry/fleet', json=backlog_summary(), headers={'X-App-Build': '1650'})
+    assert response.status_code == 200
+    raw = generate_latest().decode()
+    band = 'build_band="1650",build_channel="stable"'
+    assert (
+        f'omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{{{band},le="21600",platform="ios"}} 1.0'
+        in raw
+    )
+    assert f'omi_client_sync_backlog_on_phone_audio_seconds_bucket_total{{{band},le="0",platform="ios"}} 1.0' in raw
+    assert 'omi_client_sync_backlog_oldest_on_phone_age_seconds_' not in raw
+    assert f'omi_client_sync_backlog_snapshots_total{{{band},platform="ios"}} 1.0' in raw
+    assert (
+        'omi_client_pendant_ring_net_drain_packets_per_second_bucket_total{build_channel="stable",drain_cohort="holdout",fw_band="ge_3_0_20",le="0",platform="ios"} 1.0'
+        in raw
+    )
+    assert (
+        'omi_client_pendant_ring_transfer_pass_total{build_channel="stable",drain_cohort="holdout",fw_band="ge_3_0_20",outcome="abandoned",platform="ios"} 1.0'
+        in raw
+    )
+
+
+def test_unknown_audio_still_counts_an_accepted_snapshot(client):
+    payload = {**backlog_summary(), 'platform': 'android', 'build_channel': 'beta', 'sync_backlog': {}}
+    response = client.post('/v1/telemetry/fleet', json=payload, headers={'X-App-Build': '1651'})
+    assert response.status_code == 200
+    raw = generate_latest().decode()
+    band = 'build_band="1651",build_channel="beta",platform="android"'
+    assert f'omi_client_sync_backlog_snapshots_total{{{band}}} 1.0' in raw
+    for metric in ('on_phone_audio_seconds', 'awaiting_server_audio_seconds'):
+        assert f'omi_client_sync_backlog_{metric}_count_total{{{band}}}' not in raw
+
+
+def test_upload_files_count_files_phones_and_reports(client):
+    labels = {'platform': 'android', 'build_channel': 'stable'}
+
+    def values():
+        return (
+            fleet.UPLOAD_FILE_REPORTS.labels(**labels)._value.get(),
+            fleet.UPLOAD_FILES.labels(**labels, state='stopped_unknown')._value.get(),
+            fleet.UPLOAD_FILE_PHONES.labels(**labels, state='stopped_unknown')._value.get(),
+        )
+
+    before = values()
+    for files in ({'stopped_unknown': 7, 'daily_retry': 0}, {'stopped_unknown': 2}, {}, None):
+        backlog = {} if files is None else {'upload_files': files}
+        payload = {**backlog_summary(), 'platform': 'android', 'sync_backlog': backlog}
+        assert client.post('/v1/telemetry/fleet', json=payload).status_code == 200
+    assert [after - start for after, start in zip(values(), before)] == [3, 9, 2]
+    assert 'state="daily_retry"' not in generate_latest().decode()
+
+
+@pytest.mark.parametrize(
+    'files',
+    [{'file_key': 1}, {'stopped_unknown': -1}, {'stopped_unknown': 1.5}, {'stopped_unknown': True}, [], None]
+    + [{'daily_retry': 100_001}],
+)
+def test_upload_files_reject_anything_but_registered_counts(files):
+    payload = {**backlog_summary(), 'sync_backlog': {'upload_files': files}}
+    with pytest.raises(FleetValidationError, match='invalid_schema'):
+        validate_summary(payload)
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        lambda p: p.update(platform='macos'),
+        lambda p: p.update(build_channel='dev'),
+        lambda p: p['sync_backlog'].update(on_phone_audio_seconds=float('inf')),
+        lambda p: p['sync_backlog'].update(on_phone_audio_seconds=-1),
+        lambda p: p['sync_backlog'].update(uid='private'),
+        lambda p: p['sync_backlog'].pop('ring'),
+        lambda p: p['sync_backlog']['ring'].update(drain_cohort='other'),
+        lambda p: p['sync_backlog']['ring'].update(full_observed=True),
+        lambda p: p['sync_backlog']['ring'].update(fill_ratio=1.1),
+    ],
+)
+def test_fleet_snapshot_rejects_invalid_shapes(change):
+    payload = backlog_summary()
+    change(payload)
+    with pytest.raises(FleetValidationError, match='invalid_schema'):
+        validate_summary(payload)
 
 
 def test_rate_limit_is_hard_twelve_per_uid_without_denial_amplification(client, monkeypatch):
@@ -200,10 +310,9 @@ def test_unauthenticated_and_size_boundaries(client):
 
 
 def test_fleet_auth_preserves_security_without_registration_or_recovery(monkeypatch):
-    monkeypatch.setattr(endpoints, 'verify_token', lambda token: 'synthetic-local-user')
+    monkeypatch.setattr(endpoints, 'verify_token', lambda token, **_: 'synthetic-local-user')
     hooks = {}
     for name in (
-        'enforce_jit_qa_uid',
         'enforce_account_deletion_http_access',
         '_enforce_cutover_http_if_request',
         'validate_byok_request',
@@ -216,7 +325,6 @@ def test_fleet_auth_preserves_security_without_registration_or_recovery(monkeypa
     request = Request({'type': 'http', 'path': '/v1/telemetry/fleet', 'headers': [], 'query_string': b''})
     assert endpoints.get_current_user_uid(authorization='Bearer local-token', request=request) == 'synthetic-local-user'
     for name in (
-        'enforce_jit_qa_uid',
         'enforce_account_deletion_http_access',
         '_enforce_cutover_http_if_request',
         'validate_byok_request',

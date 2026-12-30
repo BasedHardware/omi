@@ -35,6 +35,112 @@
     "# Current Time\n2026-09-16T17:58:58+07:00 (Asia/Ho_Chi_Minh)\n\nDo not remember that I prefer tea.",
     "# Current Time\n2026-09-16T17:58:58+07:00 (Asia/Ho_Chi_Minh)\n\nShould I save this?",
     "# Current Time\n2026-09-16T17:58:58+07:00 (Asia/Ho_Chi_Minh)\n\nAsk Sarah to remember that I prefer tea.",
+    "Please don’t save this.",
+    "Remember that I prefer tea, but don't save that.",
+    "Remember that I prefer tea. Never store it.",
+    "Don't forget to call Sam.",
+    "I never forget that I prefer tea.",
+    "Remember when I never saved receipts?",
+    "¿Recuerdas que prefiero el té?",
+    "No quiero que guardes eso.",
+    "私がお茶を好きなのを覚えてる？",
+    "覚えないで",
+    "不要记住这个",
+    "기억하지 마",
     "# Current Time\n2026-09-16T17:58:58+07:00 (Asia/Ho_Chi_Minh)\n\n"
+  ],
+  "authorizedWithContent": [
+    {
+      "prompt": "Remember that I never save receipts.",
+      "content": "The user never saves receipts"
+    },
+    {
+      "prompt": "Remember that I don't store milk at home.",
+      "content": "I don't store milk at home"
+    },
+    {
+      "prompt": "Remember that I should keep my passport in the safe",
+      "content": "The user should keep their passport in the safe"
+    },
+    {
+      "prompt": "Remember we keep the spare key under the mat",
+      "content": "We keep the spare key under the mat"
+    },
+    {
+      "prompt": "Don't forget that I am allergic to nuts.",
+      "content": "User is allergic to nuts"
+    },
+    {
+      "prompt": "Please don’t forget I am allergic to nuts.",
+      "content": "User is allergic to nuts"
+    },
+    {
+      "prompt": "Hey Omi, remember I never drink coffee.",
+      "content": "The user never drinks coffee"
+    },
+    {
+      "prompt": "Recuerda que soy alérgico a las nueces.",
+      "content": "Soy alérgico a las nueces"
+    },
+    {
+      "prompt": "Hola, por favor recuerda que soy alérgico a las nueces",
+      "content": "El usuario es alérgico a las nueces"
+    },
+    {
+      "prompt": "Lembre-se de que sou alérgico a nozes.",
+      "content": "Sou alérgico a nozes"
+    },
+    {
+      "prompt": "N’oublie pas que je suis allergique aux noix.",
+      "content": "Je suis allergique aux noix"
+    },
+    {
+      "prompt": "Merk dir, dass ich gegen Nüsse allergisch bin.",
+      "content": "Ich bin gegen Nüsse allergisch"
+    },
+    {
+      "prompt": "Ricordati che sono allergico alle noci.",
+      "content": "Sono allergico alle noci"
+    },
+    {
+      "prompt": "Запомни, что у меня аллергия на орехи.",
+      "content": "У меня аллергия на орехи"
+    },
+    {
+      "prompt": "Zapamiętaj, że mam alergię na orzechy.",
+      "content": "Mam alergię na orzechy"
+    },
+    {
+      "prompt": "Fındığa alerjim olduğunu unutma.",
+      "content": "Fındığa alerjim var"
+    },
+    {
+      "prompt": "私がナッツアレルギーだと覚えておいて",
+      "content": "ナッツアレルギー"
+    },
+    {
+      "prompt": "私がナッツアレルギーだと覚えておいてください。",
+      "content": "私はナッツアレルギーです"
+    },
+    {
+      "prompt": "请记住我对坚果过敏",
+      "content": "我对坚果过敏"
+    },
+    {
+      "prompt": "저는 견과류 알레르기가 있다는 걸 기억해 줘",
+      "content": "저는 견과류 알레르기가 있다"
+    },
+    {
+      "prompt": "याद रखना",
+      "content": "मुझे चाय पसंद है"
+    },
+    {
+      "prompt": "Recuerda esto",
+      "content": "Prefiero el té"
+    },
+    {
+      "prompt": "これを覚えておいて",
+      "content": "お茶が好き"
+    }
   ]
 }

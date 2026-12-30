@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 
@@ -165,6 +166,16 @@ def test_firestore_malformed_document_labels_are_bounded():
     assert fallback_mod.bucket_reason('malformed_doc') == 'malformed_doc'
 
 
+def test_sync_budget_deferral_reasons_keep_their_exact_labels():
+    # The handler-budget deferral records these reasons; if they are not
+    # allowlisted they collapse to ``other`` and an uncertain replacement
+    # create becomes indistinguishable from a marker timeout in metrics.
+    assert fallback_mod.bucket_reason('enqueue_uncertain') == 'enqueue_uncertain'
+    assert fallback_mod.bucket_reason('marker_timeout') == 'marker_timeout'
+    assert fallback_mod.bucket_reason('acquire_unsettled') == 'acquire_unsettled'
+    assert fallback_mod.bucket_reason('marker_clear_failed') == 'marker_clear_failed'
+
+
 def test_web_search_security_reasons_keep_their_exact_labels():
     # The Anthropic web-search gate records these reasons; if they are not
     # allowlisted they all collapse to ``other`` and the security withhold
@@ -179,7 +190,7 @@ def test_record_fallback_never_raises_on_metric_or_log_failure(monkeypatch):
         def labels(self, **_labels):
             raise RuntimeError('metric boom')
 
-    class BoomLogger:
+    class BoomLogger(logging.Logger):
         def warning(self, *_args, **_kwargs):
             raise RuntimeError('log boom')
 
@@ -190,7 +201,7 @@ def test_record_fallback_never_raises_on_metric_or_log_failure(monkeypatch):
         to_mode='degraded',
         reason='circuit_open',
         outcome='degraded',
-        log=BoomLogger(),
+        log=BoomLogger('boom'),
     )
 
 
@@ -219,6 +230,7 @@ def test_stt_selection_fallback_records_on_capability_mismatch(monkeypatch):
 
 
 def test_explicit_parakeet_preference_fallback_records_when_live_mode_is_incapable(monkeypatch):
+    monkeypatch.setenv('STT_STREAMING_PARAKEET_SLOT_ENABLED', 'true')
     from utils.stt import streaming as streaming_mod
 
     counter = FakeCounter()
@@ -246,6 +258,7 @@ def test_explicit_parakeet_preference_fallback_records_when_live_mode_is_incapab
 
 
 def test_automatic_parakeet_capability_fallback_records_when_live_mode_is_incapable(monkeypatch):
+    monkeypatch.setenv('STT_STREAMING_PARAKEET_SLOT_ENABLED', 'true')
     from utils.stt import streaming as streaming_mod
 
     counter = FakeCounter()
@@ -275,18 +288,19 @@ def test_hosted_vad_fallback_reason_buckets(monkeypatch):
     import requests
     from utils.stt import vad as vad_mod
 
-    assert vad_mod._hosted_vad_fallback_reason(requests.Timeout()) == 'timeout'
-    assert vad_mod._hosted_vad_fallback_reason(httpx.TimeoutException('slow')) == 'timeout'
+    reason_of = getattr(vad_mod, '_hosted_vad_fallback_reason')
+    assert reason_of(requests.Timeout()) == 'timeout'
+    assert reason_of(httpx.TimeoutException('slow')) == 'timeout'
 
     response = requests.Response()
     response.status_code = 503
-    assert vad_mod._hosted_vad_fallback_reason(requests.HTTPError(response=response)) == 'provider_5xx'
+    assert reason_of(requests.HTTPError(response=response)) == 'provider_5xx'
 
     response429 = requests.Response()
     response429.status_code = 429
-    assert vad_mod._hosted_vad_fallback_reason(requests.HTTPError(response=response429)) == 'provider_429'
+    assert reason_of(requests.HTTPError(response=response429)) == 'provider_429'
 
-    assert vad_mod._hosted_vad_fallback_reason(RuntimeError('boom')) == 'other'
+    assert reason_of(RuntimeError('boom')) == 'other'
 
 
 def test_replay_diagnostics_are_bounded_log_values_not_metric_labels(monkeypatch, caplog):
@@ -307,12 +321,12 @@ def test_replay_diagnostics_are_bounded_log_values_not_metric_labels(monkeypatch
         component='stt_live_session',
         from_mode='parakeet',
         to_mode='soniox',
-        reason='capacity_full',
+        reason='replay_ring_overflow',
         outcome='recovered',
-        capacity_subtype='replay_ring_cap',
         replay_diagnostics=diagnostics,
     )
     labels, _ = counter.increments[0]
+    assert labels['reason'] == 'replay_ring_overflow'
     assert set(labels) == {'component', 'from_mode', 'to_mode', 'reason', 'outcome'}
     line = caplog.records[-1].message
     assert 'un_emitted_capture_seconds=86400.000' in line
@@ -377,3 +391,78 @@ def test_first_text_diagnostics_are_bounded_log_fields_not_labels(monkeypatch, c
         first_text_diagnostics=diagnostic,
     )
     assert 'vad_admitted_seconds' not in caplog.records[-1].message
+
+
+def test_connection_lost_log_carries_bounded_transport_cause(caplog):
+    record_fallback = fallback_mod.record_fallback
+    caplog.set_level(logging.WARNING)
+    record_fallback(
+        component='stt_selection',
+        from_mode='soniox',
+        to_mode='unavailable',
+        reason='connection_lost',
+        outcome='exhausted',
+        connection_cause='keepalive_timeout',
+    )
+    record_fallback(
+        component='stt_selection',
+        from_mode='soniox',
+        to_mode='unavailable',
+        reason='connection_lost',
+        outcome='exhausted',
+        connection_cause='private_free_text',
+    )
+    source = SimpleNamespace(normalized_death_reason=None, typed_death_reason=None, death_reason='ws recv closed: x')
+    source.connection_cause = 'abnormal_close'
+    hop = PendingLiveFailover.from_socket(source, 'modulate', 'parakeet')
+    hop.note_failure(None)
+    lines = [r.getMessage() for r in caplog.records if 'reason=connection_lost' in r.getMessage()]
+    assert lines[0].endswith('outcome=exhausted cause=keepalive_timeout')
+    assert lines[1].endswith('outcome=exhausted cause=other')
+    assert lines[2].endswith('from=modulate to=parakeet reason=connection_lost outcome=exhausted cause=abnormal_close')
+    assert 'private' not in caplog.text and 'ws recv closed' not in caplog.text
+
+
+def test_mode_labels_are_capped_per_process_and_known_values_survive(monkeypatch):
+    counter = FakeCounter()
+    monkeypatch.setattr(fallback_mod, 'OMI_FALLBACK_TOTAL', counter)
+    monkeypatch.setattr(fallback_mod, '_seen_modes', set())
+    monkeypatch.setattr(fallback_mod, 'MODE_LABEL_LIMIT', 3)
+
+    def emit(from_mode, to_mode):
+        fallback_mod.record_fallback(
+            component='pusher', from_mode=from_mode, to_mode=to_mode, reason='other', outcome='degraded'
+        )
+        return counter.increments[-1][0]
+
+    labels = emit('soniox', 'deepgram')
+    assert (labels['from_mode'], labels['to_mode']) == ('soniox', 'deepgram')
+    labels = emit('cache_write', 'skip')
+    assert (labels['from_mode'], labels['to_mode']) == ('cache_write', 'other')
+    # Values admitted before the cap keep their label after it is reached.
+    labels = emit('deepgram', 'soniox')
+    assert (labels['from_mode'], labels['to_mode']) == ('deepgram', 'soniox')
+    assert emit('uid-12345', 'none')['from_mode'] == 'other'
+
+
+@pytest.mark.parametrize('value,enabled', [('1', True), ('true', True), (' TRUE ', True), ('', False), ('0', False)])
+def test_stt_zero_baseline_is_opt_in(monkeypatch, value, enabled):
+    monkeypatch.setenv(fallback_mod.STT_ZERO_BASELINE_ENV, value)
+    assert fallback_mod.stt_zero_baseline_enabled() is enabled
+
+
+def test_only_backend_listen_builds_the_stt_zero_baseline():
+    import yaml
+    from pathlib import Path
+
+    charts = Path(__file__).resolve().parents[2] / 'charts'
+
+    def env_names(path: Path) -> dict[str, str]:
+        values = yaml.safe_load(path.read_text())
+        return {item['name']: str(item.get('value')) for item in values.get('env') or [] if 'name' in item}
+
+    for env in ('prod', 'dev'):
+        listen = env_names(charts / 'backend-listen' / f'{env}_omi_backend_listen_values.yaml')
+        assert listen.get(fallback_mod.STT_ZERO_BASELINE_ENV) == '1'
+        pusher = env_names(charts / 'pusher' / f'{env}_omi_pusher_values.yaml')
+        assert fallback_mod.STT_ZERO_BASELINE_ENV not in pusher

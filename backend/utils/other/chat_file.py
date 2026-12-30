@@ -1,9 +1,15 @@
+from utils.generated_compute import require_generated_compute, generated_compute_configured
 import base64
+from io import BytesIO
 import logging
+import math
 import mimetypes
 import re
+import time
+import uuid
 from pathlib import Path
-from typing import Any, Dict, List, NoReturn, Optional, Protocol, Tuple, Union, cast
+from types import MappingProxyType
+from typing import Any, Callable, Dict, List, Mapping, NoReturn, Optional, Protocol, Sequence, Tuple, Union, cast
 
 import openai
 from openai import AsyncOpenAI
@@ -15,7 +21,10 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 
 import database.chat as chat_db
-from models.chat import ChatSession, FileChat, chat_file_is_document
+import database.users as users_db
+from database import legal_holds
+from models.chat import ChatFileVideo, ChatSession, FileChat, chat_file_is_document
+from utils import encryption
 from utils.executors import db_executor, run_blocking
 from utils.llm.gateway_client import (
     file_chat_auto_lane_id,
@@ -27,15 +36,19 @@ from utils.llm.gateway_client import (
 )
 from utils.llm.model_config import LUNA_MODEL
 from utils.observability.fallback import record_fallback
+from utils.media.document_text import (
+    UnreadableDocumentError,
+    read_document_text,
+    share_question_text,
+    unreadable_reply,
+)
 
 logger = logging.getLogger(__name__)
 
-# Images stay on the live-verified vision lane (image_url). Document file parts stay
-# on a separate documents lane because the request shape differs ({type:file,file:{file_id}}).
-# Live probe 2026-08-28 confirmed gpt-5.6-luna accepts that file-part contract for PDF.
-# The attach allowlist now matches the provider's documented File inputs table
-# (models.chat.CHAT_FILE_DOCUMENT_EXTENSIONS / CHAT_FILE_DOCUMENT_MIME_TYPES); a
-# development documents-lane probe of .txt/.docx/.csv is still required before merge.
+# Images stay on the live-verified vision lane (image_url). Documents use a separate
+# documents lane: a PDF goes as a file part ({type:file,file:{file_id}}). Chat Completions
+# refuses every other type there (probe 2026-12-25, gpt-6-luna: "Expected a file with an
+# application/pdf MIME type"), so their text is read at upload and sent as a text part.
 # In gateway feature mode both are omi:auto:file-chat-* lanes, so the model call
 # lands in the gateway ledger; OpenAI Files upload/download stays direct
 # (file bytes/file_id lifecycle, no model tokens).
@@ -65,6 +78,25 @@ def _unsupported_chat_file_error(file_path: Union[str, Path]) -> UnsupportedChat
     suffix = Path(file_path).suffix.lstrip('.').lower()
     label = f"'{suffix}' files are" if suffix else "this file type is"
     return UnsupportedChatFileError(f"Unsupported attachment: {label} not supported in chat.")
+
+
+def _is_pdf(name: str, mime_type: str) -> bool:
+    suffix = Path(name).suffix.lower()
+    return suffix == '.pdf' or (not suffix and mime_type == 'application/pdf')
+
+
+def stored_file_row(file: FileChat, upload_result: Dict[str, Any], uid: str) -> Dict[str, Any]:
+    """The Firestore row for an uploaded file, with a document's text encrypted like chat text.
+
+    ``document_text`` is not a FileChat field on purpose: no client response can carry it.
+    Empty means the file gave no text; missing means it was never read (a PDF, an image, or
+    a file uploaded before the text was kept).
+    """
+    row = file.model_dump()
+    text = upload_result.get('document_text')
+    if text is not None:
+        row['document_text'] = encryption.encrypt(text, uid) if text else ''
+    return row
 
 
 def safe_file_chats(files_data: List[Dict[str, Any]]) -> List[FileChat]:
@@ -98,7 +130,58 @@ def _openai_file_ids(files_data: List[Dict[str, Any]]) -> List[str]:
         openai_file_id = f.get('openai_file_id')
         if isinstance(openai_file_id, str) and openai_file_id:
             ids.append(openai_file_id)
+        video = f.get('video')
+        strip_file_id = video.get('strip_file_id') if isinstance(video, dict) else None
+        if isinstance(strip_file_id, str) and strip_file_id:
+            ids.append(strip_file_id)
     return ids
+
+
+def delete_session_files(uid: str, chat_session_id: str) -> None:
+    """Delete the attachments of a chat the person clears or deletes, or keep them all under a legal hold.
+
+    A row is the only record of its provider file, so it stays until that file is gone and the
+    account wipe tries it again. The text we read from the file goes at once, and the chat's link to it.
+    """
+    file_ids = list((chat_db.get_chat_session_by_id(uid, chat_session_id) or {}).get('file_ids') or [])
+    # get_chat_files with no ids answers with every file the account owns.
+    if not file_ids:
+        return
+    try:
+        legal_holds.assert_account_deletion_permitted(uid)
+    except legal_holds.LegalHoldActive:
+        # The chat still disappears for the user; the files stay until the account is erased.
+        logger.info('chat files kept under a legal hold count=%d', len(file_ids))
+        return
+    files = chat_db.get_chat_files(uid, file_ids)
+    # The text goes before the link, because a repeated delete finds the files by that link.
+    chat_db.remove_file_text(uid, files)
+    chat_db.remove_files_from_chat_session(uid, chat_session_id, file_ids)
+    left = set(FileChatTool.cleanup(_openai_file_ids(files)))
+    chat_db.delete_multi_files(uid, [row for row in files if not left.intersection(_openai_file_ids([row]))])
+
+
+# The wipe task's dispatch deadline is 1500 s (cloud_tasks.DISPATCH_DEADLINE_SECONDS).
+_ACCOUNT_WIPE_BUDGET_SECONDS = 600.0
+# Well inside the wipe's 180 s claim, with room for one slow delete.
+_CLAIM_RENEW_SECONDS = 30.0
+
+
+def delete_all_chat_files(uid: str, *, keep_claim: Callable[[], None]) -> int:
+    """Account wipe step. Returns how many files are still at the provider.
+
+    Their ids move to the deletion record, because the rest of the wipe removes the
+    rows. The wipe is not complete until that list is empty, and each retry works on it.
+    An attempt spends a bounded time here, so the rest of the wipe fits its task deadline.
+    ``keep_claim`` renews the wipe's claim on the way; what it raises ends the step, and
+    the ids are still on the rows or the record.
+    """
+    pending = users_db.get_pending_chat_provider_files(uid)
+    file_ids = list(dict.fromkeys([*pending, *_openai_file_ids(chat_db.get_chat_files(uid))]))
+    left = FileChatTool.cleanup(file_ids, budget_seconds=_ACCOUNT_WIPE_BUDGET_SECONDS, keep_claim=keep_claim)
+    if left != pending:
+        users_db.set_pending_chat_provider_files(uid, left)
+    return len(left)
 
 
 _async_openai: AsyncOpenAI | None = None
@@ -239,6 +322,8 @@ def _requested_file_limit(file_ids: List[str]) -> int:
 
 
 class FileChatTool:
+    _document_texts: Mapping[str, str] = MappingProxyType({})
+
     def __init__(self, uid: str, chat_session_id: str) -> None:
         self.uid = uid
         self.chat_session_id = chat_session_id
@@ -268,10 +353,15 @@ class FileChatTool:
             file.purpose = "vision"
         elif file.is_document():
             file.purpose = "user_data"
+            if not _is_pdf(str(file_path), file.mime_type):
+                try:
+                    result["document_text"] = read_document_text(Path(file_path))
+                except UnreadableDocumentError:
+                    # Accepted all the same: released apps show no reason for a refused upload,
+                    # but they do show the chat reply that explains it (unreadable_reply).
+                    result["document_text"] = ''
         else:
-            # Chat Completions file parts accept the provider's documented document
-            # set (PDF, text/code, office docs, spreadsheets). Reject anything else
-            # at attach, never after the user sends the chat.
+            # Reject anything else at attach, never after the user sends the chat.
             raise _unsupported_chat_file_error(file_path)
 
         with open(file_path, 'rb') as f:
@@ -297,11 +387,69 @@ class FileChatTool:
                     result["thumbnail_name"] = file.thumbnail_name
         return result
 
-    def process_chat_with_file(self, question: str, file_ids: List[str]) -> str:
-        """Process chat with file attachments (non-streaming, agentic tool path)."""
+    @staticmethod
+    def _write_poster(strip: Any, thumbnail_path: Path, size: Tuple[int, int] = (256, 256)) -> None:
+        """Make a video's chat thumbnail its opening frame, not a shrunken overview grid.
+
+        The filmstrip's first cell is the earliest sampled frame. On any failure the
+        overview-grid thumbnail already on disk stays.
+        """
+        try:
+            with Image.open(BytesIO(strip.jpeg)) as grid:
+                frame = grid.crop((0, 0, strip.cell_width, strip.cell_height))
+                frame.thumbnail(size)
+                frame.convert('RGB').save(thumbnail_path, format='JPEG', quality=80)
+        except Exception:
+            logger.warning('video poster thumbnail failed; keeping the overview thumbnail')
+
+    @staticmethod
+    def upload_video(
+        directory: Union[str, Path], file_name: str, digest: Any, transcript: str, uid: str
+    ) -> Dict[str, Any]:
+        """Store a video as its overview sheet (the chat file) plus its filmstrip.
+
+        ``digest`` is a utils.media.video_frames.VideoDigest. Returns FileChatTool.upload's
+        result with a ``video`` dict ready for FileChat(video=...).
+        """
+        # The user's name is only a display name; the file on disk has a fixed name.
+        stem = re.sub(r'[^\w .-]', '_', Path(file_name).stem).strip(' .')[:100] or 'video'
+        sheet_name = f'{stem}.jpg'
+        # Random, like the upload routes' temp names: the thumbnail's storage name derives from it.
+        sheet_path = Path(directory) / f'{uuid.uuid4().hex}.jpg'
+        sheet_path.write_bytes(digest.sheet)
+        result = FileChatTool.upload(sheet_path, file_name=sheet_name)
+        strip = digest.strip
+        if result.get('thumbnail'):
+            FileChatTool._write_poster(strip, Path(result['thumbnail']))
+        try:
+            response = openai.files.create(file=('filmstrip.jpg', strip.jpeg), purpose=cast(Any, 'vision'))
+        except Exception:
+            # The overview alone still answers; a missing filmstrip only disables closer looks.
+            logger.warning('video filmstrip upload failed')
+            response = None
+        result['video'] = ChatFileVideo(
+            duration_seconds=digest.duration,
+            frame_times=list(digest.sheet_times),
+            strip_file_id=response.id if response else '',
+            strip_times=list(strip.times),
+            strip_columns=strip.columns,
+            strip_cell_width=strip.cell_width,
+            strip_cell_height=strip.cell_height,
+            transcript=encryption.encrypt(transcript, uid) if transcript else '',
+        )
+        return result
+
+    def process_chat_with_file(
+        self, question: str, file_ids: List[str], video_window: Optional[Tuple[float, float]] = None
+    ) -> str:
+        """Process chat with file attachments (non-streaming, agentic tool path).
+
+        ``video_window`` (seconds) swaps each video's overview sheet for denser frames from that span.
+        """
         files_data = chat_db.get_chat_files_desc(self.uid, files_id=file_ids, limit=_requested_file_limit(file_ids))
         files = safe_file_chats(files_data)
-        return self._ask_files(question, files)
+        self._load_document_texts(files_data)
+        return self._ask_files(question, files, video_window)
 
     async def process_chat_with_file_stream(
         self,
@@ -323,6 +471,7 @@ class FileChatTool:
                 limit=_requested_file_limit(file_ids),
             )
             files = safe_file_chats(files_data)
+            self._load_document_texts(files_data)
         except Exception:
             callback.end_nowait()
             raise
@@ -336,6 +485,14 @@ class FileChatTool:
         callback: Optional[_StreamingCallbackProtocol] = None,
     ) -> str:
         """One Chat Completions stream: images as base64 image_url, documents as file parts."""
+        reply = self._reply_without_model(files)
+        if reply:
+            assert callback is not None
+            await callback.put_data(reply)
+            await callback.end()
+            return reply
+        if generated_compute_configured():
+            await run_blocking(db_executor, require_generated_compute, self.uid, 'file_chat_vision', allow_byok=False)
         assert callback is not None
         output_list: List[str] = []
         gateway_fallback_used = False
@@ -392,12 +549,18 @@ class FileChatTool:
             _record_gateway_file_chat_fallback('recovered')
         return ''.join(output_list)
 
-    def _ask_files(self, question: str, files: List[FileChat]) -> str:
+    def _ask_files(
+        self, question: str, files: List[FileChat], video_window: Optional[Tuple[float, float]] = None
+    ) -> str:
         """Non-streaming Chat Completions path used by search_files_tool."""
+        reply = self._reply_without_model(files)
+        if reply:
+            return reply
+        require_generated_compute(self.uid, 'file_chat_documents', allow_byok=False)
         gateway_fallback_used = False
         try:
             try:
-                messages = self._completion_messages_sync(question, files)
+                messages = self._completion_messages_sync(question, files, video_window)
                 gateway_enabled = _file_chat_gateway_enabled()
                 model = _completion_model(files)
                 if gateway_enabled:
@@ -439,6 +602,41 @@ class FileChatTool:
             _record_gateway_file_chat_fallback('recovered')
         return content
 
+    def _load_document_texts(self, files_data: List[Dict[str, Any]]) -> None:
+        self._document_texts = share_question_text(
+            {
+                row['id']: encryption.decrypt(row['document_text'], self.uid) if row['document_text'] else ''
+                for row in files_data
+                if row.get('id') and row.get('document_text') is not None
+            }
+        )
+
+    def _unreadable_reply(self, file: FileChat) -> Optional[str]:
+        """Why this attachment cannot be read, or None when it can."""
+        if file.is_image() or not file.is_document() or _is_pdf(file.name, file.mime_type):
+            return None
+        text = self._document_texts.get(file.id)
+        if text is None:
+            return "I can't open this file any more. Please attach it again."  # uploaded before the text was kept
+        return None if text else unreadable_reply(file.name)
+
+    def _reply_without_model(self, files: List[FileChat]) -> Optional[str]:
+        """The whole answer when not one attachment can be read; None when the model has something to read."""
+        replies = [self._unreadable_reply(file) for file in files]
+        if not replies or None in replies:
+            return None
+        return ' '.join(dict.fromkeys(reply for reply in replies if reply))
+
+    def _document_part(self, file: FileChat) -> ChatCompletionContentPartParam:
+        if _is_pdf(file.name, file.mime_type):
+            return cast(ChatCompletionContentPartParam, {"type": "file", "file": {"file_id": file.openai_file_id}})
+        reply = self._unreadable_reply(file)
+        if reply:
+            # Say so instead of sending a part the provider refuses, which would also lose the
+            # answer about the other files.
+            return {"type": "text", "text": f"Attachment {file.name} cannot be read. Tell the user: {reply}"}
+        return {"type": "text", "text": f"Attachment {file.name}, its content:\n{self._document_texts[file.id]}"}
+
     async def _completion_messages(self, question: str, files: List[FileChat]) -> List[ChatCompletionMessageParam]:
         contents: List[ChatCompletionContentPartParam] = [{"type": "text", "text": question}]
         openai_client = _get_async_openai()
@@ -449,6 +647,8 @@ class FileChatTool:
                     raw = file_content.read()
                 except (openai.NotFoundError, openai.BadRequestError) as error:
                     _reraise_provider_file_error(error)
+                if file.video:
+                    contents.append({"type": "text", "text": self._video_note(file, file.video.frame_times)})
                 b64 = base64.b64encode(raw).decode('utf-8')
                 mime = file.mime_type or 'image/png'
                 contents.append(
@@ -461,12 +661,7 @@ class FileChatTool:
                     )
                 )
             elif file.is_document():
-                contents.append(
-                    cast(
-                        ChatCompletionContentPartParam,
-                        {"type": "file", "file": {"file_id": file.openai_file_id}},
-                    )
-                )
+                contents.append(self._document_part(file))
             else:
                 raise UnsupportedChatFileError(
                     f"Unsupported attachment: '{Path(file.name).suffix.lstrip('.').lower() or 'this'}' "
@@ -474,17 +669,29 @@ class FileChatTool:
                 )
         return [cast(ChatCompletionMessageParam, {"role": "user", "content": contents})]
 
-    def _completion_messages_sync(self, question: str, files: List[FileChat]) -> List[ChatCompletionMessageParam]:
+    def _completion_messages_sync(
+        self, question: str, files: List[FileChat], video_window: Optional[Tuple[float, float]] = None
+    ) -> List[ChatCompletionMessageParam]:
         contents: List[ChatCompletionContentPartParam] = [{"type": "text", "text": question}]
         for file in files:
             if file.is_image():
+                windowed = bool(file.video and video_window and file.video.strip_file_id)
                 try:
-                    file_content = openai.files.content(file.openai_file_id)
+                    source = file.video.strip_file_id if windowed and file.video else file.openai_file_id
+                    file_content = openai.files.content(source)
                     raw = file_content.read()
                 except (openai.NotFoundError, openai.BadRequestError) as error:
                     _reraise_provider_file_error(error)
-                b64 = base64.b64encode(raw).decode('utf-8')
                 mime = file.mime_type or 'image/png'
+                if file.video:
+                    times: Sequence[float] = file.video.frame_times
+                    if windowed and video_window:
+                        raw, times = self._video_window(file.video, raw, video_window)
+                        mime = 'image/jpeg'
+                    contents.append(
+                        {"type": "text", "text": self._video_note(file, times, video_window if windowed else None)}
+                    )
+                b64 = base64.b64encode(raw).decode('utf-8')
                 contents.append(
                     cast(
                         ChatCompletionContentPartParam,
@@ -495,12 +702,7 @@ class FileChatTool:
                     )
                 )
             elif file.is_document():
-                contents.append(
-                    cast(
-                        ChatCompletionContentPartParam,
-                        {"type": "file", "file": {"file_id": file.openai_file_id}},
-                    )
-                )
+                contents.append(self._document_part(file))
             else:
                 raise UnsupportedChatFileError(
                     f"Unsupported attachment: '{Path(file.name).suffix.lstrip('.').lower() or 'this'}' "
@@ -508,21 +710,61 @@ class FileChatTool:
                 )
         return [cast(ChatCompletionMessageParam, {"role": "user", "content": contents})]
 
-    def cleanup(self) -> None:
-        """Cleanup chat session files on OpenAI. Thread/assistant deletes are gone with Assistants."""
-        logger.info("start cleanup chat with file")
-        # Only this session's files: get_chat_files with no ids answers with every
-        # file the account owns, so clearing one chat wiped attachments from the rest.
-        file_ids = list(self.chat_session.file_ids or [])
-        if not file_ids:
-            return
-        files = chat_db.get_chat_files(self.uid, file_ids)
-        if files:
-            # Delete OpenAI objects from raw docs first — do not gate on FileChat validation,
-            # or a malformed doc with openai_file_id leaks after Firestore delete (#9608 follow-up).
-            for openai_file_id in _openai_file_ids(files):
-                try:
-                    openai.files.delete(openai_file_id, timeout=30.0)
-                except Exception as error:
-                    logger.error('file chat file deletion failed error_type=%s', type(error).__name__)
-            chat_db.delete_multi_files(self.uid, files)
+    def _video_note(self, file: FileChat, times: Sequence[float], window: Optional[Tuple[float, float]] = None) -> str:
+        from utils.media.video_frames import describe
+
+        assert file.video is not None
+        transcript = encryption.decrypt(file.video.transcript, self.uid) if file.video.transcript else ''
+        span = f' Frames from {window[0]:g}-{window[1]:g} s.' if window else ''
+        return f'Attachment {file.name}:{span} ' + describe(
+            file.video.duration_seconds, times, transcript, tool_hint=False
+        )
+
+    @staticmethod
+    def _video_window(video: ChatFileVideo, strip: bytes, window: Tuple[float, float]) -> Tuple[bytes, Sequence[float]]:
+        from utils.media.video_frames import window_sheet
+
+        return window_sheet(
+            strip,
+            video.strip_times,
+            video.strip_columns,
+            video.strip_cell_width,
+            video.strip_cell_height,
+            window[0],
+            window[1],
+        )
+
+    @staticmethod
+    def cleanup(
+        file_ids: Sequence[str], budget_seconds: float = math.inf, keep_claim: Callable[[], None] | None = None
+    ) -> List[str]:
+        """Delete files at OpenAI and return the ids still there. A file it no longer has counts as deleted.
+
+        A refusal is about one file. Any other failure (no key, no connection, an outage)
+        would meet every file, so the rest wait for the next attempt instead of timing out in turn.
+        So do the files not reached within ``budget_seconds``.
+        """
+        left: List[str] = []
+        started_at = renewed_at = time.monotonic()
+        for position, file_id in enumerate(file_ids):
+            now = time.monotonic()
+            if now - started_at >= budget_seconds:
+                return left + list(file_ids[position:])
+            if keep_claim is not None and now - renewed_at >= _CLAIM_RENEW_SECONDS:
+                keep_claim()
+                renewed_at = now
+            try:
+                openai.files.delete(file_id, timeout=30.0)
+            except openai.NotFoundError:
+                continue
+            except Exception as error:
+                left.append(file_id)
+                logger.error(
+                    'file chat file deletion failed error_type=%s provider_key=%s',
+                    type(error).__name__,
+                    # The client raises the bare base class only when it has no key.
+                    'missing' if type(error) is openai.OpenAIError else 'set',
+                )
+                if not isinstance(error, (openai.BadRequestError, openai.PermissionDeniedError)):
+                    return left + list(file_ids[position + 1 :])
+        return left
