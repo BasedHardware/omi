@@ -212,6 +212,9 @@ jobs:
           context: .
           file: ./backend/Dockerfile.desktop_backend
           push: true
+          # Keep the image local for smoke tests. Loading disables the action's default provenance.
+          load: true
+          provenance: mode=max
           tags: gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${{ steps.candidate-identity.outputs.image_tag }}
           cache-from: type=registry,ref=gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:buildcache
           cache-to: type=registry,ref=gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:buildcache,mode=max
