@@ -11,14 +11,14 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from ._client import db, get_firestore_client
 from . import monthly_usage_totals
+from .firestore_document_probe import call_site
 from .firestore_read_origin import read_origin
 from .firestore_read_metrics import FirestoreReadFamily, FirestoreReadMode, record_firestore_read
-from .firestore_retry import FIRESTORE_NO_RETRY
 from .firestore_index_registry import HOURLY_USAGE_UTC_DAY_QUERY
 from .llm_usage import nest_usage_fields, resolve_usage_plan_id
 from .usage_units import hourly_shadow, normalize_plan_usage
 from models.user_usage import UsageStats
-from utils.read_cache_shadow import ShadowSkipped, compare_hit
+from .monthly_usage_observation import observe_cached_month
 
 logger = logging.getLogger(__name__)
 
@@ -444,6 +444,7 @@ def _update_hourly_usage_once_transaction(
     update_doc: Dict[str, Any],
     *,
     firestore_client: Any,
+    marker_expires_at: datetime | None = None,
 ) -> bool:
     user_ref = usage_ref.parent.parent
     with monthly_usage_totals.publication_fence(user_ref, transaction, firestore_client=firestore_client):
@@ -451,7 +452,10 @@ def _update_hourly_usage_once_transaction(
         marker_data = marker_snapshot.to_dict() or {} if marker_snapshot.exists else {}
         if marker_data.get('usage_committed_at') is not None:
             return False
-        transaction.set(marker_ref, {'usage_committed_at': datetime.now(timezone.utc)}, merge=True)
+        marker: Dict[str, Any] = {'usage_committed_at': datetime.now(timezone.utc)}
+        if marker_expires_at is not None:
+            marker['expires_at'] = marker_expires_at
+        transaction.set(marker_ref, marker, merge=True)
         transaction.set(usage_ref, update_doc, merge=True)
         monthly_usage_totals.queue_increment(
             transaction, user_ref, datetime.strptime(update_doc['id'], '%Y-%m-%d-%H'), update_doc
@@ -470,9 +474,13 @@ def update_hourly_usage_once(
     cost_status: str = 'missing',
     cost_exclusion: str | None = None,
     usage_metadata: Mapping[str, Any] | None = None,
+    marker_expires_at: datetime | None = None,
     firestore_client: Any | None = None,
 ) -> bool:
-    """Atomically increment hourly usage once for a stable sync content key."""
+    """Atomically increment hourly usage once for a stable key.
+
+    ``marker_expires_at`` is for a key that owns its marker; a sync content key shares a ledger row with its own expiry.
+    """
     client = firestore_client or db
     user_ref = client.collection('users').document(uid)
     doc_id = f'{date.year}-{date.month:02d}-{date.day:02d}-{date.hour:02d}'
@@ -496,7 +504,12 @@ def update_hourly_usage_once(
         usage_metadata=usage_metadata,
     )
     return _update_hourly_usage_once_transaction(
-        client.transaction(), marker_ref, usage_ref, update_doc, firestore_client=client
+        client.transaction(),
+        marker_ref,
+        usage_ref,
+        update_doc,
+        firestore_client=client,
+        **({'marker_expires_at': marker_expires_at} if marker_expires_at is not None else {}),
     )
 
 
@@ -593,9 +606,13 @@ def _aggregate_stats_with_count(docs: Iterable[Any]) -> Tuple[Dict[str, Any], in
 
 
 def _s4_valid_month_stats(value) -> bool:
-    return isinstance(value, dict) and all(
-        type(value.get(key)) in (int, float) and math.isfinite(value[key]) and value[key] >= 0
-        for key in monthly_usage_totals.FIELDS
+    return (
+        isinstance(value, dict)
+        and value.get(monthly_usage_totals.GO_PUBLISHED_FIELD, 0) is not None  # unknown: ask again
+        and all(
+            type(value.get(key)) in (int, float) and math.isfinite(value[key]) and value[key] >= 0
+            for key in monthly_usage_totals.FIELDS
+        )
     )
 
 
@@ -608,6 +625,8 @@ def _s4_month_cache(since=False):
             if since:
                 start_date = args[0] if args else kwargs['start_date']
                 variant = f'{plane_id(db)}:{date.year}-{date.month:02d}:since:{start_date.date().isoformat()}'
+            metadata = {}
+            kwargs['_shadow_metadata'] = metadata
             return cached_read(
                 'usage_month_cache',
                 uid,
@@ -615,10 +634,9 @@ def _s4_month_cache(since=False):
                 lambda: fn(uid, date, *args, **kwargs),
                 seconds=ttl('FSR_USAGE_MONTH_TTL_SECONDS', 60),
                 cacheable=_s4_valid_month_stats,
-                on_hit=lambda value: compare_hit(
-                    'usage_month',
-                    value,
-                    lambda timeout: _fresh_month_stats(uid, date, start_date, timeout),
+                metadata=metadata,
+                on_hit_with_metadata=lambda value, source: observe_cached_month(
+                    uid, date, start_date, value, db, source
                 ),
             )
 
@@ -627,7 +645,7 @@ def _s4_month_cache(since=False):
     return decorate
 
 
-def _fresh_month_stats(uid, date, start_date, timeout, *, firestore_client=None):
+def read_hourly_usage_for_shadow(uid, date, start_date, timeout, *, read_time, stream_snapshot, firestore_client=None):
     # Read the authoritative hourly totals; never rebuild/write a monthly projection.
     client = firestore_client if firestore_client is not None else get_firestore_client()
     query = (
@@ -640,18 +658,22 @@ def _fresh_month_stats(uid, date, start_date, timeout, *, firestore_client=None)
     if start_date is not None:
         start_id = f'{start_date.year}-{start_date.month:02d}-{start_date.day:02d}-00'
         query = query.where(filter=FieldFilter('id', '>=', start_id))
-    with read_origin('job:read_cache_shadow'):
-        stats, count = _aggregate_stats_with_count(query.limit(744).stream(timeout=timeout, retry=FIRESTORE_NO_RETRY))
+    # The extra row distinguishes a complete 31-day month from a truncated scan.
+    limit = 745
+    query = query.limit(limit)
+    with read_origin('job:usage_month_total_shadow'):
+        rows = stream_snapshot(query, read_time, timeout=timeout, caller=call_site())
+        stats, count = _aggregate_stats_with_count(rows)
         record_firestore_read(FirestoreReadFamily.LISTEN_MONTHLY_USAGE, FirestoreReadMode.BOUNDED, count)
-    if count >= 744:
-        raise ShadowSkipped('hourly document limit reached')
-    return stats
+    return stats if count < limit else None
 
 
 @_s4_month_cache()
-def get_monthly_usage_stats(uid: str, date: datetime) -> Dict[str, Any]:
+def get_monthly_usage_stats(uid: str, date: datetime, *, _shadow_metadata: dict | None = None) -> Dict[str, Any]:
     """Aggregates hourly usage stats for a given month from Firestore."""
-    projected = monthly_usage_totals.read_monthly_totals(uid, date, firestore_client=db)
+    projected = monthly_usage_totals.read_monthly_totals(
+        uid, date, firestore_client=db, shadow_metadata=_shadow_metadata
+    )
     if projected is not None:
         return projected
     user_ref = db.collection('users').document(uid)
@@ -665,9 +687,13 @@ def get_monthly_usage_stats(uid: str, date: datetime) -> Dict[str, Any]:
 
 
 @_s4_month_cache(since=True)
-def get_monthly_usage_stats_since(uid: str, date: datetime, start_date: datetime) -> Dict[str, Any]:
+def get_monthly_usage_stats_since(
+    uid: str, date: datetime, start_date: datetime, *, _shadow_metadata: dict | None = None
+) -> Dict[str, Any]:
     """Aggregates hourly usage stats for a given month from Firestore, starting from a specific date."""
-    projected = monthly_usage_totals.read_monthly_totals(uid, date, start_date=start_date, firestore_client=db)
+    projected = monthly_usage_totals.read_monthly_totals(
+        uid, date, start_date=start_date, firestore_client=db, shadow_metadata=_shadow_metadata
+    )
     if projected is not None:
         record_firestore_read(FirestoreReadFamily.LISTEN_MONTHLY_USAGE, FirestoreReadMode.BOUNDED, 1)
         return projected
@@ -688,7 +714,7 @@ def get_monthly_usage_stats_since(uid: str, date: datetime, start_date: datetime
         FirestoreReadMode.UNBOUNDED,
         document_count,
     )
-    return stats
+    return monthly_usage_totals.with_go_published(stats, uid, date, firestore_client=db)
 
 
 def get_ready_monthly_usage_stats_since(uid: str, date: datetime, start_date: datetime) -> dict | None:

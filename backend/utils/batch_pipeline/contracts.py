@@ -3,16 +3,24 @@
 from dataclasses import dataclass, field
 import hashlib
 import math
+import re
 from typing import Protocol, Sequence
 
 
 from config.batch_pipeline import Priority
-from config.batch_language_recovery import language_guarded, below_silence_threshold
+from config.batch_pipeline_protected_share import MAX_DURATION_SECONDS
+from config.batch_language_recovery import (
+    language_guarded,
+    below_silence_threshold,
+    guarded_exhausted,
+)
+from config.batch_pipeline_empty_asr import language_guarded_empty_close_enabled
 from utils.batch_pipeline.capacity import PoolCapacity as PoolCapacity
 from utils.batch_pipeline.errors import validate_worker_failure
 from utils.observability.reasons import WorkerValidationReason, WorkOutcome, reason_values
 
 MAX_PROJECTION_PARTS = 128
+MAX_CAPTURE_DURATION_SECONDS = MAX_DURATION_SECONDS
 
 # The worker's fetch_decode check admits decoded audio up to 0.1s longer than
 # the admitted capture, and its span edges ride that decoded sample clock, so
@@ -68,6 +76,12 @@ def projection_speech_spans(payload: dict, duration: float) -> list[dict[str, fl
     return spans
 
 
+TAIL_PRIORITY_ARM = 'tail_priority_arm'
+TAIL_PRIORITY_CONTROL = 'control'
+TAIL_PRIORITY_SERVED = 'served'
+TAIL_PRIORITY_ARMS = (TAIL_PRIORITY_CONTROL, TAIL_PRIORITY_SERVED)
+
+
 @dataclass(frozen=True)
 class WorkItem:
     segment_id: str
@@ -93,6 +107,11 @@ class WorkItem:
     source_reuse_key: str | None = None
     source_alias_of: str | None = None
     source_conversation_ids: tuple[str, ...] = ()
+    receipt_clock_group: str | None = None  # Relative Home placement within a single estimated-time upload.
+    live_receipt_overlap_samples: tuple[int, ...] = ()  # Flat [start, end) pairs, on the original sample clock.
+    journal_generation: int | None = None
+    # ``capture_at`` is the receipt time: the recorder's clock was reset. Every job row says so, true or false.
+    capture_clock_reset: bool = False
 
     @classmethod
     def from_dict(cls, value: dict) -> 'WorkItem':
@@ -106,16 +125,26 @@ class WorkItem:
         value = asdict(self)
         if not include_nulls and self.language_receipt_enabled is None:
             value.pop('language_receipt_enabled')
+        if self.journal_generation is None:
+            value.pop('journal_generation')
         if self.capture_time_trust is None:
             value.pop('capture_time_trust')
         if self.capture_source_conversation_id is None:
             value.pop('capture_source_conversation_id')
+        if self.receipt_clock_group is None:
+            value.pop('receipt_clock_group')
+        if include_nulls and not self.capture_clock_reset:
+            value.pop('capture_clock_reset')
         if self.source_reuse_key is None:
             value.pop('source_reuse_key')
         if self.source_alias_of is None:
             value.pop('source_alias_of')
         if not self.source_conversation_ids:
             value.pop('source_conversation_ids')
+        if self.live_receipt_overlap_samples:
+            value['live_receipt_overlap_samples'] = list(self.live_receipt_overlap_samples)
+        else:
+            value.pop('live_receipt_overlap_samples')
         return value
 
     def __post_init__(self):
@@ -145,7 +174,7 @@ class WorkItem:
             raise ValueError('audio_uri must be a bounded durable reference')
         if not math.isfinite(self.capture_at) or self.capture_at < 0:
             raise ValueError('capture_at must be a UTC epoch timestamp')
-        if not math.isfinite(self.duration_seconds) or not 0 < self.duration_seconds <= 7200:
+        if not math.isfinite(self.duration_seconds) or not 0 < self.duration_seconds <= MAX_CAPTURE_DURATION_SECONDS:
             raise ValueError('audio duration must be in (0, 7200]')
         if self.conversation_id is not None and (
             not self.conversation_id or len(self.conversation_id) > 128 or '/' in self.conversation_id
@@ -167,6 +196,13 @@ class WorkItem:
             raise ValueError('shadow must be boolean')
         if self.language_receipt_enabled is not None and self.language_receipt_enabled is not True:
             raise ValueError('language_receipt_enabled must be true or absent')
+        if self.receipt_clock_group is not None and (
+            self.capture_time_trust != 'untrusted'
+            or type(self.receipt_clock_group) is not str
+            or len(self.receipt_clock_group) != 64
+            or any(c not in '0123456789abcdef' for c in self.receipt_clock_group)
+        ):
+            raise ValueError('receipt clock group requires an untrusted span and a bounded digest')
         if self.capture_time_trust not in (None, 'untrusted'):
             raise ValueError('capture_time_trust must be untrusted or absent')
         Priority(self.priority)
@@ -219,10 +255,28 @@ def held_silence_allowed(job, seconds=None, *, independent=False):
     return not language_guarded(job) and census == 0
 
 
-def held_result_allowed(job, outcome, seconds=None, *, independent=False):
+def held_result_allowed(job, outcome, seconds=None, *, independent=False, floor_limit_seconds=None):
     if outcome == 'silence':
         return held_silence_allowed(job, seconds, independent=independent)
-    return outcome != 'no_recoverable_speech' or not language_guarded(job)
+    if outcome != 'no_recoverable_speech':
+        return True
+    if floor_limit_seconds is not None:
+        census = held_vad_census(job, seconds)
+        return (
+            type(floor_limit_seconds) in {int, float}
+            and math.isfinite(floor_limit_seconds)
+            and 0 < floor_limit_seconds <= 10
+            and census is not None
+            and census < floor_limit_seconds
+        )
+    if not language_guarded(job):
+        return True
+    # A guarded unit closes as no-speech only behind its switch and on both
+    # recognizers' validated empty receipts, the evidence the operator
+    # disposition already requires.
+    # Floor closes take the separately validated saved floor above; recognizer exhaustion
+    # never inherits that exception from today's live floor value.
+    return language_guarded_empty_close_enabled() and guarded_exhausted(job)
 
 
 def vad_receipt(audio_uri, captured_samples, speech_seconds):
@@ -332,6 +386,7 @@ class WorkResult:
     result_uri: str
     outcome: str = 'success'
     language_receipt: dict | None = field(default=None, compare=False)
+    worker_image_digest: str | None = field(default=None, compare=False)
 
     def __post_init__(self):
         if not self.segment_id or len(self.segment_id) > 128 or '/' in self.segment_id:
@@ -340,6 +395,8 @@ class WorkResult:
             raise ValueError('unsupported batch result outcome')
         if not self.result_uri or len(self.result_uri.encode()) > 2048:
             raise ValueError('result_uri must be a bounded durable encrypted reference')
+        if self.worker_image_digest is not None and not re.fullmatch(r'sha256:[0-9a-f]{64}', self.worker_image_digest):
+            raise ValueError('worker_image_digest requires a full SHA-256 digest')
         if self.language_receipt is not None:
             from utils.batch_pipeline.language_receipt import validate
 
@@ -353,6 +410,8 @@ class WorkResult:
         # completed results, including idempotent retries across a rolling deploy.
         if self.language_receipt is None:
             value.pop('language_receipt')
+        if self.worker_image_digest is None:
+            value.pop('worker_image_digest')
         return value
 
     def matches_persisted(self, value):
@@ -361,9 +420,10 @@ class WorkResult:
             return False
         expected = self.to_dict()
         existing = dict(value)
-        if expected.get('language_receipt') is None or existing.get('language_receipt') is None:
-            expected.pop('language_receipt', None)
-            existing.pop('language_receipt', None)
+        for key in ('language_receipt', 'worker_image_digest'):
+            if expected.get(key) is None or existing.get(key) is None:
+                expected.pop(key, None)
+                existing.pop(key, None)
         return existing == expected
 
 
@@ -498,3 +558,14 @@ class WorkerQueue(Protocol):
 INTAKE_CONTEXT_CHUNK = b'OMIM'
 INTAKE_CONTEXT_VERSION = 1
 INTAKE_CONTEXT_LIMIT = 65536
+
+
+def text_written_at(entry: dict) -> float | None:
+    """When the row's text was written: the latest ``persisted_at`` of its receipt and parts."""
+    receipts = [entry.get('projection') or {}, *((entry.get('projection_parts') or {}).values())]
+    stamps = [
+        float(stamp)
+        for stamp in (receipt.get('persisted_at') for receipt in receipts if isinstance(receipt, dict))
+        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and math.isfinite(stamp)
+    ]
+    return max(stamps) if stamps else None

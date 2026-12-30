@@ -3,10 +3,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/backend_url_override.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/providers/base_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
@@ -40,6 +43,10 @@ class DeveloperModeProvider extends BaseProvider {
   Map<String, String> _savedWebhookText = const {};
   String _savedCustomBackendUrl = '';
 
+  // A failed response does not prove that the server rejected the PUT. Keep a
+  // reverted field eligible for retry until a write or read confirms its value.
+  final Set<String> _unconfirmedWebhookWrites = {};
+
   /// Each webhook type and its fields (keys of [_webhookText]).
   static const Map<String, List<String>> _webhookFields = {
     'audio_bytes': ['audio', 'audioDelay'],
@@ -48,25 +55,35 @@ class DeveloperModeProvider extends BaseProvider {
     'day_summary': ['daySummary'],
   };
 
-  /// Webhook types whose URL could not be read. Their fields show the cached URL instead.
-  final Set<String> _unreadWebhooks = {};
-
   /// Reads a webhook URL, null when the read failed. Injectable for tests.
-  final Future<String?> Function({required String type}) _fetchWebhookUrl;
+  final Future<String?> Function({required String type})? _fetchWebhookUrl;
 
   /// Saves a webhook URL; an empty URL turns the webhook off. Injectable for tests.
-  final Future<bool> Function({required String type, required String url}) _saveWebhookUrl;
+  final Future<bool> Function({required String type, required String url})? _saveWebhookUrl;
+
+  final AuthService _auth;
+  final ApiExecutionSeams? _execution;
+  late final AuthSessionSnapshot? _session;
 
   DeveloperModeProvider({
     Future<String?> Function({required String type})? fetchWebhookUrl,
     Future<bool> Function({required String type, required String url})? saveWebhookUrl,
-  })  : _fetchWebhookUrl = fetchWebhookUrl ?? getUserWebhookUrl,
-        _saveWebhookUrl = saveWebhookUrl ?? setUserWebhookUrl {
+    AuthService? authService,
+    ApiExecutionSeams? execution,
+  })  : _fetchWebhookUrl = fetchWebhookUrl,
+        _saveWebhookUrl = saveWebhookUrl,
+        _auth = execution?.auth ?? authService ?? AuthService.instance,
+        _execution = execution {
+    // This page's fields belong to the session that opened it. A new login,
+    // including the same UID, needs a fresh provider rather than these old edits.
+    _session = _auth.captureSessionSnapshot();
     for (final controller in _webhookControllers) {
       controller.addListener(_onWebhookTextChanged);
     }
     customBackendUrl.addListener(_onWebhookTextChanged);
   }
+
+  bool _isCurrentSession() => !_disposed && _session != null && _auth.isSessionSnapshotCurrent(_session!);
 
   List<TextEditingController> get _webhookControllers => [
         webhookOnConversationCreated,
@@ -96,11 +113,12 @@ class DeveloperModeProvider extends BaseProvider {
     }
   }
 
-  /// A webhook URL, the audio interval, or the custom backend URL was edited and not saved yet.
+  /// An edit is unsaved, or a webhook write has not been confirmed by the server.
   /// The page guards leaving with a discard confirmation while this is true.
   bool get hasUnsavedWebhookChanges {
     final current = _webhookText();
-    return customBackendUrl.text != _savedCustomBackendUrl ||
+    return _unconfirmedWebhookWrites.isNotEmpty ||
+        customBackendUrl.text != _savedCustomBackendUrl ||
         current.keys.any((k) => current[k] != (_savedWebhookText[k] ?? ''));
   }
 
@@ -124,12 +142,14 @@ class DeveloperModeProvider extends BaseProvider {
   /// If the server does not confirm it, the webhook did not change, so the switch goes back and an
   /// error is shown.
   Future<void> _switchWebhook(String type, bool enabled, void Function(bool enabled) showSwitch) async {
-    if (!_switchingWebhooks.add(type)) return;
+    if (!_isCurrentSession() || !_switchingWebhooks.add(type)) return;
     showSwitch(enabled);
     notifyListeners();
     try {
-      final saved = enabled ? await enableWebhook(type: type) : await disableWebhook(type: type);
-      if (saved) return;
+      final saved = enabled
+          ? await enableWebhook(type: type, canSend: _isCurrentSession, execution: _execution)
+          : await disableWebhook(type: type, canSend: _isCurrentSession, execution: _execution);
+      if (!_isCurrentSession() || saved) return;
     } finally {
       _switchingWebhooks.remove(type);
     }
@@ -142,10 +162,11 @@ class DeveloperModeProvider extends BaseProvider {
   }
 
   Future getWebhooksStatus() async {
-    var res = await webhooksStatus();
+    if (!_isCurrentSession()) return;
+    var res = await webhooksStatus(canSend: _isCurrentSession, execution: _execution);
     // A failed read is not "all four are off": keep the last known values instead of
     // reporting the webhooks as disabled and caching that over the good ones.
-    if (res == null) return;
+    if (!_isCurrentSession() || res == null) return;
     conversationEventsToggled = res['memory_created'];
     transcriptsToggled = res['realtime_transcript'];
     audioBytesToggled = res['audio_bytes'];
@@ -158,6 +179,7 @@ class DeveloperModeProvider extends BaseProvider {
   }
 
   Future initialize() async {
+    if (!_isCurrentSession()) return;
     setIsLoading(true);
     webhookOnConversationCreated.text = SharedPreferencesUtil().webhookOnConversationCreated;
     webhookOnTranscriptReceived.text = SharedPreferencesUtil().webhookOnTranscriptReceived;
@@ -200,36 +222,41 @@ class DeveloperModeProvider extends BaseProvider {
         SharedPreferencesUtil().webhookDaySummary = url;
       }),
     ]);
+    if (!_isCurrentSession()) {
+      savingSettingsLoading = false;
+      return;
+    }
     // getUserWebhookUrl(type: 'audio_bytes_websocket').then((url) => webhookWsAudioBytes.text = url);
     _markWebhooksSaved();
-    _lastDirty = false;
+    _lastDirty = hasUnsavedWebhookChanges;
     setIsLoading(false);
     notifyListeners();
   }
 
   /// Hands the [type] webhook's URL to [apply]. A failed read is not an empty URL: the fields keep
-  /// their cached text, the cache is left alone, and the webhook is marked unread for Save.
+  /// their cached text and the cache is left alone.
   Future<void> _loadWebhookUrl(String type, void Function(String url) apply) async {
-    final url = await _fetchWebhookUrl(type: type);
-    if (url == null) {
-      _unreadWebhooks.add(type);
-      return;
+    if (!_isCurrentSession()) return;
+    final url = await (_fetchWebhookUrl?.call(type: type) ??
+        getUserWebhookUrl(type: type, canSend: _isCurrentSession, execution: _execution));
+    if (_isCurrentSession() && url != null) {
+      apply(url);
+      _unconfirmedWebhookWrites.remove(type);
     }
-    apply(url);
   }
 
-  /// Whether Save writes the [type] webhook. One whose URL could not be read is written only once one
-  /// of its fields is edited: its cached text may be stale or empty, and an empty URL turns it off.
+  /// Only edited or unconfirmed fields are written; untouched URLs must not block unrelated saves.
+  /// The URL-only PUT preserves the server's enabled state; only the switch enables delivery.
   bool _savesWebhook(String type) {
-    if (!_unreadWebhooks.contains(type)) return true;
     final current = _webhookText();
-    return _webhookFields[type]!.any((field) => current[field] != (_savedWebhookText[field] ?? ''));
+    return _unconfirmedWebhookWrites.contains(type) ||
+        _webhookFields[type]!.any((field) => current[field] != (_savedWebhookText[field] ?? ''));
   }
 
   /// Saves webhook URLs and, outside release builds, the custom backend URL. Resolves whether
   /// they were saved.
   Future<bool> saveSettings() async {
-    if (savingSettingsLoading) return false;
+    if (!_isCurrentSession() || savingSettingsLoading) return false;
     setIsLoading(true);
     final prefs = SharedPreferencesUtil();
     // Decided before the audio interval default below, which is not an edit.
@@ -250,17 +277,23 @@ class DeveloperModeProvider extends BaseProvider {
       }
     }
 
-    if (webhookAudioBytes.text.isNotEmpty && !isValidUrl(webhookAudioBytes.text)) {
+    if (webhooksToSave.contains('audio_bytes') &&
+        webhookAudioBytes.text.isNotEmpty &&
+        !isValidUrl(webhookAudioBytes.text)) {
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.devModeInvalidAudioBytesWebhookUrl ?? 'Invalid audio bytes webhook URL',
       );
       setIsLoading(false);
       return false;
     }
-    if (webhookAudioBytes.text.isNotEmpty && webhookAudioBytesDelay.text.isEmpty) {
+    if (webhooksToSave.contains('audio_bytes') &&
+        webhookAudioBytes.text.isNotEmpty &&
+        webhookAudioBytesDelay.text.isEmpty) {
       webhookAudioBytesDelay.text = '5';
     }
-    if (webhookOnTranscriptReceived.text.isNotEmpty && !isValidUrl(webhookOnTranscriptReceived.text)) {
+    if (webhooksToSave.contains('realtime_transcript') &&
+        webhookOnTranscriptReceived.text.isNotEmpty &&
+        !isValidUrl(webhookOnTranscriptReceived.text)) {
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.devModeInvalidRealtimeTranscriptWebhookUrl ??
             'Invalid realtime transcript webhook URL',
@@ -268,7 +301,9 @@ class DeveloperModeProvider extends BaseProvider {
       setIsLoading(false);
       return false;
     }
-    if (webhookOnConversationCreated.text.isNotEmpty && !isValidUrl(webhookOnConversationCreated.text)) {
+    if (webhooksToSave.contains('memory_created') &&
+        webhookOnConversationCreated.text.isNotEmpty &&
+        !isValidUrl(webhookOnConversationCreated.text)) {
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.devModeInvalidConversationCreatedWebhookUrl ??
             'Invalid conversation created webhook URL',
@@ -276,7 +311,9 @@ class DeveloperModeProvider extends BaseProvider {
       setIsLoading(false);
       return false;
     }
-    if (webhookDaySummary.text.isNotEmpty && !isValidUrl(webhookDaySummary.text)) {
+    if (webhooksToSave.contains('day_summary') &&
+        webhookDaySummary.text.isNotEmpty &&
+        !isValidUrl(webhookDaySummary.text)) {
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.devModeInvalidDaySummaryWebhookUrl ?? 'Invalid day summary webhook URL',
       );
@@ -290,27 +327,57 @@ class DeveloperModeProvider extends BaseProvider {
     //   notifyListeners();
     //   return;
     // }
-    Future<bool> saveWebhook(String type, String url) =>
-        webhooksToSave.contains(type) ? _saveWebhookUrl(type: type, url: url) : Future.value(true);
-    var w1 = saveWebhook('audio_bytes', '${webhookAudioBytes.text.trim()},${webhookAudioBytesDelay.text.trim()}');
-    var w2 = saveWebhook('realtime_transcript', webhookOnTranscriptReceived.text.trim());
-    var w3 = saveWebhook('memory_created', webhookOnConversationCreated.text.trim());
-    var w4 = saveWebhook('day_summary', webhookDaySummary.text.trim());
+    // Fields remain editable while the requests run. Only their submitted values can be
+    // acknowledged; a newer edit must still offer Save and the discard confirmation.
+    final submitted = _webhookText();
+    Future<bool> saveWebhook(String type, String url) async {
+      if (!_isCurrentSession()) return false;
+      if (!webhooksToSave.contains(type)) return true;
+      _unconfirmedWebhookWrites.add(type);
+      final saved = await (_saveWebhookUrl?.call(type: type, url: url) ??
+          setUserWebhookUrl(type: type, url: url, canSend: _isCurrentSession, execution: _execution));
+      if (!_isCurrentSession() || !saved) return false;
+
+      // Each PUT commits independently. A sibling failure must not erase this
+      // receipt or make a later revert look unchanged against an obsolete value.
+      _savedWebhookText = {
+        ..._savedWebhookText,
+        for (final field in _webhookFields[type]!) field: submitted[field]!,
+      };
+      switch (type) {
+        case 'audio_bytes':
+          prefs.webhookAudioBytes = submitted['audio']!;
+          prefs.webhookAudioBytesDelay = submitted['audioDelay']!;
+        case 'realtime_transcript':
+          prefs.webhookOnTranscriptReceived = submitted['transcript']!;
+        case 'memory_created':
+          prefs.webhookOnConversationCreated = submitted['conversation']!;
+        case 'day_summary':
+          prefs.webhookDaySummary = submitted['daySummary']!;
+      }
+      _unconfirmedWebhookWrites.remove(type);
+      _onWebhookTextChanged();
+      return true;
+    }
+
+    var w1 = saveWebhook('audio_bytes', '${submitted['audio']!.trim()},${submitted['audioDelay']!.trim()}');
+    var w2 = saveWebhook('realtime_transcript', submitted['transcript']!.trim());
+    var w3 = saveWebhook('memory_created', submitted['conversation']!.trim());
+    var w4 = saveWebhook('day_summary', submitted['daySummary']!.trim());
     // var w4 = setUserWebhookUrl(type: 'audio_bytes_websocket', url: webhookWsAudioBytes.text.trim());
     var webhooksSaved = false;
     try {
       webhooksSaved = !(await Future.wait([w1, w2, w3, w4])).contains(false);
-      if (webhooksSaved) {
-        prefs.webhookAudioBytes = webhookAudioBytes.text;
-        prefs.webhookAudioBytesDelay = webhookAudioBytesDelay.text;
-        prefs.webhookOnTranscriptReceived = webhookOnTranscriptReceived.text;
-        prefs.webhookOnConversationCreated = webhookOnConversationCreated.text;
-        prefs.webhookDaySummary = webhookDaySummary.text;
-        _markWebhooksSaved();
-        _lastDirty = false;
+      if (!_isCurrentSession()) {
+        savingSettingsLoading = false;
+        return false;
       }
     } catch (e) {
       Logger.error('Error occurred while updating endpoints: $e');
+    }
+    if (!_isCurrentSession()) {
+      savingSettingsLoading = false;
+      return false;
     }
     PlatformManager.instance.analytics.settingsSaved(
       hasWebhookConversationCreated: conversationEventsToggled,
@@ -329,7 +396,8 @@ class DeveloperModeProvider extends BaseProvider {
     return true;
   }
 
-  /// Puts the webhook fields back to their last saved values (the "Discard" answer).
+  /// Restores the last confirmed values (the "Discard" answer). An uncertain PUT
+  /// remains dirty until a retry or authoritative read establishes the server state.
   void discardWebhookChanges() {
     webhookOnConversationCreated.text = _savedWebhookText['conversation'] ?? '';
     webhookOnTranscriptReceived.text = _savedWebhookText['transcript'] ?? '';

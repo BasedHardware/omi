@@ -15,10 +15,13 @@ Controls (read per call, never at import):
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
-FLAG = 'CONVERSATION_NOTES_AGENT_ENABLED'
+from config.finalization_notes import NOTES_AGENT_ENABLED, notes_agent_enabled as enabled
+from utils.other.request_deadline import capped_deadline_seconds
+
+FLAG = NOTES_AGENT_ENABLED
 LOOKUP_EFFICIENCY = 'CONVERSATION_NOTES_AGENT_LOOKUP_EFFICIENCY_ENABLED'
 
 # A conversation this long is worth an agent on words alone.
@@ -61,10 +64,6 @@ class NotesAgentDecision:
     budget: Optional[NotesAgentBudget] = None
 
 
-def enabled() -> bool:
-    return os.getenv(FLAG, 'true').strip().lower() not in {'false', 'off', '0', 'no'}
-
-
 def lookup_efficiency_enabled() -> bool:
     return os.getenv(LOOKUP_EFFICIENCY, 'true').strip().lower() not in {'false', 'off', '0', 'no'}
 
@@ -81,6 +80,35 @@ def budget_for_words(words: int) -> NotesAgentBudget:
     if words >= AGENT_MIN_WORDS:
         return NotesAgentBudget(max_turns=7, max_tool_calls=10, min_tool_calls=4)
     return NotesAgentBudget(max_turns=5, max_tool_calls=6, min_tool_calls=2)
+
+
+def _capped_budget(budget: NotesAgentBudget) -> NotesAgentBudget:
+    """Cap the agentic deadline to the request budget, when one is set.
+
+    The from-segments route sets a request deadline so a failing notes step
+    answers a retryable 503 inside the client's own 30 s pool deadline. The
+    force-submit point moves with it, so a capped run still submits before the
+    deadline instead of being cancelled mid-investigation.
+    """
+    deadline = capped_deadline_seconds(budget.deadline_seconds)
+    if deadline == budget.deadline_seconds:
+        return budget
+    return replace(
+        budget,
+        deadline_seconds=deadline,
+        force_submit_after_seconds=min(budget.force_submit_after_seconds, deadline * 0.6),
+    )
+
+
+def bounded_budget(budget: NotesAgentBudget) -> NotesAgentBudget:
+    """Re-derive the agentic deadline from the request's absolute deadline.
+
+    ``plan_notes_agent`` caps the budget when the plan is made, but packet
+    building runs before the agent starts. Re-deriving at the call site keeps
+    the agent's relative timeout anchored to the one absolute deadline instead
+    of to the moment the plan was built.
+    """
+    return _capped_budget(budget)
 
 
 def plan_notes_agent(
@@ -112,7 +140,7 @@ def plan_notes_agent(
         return NotesAgentDecision(False, 'below_threshold')
     if not in_cohort(uid, conversation_id):
         return NotesAgentDecision(False, 'cohort')
-    return NotesAgentDecision(True, reason, budget_for_words(words))
+    return NotesAgentDecision(True, reason, _capped_budget(budget_for_words(words)))
 
 
 def estimate_cost_usd(prompt_tokens: int, cached_tokens: int, completion_tokens: int) -> float:

@@ -34,6 +34,8 @@ from utils.observability.fallback import record_fallback
 from utils.observability.routing_cohort import COHORT_WINDOW_FIRST_TEXT, RoutingCohort, current_routing_cohort
 from utils.stt.live_metrics import (
     WINDOW_ADMISSION,
+    EDGE_FIRST_TEXT,
+    current_listen_edge,
     WINDOW_FIRST_TEXT,
     WINDOW_FORCED_CUTS,
     WINDOW_POSTS,
@@ -104,6 +106,24 @@ def test_shape_session_assignment_survives_window_replacement():
     assert a._shape_route is b._shape_route
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('legacy_diarization', ['0', '1'])
+async def test_only_offline_window_qualification_uses_speaker_embedding(monkeypatch, legacy_diarization):
+    monkeypatch.setenv('HOSTED_SPEAKER_EMBEDDING_API_URL', 'http://embeddings.invalid')
+    monkeypatch.setenv('PARAKEET_DIARIZATION', legacy_diarization)
+    embed = AsyncMock(return_value=np.array([1.0, 0.0]))
+    monkeypatch.setattr(st, 'async_extract_embedding_from_bytes', embed)
+    live = window.WindowedParakeetSocket(lambda _: None, 'http://tdt.invalid', 16000, lambda: None)
+    offline = window.WindowedParakeetSocket(
+        lambda _: None, 'http://tdt.invalid', 16000, lambda: None, qualification_diarization=True
+    )
+    pcm = b'\x01\x00' * 16000
+    await live._assign_speaker(pcm)
+    embed.assert_not_awaited()
+    await offline._assign_speaker(pcm)
+    embed.assert_awaited_once()
+
+
 def _mock_post_pacing(monkeypatch, sleep):
     if sleep is _REAL_SLEEP:
         monkeypatch.setattr(window, 'wait_for_event', _REAL_WAIT_FOR_EVENT)
@@ -135,7 +155,6 @@ def runtime(monkeypatch):
     monkeypatch.setenv('PARAKEET_WINDOW_FIRST_TEXT_CUT_ENABLED', 'false')
     monkeypatch.setenv('PARAKEET_WINDOW_FIRST_TEXT_DEADLINE_SECONDS', '12')
     monkeypatch.delenv('PARAKEET_WINDOW_DEADLINE_CUT_ENABLED', raising=False)
-    monkeypatch.delenv('PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS', raising=False)
     monkeypatch.setenv('PARAKEET_WINDOW_MAX_EMPTY_STREAK', '4')
     monkeypatch.setenv('SONIOX_API_KEY', 'test')
     monkeypatch.setenv('MODULATE_API_KEY', 'test')
@@ -648,6 +667,7 @@ async def test_funded_window_vad_pause_survives_cap_proxy_and_keeps_transcribing
 async def test_speech_only_post_silence_flush_tail_timestamps_and_usage(monkeypatch, routing_arm):
     before_accepted = WINDOW_ADMISSION.labels(outcome='accepted')._value.get()
     before_text = WINDOW_SESSION_OUTCOME.labels(outcome='text', reason='none')._value.get()
+    before_edge = EDGE_FIRST_TEXT._sum.get()
     before_first = WINDOW_FIRST_TEXT.labels(demand_cohort='ineligible')._sum.get()
     before_arms = {arm: COHORT_WINDOW_FIRST_TEXT.labels(routing_arm=arm)._sum.get() for arm in ('off', 'on', 'shadow')}
     count_name = 'omi_stt_routing_cohort_window_first_text_seconds_count'
@@ -661,11 +681,14 @@ async def test_speech_only_post_silence_flush_tail_timestamps_and_usage(monkeypa
     usage = []
     monkeypatch.setattr(live_session, 'record_live_stt_audio_seconds', lambda **kw: usage.append(kw))
     recv = receiver()
+    edge = routing_arm in ('on', 'shadow')
+    edge_token = current_listen_edge.set(edge)
     token = current_routing_cohort.set(RoutingCohort(routing_arm) if routing_arm is not None else None)
     try:
         session = LiveChainSession(recv)
         socket = await session.connect(16000)
     finally:
+        current_listen_edge.reset(edge_token)
         current_routing_cohort.reset(token)
     assert isinstance(socket.raw, st.ParakeetStreamingSocket)
     # Pure noise/silence never receives a POST, including at teardown.
@@ -698,6 +721,7 @@ async def test_speech_only_post_silence_flush_tail_timestamps_and_usage(monkeypa
     assert WINDOW_SESSION_OUTCOME.labels(outcome='text', reason='none')._value.get() == before_text + 1
     assert WINDOW_FIRST_TEXT.labels(demand_cohort='ineligible')._sum.get() > before_first
     observed = WINDOW_FIRST_TEXT.labels(demand_cohort='ineligible')._sum.get() - before_first
+    assert EDGE_FIRST_TEXT._sum.get() - before_edge == pytest.approx(observed if edge else 0)
     for arm, before in before_arms.items():
         delta = COHORT_WINDOW_FIRST_TEXT.labels(routing_arm=arm)._sum.get() - before
         assert delta == pytest.approx(observed if arm == routing_arm else 0)

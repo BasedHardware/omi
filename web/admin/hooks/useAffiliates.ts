@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { useCallback, useEffect, useState } from 'react';
-import { useAuthFetch } from '@/hooks/useAuthToken';
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAffiliateRequests } from "@/hooks/useAffiliateRequests";
 
 export interface Affiliate {
   id: number;
@@ -38,10 +38,10 @@ export interface AffiliateDetail extends Affiliate {
 }
 
 export interface AffiliateStats {
-  total_orders: number;
-  pending_amount: number;
-  total_earned: number;
-  total_paid: number;
+  total_orders: number | null;
+  pending_amount: number | null;
+  total_earned: number | null;
+  total_paid: number | null;
 }
 
 export interface AffiliateFilters {
@@ -52,7 +52,8 @@ export interface AffiliateFilters {
 const PAGE_SIZE = 50;
 
 export function useAffiliates(filters: AffiliateFilters) {
-  const { fetchWithAuth, token } = useAuthFetch();
+  const { read, token, seconds } = useAffiliateRequests();
+  const generation = useRef(0);
   const [affiliates, setAffiliates] = useState<Affiliate[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -62,36 +63,43 @@ export function useAffiliates(filters: AffiliateFilters) {
 
   const fetchPage = useCallback(
     async (nextOffset: number, replace: boolean) => {
+      const current = ++generation.current;
       if (!token) return;
       const params = new URLSearchParams({
-        action: 'list',
+        action: "list",
         limit: String(PAGE_SIZE),
         offset: String(nextOffset),
       });
-      if (filters.status) params.set('status', filters.status);
-      if (filters.search) params.set('search', filters.search);
+      if (filters.status) params.set("status", filters.status);
+      if (filters.search) params.set("search", filters.search);
 
       const setLoader = replace ? setLoading : setLoadingMore;
       setLoader(true);
       setError(null);
       try {
-        const res = await fetchWithAuth(`/api/omi/affiliates?${params.toString()}`);
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.error || 'Failed to load affiliates');
-        }
-        const data = await res.json();
+        const data = await read(`/api/omi/affiliates?${params.toString()}`);
+        if (generation.current !== current) return;
         const list: Affiliate[] = data.affiliates || [];
         setAffiliates((prev) => (replace ? list : [...prev, ...list]));
         setHasMore(!!data.has_more);
         setOffset(nextOffset + list.length);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load affiliates');
+        if (generation.current !== current) return;
+        if (replace) {
+          setAffiliates([]);
+          setHasMore(false);
+        }
+        setError(
+          err instanceof Error ? err.message : "Failed to load affiliates"
+        );
       } finally {
-        setLoader(false);
+        if (generation.current === current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
-    [token, fetchWithAuth, filters.status, filters.search]
+    [token, read, filters.status, filters.search]
   );
 
   useEffect(() => {
@@ -109,22 +117,28 @@ export function useAffiliates(filters: AffiliateFilters) {
     fetchPage(0, true);
   }, [fetchPage]);
 
-  return { affiliates, loading, loadingMore, error, hasMore, loadMore, refresh };
+  return {
+    affiliates,
+    seconds,
+    loading,
+    loadingMore,
+    error,
+    hasMore,
+    loadMore,
+    refresh,
+  };
 }
 
 export function useAffiliateDetail() {
-  const { fetchWithAuth } = useAuthFetch();
+  const { read } = useAffiliateRequests();
 
   const load = useCallback(
-    async (id: number): Promise<{ affiliate: AffiliateDetail; stats: AffiliateStats }> => {
-      const res = await fetchWithAuth(`/api/omi/affiliates?action=detail&id=${id}`);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to load affiliate');
-      }
-      return res.json();
+    async (
+      id: number
+    ): Promise<{ affiliate: AffiliateDetail; stats: AffiliateStats }> => {
+      return read(`/api/omi/affiliates?action=detail&id=${id}`);
     },
-    [fetchWithAuth]
+    [read]
   );
 
   return { load };

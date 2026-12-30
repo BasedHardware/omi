@@ -12,9 +12,13 @@ emitted when `FIRESTORE_READ_LEDGER=1`. The service label is
 use `DD_SERVICE` (`backend-listen` and `pusher`). The ledger reuses the probe's billed
 `amount` and `kind`, scoped to clients in `based-hardware`; unknown client
 projects are counted and mark the day incomplete. It is sampled at p=1, so
-sampling error is zero. `backend` and `backend-listen` must show a snapshot
-in the last 15 minutes of the UTC day; other required services must appear
-at least once. `pusher` stays in the shipped set and its rows still count,
+sampling error is zero. `backend` and `backend-listen` must show a
+snapshot in the last 15 minutes of the UTC day; other required services must appear
+at least once. The Cloud Run service `backend-projection-pump` was deleted on
+2026-12-11 (SCA-8585) and is absent from `SHIPPED_SERVICES`,
+`COMPLETENESS_EXCLUDED`, and `REQUIRED_FROM`. Its historical ledger rows still
+count toward the total because `reduce_ledger` does not filter by membership in
+`SHIPPED_SERVICES`. `pusher` stays in the shipped set and its rows still count,
 but prod pusher is still the pre-ledger image, so a missing pusher snapshot
 is a recorded exclusion and does not make the day incomplete. Clear
 `COMPLETENESS_EXCLUDED` in `backend/scripts/firestore_read_reconcile.py`
@@ -27,6 +31,16 @@ not proof that bias is under 2%.
 Daily outcomes are `healthy`, `audit_required`, `accounting_failure`, and
 `incomplete`. The reconcile workflow only reads billing and ledger logs; it
 does not turn on Firestore `DATA_READ` audit logging.
+
+The bill includes the entire App Engine `Cloud Firestore Read Ops%` family in
+requests, including named databases and regional variants. The daily JSON
+reports UTC hours with any project usage (`project_hours`) and with matching
+reads (`read_hours`). On this continuously active project, fewer than 24 project
+hours suggests `export_lag`. With full project coverage, `no_matching_reads`
+calls for checking the SKU, service and unit filters and per-service export
+timing. `partial_reads` means some read hours are missing. Hour coverage cannot
+prove all adjustments have arrived. Only `billing_status=ready` allows scoring.
+A failed request or malformed aggregate reports `query_failed`.
 
 The separate Prometheus counter is `omi_firestore_billed_reads_total`. Do not add
 `omi_firestore_document_reads_total`, `omi_firestore_query_operations_total`,
@@ -200,9 +214,9 @@ new packing series until they are replaced.
 means batch reads no longer follow completed work: the rolling hourly ratio exceeds
 60,000 reads/audio-hour for 2h, versus a 45,000 budget, with at least 50 audio-hours
 completed in that hour. First query: compare
-`sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~"(database|utils)\\\\.batch.*"}[1h]))`
+`sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read"}[1h]))`
 with the same expression using `[1h] offset 1d`, then inspect
-`sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600`.
+`sum(increase(omi_batch_pipeline_completed_audio_seconds_total{job="prod-omi-batch-pipeline-worker"}[1h])) / 3600`. The job selector keeps Go Batch audio (job `prod-omi-workerd`, same metric name) out of the denominator until Go's Firestore reads are in the numerator (SCA-10339).
 Owner: Firestore cost owner, SCA-2173. A firing ticket on introduction is expected;
 keep agent routing (no human page) until the ratio has been below 45,000 once.
 Promotion is a separate reviewed change, not an automatic severity transition.
@@ -257,6 +271,59 @@ live GMP expression values, not just offline fixtures.
 The existing checksum-pinned `check_record_token_lease_promql.py` local/CI hook
 also runs `tests/promql/firestore_cost_budget.py`; no workflow change is needed.
 
+### Scoped production provisioning and rollback (SCA-2189)
+
+Release uses **Provision selected Firestore cost alerts**
+(`firestore_cost_alert_provisioning.yml`), never the all-bundle dashboard workflow
+for this outcome. It is manual, main-only, requires the `prod` Environment gate,
+and shares the job-level alert lock with the existing live-alert importer; it
+does not acquire the dashboard-bundle lock before Environment approval. Set
+`source_sha` to the reviewed merged main SHA; a dispatch whose actual checkout
+differs fails before contacting Grafana. Dry-run can select a subset; apply and
+restore require all three UIDs above. Empty, wildcard, duplicate and every other
+UID are refused. Start with
+`operation=dry-run`; Release alone authorizes `operation=apply` after reviewing
+the selected diff and effective ticket/mute route. No dashboard step or Business
+credential is present in this workflow.
+
+The scoped executor sends rule writes only to the selected UID endpoints. Existing
+datasource canaries must already match committed definitions and pass read-only
+query probes before a `KeepLast` rule can be applied; it never repairs canaries
+or changes contacts, policies or mute timings. It snapshots hashes of all other
+alerts and all readable Ops dashboards before/after and fails if that inventory
+or any definition changes, including concurrent changes. This is an inventory
+of the token's visible organization, not a claim of access to private Business
+boards; those are protected by absent credentials and the mutation boundary.
+
+Preserve artifact `firestore-alert-evidence-<run-id>` for 15 days: the exclusive,
+0600 pre-write backup contains prior selected definitions and `created_uids`;
+the receipt binds its SHA-256, originating run ID and apply operation, source SHA,
+selected readback and non-target inventory hashes. Before restore, the workflow
+fetches the run metadata through the Actions API and validates the workflow path,
+main branch, dispatch event, source SHA, run ID, operation, target set and backup
+checksum. A failed/partial write retains the backup and an incomplete
+receipt; it must never be treated as acceptance. Before rollback Release reviews
+that backup, then dispatches the same gated main workflow with `operation=restore`,
+the identical selected UID set, and `restore_run_id` of the original scoped apply.
+Restore also re-reads each newly created rule immediately before deletion and
+refuses to delete it if its live definition changed since the apply. The receipt
+records each deleted definition and hash. Restore refuses backup UIDs outside
+the selected set, restores prior definitions/provenance, deletes only selected
+UIDs that the original apply created, and saves a fresh pre-restore backup and
+receipt. Code revert alone does not restore installed rules. Never run the
+executor directly as a substitute for Release's production approval.
+
+The existing `gcp_cloud_run_metrics_egress.yml` `provision-live-alerts` import
+also writes alert rules and can include these UIDs. Both paths share the job-level
+alert lock. The operation owner that performed a write owns its rollback; the
+scoped restore artifact only rolls back a matching scoped apply run.
+
+Independent Verify still needs the applied run/source and backup receipt, exact
+installed expression comparison, unchanged non-target inventory, fresh ro-prod
+expression evaluations and effective agent Telegram ticket/mute-route evidence.
+`omi-tier-silent` is not proof of delivery. No local dry-run or merge completes
+that production Done check.
+
 ## Unattributed-reads alert
 
 `omi-firestore-unattributed-reads` in
@@ -294,6 +361,21 @@ default and is listed in `PRODUCTION_ONLY_IMPORT_UIDS` because the
 `gmp-cloud-run` datasource exists only in production. Neither switch changes
 runtime read behaviour.
 
+### Absolute read gap
+
+`omi-firestore-unattributed-absolute` uses the same 30-minute inputs and
+fires when billed minus instrumented reads stays above 579 reads/s for two
+hours, about 50 million reads/day at that rate. A gap below 3% can still
+cross this threshold. The absolute rule requires fresh LOOKUP, QUERY and
+NOT_FOUND billed series. When billed coverage is incomplete, check
+`omi-firestore-unattributed-reads-blind`.
+
+Margin owns the cost and unattributed-read rules through SCA-3891. Their
+agent-tier Telegram delivery is muted by `omi-tier-silent`. The hourly
+Margin reconciler evaluates the read gap independently and reports to
+SCA-3891. For a sustained gap, compare scheduled operator reads with the
+native and attributed rates. Revert the source PR to roll back the rule.
+
 ## Acceptance
 
 For dashboard investigation only, after deploy each of the three type ratios
@@ -324,6 +406,7 @@ entrypoints do that before they read:
 |---|---|---|
 | backend, backend-listen, backend-sync, backend-sync-backfill | `backend/main.py` | imports `routers`, which import `database` |
 | backend-integration | `backend/main.py` | imports the same database-backed router process and is included in the required ledger service set |
+| backend-projection-pump (Cloud Run service deleted 2026-12-11, SCA-8585) | `backend/main.py` (historical) | Absent from `SHIPPED_SERVICES`, `COMPLETENESS_EXCLUDED`, and `REQUIRED_FROM`. Historical ledger rows still count toward the total because `reduce_ledger` does not filter by membership in `SHIPPED_SERVICES`. |
 | llm_gateway | `backend/llm_gateway/main.py` | Gateway still records provider accounting through its retained accounting boundary |
 | desktop-backend | `backend/desktop_backend.py` | imports `routers` |
 | pusher | `backend/pusher/main.py` | imports `routers.pusher`, which imports `database.users` |
@@ -331,15 +414,14 @@ entrypoints do that before they read:
 | frame-request-retention-job | `backend/modal/frame_request_retention_job.py` | retention service imports `database._client` |
 | notifications-job | `backend/modal/job.py` | `utils/other/jobs.py` imports `utils/x_connector.py`, which imports `database._client` |
 
-`diarizer`, `parakeet`, `nllb-translation`, and `plugins` do not construct a
+`diarizer`, `parakeet`, and `plugins` do not construct a
 Firestore client.
 
 Production `firestore.Client(` construction is in `backend/database/_client.py`.
 There is no `firebase_admin.firestore.client(` and no product `AsyncClient(`.
 Operator and emulator scripts that call `firestore.Client(` without importing
 `database._client` are not covered. They are not the always-on fleet. Scripts
-that import a module which imports `_client` (for example
-`backend/scripts/enrich_historical_memory_graph.py`) are covered by the class
+that import a module which imports `_client` are covered by the class
 patch. Scripts that do not, including
 `backend/scripts/support/find_stripe_entitlement_mismatches.py` and
 `backend/scripts/scan_wake_word_variants.py`, are not.
@@ -510,8 +592,6 @@ and an overlapping context for the same entrypoint.
 | `routers/dream_sweep.py:canary_dream_agent` (`/v2/dream-agent/canary`) | `@read_origin('job:dream_agent_canary')` |
 | `routers/dream_sweep.py:sweep_dream_agent` (`/v2/dream-agent/sweep`) | `@read_origin('job:dream_agent_sweep')` |
 | `routers/candidate_integration_sweep.py:sweep_candidate_integrations` (`/v2/candidate-integrations/sweep`) | `@read_origin('job:candidate_integration_sweep')` |
-| `routers/feedback_admin.py:generate_yesterdays_feedback_report` (nightly target) | `@read_origin('job:feedback_report_yesterday')` |
-| `routers/feedback_admin.py:generate_feedback_report` (scheduled/manual dated backfill) | `@read_origin('job:feedback_report_generate')` |
 
 Cron HTTP routes already receive their route-template origins without these
 optional job decorators. `main.py` also launches live-STT refresh,

@@ -1,6 +1,19 @@
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
+import 'package:omi/services/wals/recording_inventory.dart' show serverSyncLookbackSeconds;
 import 'package:omi/services/wals/wal.dart';
+
+/// The server transcribes audio up to this many days old, by recording time: the same lookback
+/// orphan recovery derives from ([serverSyncLookbackSeconds]), so the two cannot drift.
+const int phoneOnlyMaxAgeDays = serverSyncLookbackSeconds ~/ Duration.secondsPerDay;
+
+/// Whole days since [r] was recorded.
+int phoneOnlyAgeDays(LocalRecording r, DateTime now) => now.difference(r.startedAt).inDays;
+
+/// Whether [r] is past the server's age limit, so it can only be saved or deleted. A recording kept
+/// for on-device transcription only is never sent, so the limit does not apply to it.
+bool phoneOnlyTooOld(LocalRecording r, DateTime now) =>
+    !r.onDeviceOnly && phoneOnlyAgeDays(r, now) >= phoneOnlyMaxAgeDays;
 
 /// Lifecycle of a local recording captured in batch/offline mode.
 enum LocalRecordingState {
@@ -44,6 +57,18 @@ class LocalRecording {
 
   final LocalRecordingState state;
 
+  /// When the server accepted the upload; null until then.
+  final DateTime? uploadedAt;
+
+  /// Whether sending it again can change a [LocalRecordingState.failed] outcome. False for a terminal
+  /// refusal (too large, outside the recovery window, unsupported audio, on-device only):
+  /// [walRetryCanHelp].
+  final bool retryCanHelp;
+
+  /// Kept for on-device transcription only (no cloud upload): it cannot be sent, so the server's
+  /// age limit does not apply to it.
+  final bool onDeviceOnly;
+
   const LocalRecording({
     required this.fileName,
     required this.filePath,
@@ -55,6 +80,9 @@ class LocalRecording {
     required this.state,
     this.geolocation,
     this.jobId,
+    this.uploadedAt,
+    this.retryCanHelp = true,
+    this.onDeviceOnly = false,
   });
 
   factory LocalRecording.fromWal(Wal wal, {required String filePath, required int sizeBytes}) => LocalRecording(
@@ -67,6 +95,11 @@ class LocalRecording {
         seconds: wal.seconds,
         geolocation: wal.geolocation,
         jobId: wal.jobId,
+        retryCanHelp: walRetryCanHelp(wal),
+        onDeviceOnly: wal.onDeviceOnly,
+        uploadedAt: wal.status == WalStatus.uploaded && wal.uploadedAt > 0
+            ? DateTime.fromMillisecondsSinceEpoch(wal.uploadedAt * 1000)
+            : null,
         state: wal.isSyncing
             ? LocalRecordingState.uploading
             : wal.status == WalStatus.uploaded

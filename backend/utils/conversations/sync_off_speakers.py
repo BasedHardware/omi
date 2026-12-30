@@ -6,7 +6,7 @@ import logging
 from config.batch_conversation_speakers import BATCH_CONVERSATION_SCOPE
 from models.conversation import ConversationSpeakers
 from utils.batch_pipeline.voice_evidence import load_vectors
-from utils.conversations.speaker_resolution_inputs import batch_provider_keys, manual_speakers
+from utils.conversations.speaker_resolution_inputs import batch_provider_keys, manual_speakers, owner_comparison_receipt
 from utils.stt.conversation_speakers import RESOLUTION_VERSION, resolve_conversation_speakers
 from utils.metrics import OMI_CONVERSATION_SPEAKER_RESOLUTION_TOTAL
 
@@ -21,11 +21,12 @@ def resolve_sync_off(uid, conversation, receipt, deadline, load_prints, apply):
     segments = conversation.transcript_segments
     keys = batch_provider_keys(segments)
     abstained = {s.id for s in segments if s.id not in keys or s.speaker_match_source == 'batch_abstention'}
+    voiceprints = load_prints(uid, allow_audio_repair=False)
     result = resolve_conversation_speakers(
         segments,
         vectors,
         manual_speakers=manual_speakers(receipt),
-        voiceprints=load_prints(uid, allow_audio_repair=False),
+        voiceprints=voiceprints,
         embedding_seconds=seconds,
         abstained_segment_ids=abstained,
         grouping='batch_authoritative',
@@ -48,6 +49,14 @@ def resolve_sync_off(uid, conversation, receipt, deadline, load_prints, apply):
         status='resolved' if result.coverage >= 0.9 else 'unavailable',
         version=RESOLUTION_VERSION,
         participant_speaker_ids=result.significant_speaker_ids,
+        owner_profile_compared=owner_comparison_receipt(
+            segments,
+            result.speaker_ids,
+            result.voice_identity_statuses,
+            owner_voiceprint_available=result.owner_voiceprint_available,
+            complete=result.coverage == 1.0 and getattr(voiceprints, 'complete', True),
+            voice_distances=result.voice_distances,
+        ),
     )
     # Do not export transient centroids to the durable cache/evidence producer.
     outcome = 'resolved' if result.coverage >= 0.9 else 'partial_cached'

@@ -13,16 +13,21 @@ from copy import deepcopy
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, cast
+from utils.batch_pipeline import go_session
 from utils.conversations import phase_shadow
 
 from utils.observability.delivery import record_delivery
 
 from prometheus_client import Counter, Gauge, Histogram
+from models.finalization_owner import CUSTODY_FIELD, eligible_new_source, python_owns_finalization
+from utils.byok import has_byok_keys
 from config.refactor_modes import default_on
-from config.summary_guarantee import deadline_seconds
+from config.summary_guarantee import deadline_seconds, first_week_open
 from config.policy import FirstSummaryPolicy
 from utils.conversations.minimum_derived import intentional_short_clip_minimum, waive_short_clip_summary_debt
+from utils.conversations.processing_trigger import held_summary_active
 from utils.summary_quality import valid_title
+from utils.observability import ambient as ambient_metrics, batch_rollout
 
 Row = dict[str, Any]
 PROJECTION_DEBT_ENV = 'SUMMARY_PROJECTION_DEBT_ENABLED'
@@ -38,13 +43,28 @@ LATENCY = Histogram(
     'omi_accept_to_summary_seconds',
     'Acceptance to first durable summary',
     ['lane'],
-    buckets=(30, 60, 120, 300, 600, 1800, 3600, 14400, 43200),
+    buckets=(30, 60, 120, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800),
 )
 CLOSED_LATENCY = Histogram(
     'omi_closed_to_summary_seconds',
     'First durable summary after both server acceptance and last speech',
-    ['lane'],
-    buckets=(30, 60, 120, 180, 300, 600, 1800, 3600, 14400),
+    ['lane', 'engine', 'population'],
+    buckets=batch_rollout.CLOSED_BUCKETS,
+)
+# A quiet serving revision still exports an empty comparator histogram.
+for _lane in ('live', 'fresh'):
+    CLOSED_LATENCY.labels(_lane, 'python', 'ordinary_sync')
+
+PROCESSED_LATENCY = Histogram(
+    'omi_conversation_processed_seconds',
+    'First usable summary durable, once per conversation, from last speech or from the later of last speech and sync',
+    ['lane', 'basis'],
+    buckets=(30, 60, 120, 300, 600, 1800, 3600, 14400, 43200, 86400),
+)
+SETTLED_UNSUMMARIZED = Counter(
+    'omi_conversation_settled_unsummarized_total',
+    'Conversations that settled without a summary; with the processed histogram count, the denominator',
+    ['lane', 'reason'],
 )
 DEBT = Gauge('omi_summary_debt_overdue', 'Overdue summary debt in the bounded repair window')
 OLDEST = Gauge('omi_summary_debt_oldest_age_seconds', 'Oldest overdue summary debt observed by repair')
@@ -65,6 +85,30 @@ PROCESS_CONTEXT: ContextVar[Row | None] = ContextVar('summary_process', default=
 ACCEPT_CONTEXT: ContextVar[float | None] = ContextVar('summary_accept', default=None)
 LANE_CONTEXT: ContextVar[str | None] = ContextVar('summary_lane', default=None)
 REPAIR_CONTEXT: ContextVar[Row | None] = ContextVar('summary_repair', default=None)
+LATE_CONTEXT: ContextVar[Row | None] = ContextVar('summary_late_words', default=None)
+
+
+def late_rebuild(conversation_id: str) -> Row:
+    """The rules of a rebuild that Go's late words asked for (utils.enrichment.late_words), else empty."""
+    late = LATE_CONTEXT.get()
+    return late if late and late['conversation_id'] == conversation_id else {}
+
+
+def unmarked_owner_overview(existing: Row) -> str | None:
+    """A summary the owner rewrote before the edit route stored ``user_overview``.
+
+    That route drops the notes' ``sections`` key, and every writer of generated notes stores it.
+    """
+    structured = existing.get('structured')
+    if existing.get('user_overview') or not isinstance(structured, dict) or 'sections' in structured:
+        return None
+    overview = structured.get('overview')
+    return overview if isinstance(overview, str) and overview.strip() else None
+
+
+def late_reminder_passed(conversation_id: str, due_at: Any) -> bool:
+    """Words that landed over a day after the conversation ended never remind about a time already passed."""
+    return bool(due_at and late_rebuild(conversation_id).get('quiet') and due_at <= datetime.now(timezone.utc))
 
 
 def processing_fenced(existing: Row) -> bool:
@@ -121,7 +165,8 @@ def rearm_on_revision_change(existing: Row, write: Row, *, now: float | None = N
     """
     revision = write.get('sync_content_revision')
     if (
-        existing.get('summary_blocked_reason') != EMPTY_BLOCKED_REASON
+        write.get('processing_tier') == 'historical'
+        or existing.get('summary_blocked_reason') != EMPTY_BLOCKED_REASON
         or not isinstance(revision, int)
         or revision <= (existing.get('sync_content_revision') or 0)
         or existing.get('summary_completed_at')
@@ -141,13 +186,19 @@ def rearm_on_revision_change(existing: Row, write: Row, *, now: float | None = N
     )
 
 
-def prepare(data: Row, uid: str, *, now: float | None = None) -> None:
-    """Called on plaintext inside the existing write codec: zero reads."""
+def prepare(data: Row, uid: str, *, now: float | None = None, first_week: Mapping[str, Any] | None = None) -> None:
+    """Called on plaintext inside the existing write codec: zero reads.
+
+    ``first_week`` is the already-resolved paid-start window from the caller; the
+    codec never reads Firestore. It is stamped once and never moved, so a later
+    renewal or config change cannot reopen or extend an existing window.
+    """
     if 'structured' not in data:
         return
     current = time.time() if now is None else now
     structured = data['structured']
     data['summary_output_present'] = present(structured)
+    _stamp_first_week(data, first_week)
     if field(structured, 'title_provenance') == 'server_minimum' and not present(structured):
         data['summary_title_provenance'] = 'server_minimum'
         if data.get('processing_tier') == 'historical':
@@ -174,6 +225,45 @@ def prepare(data: Row, uid: str, *, now: float | None = None) -> None:
         data.setdefault('summary_first_pending_at', current)
         data.setdefault('summary_due_at', data['summary_first_pending_at'] + deadline_seconds())
         data.setdefault('summary_lane', lane(data))
+
+
+FIRST_WEEK_OUTCOME_FIELD = 'first_week_outcome'
+FIRST_WEEK_FIELD = 'first_week_summary'
+FIRST_WEEK_ATTEMPTS_FIELD = 'first_week_attempts'
+FIRST_WEEK_LAST_CLASS_FIELD = 'first_week_last_class'
+FIRST_WEEK_RECEIPT_FIELDS = (
+    FIRST_WEEK_FIELD,
+    FIRST_WEEK_OUTCOME_FIELD,
+    'first_week_outcome_at',
+    FIRST_WEEK_ATTEMPTS_FIELD,
+    FIRST_WEEK_LAST_CLASS_FIELD,
+)
+
+
+def summary_deadline_seconds(row: Mapping[str, Any]) -> float:
+    """Keep the existing dispatch and repair deadline, independent of first-week eligibility."""
+    policy = row.get('first_summary_policy')
+    if policy is not None:
+        return FirstSummaryPolicy.from_dict(policy).first_summary_deadline_seconds
+    return deadline_seconds()
+
+
+def _stamp_first_week(data: Row, first_week: Mapping[str, Any] | None) -> None:
+    """Record the paid-start window once; a later write never clears the outcome.
+
+    The outcome field is the close-out counting key, so a subsequent processing
+    write must not reset it to null after the window was counted.
+    """
+    if not first_week:
+        return
+    existing = data.get(FIRST_WEEK_FIELD)
+    if isinstance(existing, Mapping):
+        if not isinstance(existing, dict):
+            data[FIRST_WEEK_FIELD] = dict(first_week)
+        return
+    data[FIRST_WEEK_FIELD] = dict(first_week)
+    if FIRST_WEEK_OUTCOME_FIELD not in data:
+        data[FIRST_WEEK_OUTCOME_FIELD] = None
 
 
 def projection_debt_enabled(*, environ: Mapping[str, str] | None = None) -> bool:
@@ -217,6 +307,22 @@ def _past_age_gate(created_at: Any, *, now: float) -> bool:
         and math.isfinite(value)
         and value > 0
         and value < cutoff
+    )
+
+
+def repair_window_closed(row: Mapping[str, Any], *, now: float | None = None) -> bool:
+    """Armed debt the background repair will never admit: past the age gate on either clock.
+
+    The repair scans pending times inside the age window and the outbox parks
+    anything whose pending or created time is older, so such debt stays armed
+    with no worker coming. An open first-week window is the gate's exemption.
+    Explicit retry and open-time summaries still clear the debt when they land.
+    """
+    current = time.time() if now is None else now
+    if first_week_open(row, now=current):
+        return False
+    return _past_age_gate(row.get('summary_first_pending_at'), now=current) or _past_age_gate(
+        row.get('created_at'), now=current
     )
 
 
@@ -290,7 +396,11 @@ def stamp_projection_debt(write: Row, *, now: float | None = None, allow_existin
     if _refusal(candidate) is not None:
         return False
     write['summary_title_provenance'] = 'server_minimum'
-    if _past_age_gate(write.get('created_at'), now=current):
+    # A stamped first-week window is the age gate's explicit exemption: the
+    # projection is late, but the obligation is not historical while the payer's
+    # window is open (SCA-4790, correction 3).
+    first_week = first_week_open(write, now=current)
+    if not first_week and _past_age_gate(write.get('created_at'), now=current):
         return False
     accepted = write.get('summary_first_pending_at')
     if (
@@ -301,10 +411,10 @@ def stamp_projection_debt(write: Row, *, now: float | None = None, allow_existin
         or accepted > current
     ):
         accepted = current
-    if _past_age_gate(accepted, now=current):
+    if not first_week and _past_age_gate(accepted, now=current):
         return False
     write['summary_first_pending_at'] = accepted
-    write['summary_due_at'] = accepted + deadline_seconds()
+    write['summary_due_at'] = accepted + summary_deadline_seconds(write)
     write.setdefault('summary_lane', lane(write))
     return True
 
@@ -328,7 +438,21 @@ def projection_owns_finalization(row: Row) -> bool:
     )
 
 
+def retryable_finalization_owns(row: Row) -> bool:
+    """A finalization job owns this row's summary debt and the repair pass refuses it.
+
+    Repair discovery and redrive skip foreign ownership markers and job rows
+    without a verified batch-projection handoff. An empty attempt must leave
+    delivery with that owner.
+    """
+    return not python_owns_finalization(row) or (
+        bool(row.get('finalization_job_id')) and not projection_owns_finalization(row)
+    )
+
+
 def _refusal(row: Row) -> str | None:
+    if not python_owns_finalization(row):
+        return 'generation_owned'
     if row.get('status') != 'completed' or row.get('deleted') or row.get('discarded'):
         return 'lifecycle'
     if row.get('deferred') or row.get('is_locked') or row.get('processing_state') == 'local_pending':
@@ -432,15 +556,27 @@ def retires_title_marker(existing: Row, write: Row) -> bool:
     )
 
 
-def _merge_historical(existing: Row, write: Row, current: float) -> None:
-    """A historical row owes no automatic summary; its open-time summary is a delivered one."""
+def _retire_title_marker(existing: Row, write: Row) -> None:
+    if retires_title_marker(existing, write):
+        # Sync tests load this module with google.cloud stubbed.
+        from google.cloud.firestore import DELETE_FIELD
+
+        write['structured']['title_provenance'] = DELETE_FIELD
+
+
+def _merge_historical(existing: Row, write: Row, current: float, *, owes_open: bool = True) -> None:
+    """A historical row owes no automatic summary; its open-time summary is a delivered one.
+
+    A charged held-backlog summary settles the same way on any legacy row: delivered, with no derived effects.
+    """
     write['summary_due_at'] = None
     if write.get('summary_output_present'):
+        _retire_title_marker(existing, write)
         write['summary_completed_at'] = existing.get('summary_completed_at') or current
         write['summary_title_provenance'] = 'generated'
         write['summary_blocked_reason'] = None
         write['summary_processing_lease_until'] = 0
-    elif not existing.get('summary_output_present'):
+    elif owes_open and not existing.get('summary_output_present'):
         write['summary_blocked_reason'] = 'historical_on_open'
     return None
 
@@ -449,6 +585,12 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
     """Inside the existing revision-fenced transaction, before its write."""
     if 'summary_output_present' not in write:
         return None
+    # Codec callers may not have loaded these scheduling receipts. Preserve
+    # their transactionally-read values so a late processing write cannot
+    # reopen a closed first-week outcome or reset its attempt evidence.
+    for field_name in FIRST_WEEK_RECEIPT_FIELDS:
+        if field_name in existing:
+            write[field_name] = existing[field_name]
     current = time.time() if now is None else now
     for name in ('summary_first_pending_at', 'summary_title_provenance', 'summary_completed_at', 'summary_due_at'):
         if name in existing:
@@ -462,11 +604,9 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
     ):
         waive_short_clip_summary_debt(write, PROCESS_CONTEXT.get())
         return None
-    if write.get('terminal_no_derived_effects') and 'historical' in (
-        write.get('processing_tier'),
-        existing.get('processing_tier'),
-    ):
-        return _merge_historical(existing, write, current)
+    historical = 'historical' in (write.get('processing_tier'), existing.get('processing_tier'))
+    if write.get('terminal_no_derived_effects') and (historical or held_summary_active()):
+        return _merge_historical(existing, write, current, owes_open=historical)
     if (
         write.get('terminal_no_derived_effects')
         or write.get('deferred')
@@ -478,7 +618,9 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         write['summary_due_at'] = None
         write['summary_blocked_reason'] = 'local_only'
         if existing.get('summary_blocked_reason') != 'local_only':
-            return dict(lane=lane(existing), reason='local_only', present=False, latency=None)
+            return dict(
+                lane=lane(existing), reason='local_only', present=False, latency=None, unsummarized='local_only'
+            )
         return None
     accepted = existing.get('summary_first_pending_at', ACCEPT_CONTEXT.get())
     if existing.get('summary_discard_receipted') and ACCEPT_CONTEXT.get() is not None:
@@ -489,11 +631,7 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         write['summary_first_pending_at'] = accepted
     rich = bool(write.get('summary_output_present'))
     discarded = bool(write.get('discarded'))
-    if retires_title_marker(existing, write):
-        # Imported here like effective_user_title below: sync tests load this module with google.cloud stubbed.
-        from google.cloud.firestore import DELETE_FIELD
-
-        write['structured']['title_provenance'] = DELETE_FIELD
+    _retire_title_marker(existing, write)
     # The fence guards an open first-summary obligation only. Rows outside the
     # server-minimum protocol, already-enriched rows, and rows whose empty
     # budget is exhausted have no caller that catches this exception — the
@@ -506,7 +644,25 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         and existing.get('summary_blocked_reason') not in EMPTY_BLOCKED_REASONS
     )
     if not rich and not discarded and obligation_open:
-        raise SummaryOutputUnavailable('kept first-summary output is empty')
+        if PROCESS_CONTEXT.get() is not None:
+            # A consumer owns this write and records the bounded empty-output
+            # strike (``record_empty_failure``) before releasing the lease.
+            raise SummaryOutputUnavailable('kept first-summary output is empty')
+        if retryable_finalization_owns(existing):
+            # The finalization job is the only repair owner: the repair pass
+            # refuses this row as ``generation_owned``. Committing the empty
+            # attempt would let the finalizer complete its job and leave the
+            # armed debt with no owner, so keep the raise and the job retryable.
+            raise SummaryOutputUnavailable('kept first-summary output is empty')
+        # No consumer and no retryable job owns this write: a request path
+        # (from-segments) or a direct sync persist. Raising here aborts the
+        # completed write and surfaces as a 500, so commit the empty attempt
+        # with the debt still armed. The repair pass re-wakes the row and the
+        # consumer's empty budget bounds the retries; an empty structured is
+        # never a delivery.
+        if write.get('summary_due_at') is None:
+            write['summary_due_at'] = current + deadline_seconds()
+        return dict(lane=lane(existing), reason='empty_output', present=False, latency=None)
     if existing.get('summary_completed_at') or existing.get('summary_output_present'):
         write['summary_due_at'] = None
         # An enriched row already holds a usable summary. The old fence refused
@@ -548,17 +704,102 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         if rich:
             write['summary_title_provenance'] = 'generated'
         finished = write.get('finished_at', existing.get('finished_at'))
+        arrival = write.get('arrival_at', existing.get('arrival_at'))
+        # Rows admitted without summary metadata still carry the server receive time.
+        server_accepted = accepted if accepted is not None else _timestamp(arrival)
         closed_latency = None
-        if accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
-            closed_latency = max(0, current - max(accepted, finished.timestamp()))
+        if server_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
+            closed_latency = max(0, current - max(server_accepted, finished.timestamp()))
+        go_batch_latency = None
+        go_accepted = _timestamp(existing.get('go_batch_last_accepted_at'))
+        if go_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
+            go_batch_latency = max(0, current - max(go_accepted, finished.timestamp()))
+        batch_source = batch_rollout.SUMMARY_SOURCE.get()
+        batch_closed = _batch_close_clock(existing, finished, current, batch_source) if rich and batch_source else None
+        ordinary_sync = (
+            closed_latency is not None
+            and not existing.get('sync_batch_session_id')
+            and field(write.get('relevance_decision'), 'trigger') == 'sync_update'
+            and python_ordinary_sync_source(existing, status=write['status'])
+        )
         return dict(
             lane=lane(existing),
             reason=('discarded' if discarded else 'summary') if accepted is not None else 'accept_unknown',
             present=rich,
             latency=max(0, current - accepted) if accepted is not None else None,
             closed_latency=closed_latency,
+            go_batch_latency=go_batch_latency,
+            **({'batch_rollout_closed': batch_closed} if batch_closed is not None else {}),
+            **(
+                {'batch_rollout_session_ok': batch_source[0]}
+                if rich and batch_source and not existing.get(batch_rollout.SESSION_ERROR_RECEIPT)
+                else {}
+            ),
+            population='ordinary_sync' if ordinary_sync else 'other',
+            # v3 rows publish a preview first; their notes commit owns the observation.
+            processed=(
+                processed_latencies(finished, arrival, current) if rich and not existing.get('v3_derived') else None
+            ),
+            ambient_seconds=(
+                ambient_metrics.summary_seconds({**existing, 'finished_at': finished}, current)
+                if rich and not existing.get('v3_derived')
+                else None
+            ),
+            unsummarized=None if rich else 'discarded',
         )
     return None
+
+
+def _batch_close_clock(
+    row: Mapping[str, Any], finish: Any, current: float, source: tuple[str, float]
+) -> tuple[str, str, float | None]:
+    engine, accepted = source
+    # Both assignment engines persist the canonical recorded end for uploaded
+    # audio. A row with only finished_at cannot prove where the capture ended.
+    close = row.get('sync_recorded_end_at')
+    if close is None:
+        close = row.get('last_speech_at')
+    closed = _timestamp(close)
+    finished = _timestamp(finish)
+    if closed is None or finished is None:
+        return engine, 'missing_clock', None
+    if row.get('capture_time_trust') == 'untrusted' or max(closed, finished, accepted) > current:
+        return engine, 'invalid_clock', None
+    if closed != finished:
+        return engine, 'finish_mismatch', None
+    return engine, 'observed', current - closed
+
+
+def python_ordinary_sync_source(row: Mapping[str, Any], *, status: str) -> bool:
+    """The source predicates common to processing attempts and completion metrics."""
+    return (
+        bool(row.get('sync_content_revision'))
+        and not row.get('sync_merged_from')
+        and CUSTODY_FIELD not in row
+        and python_owns_finalization(row)
+        and not has_byok_keys()
+        and eligible_new_source(row, status=status)
+    )
+
+
+def _timestamp(value: Any) -> float | None:
+    return value.timestamp() if isinstance(value, datetime) else None
+
+
+def processed_latencies(finished: Any, arrival: Any, now: float) -> dict[str, float] | None:
+    """Seconds from last speech, and from the later of last speech and server receipt (sync)."""
+    end = _timestamp(finished)
+    if end is None or end > now:
+        return None
+    received = _timestamp(arrival)
+    synced = end if received is None else max(end, received)
+    return {'finished': max(0.0, now - end), 'end_or_sync': max(0.0, now - synced)}
+
+
+def observe_processed(lane_value: str, latencies: Mapping[str, float] | None) -> None:
+    """Call once per conversation, after the commit that made its first usable summary durable."""
+    for basis, seconds in (latencies or {}).items():
+        PROCESSED_LATENCY.labels(lane_value, basis).observe(seconds)
 
 
 def lane(row: Row) -> str:
@@ -577,6 +818,23 @@ def lane(row: Row) -> str:
     return 'live' if not service or service == 'backend' else 'unknown'
 
 
+def report_go_commit(uid: str, conversation_id: str, receipt: Row | None, transaction: Any) -> None:
+    """Only the successful transaction knows the server commit time. A lost observation leaves a gap."""
+    session_id = batch_rollout.SUMMARY_COHORT.get()
+    if not session_id or not receipt or not receipt.get('present'):
+        return
+    committed = getattr(transaction, 'commit_time', None)
+    outcome = 'unmatched'
+    if isinstance(committed, datetime) and committed.tzinfo is not None:
+        try:
+            if go_session.record_summary_delivery(uid, session_id, conversation_id, committed):
+                outcome = 'recorded'
+        except Exception:
+            # Never retry provider work or fail a successful conversation commit for telemetry.
+            outcome = 'error'
+    batch_rollout.observe_summary_callback(outcome)
+
+
 def emit(receipt: Row | None) -> None:
     if receipt is None:
         return
@@ -584,7 +842,30 @@ def emit(receipt: Row | None) -> None:
     if receipt['present'] and receipt['latency'] is not None:
         LATENCY.labels(receipt['lane']).observe(receipt['latency'])
     if receipt['present'] and receipt.get('closed_latency') is not None:
-        CLOSED_LATENCY.labels(receipt['lane']).observe(receipt['closed_latency'])
+        CLOSED_LATENCY.labels(receipt['lane'], 'python', receipt['population']).observe(receipt['closed_latency'])
+    if receipt['present'] and receipt.get('go_batch_latency') is not None:
+        CLOSED_LATENCY.labels(receipt['lane'], 'go', 'batch_session').observe(receipt['go_batch_latency'])
+    if receipt.get('batch_rollout_closed') is not None:
+        batch_rollout.observe_closed_to_summary(*receipt['batch_rollout_closed'])
+    if receipt.get('batch_rollout_session_ok') is not None:
+        batch_rollout.observe_session(receipt['batch_rollout_session_ok'], 'ok')
+    if receipt['present']:
+        observe_processed(receipt['lane'], receipt.get('processed'))
+        if receipt.get('ambient_seconds') is not None:
+            ambient_metrics.END_TO_SUMMARY.observe(receipt['ambient_seconds'])
+    elif receipt.get('unsummarized'):
+        SETTLED_UNSUMMARIZED.labels(receipt['lane'], receipt['unsummarized']).inc()
+
+
+def drop_summary_memo(uid: str) -> None:
+    """Forget a request-scoped summary read after its transaction commits.
+
+    Importing the memo cache registers Prometheus series. Conversation imports
+    stay free of that until a summary write has actually committed.
+    """
+    from database.fsr_read_cache import forget_request_reads
+
+    forget_request_reads(uid)
 
 
 def emit_result(
@@ -592,7 +873,7 @@ def emit_result(
     changed: bool,
     receipt: Row | None,
     outcome: str | None,
-    invalidate: Callable[[str], None],
+    invalidate: Callable[[str], None] = drop_summary_memo,
     persisted: bool = True,
 ) -> None:
     """Preserve post-commit housekeeping and count only committed terminals."""

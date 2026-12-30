@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Callable, Literal
 from prometheus_client import Counter
 
 from config.policy import kill_switch
+from database.firestore_read_origin import carry_read_origin
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.executors import storage_executor
 
@@ -63,7 +64,7 @@ class NativeAudioPrefetch:
         if timeout <= 0:
             raise NativeAudioPending()
         if self.manifest_read is None:
-            self.manifest_read = self.executor.submit(_read_manifest, fetch_audio, item)
+            self.manifest_read = self.executor.submit(carry_read_origin(_read_manifest), fetch_audio, item)
         self.settle('consumed')
         done, _ = wait([self.manifest_read], timeout=min(timeout, PREFETCH_WAIT_SECONDS))
         if not done or (deadline is not None and time.monotonic() >= deadline):
@@ -137,7 +138,7 @@ class ChainPrefetch:
                 return
             self.scouting = True
         try:
-            self.executor.submit(self._scout, cursor, self.depth - ahead)
+            self.executor.submit(carry_read_origin(self._scout), cursor, self.depth - ahead)
         except Exception:
             with self.lock:
                 self.scouting = False
@@ -202,7 +203,7 @@ class ChainPrefetch:
                         return
                     self.links[cursor] = successor
                     if successor not in self.rows:
-                        self.rows[successor] = self.executor.submit(self._load, successor)
+                        self.rows[successor] = self.executor.submit(carry_read_origin(self._load), successor)
                 cursor = successor
         except Exception as error:
             logger.info('event=batch_projection_prefetch outcome=scout_error exception_type=%s', type(error).__name__)

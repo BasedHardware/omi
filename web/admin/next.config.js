@@ -20,6 +20,9 @@ const nextConfig = {
   async headers() {
     // Prevent clickjacking: disallow embedding any page (incl. /login) in a frame.
     // Exception: the proxied Grafana may be framed by the dashboard page itself.
+    const noStoreHeaders = [
+      { key: "Cache-Control", value: "private, no-store" },
+    ];
     return [
       {
         source: "/(.*)?",
@@ -28,6 +31,13 @@ const nextConfig = {
           { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
         ],
       },
+      // Keep authenticated admin and internal API responses out of the browser HTTP disk cache.
+      // Intentionally excludes /api/public/* and /api/grafana/jwks, which set explicit public caching.
+      { source: "/api/omi/:path*", headers: noStoreHeaders },
+      { source: "/api/organizations/:path*", headers: noStoreHeaders },
+      { source: "/api/distributors/:path*", headers: noStoreHeaders },
+      { source: "/api/agent/:path*", headers: noStoreHeaders },
+      { source: "/api/internal/:path*", headers: noStoreHeaders },
     ];
   },
 };

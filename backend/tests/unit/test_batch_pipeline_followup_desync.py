@@ -1,13 +1,15 @@
 """Follow-up desync: per-process discovery offset, bounded backoff, kill switch, slots."""
 
 import asyncio
+import hashlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from config import reliability_experiments
 from config.batch_pipeline import projection_followup_backoff_seconds, projection_followup_slots
-from database.batch_pipeline_store import PROJECTION_FINISH_STATES, projection_page
+from database.batch_pipeline_store import FirestoreStore, PROJECTION_FINISH_STATES, projection_page
 from utils.batch_pipeline import projection_followup
 from utils.batch_pipeline.projection_followup import BACKOFF_BASE_SECONDS, MAX_FOLLOWUPS, ProjectionFollowups
 
@@ -200,7 +202,7 @@ async def test_targeted_wake_bypasses_this_process_backoff(monkeypatch, clock):
     followups.run = AsyncMock(return_value=None)
     await followups.schedule(['r000'], discover=False)
     await asyncio.gather(*list(followups.tasks.values()))
-    followups.run.assert_awaited_once_with('r000')
+    followups.run.assert_awaited_once_with('r000', source='targeted')
 
 
 @pytest.mark.asyncio
@@ -493,3 +495,376 @@ def test_config_matrix_takes_the_bounded_path_or_exactly_the_legacy_path(monkeyp
         assert followups.backoff == {} and followups.wrap_at is None
         if pagination == 'false':
             assert second[0] == 'r000'  # every page is the head, as before
+
+
+INTERVAL_KNOB = 'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS'
+
+
+@pytest.mark.parametrize(
+    ('raw', 'expected'),
+    [(None, 0.0), ('0', 0.0), ('120', 120.0), ('900', 900.0), ('901', 0.0), ('-1', 0.0), ('x', 0.0), ('nan', 0.0)],
+)
+def test_discovery_interval_knob_parsing(monkeypatch, raw, expected):
+    from config.batch_pipeline import projection_followup_discovery_interval_seconds
+
+    if raw is None:
+        monkeypatch.delenv(INTERVAL_KNOB, raising=False)
+    else:
+        monkeypatch.setenv(INTERVAL_KNOB, raw)
+    assert projection_followup_discovery_interval_seconds() == expected
+
+
+def pace_300(monkeypatch, how):
+    """A follow-up read paced at 300 s: by the team's setting, or by rule batch_scan_pace (every account)."""
+    if how == 'setting':
+        monkeypatch.setenv(INTERVAL_KNOB, '300')
+    else:
+        monkeypatch.delenv(INTERVAL_KNOB, raising=False)
+        key = reliability_experiments.BATCH_SCAN_PACE_FLAG_KEY
+        monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: name == key)
+
+
+def _paced_runner(monkeypatch, clock_box):
+    followups, _ = runner(backlog(5), monkeypatch)
+    reads = []
+
+    def candidates(hints=None):
+        reads.append(clock_box[0])
+        return []
+
+    followups.candidates = candidates
+    monkeypatch.setattr(projection_followup, '_monotonic', lambda: clock_box[0])
+    return followups, reads
+
+
+@pytest.mark.asyncio
+async def test_discovery_interval_paces_only_the_periodic_sweep(monkeypatch):
+    monkeypatch.setenv(INTERVAL_KNOB, '120')
+    clock_box = [1000.0]
+    followups, reads = _paced_runner(monkeypatch, clock_box)
+    await followups.schedule()
+    assert reads == [1000.0]
+    clock_box[0] = 1100.0
+    await followups.schedule()  # inside the interval: no discovery read
+    assert reads == [1000.0]
+    clock_box[0] = 1120.0
+    await followups.schedule()
+    assert reads == [1000.0, 1120.0]
+
+
+def _owed_runner(monkeypatch, clock_box, discovered=()):
+    """Paced runner whose discovery read returns ``discovered`` once, and whose attempts wait for a release."""
+    followups, reads = _paced_runner(monkeypatch, clock_box)
+    pages = [list(discovered)]
+
+    def candidates(hints=None):
+        reads.append(clock_box[0])
+        return pages.pop(0) if pages else []
+
+    followups.candidates = candidates
+    started, release = [], asyncio.Event()
+
+    async def run(segment, *, source='discovered'):
+        started.append((segment, source))
+        await release.wait()
+
+    followups.run = run
+    return followups, reads, started, release
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('how', ['setting', 'rule'])
+async def test_the_read_is_paced_at_300_s_by_the_setting_or_by_the_rule(monkeypatch, how):
+    pace_300(monkeypatch, how)
+    clock_box = [1000.0]
+    followups, reads = _paced_runner(monkeypatch, clock_box)
+    await followups.schedule()
+    clock_box[0] = 1299.0
+    await followups.schedule()
+    assert reads == [1000.0]
+    clock_box[0] = 1300.0
+    await followups.schedule()
+    assert reads == [1000.0, 1300.0]
+
+
+@pytest.mark.asyncio
+async def test_the_per_account_rule_does_not_pace_the_read(monkeypatch):
+    monkeypatch.delenv(INTERVAL_KNOB, raising=False)
+    key = reliability_experiments.COMMIT_WAKE_FLAG_KEY
+    monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: name == key)
+    monkeypatch.setattr(reliability_experiments, '_resolver', lambda name, uid: True)
+    clock_box = [1000.0]
+    followups, reads = _paced_runner(monkeypatch, clock_box)
+    await followups.schedule()
+    clock_box[0] = 1001.0
+    await followups.schedule()
+    assert reads == [1000.0, 1001.0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('how', ['setting', 'rule'])
+async def test_a_paced_pass_launches_owed_rows_without_a_discovery_read(monkeypatch, how):
+    pace_300(monkeypatch, how)
+    clock_box = [1000.0]
+    followups, reads, started, release = _owed_runner(monkeypatch, clock_box)
+    await followups.schedule()
+    assert reads == [1000.0]
+    clock_box[0] = 1005.0
+    await followups.schedule(tail=['owed-a', 'owed-b'])  # the walk just wrote these rows
+    await asyncio.sleep(0)
+    assert reads == [1000.0]  # inside the interval: still no read
+    assert started == [('owed-a', 'owed'), ('owed-b', 'owed')] and followups.owed == {}
+    release.set()
+    await asyncio.gather(*list(followups.tasks.values()))
+
+
+@pytest.mark.asyncio
+async def test_without_pacing_owed_rows_still_join_behind_the_discovered_page(monkeypatch):
+    monkeypatch.setenv(INTERVAL_KNOB, '0')
+    clock_box = [1000.0]
+    followups, reads, started, release = _owed_runner(monkeypatch, clock_box, discovered=['found'])
+    await followups.schedule(tail=['owed-a'])
+    await asyncio.sleep(0)
+    assert reads == [1000.0]
+    assert started == [('found', 'discovered'), ('owed-a', 'owed')]
+    release.set()
+    await asyncio.gather(*list(followups.tasks.values()))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('how', ['setting', 'rule'])
+async def test_queued_owed_rows_do_not_postpone_a_due_discovery_read(monkeypatch, how):
+    pace_300(monkeypatch, how)
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
+    clock_box = [1000.0]
+    followups, reads, started, release = _owed_runner(monkeypatch, clock_box)
+    await followups.schedule()
+    clock_box[0] = 1010.0
+    await followups.schedule(tail=['owed-a', 'owed-b', 'owed-c'])  # one slot: two stay queued
+    await asyncio.sleep(0)
+    assert started == [('owed-a', 'owed')] and list(followups.pending) == ['owed-b', 'owed-c']
+    clock_box[0] = 1200.0
+    await followups.schedule()
+    assert reads == [1000.0]  # not due yet, queue untouched
+    clock_box[0] = 1300.0
+    await followups.schedule()
+    assert reads == [1000.0, 1300.0]  # due: the read runs although owed rows are still queued
+    assert list(followups.pending) == ['owed-b', 'owed-c']
+    release.set()
+    for _ in range(4):
+        await asyncio.gather(*list(followups.tasks.values()))
+    assert [segment for segment, _ in started] == ['owed-a', 'owed-b', 'owed-c']
+
+
+@pytest.mark.asyncio
+async def test_queued_discovered_rows_still_postpone_the_next_read(monkeypatch):
+    monkeypatch.setenv(INTERVAL_KNOB, '300')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
+    clock_box = [1000.0]
+    followups, reads, started, release = _owed_runner(monkeypatch, clock_box, discovered=['d1', 'd2', 'd3'])
+    await followups.schedule()
+    await asyncio.sleep(0)
+    assert started == [('d1', 'discovered')] and list(followups.pending) == ['d2', 'd3']
+    clock_box[0] = 1400.0
+    await followups.schedule(tail=['owed-a'])
+    assert reads == [1000.0]  # the earlier page is still queued: no new read, as before
+    assert 'owed-a' in followups.owed
+    release.set()
+    for _ in range(4):
+        await asyncio.gather(*list(followups.tasks.values()))
+
+
+@pytest.mark.asyncio
+async def test_discovery_interval_never_delays_targeted_wakes(monkeypatch):
+    monkeypatch.setenv(INTERVAL_KNOB, '120')
+    clock_box = [1000.0]
+    followups, reads = _paced_runner(monkeypatch, clock_box)
+    started = []
+
+    async def run(segment, *, source):
+        assert source == 'targeted'
+        started.append(segment)
+
+    followups.run = AsyncMock(side_effect=run)
+    await followups.schedule()
+    clock_box[0] = 1001.0
+    await followups.schedule(['wake'], discover=False)
+    await followups.schedule(['wake2'])
+    await asyncio.gather(*list(followups.tasks.values()))
+    assert started == ['wake', 'wake2']
+    assert reads == [1000.0]
+
+
+@pytest.mark.asyncio
+async def test_discovery_interval_zero_keeps_every_pass(monkeypatch):
+    monkeypatch.setenv(INTERVAL_KNOB, '0')
+    clock_box = [1000.0]
+    followups, reads = _paced_runner(monkeypatch, clock_box)
+    for step in range(3):
+        clock_box[0] = 1000.0 + step
+        await followups.schedule()
+    assert reads == [1000.0, 1001.0, 1002.0]
+
+
+@pytest.mark.asyncio
+async def test_targeted_wake_to_start_latency_is_observed_at_attempt_entry(monkeypatch):
+    clock_box = [500.0]
+    followups, _ = _paced_runner(monkeypatch, clock_box)
+    observed = []
+    monkeypatch.setattr(projection_followup.TARGETED_START_SECONDS, 'observe', observed.append)
+    shared = asyncio.Semaphore(1)
+    followups.projector.outbox_followup_slots = shared
+    entered = []
+
+    async def attempt(segment, *, track_backoff, source):
+        assert source == 'targeted'
+        entered.append(segment)
+
+    followups.run_attempt = attempt
+    await shared.acquire()  # the shared effect budget is busy
+    await followups.schedule(['waits'], discover=False)
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert observed == [] and entered == []  # launched, but still waiting for the shared slot
+    clock_box[0] = 507.0
+    shared.release()
+    await asyncio.gather(*list(followups.tasks.values()))
+    assert entered == ['waits']
+    assert observed == [7.0]
+    assert followups.wake_marks == {}
+
+
+@pytest.mark.asyncio
+async def test_targeted_wake_cancelled_before_entry_is_not_counted(monkeypatch):
+    clock_box = [500.0]
+    followups, _ = _paced_runner(monkeypatch, clock_box)
+    observed = []
+    monkeypatch.setattr(projection_followup.TARGETED_START_SECONDS, 'observe', observed.append)
+    shared = asyncio.Semaphore(0)
+    followups.projector.outbox_followup_slots = shared
+    followups.run_attempt = AsyncMock()
+    await followups.schedule(['gone'], discover=False)
+    task = followups.tasks['gone']
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0)
+    assert observed == []
+    assert followups.wake_marks == {}
+
+
+@pytest.mark.asyncio
+async def test_duplicate_queue_entry_keeps_the_first_wake_until_attempt_entry(monkeypatch):
+    clock_box = [500.0]
+    followups, _ = _paced_runner(monkeypatch, clock_box)
+    observed = []
+    monkeypatch.setattr(projection_followup.TARGETED_START_SECONDS, 'observe', observed.append)
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
+    shared = asyncio.Semaphore(1)
+    followups.projector.outbox_followup_slots = shared
+    entered = []
+    release_busy = asyncio.Event()
+
+    async def attempt(segment, *, track_backoff, source):
+        assert source == 'targeted'
+        entered.append(segment)
+        if segment == 'busy':
+            await release_busy.wait()
+
+    followups.run_attempt = attempt
+    await followups.schedule(['busy'], discover=False)  # occupies the only local slot
+    await asyncio.sleep(0)
+    await followups.schedule(['dup'], discover=False)  # wake at t=500, queued in targeted_pending
+    await followups.schedule(['dup'])  # the same segment again, via priority with discovery on
+    assert entered == ['busy']  # 'busy' holds the local slot and the only shared permit
+    hog = asyncio.ensure_future(shared.acquire())  # another shared-budget user queues first
+    await asyncio.sleep(0)
+    clock_box[0] = 504.0
+    release_busy.set()
+    await asyncio.wait_for(followups.tasks['busy'], 5)
+    await asyncio.wait_for(hog, 5)  # the freed permit goes to the hog, so 'dup' must wait for it
+    assert 'dup' in followups.tasks and 'dup' in followups.pending  # launched from targeted, still queued
+    # A freed local slot lets the ordinary queue reach its duplicate copy of 'dup'
+    # while the running copy still waits for the shared slot.
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '2')
+    followups.launch()
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert 'dup' in followups.tasks and 'dup' not in entered
+    assert 'dup' in followups.wake_marks
+    clock_box[0] = 509.0
+    shared.release()
+    await asyncio.wait_for(asyncio.gather(*list(followups.tasks.values())), 5)
+    assert entered.count('dup') == 1
+    # 'busy' started at once (0 s); 'dup' has one sample, from its first wake through the shared-slot wait.
+    assert observed == [0.0, 9.0]
+    assert followups.wake_marks == {}
+
+
+class KeyedQuery(ResultQuery):
+    """Also serves the key-ordered random-row read, and refuses it when ``broken``."""
+
+    broken = False
+
+    def where(self, field, op, values):
+        self.by_key = None
+        return super().where(field, op, values)
+
+    def start_at(self, cursor):
+        if set(cursor) != {'__name__'}:
+            return super().start_at(cursor)
+        self.by_key = cursor['__name__']
+        return self
+
+    def stream(self):
+        if self.by_key is None:
+            return super().stream()
+        if self.broken:
+            raise RuntimeError('index')
+        keys = sorted(
+            key for key, row in self.rows.items() if row['projection_state'] in self.states and key >= self.by_key
+        )
+        return [SimpleNamespace(id=key, to_dict=lambda key=key: dict(self.rows[key])) for key in keys[: self.size]]
+
+
+def firestore_runner(rows, monkeypatch, *, now):
+    followups, _ = runner(rows, monkeypatch, fraction=0.5, now=now)
+    query = KeyedQuery(rows)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    followups.discovery.store = FirestoreStore('batch_pipeline_dev', firestore_client=query)
+    return followups, query
+
+
+def test_short_lived_processes_reach_a_burst_day_as_often_as_a_quiet_one(monkeypatch):
+    """Prod 2026-12-22: 256k open rows from one day, ~10k from the others, ~320 rows read per process life.
+    Rows of the burst day got a twentieth of the attempts, so finished uploads there never closed."""
+    day, rows, bursts = 86400.0, {}, set()
+    for d in range(20):
+        for i in range(2000 if d == 10 else 80):
+            key = hashlib.sha256(f'{d}-{i}'.encode()).hexdigest()
+            rows[key] = {'projection_state': 'persisted', 'committed_at': (d + i / 2000) * day}
+            if d == 10:
+                bursts.add(key)
+    keys = iter(hashlib.sha256(f'process-{n}'.encode()).hexdigest() for n in range(1000))
+    monkeypatch.setattr('database.batch_pipeline_projection_followup_clock.secrets.token_hex', lambda _: next(keys))
+    seen = []
+    for _ in range(200):
+        followups, _ = firestore_runner(rows, monkeypatch, now=20 * day)
+        seen.extend(followups.discovered())  # One page, then the process is replaced.
+    burst = sum(key in bursts for key in seen) / len(bursts)
+    quiet = sum(key not in bursts for key in seen) / (len(rows) - len(bursts))
+    assert burst > quiet / 2, (burst, quiet)
+    assert len(bursts & set(seen)) > 0.9 * len(bursts)
+
+
+def test_no_row_past_the_random_key_keeps_the_time_offset(monkeypatch):
+    followups, _ = firestore_runner(backlog(250), monkeypatch, now=1250.0)
+    monkeypatch.setattr('database.batch_pipeline_projection_followup_clock.secrets.token_hex', lambda _: 'z' * 64)
+    assert followups.discovered()[0] == 'r125'
+
+
+def test_failed_random_row_read_starts_at_the_head(monkeypatch):
+    followups, query = firestore_runner(backlog(10), monkeypatch, now=1010.0)
+    query.broken = True
+    assert followups.discovered()[0] == 'r000'

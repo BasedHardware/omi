@@ -35,6 +35,7 @@ func TestConfigRefusesInvalidSettingsWithoutEchoingInputs(t *testing.T) {
 		{"remote database URL defaults to TLS downgrade", "DATABASE_URL", "postgres://workerd:synthetic@db.example.test/queue"},
 		{"empty Firestore project", "FIRESTORE_PROJECT", ""},
 		{"malformed Firestore project", "FIRESTORE_PROJECT", "projects/demo-workerd"},
+		{"malformed Firestore database ID", "FIRESTORE_DATABASE_ID", "databases/omi-us-east"},
 		{"empty encryption secret", "ENCRYPTION_SECRET", ""},
 		{"short encryption secret", "ENCRYPTION_SECRET", "short-sensitive-secret"},
 		{"zero health port", "HEALTH_PORT", "0"},
@@ -112,5 +113,155 @@ func TestConfigAllowsTLSDisabledOnlyForLoopback(t *testing.T) {
 				t.Fatalf("loopback database URL should allow disabled TLS: %v", err)
 			}
 		})
+	}
+}
+
+func TestEraseConfigPinsTheAuthoritativeFirestorePlane(t *testing.T) {
+	t.Parallel()
+	env := fixtureEnv()
+	env["ERASE_PORT"] = "9443"
+	env["ERASE_AUDIENCE"] = "synthetic-worker"
+	env["ERASE_CALLER_SUBJECT"] = "123456"
+	env["ERASE_TLS_CERT"] = "/dev/null"
+	env["ERASE_TLS_KEY"] = "/dev/null"
+	env["ERASE_FIRESTORE_PROJECT"] = "demo-marker-data"
+	for _, db := range []string{"staging", "(default)"} {
+		env["ERASE_FIRESTORE_DATABASE"] = db
+		cfg, err := readConfig(envLookup(env), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.erase.markerProject == cfg.firestoreProject ||
+			cfg.erase.markerProject != "demo-marker-data" || cfg.erase.markerDatabase != db {
+			t.Fatal("erase listener did not pin the authoritative marker database")
+		}
+	}
+	for _, db := range []string{"", "databases/staging"} {
+		env["ERASE_FIRESTORE_DATABASE"] = db
+		if _, err := readConfig(envLookup(env), false); err == nil {
+			t.Fatal("erase listener started without a valid explicit marker database")
+		}
+	}
+	env["ERASE_FIRESTORE_PROJECT"] = "based-hardware"
+	env["ERASE_FIRESTORE_DATABASE"] = "omi-uc1"
+	if _, err := readConfig(envLookup(env), false); err != nil {
+		t.Fatalf("prod erase listener rejected omi-uc1: %v", err)
+	}
+	for _, db := range []string{"(default)", "omi-uc-1"} {
+		env["ERASE_FIRESTORE_DATABASE"] = db
+		if _, err := readConfig(envLookup(env), false); err == nil {
+			t.Fatalf("prod erase listener accepted unlisted database %q", db)
+		}
+	}
+	env["ERASE_FIRESTORE_DATABASE"] = "staging"
+	delete(env, "ERASE_FIRESTORE_PROJECT")
+	if _, err := readConfig(envLookup(env), false); err == nil {
+		t.Fatal("erase listener started without a valid explicit marker project")
+	}
+}
+
+func TestConfigSelectsOnlyAListedProductionFirestoreDatabase(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, project, input, emulator, want string
+		ok                                   bool
+	}{
+		{"unset production database", "based-hardware", "", "", "", false},
+		{"explicit production default", "based-hardware", " (default) ", "", "", false},
+		{"listed database in production", "based-hardware", "omi-uc1", "", "omi-uc1", true},
+		{"listed database outside production", "based-hardware-dev", "omi-uc1", "", "", false},
+		{"unlisted database in production", "based-hardware", "omi-uc2", "", "", false},
+		{"staging database", "based-hardware-dev", "staging", "", "", false},
+		{"dev default", "based-hardware-dev", "(default)", "", "", true},
+		{"emulated production project default", "based-hardware", "", "127.0.0.1:8081", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := fixtureEnv()
+			env["FIRESTORE_PROJECT"] = tc.project
+			if tc.emulator != "" {
+				env["FIRESTORE_EMULATOR_HOST"] = tc.emulator
+			}
+			if tc.input != "" {
+				env["FIRESTORE_DATABASE_ID"] = tc.input
+			}
+			cfg, err := readConfig(envLookup(env), false)
+			if !tc.ok {
+				if err == nil || !strings.Contains(err.Error(), "FIRESTORE_DATABASE_ID") {
+					t.Fatalf("expected a refusal naming FIRESTORE_DATABASE_ID, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.firestoreDatabase != tc.want {
+				t.Fatalf("firestoreDatabase = %q, want %q", cfg.firestoreDatabase, tc.want)
+			}
+		})
+	}
+}
+
+func TestPostFenceStallCannotBeSetOutsideTheDevProject(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, project, value string
+		set                  bool
+		want                 time.Duration
+		ok                   bool
+	}{
+		{"unset in production", "based-hardware", "", false, 0, true},
+		{"set in production", "based-hardware", "30s", true, 0, false},
+		{"set empty in production", "based-hardware", "", true, 0, false},
+		{"set in another project", "based-hardware-staging", "30s", true, 0, false},
+		{"set in dev", "based-hardware-dev", "40s", true, 40 * time.Second, true},
+		{"zero in dev", "based-hardware-dev", "0s", true, 0, false},
+		{"over five minutes in dev", "based-hardware-dev", "6m", true, 0, false},
+		{"not a duration in dev", "based-hardware-dev", "soon", true, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := fixtureEnv()
+			env["FIRESTORE_PROJECT"] = tc.project
+			if tc.project == "based-hardware" {
+				env["FIRESTORE_DATABASE_ID"] = "omi-uc1"
+			}
+			if tc.set {
+				env["GO_BATCH_FAULT_POST_FENCE_STALL"] = tc.value
+			}
+			cfg, err := readConfig(envLookup(env), false)
+			if !tc.ok {
+				if err == nil || !strings.Contains(err.Error(), "GO_BATCH_FAULT_POST_FENCE_STALL") {
+					t.Fatalf("expected a startup refusal naming the fault, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.postFenceStall != tc.want {
+				t.Fatalf("postFenceStall = %v, want %v", cfg.postFenceStall, tc.want)
+			}
+		})
+	}
+}
+
+func TestRecordingKillSwitches(t *testing.T) {
+	for _, tc := range []struct {
+		shadow, coldline   string
+		observe, copyAudio bool
+	}{
+		{"", "", true, true},
+		{"unknown", "unknown", true, true},
+		{"false", "on", false, true},
+		{"on", "0", true, false},
+	} {
+		env := fixtureEnv()
+		env["GO_RECORDING_SHADOW"] = tc.shadow
+		env["GO_ALLOWANCE_COLDLINE_COPY_ENABLED"] = tc.coldline
+		cfg, err := readConfig(envLookup(env), false)
+		if err != nil || cfg.recordingShadow != tc.observe || cfg.allowanceColdline != tc.copyAudio {
+			t.Fatalf("switches %+v: observe=%t copy=%t err=%v", tc, cfg.recordingShadow, cfg.allowanceColdline, err)
+		}
 	}
 }

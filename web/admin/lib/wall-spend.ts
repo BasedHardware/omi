@@ -1,11 +1,10 @@
 /**
  * Omi TV reader for the settled spend table (`omi_finops.spend_daily`, producer
- * PR1 #24872). Shadow only: nothing here is served on the board until the table
- * is populated and the 2026-11-04 parity check passes (all-in $3,549.21).
+ * PR1 #24872).
  *
- * Row contract (from the Firestore and margin lead, 2026-11-07): one row per
- * (date, line, source, status). `basis_class` is variable, fixed or excluded.
- * A missing row means unavailable, never $0, so callers must check coverage.
+ * Row contract: one row per (date, line, source, status). `basis_class` is
+ * variable, fixed, memo, or crosscheck. A missing row means unavailable, never
+ * $0, so callers must check coverage.
  *
  * Two bases, never mixed. `in_all_in` marks the all-in total's rows;
  * `in_margin_basis` marks the rows the margin basis counts. The producer writes
@@ -19,10 +18,6 @@
 export const SPEND_TABLE = "based-hardware.omi_finops.spend_daily";
 export const SPEND_SKU_TABLE = "based-hardware.omi_finops.spend_daily_gcp_sku";
 export const PAYING_TABLE = "based-hardware.omi_finops.plan_revenue_daily";
-
-/** Parity anchor from the producer contract: the all-in total on this day. */
-export const PARITY_DAY = "2026-11-04";
-export const PARITY_ALL_IN_USD = 3549.21;
 
 /** The contract's month factor (same as the margin: 30.44 days). */
 export const DAYS_PER_MONTH = 30.44;
@@ -132,15 +127,17 @@ export function sonioxSpendByDay(days: SpendDay[]): Record<string, number> {
   return out;
 }
 
-/** Parity: the all-in total for the anchor day against the producer's contract
- * value ($3,549.21). Returns the difference, or null when the anchor day is
- * absent (a gap, not a pass). The producer's own gate allows ±$2 all-in (±$1
- * per component), so the consumer decides the tolerance rather than assuming
- * exact-to-the-cent. */
-export function parityDelta(days: SpendDay[]): number | null {
-  const anchor = days.find((d) => d.day === PARITY_DAY);
+/** Parity: the all-in total for an anchor day against a caller-supplied
+ * expected contract value. Returns the difference, or null when the anchor day
+ * is absent (a gap, not a pass). */
+export function parityDelta(
+  days: SpendDay[],
+  anchorDay: string,
+  expectedAllInUsd: number
+): number | null {
+  const anchor = days.find((d) => d.day === anchorDay);
   if (!anchor || anchor.allInUsd == null) return null;
-  return Math.round((anchor.allInUsd - PARITY_ALL_IN_USD) * 100) / 100;
+  return Math.round((anchor.allInUsd - expectedAllInUsd) * 100) / 100;
 }
 
 /** Listen $ per audio-hour over a window: STT variable cost ÷ wire audio hours.

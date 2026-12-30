@@ -1,27 +1,14 @@
 part of 'analytics_manager.dart';
 
 extension AnalyticsFlagReader on AnalyticsManager {
-  /// Synchronous reads use the same settled-identity fence as async flag reads.
-  bool refactorClientsEnabled(String key) {
-    final adapter = AnalyticsManager._adapter;
-    if (adapter == null ||
-        !adapter.isInitialized ||
-        !AnalyticsManager._trackingEnabled ||
-        AnalyticsManager._settledDistinctId == null ||
-        adapter is! AnalyticsBooleanFlagAdapter) {
-      return false;
-    }
-    final epoch = AnalyticsManager._identityEpoch;
-    final identity = AnalyticsManager._settledDistinctId;
-    try {
-      final enabled = (adapter as AnalyticsBooleanFlagAdapter).isBooleanFeatureEnabledCached(key);
-      return enabled &&
-          epoch == AnalyticsManager._identityEpoch &&
-          identical(identity, AnalyticsManager._settledDistinctId) &&
-          AnalyticsManager._trackingEnabled;
-    } catch (_) {
-      return false;
-    }
+  static final _refreshRevision = ValueNotifier<int>(0);
+  Listenable get featureFlagRefreshes => _refreshRevision;
+
+  // Every reload replaces the entire snapshot, even when a caller asks for just one key.
+  Future<bool> _reloadFlags(AnalyticsFeatureFlagAdapter adapter) async {
+    final refreshed = await adapter.reloadFeatureFlags();
+    if (refreshed && identical(adapter, AnalyticsManager._adapter)) _refreshRevision.value++;
+    return refreshed;
   }
 
   /// One fenced read per flag value: no adapter/identity, tracking off or an identity switch mid-read → null.

@@ -1,5 +1,6 @@
 """Speaker tag prompts ("Was this you?" / "Who is this?") and voice-profile preferences."""
 
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 import base64
 import hashlib
@@ -8,6 +9,7 @@ import logging
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import Response
 
+from database.conversation_markers import deleted_ids, marker_ids
 from database import owner_confirmation as owner_confirmation_db
 from database import conversations as conversations_db
 from database import voice_profiles as voice_profiles_db
@@ -22,8 +24,11 @@ from models.speaker_tag_prompts import (
     VoiceProfileSettings,
     VoiceProfileSettingsUpdate,
 )
+from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.log_sanitizer import sanitize
+from utils.observability.speaker_edits import observe_edit
 from utils.other import endpoints as auth
+from utils.other.firestore_contention import is_contention
 from utils.speaker_tag_prompts import service
 from utils.speaker_tag_prompts.clips import (
     CLIP_SAMPLE_RATE,
@@ -65,7 +70,10 @@ def dismiss_speaker_tag_prompts(uid: str = Depends(auth.get_current_user_uid)):
 
 
 @router.post(
-    '/v1/speaker-tag-prompts/answer', tags=['speaker-tag-prompts'], response_model=SpeakerTagPromptAnswerResponse
+    '/v1/speaker-tag-prompts/answer',
+    tags=['speaker-tag-prompts'],
+    response_model=SpeakerTagPromptAnswerResponse,
+    dependencies=[Depends(observe_edit)],
 )
 def answer_speaker_tag_prompt(
     data: SpeakerTagPromptAnswerRequest,
@@ -85,6 +93,8 @@ def answer_speaker_tag_prompt(
     except PermissionError as error:
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.') from error
     except ValueError as error:
+        if is_contention(error):
+            raise  # A lost write race answers 503. On a 409 the app hides the card.
         # Stored-document decode failures (JSON, hex, unicode, pydantic) are ValueErrors too.
         logger.warning('speaker tag prompt answer rejected uid=%s: %s', uid, sanitize(str(error)))
         raise HTTPException(status_code=409, detail='Speaker tag prompt answer could not be applied') from error
@@ -103,10 +113,14 @@ def get_speaker_tag_prompt_clip(
     if end <= start or end - start > MAX_CLIP_REQUEST_SECONDS:
         raise HTTPException(status_code=400, detail='Clip must be at most 12 seconds')
     conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if not conversation or conversation.get('deleted'):
+    if not conversation or conversation.get('deleted') or is_relevance_discarded(conversation):
         raise HTTPException(status_code=404, detail='Conversation not found')
     if conversation.get('is_locked'):
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
+    markers = marker_ids(conversation_id, conversation.get('id'))
+    if deleted_ids(uid, markers):
+        raise HTTPException(status_code=404, detail='Conversation not found')
+    history_gate.require_readable(uid, conversation)
     binding = None
     if prompt_id is not None or evidence_id is not None:
         try:
@@ -125,6 +139,9 @@ def get_speaker_tag_prompt_clip(
     pcm = service.verified_clip_pcm(uid, conversation, start, end, expected, pcm)
     if not pcm:
         raise HTTPException(status_code=404, detail='No matching speech stored for this part of the conversation')
+    # Cutting the sound takes a while. A conversation deleted meanwhile gives none.
+    if deleted_ids(uid, markers):
+        raise HTTPException(status_code=404, detail='Conversation not found')
     if binding is not None:
         try:
             owner_confirmation_db.record(

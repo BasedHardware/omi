@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from config.conversations_v3 import boundary_seconds
+from config.conversations_v3 import boundary_seconds, max_window_seconds
 from utils.conversations.summary_selection import render_sections_markdown, select_primary_summary
 from utils.conversations.v3 import context, outline
 
@@ -25,6 +25,29 @@ def test_boundary_settings(monkeypatch, gap, lock, expected):
     monkeypatch.setenv('CONVERSATIONS_V3_LOCK_SECONDS', lock)
     assert boundary_seconds(cohesion=True) == expected
     assert boundary_seconds(cohesion=False) == (300, 300)
+
+
+@pytest.mark.parametrize(
+    'value,expected',
+    [
+        (None, 10800),
+        ('  OFF ', 0),
+        ('0', 0),
+        ('120', 120),
+        ('7200', 7200),
+        ('119', 10800),
+        ('10801', 10800),
+        ('-1', 10800),
+        ('invalid', 10800),
+    ],
+)
+def test_window_cap_setting(monkeypatch, value, expected):
+    key = 'CONVERSATIONS_V3_MAX_WINDOW_SECONDS'
+    if value is None:
+        monkeypatch.delenv(key, raising=False)
+    else:
+        monkeypatch.setenv(key, value)
+    assert max_window_seconds() == expected
 
 
 def test_gap_and_lock_deadlines_are_independent():
@@ -125,7 +148,9 @@ def test_locked_refinement_keeps_earliest_id_notes_and_single_copy_of_audio():
     assert rebuilt['recording_pieces'] == merged['recording_pieces']
 
 
-@pytest.mark.parametrize('field', ['manual_end', 'v3_open_locked', 'v3_unlocked', 'v3_process_pending'])
+@pytest.mark.parametrize(
+    'field', ['manual_end', 'v3_open_locked', 'v3_unlocked', 'v3_process_pending', 'v3_quiet_repair']
+)
 def test_locked_refinement_respects_finalization_barriers(field):
     from utils.conversations.v3 import refinement
 
@@ -178,7 +203,8 @@ def test_locked_refinement_refuses_a_downgrade_after_source_protection_changes()
     assert refinement.candidate([window], existing, recordings) is None
 
 
-def test_outline_prompt_uses_configured_silence_threshold():
+def test_outline_prompt_uses_configured_silence_threshold(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')  # hard topic boundaries at the default gap
     window, _, recordings = _locked_pair()
     group = {
         'lines': window['lines'],
@@ -307,3 +333,19 @@ def test_locked_refinement_does_not_move_note_claim_targets(card):
     existing[card]['structured']['note_claims'] = [{'target': '/sections/0/body_markdown'}]
 
     assert refinement.candidate([window], existing, recordings) is None
+
+
+def test_refinement_with_independent_claims_preserves_later_original():
+    from config.record_wal_duplicate import PROJECTED_ORIGINAL_IDS_FIELD
+    from utils.conversations.v3 import refinement
+
+    window, cards, recordings = _locked_pair()
+    first = recordings['r']
+    recordings['second'] = dict(first, id='second', claims=[first['claims'].pop()])
+    window['lines'][1]['conversation_id'] = 'second'
+    later = cards['late']
+    later['v3_recording_ids'] = ['second']
+    later['recording_pieces'][0]['recording_id'] = 'second'
+    assert refinement.candidate([window], cards, recordings)[1]['_v3_absorbed'] == ['late']
+    later[PROJECTED_ORIGINAL_IDS_FIELD] = ['bp_wh_' + 'a' * 64]
+    assert refinement.candidate([window], cards, recordings) is None

@@ -1,5 +1,8 @@
 'use client';
 
+import { useCheckoutCode } from '@/components/settings/useCheckoutCode';
+import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
+
 import * as Dialog from '@radix-ui/react-dialog';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Check, Crown, CreditCard, Loader2, AlertCircle } from 'lucide-react';
@@ -7,7 +10,6 @@ import { cn } from '@/lib/utils';
 import { useState, useEffect, useRef } from 'react';
 import {
   getAvailablePlans,
-  createCheckoutSession,
   upgradeSubscription,
   cancelSubscription,
   getCustomerPortal,
@@ -18,7 +20,12 @@ import type {
   PricingOption,
   AvailablePlansResponse,
 } from '@/types/user';
-import { decodePlan, planDisplayName, planGrantsPaidCapability } from '@/types/user';
+import {
+  decodePlan,
+  hasRecurringStripeSubscription,
+  planDisplayName,
+  planGrantsPaidCapability,
+} from '@/types/user';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { TranscriptionUsageMeter } from './TranscriptionUsageMeter';
 import { DEFAULT_PLAN_FEATURES } from '@/lib/planFeatures';
@@ -31,15 +38,19 @@ import {
 } from '@/lib/cancelPending';
 import {
   trackPaywallOpened,
+  trackCheckoutOpened,
   trackUpgradePlanSelected,
   trackUpgradeSucceeded,
 } from '@/lib/analytics/subscriptionFunnel';
+
+const PLAY_SUBSCRIPTIONS_URL =
+  'https://play.google.com/store/account/subscriptions?sku=omi_pro&package=com.friend.ios';
 
 interface PlansSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   subscription: UserSubscription | null;
-  onSubscriptionUpdate: () => void;
+  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
   cachedPlans?: PricingOption[] | null;
 }
 
@@ -64,6 +75,8 @@ export function PlansSheet({
     ? subscription.plan_identity ?? decodePlan(subscription.plan)
     : null;
   const isPaid = planIdentity ? planGrantsPaidCapability(planIdentity) : false;
+  const hasStripeSubscription = hasRecurringStripeSubscription(subscription);
+  const checkout = useCheckoutCode(isLoading);
   const currentPlanName = planIdentity
     ? planDisplayName(planIdentity)
     : 'Plan unavailable';
@@ -175,10 +188,10 @@ export function PlansSheet({
 
       const tier = option?.plan_id ?? 'unknown';
       const interval = option?.interval ?? option?.title ?? 'unknown';
-      trackUpgradePlanSelected(tier, interval, 'web_plans');
 
-      // If already subscribed and selecting a different plan, use upgrade endpoint
-      if (isPaid && !isCanceling_ && !isCurrentPlan) {
+      trackUpgradePlanSelected(tier, interval, 'web_plans');
+      // If already subscribed on a recurring Stripe subscription and selecting a different plan, use upgrade endpoint
+      if (isPaid && hasStripeSubscription && !isCanceling_ && !isCurrentPlan) {
         purchaseRoute = 'upgrade';
         const result = await upgradeSubscription(priceId);
         if (result?.status === 'success' || result?.scheduled_start) {
@@ -191,12 +204,16 @@ export function PlansSheet({
       } else {
         // New subscription or reactivation
         purchaseRoute = 'checkout';
-        const result = await createCheckoutSession(priceId);
+        const result = await checkout.startCheckout(priceId);
         if (result?.url) {
           // Stripe Checkout opens in a new tab. The parent page never sees the
           // cancel URL Stripe returns to, so Upgrade Cancelled is not emitted
           // here. trackUpgradeCancelled exists for a client that can observe it.
-          window.open(result.url, '_blank');
+          if (!openCheckoutWindow(result.url)) {
+            setError(CHECKOUT_POPUP_BLOCKED);
+            return;
+          }
+          trackCheckoutOpened(tier, interval, 'web_plans');
           onOpenChange(false);
           // Listen for window focus to refresh subscription
           const handleFocus = () => {
@@ -248,11 +265,13 @@ export function PlansSheet({
     setIsCanceling(true);
     try {
       const result = await cancelSubscription();
-      if (result?.status === 'success' || result?.cancel_at_period_end) {
-        onSubscriptionUpdate();
+      // The endpoint answers a recorded cancellation with status "ok".
+      if (result?.status === 'ok') {
+        onSubscriptionUpdate(true);
         setShowCancelConfirm(false);
         onOpenChange(false);
       } else {
+        if (result?.status === 'conflict') onSubscriptionUpdate();
         setError(result?.message || 'Failed to cancel subscription');
       }
     } catch (err) {
@@ -292,6 +311,9 @@ export function PlansSheet({
                   initial={{ opacity: 0, scale: 0.95, y: 10 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.95, y: 10 }}
+                  transformTemplate={(_, transform) =>
+                    `translate(-50%, -50%) ${transform}`
+                  }
                   transition={{ duration: 0.15, ease: 'easeOut' }}
                   className={cn(
                     'fixed left-1/2 top-1/2 z-[101] -translate-x-1/2 -translate-y-1/2',
@@ -334,7 +356,11 @@ export function PlansSheet({
                                   currentPlanName,
                                   formatDate(subscription.current_period_end),
                                 )
-                              : `Renews ${formatDate(subscription.current_period_end)}`}
+                              : hasStripeSubscription
+                              ? `Renews ${formatDate(subscription.current_period_end)}`
+                              : `Active until ${formatDate(
+                                  subscription.current_period_end,
+                                )}`}
                           </p>
                         ) : null}
                       </div>
@@ -343,7 +369,25 @@ export function PlansSheet({
 
                   {/* Content */}
                   <div className="space-y-6 p-6">
-                    {isUnknownPlan ? (
+                    {isPaid && subscription?.provider === 'play' ? (
+                      <div
+                        className="space-y-4 py-4 text-center"
+                        data-testid="plans-play-managed"
+                      >
+                        <p className="text-sm text-text-secondary">
+                          Your Omi Pro is billed by Google Play. Manage or cancel it in
+                          Google Play on your Android device.
+                        </p>
+                        <a
+                          href={PLAY_SUBSCRIPTIONS_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-white py-3 text-sm font-medium text-black"
+                        >
+                          Manage in Google Play
+                        </a>
+                      </div>
+                    ) : isUnknownPlan ? (
                       <div className="py-8 text-center">
                         <p className="text-sm text-text-secondary">
                           This account uses a plan that this version of Omi does not
@@ -434,6 +478,8 @@ export function PlansSheet({
                           </ul>
                         </div>
 
+                        {!hasStripeSubscription && !isCanceling_ && checkout.field}
+
                         {/* Error Message */}
                         {error && (
                           <div className="flex items-center gap-2 rounded-lg bg-error/10 p-3">
@@ -467,8 +513,10 @@ export function PlansSheet({
                           ) : isPaid ? (
                             selectedOption?.is_active ? (
                               'Current Plan'
-                            ) : (
+                            ) : hasStripeSubscription ? (
                               'Change Plan'
+                            ) : (
+                              'Continue to Payment'
                             )
                           ) : (
                             'Continue to Payment'
@@ -487,7 +535,7 @@ export function PlansSheet({
                         )}
 
                         {/* Secondary Actions */}
-                        {isPaid && (
+                        {isPaid && hasStripeSubscription && (
                           <div className="space-y-3 border-t border-bg-tertiary pt-4">
                             <button
                               onClick={handleManagePayment}

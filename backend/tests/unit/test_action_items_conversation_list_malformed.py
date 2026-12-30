@@ -13,9 +13,9 @@ import importlib.util
 import os
 import sys
 import types
-from unittest.mock import MagicMock, patch
 
 import pytest
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
@@ -113,17 +113,15 @@ finally:
         sys.modules.pop('python_multipart', None)
 
 
+@pytest.fixture(autouse=True)
+def _visible_sources(monkeypatch):
+    # The import finder above replaces every utility with a mock.
+    monkeypatch.setattr(ai_mod, 'removed_action_item_sources', lambda uid, ids: set())
+    monkeypatch.setattr(ai_mod, 'visible_action_items', lambda uid, rows, **kwargs: rows)
+
+
 def _valid(aid, completed=False):
     return {'id': aid, 'description': 'do a thing', 'completed': completed}
-
-
-@pytest.fixture(autouse=True)
-def untracked_list_version():
-    # This fixture stubs all utils modules. An unconfigured MagicMock would
-    # look like a 304 response and bypass the source-validation path under test.
-    check = types.SimpleNamespace(active=False, not_modified=None, finish=MagicMock())
-    with patch.object(ai_mod.ListVersionCheck, 'start', return_value=check):
-        yield
 
 
 def test_conversation_list_skips_malformed_not_500():
@@ -165,6 +163,22 @@ def test_main_list_skips_malformed_not_500():
             uid='uid1',
         )
     assert [i.id for i in resp['action_items']] == ['a1']
+
+
+def test_conversation_list_truncates_locked_items_without_changing_the_source():
+    description = 'Example description ' * 8
+    locked = {**_valid('locked'), 'description': description, 'is_locked': True}
+    available = {**_valid('available'), 'description': description}
+
+    with (
+        patch.object(ai_mod, 'read_product_conversation', return_value={'id': 'conversation'}),
+        patch.object(ai_mod.action_items_db, 'get_action_items_by_conversation', return_value=[locked, available]),
+    ):
+        response = ai_mod.get_conversation_action_items(conversation_id='conversation', uid='owner')
+
+    locked_response, available_response = response['action_items']
+    assert locked_response.description == description[:70] + '...'
+    assert available_response.description == locked['description'] == description
 
 
 def test_search_skips_malformed_not_500():

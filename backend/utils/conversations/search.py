@@ -1,23 +1,96 @@
 import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
 from itertools import islice
-from typing import Any, Callable, Dict, Iterable, List, Optional, cast
+from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, cast
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import typesense
 
+from config.lexical_recall import lexical_recall_enabled
+from config.long_plain_search_guard import long_plain_search_guard_enabled
 from database.conversation_scan import SPEAKER_BROWSE_BATCH, SPEAKER_BROWSE_SCAN_CAP
-from utils.other.list_budget import ListReadBudget
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.metrics import OMI_CONVERSATION_PLAIN_SEARCH_TOTAL
+from utils.observability.fallback import record_fallback
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
+from utils.retrieval.lexical_recall import (
+    PLAIN_SEARCH_CUTOFF_MS,
+    Document,
+    LexicalRecallTimeout,
+    QueryPlan,
+    plan_query,
+    rank_documents,
+    recall_documents,
+)
 from utils.share_links import accepted_share_hosts, share_base_url
 
 logger = logging.getLogger(__name__)
 
 
+_SearchErrorClass = Literal['search_cutoff', 'http_408', 'timeout', 'connection', 'other']
+
+
 class ConversationSearchUnavailableError(Exception):
     """Raised when Typesense is unreachable or times out (transient upstream failure)."""
+
+    def __init__(self, *args: object, error_class: _SearchErrorClass = 'other'):
+        super().__init__(*args)
+        self.error_class = error_class
+
+
+def _search_error_class(error: BaseException) -> _SearchErrorClass:
+    """Classify SDK and transport failures without inspecting their messages."""
+    seen: set[int] = set()
+    exc: Optional[BaseException] = error
+    result: _SearchErrorClass = 'other'
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, LexicalRecallTimeout):
+            return 'search_cutoff'
+        if isinstance(exc, ConversationSearchUnavailableError) and exc.error_class in (
+            'search_cutoff',
+            'http_408',
+            'timeout',
+            'connection',
+        ):
+            return exc.error_class
+        # Typesense 0.21 passes (http_code, message) to TypesenseClientError.
+        if type(exc).__module__ == 'typesense.exceptions' and exc.args and exc.args[0] in (408, '408'):
+            return 'http_408'
+        if any(
+            getattr(obj, key, None) in (408, '408')
+            for obj, key in ((exc, 'status_code'), (exc, 'status'), (getattr(exc, 'response', None), 'status_code'))
+        ):
+            return 'http_408'
+        name = type(exc).__name__
+        if isinstance(exc, ListReadBudgetExhausted) and exc.reason == 'deadline':
+            return 'timeout'
+        if isinstance(exc, TimeoutError) or name in {
+            'Timeout',
+            'ReadTimeout',
+            'ConnectTimeout',
+            'ReadTimeoutError',
+            'ConnectTimeoutError',
+            'TimeoutError',
+        }:
+            return 'timeout'
+        if isinstance(exc, ConnectionError) or name in {
+            'ConnectionError',
+            'SSLError',
+            'NewConnectionError',
+            'ProtocolError',
+            'RemoteDisconnected',
+            'NameResolutionError',
+        }:
+            result = 'connection'
+        # urllib3 can store the underlying timeout or connection failure only in reason.
+        reason = getattr(exc, 'reason', None)
+        exc = reason if isinstance(reason, BaseException) else exc.__cause__ or exc.__context__
+    return result
 
 
 _EXACT_CONVERSATION_PATH_PREFIX = '/conversations/'
@@ -142,28 +215,7 @@ def conversation_matches_date_range(
     return (start_date is None or timestamp >= start_date) and (end_date is None or timestamp <= end_date)
 
 
-def _is_typesense_transient_error(exc: BaseException) -> bool:
-    message = str(exc).lower()
-    transient_markers = (
-        'timed out',
-        'timeout',
-        'connection refused',
-        'connection reset',
-        'temporarily unavailable',
-        'service unavailable',
-    )
-    if any(marker in message for marker in transient_markers):
-        return True
-    module = type(exc).__module__
-    name = type(exc).__name__
-    return module.endswith('exceptions') and name in {
-        'Timeout',
-        'ConnectTimeout',
-        'ReadTimeout',
-        'ConnectionError',
-        'ServiceUnavailable',
-    }
-
+from utils.retrieval.lexical_recall import is_typesense_transient_error as _is_typesense_transient_error
 
 # Client creation must remain lazy: retrieval helpers import this module in
 # offline tests and unrelated request paths where Typesense is intentionally
@@ -199,6 +251,31 @@ def _get_typesense_client() -> Any:
             }
         )
     return _typesense_client
+
+
+def _get_typesense_search_client(read_budget: ListReadBudget) -> Any:
+    """Build a read-only client whose one request fits the caller's remaining budget.
+
+    Writes keep using ``_get_typesense_client`` and its SDK retry defaults. The
+    Typesense SDK also sleeps after its last failed attempt, so the interactive
+    reader explicitly sets both retries and retry delay to zero.
+    """
+    timeout_seconds = min(_typesense_connection_timeout_seconds(), read_budget.rpc_timeout())
+    return typesense.Client(
+        {
+            'nodes': [
+                {
+                    'host': os.getenv('TYPESENSE_HOST'),
+                    'port': os.getenv('TYPESENSE_HOST_PORT'),
+                    'protocol': os.getenv('TYPESENSE_PROTOCOL', 'https'),
+                }
+            ],
+            'api_key': os.getenv('TYPESENSE_API_KEY'),
+            'connection_timeout_seconds': timeout_seconds,
+            'num_retries': 0,
+            'retry_interval_seconds': 0,
+        }
+    )
 
 
 def _lazy_getattr(target: Any, name: str) -> Any:
@@ -278,6 +355,7 @@ def browse_conversations_by_speaker(
     include_discarded: bool = False,
     budget: Optional[ListReadBudget] = None,
     can_recover_locked: Optional[Callable[[Dict[str, Any]], bool]] = None,
+    on_first_match: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
     """Return one page of the newest conversations that contain ``speaker_id``.
 
@@ -302,16 +380,20 @@ def browse_conversations_by_speaker(
     iterator = iter(conversations)
     try:
         while scanned < scan_cap and len(matches) <= wanted:
-            request_size = min(batch, scan_cap - scanned)
+            request_size = min(batch, scan_cap - scanned, wanted + 1 - len(matches))
             rows = list(islice(iterator, request_size))
             scanned += len(rows)
             for row in rows:
+                if is_pre_pairing_quarantined(row):
+                    continue
                 if row.get('discarded') and not include_discarded:
                     continue
                 if not conversation_matches_speaker(row, speaker_id):
                     continue
                 if row.get('is_locked') and not (can_recover_locked and can_recover_locked(row)):
                     continue
+                if not matches and on_first_match is not None:
+                    on_first_match()
                 matches.append(row)
             if len(rows) < request_size:
                 exhausted = True
@@ -339,6 +421,14 @@ def browse_conversations_by_speaker(
     }
 
 
+def _long_plain_search_params(stripped_query: str) -> tuple[str, Dict[str, Any]]:
+    if len(stripped_query.split()) < 6:
+        return 'not_applicable', {}
+    if not long_plain_search_guard_enabled():
+        return 'disabled', {}
+    return 'applied', {'num_typos': 1, 'min_len_1typo': 7, 'prefix': False}
+
+
 def search_conversations(
     uid: str,
     query: str,
@@ -350,6 +440,7 @@ def search_conversations(
     speaker_id: Optional[str] = None,
     *,
     include_locked: bool = False,
+    read_budget: Optional[ListReadBudget] = None,
 ) -> Dict[str, Any]:
     # page/per_page arrive from SearchRequest where both are Optional and unbounded, so None, 0,
     # negative, or a huge value would otherwise TypeError here (len(...) >= per_page / page + 1) or trip
@@ -386,6 +477,7 @@ def search_conversations(
         # Firestore documents, which do carry transcript_segments; here speaker_id only widens the
         # browse (see has_filter_only_browse above).
 
+        guard, guard_params = _long_plain_search_params(stripped_query)
         search_parameters = {
             'q': stripped_query or '*',
             'query_by': 'structured.overview, structured.title',
@@ -393,16 +485,32 @@ def search_conversations(
             'sort_by': 'created_at:desc',
             'per_page': per_page,
             'page': page,
+            'search_cutoff_ms': PLAIN_SEARCH_CUTOFF_MS,
+            **guard_params,
         }
 
-        results: Dict[str, Any] = cast(
-            Dict[str, Any],
-            client.collections['conversations'].documents.search(search_parameters),
-        )  # type: ignore[reportUnknownMemberType]  # typesense client untyped
+        search_client = _get_typesense_search_client(read_budget) if read_budget is not None else client
+        started = time.monotonic()
+        try:
+            results: Dict[str, Any] = cast(
+                Dict[str, Any],
+                search_client.collections['conversations'].documents.search(search_parameters),
+            )  # type: ignore[reportUnknownMemberType]  # typesense client untyped
+        finally:
+            elapsed = time.monotonic() - started
+            OMI_CONVERSATION_PLAIN_SEARCH_TOTAL.labels(
+                long_query_guard=guard, over_4s='true' if elapsed >= 4.0 else 'false'
+            ).inc()
+        if results.get('search_cutoff') is True:
+            raise ConversationSearchUnavailableError(
+                'Typesense search timed out in the index', error_class='search_cutoff'
+            )
         memories: List[Dict[str, Any]] = []
         hits = results.get('hits', [])
         for item in hits:
             doc: Dict[str, Any] = item.get('document', {})
+            if is_pre_pairing_quarantined(doc):
+                continue
             # Exclude locked conversations entirely to prevent inference leaks
             if doc.get('is_locked', False) and not include_locked:
                 continue
@@ -432,22 +540,82 @@ def search_conversations(
             'current_page': page,
             'per_page': per_page,
         }
+    except ListReadBudgetExhausted as e:
+        raise ConversationSearchUnavailableError(
+            'Typesense search temporarily unavailable', error_class=_search_error_class(e)
+        ) from e
     except Exception as e:
         if _is_typesense_transient_error(e):
-            logger.warning(
-                "search_conversations upstream timeout/unavailable uid=%s query_len=%s: %s",
-                uid,
-                len(query or ''),
-                e,
-            )
-            raise ConversationSearchUnavailableError('Typesense search temporarily unavailable') from e
-        logger.error(
-            "search_conversations unexpected error uid=%s query_len=%s: %s",
-            uid,
-            len(query or ''),
-            e,
-        )
+            # The HTTP route emits its single structured 503 attribution line.
+            logger.debug('search_conversations upstream timeout/unavailable')
+            raise ConversationSearchUnavailableError(
+                'Typesense search temporarily unavailable', error_class=_search_error_class(e)
+            ) from e
+        logger.error("search_conversations unexpected error error_class=%s", _search_error_class(e))
         raise Exception("Failed to search conversations") from e
+
+
+# One keyword lookup's time in the index, whoever asks. A retry would put the same work on a
+# node that is already behind.
+KEYWORD_READ_SECONDS = 5.0
+
+
+def keyword_read_budget() -> ListReadBudget:
+    return ListReadBudget(deadline_monotonic=time.monotonic() + KEYWORD_READ_SECONDS)
+
+
+def keyword_search_client() -> Any:
+    """A read client for one keyword lookup outside this module."""
+    return _get_typesense_search_client(keyword_read_budget())
+
+
+_RECALL_FIELDS = (
+    'id,created_at,is_locked,pre_pairing_quarantined,home_hidden_reason,structured.title,structured.overview'
+)
+
+
+def _index_field(document: Dict[str, Any], name: str) -> str:
+    structured = document.get('structured')
+    value = structured.get(name) if isinstance(structured, dict) else document.get(f'structured.{name}')
+    return value if isinstance(value, str) else ''
+
+
+def _recall_conversation_ids(
+    uid: str,
+    plan: QueryPlan,
+    *,
+    limit: int,
+    page: int,
+    start_date: Optional[int],
+    end_date: Optional[int],
+    read_budget: ListReadBudget,
+) -> List[str]:
+    """Relevance-ranked ids; the same owner, date, lock and quarantine rules as ``search_conversations``."""
+    filter_by = f'userId:={uid} && discarded:=false'
+    if start_date is not None:
+        filter_by += f' && created_at:>={start_date}'
+    if end_date is not None:
+        filter_by += f' && created_at:<={end_date}'
+    page, limit = clamp_conversation_search_pagination(page, limit)
+    rows = recall_documents(
+        _get_typesense_search_client(read_budget),
+        'conversations',
+        plan,
+        query_by='structured.title,structured.overview',
+        filter_by=filter_by,
+        include_fields=_RECALL_FIELDS,
+    )
+    documents = [
+        Document(
+            str(row['id']),
+            _index_field(row, 'title'),
+            _index_field(row, 'overview'),
+            float(row['created_at']) if isinstance(row.get('created_at'), (int, float)) else 0.0,
+        )
+        for row in rows
+        if not row.get('is_locked', False) and not is_pre_pairing_quarantined(row)
+    ]
+    return [hit.id for hit in rank_documents(plan, documents)[(page - 1) * limit : page * limit]]
 
 
 def keyword_search_conversation_ids(
@@ -459,13 +627,38 @@ def keyword_search_conversation_ids(
     *,
     page: int = 1,
     raise_on_error: bool = False,
+    read_budget: Optional[ListReadBudget] = None,
 ) -> List[str]:
     """Typesense keyword search returning only conversation ids, for hybrid (keyword + vector) retrieval.
 
+    Ranked by relevance; an empty list means no title or overview covers enough of the query.
+    OMI_LEXICAL_RECALL_ENABLED=false restores one newest-first search.
     Fail-open by default; raise_on_error lets chat disclose keyword degradation.
+    One budget bounds ranked and plain searches together, without SDK retries.
     """
     if not query.strip():
         return []
+    read_budget = read_budget or keyword_read_budget()
+
+    plan = plan_query(query) if lexical_recall_enabled() else None
+    if plan:
+        try:
+            return _recall_conversation_ids(
+                uid, plan, limit=limit, page=page, start_date=start_date, end_date=end_date, read_budget=read_budget
+            )
+        except Exception as e:
+            error_class = _search_error_class(e)
+            logger.warning("ranked conversation keyword search failed error_class=%s", error_class)
+            if isinstance(e, ListReadBudgetExhausted) or _is_typesense_transient_error(e):
+                # The index is down, so a second search would only double the wait.
+                if raise_on_error:
+                    raise ConversationSearchUnavailableError(
+                        "Keyword index unavailable", error_class=error_class
+                    ) from e
+                return []
+            record_fallback(
+                component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger
+            )
 
     try:
         results = search_conversations(
@@ -476,13 +669,17 @@ def keyword_search_conversation_ids(
             include_discarded=False,
             start_date=start_date,
             end_date=end_date,
+            read_budget=read_budget,
         )
         items: List[Dict[str, Any]] = results.get('items', [])
         return [str(item['id']) for item in items if item.get('id')]
     except Exception as e:
-        logger.warning("keyword_search_conversation_ids failed for uid=%s, falling back to vector-only: %s", uid, e)
+        error_class = _search_error_class(e)
+        logger.warning(
+            "keyword_search_conversation_ids failed, falling back to vector-only: error_class=%s", error_class
+        )
         if raise_on_error:
-            raise ConversationSearchUnavailableError("Keyword index unavailable") from e
+            raise ConversationSearchUnavailableError("Keyword index unavailable", error_class=error_class) from e
         return []
 
 

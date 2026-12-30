@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -73,7 +75,9 @@ class _SyncedConversationListItemState extends State<SyncedConversationListItem>
         padding: const EdgeInsets.only(top: 12, left: 16, right: 16),
         child: Container(
           width: double.maxFinite,
-          decoration: BoxDecoration(color: OmiColors.conversationCard, borderRadius: BorderRadius.circular(24.0)),
+          decoration: BoxDecoration(
+              color: ExperimentalDesign.of(context) ? Colors.transparent : OmiColors.conversationCard,
+              borderRadius: BorderRadius.circular(24.0)),
           child: Padding(
             padding: const EdgeInsetsDirectional.all(16),
             child: Row(
@@ -139,7 +143,10 @@ class _SyncedConversationListItemState extends State<SyncedConversationListItem>
         case ReprocessSuccess():
           break;
         case ReprocessTranscriptionPending():
-          OmiFeedback.info(context, context.l10n.summaryTranscriptionPendingBody);
+          OmiFeedback.info(
+              context,
+              TranscriptionPendingConversations.body(context.l10n, conversation) ??
+                  TranscriptionPendingConversations.title(context.l10n, conversation));
         case ReprocessBusy():
           OmiFeedback.info(context, context.l10n.summaryBusyBody);
         case ReprocessRateLimited():

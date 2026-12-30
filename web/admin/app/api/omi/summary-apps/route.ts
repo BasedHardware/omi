@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import admin, { getDb } from "@/lib/firebase/admin";
+import { isPersona, staffAppRow } from "@/lib/app-rows";
 import { requireScope } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -40,7 +41,7 @@ async function fetchAppsByIds(ids: string[]) {
       .where(admin.firestore.FieldPath.documentId(), "in", chunk)
       .get();
     snap.forEach((doc) => {
-      allDocs.push({ id: doc.id, ...doc.data() });
+      allDocs.push({ id: doc.id, ...staffAppRow(doc.data()) });
     });
   }
   return allDocs;
@@ -81,9 +82,24 @@ export async function PATCH(request: NextRequest) {
     const firestore = getDb();
     const appRef = firestore.collection("plugins_data").doc(appId);
 
+    // The backend manages persona descriptions. Omit even unchanged values here because
+    // the owner's source choice can change between the read and the write.
+    let persona = false;
+    if (description !== undefined) {
+      const app = (await appRef.get()).data();
+      persona = isPersona(app);
+      if (persona && description !== app?.description) {
+        return authResult.json(
+          { error: "A persona's description can't be edited here" },
+          { status: 409 }
+        );
+      }
+    }
+
     const updateData: any = {};
     if (name !== undefined) updateData.name = name;
-    if (description !== undefined) updateData.description = description;
+    if (description !== undefined && !persona)
+      updateData.description = description;
     if (memory_prompt !== undefined) updateData.memory_prompt = memory_prompt;
 
     await appRef.update(updateData);
@@ -104,9 +120,14 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { appId } = body;
+    const appId = body?.appId;
 
-    if (!appId) {
+    if (
+      typeof appId !== "string" ||
+      appId.length === 0 ||
+      appId === "." ||
+      appId === ".."
+    ) {
       return authResult.json({ error: "App ID is required" }, { status: 400 });
     }
 
@@ -116,7 +137,8 @@ export async function POST(request: NextRequest) {
       throw new Error("OMI API env vars missing");
     }
 
-    const res = await fetch(`${baseUrl}/v1/summary-app-ids/${appId}`, {
+    const url = `${baseUrl}/v1/summary-app-ids/${encodeURIComponent(appId)}`;
+    const res = await fetch(url, {
       method: "POST",
       headers: {
         "secret-key": secret,
@@ -144,9 +166,14 @@ export async function DELETE(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { appId } = body;
+    const appId = body?.appId;
 
-    if (!appId) {
+    if (
+      typeof appId !== "string" ||
+      appId.length === 0 ||
+      appId === "." ||
+      appId === ".."
+    ) {
       return authResult.json({ error: "App ID is required" }, { status: 400 });
     }
 
@@ -156,7 +183,8 @@ export async function DELETE(request: NextRequest) {
       throw new Error("OMI API env vars missing");
     }
 
-    const res = await fetch(`${baseUrl}/v1/summary-app-ids/${appId}`, {
+    const url = `${baseUrl}/v1/summary-app-ids/${encodeURIComponent(appId)}`;
+    const res = await fetch(url, {
       method: "DELETE",
       headers: {
         "secret-key": secret,

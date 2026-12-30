@@ -1,8 +1,17 @@
 # Batch worker HPA retune frontier (2026-11-03)
 
+This is the historical search at min 4/max 16. Production moved to min 6/max 16
+in #25842 for L4 stockout protection. A floor of 12 (2026-12-01, so the
+weekday peak starts with its nodes standing) was committed but never applied;
+the owner set the floor back to 6 on 2026-12-09 on cost (capacity runbook). The ceiling
+target is now 24; it is not applied until the node pool's total maximum is 24.
+The 3h fixture
+has mean/max 6.0/6 at a floor of 6 and 12.0/12 at a floor of 12, with zero hot minutes. The search gates below are calibrated for the historical
+floor.
+
 The 40/0.6 retune in #24481 was reverted by #24493 before cluster apply: it
 starved 35 minutes in the existing 24h max-of-two replay. This replacement uses
-**41 ready units / 0.56 chain wall seconds per second**, preserving min 4/max 16,
+**41 ready units / 0.56 chain wall seconds per second**, using the then-live min 4/max 16,
 1800s scale-down stabilization and one pod per 600s. Existing replay files and
 assertions remain unchanged. Chart tests retain exact target assertions, updated
 to 41/0.56 and the latent balanced-mode doubles 82/1.12.
@@ -31,11 +40,11 @@ production 8.1-pod daily average will become 4.34.
 
 ## Bounded search and frontier
 
-Reproduce from the repository root (offline numerical model evaluation):
+Reproduce the historical search from the repository root (offline numerical model evaluation):
 
 ```bash
 backend/.venv/bin/python backend/scripts/batch_pipeline_hpa_frontier.py \
-  --grid all --output /Volumes/Ephemeral/scratch/hpa-retune-v2-frontier.json
+  --grid all --min-replicas 4 --output /tmp/hpa-retune-v2-frontier.json
 ```
 
 The coarse grid has ready targets 16..64 by 4, chain targets
@@ -98,7 +107,7 @@ The lead applies at current volume only. First confirm pending timeliness
 rules and both composite indexes are active/READY per
 [the projection runbook](../charts/monitoring/batch-projection/README.md).
 Capture private live values/manifest/image; reconcile any min6/max12 overrides
-against the ruling min4/max16. Render the merged chart with production values,
+against the production floor of 6 and the ceiling in force (target 24; 12 until applied). Render the merged chart with production values,
 keep the worker image, runtime bindings, profiling-on and 1500s drain intact,
 and inspect the two targets, min/max, OD placement and downscale behavior before
 Helm upgrade. The adapter is unchanged; compare privately captured live rules
@@ -116,9 +125,86 @@ speech loss and treats wedges/latency as alert-only; the lead must confirm the
 separate observer and response authority, not assume automatic hard-3 rollback.
 
 Roll back on timeliness/throughput/T3 regression to targets 32/0.5, keeping
-min4/max16, window1800 and 1/600s, e.g. on the same reviewed Helm upgrade command:
+the floor of 6 and the ceiling in force (this is a target-only rollback; rolling back the ceiling is a separate step
+that restores maxReplicas to 12), window1800 and 1/600s, e.g. on the same reviewed Helm upgrade command:
 `--set autoscaling.targetQueuedUnitsPerWorker=32 --set-string autoscaling.targetChainBusyPerWorker=0.5`.
 Alternatively restore the captured known-good release after inspecting its
 values/image. The adapter need not change. Before streaming retirement doubles
 batch volume, the lead decides whether to qualify maxReplicas above16; this PR
 does not raise it. No cluster access or production changes were made here.
+
+2026-12-01 note: the production values carried a ceiling target of 24 with a
+floor of 12. In the same synthetic 3.7x model a fleet held at 12 has ten hot
+minutes; at 12/24 it peaks at 18 workers (mean 14.64) with none. The model adds
+two workers a minute and they serve at once, while L4 nodes arrived at about one
+an hour when the fleet was short (16-30 Nov), so this is what the ceiling
+permits, not full-volume qualification.
+
+2026-12-09 note: the floor in the production values is 6 again (owner decision
+on cost). In the same model at 6/24 the fleet peaks at 18 workers (mean 12.30)
+with two hot minutes, and a fleet held to 12 has twelve hot minutes against the
+ten above. The 4.05 -> 12 chain s/s step is caught in 13 minutes (12 from a
+floor of 12) with a worst wait of 3.7 minutes (0.7).
+
+## GPU stage chain signal (SCA-5987, 2026-12-17)
+
+`autoscaling.useGpuStageBusy` (prod: `true`) moves the HPA's chain metric from
+`omi_batch_pipeline_gpu_chain_busy_seconds` (worker_flight: wall time holding
+the per-process GPU chain lock, including host work under it) to
+`omi_batch_pipeline_gpu_stage_busy_seconds`. Target, floor, ceiling and the
+claimable metric are unchanged. Rollback: set it `false` (HPA-only, no pod restarts).
+
+Per worker process, the adapter rule computes:
+
+- **GPU time:** `vad+asr+diarize` seconds/second × `worker_flight / (worker_flight + worker_flight_deep)`.
+  Idle-only deep release buys no GPU, exactly as before; mixed windows count
+  only the non-deep share.
+- **Lock backstop:** never below `0.66 × worker_flight`. A pod whose busiest
+  process holds its lock 85% of the time (`HOT_CHAIN_PER_WORKER`, the queueing
+  threshold in the retune replay) still reads the 0.56 target. The GPU share of
+  chain time was about 0.3 on 12-13..12-16 (untimed host work in the ASR phase)
+  and 0.61-0.83 on 12-17. GPU time alone would have sized those days at 6-9.6
+  daytime pods against 12; the backstop holds 10.4-11.9.
+
+The fleet sum counts each pod once. The normal calculation, fleet GPU share
+and fallback require a successful `batch-pipeline-worker-metrics` scrape
+(`up == 1`) less than 60 seconds old, matched by namespace and pod. This
+15-second scrape continues when the Python scheduler and its QueueMetrics
+are disabled (#29008). Old rates from departed pods cannot mask a timer failure.
+If the fleet's GPU timers vanish or read under 5%
+of flight time (7-day 5-minute minimum 0.17), the rule serves 1.0 per fresh pod,
+which recommends 1.8× current replicas and reaches `maxReplicas` in about three
+minutes. If no pod is fresh, the metric is unavailable, as before: the HPA
+holds and the claimable metric can still scale up.
+`backend/tests/promql/batch_gpu_stage_busy.py` proves each case with promtool.
+
+### Release order for #29046
+
+1. Confirm #29022 on ready primary worker images and verify the bounded
+   claimable census before queuing the HPA change.
+2. Release must upgrade `prod-omi-prometheus-adapter` separately. The worker
+   deployer does not update this ConfigMap. Check the rendered rules against
+   the live adapter with `scripts/diff_prod_adapter.py` before applying.
+3. With the old HPA still active, verify the rule in the live ConfigMap and
+   query the external API. Require one fresh, nonnegative value consistent
+   with the direct Prometheus query. Stop on an error, empty or stale result.
+
+   ```sh
+   kubectl get --raw /apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/omi_batch_pipeline_gpu_stage_busy_seconds
+   ```
+
+4. Only then apply the worker Helm HPA change with `preserve_live_worker`
+   disabled. Verify the diff is HPA-only and the HPA reads the stage metric
+   at 0.56. To roll back, set `autoscaling.useGpuStageBusy=false` and confirm
+   the chain metric is active before removing any adapter rule.
+
+**Replay** (ro-prod, 24 h ending 2026-12-17T21:15Z; chain signal alone through
+the controller: 10 % tolerance, +2 pods/min, 1800 s stabilization, 1 pod/600 s):
+238 → 213 pod-hours (−11 %); daytime 15–21Z mean 11.8 → 11.2 pods. Live replicas
+were 12/12 all day because claimable was pinned (#29022). The new signal reads
+5–12 % above DCGM GR active by day. With the target kept at **0.56**, every
+hour's replicas cover that hour's measured all-engine demand (capacity finding,
+71 audio-h per L4-h): peak 20Z 11.5 vs 9.6 pods, 15Z 8.8 vs 7.6. The
+12-16 21–22Z surge (16–17 pods needed) exceeds both signals; there the fresh
+backlog (3–9 k units) holds 12 through the claimable metric. Raising the target
+would take the peak margin below 15 %, so it stays.

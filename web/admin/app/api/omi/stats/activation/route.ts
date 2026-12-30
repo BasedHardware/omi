@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
-import { getPayload, setPayload, withFreshness } from "@/lib/payload-cache";
+import {
+  getPayload,
+  MAX_PRECOMPUTED_AGE_MS,
+  setPayload,
+  withFreshness,
+} from "@/lib/payload-cache";
 import { toGrafanaActivationPayload } from "@/lib/activation-compat";
 import { posthogResults } from "@/lib/posthog";
 import {
@@ -151,7 +156,7 @@ export async function GET(request: NextRequest) {
 
     const cached = await getPayload<
       Awaited<ReturnType<typeof computeActivation>>
-    >(key);
+    >(key, { maxAgeMs: MAX_PRECOMPUTED_AGE_MS });
     if (cached) {
       return authResult.json(
         withFreshness(toGrafanaActivationPayload(cached.data), cached.freshAt)

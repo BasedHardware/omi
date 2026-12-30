@@ -13,6 +13,7 @@ from config.batch_pipeline import (
 from config.policy import BatchUnitPolicy
 from config.stt_provider_policy import PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL, normalized_stt_language
 from utils.batch_pipeline.contracts import WorkItem
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from utils.batch_pipeline.scheduler import owner_key, stored_identity
 
 PARAKEET_MODEL = 'nvidia/parakeet-tdt-0.6b-v3'
@@ -39,6 +40,19 @@ def provider_admission(lag_seconds: float, fresh: bool) -> None:
 
 
 PENDING = 'provider_pending'
+ELIGIBLE_AT_FIELD = 'provider_eligible_at'
+ELIGIBILITY_SOURCE_FIELD = 'provider_eligibility_source'
+ELIGIBILITY_SOURCE_ADMISSION = 'provider_admission'
+ELIGIBILITY_SOURCE_REDRIVE = 'vendor_held_redrive'
+ELIGIBILITY_SOURCE_OBSERVED = 'eligibility_observed'
+ELIGIBILITY_SOURCE_DEFERRED = 'eligibility_deferred_until'
+ELIGIBILITY_SOURCE_OVERFLOW = 'gpu_overflow'
+# Stamped by admission on a GPU unit a vendor may take after it waits past the overflow threshold
+# (utils.batch_pipeline.overflow_pump); the value is the admission language the vendor route uses.
+OVERFLOW_LANGUAGE_FIELD = 'overflow_language'
+# Writer-owned eligibility clock, set only on stamped units (enqueued_at + BATCH_VENDOR_OVERFLOW_ENTER_SECONDS),
+# so the pump's oldest-first query sees nothing else.
+OVERFLOW_DUE_FIELD = 'overflow_due_at'
 
 SttRouteName = Literal['parakeet', 'provider']
 ProviderReason = Literal['none', 'byok', 'unsupported_language']
@@ -132,6 +146,8 @@ def enqueue_in_transaction(
         'owner_key': key,
         'enqueued_at': now,
         'state': PENDING,
+        ELIGIBLE_AT_FIELD: now,
+        ELIGIBILITY_SOURCE_FIELD: ELIGIBILITY_SOURCE_ADMISSION,
         'attempt': 0,
         'token': '',
         'lease_until': 0.0,
@@ -156,6 +172,7 @@ def enqueue_in_transaction(
             job['late_upload'] = True
         # Counted per transaction attempt, so a retried admission can count twice.
         provider_admission(lag, job['fresh_capture'])
+    sync_input_age_deleted(job)
     tx.put('jobs', item.segment_id, job)
     owner['revision'] = owner.get('revision', 0) + 1
     tx.put('owners', key, owner)

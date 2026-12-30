@@ -10,6 +10,7 @@ from models.diarization import DiarizationResult, OMI_EMBEDDING_SPACE
 from utils.stt.diarization_turns import exclusive_from_activity, overlap_regions
 from utils.stt.speaker_match import mean_embedding
 from utils.stt.http_errors import retryable_http_error
+from utils.selfheal_pilot_accounting import configured_rate, cost_row_active, record_paid_call_cost
 
 
 class DiarizerBackend(Protocol):
@@ -29,9 +30,10 @@ def _pcm_chunks(pcm, deadline):
 
 
 class HttpDiarizer:
-    def __init__(self, backend: str, *, reserve_attempt=None):
+    def __init__(self, backend: str, *, reserve_attempt=None, defer_admission_429=False):
         self.backend = backend
         self.reserve_attempt = reserve_attempt
+        self.defer_admission_429 = defer_admission_429
 
     def diarize(self, pcm, *, deadline, segments=None, vectors=None, resolution=None):
         variable = 'HOSTED_DIARIZATION_API_URL' if self.backend == 'pyannote' else 'HOSTED_NEMOTRON_DIARIZATION_API_URL'
@@ -49,6 +51,11 @@ class HttpDiarizer:
                 raise TimeoutError
             if self.reserve_attempt is not None and not self.reserve_attempt(len(pcm) / 32000):
                 raise RuntimeError('diarizer_attempt_budget')
+            rate = configured_rate('SELFHEAL_PILOT_DIARIZATION_USD_PER_AUDIO_MINUTE')
+            if cost_row_active() and rate is None:
+                raise RuntimeError('selfheal_pilot_diarization_unpriced')
+            if rate is not None:
+                record_paid_call_cost('diarization', rate * len(pcm) / 32000 / 60)
             try:
                 response = httpx.post(
                     url + '/v2/diarization',
@@ -63,7 +70,11 @@ class HttpDiarizer:
                 # Inference is stateless and idempotent; one retry covers a batch
                 # pod disappearing mid-request (node preemption, HPA scale-down).
                 transient = retryable_http_error(error)
-                if not transient or attempts_left == 1:
+                # Admission 429s carry Retry-After and feed the durable speaker
+                # retry outbox. Repeating immediately only adds load to the same
+                # saturated interval.
+                admission_full = isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 429
+                if not transient or (admission_full and self.defer_admission_429) or attempts_left == 1:
                     raise
                 attempts_left -= 1
                 continue
@@ -119,3 +130,8 @@ def get_diarizer_backend() -> DiarizerBackend:
     if backend in {'pyannote', 'nemotron'}:
         return HttpDiarizer(backend)
     raise ValueError('unknown_diarizer_backend')
+
+
+def diarize(pcm, backend: DiarizerBackend, **kwargs) -> dict:
+    """Whole-unit diarization on the original audio; turns/overlaps already use original clocks."""
+    return backend.diarize(pcm, **kwargs).model_dump()

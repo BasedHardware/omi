@@ -33,7 +33,15 @@ FLUTTER_HTTP_ROOT = ROOT_DIR / 'app' / 'lib' / 'backend' / 'http'
 # /v2/messages/{id}/report and /v2/files) are all modeled in the spec. Add a
 # prefix here only with a live extracted route it excludes; a prefix excluding
 # nothing is a blind spot waiting for a call site.
-OUT_OF_SCOPE_PREFIXES: tuple = ()
+OUT_OF_SCOPE_PREFIXES: tuple = (
+    # These flagged long-poll routes are deliberately outside the app-client spec (include_in_schema=False
+    # in Python; receipts/wait is served by apid alone); their route suites cover the contracts.
+    '/v1/conversations/{param}/summary/wait',
+    '/v2/sync-local-files/receipts/wait',
+    # backend/routers/play_billing.py (#29422) hides both methods with include_in_schema=False.
+    # restore_hint_enabled returns a boolean flag; count_restore_event accepts a Literal event.
+    '/v1/payments/play/restore-hint',
+)
 
 # Client base-url roots: `dev_api.dart` / `mcp_api.dart` declare
 # `'${Env.apiBaseUrl}v1/dev'`-style prefixes and append subpaths at call sites,
@@ -45,9 +53,14 @@ BASE_URL_ROOTS = {'/v1/dev', '/v1/mcp'}
 # Known gaps already tracked with a follow-up owner. Add here ONLY with a note
 # naming the tracking PR/issue, exactly like the desktop inventories.
 KNOWN_MISSING_ROUTES: Set[str] = {
-    # fdcdc5f6bd3 (pocket onboarding arm) calls this from app/lib/backend/http/api/conversations.dart,
-    # but no backend route exists yet. Owner: the pocket onboarding author; add the route or drop the call.
-    '/v1/onboarding/seed-conversation',
+    # Phone-first held audio (SCA-6157 C) shipped the Flutter call site ahead of
+    # its backend half. Owner: PR #27005, which adds the route, its response
+    # model and the regenerated app-client spec; remove this entry when it lands.
+    '/v1/users/cloud-held-audio/process',
+    # The app asks for a signed support-chat session and signs in as before on a
+    # 404, so it ships ahead of the backend half. Owner: SCA-11068, which adds the
+    # route; remove this entry when it is in the app-client spec.
+    '/v1/users/support-chat-token',
 }
 
 # Dart route literals: capture from `${Env.apiBaseUrl}` to the closing quote,

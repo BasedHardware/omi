@@ -127,13 +127,12 @@ def test_sweep_page_size_reaches_database_query(monkeypatch, raw, expected):
 @pytest.mark.parametrize('raw,expected', [(None, 20), ('10', 10), ('5', 10), ('0', 10), ('999', 60), ('bad', 20)])
 async def test_supervisor_uses_configured_tick(monkeypatch, raw, expected):
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS', 'off')
     if raw is None:
         monkeypatch.delenv('BATCH_PIPELINE_SERVING_TICK_SECONDS', raising=False)
     else:
         monkeypatch.setenv('BATCH_PIPELINE_SERVING_TICK_SECONDS', raw)
-    service = SimpleNamespace(store=Mock(), reconcile_async=AsyncMock())
+    service = SimpleNamespace(store=Mock(), reconcile_async=AsyncMock(), sweep_held_dead_letters=Mock())
     monkeypatch.setattr(serving, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(serving, 'serving_for_stage', lambda stage: service)
     monkeypatch.setattr(serving, 'drain_recordings', AsyncMock(return_value=None))
@@ -163,4 +162,4 @@ async def test_supervisor_uses_configured_tick(monkeypatch, raw, expected):
         runtime[0].set()
         await asyncio.gather(runtime[1], return_exceptions=True)
     assert ticks == [expected]
-    service.reconcile_async.assert_awaited_once_with(recover_quarantine=True, periodic=True)
+    service.reconcile_async.assert_awaited_once_with(recover_quarantine=True, periodic=True, run_held_expiry=False)

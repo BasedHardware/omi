@@ -12,18 +12,6 @@ def _serialize_datetime(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
 
 
-class ConversationTimestampRange(BaseModel):
-    start: int
-    end: int
-
-
-class ScreenPipeCreateConversation(BaseModel):
-    request_id: str
-    source: str
-    text: str
-    timestamp_range: ConversationTimestampRange
-
-
 class ExternalIntegrationMemorySource(str, Enum):
     email = "email"
     post = "social_post"
@@ -91,15 +79,6 @@ class Event(BaseModel):
     start: datetime = Field(description="The start date and time of the event")
     duration: int = Field(description="The duration of the event in minutes", default=30)
     created: bool = False
-
-    def as_dict_cleaned_dates(self) -> dict[str, Any]:
-        event_dict = self.model_dump()
-        start_time = event_dict['start']
-        if start_time.tzinfo is None:
-            event_dict['start'] = start_time.isoformat() + 'Z'
-        else:
-            event_dict['start'] = start_time.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
-        return event_dict
 
 
 class ConversationItemStructured(BaseModel):

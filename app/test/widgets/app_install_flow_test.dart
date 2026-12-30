@@ -390,7 +390,27 @@ void main() {
 
     expect(enableCalls, 0, reason: 'missing payment link must not attempt an unpaid install');
     expect(find.text('Invalid payment URL'), findsOneWidget);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('Android: a missing payment link shows "Not available on Android" and never calls enable',
+      (tester) async {
+    var enableCalls = 0;
+    await pumpDetail(
+      tester,
+      _app(paid: true),
+      enableApp: (_) async {
+        enableCalls++;
+        return (true, '');
+      },
+    );
+    await settle(tester);
+
+    expect(find.byKey(const Key('app_detail_paid_unavailable')), findsOneWidget);
+    expect(find.text('Subscribe'), findsNothing);
+    await tester.tap(find.byKey(const Key('app_detail_paid_unavailable')));
+    await settle(tester);
+    expect(enableCalls, 0);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   group('app home with a one-use launch grant', () {
     App homeApp(String homeUrl, {bool enabled = true}) => App(
@@ -505,6 +525,54 @@ void main() {
       await tester.tap(find.text('Connect pCloud'));
       await settle(tester);
       expect(launches, 0);
+    });
+
+    testWidgets('opening the page checks setup with the fresh grant, never the catalog URL', (tester) async {
+      App at(String token) => _app(external: true, setupCompletedUrl: 'https://plugin.test/done$token');
+      final provider = _FakeAppProvider(at(''))..load = () async => at('?omi_token=fresh');
+      final checked = <String?>[];
+      await pumpDetail(tester, at(''), appProvider: provider, setupChecker: (url) async {
+        checked.add(url);
+        return const ApiSuccess(AppSetupStatus.completed);
+      });
+      await settle(tester);
+      expect(checked, ['https://plugin.test/done?omi_token=fresh']);
+    });
+
+    testWidgets('a check started before details load does not swallow the fresh one', (tester) async {
+      App at(String token) => _app(external: true, setupCompletedUrl: 'https://plugin.test/done$token');
+      final details = Completer<App?>();
+      final stale = Completer<ApiResult<AppSetupStatus>>();
+      final provider = _FakeAppProvider(at(''))..load = () => details.future;
+      final checked = <String?>[];
+      await pumpDetail(tester, at(''), appProvider: provider, setupChecker: (url) {
+        checked.add(url);
+        return url!.contains('omi_token') ? Future.value(const ApiSuccess(AppSetupStatus.completed)) : stale.future;
+      });
+      await settle(tester);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(tester);
+      expect(checked, ['https://plugin.test/done']);
+      details.complete(at('?omi_token=fresh'));
+      await settle(tester);
+      expect(checked, ['https://plugin.test/done', 'https://plugin.test/done?omi_token=fresh']);
+      stale.complete(const ApiSuccess(AppSetupStatus.pending));
+      await settle(tester);
+      final owner = tester.state(find.byType(AppDetailPage)) as dynamic;
+      expect(owner.setupCompleted, isTrue, reason: 'the late unsigned reply is ignored');
+    });
+
+    testWidgets('setup is still checked when details fail to load', (tester) async {
+      final app = _app(external: true, setupCompletedUrl: 'https://plugin.test/done');
+      final provider = _FakeAppProvider(app)..load = () async => null;
+      final checked = <String?>[];
+      await pumpDetail(tester, app, appProvider: provider, setupChecker: (url) async {
+        checked.add(url);
+        return const ApiSuccess(AppSetupStatus.pending);
+      });
+      await settle(tester);
+      expect(checked, ['https://plugin.test/done']);
     });
 
     testWidgets('a fresh setup grant adopts delayed completion and enables only once', (tester) async {

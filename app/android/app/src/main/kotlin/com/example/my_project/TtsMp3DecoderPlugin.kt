@@ -6,17 +6,18 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
-import android.os.Build
+import android.os.SystemClock
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 object TtsMp3DecoderPlugin {
     init {
-        System.loadLibrary("phonemicopus")
+        System.loadLibrary("omittsmp3")
     }
 
     private external fun decodeMp3(bytes: ByteArray): ByteArray?
@@ -60,14 +61,35 @@ object TtsMp3DecoderPlugin {
     }
 }
 
+/** Stops a drain wait once the playback head stops moving while the track plays. */
+internal class TtsPcmDrainProgress(private val stallTimeoutMs: Long, startMs: Long) {
+    private var lastHead = -1L
+    private var lastProgressMs = startMs
+
+    /** A paused track is not stalled; its stall clock restarts on resume. */
+    fun isStalled(head: Long, playing: Boolean, nowMs: Long): Boolean {
+        if (!playing || head != lastHead) {
+            lastHead = head
+            lastProgressMs = nowMs
+            return false
+        }
+        return nowMs - lastProgressMs >= stallTimeoutMs
+    }
+}
+
 object TtsPcmPlayerPlugin {
+    // Media usage so Bluetooth A2DP headphones receive Ask Omi replies; the
+    // assistant usage can stay on the phone speaker or the SCO link.
+    internal const val AUDIO_USAGE = AudioAttributes.USAGE_MEDIA
+    internal const val DRAIN_STALL_TIMEOUT_MS = 2_000L
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "omi-tts-pcm-player")
     }
 
     @Volatile private var track: AudioTrack? = null
-    @Volatile private var generation = 0
+    private val generation = AtomicInteger()
     private var channels = 0
     private var writtenFrames = 0L
 
@@ -99,13 +121,7 @@ object TtsPcmPlayerPlugin {
                             )
                             val attributes = AudioAttributes.Builder()
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .setUsage(
-                                    if (Build.VERSION.SDK_INT >= 26) {
-                                        AudioAttributes.USAGE_ASSISTANT
-                                    } else {
-                                        AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
-                                    },
-                                )
+                                .setUsage(AUDIO_USAGE)
                                 .build()
                             val format = AudioFormat.Builder()
                                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -119,9 +135,13 @@ object TtsPcmPlayerPlugin {
                                 AudioTrack.MODE_STREAM,
                                 AudioManager.AUDIO_SESSION_ID_GENERATE,
                             )
+                            if (player.state != AudioTrack.STATE_INITIALIZED) {
+                                player.release()
+                                error("AudioTrack failed to initialize")
+                            }
                             channels = requestedChannels
                             writtenFrames = 0
-                            generation++
+                            generation.incrementAndGet()
                             track = player
                             player.play()
                         }.fold(
@@ -157,12 +177,21 @@ object TtsPcmPlayerPlugin {
                     }
                 }
                 "drain" -> {
-                    val expectedGeneration = generation
-                    val targetFrames = writtenFrames
+                    // Capture before queueing: a stop handled before this task runs
+                    // pauses the track, and the changed generation must end the wait.
+                    val expectedGeneration = generation.get()
                     executor.execute {
-                        while (expectedGeneration == generation) {
-                            val head = (track?.playbackHeadPosition ?: 0).toLong() and 0xffffffffL
+                        // Read on the executor so every feed queued before this drain counts.
+                        val targetFrames = writtenFrames
+                        val progress = TtsPcmDrainProgress(DRAIN_STALL_TIMEOUT_MS, SystemClock.elapsedRealtime())
+                        while (expectedGeneration == generation.get()) {
+                            val player = track ?: break
+                            val playState = player.playState
+                            if (playState == AudioTrack.PLAYSTATE_STOPPED) break
+                            val head = player.playbackHeadPosition.toLong() and 0xffffffffL
                             if (head >= targetFrames) break
+                            val playing = playState == AudioTrack.PLAYSTATE_PLAYING
+                            if (progress.isStalled(head, playing, SystemClock.elapsedRealtime())) break
                             Thread.sleep(10)
                         }
                         mainHandler.post { result.success(null) }
@@ -177,7 +206,7 @@ object TtsPcmPlayerPlugin {
                     result.success(null)
                 }
                 "stop" -> {
-                    generation++
+                    generation.incrementAndGet()
                     track?.pause()
                     track?.flush()
                     executor.execute {

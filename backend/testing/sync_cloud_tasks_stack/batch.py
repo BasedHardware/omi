@@ -121,6 +121,8 @@ class BatchStack(Stack):
         env = super()._environment()
         env.update(
             {
+                'AUDIO_CUSTODY_FRAMED_PERCENT': '100',
+                'CAPTURE_COVERAGE_MODE': 'serve',
                 # Batch namespaces are stage-qualified (prod|dev); this
                 # emulator project is private to one gauntlet invocation.
                 'OMI_ENV_STAGE': 'dev',
@@ -408,10 +410,17 @@ class Upload:
         self.pcm_digest, self.duration = pcm_digest, duration
         self.segment_ids: list[str] = []
         self.content_id = ''
+        self.file_claims: list[dict[str, str]] = []
 
 
 def _upload(
-    stack: BatchStack, scenario: str, *, words: str = 'words', latency_ms: float = 0, uid: str | None = None
+    stack: BatchStack,
+    scenario: str,
+    *,
+    words: str = 'words',
+    latency_ms: float = 0,
+    uid: str | None = None,
+    admission_retry_delays: tuple[float, ...] = (),
 ) -> Upload:
     uid = uid or stack.scenario_uid(scenario)
     stack.seed_user(uid)
@@ -438,12 +447,26 @@ def _upload(
     )
     if manifest.status_code != 200:
         raise StackFailure(f'batch capture manifest returned HTTP {manifest.status_code}')
-    response = stack.http.post(
-        stack.admission_url + f'/v2/sync-local-files?conversation_id={conversation_id}',
-        files=[('files', (filename, audio, 'application/octet-stream'))],
-        headers={**headers, 'X-Omi-Sync-Capture-Manifest': manifest.json()['manifest']},
-        timeout=30.0,
-    )
+    upload_headers = {**headers, 'X-Omi-Sync-Capture-Manifest': manifest.json()['manifest']}
+    for delay in (*admission_retry_delays, None):
+        response = stack.http.post(
+            stack.admission_url + f'/v2/sync-local-files?conversation_id={conversation_id}',
+            files=[('files', (filename, audio, 'application/octet-stream'))],
+            headers=upload_headers,
+            timeout=30.0,
+        )
+        if delay is None or response.status_code != 503:
+            break
+        try:
+            unavailable = response.json()
+        except ValueError:
+            break
+        if unavailable != {
+            'code': 'sync_batch_unavailable',
+            'detail': 'Sync is temporarily unavailable; retain local audio',
+        }:
+            break
+        time.sleep(delay)
     if response.status_code != 202:
         raise StackFailure(f'batch admission returned HTTP {response.status_code}: {response.text[:200]}')
     admitted = response.json()
@@ -456,6 +479,7 @@ def _upload(
         raise StackFailure('batch intake row was not durably written by admission')
     upload.segment_ids = list(intake['segment_ids'])
     upload.content_id = intake['content_id']
+    upload.file_claims = [{'name': filename, 'sha256': hashlib.sha256(audio).hexdigest()}]
     for segment in upload.segment_ids:
         job = stack.doc('jobs', segment)
         expected_policy = json.loads((stack.control_dir / 'policy.json').read_text())
@@ -583,8 +607,27 @@ def _assert_projected(stack: BatchStack, upload: Upload, status: dict[str, Any],
 # ---- scenarios -----------------------------------------------------------------
 
 
+def _probe_receipt(stack: BatchStack, upload: Upload, *, owner=None, claims=None):
+    return stack.http.put(
+        stack.admission_url + '/v2/sync-local-files',
+        json={'conversation_id': '-', 'files': claims or upload.file_claims},
+        headers={**_auth_headers(owner or upload.uid), 'X-Omi-Wal-Receipt': 'lookup'},
+        timeout=10.0,
+    )
+
+
 def _happy_path(stack: BatchStack) -> None:
     upload = _upload(stack, 'batch-happy')
+    # The client discards the POST response and supplies only names and digests.
+    # A second lost response repeats the lookup without re-admission.
+    for _ in range(2):
+        receipt = _probe_receipt(stack, upload)
+        if receipt.status_code != 202 or receipt.json()['job_id'] != upload.job_id:
+            raise StackFailure(f'accepted WAL receipt did not recover the original job: HTTP {receipt.status_code}')
+    if _probe_receipt(stack, upload, owner=stack.scenario_uid('other-owner')).status_code != 204:
+        raise StackFailure('foreign owner recovered a WAL receipt')
+    if _probe_receipt(stack, upload, claims=[{**upload.file_claims[0], 'sha256': 'f' * 64}]).status_code != 204:
+        raise StackFailure('modified audio recovered a WAL receipt')
     status = _drive_to_status(stack, upload, 'completed')
     _assert_projected(stack, upload, status, provider='parakeet')
     segment = upload.segment_ids[0]
@@ -858,7 +901,9 @@ def _serving_replacement_mid_paid_call(stack: BatchStack) -> None:
 
 
 def _serving_killed_mid_paid_call(stack: BatchStack) -> None:
-    upload = _upload(stack, 'batch-serving-killed', words='empty')
+    # Admission can briefly decline this upload after the preceding serving
+    # replacement. Retry the same capture through one 30 s backoff window.
+    upload = _upload(stack, 'batch-serving-killed', words='empty', admission_retry_delays=(1, 2, 4, 8, 15))
     stack.set_paid(upload.pcm_digest, latency_ms=60000)
     _quarantine(stack, upload)
     task = _await_recovery_task(stack, upload)
@@ -1202,8 +1247,15 @@ def _two_workers(stack: BatchStack) -> None:
         stack.wait_worker()
 
 
+def _shared_receipt(stack):
+    from .shared_receipt_case import run
+
+    run(stack)
+
+
 SCENARIOS: tuple[tuple[str, Callable[[BatchStack], None]], ...] = (
     ('batch-happy', _happy_path),
+    ('batch-shared-receipt', _shared_receipt),
     ('batch-empty-asr-recovery', _empty_asr_recovery),
     ('batch-empty-asr-recovery-failure', _empty_asr_recovery_failure),
     ('batch-worker-sigterm-drain', _worker_sigterm_drains),

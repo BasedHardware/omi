@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // State is where a job is in its life. The set is closed and matches the CHECK constraint
@@ -48,6 +50,8 @@ type Cause string
 
 // The causes the queue itself produces.
 const (
+	// CauseAllowanceExhausted labels the time-only fallback for an unfunded owner.
+	CauseAllowanceExhausted Cause = "allowance_exhausted"
 	// CauseNone marks a plain success.
 	CauseNone Cause = "none"
 	// CauseLeaseExpired means the last allowed attempt died while holding the lease.
@@ -70,12 +74,16 @@ const (
 	TerminalSuccess Terminal = "success"
 	// TerminalFailure means the job parked on a failure.
 	TerminalFailure Terminal = "failure"
+	// TerminalExpiredUnfunded means custody ended while the owner was out of allowance.
+	TerminalExpiredUnfunded Terminal = "expired_unfunded"
 	// TerminalFenced means the job's subject left the workflow; nothing more was done.
 	TerminalFenced Terminal = "fenced"
 )
 
 // Terminals lists every terminal outcome.
-func Terminals() []Terminal { return []Terminal{TerminalSuccess, TerminalFailure, TerminalFenced} }
+func Terminals() []Terminal {
+	return []Terminal{TerminalSuccess, TerminalFailure, TerminalFenced, TerminalExpiredUnfunded}
+}
 
 // Errors a caller can match with errors.Is.
 var (
@@ -87,7 +95,7 @@ var (
 	ErrLease = errors.New("queue: lease lost")
 	// ErrState means the job is not in a state that allows the operation.
 	ErrState = errors.New("queue: job state conflict")
-	// ErrDeferred means the claim was put off by a busy lock.
+	// ErrDeferred means the claim or TrySubject was put off by a busy lock.
 	ErrDeferred = errors.New("queue: claim deferred")
 	// ErrCapacity means too many resumes are already scheduled on this replica.
 	ErrCapacity = errors.New("queue: live resume capacity exhausted")
@@ -145,6 +153,10 @@ type Job struct {
 	Initializing bool
 	// Ordered is true for a job in an ordered lane.
 	Ordered bool
+	// CaptureAt and LateCapture identify a paid kind's position relative to committed work at claim.
+	CaptureAt       time.Time
+	LateCapture     bool
+	timedGeneration int64
 
 	budgetAllowed   bool
 	intent          *Cause
@@ -175,6 +187,11 @@ type NewJob struct {
 	// OrderAt and SortKey order a lane, then Key breaks ties. SortKey defaults to Key.
 	OrderAt time.Time
 	SortKey string
+	// FundingExempt identifies BYOK or already-paid work of a paid-processing kind.
+	FundingExempt bool
+	// CustodyDeadline comes from the existing retention policy. It is required to park a unit.
+	CustodyDeadline time.Time
+	AudioDuration   time.Duration
 	// RunAt delays the job. Zero means now.
 	RunAt time.Time
 }
@@ -184,6 +201,8 @@ type NewJob struct {
 type Kind struct {
 	// Name is the kind's name in job rows and metric labels.
 	Name string
+	// PaidProcessing opts intake into the owner entitlement condition.
+	PaidProcessing bool
 	// Formats lists the Meta and Checkpoint versions this binary can run. A job in a format
 	// that is not listed is left for a replica that lists it.
 	Formats []int
@@ -195,6 +214,8 @@ type Kind struct {
 
 // Config is the queue's policy. Every duration and limit a rule needs is here.
 type Config struct {
+	// TimeOnlyEntitlementHold selects the legacy tenant-wide timer for verified paid-intake refusals.
+	TimeOnlyEntitlementHold bool
 	// Lease is how long a claim lasts without renewal.
 	Lease time.Duration
 	// Backoff is the base retry delay.
@@ -214,6 +235,11 @@ type Config struct {
 	ReconcileMax int
 	// Workers is the number of jobs one replica runs at once.
 	Workers int
+	// ExtraConns reserves main pool capacity for long-lived Tenant callbacks.
+	ExtraConns int
+	// BeforeConnect, when set, edits each new connection's config before it dials, in both
+	// pools (pgxpool.Config.BeforeConnect). IAM database login sets the password here.
+	BeforeConnect func(context.Context, *pgx.ConnConfig) error
 }
 
 // Validate reports the first setting that would make the queue misbehave.
@@ -231,6 +257,7 @@ func (c Config) Validate() error {
 		{c.DeterministicMax >= 1, "DeterministicMax must be at least 1"},
 		{c.ReconcileMax >= 1, "ReconcileMax must be at least 1"},
 		{c.Workers >= 1, "Workers must be at least 1"},
+		{c.ExtraConns >= 0, "ExtraConns must not be negative"},
 	}
 	for _, check := range checks {
 		if !check.ok {
@@ -254,6 +281,8 @@ type Handler interface {
 // Observer receives the queue's events for metrics. Implementations must not block. Every
 // kind, step and cause it receives is declared, or is the literal "unknown".
 type Observer interface {
+	// EntitlementReleased measures source change to durable release, once per funded owner event.
+	EntitlementReleased(time.Duration)
 	// Outcome records a terminal result.
 	Outcome(kind string, outcome Terminal, cause Cause)
 	// Retry records a failed attempt that will be tried again.

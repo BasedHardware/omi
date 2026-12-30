@@ -10,7 +10,16 @@ native Opus initialization/decoder disposal and PCM WAV writing. Disk input is s
 output is buffered to 256 KiB, so decoded memory does not grow with recording duration. A frame
 may cross read chunks; complete frames before a truncated tail retain the existing behavior.
 Missing local files, corrupt Opus packets and unreadable WAV artifacts retain the established
-skip behavior. Native-library, file-read/write and incompatible-format failures propagate.
+skip behavior for best-effort recovery. Classic Sync's Share Recording requires every selected
+file to contribute audio. It decodes the selected sources directly so a cached WAV cannot mask
+a missing original. The sheet and the export check the account session and each source's
+row key. If either changes during export the temporary file is discarded before sharing.
+Each share keeps its own copy until the platform returns, then removes it even on error.
+The file sheet owns the Share Recording action, so moving a recording to Synced can remove the
+original row without interrupting the action. A failed attempt shows a message below the action.
+Retry clears the message and rechecks the selection. The row shows a spinner and ignores
+repeat taps until the handoff finishes. A late result cannot update a dismissed sheet.
+Missing, empty or unreadable parts cancel that share and leave the individual files available. Native-library, file-read/write and incompatible-format failures propagate.
 Zero-byte payloads contain no audio and are skipped before native Opus can synthesize concealment
 samples; decoder typed-list views retain only their selected sample range.
 
@@ -20,9 +29,19 @@ only the fixed 44-byte PCM header, validates available payload length, streams c
 and publishes by renaming a completed staging file beside the destination. Failure removes
 staging and preserves a previous complete destination. The shared header rejects RIFF overflow.
 
-Single-file results and final share files remain in platform temporary storage for playback or
-receiving apps. Concurrent recording shares have different output directories. Do not delete a
-complete share file merely because the share sheet returns: the receiving app may read it later.
+Playback and best-effort sharing can reuse decoded audio keyed by the recording row.
+Concurrent recording shares have different output directories.
+
+Save (`shareWalsAsAudio`) and Download all (`shareLocalAudio`) write each WAV, named for when its
+recording started (`omi-2026-12-13_14-05-32.wav`, `-2` on a same-second clash), into a folder of
+their own under `omi-shared-audio/` and delete that folder once the share call returns. That is
+safe for these two: share_plus resolves on iOS only when the activity view controller is gone (its
+completion companion's dealloc), and on Android it copies every file into its own `share_plus`
+cache folder before the chooser opens. Each save first removes anything else under
+`omi-shared-audio/` that no save in progress owns, which clears copies an older version kept until
+the next save. Download all estimates the WAV size first and stops with `AudioExportNoSpace` when
+free space would fall below `LocalAudioRetention.lowDiskFloorBytes`, where low-storage cleanup of
+kept audio starts (Android needs room for share_plus's second copy too).
 This export pipeline does not change upload status, capture buffers, recording timestamps,
 account ownership or automatic transcription.
 

@@ -305,4 +305,5 @@ def test_malformed_unrelated_fields_block_seed_and_verification(payload):
     factory.return_value.collection.return_value.limit.return_value.stream.return_value = [row]
     with pytest.raises(ValueError, match='malformed stored'):
         migration.migrate(args(apply=True), client_factory=factory, live_reader=lambda *_: sources())
+    factory.assert_called_once_with(project='based-hardware', database='omi-uc1')
     factory.return_value.batch.assert_not_called()

@@ -90,6 +90,38 @@ change. Compacted waveforms, other units and shape mismatches run pyannote's
 own segmentation. Scores of VAD-silent units are dropped at once; the rest live
 no longer than the decoded waveform (about 11% of its bytes).
 
+**Kernel fast path** (`BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED`, chart
+`kernelFastpathEnabled`, **default on**; `false` is the kill switch, SCA-5987).
+Three changes from the dev-L4 Bench A replay (omi-knowledge-base
+`projects/compute-cost/evidence/2026-12-17-dev-l4-kernel-and-mps-bench.md`):
+244/244 identical words and speaker counts, WER and DER unchanged.
+
+- *TDT graph reservation.* `reserve_tdt_graph` sizes NeMo's label-looping CUDA
+  graph state to at least the model batch (8) by 900 projected steps on its
+  first capture. Stock NeMo recaptured every time a call brought more windows or
+  longer audio (19 times after warmup on the replay); now it captures once.
+  Real lengths and dynamic encoder shapes are unchanged. A longer call (a padded
+  retry past 72 s) grows the graph exactly as before and counts
+  `omi_batch_asr_tdt_graph_captures_total{shape="grown"}`. Captures only run
+  with CUDA-graph decoding on; phrase boosting reserves its multi-model first.
+- *WeSpeaker-only TF32.* The serial shared trunk runs `forward_frames` and
+  `forward_embedding` with TF32 matmul and cuDNN enabled and restores both
+  flags after each forward. Segmentation, ASR and the per-pair fallback stay
+  FP32. Pyannote-wide TF32 (segmentation cosine 0.8977) and global TF32 (33
+  changed transcripts) were falsified and must not be enabled.
+- *Two-anchor single-speaker bypass.* A unit with more than two active chunks
+  and at most one active local speaker per chunk embeds only its first and last
+  active chunk. At cosine >= 0.85 it gets one cluster (VBx's own one-cluster
+  return), and pyannote keeps the segmented activity, so turns follow
+  segmentation exactly. Below the threshold the unit embeds every chunk and
+  clusters as before. Placeholder vectors never reach VBx.
+  `omi_batch_diarize_single_speaker_anchor_total{outcome}` counts both.
+
+Not built, falsified on the same replay: static encoder padding,
+`torch.compile`/reduce-overhead, off-lock VBx, batched recovery credit. The
+replay's direct ASR call and single host transfer were left out: together they
+added under 2% and would bypass NeMo's `transcribe` contract.
+
 **Enablement gate.** CPU equality does not cover the L4: packing moves a unit's
 last chunk out of its own batch-of-one forward into a shared batch, so cuDNN may
 pick a different kernel, and a ~1e-5 embedding move or a powerset frame near 0.5
@@ -172,33 +204,22 @@ failure recovery and full-chain latency still require runtime qualification.
 
 `BATCH_PIPELINE_POOL_KIND=dedicated_batch` is the default. Set
 `BATCH_PIPELINE_UNIT_SECONDS` per pool (dedicated default/hard cap 7200 seconds).
-Hour-sized conversation compute must never run on live Parakeet pods. A running
-inference cannot be preempted: the October 15 dev requalification's 3600-second
-backfill rejected every overlapping live upload and used 10.76 GiB.
 
-`shared_live` requires units <=120 seconds, a total pull <=120 audio seconds,
-a padded model batch <=120 seconds, and one in-flight batch per GPU. The local
-multi-model factory refuses shared-live placement: future co-location must use
-the existing live model's priority/admission arbiter, yield between bounded
-pulls and pass joint latency/memory qualification. Merely choosing a pool config
-must not launch a second chain on a live GPU. A's scheduler pool capacity gate
-and these worker limits both apply; durable conversation identity need not
-change when an integration layer introduces bounded compute pieces.
+`shared_live` is retired: the scheduler no longer leases work onto a live GPU,
+and the worker rejects any pool kind other than `dedicated_batch`. Hour-sized
+conversation compute must never run on live Parakeet pods. A running inference
+cannot be preempted: the October 15 dev requalification's 3600-second backfill
+rejected every overlapping live upload and used 10.76 GiB.
 
-`TRANSCRIPTION_FINAL_PASS_VAD_COMPACTION_ENABLED=false` preserves the existing
-stored-audio path. When explicitly enabled, local Silero speech regions retain
-300 ms onset/500 ms tail margins, merge overlapping padded intervals and compact
-PCM before shadow Parakeet. Word clocks map back by original sample offsets;
-a word crossing a removed gap abstains to the original request. The shared
-pyannote final-pass seam also compacts sync/shadow diarization input and splits
-turns and overlaps back onto original intervals. Embeddings and source audio
-remain on the original timeline. Empty VAD skips shadow ASR, but existing sync
-words never lose all speaker evidence merely because VAD is empty. VAD failure
-retains original behavior and records the shared fallback.
+The stored-audio path stays on original audio: shadow ASR transcribes each
+bounded audio window and the shared pyannote final-pass seam diarizes the
+complete original PCM, so word, turn, overlap and embedding clocks stay on the
+original timeline. The optional local VAD compaction wrapper
+(`TRANSCRIPTION_FINAL_PASS_VAD_COMPACTION_ENABLED`) served off on every surface
+and was retired 2026-11-22.
 
 The sync adapter already receives words; it makes no additional Parakeet call.
-Compacting its shared pyannote seam saves diarization work without retranscribing
-those words. No Nemotron routing or cascade is introduced. The selector remains
+No Nemotron routing or cascade is introduced. The selector remains
 available; pyannote stays the default.
 
 Pre-STT WAL coverage now emits `reason` in its existing aggregate log and

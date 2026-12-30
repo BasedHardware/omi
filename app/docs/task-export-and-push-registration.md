@@ -30,6 +30,23 @@ Provider grants are unchanged.
 - The direct task-create route leaves Apple export to the phone. Native
   push-driven sync for other task sources and changes to linked reminders
   keep their existing paths.
+- A linked to-do app is the source of truth, so a reminder the person removed
+  removes its task. A linked reminder that this phone can't find is not a removal
+  by itself. The foreground sync deletes a task only when an earlier pass found
+  that exact reminder in the default list here, nothing in the list has its
+  title, another reminder from the previous pass is still there, access and
+  account are unchanged, and it has stayed missing for a day, or for three days
+  while more than five are missing. Otherwise the task and its link stay as they
+  are.
+- The foreground sync compares each linked task and reminder with the title, due
+  date and done state they last agreed on, kept in the caches folder on this
+  phone. A field changed in Reminders, or on both sides, takes the Reminders
+  value. A field changed only in Omi goes out to the reminder. New values are
+  recorded only after the write to the server or to the reminder is confirmed.
+- With nothing recorded yet (the first sync after the update, a new link or a
+  cleared cache), a different title or due date comes from Reminders. A task that
+  is done or has a due date in Omi keeps it when the reminder is un-ticked or has
+  no date, and the reminder gets it.
 
 ## Registration ownership
 
@@ -90,3 +107,28 @@ unchanged. After release, Support separately checks the affected app version,
 notification permission/Focus settings and a timestamped failed push/task for
 the reported beta OS. No customer account diagnosis or delivery guarantee can
 be inferred from the local test.
+
+## Registration diagnostics (#25870)
+
+The existing registrar writes `push_registration` records through the opt-in
+`DebugLogManager` developer export. Closed stage/result vocabularies identify
+missing APNs/FCM, timezone or persistence exceptions/deadlines, rejected local
+ordering writes, HTTP acceptance/status, and exhausted retry budgets. Cached
+receipts do not emit another success record. No token, UID, timezone value,
+request/response body or SDK exception text is included. These records are local;
+they do not enable logging or introduce a new remote telemetry stream.
+
+A diagnostic write/observer failure cannot change registration, retries or auth
+ownership. A local ordering or HTTP result that arrives after the registration
+deadline or an account change is excluded from the export. The retry schedule,
+accepted-receipt cache and server contract remain unchanged.
+Diagnostics locate failures; their release is not proof of restored push delivery.
+
+Verification for this addition:
+- [x] Registrar success/failure/retry/deadline/cancellation regressions.
+- [x] Default reporter -> real temporary log file -> developer export, including
+      credential/error-text exclusion, logging opt-out and write failures, and
+      late HTTP results after timeout or account replacement.
+- [x] Focused Flutter tests and local repository preflight.
+- Full component suite results are recorded in the [PR checks](https://github.com/BasedHardware/omi/pull/25873/checks).
+- [ ] Release followed by account registration and background delivery evidence.

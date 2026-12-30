@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 
 import 'home_fixture_env.dart';
@@ -17,7 +18,7 @@ import 'home_fixture_env.dart';
 ///   `transcribing_hold.project(home_step.project(row))` to list-field rows (no transcript).
 ///   Past the deadline `home_step.classify` says `failed`, and `transcribing_hold.project` keeps
 ///   `status: completed`, writes the `transcription_presentation` title "Couldn't transcribe" and
-///   `summary_retryable: false`.
+///   `summary_retryable: false`, and with no failure receipt `transcription_wait: overdue`.
 /// - (b) Detail: `get_conversation_by_id` returns `transcribing_hold.project(conversation)` on the
 ///   hydrated row: the same status, title and `summary_retryable`, an empty transcript, and no
 ///   `home_step` (only list reads run `home_step.project`).
@@ -50,6 +51,7 @@ Map<String, dynamic> heldListRowJson() => {
       'status': 'completed',
       'home_step': 'failed',
       'summary_retryable': false,
+      'transcription_wait': 'overdue',
     };
 
 /// (b) The detail copy of the same recording.
@@ -57,6 +59,7 @@ Map<String, dynamic> heldDetailJson() => {
       ..._titled(_stored(), "Couldn't transcribe"),
       'status': 'completed',
       'summary_retryable': false,
+      'transcription_wait': 'overdue',
       'transcript_segments': <Object>[],
     };
 
@@ -77,8 +80,14 @@ const heldReprocess409Body = {
   },
 };
 
+/// [json] as a server from before `transcription_wait` sends it: the app learns the row is
+/// waiting only from a 409 answer to its retry.
+Map<String, dynamic> withoutTranscriptionWait(Map<String, dynamic> json) => {...json}..remove('transcription_wait');
+
 ServerConversation heldListRow() => ServerConversation.fromJson(heldListRowJson());
 ServerConversation heldDetail() => ServerConversation.fromJson(heldDetailJson());
+ServerConversation heldListRowOlderServer() => ServerConversation.fromJson(withoutTranscriptionWait(heldListRowJson()));
+ServerConversation heldDetailOlderServer() => ServerConversation.fromJson(withoutTranscriptionWait(heldDetailJson()));
 ServerConversation heldRetryWaiting() => ServerConversation.fromJson(heldRetryWaitingJson());
 
 http.Response heldJsonResponse(int status, Object body) =>
@@ -102,3 +111,35 @@ ConversationReprocessCall heldWireReprocess(int status, Object body, {List<Strin
     );
   };
 }
+
+/// The Basic-plan cap projection from GET /v1/users/me/subscription. The
+/// legacy held_audio list still drives Home's locked recordings.
+UserSubscriptionResponse allowanceSubscription({
+  int remaining = 0,
+  bool showSubscriptionUi = true,
+  String? reason = 'plan_allowance_exhausted',
+  Map<String, Object>? heldAudio,
+  CloudHeldAudio? cloudHeldAudio,
+}) =>
+    UserSubscriptionResponse.fromJson({
+      'subscription': {
+        'plan': 'basic',
+        'status': 'active',
+        'limits': {'transcription_seconds': 18000},
+      },
+      'show_subscription_ui': showSubscriptionUi,
+      'transcription_seconds_used': 18000 - remaining,
+      'transcription_seconds_limit': 18000,
+      'words_transcribed_used': 0,
+      'words_transcribed_limit': 0,
+      'insights_gained_used': 0,
+      'insights_gained_limit': 0,
+      if (reason != null)
+        'transcription_allowance': {
+          'mode': remaining == 0 ? 'on_device' : 'managed',
+          'reason': reason,
+          'remaining_seconds': remaining,
+        },
+      if (heldAudio != null) 'held_audio': heldAudio,
+      if (cloudHeldAudio != null) 'cloud_held_audio': cloudHeldAudio.toJson(),
+    });

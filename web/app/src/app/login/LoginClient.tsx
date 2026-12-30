@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from '@tschk/moonshine-next/navigation';
 import Image from '@tschk/moonshine-next/image';
 import Link from '@tschk/moonshine-next/link';
@@ -10,17 +10,8 @@ import { cn } from '@/lib/utils';
 import { PostHogManager } from '@/lib/analytics/posthog';
 import { TextSwap } from '@/components/ui/TextSwap';
 import { replayErrorShake } from '@/lib/transitionsDev';
-import { auth, isFirebaseAuthConfigured } from '@/lib/firebase';
+import { isFirebaseAuthConfigured } from '@/lib/firebase';
 import { safeNextPath } from '@/lib/loginNext';
-import {
-  claimReferralTrial,
-  ReferralClaimError,
-  navigateToDesktopDownload,
-  parseReferralEnvironment,
-  referralMobilePlatform,
-  referralDownloadURL,
-  referralSignInProvider,
-} from '@/lib/referrals';
 
 export function getAuthErrorMessage(
   error: unknown,
@@ -77,40 +68,6 @@ export function LoginClient() {
   const searchParams = useSearchParams();
   const [isSigningIn, setIsSigningIn] = useState<'google' | 'apple' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [referralClaimFailure, setReferralClaimFailure] = useState<string | null>(null);
-  const referralClaimStarted = useRef(false);
-  const [activatedReferral, setActivatedReferral] = useState<string | null>(null);
-  const [mobilePlatform, setMobilePlatform] =
-    useState<ReturnType<typeof referralMobilePlatform>>(null);
-  useEffect(() => {
-    setMobilePlatform(referralMobilePlatform(navigator.userAgent));
-  }, []);
-  const [canRetryReferral, setCanRetryReferral] = useState(false);
-  const claimAttempt = useRef(0);
-  const claimMounted = useRef(true);
-  const claimOwner = useRef<{
-    uid: string | null;
-    code: string | null;
-    environment: string | null;
-  }>({ uid: null, code: null, environment: null });
-  const referralCode = searchParams.get('referral');
-  const referralEnvironment = parseReferralEnvironment(searchParams.get('environment'));
-  const isReferralFlow = Boolean(referralCode && referralEnvironment);
-  const referralOwnerKey = JSON.stringify([user?.uid, referralCode, referralEnvironment]);
-  const referralActivated = activatedReferral === referralOwnerKey;
-  claimOwner.current = {
-    uid: user?.uid ?? null,
-    code: referralCode,
-    environment: referralEnvironment,
-  };
-  useEffect(() => {
-    claimMounted.current = true;
-    return () => {
-      claimMounted.current = false;
-      claimAttempt.current++;
-      referralClaimStarted.current = false;
-    };
-  }, []);
   const afterLogin = safeNextPath(searchParams.get('next'));
   const signInUnavailable = !isFirebaseAuthConfigured;
   const statusMessage =
@@ -129,69 +86,11 @@ export function LoginClient() {
     PostHogManager.pageView('Login');
   }, []);
 
-  const finishReferral = useCallback(async () => {
-    const uid = user?.uid;
-    if (!uid || !referralCode || !referralEnvironment || referralClaimStarted.current)
-      return;
-    referralClaimStarted.current = true;
-    setReferralClaimFailure(null);
-    setCanRetryReferral(false);
-    const attempt = ++claimAttempt.current;
-    const isCurrent = () =>
-      auth?.currentUser === user &&
-      claimMounted.current &&
-      claimAttempt.current === attempt &&
-      claimOwner.current.uid === uid &&
-      claimOwner.current.code === referralCode &&
-      claimOwner.current.environment === referralEnvironment;
-    try {
-      const result = await claimReferralTrial(referralCode, referralEnvironment, {
-        user,
-        isCurrent,
-      });
-      if (!isCurrent()) return;
-      PostHogManager.track('Referral Signup Completed', { claimed: result.claimed });
-      if (!result.claimed) {
-        setReferralClaimFailure(
-          'We could not confirm a new activation. This link is for new accounts and may already have been used. Check your plan in Omi using this same account.',
-        );
-        return;
-      }
-      if (referralMobilePlatform(navigator.userAgent)) {
-        setActivatedReferral(JSON.stringify([uid, referralCode, referralEnvironment]));
-      } else {
-        navigateToDesktopDownload();
-      }
-    } catch (claimError) {
-      if (!isCurrent()) return;
-      const retryable =
-        !(claimError instanceof ReferralClaimError) || claimError.retryable;
-      setCanRetryReferral(retryable);
-      setReferralClaimFailure(
-        retryable
-          ? 'We could not confirm activation. Try again, or check your plan in Omi using this same account.'
-          : 'We could not confirm activation for this account. Check your plan in Omi using this same account.',
-      );
-    }
-  }, [user, referralCode, referralEnvironment]);
-
-  useEffect(() => {
-    claimAttempt.current++;
-    referralClaimStarted.current = false;
-    setReferralClaimFailure(null);
-    setCanRetryReferral(false);
-    setActivatedReferral(null);
-  }, [user, referralCode, referralEnvironment]);
-
   useEffect(() => {
     if (!loading && user) {
-      if (isReferralFlow) {
-        void finishReferral();
-      } else {
-        router.push(afterLogin);
-      }
+      router.push(afterLogin);
     }
-  }, [user, loading, router, isReferralFlow, finishReferral, afterLogin]);
+  }, [user, loading, router, afterLogin]);
 
   // Navigation belongs to the auth-state effect above. Popup completion can
   // precede React publishing the session; a redirect start is not a session.
@@ -223,87 +122,11 @@ export function LoginClient() {
     }
   };
 
-  if (user && isReferralFlow && referralActivated && mobilePlatform) {
-    const provider = referralSignInProvider(
-      user.providerData?.map((entry) => entry.providerId) ?? [],
-    );
-    return (
-      <div className="flex min-h-[100svh] items-center justify-center bg-black px-5 text-center">
-        <div className="max-w-sm">
-          <h1 className="font-display text-2xl font-semibold text-text-primary">
-            Your free month is active
-          </h1>
-          <p className="mt-3 text-sm text-text-tertiary">
-            You claimed 30 days of Omi Pro through your friend’s link.
-          </p>
-          <p className="mt-3 text-sm text-text-tertiary">
-            In Omi, sign in with{' '}
-            {provider ? `the same ${provider} account` : 'the same account'}
-            {user.email ? ` (${user.email})` : ''}. Your free month belongs to this
-            account.
-          </p>
-          {provider === 'Apple' && (
-            <p className="mt-3 text-sm text-text-tertiary">
-              Use Continue with Apple again, including if you chose Hide My Email.
-            </p>
-          )}
-          <a
-            href={referralDownloadURL(mobilePlatform)}
-            className="mt-6 inline-flex h-12 items-center justify-center rounded-lg bg-white px-5 font-medium text-black hover:bg-gray-100"
-          >
-            {mobilePlatform === 'ios' ? 'Get Omi for iPhone' : 'Get Omi for Android'}
-          </a>
-          <p className="mt-4 text-sm text-text-tertiary">
-            Already installed? Open Omi and sign in with this account.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   // Show loading state while checking auth
-  if (loading || (user && isReferralFlow && !referralClaimFailure)) {
+  if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-bg-primary">
-        <div className="flex flex-col items-center gap-3 text-sm text-text-tertiary">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white" />
-          {isReferralFlow && <span>Activating your free month...</span>}
-        </div>
-      </div>
-    );
-  }
-
-  if (user && isReferralFlow && referralClaimFailure) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-black px-5 text-center">
-        <div className="max-w-sm">
-          <h1 className="font-display text-2xl font-semibold text-text-primary">
-            Referral unavailable
-          </h1>
-          <p className="mt-2 text-sm text-text-tertiary">{referralClaimFailure}</p>
-          {canRetryReferral && (
-            <button
-              type="button"
-              onClick={() => {
-                referralClaimStarted.current = false;
-                void finishReferral();
-              }}
-              className="mt-6 inline-flex h-12 items-center justify-center rounded-lg bg-white px-5 font-medium text-black hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-            >
-              Try again
-            </button>
-          )}
-          <a
-            href={referralDownloadURL(mobilePlatform)}
-            className="mt-6 inline-flex h-12 items-center justify-center rounded-lg bg-white px-5 font-medium text-black hover:bg-gray-100"
-          >
-            {mobilePlatform === 'ios'
-              ? 'Get Omi for iPhone'
-              : mobilePlatform === 'android'
-              ? 'Get Omi for Android'
-              : 'Download Omi'}
-          </a>
-        </div>
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white" />
       </div>
     );
   }
@@ -377,7 +200,7 @@ export function LoginClient() {
               transition={{ duration: 0.3, delay: 0.1 }}
               className="mb-1 text-center font-display text-2xl font-semibold text-text-primary"
             >
-              {isReferralFlow ? 'One free month of Omi Pro' : 'Omi'}
+              Omi
             </motion.h1>
 
             {/* Tagline */}
@@ -387,9 +210,7 @@ export function LoginClient() {
               transition={{ duration: 0.3, delay: 0.3 }}
               className="mb-8 text-sm text-text-tertiary"
             >
-              {isReferralFlow
-                ? 'Create your account through this link to claim it'
-                : 'thought to action'}
+              thought to action
             </motion.p>
 
             {/*

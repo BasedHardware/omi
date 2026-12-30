@@ -9,6 +9,7 @@ traffic contract, and regression coverage are ready.
 
 from __future__ import annotations
 
+import os
 from enum import Enum
 from typing import Final, Mapping
 
@@ -124,11 +125,11 @@ PROVIDER_SERVING_SURFACES: Final[Mapping[str, frozenset[STTServingSurface]]] = {
         }
     ),
     # Async is admitted for fenced held recovery and, on the prerecorded surface,
-    # only as failover capacity: no prerecorded model token maps to Soniox
+    # only through the batch route table: no prerecorded model token maps to Soniox
     # (config.prerecorded_stt.provider_for_model_token) and it is absent from
     # DEFAULT_MODELS_BY_SURFACE, so general prerecorded/PTT selection keeps its
-    # existing providers. Ordinary Modulate credit/breaker refusals and the batch
-    # route table both constrain Soniox to one replacement submission.
+    # existing providers. The table may start a unit on Soniox (a primary) or keep it
+    # failover-only, per table; the paid-once bound caps every unit's billable attempts.
     SONIOX_PROVIDER: frozenset(
         {STTServingSurface.STREAMING, STTServingSurface.HELD_RECOVERY, STTServingSurface.PRERECORDED}
     ),
@@ -202,9 +203,27 @@ PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL: Final[Mapping[str, frozenset[str]]] = {
 }
 
 
+# A local or offline dev stack has no RNNT streaming deployment. Its keyless live
+# STT service (scripts/dev-harness/dev_harness/local_stt_service.py) serves the
+# streaming route with the batch checkpoint and declares that here, so capability
+# checks describe the model that actually answers. Every other stage ignores the
+# declaration: production's capabilities stay the pinned ones above.
+LOCAL_PARAKEET_STREAMING_MODEL_ENV: Final = 'LOCAL_PARAKEET_STREAMING_MODEL'
+_LOCAL_DEV_STAGES: Final = frozenset({'local', 'offline'})
+
+
+def parakeet_model_for_surface(surface: STTServingSurface) -> str:
+    """Return the Parakeet model that serves a surface on this deployment."""
+    if surface == STTServingSurface.STREAMING and os.getenv('OMI_ENV_STAGE', '').strip().lower() in _LOCAL_DEV_STAGES:
+        declared = os.getenv(LOCAL_PARAKEET_STREAMING_MODEL_ENV, '').strip()
+        if declared in PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL:
+            return declared
+    return PARAKEET_MODEL_BY_SURFACE[surface]
+
+
 def parakeet_supports_language(surface: STTServingSurface, language: str) -> bool:
     """Return whether the deployed Parakeet model supports a normalized language."""
-    model = PARAKEET_MODEL_BY_SURFACE[surface]
+    model = parakeet_model_for_surface(surface)
     return language.strip().lower() in PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL[model]
 
 
@@ -311,6 +330,43 @@ def soniox_accepts_language_hint(language: str | None) -> bool:
     return normalized_stt_language(language) in SONIOX_SUPPORTED_LANGUAGE_HINTS
 
 
+# Velma-2 batch accepts an optional ISO 639-1 ``language`` hint
+# (docs.modulate.ai/api/velma_2_stt_batch.yaml) and rejects invalid codes with
+# HTTP 400. Restrict hints to verified Modulate codes that batch Parakeet
+# cannot serve (checked via ``parakeet_supports_language(PRERECORDED, code)``
+# rather than maintaining a second frozenset): Parakeet-served declarations
+# (such as an app-language ``en``/``pt``/``es`` pin or a fleet-off fallback)
+# stay on Velma auto-detect across batch, recovery, redrive, and fast-finish.
+MODULATE_LANGUAGE_HINT_ALIASES: Final[Mapping[str, str]] = {
+    'iw': 'he',  # Legacy ISO 639-1 Hebrew (Android Locale)
+    'in': 'id',  # Legacy ISO 639-1 Indonesian
+    'fil': 'tl',  # ISO 639-2 Filipino -> ISO 639-1 Tagalog
+    'nb': 'no',  # Norwegian Bokmal -> Norwegian
+    'nn': 'no',  # Norwegian Nynorsk -> Norwegian
+}
+
+
+def modulate_language_hint(language: str | None) -> str | None:
+    """Map an Omi language code/locale to Velma-2's ISO 639-1 hint, or None for auto-detect."""
+    if not isinstance(language, str):
+        return None
+    code = normalized_stt_language(language.strip())
+    if not code:
+        return None
+    mapped = MODULATE_LANGUAGE_HINT_ALIASES.get(code, code)
+    if mapped == 'multi' or mapped not in MODULATE_SUPPORTED_LANGUAGES:
+        return None
+    if parakeet_supports_language(STTServingSurface.PRERECORDED, mapped):
+        return None
+    return mapped
+
+
+def reported_language(language: object) -> str:
+    """A language code as a vendor reported it, in the codes ``modulate_language_hint`` uses; '' when it named none."""
+    code = normalized_stt_language(language.strip()) if isinstance(language, str) else ''
+    return '' if code in {'multi', 'auto', 'und', 'unknown'} else MODULATE_LANGUAGE_HINT_ALIASES.get(code, code)
+
+
 def modulate_supports_language(language: str | None) -> bool:
     """Return whether Velma-2 accepts a language code on a serving surface."""
     return normalized_stt_language(language) in MODULATE_SUPPORTED_LANGUAGES
@@ -350,6 +406,15 @@ def provider_is_enabled(provider: str, surface: STTServingSurface) -> bool:
     if gpu_fleet_off() and provider == PARAKEET_PROVIDER:
         return False
     return surface in PROVIDER_SERVING_SURFACES.get(provider, frozenset())
+
+
+def deepgram_cloud_serves_streaming() -> bool:
+    """Whether a customer's own Deepgram key can pay for live streaming STT.
+
+    Billing exempts a BYOK Deepgram session from the managed allowance only
+    while Deepgram Cloud may serve streaming; otherwise Omi-funded providers do.
+    """
+    return provider_is_enabled(DEEPGRAM_CLOUD_PROVIDER, STTServingSurface.STREAMING)
 
 
 def model_is_enabled(model: str, surface: STTServingSurface) -> bool:

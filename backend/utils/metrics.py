@@ -1,8 +1,8 @@
-import os
 import re
 import threading
 from typing import TYPE_CHECKING, Any
 
+from config.backend_sync_workers import sidecar_port
 from database.fsr_cache_telemetry import OMI_FALLBACK_TOTAL as OMI_FALLBACK_TOTAL
 from utils.conversation_relevance_labels import DECISION_TRIGGERS, TERMINAL_METRIC_TRIGGERS, TERMINAL_METRIC_REASONS
 
@@ -21,8 +21,11 @@ from utils.conversations import phase_shadow as _phase_shadow  # pyright: ignore
 from utils.conversations import (
     processing_metrics as _retry_metrics,  # pyright: ignore[reportUnusedImport]  # noqa: F401
 )
-from utils.episodes import metrics as _episode_metrics  # pyright: ignore[reportUnusedImport]  # noqa: F401
+from utils.observability import (
+    speaker_evidence_erasure as _evidence_erasure,  # pyright: ignore[reportUnusedImport]  # noqa: F401
+)
 from utils.sync import absorption_metrics as _absorption_metrics  # pyright: ignore[reportUnusedImport]  # noqa: F401
+from utils.observability import exception_events as _exception_events
 
 if TYPE_CHECKING:
     from fastapi import Response
@@ -30,6 +33,10 @@ if TYPE_CHECKING:
 # All metrics endpoints import this module. prometheus_client otherwise exports a second _created
 # series for every Counter and Histogram child, including idle zero children.
 disable_created_metrics()
+
+# Count `event=<name> ... exception_type=<Type>` log lines so a loop that fails the same way every
+# pass is alertable (omi-error-loop-repeating, SCA-7910).
+_exception_events.install()
 
 OMI_MCP_OAUTH_TOKEN_TOTAL = Counter(
     'omi_mcp_oauth_token_total',
@@ -96,6 +103,7 @@ from utils.observability.reasons import (
     AppReviewConfigReason,
     PusherPcmErrorReason,
     PusherPcmStage,
+    PusherTriggerAuthOutcome,
     ReasonFamily,
     reason_label,
 )
@@ -117,6 +125,18 @@ PUSHER_STORAGE_PCM_ERRORS_TOTAL = Counter(
 for _pcm_error in PusherPcmErrorReason:
     PUSHER_STORAGE_PCM_ERRORS_TOTAL.labels(
         reason=reason_label(ReasonFamily.PUSHER_PCM, _pcm_error, PusherPcmErrorReason)
+    )
+
+# Trigger-stream shared-secret outcomes (SCA-8182). Before PUSHER_SHARED_SECRET_REQUIRED
+# is turned on, every outcome other than `verified` must read zero.
+PUSHER_TRIGGER_AUTH_TOTAL = Counter(
+    'omi_pusher_trigger_auth_total',
+    'Pusher trigger-stream handshakes by shared-secret outcome',
+    ['outcome'],
+)
+for _auth_outcome in PusherTriggerAuthOutcome:
+    PUSHER_TRIGGER_AUTH_TOTAL.labels(
+        outcome=reason_label(ReasonFamily.PUSHER_TRIGGER_AUTH, _auth_outcome, PusherTriggerAuthOutcome)
     )
 
 PUSHER_QUEUE_DROPS = Counter(
@@ -164,6 +184,11 @@ PUSHER_SESSION_DEGRADED = Gauge(
     'Number of sessions currently in degraded mode (pusher unavailable)',
 )
 
+OMI_JOURNEY_TRANSCRIPT_OMISSIONS_TOTAL = Counter(
+    'omi_journey_transcript_omissions_total',
+    'Conversation rows or search quotes omitted because a stored row or transcript could not be read',
+    ['site', 'reason'],
+)
 OMI_JOURNEY_ACCEPTED_TOTAL = Counter(
     'omi_journey_accepted_total',
     'Accepted real-traffic product journeys by closed journey name',
@@ -246,10 +271,6 @@ OMI_AUDIO_TIMELINE_ELAPSED_VALIDATION_TOTAL = Counter(
     'omi_audio_timeline_elapsed_validation_total',
     'Mapped capture windows compared with raw VAD speech decisions',
     ['provider', 'outcome'],
-)
-OMI_AUDIO_TIMELINE_ELAPSED_SHADOW_ERRORS_TOTAL = Counter(
-    'omi_audio_timeline_elapsed_shadow_errors_total',
-    'Failures in validation-only Soniox elapsed-axis bookkeeping',
 )
 AUDIO_TIMELINE_SEND_PATHS = (
     'vad_gate_active',
@@ -446,7 +467,14 @@ OMI_CHAT_SEARCH_TOOL_OUTCOMES_TOTAL = Counter(
 
 # Export zero-valued children from a healthy but idle process. This lets
 # Prometheus/Grafana distinguish no user traffic from an absent scrape target.
-for _outcome in ('success', 'skipped_discarded', 'skipped_no_structured', 'skipped_stale', 'error'):
+for _outcome in (
+    'success',
+    'skipped_discarded',
+    'skipped_no_structured',
+    'skipped_stale',
+    'skipped_pinecone_disabled',
+    'error',
+):
     OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome=_outcome)
 for _path in ('keyword', 'vector', 'transcript', 'firestore'):
     for _outcome in ('ok', 'degraded', 'empty'):
@@ -580,8 +608,6 @@ JEV_DECISION_LABELS = {
             'capture_same_scene',
             'capture_resummary',
             'conversation_smart_merge',
-            'episode_boundary',
-            'episode_boundary_f',
         }
     ),
     'outcome': frozenset(
@@ -752,13 +778,13 @@ _LISTEN_FINALIZATION_SUMMARY_METRIC_LOCK = threading.Lock()
 _listen_finalization_summary_metrics_registered = False
 
 
-def register_listen_finalization_summary_metrics() -> None:
+def register_listen_finalization_summary_metrics(*extra: Gauge) -> None:
     """Expose Firestore-derived gauges only after a successful summary is ready."""
     global _listen_finalization_summary_metrics_registered
     with _LISTEN_FINALIZATION_SUMMARY_METRIC_LOCK:
         if _listen_finalization_summary_metrics_registered:
             return
-        for metric in (
+        for metric in extra + (
             LISTEN_FINALIZATION_OLDEST_NONTERMINAL_AGE_SECONDS,
             LISTEN_FINALIZATION_OLDEST_BLOCKED_BYOK_AGE_SECONDS,
             LISTEN_FINALIZATION_OLDEST_DEAD_LETTER_AGE_SECONDS,
@@ -786,6 +812,7 @@ OMI_QUEUE_NAMES = (
     'vector_repair_outbox',
     'task_recurrence_inbox',
     'frame_deletion_outbox',
+    'conversation_search_index_jobs',
 )
 
 # Closed queue inventory bounds cardinality. Before the first tick, age absence
@@ -879,7 +906,6 @@ for _app_review_platform in ('ios', 'android'):
     for _app_review_reason in (
         AppReviewConfigReason.CREDENTIALS_UNAVAILABLE,
         AppReviewConfigReason.STORE_API_ERROR,
-        AppReviewConfigReason.RECONCILIATION_REPAIR,
         AppReviewConfigReason.LIVE_HIDE_CLEARED,
         AppReviewConfigReason.SUBMISSION_TOKEN_UNAVAILABLE,
         AppReviewConfigReason.SUBMISSION_TOKEN_REJECTED,
@@ -958,7 +984,7 @@ FINALIZATION_DEAD_LETTER_CAUSES = (  # closed set; mirror smart_merge._INCOMPLET
 OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL = Counter(
     'omi_conversation_finalization_dead_letter_total',
     'Terminal listen finalization jobs by bounded cause class',
-    ['cause'],
+    ['cause', 'engine', 'population'],
 )
 OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL = Counter(
     'omi_conversation_finalization_budget_requeues_total',
@@ -966,10 +992,10 @@ OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL = Counter(
     ['cause'],
 )
 
-# Zero-initialize the closed cause set so an idle process exports every
-# series, distinguishing no dead-letters yet from a missing scrape target.
+# Pre-create the bounded label combinations so idle scrapes report zero.
 for _cause in FINALIZATION_DEAD_LETTER_CAUSES:
-    OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=_cause)
+    for _population in ('ordinary_sync', 'other'):
+        OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=_cause, engine='python', population=_population)
     OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL.labels(cause=_cause)
 
 LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL = Counter(
@@ -1023,40 +1049,6 @@ LLM_GATEWAY_CLIENT_FIRST_BYTE_SECONDS = Histogram(
     buckets=(0.1, 0.25, 0.5, 1, 2, 3, 5, 10, 15, 30),
 )
 
-DESKTOP_UPDATE_RESOLUTION_TOTAL = Counter(
-    'desktop_update_resolution_total',
-    (
-        'Desktop update channel resolutions by platform, channel, source, and app build. '
-        'Counters are per-pod; alert queries must sum() across job=backend-listen-metrics. '
-        'Server-to-server emitters omit app_build (unknown).'
-    ),
-    ['platform', 'channel', 'source', 'app_build'],
-)
-
-DESKTOP_UPDATE_POINTER_MISMATCH_TOTAL = Counter(
-    'desktop_update_pointer_mismatch_total',
-    'Desktop update pointer and legacy release mismatches',
-    ['platform', 'channel', 'field'],
-)
-
-DESKTOP_UPDATE_POINTER_AGE_SECONDS = Gauge(
-    'desktop_update_pointer_age_seconds',
-    'Age of the selected desktop update pointer',
-    ['platform', 'channel'],
-)
-
-DESKTOP_UPDATE_LKG_AGE_SECONDS = Gauge(
-    'desktop_update_lkg_age_seconds',
-    'Age of the selected desktop update last-known-good cache entry',
-    ['platform', 'channel'],
-)
-
-DESKTOP_UPDATE_FEED_VALID = Gauge(
-    'desktop_update_feed_valid',
-    'Whether a valid desktop update was resolved for a channel',
-    ['platform', 'channel'],
-)
-
 OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL = Counter(
     'omi_sync_dispatch_attempts_total',
     (
@@ -1106,6 +1098,22 @@ OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL = Counter(
     'omi_pipeline_record_wait_memo_hits_total',
     'Registered-record upload wait memo hits by bounded memo kind',
     ['memo'],
+)
+
+OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL = Counter(
+    'omi_sync_coverage_multipart_waits_total',
+    'Multipart uploads answered by a recording audio coverage wait',
+    ['protocol'],
+)
+
+OMI_SYNC_COVERAGE_PRECHECK_DEFERRALS_TOTAL = Counter(
+    'omi_sync_coverage_precheck_deferrals_total',
+    'WAL multipart uploads deferred by an exact coverage precheck',
+)
+
+OMI_SYNC_COVERAGE_PRECHECK_AVOIDED_AUDIO_BYTES_TOTAL = Counter(
+    'omi_sync_coverage_precheck_avoided_audio_bytes_total',
+    'Signed original audio bytes represented by deferred WAL multipart attempts',
 )
 
 OMI_SYNC_RECORDING_AGE_SECONDS = Histogram(
@@ -1272,14 +1280,6 @@ OMI_VAD_GATE_SESSIONS_TOTAL = Counter(
     ['mode'],
 )
 
-# D2 edge shadow mirrors (utils/stt/edge_shadow.py). outcome: completed,
-# queue_full, connect_failed, send_failed, edge_closed.
-OMI_LISTEN_EDGE_SHADOW_SESSIONS_TOTAL = Counter(
-    'omi_listen_edge_shadow_sessions_total',
-    'Listen sessions mirrored to listen-edge by how the mirror ended',
-    ['outcome'],
-)
-
 OMI_LIVE_STT_TERMINAL_TOTAL = Counter(
     'omi_live_stt_terminal_total',
     'Terminal live-STT outcomes for accepted attempts by bounded labels',
@@ -1365,6 +1365,12 @@ OMI_LISTEN_ACCEPTED_TOTAL = Counter(
 OMI_LISTEN_LIVE_NO_AUDIO_SESSIONS = Gauge(
     'omi_listen_live_no_audio_sessions',
     'Open backend-STT sockets awaiting first decoded frame for 300s, or receiving no raw byte frames for 300s afterward',
+)
+
+OMI_LISTEN_RECEIVE_FAILURES_TOTAL = Counter(
+    'omi_listen_receive_failures_total',
+    'Unexpected receive-loop exceptions that set Listen close code 1011, by bounded operation and session state',
+    ['operation', 'category', 'client_platform', 'transcription_source', 'first_audio', 'provider'],
 )
 
 OMI_LISTEN_REALTIME_DEMAND_SECONDS_TOTAL = Counter(
@@ -1465,6 +1471,11 @@ OMI_SYNC_INTAKE_TOTAL = Counter(
     ['outcome', 'projected_size_bucket'],
 )
 
+# DELETE /v2/sync-local-files/{job_id}: uploads in workerd's queue (queue=go) whose request must be repeated.
+OMI_SYNC_OWNER_CANCEL_TOTAL = Counter(
+    'omi_sync_owner_cancel_total', 'Owner deletions of uploaded recordings', ['queue', 'outcome']
+)
+
 # One decision per safety-WAL upload that carries a recording id and audio
 # bounds (utils/sync/recording_lineage.py). Emitted from backend-sync, so the
 # matching `event=sync_lineage_resolve` log line is the queryable backup.
@@ -1480,7 +1491,7 @@ OMI_SYNC_LINEAGE_RESOLVE_TOTAL = Counter(
 # Task identity is emitted by all processing hosts; event=action_item_identity logs cover unscraped hosts.
 OMI_ACTION_ITEM_IDENTITY_TOTAL = Counter(
     'omi_action_item_identity_total',
-    'Task identity on replace: reused_identity|new|skipped_already_exported|disabled',
+    'Tasks per rewrite of a conversation: reused_identity|new|kept|replaced',
     ['outcome'],
 )
 
@@ -1491,7 +1502,8 @@ OMI_ENRICHMENT_EARLY_ABORT_TOTAL = Counter(
 )
 OMI_ACTION_ITEM_REFRESH_TOTAL = Counter(
     'omi_action_item_refresh_total',
-    'Automatic refresh task preservation: kept_existing|added_new|transferred_from_donor|skipped_duplicate|disabled',
+    'Automatic refresh task preservation: kept_existing|added_new|transferred_from_donor|skipped_duplicate|disabled'
+    '|late_unmatched (rebuilds, not tasks)',
     ['outcome'],
 )
 
@@ -1585,22 +1597,28 @@ MEMORY_HISTORICAL_SUPPRESSION_TOTAL = Counter(
     ['reason'],
 )
 
+OMI_CONVERSATION_LIST_PAGES_TOTAL = Counter(
+    'omi_conversation_list_pages_total',
+    'Completed conversation list requests by bounded paging shape and discard filter',
+    ['paging', 'include_discarded'],
+)
+
+OMI_CONVERSATION_PLAIN_SEARCH_TOTAL = Counter(
+    'omi_conversation_plain_search_total',
+    'Plain conversation Typesense calls by long-query guard and duration of at least four seconds',
+    ['long_query_guard', 'over_4s'],
+)
+
 LIST_READ_REQUEST_TOTAL = Counter(
-    'list_read_requests_total',
-    'Bounded list GET read outcomes by route',
-    ['route', 'outcome'],
+    'list_read_requests_total', 'Bounded list GET read outcomes by route', ['route', 'outcome']
 )
 
 LIST_READ_DOCUMENTS_TOTAL = Counter(
-    'list_read_documents_total',
-    'Documents scanned by bounded list GET reads by route',
-    ['route'],
+    'list_read_documents_total', 'Documents scanned by bounded list GET reads by route', ['route']
 )
 
 LIST_READ_SECONDS = Histogram(
-    'list_read_seconds',
-    'Wall-clock seconds spent in bounded list GET reads by route',
-    ['route'],
+    'list_read_seconds', 'Wall-clock seconds spent in bounded list GET reads by route', ['route']
 )
 
 for _list_route in ('action-items', 'conversations', 'memories'):
@@ -1608,6 +1626,11 @@ for _list_route in ('action-items', 'conversations', 'memories'):
     LIST_READ_SECONDS.labels(route=_list_route)
     for _list_outcome in ('complete', 'truncated'):
         LIST_READ_REQUEST_TOTAL.labels(route=_list_route, outcome=_list_outcome)
+
+MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL = Counter(
+    'omi_memory_kept_on_conversation_deletion_total',
+    'Committed detachments preserving a person-written or edited memory across both stores',
+)
 
 MEMORY_HISTORICAL_MATERIALIZATION_TOTAL = Counter(
     'memory_historical_materialization_total',
@@ -1684,6 +1707,12 @@ PUSHER_READY.set(1)
 PUSHER_DRAIN_IN_PROGRESS.set(0)
 
 
+OMI_SYNC_SPEECH_DETECTED_NO_TEXT_COMPLETIONS_TOTAL = Counter(
+    'omi_sync_speech_detected_no_text_completions_total',
+    'New completed sync jobs with verified speech and no recovered text in at least one unit',
+    ['protocol', 'lane'],
+)
+
 OMI_SYNC_JOB_POLL_REQUESTS_TOTAL = Counter(
     'omi_sync_job_poll_requests_total',
     'Authenticated GET /v2/sync-local-files/{job_id} requests, including rejected polls',
@@ -1752,7 +1781,7 @@ def metrics_response() -> 'Response':
     # /metrics route needs the web framework.
     from fastapi import Response
 
-    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    return Response(content=generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
 
 
 _sidecar_server_lock = threading.Lock()
@@ -1762,15 +1791,8 @@ _sidecar_server_thread: threading.Thread | None = None
 
 def start_metrics_sidecar_server() -> None:
     """Expose the process registry only on loopback for the Cloud Run sidecar."""
-    raw_port = os.environ.get('PROMETHEUS_SIDECAR_PORT', '').strip()
-    if not raw_port:
+    if (port := sidecar_port()) is None:
         return
-    try:
-        port = int(raw_port)
-    except ValueError as exc:
-        raise RuntimeError('PROMETHEUS_SIDECAR_PORT must be an integer') from exc
-    if not 1 <= port <= 65535:
-        raise RuntimeError('PROMETHEUS_SIDECAR_PORT must be between 1 and 65535')
 
     global _sidecar_server, _sidecar_server_thread
     with _sidecar_server_lock:

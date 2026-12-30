@@ -59,7 +59,9 @@ async def test_recovery_scope_skips_all_global_work_and_kill_switch_restores_it(
         projector.start_followups.assert_awaited_once_with(['recovered'], discover=False)
         projector.start_drains.assert_not_called()
     else:
-        service._maintain.assert_called_once_with(recover_quarantine=False, recovery_caller=RecoveryCaller.RECONCILE)
+        service._maintain.assert_called_once_with(
+            recover_quarantine=False, recovery_caller=RecoveryCaller.RECONCILE, run_held_expiry=True
+        )
         projector.sweep.assert_called_once()
         service.metrics.refresh.assert_called_once()
         projector.start_followups.assert_awaited_once_with(['recovered'])
@@ -176,7 +178,9 @@ async def test_periodic_restart_finishes_durable_publication_after_request_failu
     periodic._maintain = Mock()
     try:
         await periodic.reconcile_async(periodic=True, recover_quarantine=True)
-        periodic._maintain.assert_called_once_with(recover_quarantine=True, recovery_caller=RecoveryCaller.SERVING)
+        periodic._maintain.assert_called_once_with(
+            recover_quarantine=True, recovery_caller=RecoveryCaller.SERVING, run_held_expiry=True
+        )
         # The first pass can hand the pending chain to the process drain;
         # its walk-owed follow-ups launch on the next independent tick.
         if restarted.drains and restarted.drains.tasks:
@@ -215,7 +219,8 @@ async def test_owner_followups_never_discover_global_rows_even_with_other_owed_w
     runner.candidates = Mock(side_effect=AssertionError('request scanned global follow-ups'))
     started = []
 
-    async def finish(segment):
+    async def finish(segment, *, source):
+        assert source == 'targeted'
         started.append(segment)
 
     monkeypatch.setattr(runner, 'run', finish)
@@ -269,3 +274,49 @@ async def test_owner_scope_with_no_priority_defers_owed_discovery_to_periodic_pa
     )
     projector.start_followups.assert_not_awaited()
     projector.sweep.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_periodic_pass_drains_pending_followup_queued_while_targeted_slots_were_full(monkeypatch):
+    """A row queued in ``pending`` (e.g. a closing retry) while targeted wakes hold every slot
+    must not stay stranded in memory once those targeted tasks exit and Firestore has no rows left."""
+    projector = projector_for(ResultLog())
+    runner = projection_followup.ProjectionFollowups(projector)
+    projector.followups = runner
+    runner.candidates = Mock(side_effect=AssertionError('queued pending row should launch without discovery'))
+    monkeypatch.setattr(projection_followup, 'MAX_FOLLOWUPS', 1)
+    release = asyncio.Event()
+    started = []
+
+    async def run(segment, *, source=None):
+        started.append((segment, source))
+        if source == 'targeted':
+            await release.wait()
+
+    monkeypatch.setattr(runner, 'run', run)
+    service = Serving(MemoryStore(), projector=projector)
+    service._maintain = Mock()
+    try:
+        await projector.start_followups(['targeted-unit'], discover=False)
+        assert list(runner.tasks) == ['targeted-unit']
+        assert runner.relaunch('retry-unit') is True
+        assert list(runner.pending) == ['retry-unit']
+        release.set()
+        while runner.tasks:
+            await asyncio.gather(*list(runner.tasks.values()))
+        # Targeted completion kept owner-scoped isolation and left the queued retry in pending.
+        assert list(runner.pending) == ['retry-unit']
+        assert not runner.tasks
+        # The next periodic sweep sees no async rows in Firestore, yet still drains the queued retry.
+        await service.reconcile_async(periodic=True)
+        while runner.tasks:
+            await asyncio.gather(*list(runner.tasks.values()))
+        assert started == [('targeted-unit', 'targeted'), ('retry-unit', projection_followup.RETRIED)]
+        assert not runner.pending and not runner.targeted_pending and not runner.owed
+        assert not projector.owes_followups
+    finally:
+        release.set()
+        tasks = list(runner.tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

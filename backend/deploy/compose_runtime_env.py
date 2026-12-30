@@ -43,13 +43,12 @@ _CLOUD_RUN_SERVICE_ORDER = (
     'backend-sync',
     'backend-sync-backfill',
     'backend-integration',
-    'backend-projection-pump',
 )
 # A service may declare ``derive_from: <service>`` to start from that service's fully
 # composed section (env, secrets, flags, identity, forbidden_env) and override keys.
 DERIVE_FROM_KEY = 'derive_from'
-# Prod-only services that staging never runs (SCA-3120): compose_staging drops them.
-STAGING_EXCLUDED_SERVICES = ('backend-projection-pump',)
+# Prod-only services that staging never runs: compose_staging drops them.
+STAGING_EXCLUDED_SERVICES: tuple[str, ...] = ()
 _GKE_SERVICE_ORDER = ('backend-listen', 'parakeet', 'pusher')
 
 
@@ -158,11 +157,62 @@ def _resolve_derived_services(env_config: ConfigDict) -> None:
         if source_name in derived:
             raise ValueError(f'Cloud Run service {name} derives from derived service {source_name!r}')
         own = {key: value for key, value in config.items() if key != DERIVE_FROM_KEY}
-        services[name] = _deep_merge(source, own)
+        own_forbidden = list(dict.fromkeys(own.get('forbidden_env', [])))
+        own_env = _as_config_dict(own.get('env')) or {}
+        own_secrets = _as_config_dict(own.get('secrets')) or {}
+        conflict = sorted(set(own_forbidden) & (own_env.keys() | own_secrets.keys()))
+        if conflict:
+            raise ValueError(f'Cloud Run service {name} both declares and forbids env vars: {", ".join(conflict)}')
+
+        resolved = _deep_merge(source, own)
+        inherited_forbidden = list(source.get('forbidden_env', []))
+        resolved_forbidden = list(dict.fromkeys([*inherited_forbidden, *own_forbidden]))
+        if resolved_forbidden:
+            resolved['forbidden_env'] = resolved_forbidden
+        for section in ('env', 'secrets'):
+            bindings = _as_config_dict(resolved.get(section))
+            if bindings is not None:
+                for key in own_forbidden:
+                    bindings.pop(key, None)
+        services[name] = resolved
 
 
 def _overlay_path(env: str, runtime_env_dir: Path = RUNTIME_ENV_DIR) -> Path:
     return runtime_env_dir / f'{env}.overlay.yaml'
+
+
+def _bind_repair_hold(services: ConfigDict) -> str:
+    """One numeric Secret Manager version across admission and producer services."""
+    manifest = 'RECORD_REPAIR_HOLD_MANIFEST_JSON'
+    pins = {s.get('env', {}).get('RECORD_REPAIR_HOLD_REVISION', {}).get('value', '') for s in services.values()}
+    if len(pins) != 1:
+        raise ValueError('record repair hold revisions differ across Cloud Run services')
+    revision = pins.pop()
+    if not isinstance(revision, str):
+        raise ValueError('record repair hold revision must be a string')
+    if revision and (not re.fullmatch(r'[1-9][0-9]*', revision) or 'backend-integration' not in services):
+        raise ValueError('record repair hold requires a pinned serving revision')
+    for service in services.values():
+        if manifest in service.get('env', {}) or manifest in service.get('secrets', {}):
+            raise ValueError('record repair hold manifest must be derived from its pin')
+        if revision:
+            service.setdefault('secrets', {})[manifest] = {'secret': 'record-repair-hold', 'version': revision}
+    return revision
+
+
+def _check_repair_charts(revision: str) -> None:
+    for chart, overlays in (
+        ('backend/charts/batch-pipeline-worker', ['prod_omi_batch-pipeline-worker_values.yaml']),
+        ('backend/charts/backend-listen', ['prod_omi_backend_listen_values.yaml']),
+        ('backend/charts/pusher', ['prod_omi_pusher_values.yaml']),
+        ('backend-go/deploy/pushd', ['values-prod.yaml', 'values-prod-serve.yaml']),
+    ):
+        hold = {}
+        for name in ['values.yaml', *overlays]:
+            hold.update(_load_yaml(ROOT / chart / name).get('recordRepairHold', {}))
+        matches = hold.get('revision') == revision and hold.get('secretName') == f'record-repair-hold-{revision}'
+        if hold.get('enabled') is not bool(revision) or (revision and not matches):
+            raise ValueError(f'{chart} recordRepairHold does not match Cloud Run serving bindings')
 
 
 def _compose_environment(
@@ -190,7 +240,10 @@ def _compose_environment(
 
     env_config = cast(ConfigDict, merged)
     _resolve_derived_services(env_config)
+    if env == 'prod' and env_config.get('cloud_run', {}).get('services'):
+        _bind_repair_hold(env_config['cloud_run']['services'])
     _apply_conversations_v3_stage(env_config)
+    _apply_go_queue_erase_setting(env_config)
     env_config['compute_project'] = compute_project
     env_config['data_plane_project'] = data_plane_project
     # Legacy aliases consumed by deploy scripts and validators.
@@ -249,11 +302,20 @@ def _staging_substitute(value: str, *, run_url_template: str, inputs: dict[str, 
 
 def _apply_conversations_v3_stage(env_config: ConfigDict) -> None:
     """One stage source moves API, capture, finalizers and jobs together (staging mirrors prod)."""
+    for rendered_name in ('CONVERSATIONS_V3', 'CONVERSATIONS_V3_STAGE', 'CONVERSATIONS_V3_FIRST_APP_BUILD'):
+        if rendered_name in env_config:
+            raise ValueError(
+                f'use {rendered_name.lower()} at environment scope; {rendered_name} is the rendered env name'
+            )
     stage = env_config.pop('conversations_v3_stage', None)
     # Kill switch (CONVERSATIONS_V3=off): stops new v3 admission on every writer; marked rows keep draining.
     kill = env_config.pop('conversations_v3', None)
+    if stage is None and kill is None:
+        return
+    desktop_env = env_config.setdefault('desktop_backend', {}).setdefault('env', {})
     if kill is not None:
         kill_descriptor = {'value': str(kill), 'category': 'ops_kill'}
+        desktop_env['CONVERSATIONS_V3'] = deepcopy(kill_descriptor)
         cloud_run = env_config.get('cloud_run', {})
         for group in ('services', 'jobs'):
             for service in cloud_run.get(group, {}).values():
@@ -277,10 +339,9 @@ def _apply_conversations_v3_stage(env_config: ConfigDict) -> None:
                 'value': 'conversations-v3-backfill',
                 'category': 'reliability',
             }
-        # desktop-backend sets its env inline in its deploy workflow and reads the code defaults
-        # (stage beta, no first build), which matches this source while it is beta. If this source
-        # leaves beta, desktop capability/episode responses diverge; desktop creates stay one-to-one.
-        # Moving to all needs that workflow to carry CONVERSATIONS_V3_STAGE too.
+        # The desktop deploy workflows render these settings from the same manifest.
+        desktop_env['CONVERSATIONS_V3_STAGE'] = deepcopy(descriptor)
+        desktop_env['CONVERSATIONS_V3_FIRST_APP_BUILD'] = deepcopy(build_descriptor)
         gke = env_config.get('gke', {})
         config_map = gke.get('config_map')
         if isinstance(config_map, dict):
@@ -299,6 +360,33 @@ def _apply_conversations_v3_stage(env_config: ConfigDict) -> None:
             if isinstance(service, dict):
                 service.setdefault('env', {})['CONVERSATIONS_V3_STAGE'] = deepcopy(descriptor)
                 service['env']['CONVERSATIONS_V3_FIRST_APP_BUILD'] = deepcopy(build_descriptor)
+
+
+def _apply_go_queue_erase_setting(env_config: ConfigDict) -> None:
+    """Render one environment-wide value for all hosts that can run deletion."""
+    required = env_config.pop('go_queue_erase_required', None)
+    if required is not None and not isinstance(required, bool):
+        raise ValueError('go_queue_erase_required must be a YAML boolean')
+    key = 'GO_QUEUE_ERASE_REQUIRED'
+    descriptor = {'value': 'true' if required else 'false', 'category': 'rollout'}
+    cloud_run = env_config.get('cloud_run', {})
+    for service in cloud_run.get('services', {}).values():
+        env = service.setdefault('env', {})
+        if key in env:
+            raise ValueError('set go_queue_erase_required at environment scope')
+        if required is not None:
+            env[key] = dict(descriptor)
+    gke = env_config.get('gke', {})
+    config_map = gke.get('config_map')
+    if isinstance(config_map, dict):
+        entries = config_map.setdefault('entries', {})
+        if key in entries:
+            raise ValueError('set go_queue_erase_required at environment scope')
+        if required is not None:
+            entries[key] = {'source': 'literal', 'value': descriptor['value']}
+    for name in ('backend-listen', 'pusher'):
+        if name in gke and key in gke[name].get('env', {}):
+            raise ValueError('set go_queue_erase_required at environment scope')
 
 
 def compose_staging(
@@ -329,8 +417,8 @@ def compose_staging(
     merged = cast(
         ConfigDict, _deep_merge(_deep_merge(substituted, prod_doc.get('overlay', {})), staging_doc.get('overlay', {}))
     )
-    # Explicit exclusion: the prod-only projection pump (SCA-3120) never deploys to staging,
-    # whose deploy.sh and scale flags cover only the four shared services.
+    # Explicit exclusion: a prod-only service never deploys to staging, whose deploy.sh and
+    # scale flags cover only the four shared services.
     merged_services = _as_config_dict((_as_config_dict(merged.get('cloud_run')) or {}).get('services')) or {}
     for excluded in STAGING_EXCLUDED_SERVICES:
         merged_services.pop(excluded, None)
@@ -338,6 +426,8 @@ def compose_staging(
     if derived:
         raise StagingComposeError(f'staging does not compose derived services: {", ".join(derived)}')
     _apply_conversations_v3_stage(merged)
+    merged['go_queue_erase_required'] = staging_doc.get('overlay', {}).get('go_queue_erase_required')
+    _apply_go_queue_erase_setting(merged)
 
     spec = _as_config_dict(staging_doc.get('cloud_run')) or {}
     run_url_template = str(staging_doc['run_url_template'])
@@ -535,6 +625,8 @@ def main() -> int:
         width=120,  # Avoid wrapping compact rollout maps in the oversized generated manifest.
     )
     if args.check:
+        services = manifest['environments']['prod']['cloud_run']['services']
+        _check_repair_charts(services['backend-integration']['env']['RECORD_REPAIR_HOLD_REVISION']['value'])
         current = args.output.read_text(encoding='utf-8') if args.output.exists() else ''
         if current != rendered:
             print(f'{args.output} is out of date; run compose_runtime_env.py', file=sys.stderr)

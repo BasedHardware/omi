@@ -9,7 +9,7 @@ It renders the day with the recap's own deserializer, char budget and
 renderer — the same *view* of the day, though not a byte-identical shared
 prompt prefix (the recap's system prompt and eligibility filter differ, so
 no prompt-cache prefix is actually shared) — then invokes the usage-tracked
-``open_loop_daily`` model, with one retry on provider timeout, to produce a result that:
+``open_loop_daily`` model, one attempt inside the dispatcher budget, to produce a result that:
 
 1. decides statuses for carried loops, open tasks and today's extractions —
    only loops with signal come back;
@@ -43,16 +43,16 @@ from __future__ import annotations
 import json
 import logging
 from datetime import date, datetime, timezone
+from time import monotonic
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
-
-from openai import APITimeoutError
 
 from config.open_loops import open_loops_enabled
 import database.action_items as action_items_db
 import database.conversations as conversations_db
 import database.daily_summaries as daily_summaries_db
 import database.open_loops as open_loops_db
+from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.media_consumers import eligible_conversations
 from utils.conversations.render import conversations_to_string
@@ -71,8 +71,11 @@ SKIPPED_ALREADY_RAN = 'skipped_already_ran'
 SKIPPED_CLAIMED = 'skipped_claimed'
 SKIPPED_NO_SIGNAL = 'skipped_no_signal'
 
-# Leave room for two requests and non-model work in the default 45s dispatcher budget.
-_MODEL_REQUEST_TIMEOUT_SECONDS = 15.0
+# One Luna attempt inside the default 45s dispatcher budget: 40s is the cap,
+# and the attempt is shortened to whatever the pass has left after its reads
+# and rendering, keeping a reserve for parsing and the store writes.
+_PRIMARY_TIMEOUT_SECONDS = 40
+_POST_CALL_RESERVE_SECONDS = 3
 
 # The model may decide exactly these statuses (the offline-validated set).
 DECIDABLE_STATUSES = frozenset({'opened', 'progressing', 'stale', 'due_soon', 'resolved'})
@@ -87,6 +90,26 @@ def _zone(tz: Optional[str]) -> ZoneInfo:
 
 def local_today(tz: Optional[str], now: Optional[datetime] = None) -> date:
     return (now or datetime.now(timezone.utc)).astimezone(_zone(tz)).date()
+
+
+def _model_timeout(deadline: Optional[float], *, now: Optional[float] = None) -> float:
+    """The single Luna attempt's timeout.
+
+    ``deadline`` is the dispatcher's absolute monotonic deadline for the whole
+    pass. The attempt gets at most ``_PRIMARY_TIMEOUT_SECONDS``, and less when
+    the pass's reads and rendering already used part of the budget, so parsing
+    and the store writes keep ``_POST_CALL_RESERVE_SECONDS`` to finish. The
+    value is whole seconds: the gateway client cache is keyed on the timeout,
+    so a fractional remainder would create one cached client per pass. ``0``
+    means the budget is already spent and the model call must be skipped.
+    Without a deadline (direct callers and tests) the cap applies unchanged.
+    """
+    if deadline is None:
+        return float(_PRIMARY_TIMEOUT_SECONDS)
+    remaining = deadline - (monotonic() if now is None else now) - _POST_CALL_RESERVE_SECONDS
+    if remaining <= 0:
+        return 0.0
+    return float(min(_PRIMARY_TIMEOUT_SECONDS, int(remaining)))
 
 
 def _iso(value: Any) -> Optional[str]:
@@ -113,11 +136,11 @@ def eligible_day_rows(uid: str, rows: Sequence[Mapping[str, Any]]) -> List[Mappi
     """The day's conversation rows the pass may read.
 
     Merge donors (``sync_merged_into`` — their content lives in the merge
-    target), locked and discarded rows, and content excluded from derived
+    target), locked, discarded and quietly repaired rows, and content excluded from derived
     consumers (the recap's own eligibility rule) never contribute loops.
     """
     rows = [row for row in rows if not row.get('sync_merged_into')]
-    rows = [row for row in rows if not row.get('is_locked') and not row.get('discarded')]
+    rows = [row for row in rows if not any(row.get(k) for k in ('is_locked', 'discarded', 'v3_quiet_repair'))]
     return list(eligible_conversations(uid, rows))
 
 
@@ -155,13 +178,19 @@ def render_day(rows: Sequence[Mapping[str, Any]]) -> str:
     return conversations_to_string(bounded.conversations)
 
 
-def open_tasks_view(uid: str, today: date) -> List[Dict[str, Any]]:
+def open_tasks_view(uid: str, today: date, tz: Optional[str]) -> List[Dict[str, Any]]:
     """The owner's open tasks with created/due dates and age, capped."""
-    items = action_items_db.get_action_items(uid, completed=False) or []
+    items = action_items_db.get_action_items(uid, completed=False, extra_fields=TASK_SOURCE_FIELDS) or []
+    items = [item for item in items if (item.get('status') or 'active') == 'active']
+    cap = store.OPEN_TASKS_PROMPT_CAP
+    shown: List[Dict[str, Any]] = []
+    while items and len(shown) < cap:
+        shown += visible_action_items(uid, items[:cap], include_evidence=True)
+        items = items[cap:]
     view: List[Dict[str, Any]] = []
-    for item in items[: store.OPEN_TASKS_PROMPT_CAP]:
+    for item in shown[:cap]:
         created = item.get('created_at')
-        created_day = created.date() if created is not None and hasattr(created, 'date') else today
+        created_day = local_today(tz, created) if isinstance(created, datetime) else today
         view.append(
             {
                 'task_id': item.get('id'),
@@ -380,11 +409,14 @@ def run_daily_pass(
     firestore_client: Any = None,
     llm: Optional[Any] = None,
     polisher: Optional[Callable] = None,
+    model_deadline: Optional[float] = None,
 ) -> str:
     """Run (or skip) one user's daily pass for one local day. Never serves cards.
 
     ``start_utc``/``end_utc`` are the local day's UTC bounds, as the recap
-    computes them. Returns ``RAN`` or a ``SKIPPED_*`` reason; raises on
+    computes them. ``model_deadline`` is the dispatcher's absolute monotonic
+    deadline for this pass, used to keep the model attempt inside the budget.
+    Returns ``RAN`` or a ``SKIPPED_*`` reason; raises on
     infrastructure/model failure — the dispatching sibling step owns the
     fail-open catch, and a raised pass releases its claim so the day may
     retry exactly once.
@@ -443,6 +475,7 @@ def run_daily_pass(
             firestore_client=firestore_client,
             llm=llm,
             polisher=polisher,
+            model_deadline=model_deadline,
         )
     except Exception:
         # Release for exactly one bounded retry (see claim_daily_pass); the
@@ -465,11 +498,12 @@ def _run_claimed_pass(
     firestore_client: Any,
     llm: Optional[Any],
     polisher: Optional[Callable],
+    model_deadline: Optional[float],
 ) -> str:
     """Build the prompt, obtain one result and persist it under this claim."""
     carried = sorted(open_loops, key=store.carried_relevance)[: store.CARRIED_LOOPS_PROMPT_CAP]
     carried_views = [store.carried_view(loop, today) for loop in carried]
-    tasks = open_tasks_view(uid, today)
+    tasks = open_tasks_view(uid, today, tz)
     day_summary = day_summary_view(uid, date_str)
 
     conversation_meta = {
@@ -494,24 +528,28 @@ def _run_claimed_pass(
         default=str,
     )
 
+    timeout_seconds = _model_timeout(model_deadline)
+    if timeout_seconds <= 0:
+        raise TimeoutError('open-loops pass budget is spent before the model call')
     model = (
         llm
         if llm is not None
-        else get_llm('open_loop_daily', request_timeout=_MODEL_REQUEST_TIMEOUT_SECONDS, max_retries=0)
+        else get_llm(
+            'open_loop_daily',
+            request_timeout=timeout_seconds,
+            max_retries=0,
+        )
     )
     messages = [
         {'role': 'system', 'content': OPEN_LOOPS_DAILY_RULES},
         {'role': 'user', 'content': user_content},
     ]
     with track_usage(uid, Features.OPEN_LOOP_DAILY):
-        try:
-            response = model.invoke(messages)
-        except APITimeoutError:
-            response = model.invoke(messages)
+        response = model.invoke(messages)
     parsed = parse_model_output(response) or {}
     raw_loops = parsed.get('loops')
-    model_loops: List[Any] = list(raw_loops) if isinstance(raw_loops, list) else []
     raw_surface = parsed.get('surface')
+    model_loops: List[Any] = list(raw_loops) if isinstance(raw_loops, list) else []
     surface_entries: List[Any] = list(raw_surface) if isinstance(raw_surface, list) else []
     # Defensive output caps: the prompt asks for ≤3 surface entries and a
     # short loop list; a runaway response cannot flood the store or cards.

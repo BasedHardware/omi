@@ -14,7 +14,8 @@ Scope (exact):
   bridge, stage, lineage, ...), enrichment (``reprocess``, custody, scan) and the
   cap-hold family are class (b) and deliberately absent.
 - Importers: every ``*.py`` under ``backend/`` except ``tests/``,
-  ``routers/sync.py`` (deleted with the modules) and the retiring modules
+  ``routers/sync.py`` (the retiring modules' main caller; the route itself
+  survives the retirement) and the retiring modules
   themselves. Surviving modules inside ``utils/sync/`` (the cap-hold core,
   assignment, ledger, ...) ARE scanned: they outlive the retirement, so their
   legacy edges are exactly the ones the C10/C11 deletion PRs must cut.
@@ -45,6 +46,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -70,25 +72,29 @@ UNREVIEWED = 'UNREVIEWED: justify this new dependant on retiring legacy sync cod
 # module -> plan C deletion PR. Plan: omi-knowledge-base
 # projects/backend-target-architecture/plan-c-legacy-consolidation.md, section 2.
 RETIRING_MODULES: dict[str, str] = {
-    'utils.sync.pipeline': 'C11',
-    'utils.sync.uid_sequencer': 'C10',
-    'database.sync_backfill_sequencer': 'C10',
-    'utils.sync.owner_prefetch': 'C10',
-    'utils.sync.staged_prefetch': 'C10',
-    'utils.sync.backfill_cutover': 'C10',
-    'utils.sync.backfill_order': 'C10',
-    'database.sync_redrive': 'C10',
-    'database.sync_dead_letters': 'C10',
-    'utils.sync.redrive_policy': 'C10',
-    'utils.sync.completed_status': 'C10',
+    'utils.sync.legacy_segment_core': 'C11',
     'utils.sync.wal_audio_coverage': 'C11',
     'utils.sync.wal_audio_coverage_metrics': 'C11',
     'utils.sync.safety_wal_coverage': 'C11',
     'utils.sync.safety_wal_metrics': 'C11',
-    'utils.sync.empty_recovery': 'C11',
-    'utils.sync.empty_recovery_intent': 'C11',
-    'database.sync_empty_recovery': 'C11',
 }
+
+# Retiring modules are frozen (SCA-2965): each carries the RETIRING banner, and a file
+# may only shrink. Raising a ceiling is a reviewed decision to change dead code; prefer
+# fixing the batch pipeline, which serves every sync upload.
+RETIRING_LINE_CEILINGS: dict[str, int] = {
+    # Plan C C11 (Wave A2): the verbatim segment-core closure moved out of the deleted
+    # utils/sync/pipeline.py (4,087 lines); A3 deletes it with the cap-hold rehome.
+    # SCA-10339: +3 lines (import + 2-line recording-source settle) mirrored from enrich_conversation, which
+    # test_enrichment_callback_parity requires to stay identical; the net is 1753 against the 1750 base.
+    'utils.sync.legacy_segment_core': 1753,
+    # Plan C C11 (Wave A2): the neutral frame-map helpers moved to utils/capture/frame_maps.py.
+    'utils.sync.wal_audio_coverage': 341,
+    'utils.sync.wal_audio_coverage_metrics': 37,
+    'utils.sync.safety_wal_coverage': 373,
+    'utils.sync.safety_wal_metrics': 36,
+}
+RETIRING_BANNER = '# RETIRING: legacy sync is dark in production'
 
 EXCLUDED_TOP_DIRS = SCOPE_EXCLUDED_TOP_DIRS
 # Local environments and caches (``.venv``, ``.openapi-venv``, ...) are not first-party code.
@@ -263,6 +269,28 @@ def write_baseline() -> None:
     BASELINE_PATH.write_text(json.dumps(data, indent=2, sort_keys=False) + '\n', encoding='utf-8')
 
 
+def _without_runtime_env_removals(relative: str, source: str) -> str:
+    service_indent = {
+        'deploy/runtime_env.yaml': 10,
+        'deploy/runtime_env/prod.overlay.yaml': 8,
+    }.get(relative)
+    if service_indent is None:
+        return source
+    # Compose emits indentless service-level removal lists. The prod overlay
+    # can interleave comments with entries, so keep the comments in the scan.
+    indent = ' ' * service_indent
+    removal = re.compile(rf'{indent}- [A-Z0-9_]+')
+    in_removals = False
+    kept = []
+    for line in source.splitlines(keepends=True):
+        if in_removals and removal.fullmatch(line.rstrip()):
+            continue
+        if line.strip() and not line.lstrip().startswith('#'):
+            in_removals = line.rstrip() == f'{indent}forbidden_env:'
+        kept.append(line)
+    return ''.join(kept)
+
+
 @pytest.fixture(scope='module')
 def deleted_artifact_references():
     """Permanent-dark cleanup: keep retired env/config/imports out of the backend.
@@ -289,6 +317,7 @@ def deleted_artifact_references():
             except UnicodeDecodeError:
                 continue
             relative = path.relative_to(BACKEND_DIR).as_posix()
+            source = _without_runtime_env_removals(relative, source)
             if name == module_path.rsplit('/', 1)[1] or any(needle in source for needle in needles):
                 found.append(relative)
             if name.endswith('.py') and module.rsplit('.', 1)[1] in source:
@@ -315,12 +344,45 @@ def test_deleted_legacy_sync_artifacts_stay_absent(deleted_artifact_references):
     assert not deleted_artifact_references, f'Retired legacy sync artifacts reintroduced: {deleted_artifact_references}'
 
 
+@pytest.mark.parametrize(
+    'path, indent, body, remains',
+    [
+        ('deploy/runtime_env.yaml', 10, 'forbidden_env:\n- {key}', False),
+        ('deploy/runtime_env.yaml', 10, 'forbidden_env:\n- OTHER_KEY\nenv:\n- {key}', True),
+        ('deploy/runtime_env.yaml', 10, 'env:\n  {key}: true', True),
+        ('deploy/runtime_env/prod.overlay.yaml', 8, 'forbidden_env:\n# Remove on deploy.\n- {key}', False),
+        ('deploy/runtime_env/prod.overlay.yaml', 8, 'other_list:\n- {key}', True),
+        ('deploy/other.yaml', 10, 'forbidden_env:\n- {key}', True),
+    ],
+)
+def test_only_runtime_manifest_removals_may_name_retired_env(path, indent, body, remains):
+    key = 'SYNC_LEGACY_' + 'FRESH_ENABLED'
+    source = ''.join(f'{" " * indent}{line}\n' for line in body.format(key=key).splitlines())
+    assert (key in _without_runtime_env_removals(path, source)) is remains
+
+
 def test_retiring_modules_exist():
     missing = [m for m in RETIRING_MODULES if not (BACKEND_DIR / _module_path(m)).is_file()]
     assert not missing, (
         f'retired legacy sync modules {missing} no longer exist: remove them from RETIRING_MODULES '
         'and the baseline (their importer lists must already be empty)'
     )
+
+
+def test_retiring_modules_carry_the_retiring_banner():
+    for module in RETIRING_MODULES:
+        head = (BACKEND_DIR / _module_path(module)).read_text(encoding='utf-8').splitlines()[:12]
+        assert RETIRING_BANNER in '\n'.join(head), f'{module}: add the RETIRING banner (SCA-2965)'
+
+
+def test_retiring_modules_only_shrink():
+    assert set(RETIRING_LINE_CEILINGS) == set(RETIRING_MODULES)
+    for module, ceiling in RETIRING_LINE_CEILINGS.items():
+        lines = len((BACKEND_DIR / _module_path(module)).read_text(encoding='utf-8').splitlines())
+        assert lines <= ceiling, (
+            f'{module} grew to {lines} lines (ceiling {ceiling}). Legacy sync is dark in production: '
+            'fix the batch pipeline instead, or raise the ceiling here with a reviewed reason.'
+        )
 
 
 def test_baseline_covers_exactly_the_retiring_modules():
@@ -371,61 +433,65 @@ def test_baseline_only_shrinks_stale_edges_are_removed(edges):
 @pytest.mark.parametrize(
     ('source', 'importer', 'expected'),
     [
-        ('import utils.sync.pipeline', 'utils/x.py', {'utils.sync.pipeline'}),
-        ('import utils.sync.pipeline as legacy', 'utils/x.py', {'utils.sync.pipeline'}),
-        ('from utils.sync import pipeline, reprocess', 'utils/x.py', {'utils.sync.pipeline'}),
-        ('from utils.sync.uid_sequencer import sweep', 'utils/x.py', {'utils.sync.uid_sequencer'}),
-        ('def f():\n    from database import sync_redrive\n', 'services/x.py', {'database.sync_redrive'}),
-        ('from .sync_dead_letters import x', 'database/other.py', {'database.sync_dead_letters'}),
-        ('from . import sync_dead_letters', 'database/other.py', {'database.sync_dead_letters'}),
+        ('import utils.sync.legacy_segment_core', 'utils/x.py', {'utils.sync.legacy_segment_core'}),
+        ('import utils.sync.legacy_segment_core as legacy', 'utils/x.py', {'utils.sync.legacy_segment_core'}),
+        ('from utils.sync import legacy_segment_core, reprocess', 'utils/x.py', {'utils.sync.legacy_segment_core'}),
+        ('from utils.sync.safety_wal_metrics import SEGMENTS_DEDUPED', 'utils/x.py', {'utils.sync.safety_wal_metrics'}),
         (
-            'import importlib\nimportlib.import_module("utils.sync.completed_status")',
+            'def f():\n    from utils.sync import safety_wal_metrics\n',
+            'services/x.py',
+            {'utils.sync.safety_wal_metrics'},
+        ),
+        ('from .safety_wal_metrics import x', 'utils/sync/other.py', {'utils.sync.safety_wal_metrics'}),
+        ('from . import safety_wal_metrics', 'utils/sync/other.py', {'utils.sync.safety_wal_metrics'}),
+        (
+            'import importlib\nimportlib.import_module("utils.sync.safety_wal_metrics")',
             'utils/x.py',
-            {'utils.sync.completed_status'},
+            {'utils.sync.safety_wal_metrics'},
         ),
         (
-            'import importlib\nimportlib.import_module(name="utils.sync.completed_status")',
+            'import importlib\nimportlib.import_module(name="utils.sync.safety_wal_metrics")',
             'utils/x.py',
-            {'utils.sync.completed_status'},
+            {'utils.sync.safety_wal_metrics'},
         ),
         (
-            'from importlib import import_module as load\nload("utils.sync.completed_status")',
+            'from importlib import import_module as load\nload("utils.sync.safety_wal_metrics")',
             'utils/x.py',
-            {'utils.sync.completed_status'},
+            {'utils.sync.safety_wal_metrics'},
         ),
         (
-            'from importlib import import_module as load\nload(name="utils.sync.completed_status")',
+            'from importlib import import_module as load\nload(name="utils.sync.safety_wal_metrics")',
             'utils/x.py',
-            {'utils.sync.completed_status'},
+            {'utils.sync.safety_wal_metrics'},
         ),
         (
-            'import importlib as imp\nimp.import_module("utils.sync.completed_status")',
+            'import importlib as imp\nimp.import_module("utils.sync.safety_wal_metrics")',
             'utils/x.py',
-            {'utils.sync.completed_status'},
+            {'utils.sync.safety_wal_metrics'},
         ),
         # Relative targets resolve against the literal package argument.
         (
-            'import importlib\nimportlib.import_module(".pipeline", package="utils.sync")',
+            'import importlib\nimportlib.import_module(".legacy_segment_core", package="utils.sync")',
             'utils/x.py',
-            {'utils.sync.pipeline'},
+            {'utils.sync.legacy_segment_core'},
         ),
         (
-            'import importlib\nimportlib.import_module(".pipeline", "utils.sync")',
+            'import importlib\nimportlib.import_module(".legacy_segment_core", "utils.sync")',
             'utils/x.py',
-            {'utils.sync.pipeline'},
+            {'utils.sync.legacy_segment_core'},
         ),
         (
-            'import importlib\nimportlib.import_module("..wal_audio_coverage", package="utils.sync.pipeline")',
+            'import importlib\nimportlib.import_module("..wal_audio_coverage", package="utils.sync.legacy_segment_core")',
             'utils/x.py',
             {'utils.sync.wal_audio_coverage'},
         ),
         # Relative name without a literal package cannot be resolved.
-        ('import importlib\nimportlib.import_module(".pipeline")', 'utils/x.py', set()),
+        ('import importlib\nimportlib.import_module(".legacy_segment_core")', 'utils/x.py', set()),
         # Unproven bindings are not importlib.import_module.
-        ('from importlib import load  # not import_module\nload("utils.sync.completed_status")', 'utils/x.py', set()),
-        ('import load\nload("utils.sync.completed_status")', 'utils/x.py', set()),
-        ('obj.import_module("utils.sync.completed_status")', 'utils/x.py', set()),
-        ('def import_module(n):\n    return None\nimport_module("utils.sync.completed_status")', 'utils/x.py', set()),
+        ('from importlib import load  # not import_module\nload("utils.sync.safety_wal_metrics")', 'utils/x.py', set()),
+        ('import load\nload("utils.sync.safety_wal_metrics")', 'utils/x.py', set()),
+        ('obj.import_module("utils.sync.safety_wal_metrics")', 'utils/x.py', set()),
+        ('def import_module(n):\n    return None\nimport_module("utils.sync.safety_wal_metrics")', 'utils/x.py', set()),
         ('importlib.import_module(name=name_variable)', 'utils/x.py', set()),
         ('from utils.sync import reprocess, assignment', 'utils/x.py', set()),
         ('from utils.sync.pipeline_v2 import x', 'utils/x.py', set()),
@@ -447,7 +513,7 @@ def test_import_detection(source, importer, expected):
         ('utils/sync/recording_lineage.py', True),
         ('utils/sync/reprocess.py', True),  # class (b) survivor: scanned, zero edges today
         ('routers/sync.py', False),
-        ('database/sync_redrive.py', False),
+        ('utils/sync/legacy_segment_core.py', False),
         ('tests/unit/test_x.py', False),
         ('.openapi-venv/lib/python3.11/site-packages/aenum/_py2.py', False),
         ('venv/lib/x.py', False),

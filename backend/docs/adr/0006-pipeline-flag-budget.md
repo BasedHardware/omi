@@ -1,6 +1,6 @@
 # 0006. A CI flag budget for the pipeline env surface
 
-- Status: Accepted
+- Status: Superseded by 0009
 - Date: 2026-10-25
 - Deciders: product owner GO for the architecture-review items (2026-10-25 ~11:40Z, lead ruling `76d3e0`)
 - Owner: infra; each scoped package's owner (listed in `config/flag_budget.json`)

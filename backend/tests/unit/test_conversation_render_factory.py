@@ -295,7 +295,6 @@ class TestProductionCallSitesMigrated:
         'utils/llm/external_integrations.py',
         'utils/apps.py',
         'utils/app_integrations.py',
-        'utils/retrieval/rag.py',
         'utils/retrieval/tool_services/conversations.py',
         'utils/retrieval/tools/conversation_tools.py',
     ]

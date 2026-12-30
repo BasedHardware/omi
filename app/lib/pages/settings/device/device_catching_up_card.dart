@@ -12,6 +12,7 @@ typedef DeviceCatchUpLocal = ({
   int onDeviceSeconds,
   int onPhoneSeconds,
   int pendingSeconds,
+  int checkingSeconds,
   bool hasPending,
   bool hasUploaded,
   DateTime? start,
@@ -36,7 +37,11 @@ DeviceCatchUpLocal deviceCatchUpLocal(List<Wal> wals, {DateTime? now, bool alrea
   var onDeviceSeconds = 0;
   var onPhoneSeconds = 0;
   var pendingSeconds = 0;
-  final spans = <(DateTime, DateTime)>[];
+  var checkingSeconds = 0;
+  // Only the most recent pending day reaches the span: keep the pieces ending on or after the
+  // midnight before the latest end, as epoch seconds, instead of dating and sorting all history.
+  var spans = <(int, int)>[];
+  var midnight = 0, nextMidnight = 0;
   final ids = <String>{};
   int? expiresAt;
   var hasPending = false, hasUploaded = false;
@@ -48,6 +53,12 @@ DeviceCatchUpLocal deviceCatchUpLocal(List<Wal> wals, {DateTime? now, bool alrea
     if (expires != null) expiresAt = expiresAt == null ? expires : min(expiresAt, expires);
     if (w.conversationId case final id? when id.isNotEmpty) ids.add(id);
     if (w.seconds <= 0) continue;
+    // A copy of a conversation the server already created is being checked, not
+    // catching up: it gets its own calm figure and never inflates the tile.
+    if (walIsConversationCopy(w)) {
+      checkingSeconds += w.seconds;
+      continue;
+    }
     pendingSeconds += w.seconds;
     if (walIsOnDevice(w)) {
       onDeviceSeconds += w.seconds;
@@ -71,16 +82,26 @@ DeviceCatchUpLocal deviceCatchUpLocal(List<Wal> wals, {DateTime? now, bool alrea
       logImplausibleRecordingStart('catch_up_card', w.id, w.timerStart);
       continue;
     }
-    final from = DateTime.fromMillisecondsSinceEpoch(w.timerStart * 1000);
-    final to = from.add(Duration(seconds: w.seconds));
-    spans.add((from, to));
+    final end = w.timerStart + w.seconds;
+    if (end >= nextMidnight) {
+      final day = DateTime.fromMillisecondsSinceEpoch(end * 1000);
+      midnight = DateTime(day.year, day.month, day.day).millisecondsSinceEpoch ~/ 1000;
+      nextMidnight = DateTime(day.year, day.month, day.day + 1).millisecondsSinceEpoch ~/ 1000;
+      spans = [
+        for (final span in spans)
+          if (span.$2 >= midnight) span
+      ];
+    }
+    if (end >= midnight) spans.add((w.timerStart, end));
   }
-  final (start, end) = pendingCatchUpSpan(spans);
+  DateTime at(int seconds) => DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  final (start, end) = pendingCatchUpSpan([for (final (from, to) in spans) (at(from), at(to))]);
   final targets = ids.toList()..sort();
   final result = (
     onDeviceSeconds: onDeviceSeconds,
     onPhoneSeconds: onPhoneSeconds,
     pendingSeconds: pendingSeconds,
+    checkingSeconds: checkingSeconds,
     hasPending: hasPending,
     hasUploaded: hasUploaded,
     start: start,
@@ -114,6 +135,7 @@ class DeviceCatchUpSummary {
   const DeviceCatchUpSummary({
     required this.status,
     this.seconds = 0,
+    this.checkingSeconds = 0,
     this.start,
     this.end,
     this.targetIds = const {},
@@ -139,7 +161,9 @@ class DeviceCatchUpSummary {
     var seconds = local.pendingSeconds;
     final processingIds = {for (final c in processing) c.id};
     for (final conversation in processing) {
-      if (!local.hasPending && !ids.contains(conversation.id)) seconds += max(0, conversation.getDurationInSeconds());
+      // Checking copies are not catch-up: with only those local, a separate conversation still counts.
+      final localCatchUp = local.hasPending && local.pendingSeconds > 0;
+      if (!localCatchUp && !ids.contains(conversation.id)) seconds += max(0, conversation.getDurationInSeconds());
     }
     final phoneSyncing = local.hasPending || serverProcessing;
     for (final work in pending) {
@@ -178,6 +202,7 @@ class DeviceCatchUpSummary {
     return DeviceCatchUpSummary(
       status: status,
       seconds: seconds,
+      checkingSeconds: local.checkingSeconds,
       start: start,
       end: end,
       targetIds: ids,
@@ -190,6 +215,9 @@ class DeviceCatchUpSummary {
 
   /// Audio still catching up, in seconds: the stat tile's value.
   final int seconds;
+
+  /// Copies of conversations the server already created, being checked; not part of [seconds].
+  final int checkingSeconds;
   final DateTime? start;
   final DateTime? end;
   final Set<String> targetIds;

@@ -125,12 +125,19 @@ async function gmpVector(
   }));
 }
 
-const READ_METHODS = new Set<string>(RATES.fsReadMethods);
-const WRITE_METHODS = new Set<string>(RATES.fsWriteMethods);
 const GCS_A_METHODS = new Set<string>(RATES.gcsAMethods);
 
+function firestoreOpsByLocation(series: Series[]): Record<string, number> {
+  const counts: Record<string, number> = Object.create(null);
+  for (const { labels, value } of series) {
+    if (!labels.database_id || !labels.location) continue;
+    counts[labels.location] = (counts[labels.location] ?? 0) + value;
+  }
+  return counts;
+}
+
 /** Metered quantities for [start, end): Cloud Run billable instance-seconds,
- * Firestore requests by method, GCS operations by class, and logging bytes.
+ * Firestore document operations by database location, GCS operations by class, and logging bytes.
  *
  * Cloud Run `container/billable_instance_time` is a DELTA metric: each sample
  * is the billable seconds of its interval, not a cumulative counter. The window
@@ -156,21 +163,27 @@ export async function quantitiesFor(
   for (const r of cr)
     crInstanceSeconds[r.metric.service_name ?? "unknown"] = r.value;
 
-  let fsReads = 0;
-  let fsWrites = 0;
-  const fsSeries = (
-    await monitoringSeries(
-      "firestore.googleapis.com/api/request_count",
+  const [fsReadSeries, fsWriteSeries] = await Promise.all([
+    monitoringSeries(
+      "firestore.googleapis.com/document/read_ops_count",
       start,
       end,
       bearer
-    )
-  ).filter((s) => "database_id" in s.labels);
-  for (const s of fsSeries) {
-    const method = s.labels.api_method ?? "";
-    if (READ_METHODS.has(method)) fsReads += s.value;
-    else if (WRITE_METHODS.has(method)) fsWrites += s.value;
-  }
+    ),
+    monitoringSeries(
+      "firestore.googleapis.com/document/write_ops_count",
+      start,
+      end,
+      bearer
+    ),
+  ]);
+  const fsReads = firestoreOpsByLocation(fsReadSeries);
+  const fsWrites = firestoreOpsByLocation(fsWriteSeries);
+  // From the first full day after cutover, nam5 data alone would understate Iowa.
+  const hasFirestore =
+    new Date(start).toISOString().slice(0, 10) >= RATES.firestoreIowaFrom
+      ? "us-central1" in fsReads && "us-central1" in fsWrites
+      : Object.keys(fsReads).length > 0 && Object.keys(fsWrites).length > 0;
 
   let gcsA = 0;
   let gcsB = 0;
@@ -204,7 +217,7 @@ export async function quantitiesFor(
     logBytes,
     seen: {
       cloudRun: cr.length > 0,
-      firestore: fsSeries.length > 0,
+      firestore: hasFirestore,
       gcs: gcsSeries.length > 0,
       logging: logSeries.length > 0,
     },

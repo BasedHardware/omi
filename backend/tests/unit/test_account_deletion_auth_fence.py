@@ -15,7 +15,7 @@ from routers import account_deletion as deletion_router
 
 @pytest.fixture(autouse=True)
 def _quiet_auth_side_effects(monkeypatch):
-    monkeypatch.setattr(endpoints, "verify_token", lambda _token: "old-uid")
+    monkeypatch.setattr(endpoints, "verify_token", lambda _token, **_: "old-uid")
     monkeypatch.setattr(endpoints, "record_user_platform", MagicMock())
     monkeypatch.setattr(endpoints, "record_client_device", MagicMock())
     monkeypatch.setattr(endpoints, "validate_byok_request", MagicMock())
@@ -92,7 +92,7 @@ def test_terminal_or_pre_acceptance_state_allows_auth(monkeypatch, status):
 
 def test_same_provider_fresh_uid_has_no_old_uid_marker(monkeypatch):
     statuses = {"deleted-uid": "completed", "fresh-firebase-uid": None}
-    monkeypatch.setattr(endpoints, "verify_token", lambda _token: "fresh-firebase-uid")
+    monkeypatch.setattr(endpoints, "verify_token", lambda _token, **_: "fresh-firebase-uid")
     monkeypatch.setattr(endpoints, "get_user_deletion_wipe_status", statuses.get)
 
     assert endpoints.get_current_user_uid(authorization="Bearer fresh-token") == "fresh-firebase-uid"
@@ -113,7 +113,7 @@ def test_deletion_state_read_failure_fails_closed(monkeypatch):
 
 def test_deletion_state_read_failure_logs_no_uid_or_error_detail(monkeypatch, caplog):
     sentinel_uid = "uid-sentinel-a1b2c3"
-    monkeypatch.setattr(endpoints, "verify_token", lambda _token: sentinel_uid)
+    monkeypatch.setattr(endpoints, "verify_token", lambda _token, **_: sentinel_uid)
 
     def unavailable(_uid):
         raise RuntimeError("firestore unreachable via credential-secret-xyz")

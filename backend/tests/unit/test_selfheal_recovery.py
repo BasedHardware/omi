@@ -9,6 +9,7 @@ after dead_letter), and the recovery metadata persisted on the job.
 
 from __future__ import annotations
 
+import zlib
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -103,6 +104,31 @@ def _recover(conversation_ref: _Ref, *, cutoff=CUTOFF, jobs_collection=None, rec
         recording_sessions_collection=recording_sessions_collection,
     )
     return transaction, intent
+
+
+@pytest.mark.parametrize('closed', [False, True])
+def test_server_batch_audio_files_need_committed_bounds_or_preview(closed):
+    row = _recovery_conversation(
+        {
+            'record_lane_owner': 'batch_live_v1',
+            'server_batch_only': True,
+            'server_batch_audio_received': True,
+            'server_batch_audio_closed': closed,
+            'transcript_segments': zlib.compress(b'[]'),
+            'transcript_segments_compressed': True,
+            'audio_files': [{'id': 'retained-audio'}],
+        }
+    )
+    transaction, intent = _recover(row)
+    assert intent['status'] == 'refused_server_batch_archive_unready'
+    assert transaction.sets == transaction.updates == []
+
+    row.data.update(has_content=True, server_batch_audio_start=1000, server_batch_audio_end=1002)
+    row.data['server_batch_audio_closed'] = True
+    transaction, intent = _recover(row)
+    assert intent['created'] is True
+    assert transaction.sets[0][1]['processing_trigger'] == 'server_recovery'
+    assert transaction.sets[0][1]['selfheal_audio_file_ids'] == ['retained-audio']
 
 
 def test_recovery_admits_stale_content_row_and_stamps_metadata():
@@ -504,6 +530,7 @@ def test_recovery_minimum_structure_raises_before_persist_or_fanout(capsys, monk
         try:
             with (
                 patch.object(pc, 'is_release_probe_uid', MagicMock(return_value=False)),
+                patch.object(pc, 'deleted_ids', MagicMock(return_value=set())),
                 patch.object(pc, 'should_skip_omi_paid_postprocessing', MagicMock(return_value=False)),
                 patch.object(pc, '_enrich_meeting_context', MagicMock()),
                 patch.object(pc, 'resolve_speakers_for_processing', return_value=False),
@@ -539,6 +566,7 @@ def test_recovery_minimum_structure_raises_before_persist_or_fanout(capsys, monk
             persisted = MagicMock(return_value=True)
             with (
                 patch.object(pc, 'is_release_probe_uid', return_value=False),
+                patch.object(pc, 'deleted_ids', return_value=set()),
                 patch.object(pc, 'should_skip_omi_paid_postprocessing', return_value=False),
                 patch.object(pc, '_enrich_meeting_context'),
                 patch.object(pc, 'resolve_speakers_for_processing'),
@@ -589,3 +617,13 @@ def test_recovery_discard_requires_current_explicit_decision():
     assert not verified_recovery_discard(True, {'trigger': 'capture_end', 'verdict': 'discard'})
     assert not verified_recovery_discard(True, {'trigger': 'server_recovery', 'verdict': 'keep'})
     assert not verified_recovery_discard(True, None)
+
+
+@pytest.mark.parametrize('marker', [NOW, None])
+def test_retention_precedes_content_and_prevents_all_admission_writes(marker, monkeypatch):
+    conversation = _recovery_conversation({jobs.RETAINED_AT: marker})
+    monkeypatch.setattr(jobs.conversations_db, 'raw_conversation_has_content', MagicMock(side_effect=AssertionError))
+    assert jobs.recovery_admission_refusal('uid-1', conversation.data, CUTOFF) == 'retained_without_transcription'
+    transaction, intent = _recover(conversation)
+    assert intent['status'] == 'refused_retained_without_transcription'
+    assert not transaction.sets and not transaction.updates

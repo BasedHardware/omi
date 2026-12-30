@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Opening or dismissing the transcription language picker no longer resaves your language settings."
+  ]
+}

@@ -3,6 +3,9 @@ package docstore_test
 import (
 	"context"
 	"errors"
+	"maps"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -71,6 +74,36 @@ func TestFencedWritesForAnOwnerWhoIsNotBeingDeleted(t *testing.T) {
 		if err != nil || got.Text != "kept" {
 			t.Fatalf("%s: read back %+v, %v", owner, got, err)
 		}
+	}
+}
+
+func TestFencedCommitTimeReturnsTheDocumentVersionAndRefusesDeletion(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	const owner = "commit-time"
+	const path = "users/" + owner + "/notes/n1"
+	doc := ref(t, "users", owner, "notes", "n1")
+	live := &alive{tenant: owner}
+	commit, err := b.Store.FencedCommitTime(t.Context(), live, owner, func(tx *docstore.Tx) error {
+		return tx.Create(doc, note{Text: "kept"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := b.Raw.Doc(path).Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if commit.IsZero() || !commit.Equal(snapshot.UpdateTime) {
+		t.Fatalf("commit %v, document update time %v", commit, snapshot.UpdateTime)
+	}
+
+	b.Mark(t, owner, map[string]any{"wipe_status": "pending_deletion"})
+	commit, err = b.Store.FencedCommitTime(t.Context(), live, owner, func(tx *docstore.Tx) error {
+		return tx.Delete(doc)
+	})
+	if !errors.Is(err, docstore.ErrOwnerDeleting) || !commit.IsZero() || !b.Exists(t, path) {
+		t.Fatalf("deletion fence returned time %v and error %v, want zero time and ErrOwnerDeleting with the document preserved", commit, err)
 	}
 }
 
@@ -223,5 +256,178 @@ func TestAGuardForOneTenantCannotWriteForAnother(t *testing.T) {
 	}
 	if b.Exists(t, "users/owner/notes/n1") {
 		t.Fatal("a document was written under another tenant's guard")
+	}
+}
+
+func TestReadDeletionMarker(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	ctx := t.Context()
+	wipeDueAt := time.Date(2026, 11, 20, 4, 0, 0, 123000000, time.UTC)
+	wipeClaimedAt := time.Date(2026, 11, 20, 4, 1, 0, 456000000, time.UTC)
+	want := map[string]any{
+		"uid":                      "wiping",
+		"wipe_status":              "retrying",
+		"wipe_job_id":              "generation-2",
+		"wipe_due_at":              wipeDueAt,
+		"wipe_claimed_at":          wipeClaimedAt,
+		"grace_actions_complete":   true,
+		"wipe_requested_erase_now": false,
+		"late_agent_vm_cleanup": map[string]any{
+			"vmName":             "worker-7",
+			"zone":               "us-central1-a",
+			"expectedInstanceId": "1234567890",
+		},
+	}
+	b.Mark(t, "wiping", want)
+	got, err := b.Store.ReadDeletionMarker(ctx, "wiping")
+	if err != nil {
+		t.Fatalf("read existing marker: got %v, err %v", got, err)
+	}
+	uid, uidOK := got["uid"].(string)
+	status, statusOK := got["wipe_status"].(string)
+	jobID, jobIDOK := got["wipe_job_id"].(string)
+	dueAt, dueAtOK := got["wipe_due_at"].(time.Time)
+	claimedAt, claimedAtOK := got["wipe_claimed_at"].(time.Time)
+	actionsComplete, actionsCompleteOK := got["grace_actions_complete"].(bool)
+	eraseNow, eraseNowOK := got["wipe_requested_erase_now"].(bool)
+	cleanup, cleanupOK := got["late_agent_vm_cleanup"].(map[string]any)
+	vmName, vmNameOK := cleanup["vmName"].(string)
+	zone, zoneOK := cleanup["zone"].(string)
+	instanceID, instanceIDOK := cleanup["expectedInstanceId"].(string)
+	if len(got) != len(want) ||
+		!uidOK || uid != "wiping" ||
+		!statusOK || status != "retrying" ||
+		!jobIDOK || jobID != "generation-2" ||
+		!dueAtOK || !dueAt.Equal(wipeDueAt) ||
+		!claimedAtOK || !claimedAt.Equal(wipeClaimedAt) ||
+		!actionsCompleteOK || !actionsComplete ||
+		!eraseNowOK || eraseNow ||
+		!cleanupOK || len(cleanup) != 3 ||
+		!vmNameOK || vmName != "worker-7" ||
+		!zoneOK || zone != "us-central1-a" ||
+		!instanceIDOK || instanceID != "1234567890" {
+		t.Fatalf("decoded marker has unexpected types or fields: %#v", got)
+	}
+	b.Mark(t, "empty", map[string]any{})
+	got, err = b.Store.ReadDeletionMarker(ctx, "empty")
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("read empty document: got %v, err %v", got, err)
+	}
+	got, err = b.Store.ReadDeletionMarker(ctx, "absent")
+	if err != nil || got != nil {
+		t.Fatalf("read absent document: got %v, err %v", got, err)
+	}
+	for _, tenant := range []string{"", ".", "..", "wiping/nested/id"} {
+		got, err = b.Store.ReadDeletionMarker(ctx, tenant)
+		if !errors.Is(err, docstore.ErrPath) || got != nil {
+			t.Errorf("malformed tenant %q: got %v, err %v", tenant, got, err)
+		}
+	}
+}
+
+func TestReadDeletionMarkerClassifiesFailedRead(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	got, err := b.Store.ReadDeletionMarker(ctx, "owner")
+	failure, ok := errors.AsType[*docstore.CallError](err)
+	if got != nil || !ok || failure.Kind != docstore.KindTransient || failure.Code != "Canceled" {
+		t.Fatalf("canceled read: got %v, err %v", got, err)
+	}
+}
+
+func TestAccountingObservesScopedFirestoreRPCs(t *testing.T) {
+	b := open(t)
+	const owner = "accounting-owner"
+	doc := ref(t, "users", owner, "conversations", "note")
+	parent := ref(t, "users", owner)
+	host := os.Getenv(docstoretest.HostEnv)
+	// The SDK's implicit emulator connection ignores dial options. Use the
+	// Store's explicit endpoint to exercise the same interceptors as production.
+	t.Setenv(docstoretest.HostEnv, "")
+	project := strings.Split(b.Raw.Doc("users/"+owner).Path, "/")[1]
+	type scoped struct{}
+	reads, writes := map[string]int{}, map[string]int{}
+	store, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
+		Enabled: func(ctx context.Context) bool { return ctx.Value(scoped{}) != nil },
+		Read:    func(collection, kind, _ string, count int) { reads[collection+":"+kind] += count },
+		Write:   func(collection, op, _ string) { writes[collection+":"+op]++ },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	ctx := context.WithValue(t.Context(), scoped{}, true)
+	live := &alive{tenant: owner}
+	if _, err = store.ReadDeletionMarker(t.Context(), owner); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Fenced(ctx, live, owner, func(tx *docstore.Tx) error {
+		found, scanErr := tx.HasChildren(parent, "conversations")
+		if scanErr != nil || found {
+			t.Fatalf("empty query: found=%v err=%v", found, scanErr)
+		}
+		return tx.Create(doc, note{Text: "ok"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Fenced(ctx, live, owner, func(tx *docstore.Tx) error {
+		found, scanErr := tx.HasChildren(parent, "conversations")
+		if scanErr != nil || !found {
+			t.Fatalf("nonempty query: found=%v err=%v", found, scanErr)
+		}
+		return tx.Create(doc, note{Text: "conflict"})
+	}); !errors.Is(err, docstore.ErrExists) {
+		t.Fatalf("duplicate create: %v", err)
+	}
+	var saved note
+	if found, readErr := store.ReadGuarded(ctx, live, owner, "conversations", "note", &saved); readErr != nil || !found {
+		t.Fatalf("lookup: found=%v readErr=%v", found, readErr)
+	}
+	if err = store.ReadTenant(ctx, live, func(tx docstore.TenantReadTx) error {
+		if _, countErr := tx.CountChildren("conversations"); countErr != nil {
+			return countErr
+		}
+		_, countErr := tx.CountChildren("action_items")
+		return countErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantReads := map[string]int{
+		"account_deletions:not_found": 3, "users/conversations:lookup": 1, "users/conversations:query": 2}
+	wantWrites := map[string]int{"users/conversations:create": 1, "batch_pipeline_privacy:set": 1}
+	if !maps.Equal(reads, wantReads) || !maps.Equal(writes, wantWrites) {
+		t.Fatalf("reads=%v writes=%v", reads, writes)
+	}
+}
+
+func TestReadForOfferFencesOwner(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	const owner = "page-owner"
+	live := &alive{tenant: owner}
+	err := b.Store.ReadForOffer(t.Context(), live, func(tx docstore.TenantReadTx, write docstore.OfferWrite) error {
+		var fields map[string]any
+		if _, getErr := tx.Get([]string{"people", "a"}, &fields); getErr != nil {
+			return getErr
+		}
+		b.Mark(t, owner, map[string]any{"wipe_status": "deleting"})
+		return write(func(*docstore.Tx) error {
+			t.Error("offer admitted after deletion began")
+			return nil
+		})
+	})
+	if !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("offer fence: %v", err)
+	}
+	err = b.Store.ReadForOffer(t.Context(), live, func(docstore.TenantReadTx, docstore.OfferWrite) error { return nil })
+	if !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("page fence: %v", err)
 	}
 }

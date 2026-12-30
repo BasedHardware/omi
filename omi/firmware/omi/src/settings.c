@@ -4,7 +4,9 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
+#include <zephyr/sys/atomic.h>
 
+#include "lib/core/custody.h"
 #include "safe_mode.h"
 
 LOG_MODULE_REGISTER(app_settings, CONFIG_LOG_DEFAULT_LEVEL);
@@ -23,6 +25,9 @@ static uint8_t muted = DEFAULT_MUTED;
 static bool muted_loaded;
 static struct rtc_time rtc_timestamp = {0};
 static uint64_t rtc_epoch = 0;
+static atomic_t ever_synced_time = ATOMIC_INIT(0);
+static atomic_t ever_synced_time_persisted_one = ATOMIC_INIT(0);
+static bool ever_synced_time_loaded;
 
 struct lsm6dsl_time_base {
     uint64_t epoch_s;
@@ -158,6 +163,23 @@ static int settings_set(const char *name, size_t len, settings_read_cb read_cb, 
         return -EINVAL;
     }
 
+    if (settings_name_steq(name, "ever_synced_time", &next) && !next) {
+        if (len != sizeof(uint8_t)) {
+            return -EINVAL;
+        }
+        uint8_t synced = 0;
+        rc = read_cb(cb_arg, &synced, sizeof(synced));
+        if (rc == sizeof(synced)) {
+            const uint8_t normalized = synced ? 1U : 0U;
+            ever_synced_time_loaded = true;
+            atomic_set(&ever_synced_time, normalized);
+            atomic_set(&ever_synced_time_persisted_one, normalized);
+            LOG_INF("Loaded ever_synced_time: %u", normalized);
+            return 0;
+        }
+        return rc < 0 ? rc : -EIO;
+    }
+
     if (settings_name_steq(name, "device_name", &next) && !next) {
         if (len > MAX_DEVICE_NAME_PAYLOAD_LEN) {
             return -EINVAL;
@@ -216,6 +238,43 @@ uint64_t app_settings_get_rtc_epoch(void)
     return rtc_epoch;
 }
 
+bool app_settings_get_ever_synced_time(void)
+{
+    return atomic_get(&ever_synced_time) != 0;
+}
+
+void app_settings_mark_ever_synced_time(void)
+{
+    atomic_set(&ever_synced_time, 1);
+}
+
+int app_settings_save_ever_synced_time(uint8_t synced)
+{
+    const uint8_t value = synced ? 1U : 0U;
+    if (value == 1U && atomic_get(&ever_synced_time_persisted_one) != 0) {
+        atomic_set(&ever_synced_time, 1);
+        return 0;
+    }
+    if (value == 1U) {
+        /* Latch in RAM immediately so the SD worker sees it without waiting on NVS. */
+        atomic_set(&ever_synced_time, 1);
+    }
+    int err = settings_save_one("omi/ever_synced_time", &value, sizeof(value));
+    if (err) {
+        LOG_ERR("Failed to save ever_synced_time (err %d)", err);
+        if (value == 0U) {
+            atomic_set(&ever_synced_time, 0);
+            atomic_set(&ever_synced_time_persisted_one, 0);
+        }
+    } else {
+        atomic_set(&ever_synced_time, value ? 1 : 0);
+        atomic_set(&ever_synced_time_persisted_one, value ? 1 : 0);
+        ever_synced_time_loaded = true;
+        LOG_INF("Saved ever_synced_time: %u", value);
+    }
+    return err;
+}
+
 int app_settings_save_lsm6dsl_time_base(uint64_t epoch_s, uint32_t imu_timestamp)
 {
     lsm6dsl_time_base.epoch_s = epoch_s;
@@ -254,6 +313,11 @@ int app_settings_init(void)
     }
 #endif
     muted_loaded = false;
+    ever_synced_time_loaded = false;
+    atomic_set(&ever_synced_time, 0);
+    atomic_set(&ever_synced_time_persisted_one, 0);
+    rtc_epoch = 0;
+    memset(&lsm6dsl_time_base, 0, sizeof(lsm6dsl_time_base));
     int err = settings_subsys_init();
     if (err) {
         LOG_ERR("Failed to initialize settings subsystem (err %d); capture stays muted", err);
@@ -276,11 +340,22 @@ int app_settings_init(void)
         muted = 0U; /* loaded, never muted */
     }
 
-    LOG_INF("Settings initialized. dim_ratio=%u mic_gain=%u muted=%u rtc_epoch=%llu lsm6_base_epoch=%llu "
-            "lsm6_base_ts=0x%08x",
+    /* OTA upgrade compatibility: existing fielded units have a persisted plausible UTC epoch
+     * ([OMI_TS_MIN_UTC, OMI_TS_VALUE_MASK]) in rtc_epoch or lsm6dsl_time_base without
+     * omi/ever_synced_time. Migrate them to ever_synced_time=1 so dead-battery offline
+     * recording keeps working while implausible epochs stay gated. */
+    if (!ever_synced_time_loaded &&
+        (omi_is_plausible_utc_s(rtc_epoch) || omi_is_plausible_utc_s(lsm6dsl_time_base.epoch_s))) {
+        LOG_INF("Migrating ever_synced_time=1 from persisted UTC epoch");
+        (void) app_settings_save_ever_synced_time(1U);
+    }
+
+    LOG_INF("Settings initialized. dim_ratio=%u mic_gain=%u muted=%u ever_synced=%u rtc_epoch=%llu "
+            "lsm6_base_epoch=%llu lsm6_base_ts=0x%08x",
             dim_light_ratio,
             mic_gain,
             muted,
+            (unsigned) atomic_get(&ever_synced_time),
             rtc_epoch,
             lsm6dsl_time_base.epoch_s,
             lsm6dsl_time_base.ts);

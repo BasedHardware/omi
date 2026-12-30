@@ -8,13 +8,13 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from config import repeat_work, sync_reprocess
+from database import conversation_tombstones
 from database import conversations
 from models.structured import Structured
 from utils.conversations import llm_input_dedupe as dedupe
 from utils.other import storage, raw_audio_read
 from utils.other.playback_identity import source_fingerprint
 from utils.sync import repeat_work_metrics as metrics
-from utils.sync.poll_limit import with_poll_hint
 
 
 def chunks():
@@ -141,34 +141,20 @@ def test_default_off_flags_are_independent(monkeypatch):
     for name in (
         'PLAYBACK_ON_DEMAND_ENABLED',
         'REPEAT_WORK_REVISION_ENABLED',
-        'SYNC_POLL_BACKOFF_ENABLED',
         'SYNC_REPROCESS_COALESCE_ENABLED',
         'CONVERSATION_LLM_INPUT_DEDUPE_ENABLED',
         'OMI_ENV_STAGE',
         'FIRESTORE_EMULATOR_HOST',
     ):
         monkeypatch.delenv(name, raising=False)
-    assert not repeat_work.playback_on_demand() and not repeat_work.poll_backoff()
+    assert not repeat_work.playback_on_demand()
     # 2026-11-01 (repeatflags): dedupe is the serving default everywhere; the
     # outbox coalesce default needs an outbox-owning runtime (prod/emulator).
     assert not sync_reprocess.coalesce_enabled() and sync_reprocess.dedupe_enabled()
     monkeypatch.setenv('REPEAT_WORK_REVISION_ENABLED', 'true')
     # The retired setting is ignored; surviving child defaults stay independent.
     assert not sync_reprocess.coalesce_enabled() and sync_reprocess.dedupe_enabled()
-    assert not repeat_work.playback_on_demand() and not repeat_work.poll_backoff()
-
-
-def test_poll_hint_uses_only_response_state_and_surface_demand(monkeypatch):
-    row = {'status': 'queued', 'job_id': 'j'}
-    monkeypatch.delenv('SYNC_POLL_BACKOFF_ENABLED', raising=False)
-    assert with_poll_hint(row) is row
-    monkeypatch.setenv('SYNC_POLL_BACKOFF_ENABLED', 'true')
-    assert with_poll_hint(row)['poll_after_ms'] == 60000
-    assert with_poll_hint(row, surface_open=True)['poll_after_ms'] == 20000
-    assert with_poll_hint({'status': 'processing'})['poll_after_ms'] == 20000
-    for state in ['completed', 'failed', 'partial_failure']:
-        assert with_poll_hint({'status': state})['poll_after_ms'] == 0
-    assert row == {'status': 'queued', 'job_id': 'j'}
+    assert not repeat_work.playback_on_demand()
 
 
 def test_source_replacement_during_build_is_rejected():
@@ -367,6 +353,7 @@ async def test_deferred_eager_task_survives_tombstone_and_builds_after_rollback(
     from copy import deepcopy
     from utils import cloud_tasks
 
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
     sync = sync_router_module
     files = [dict(id='legacy-file', chunk_timestamps=[1000.0])]
     monkeypatch.setenv('PLAYBACK_ON_DEMAND_ENABLED', 'false')
@@ -540,6 +527,8 @@ async def test_demand_worker_drains_after_flag_rollback_and_reuses_same_artifact
 
 
 def test_client_aliases_resolve_to_current_source_without_reusing_old_artifact(sync_router_module, monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     from utils.other.playback_identity import retain_aliases
 
     previous = [{'id': 'old', 'chunk_timestamps': [1000], 'legacy_ids': ['older']}]

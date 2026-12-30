@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Internal pendant health reporting only: the daily wear row heals its Bluetooth handshake, reports skips, and sends 0-hour days. Nothing a user sees changes."
+}

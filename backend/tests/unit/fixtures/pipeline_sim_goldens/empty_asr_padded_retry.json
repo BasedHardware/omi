@@ -8,6 +8,7 @@
    "duration_seconds": 4.86,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "compute_decision": {
      "outcome": "unattempted"
     },
@@ -22,7 +23,15 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "worker_validation",
+     "provider_error": "unknown",
+     "stage": "assemble_words",
+     "worker_reason": "empty_asr"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "failure": {
@@ -86,6 +95,7 @@
    "duration_seconds": 6.33,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "compute_decision": {
      "outcome": "unattempted"
     },
@@ -98,6 +108,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -144,6 +155,7 @@
    "duration_seconds": 8.0,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -159,7 +171,15 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "worker_validation",
+     "provider_error": "unknown",
+     "stage": "assemble_words",
+     "worker_reason": "empty_asr"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -244,6 +264,7 @@
    "duration_seconds": 11.4,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -257,6 +278,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -309,6 +331,7 @@
    "duration_seconds": 11.3,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -324,7 +347,15 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "worker_validation",
+     "provider_error": "unknown",
+     "stage": "assemble_words",
+     "worker_reason": "empty_asr"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -409,6 +440,7 @@
    "duration_seconds": 9.74,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -422,6 +454,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -474,6 +507,7 @@
    "duration_seconds": 525.29,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -487,6 +521,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"

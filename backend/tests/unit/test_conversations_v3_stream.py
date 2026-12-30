@@ -7,18 +7,84 @@ import json
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from fastapi import HTTPException
 
 import pytest
 
 from utils.conversations.v3 import summary
 from utils.conversations import process_conversation as process
+from utils.conversations import llm_input_dedupe as dedupe
+from utils.llm import margin_attribution
 from models.structured import Structured
 from routers import conversations as routes
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
-from utils.conversations.v3 import service
+from tests.unit.test_conversations_v3_engine import native_ready_fields
+from utils.conversations.v3 import policy, service
 
 AT = datetime(2026, 11, 16, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def no_first_open_stamp(monkeypatch):
+    """An explicit open is counted off the request path (first_open.py); keep that out of these tests."""
+    monkeypatch.setattr(routes.v3_first_open, 'note', lambda uid, row: None)
+
+
+@pytest.fixture
+def outline_gateway(monkeypatch, stall):
+    import asyncio
+    import httpx
+
+    # The first OpenAI chat client loads the SDK's entire resource package.
+    # Charge that one-time import to fixture setup instead of stream execution.
+    import openai.resources  # noqa: F401
+
+    from utils.conversations.v3 import models
+    from utils.llm.prompt_cache import prefix_cache_key
+
+    class GatewayStream(httpx.AsyncByteStream):
+        closed = False
+
+        async def __aiter__(self):
+            chunk = {'id': 'test', 'object': 'chat.completion.chunk', 'created': 0, 'model': 'test'}
+            chunk['choices'] = [{'index': 0, 'delta': {'role': 'assistant', 'content': 'outline'}}]
+            yield f'data: {json.dumps(chunk)}\n\n'.encode()
+            if stall:
+                await asyncio.Event().wait()
+            chunk['choices'] = [{'index': 0, 'delta': {}, 'finish_reason': 'stop'}]
+            yield f'data: {json.dumps(chunk)}\n\n'.encode()
+            yield b'data: [DONE]\n\n'
+
+        async def aclose(self):
+            self.closed = True
+
+    stream = GatewayStream()
+
+    async def gateway(request):
+        payload = json.loads(request.content)
+        assert payload['stream'] is True
+        assert payload['prompt_cache_key'] == prefix_cache_key(
+            'v3-outline', models.OUTLINE_CACHE_PREFIX_COMPACT, owner_uid='u'
+        )
+        assert request.extensions['timeout']['read'] == 30
+        return httpx.Response(200, headers={'Content-Type': 'text/event-stream'}, stream=stream)
+
+    monkeypatch.setattr(models, 'OUTLINE_DEADLINE_SECONDS', 0.25 if stall else 5)
+    monkeypatch.setattr(models, 'require_current_generated_compute', lambda *a, **kw: None)
+    monkeypatch.setattr(
+        models, 'DefaultAsyncHttpxClient', lambda: httpx.AsyncClient(transport=httpx.MockTransport(gateway))
+    )
+
+    return models, stream
+
+
+@pytest.mark.parametrize('stall', [False, True])
+def test_paid_outline_stream_deadline_discards_partial_reply_and_closes_stream(outline_gateway, stall):
+    models, stream = outline_gateway
+    messages = [('system', models.OUTLINE_CACHE_PREFIX_COMPACT), ('human', 'synthetic speech')]
+    assert models.outline('u', messages) == ('' if stall else 'outline')
+    assert stream.closed
 
 
 def test_section_frames_carry_newlines_as_the_chat_crlf_marker():
@@ -46,6 +112,37 @@ async def test_stored_summary_returns_chat_done_without_a_writer(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_stream_serves_background_summary_settled_before_lease_acquisition(monkeypatch, strict):
+    async def blocking(pool, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    row = {
+        'id': 'c',
+        'v3_derived': True,
+        'finished_at': AT,
+        'transcript_segments': [{'text': 'word ' * 400}],
+    }
+    settled = {**row, 'summary_covers_through': AT, 'structured': {'title': 'Background notes'}}
+    released = []
+
+    def acquire(*args):
+        strict.rows[('users', 'u', 'conversations', 'c')] = settled
+        return 'token'
+
+    monkeypatch.setattr(summary, 'run_blocking', blocking)
+    monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
+    monkeypatch.setattr(leases, 'acquire', acquire)
+    monkeypatch.setattr(leases, 'release', lambda *args: released.append(args))
+    monkeypatch.setattr(summary, 'write', lambda *args: pytest.fail('fresh summary called the notes model'))
+
+    stream = summary.stream('u', row)
+    assert await anext(stream) == summary.done(settled)
+    assert released == [('u', 'summary-c', 'token')]
+    assert [frame async for frame in stream] == []
+
+
+@pytest.mark.asyncio
 async def test_competing_writer_returns_pollable_error(monkeypatch):
     from fastapi import HTTPException
 
@@ -67,7 +164,7 @@ async def test_on_open_respects_the_custom_stt_paid_notes_allowance(monkeypatch,
 
     monkeypatch.setattr(summary, 'run_blocking', blocking)
     monkeypatch.setattr(summary, 'should_skip_omi_paid_postprocessing', lambda *a, **kw: exhausted)
-    monkeypatch.setattr(leases, 'acquire', lambda *a: 'token')
+    monkeypatch.setattr(leases, 'acquire', lambda *a, **kw: 'token')
     row = {'id': 'c', 'uses_custom_stt': True, 'source': 'omi', 'transcript_segments': [{'text': 'word ' * 400}]}
     assert await summary.prepare('u', row) == (None if exhausted else 'token')
 
@@ -98,17 +195,25 @@ async def test_refused_custom_stt_stream_serves_stored_row_without_model_work(mo
 
 
 def test_on_open_done_uses_the_locked_row_title(monkeypatch):
-    monkeypatch.setattr(
-        process, '_get_structured', lambda *a, **kw: (Structured(title='Model replacement', emoji='🔧'), False)
-    )
     row = {
         'id': 'c',
         'created_at': AT,
         'started_at': AT,
         'finished_at': AT,
         'title_locked': True,
+        'v3_derived': True,
         'structured': {'title': 'Original', 'emoji': '🌳'},
     }
+
+    def generate(*args, **kwargs):
+        def model(*args, **kwargs):
+            assert margin_attribution.header_for('conversation_v3_summary_open') == 'first_completion/unknown'
+            return Structured(title='Model replacement', emoji='🔧')
+
+        assert 'llm_hashes' not in kwargs
+        return dedupe.notes('synthetic', args[2], {}, model, None), False
+
+    monkeypatch.setattr(process, '_get_structured', generate)
     result = summary.write('synthetic', row, lambda text: None)
     assert result['title'] == 'Original' and result['emoji'] == '🌳'
 
@@ -120,7 +225,7 @@ async def test_short_on_open_does_not_store_empty_outline_as_fresh(monkeypatch):
         'id': 'c',
         'v3_derived': True,
         'kind': 'conversation',
-        'transcript_segments': [{'text': 'word ' * 299}],
+        'transcript_segments': [{'text': 'word ' * 149}],
         'structured': {'sections': [{'heading': 'Plan', 'body_markdown': ''}]},
     }
     assert await summary.prepare('u', row) is None
@@ -136,7 +241,7 @@ def test_v3_short_path_obeys_content_minimum(monkeypatch):
     monkeypatch.setattr(process, 'is_release_probe_uid', lambda uid: False)
     monkeypatch.setattr(process, 'content_minimum', lambda *a, **kw: minimum)
     monkeypatch.setattr(process, 'noise_hidden_from_home', lambda *a, **kw: False)
-    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a: pytest.fail('noise bought tasks'))
+    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a, **kw: pytest.fail('noise bought tasks'))
     row = Conversation(
         id='c',
         created_at=AT,
@@ -150,10 +255,11 @@ def test_v3_short_path_obeys_content_minimum(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'words,covered,foreground,expect_short',
-    [(299, False, False, True), (300, True, False, False), (599, True, False, False)],
+    'words,covered,expect_short',
+    [(19, False, False), (20, False, True), (149, False, True), (150, True, False), (599, True, False)],
 )
-def test_short_threshold_and_covered_summary(monkeypatch, words, covered, foreground, expect_short):
+@pytest.mark.parametrize('word', ['speech ', '界', 'あ'])
+def test_short_threshold_and_covered_summary(monkeypatch, word, words, covered, expect_short):
     from models.conversation import Conversation
 
     monkeypatch.setattr(process, 'content_minimum', lambda *a, **kw: None)
@@ -163,7 +269,7 @@ def test_short_threshold_and_covered_summary(monkeypatch, words, covered, foregr
     monkeypatch.setattr(process, 'selected_summary_app', lambda *a: False)
     calls = []
     monkeypatch.setattr(
-        process.v3_service.models, 'short_tasks', lambda uid, row: calls.append(row.id) or row.structured
+        process.v3_service.models, 'short_tasks', lambda uid, row, tz=None: calls.append(row.id) or row.structured
     )
     row = Conversation(
         id='c',
@@ -173,12 +279,14 @@ def test_short_threshold_and_covered_summary(monkeypatch, words, covered, foregr
         v3_derived=True,
         summary_covers_through=AT if covered else None,
         structured={'title': 'Existing', 'sections': [{'heading': 'Plan', 'body_markdown': 'Real notes.'}]},
-        transcript_segments=[{'text': 'speech ' * words, 'start': 0, 'end': 30, 'is_user': True}],
+        transcript_segments=[{'text': word * words, 'start': 0, 'end': 30, 'is_user': True}],
     )
-    with process.v3_service.models.notes_mode('u', foreground=foreground):
-        structured, _ = process._get_structured('u', 'en', row)
+    with process.v3_service.models.notes_mode('u', foreground=False):
+        structured, discarded = process._get_structured('u', 'en', row)
+    assert discarded is (words < 20)
     assert bool(calls) is expect_short
     assert structured.sections[0].body_markdown == 'Real notes.'
+    assert summary.summary_eligible(row.model_dump()) is (words >= 150)
 
 
 @pytest.mark.asyncio
@@ -210,7 +318,8 @@ async def test_summary_renews_lease_until_model_finishes(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_summary_route_returns_409_before_streaming_response(monkeypatch):
+@pytest.mark.parametrize('headers', [{}, {'X-Omi-Recording-Detail': '1'}])
+async def test_summary_route_returns_409_before_streaming_response(monkeypatch, headers):
     from fastapi import HTTPException
 
     async def blocking(pool, fn, *args, **kwargs):
@@ -220,11 +329,42 @@ async def test_summary_route_returns_409_before_streaming_response(monkeypatch):
     monkeypatch.setattr(summary, 'run_blocking', blocking)
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: {'id': 'c'})
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
-    monkeypatch.setattr(leases, 'acquire', lambda *a: None)
+    monkeypatch.setattr(leases, 'acquire', lambda *a, **kw: None)
     monkeypatch.setattr(routes, 'StreamingResponse', lambda *a, **kw: pytest.fail('headers already sent'))
     with pytest.raises(HTTPException) as error:
-        await routes.conversation_summary_stream('c', 'u')
+        await routes.conversation_summary_stream('c', 'u', request=SimpleNamespace(headers=headers))
     assert error.value.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('detail_intent', [None, '0', '1'])
+@pytest.mark.parametrize('flex', [False, True])
+async def test_summary_stream_uses_main_generation_path_by_default(monkeypatch, detail_intent, flex):
+    row = {'id': 'c', 'v3_derived': True, 'v3_process_failure_reason': 'outline'}
+    prepare = AsyncMock(return_value='lease')
+
+    async def blocking(_pool, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', str(flex))
+    monkeypatch.setattr(routes, 'run_blocking', blocking)
+    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
+    monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
+    monkeypatch.setattr(summary, 'prepare', prepare)
+    reconcile = AsyncMock(return_value='busy')
+    monkeypatch.setattr(service, 'reconcile', reconcile)
+
+    headers = {} if detail_intent is None else {'X-Omi-Recording-Detail': detail_intent}
+    response = await routes.conversation_summary_stream('c', 'u', request=SimpleNamespace(headers=headers))
+
+    assert response.status_code == 200
+    if flex and detail_intent == '1':
+        reconcile.assert_awaited_once_with('u', on_open=True, promote_llm=True, conversation_id='c')
+        prepare.assert_not_awaited()
+    else:
+        reconcile.assert_not_awaited()
+        prepare.assert_awaited_once_with('u', row, promote_llm=False)
+    assert 'v3_process_pending' not in row
 
 
 @pytest.mark.asyncio
@@ -276,7 +416,8 @@ async def test_legacy_summary_reconciles_other_v3_rows_and_rechecks_live_admissi
         if becomes_live:
             row['home_hidden'] = False
 
-    async def prepare(uid, stored):
+    async def prepare(uid, stored, *, promote_llm):
+        assert promote_llm
         prepares.append((uid, stored))
 
     monkeypatch.delenv('CONVERSATIONS_V3_LIVE_RECAP_COHORT', raising=False)
@@ -287,13 +428,19 @@ async def test_legacy_summary_reconciles_other_v3_rows_and_rechecks_live_admissi
     monkeypatch.setattr(summary, 'prepare', prepare)
     if becomes_live:
         with pytest.raises(HTTPException) as error:
-            await routes.conversation_summary_stream('c', 'u')
+            await routes.conversation_summary_stream(
+                'c', 'u', request=SimpleNamespace(headers={'X-Omi-Recording-Detail': '1'})
+            )
         assert (error.value.status_code, error.value.detail) == (404, 'live_recap_unavailable')
         assert not prepares
     else:
-        assert (await routes.conversation_summary_stream('c', 'u')).status_code == 200
+        assert (
+            await routes.conversation_summary_stream(
+                'c', 'u', request=SimpleNamespace(headers={'X-Omi-Recording-Detail': '1'})
+            )
+        ).status_code == 200
         assert prepares == [('u', row)]
-    assert reconciles == [('u', {'on_open': True, 'conversation_id': 'c'})]
+    assert reconciles == [('u', {'on_open': True, 'promote_llm': True, 'conversation_id': 'c'})]
 
 
 @pytest.mark.parametrize('locked', [True, False])
@@ -332,7 +479,9 @@ def real_notes_seam(monkeypatch):
     monkeypatch.setattr(process, 'is_release_probe_uid', lambda *a: False)
     monkeypatch.setattr(process, 'content_minimum', lambda *a, **k: pytest.fail('intent took content minimum'))
     monkeypatch.setattr(process, 'quiet_minimum', lambda *a, **k: pytest.fail('intent took quiet minimum'))
-    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a: pytest.fail('intent took short path'))
+    monkeypatch.setattr(
+        process.v3_service.models, 'short_tasks', lambda *a, **kw: pytest.fail('intent took short path')
+    )
     monkeypatch.setattr(process.notification_db, 'get_user_time_zone', lambda *a: 'UTC')
     monkeypatch.setattr(process, 'resolve_output_language', lambda *a: 'en')
     monkeypatch.setattr(process, 'selected_summary_app', lambda *a: False)
@@ -343,7 +492,6 @@ def real_notes_seam(monkeypatch):
         process, 'decide_relevance', lambda **k: RelevanceDecision('keep', 'policy', 'user_kept', k['trigger'])
     )
     monkeypatch.setattr(process, 'before_notes', lambda *a, **k: None)
-    monkeypatch.setattr(process.member_notes, 'before_model', lambda *a, **k: None)
     monkeypatch.setattr(process, 'rich_notes_inputs', lambda *a, **k: (None, None, False, None, 0))
     monkeypatch.setattr(process, 'build_conversation_prompt_prefix', lambda **k: 'synthetic prompt')
     monkeypatch.setattr(process, 'conversation_known_spellings', lambda *a: [])
@@ -361,6 +509,23 @@ def real_notes_seam(monkeypatch):
 
     monkeypatch.setattr(llm_input_dedupe, 'notes', notes)
     return called
+
+
+def test_silent_manual_finish_row_is_never_summarized():
+    """A validated Finish with no speech gets a terminal Home row; opening it must not start paid notes."""
+    row = {
+        'v3_derived': True,
+        'manual_end': True,
+        'kind': 'conversation',
+        'transcript_segments': [],
+        'structured': {'title': 'No speech detected'},
+        'terminal_no_derived_effects': True,
+    }
+    assert not summary.summary_eligible(row)
+    assert summary.summary_eligible({**row, 'terminal_no_derived_effects': False})
+    # Other terminal rows (budget-waiting, recovery minimum) keep their speech and their eligibility.
+    speech = [{'text': 'speech ' * 5, 'start': 0, 'end': 10, 'is_user': False}]
+    assert summary.summary_eligible({**row, 'transcript_segments': speech})
 
 
 @pytest.mark.parametrize('words', [5, 40])
@@ -457,6 +622,11 @@ def test_product_retry_uses_own_window_and_settles_tile(monkeypatch, outcome):
     if outcome == 'done':
         result = routes.reprocess_conversation('window', uid='synthetic')
         assert result.tile_state == 'done' and not result.summary_retryable
+    elif outcome == 'no_write':
+        with pytest.raises(HTTPException) as raised:
+            routes.reprocess_conversation('window', uid='synthetic')
+        assert raised.value.status_code == 503
+        assert raised.value.detail['code'] == 'conversation_processing_retryable'
     else:
         with pytest.raises(RuntimeError):
             routes.reprocess_conversation('window', uid='synthetic')
@@ -474,7 +644,7 @@ async def test_early_stream_exit_releases_preacquired_summary_token(monkeypatch,
 
     released = []
     monkeypatch.setattr(summary, 'run_blocking', blocking)
-    monkeypatch.setattr(leases, 'acquire', lambda *a: 'token')
+    monkeypatch.setattr(leases, 'acquire', lambda *a, **kw: 'token')
     monkeypatch.setattr(leases, 'release', lambda *a: released.append(a))
     row = {'id': 'c', 'finished_at': AT}
     token = await summary.prepare('u', row)
@@ -565,17 +735,14 @@ async def test_cancelled_builder_keeps_lease_until_paid_outline_exits(monkeypatc
         ),
     )
     monkeypatch.setattr(service.store, 'outline_attempt', lambda *a: True)
-    monkeypatch.setattr(service.store, 'save_outline', lambda *a: None)
+    monkeypatch.setattr(service.store, 'save_outline', lambda *a, **kw: None)
     monkeypatch.setattr(service.store, 'adoptable', lambda *a: {})
     monkeypatch.setattr(service.store, 'backoff_state', lambda *a: (None, None))
+    monkeypatch.setattr(service.store, 'clear_terminal_pending', lambda *a: None)
     monkeypatch.setattr(service.models, 'outline', model)
     task = asyncio.create_task(service.reconcile('u'))
     try:
-        for _ in range(100):
-            if entered.is_set():
-                break
-            await asyncio.sleep(0.001)
-        assert entered.is_set()
+        assert await asyncio.to_thread(entered.wait, 10)
         task.cancel()
         await asyncio.sleep(0.005)
         assert held and not task.done()
@@ -615,6 +782,9 @@ def catchup(strict, monkeypatch):
     monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', exact_row)
+    monkeypatch.setattr(
+        summary.media_disclosure, 'read_card', lambda uid, cid, row, **kwargs: summary.media_disclosure.CardRead(row)
+    )
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
     monkeypatch.setattr(service, 'reconcile', lambda *a, **kw: pytest.fail('catch-up ran the paid outline path'))
     monkeypatch.setattr(summary, '_wake_created', lambda *a: pytest.fail('live catch-up woke the background builder'))
@@ -717,6 +887,24 @@ async def test_live_catchup_publishes_only_to_the_still_eligible_covered_input(c
     else:
         assert frames[-1].startswith('error:')
         assert 'v3_live_summary' not in catchup
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stored, saved, kept', [(None, True, True), (True, True, True), (False, True, False)])
+async def test_saving_a_go_uploads_audio_does_not_pay_for_its_live_summary_again(
+    catchup, monkeypatch, stored, saved, kept
+):
+    """A save turns the missing cloud sync flag on. An off that is corrected is another input, as before."""
+    monkeypatch.setattr(summary, 'write', lambda *a: {'overview': 'Live only'})
+    catchup.pop('private_cloud_sync_enabled', None)
+    if stored is not None:
+        catchup['private_cloud_sync_enabled'] = stored
+        # What is cached for an on or an off today stays valid.
+        keys = summary.writers._LIVE_INPUT_SCOPE
+        assert summary.writers._live_scope(catchup) == {**{k: catchup.get(k) for k in keys}, 'user_corrections': []}
+    assert (await catchup_frames())[-1].startswith('done:')
+    catchup['private_cloud_sync_enabled'] = saved
+    assert (summary.writers.read_live_summary('synthetic', catchup) is not None) is kept
 
 
 @pytest.mark.asyncio
@@ -881,8 +1069,52 @@ def test_legacy_generated_live_sections_are_read_redacted_with_owner_overview_pr
     assert catchup['structured'] == legacy
 
 
+@pytest.mark.parametrize('edited_overview', [False, True])
+@pytest.mark.parametrize('version', ['4', '5'])
+def test_completed_note_detail_repairs_uuid_citations_without_rewriting_storage(
+    catchup, monkeypatch, edited_overview, version
+):
+    known = f'11111111-2222-{version}333-8444-555555555555'
+    orphan = f'aaaaaaaa-bbbb-{version}ccc-addd-eeeeeeeeeeee'
+    body = f'- The group took photos. ({orphan})\n- They shared them ({known}). (aside)'
+    clean = '- The group took photos.\n- They shared them. (aside)'
+    edited = f'Owner text ({orphan})'
+    existing = 'existing-source'
+    sources = [existing, known] if edited_overview else [existing]
+    catchup.update(
+        status='completed',
+        v3_notes_written=True,
+        structured={
+            'title': 'Photos',
+            'overview': edited if edited_overview else f'## Sharing\n\n{body}',
+            'sections': [{'heading': 'Sharing', 'body_markdown': body, 'source_segment_ids': sources}],
+        },
+        transcript_segments=[
+            {'id': existing, 'text': 'They took photos.', 'start': 0, 'end': 1},
+            {'id': known, 'text': 'They shared them.', 'start': 1, 'end': 2},
+        ],
+        apps_results=[{'app_id': 'custom', 'content': edited}],
+    )
+    fetched = deepcopy(catchup)
+    before = deepcopy(fetched)
+    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *args, **kwargs: fetched)
+
+    detail = routes.get_conversation_by_id(
+        'live', source=None, include_discarded=None, uid='synthetic', include_translations=False
+    )
+
+    assert detail['structured']['sections'][0]['body_markdown'] == clean
+    assert detail['structured']['overview'] == (edited if edited_overview else f'## Sharing\n\n{clean}')
+    assert detail['structured']['sections'][0]['source_segment_ids'] == [
+        segment['id'] for segment in detail['transcript_segments']
+    ]
+    assert detail['apps_results'] == before['apps_results']
+    assert fetched['structured'] == before['structured']
+
+
 @pytest.mark.asyncio
-async def test_explicit_summary_open_locks_configured_preview_with_live_recap_present(monkeypatch):
+@pytest.mark.parametrize('detail_intent', [None, '1'])
+async def test_summary_open_locks_configured_preview_with_live_recap_present(monkeypatch, detail_intent):
     row = {
         'id': 'c',
         'v3_derived': True,
@@ -897,12 +1129,12 @@ async def test_explicit_summary_open_locks_configured_preview_with_live_recap_pr
     async def blocking(pool, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
-    async def reconcile(uid, *, on_open, conversation_id):
-        reconciles.append((on_open, conversation_id))
+    async def reconcile(uid, *, on_open, promote_llm, conversation_id):
+        reconciles.append((on_open, promote_llm, conversation_id))
         row.update(status='processing', v3_unlocked=False)
 
-    async def prepare(uid, current):
-        prepared.append(current.copy())
+    async def prepare(uid, current, *, promote_llm):
+        prepared.append((promote_llm, current.copy()))
 
     monkeypatch.setenv('CONVERSATIONS_V3_LIVE_RECAP_COHORT', 'uid:synthetic')
     monkeypatch.setattr(routes, 'run_blocking', blocking)
@@ -911,7 +1143,256 @@ async def test_explicit_summary_open_locks_configured_preview_with_live_recap_pr
     monkeypatch.setattr(service, 'reconcile', reconcile)
     monkeypatch.setattr(summary, 'prepare', prepare)
 
-    response = await routes.conversation_summary_stream('c', 'synthetic')
+    headers = {} if detail_intent is None else {'X-Omi-Recording-Detail': detail_intent}
+    response = await routes.conversation_summary_stream('c', 'synthetic', request=SimpleNamespace(headers=headers))
     assert response.media_type == 'text/event-stream'
-    assert reconciles == [(True, 'c')]
-    assert prepared[0]['status'] == 'processing' and not prepared[0]['v3_unlocked']
+    assert reconciles == [(True, detail_intent == '1', 'c')]
+    assert prepared[0][0] is (detail_intent == '1')
+    assert prepared[0][1]['status'] == 'processing' and not prepared[0][1]['v3_unlocked']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('gateway_timeout', [False, True])
+async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monkeypatch, gateway_timeout):
+    import httpx
+    from openai import AsyncOpenAI
+    from utils.conversations.v3 import models, outline
+    from utils.llm.gateway_client import GatewayContextChatOpenAI
+    from utils.llm.prompt_cache import prefix_cache_key
+
+    cache_keys = []
+
+    async def gateway(request):
+        payload = json.loads(request.content)
+        cache_keys.append(payload['prompt_cache_key'])
+        assert request.headers['x-omi-background-flex-budget-ms'] == '83000'
+        assert not payload.get('stream')
+        assert payload['model'] == 'omi:auto:conversation-v3-outline'
+        assert payload['reasoning_effort'] == 'none'
+        assert payload['response_format'] == {'type': 'json_object'}
+        assert payload['prompt_cache_options'] == {'mode': 'explicit', 'ttl': '30m'}
+        assert payload['messages'][0]['content'][0] == {
+            'type': 'text',
+            'text': outline.outline_cache_prefix(),
+            'prompt_cache_breakpoint': {'mode': 'explicit'},
+        }
+        if gateway_timeout:
+            return httpx.Response(
+                502,
+                json={
+                    'error': {
+                        'message': 'provider request failed',
+                        'type': 'api_error',
+                        'param': None,
+                        'code': 'provider_failure',
+                        'failure_class': 'timeout_before_output',
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                'id': 'synthetic',
+                'object': 'chat.completion',
+                'created': 0,
+                'model': 'omi:auto:conversation-v3-outline',
+                'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': '{}'}, 'finish_reason': 'stop'}],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(gateway)) as transport:
+        async_client = AsyncOpenAI(
+            api_key='test', base_url='http://gateway.invalid/v1', http_client=transport, max_retries=0
+        )
+        model = GatewayContextChatOpenAI(
+            api_key='test',
+            model='omi:auto:conversation-v3-outline',
+            root_async_client=async_client,
+            async_client=async_client.chat.completions,
+        )
+        monkeypatch.setattr(models, 'get_or_create_omi_gateway_llm', lambda *a, **kw: model)
+        messages = [('system', outline.outline_cache_prefix()), ('human', 'Synthetic speech')]
+
+        async def claim():
+            return 83_000
+
+        owners = ('u1', 'u2', 'u1')
+        for uid in owners:
+            assert await models.background_outline(uid, messages, claim=claim) == ('' if gateway_timeout else '{}')
+        assert cache_keys == [
+            prefix_cache_key('v3-outline', outline.outline_cache_prefix(), owner_uid=uid) for uid in owners
+        ]
+        assert cache_keys[0] != cache_keys[1]
+
+
+def test_outline_budgets_finished_automatic_stretches_within_publication_headroom_or_overdue():
+    from time import monotonic
+
+    now = datetime.now(timezone.utc)
+    group = {'finished': True, 'manual_end': False, 'end': now - timedelta(minutes=5)}
+    budget_deadline = monotonic() + 100
+    assert 99_000 < service._outline_flex_budget(group, budget_deadline) <= 100_000
+    assert service._outline_flex_budget(group, None) == 0
+    assert service._outline_flex_budget({**group, 'finished': False}, budget_deadline) == 0
+    assert service._outline_flex_budget({**group, 'manual_end': True}, budget_deadline) == 0
+    near_deadline = {**group, 'end': now - timedelta(hours=2) + timedelta(seconds=45)}
+    assert service._outline_flex_budget(near_deadline, budget_deadline) < 45_000
+    assert service._outline_route(near_deadline, budget_deadline)[1] == 'publication_deadline'
+    # Past close + 2h nothing is left to protect: a re-outline of an older stretch gets the full pass window.
+    overdue = {**group, 'end': now - timedelta(hours=26)}
+    assert 99_000 < service._outline_flex_budget(overdue, budget_deadline) <= 100_000
+    assert service._outline_route(overdue, budget_deadline)[1] == 'flex'
+    assert service._outline_route(group, monotonic() + 30)[1] == 'pass_window'
+    assert service._outline_route(group, monotonic() + 59)[1] == 'flex'
+    assert service._outline_route(group, monotonic() + 57)[1] == 'pass_window'
+    assert service._outline_route(group, None)[1] == 'not_background'
+    assert service._outline_route({**group, 'finished': False}, budget_deadline)[1] == 'unfinished'
+    assert service._outline_route({**group, 'manual_end': True}, budget_deadline)[1] == 'manual_end'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('foreground', [False, True])
+@pytest.mark.parametrize(
+    'flex, task, preemptible',
+    [(False, False, False), (False, True, False), (True, False, False), (True, True, True)],
+)
+async def test_summary_model_marks_only_the_background_attempt_preemptible(
+    monkeypatch, foreground, flex, task, preemptible
+):
+    from utils.conversations.v3 import models
+    from utils.llm import background_flex
+
+    marks = []
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', str(flex))
+    monkeypatch.setattr(models.pass_budget, 'active', lambda: task)
+
+    async def blocking(_pool, fn, *args):
+        return fn(*args)
+
+    monkeypatch.setattr(models, 'run_blocking', blocking)
+    monkeypatch.setattr(leases, 'mark_llm_preemptible', lambda *_args: marks.append(_args))
+    now = datetime.now(timezone.utc)
+    with models.notes_mode('u', foreground=foreground, background_lease=('c', 'token', now)):
+        async with models.summary_model_attempt():
+            if foreground or not preemptible:
+                assert marks == []
+                assert background_flex.budget_ms('conversation_v3_summary') == 0
+            else:
+                assert marks == [('u', 'summary-c', 'token', True)]
+                assert background_flex.budget_ms('conversation_v3_summary') > 54_000
+    assert marks == (
+        [('u', 'summary-c', 'token', True), ('u', 'summary-c', 'token', False)]
+        if preemptible and not foreground
+        else []
+    )
+    assert background_flex.budget_ms('conversation_v3_summary') == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('closed_hours_ago', [0, 26])
+@pytest.mark.parametrize('pass_left, expected', [(162, 147_000), (120, 115_000), (60, 55_000), (54, 0), (4, 0)])
+async def test_background_summary_flex_budget_spans_the_pass(monkeypatch, closed_hours_ago, pass_left, expected):
+    """A Cloud Tasks pass bounds the summary budget (less 5s transport, at most the gateway's 147s), not the 57s
+    worker window, so Flex gets what the 42s Standard reserve leaves; past close + 2h nothing else bounds it."""
+    from utils.conversations.v3 import models
+    from utils.llm import background_flex
+
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
+
+    async def blocking(*_args):
+        return None
+
+    monkeypatch.setattr(models, 'run_blocking', blocking)
+    closed_at = datetime.now(timezone.utc) - timedelta(hours=closed_hours_ago)
+    with models.pass_budget.limit():
+        monkeypatch.setattr(models.pass_budget, 'deadline', lambda: models.monotonic() + pass_left)
+        with models.notes_mode('u', foreground=False, background_lease=('c', 'token', closed_at)):
+            async with models.summary_model_attempt():
+                budget = background_flex.budget_ms('conversation_v3_summary')
+    assert expected - 1_000 < budget <= expected or budget == expected == 0
+
+
+@pytest.mark.parametrize('foreground, backfilled, timeout', [(False, False, 115), (True, False, 90), (False, True, 8)])
+def test_only_the_background_summary_waits_out_the_gateway_flex_budget(monkeypatch, foreground, backfilled, timeout):
+    from utils.conversations.v3 import models
+
+    seen = {}
+
+    def gateway_llm(*_args, options, **_kwargs):
+        seen.update(options)
+        return SimpleNamespace(callbacks=None, model_copy=lambda update: None)
+
+    monkeypatch.setattr(models, 'require_current_generated_compute', lambda *a, **kw: None)
+    monkeypatch.setattr(models, 'get_or_create_omi_gateway_llm', gateway_llm)
+    with models.notes_mode('u', foreground=foreground, backfilled=backfilled):
+        models.notes_client()
+    assert seen['request_timeout'] == timeout
+
+
+@pytest.mark.asyncio
+async def test_stale_native_foreground_rearms_without_starting_paid_notes(strict, monkeypatch):
+    end = datetime.now(timezone.utc)
+    timestamp = end - timedelta(minutes=2)
+    source = {'id': 'raw', 'recording': True, 'started_at': timestamp, **native_ready_fields(end)}
+    binding = policy.native_manual_binding(source)
+    assert binding
+    derived = {
+        'id': 'derived',
+        'status': 'processing',
+        'v3_derived': True,
+        'v3_recording_ids': ['raw'],
+        'manual_end': True,
+        'v3_native_manual_binding': binding,
+        'finished_at': end,
+    }
+    raw_path = ('users', 'synthetic', 'conversations', 'raw')
+    strict.rows[raw_path] = {
+        **source,
+        'record_audio_closed': False,
+        'record_upload_revision': 8,
+        'v3_pending_since': timestamp,
+        'v3_pending': False,
+    }
+    strict.rows[('users', 'synthetic', 'conversations', 'derived')] = derived
+    token = leases.acquire('synthetic', 'summary-derived', firestore_client=strict)
+
+    async def blocking(pool, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(summary, 'run_blocking', blocking)
+    monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
+    monkeypatch.setattr(summary, 'write', lambda *a: pytest.fail('stale native source invoked foreground notes'))
+    frames = [frame async for frame in summary.stream('synthetic', derived, token=token)]
+    assert len(frames) == 1 and frames[0].startswith('error:')
+    assert strict.rows[raw_path]['v3_pending'] is True
+    assert strict.rows[raw_path]['v3_pending_since'] == timestamp
+    assert leases.acquire('synthetic', 'summary-derived', firestore_client=strict)
+
+
+def test_background_effect_budget_is_lease_and_pass_bound(monkeypatch):
+    from utils.conversations.v3 import models
+    from utils.llm import background_flex
+
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
+    lease = ('cid', 'token', datetime.now(timezone.utc))
+    with models.notes_mode('u', background_lease=lease):
+        assert background_flex.budget_ms('conv_action_items') == 0
+    with models.pass_budget.limit() as budget:
+        for options in ({'foreground': True}, {'backfilled': True}, {'background_lease': None}):
+            with models.notes_mode('u', **{'background_lease': lease, **options}):
+                assert background_flex.budget_ms('conv_app_result') == 0
+        with models.notes_mode('u', background_lease=lease):
+            assert background_flex.budget_ms('conv_action_items') == 27_000
+            assert background_flex.budget_ms('conv_app_result') == 57_000
+            assert background_flex.budget_ms('conversation_v3_summary') == 0
+            monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
+            assert background_flex.budget_ms('conv_app_result') == 0
+        monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
+        budget.deadline = models.monotonic() + 30
+        with models.notes_mode('u', background_lease=lease):
+            assert background_flex.budget_ms('conv_action_items') == 0
+            assert background_flex.budget_ms('conv_app_result') == 0
+    assert background_flex.budget_ms('conv_app_result') == 0

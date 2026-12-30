@@ -1,0 +1,12 @@
+{
+  "id": "locked-uplink-park",
+  "kind": "question",
+  "owner": "Mobile battery",
+  "events": [
+    "lockedUplinkParkInterval"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "Which builds report completed locked uplink park intervals?",
+  "zero_policy": "No rows do not establish zero admissions. Check build, sampling, consent and delivery. Process death loses incomplete intervals.",
+  "query": "contracts/analytics/consumers/locked-uplink-park.sql"
+}

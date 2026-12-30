@@ -46,6 +46,14 @@ actor RewindRepository {
   }
 
   func databasePool() async throws -> DatabasePool? {
+    let pool = try await currentPool()
+    // An account change ends the session before it swaps the pool, so a session that is still
+    // current here proves the pool is that account's.
+    try RecordingOwnerScope.requireAuthorization()
+    return pool
+  }
+
+  private func currentPool() async throws -> DatabasePool? {
     if let cachedPool {
       if cachedGeneration == nil {
         return cachedPool
@@ -174,15 +182,7 @@ struct RewindFTSDefinition: Sendable {
         END
         """)
 
-    try database.execute(
-      sql: """
-        CREATE TRIGGER \(virtualTable)_au AFTER UPDATE ON \(contentTable) BEGIN
-            INSERT INTO \(virtualTable)(\(virtualTable), \(insertColumns))
-            VALUES ('delete', \(oldValues));
-            INSERT INTO \(virtualTable)(\(insertColumns))
-            VALUES (\(newValues));
-        END
-        """)
+    try installUpdateTrigger(in: database)
 
     guard populateExistingRows else { return }
     let sourceColumns = ([contentRowID] + indexedColumns).joined(separator: ", ")
@@ -190,6 +190,25 @@ struct RewindFTSDefinition: Sendable {
       sql: """
         INSERT INTO \(virtualTable)(\(insertColumns))
         SELECT \(sourceColumns) FROM \(contentTable)
+        """)
+  }
+
+  /// Re-indexes a row only when an indexed column is written. Without the column list, every
+  /// unrelated write (a sync flag, an embedding) tokenizes the row's text twice.
+  func installUpdateTrigger(in database: Database) throws {
+    let columns = (["rowid"] + indexedColumns).joined(separator: ", ")
+    let newValues = (["new.\(contentRowID)"] + indexedColumns.map { "new.\($0)" }).joined(separator: ", ")
+    let oldValues = (["old.\(contentRowID)"] + indexedColumns.map { "old.\($0)" }).joined(separator: ", ")
+    try database.execute(sql: "DROP TRIGGER IF EXISTS \(virtualTable)_au")
+    try database.execute(
+      sql: """
+        CREATE TRIGGER \(virtualTable)_au
+        AFTER UPDATE OF \(indexedColumns.joined(separator: ", ")) ON \(contentTable) BEGIN
+            INSERT INTO \(virtualTable)(\(virtualTable), \(columns))
+            VALUES ('delete', \(oldValues));
+            INSERT INTO \(virtualTable)(\(columns))
+            VALUES (\(newValues));
+        END
         """)
   }
 

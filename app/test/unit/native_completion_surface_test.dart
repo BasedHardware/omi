@@ -18,7 +18,7 @@ void main() {
   const name = 'audio_omibatchphone_opus_16000_1_fs320_1720000000.bin';
   setUp(() async {
     dir = await custodyDirectory();
-    await File('${dir.path}/$name').writeAsBytes([1, 0, 0, 0, 5]);
+    await nativeReceipt(await File('${dir.path}/$name').writeAsBytes([1, 0, 0, 0, 5]));
     await SharedPreferencesUtil().saveString('localRecordingJobs', jsonEncode({name: 'legacy-job'}));
   });
   tearDown(() async => dir.delete(recursive: true));

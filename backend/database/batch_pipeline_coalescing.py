@@ -9,7 +9,11 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from config import batch_pipeline_coalescing as config
+from database.batch_engine_pin import read_pin
+from database.batch_coalescing_capabilities import extended_ready
 from database.batch_pipeline_coalescing_identity import digest
+from database.sync_content_documents import LEDGER_RETENTION_DAYS
+from database import batch_pipeline_upload_metrics as upload_metrics
 
 
 def authorize(tx, row):
@@ -23,7 +27,11 @@ def enqueue(store, member, key, now):
     retain the existing retryable response; callers never fall through on error.
     """
 
+    observation = [None, 'within_group']
+
     def commit(tx):
+        observation[0] = None  # Firestore may retry; emit only after the winning commit.
+        candidate = dict(member)
         authorize(tx, member)
         prior = tx.get('content', f"{member['owner_id']}/{member['content_id']}")
         if prior:
@@ -32,6 +40,12 @@ def enqueue(store, member, key, now):
         group = tx.get('coalesce_groups', head.get('group_id', 'missing'))
         quota = tx.get('coalesce_quota', 'global')
         owner = member['owner_key']
+        if read_pin(tx.get('owners', owner)).engine != 'python':
+            # Whatever any route flag says: never mint a held receipt behind a Go epoch. A second ledger row
+            # for an upload Go already holds makes handback refuse it on every retry (Dec 17 custody conflict).
+            # Decline, never wait: ordinary admission reaches the owner fence, which answers paused for a
+            # Go owner and finishes a to_python handback. A wait here would strand a to_python owner.
+            return None
         join = bool(group and group['state'] == 'holding' and group['release_by'] > now)
         if group and not join and group['state'] != 'done':
             return 'wait'  # Do not overtake a sealed/draining predecessor.
@@ -41,11 +55,30 @@ def enqueue(store, member, key, now):
                 tx.put('coalesce_groups', group['id'], group)
                 return 'wait'  # Ordering fence + client custody while the drainer recovers.
             return None  # Unknown/stalled drainer: ordinary admission for a new recording.
+        if not join and (
+            quota['groups'] >= config.MAX_GROUPS or quota['owners'].get(owner, 0) >= config.MAX_OWNER_GROUPS
+        ):
+            return None  # Same 60s-path fallback; do not pay capability reads at saturation.
+        # The quota has exactly the old fallback: no custody claim and no refusal.
+        # A member joining an existing group does not consume another quota slot.
+        extended = member.get('hold_seconds', 60) > 60 and member.get('upload_entitlement') == 'free'
+        extended = extended and member['end'] - member['start'] <= config.EXTENDED_MAX_AUDIO_SECONDS
+        if extended and not extended_ready(tx, now):
+            extended = False
+        profile = 'extended_v2' if extended else 'legacy'
+        candidate['hold_seconds'] = member['hold_seconds'] if extended else config.HOLD_SECONDS
         if join and (
-            len(group['members']) >= config.MAX_MEMBERS
+            group.get('profile', 'legacy') != profile
+            or group.get('window_seconds', 60) != candidate['hold_seconds']
+            or len(group['members']) >= (config.EXTENDED_MAX_MEMBERS if extended else config.MAX_MEMBERS)
             or group['bytes'] + member['bytes'] > config.MAX_GROUP_BYTES
             or group['files'] + member['files'] > config.MAX_FILES
-            or group['seconds'] + member['seconds'] > config.MAX_AUDIO_SECONDS
+            or group['seconds'] + member['seconds']
+            > (config.EXTENDED_MAX_AUDIO_SECONDS if extended else config.MAX_AUDIO_SECONDS)
+            or extended
+            and max(member['end'], *(m['end'] for m in group['members']))
+            - min(member['start'], *(m['start'] for m in group['members']))
+            > config.EXTENDED_MAX_AUDIO_SECONDS
             or any(not (member['end'] <= m['start'] or member['start'] >= m['end']) for m in group['members'])
             or set(member['filenames']).intersection(name for m in group['members'] for name in m['filenames'])
         ):
@@ -55,9 +88,11 @@ def enqueue(store, member, key, now):
             group['scan_at'] = now
             tx.put('coalesce_groups', group['id'], group)
             return 'wait'
+        observation[:] = [
+            upload_metrics.inter_upload_gap(candidate, group.get('members', ())),
+            'within_group' if join else 'between_groups',
+        ]
         if not join:
-            if quota['groups'] >= config.MAX_GROUPS or quota['owners'].get(owner, 0) >= config.MAX_OWNER_GROUPS:
-                return None
             group_id = digest([key, member['content_id']])
             group = {k: member[k] for k in ('owner_id', 'owner_key', 'conversation_id', 'privacy_generation')}
             group.update(
@@ -65,8 +100,10 @@ def enqueue(store, member, key, now):
                 key=key,
                 state='holding',
                 first_accept_at=now,
-                release_by=now + member['hold_seconds'],
-                scan_at=now + member['hold_seconds'],
+                profile=profile,
+                window_seconds=candidate['hold_seconds'],
+                release_by=now + candidate['hold_seconds'],
+                scan_at=now + candidate['hold_seconds'],
                 members=[],
                 bytes=0,
                 files=0,
@@ -76,16 +113,16 @@ def enqueue(store, member, key, now):
             quota['owners'][owner] = quota['owners'].get(owner, 0) + 1
             tx.put('coalesce_quota', 'global', quota)
             tx.put('coalesce_heads', key, {**group, 'group_id': group_id, 'members': []})
-        group['members'].append(member)
+        group['members'].append(candidate)
         group['bytes'] += member['bytes']
         group['files'] += member['files']
         group['seconds'] += member['seconds']
         tx.put('coalesce_groups', group['id'], group)
-        tx.put('coalesce_sources', member['item']['segment_id'], {**member, 'group_id': group['id']})
+        tx.put('coalesce_sources', member['item']['segment_id'], {**candidate, 'group_id': group['id']})
         tx.put(
             'intakes',
             member['job_id'],
-            {**member, 'coalesce_group': group['id'], 'segment_ids': [], 'total_files': member['files']},
+            {**candidate, 'coalesce_group': group['id'], 'segment_ids': [], 'total_files': member['files']},
         )
         tx.put(
             'content',
@@ -100,7 +137,9 @@ def enqueue(store, member, key, now):
         )
         return member['job_id']
 
-    return store.run(commit)
+    result = store.run(commit)
+    upload_metrics.observe_gap(member, *observation)
+    return result
 
 
 def claim(store, group_id, now, *, producer_enabled, scan=None):
@@ -160,12 +199,60 @@ def release_quota(tx, row):
     tx.put('coalesce_quota', 'global', quota)
 
 
-def finish(store, group, targets, now):
+def _go_receipt(tx, member):
+    """The Go handle now stored at this member's content id, or None.
+
+    A cancelled Go upload does not count: closing on it would release the group while the copy stays stored.
+    """
+    content = tx.get('content', f"{member['owner_id']}/{member['content_id']}")
+    handle = content.get('job_id')
+    if (
+        content.get('engine') == 'go'
+        and content.get('status') == 'go_session_receipt'
+        and isinstance(handle, str)
+        and handle.startswith('bp_go_')
+    ):
+        return handle
+    return None
+
+
+def go_receipts(store, group):
+    """Members that Go holds. Only an individual drain keeps each member's own content id."""
+    if group['mode'] != 'individual':
+        return {}
+    receipts = store.run(lambda tx: {m['content_id']: _go_receipt(tx, m) for m in group['members']})
+    return {content_id: handle for content_id, handle in receipts.items() if handle}
+
+
+def _release_go_member(tx, member, group_id, handle, now):
+    """Point the original handle at Go. The stored original and its source row stay exactly as they are.
+
+    The source row is what keeps the audio from the orphan reaper, so it must not get an expiry here.
+    Go hands over receipts only once the owner's work there has settled, so this handle expires like a
+    completed one. The ledger receipt is older and expires first.
+    """
+    intake = tx.get('intakes', member['job_id'])
+    if intake.get('coalesce_group') != group_id:
+        raise ValueError('coalescing member receipt lost')
+    expires = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS)
+    tx.put('intakes', member['job_id'], {**intake, 'coalesce_target': handle, 'expires_at': expires})
+
+
+def finish(store, group, targets, now, *, held_by_go=None):
+    held_by_go = held_by_go or {}  # The receipts go_receipts() already read; nothing rewrites them.
+
     def commit(tx):
         guard(tx, group, now)
         row = tx.get('coalesce_groups', group['id'])
         # Targets must be real committed intakes; never fan out an HTTP guess.
         for member, target in zip(row['members'], targets):
+            if (
+                row['mode'] == 'individual'
+                and target.startswith('bp_go_')
+                and target == (held_by_go.get(member['content_id']) or _go_receipt(tx, member))
+            ):
+                _release_go_member(tx, member, row['id'], target, now)
+                continue
             intake = tx.get('intakes', target)
             if not intake or not intake.get('segment_ids') or intake['owner_id'] != row['owner_id']:
                 raise ValueError('coalescing target intake missing')
@@ -173,15 +260,20 @@ def finish(store, group, targets, now):
             # Attach the encrypted original to that same completion-led
             # retention lifecycle; never leave accepted originals orphan-reapable
             # or silently introduce permanent retention for sync-off users.
-            from database.batch_pipeline_staging import artifact_id
+            from database.batch_pipeline_staging import artifact_id, retire_upload_reservation
 
             source_id = member['item']['segment_id']
-            artifact_key = artifact_id(source_id, member['uri'])
+            source_uri = member['uri']
+            artifact_key = artifact_id(source_id, source_uri)
             artifact = tx.get('artifacts', artifact_key)
             if not artifact or artifact.get('erasure_requested') or artifact.get('cleanup_after'):
                 raise ValueError('coalescing source custody metadata lost')
+            # The original object's name still uses the source segment after
+            # reattachment. Retain the held member's generation for that address.
+            if artifact.get('uri') == source_uri.split('#', 1)[0]:
+                artifact['uri'] = source_uri
             artifact['segment_id'] = intake['segment_ids'][-1]
-            artifact.pop('write_pending_until', None)
+            retire_upload_reservation(artifact)
             completed = tx.get('results', artifact['segment_id'])
             if completed.get('expires_at'):
                 # A very fast worker may finish before receipt fanout. Native
@@ -189,7 +281,11 @@ def finish(store, group, targets, now):
                 # now rather than relying on expiry to run a second time.
                 from utils.batch_pipeline.retention import RECEIPT_RETENTION, ARTIFACT_RETENTION
 
-                artifact['cleanup_after'] = completed['expires_at'] - RECEIPT_RETENTION + ARTIFACT_RETENTION
+                # Never behind the clock: cleanup scans forward from a moving bound (SCA-8001).
+                artifact['cleanup_after'] = max(
+                    completed['expires_at'] - RECEIPT_RETENTION + ARTIFACT_RETENTION,
+                    datetime.fromtimestamp(now, timezone.utc),
+                )
             tx.put('artifacts', artifact_key, artifact)
             source = tx.get('coalesce_sources', source_id)
             source['expires_at'] = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=45)
@@ -289,7 +385,7 @@ def release_for_open(store, uid, job_id, now):
     return store.run(commit)
 
 
-def checkpoint_completion(store, intake, result, now):
+def checkpoint_completion(store, intake, result, now, *, completed_at=None):
     """Arm replay/metadata TTL only after authoritative group completion."""
 
     def commit(tx):
@@ -304,6 +400,8 @@ def checkpoint_completion(store, intake, result, now):
         expires = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=45)
         current['expires_at'] = expires
         content.update(status='completed', result=result, expires_at=expires)
+        if completed_at is not None:
+            content['completed_at'] = completed_at
         tx.put('intakes', intake['job_id'], current)
         tx.put('content', content_key, content)
 

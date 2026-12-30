@@ -26,15 +26,9 @@ from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
 from utils.capture.coverage_crossdevice import reconcile as reconcile_cross_device
 from database import capture_groups as capture_groups_db
 from database import conversations as conversations_db
-from utils.conversations.capture_containment import (
-    capture_group_containment_mode,
-    measure_capture_containment,
-    record_capture_containment,
-)
 from utils.conversations.shared_speech import measure_shared_speech
 from utils.observability.fallback import record_fallback
 from utils.product_metrics import record_product_event
-from utils.episodes.finalize import schedule_group_attachments
 
 logger = logging.getLogger(__name__)
 MIN_OVERLAP_SECONDS = 60.0
@@ -64,7 +58,12 @@ def capture_record(record: Any, uid: str | None = None) -> CaptureRecord | None:
     def field(name):
         return record.get(name) if isinstance(record, Mapping) else getattr(record, name, None)
 
-    if field('capture_time_trust') == 'untrusted' or field('discarded') or field('status') != 'completed':
+    if (
+        field('capture_time_trust') == 'untrusted'
+        or field('discarded')
+        or field('deferred') is True
+        or field('status') != 'completed'
+    ):
         return None
     from utils.conversations.recorded_time import conversation_span
 
@@ -184,6 +183,20 @@ def _segments_of(record: Any):
     )
 
 
+def _fresh_stored_window(record: CaptureRecord, row: Any) -> tuple[Any, Any] | None:
+    """The row's stored (started_at, finished_at), only while its recorded span still equals ``record``'s.
+
+    Overlap is proven on the recorded span; ``join_capture_group`` re-checks the stored lifecycle window.
+    """
+    if not isinstance(row, Mapping):
+        return None
+    fresh = capture_record({**row, 'id': record.conversation_id})
+    if fresh is None or (fresh.started_at, fresh.finished_at) != (record.started_at, record.finished_at):
+        return None
+    start, finish = row.get('started_at'), row.get('finished_at')
+    return (start, finish) if start is not None and finish is not None else None
+
+
 def _group_confirmed_captures(uid: str, conversation: Any, candidate: CaptureRecord, matches: list) -> None:
     """Group window matches that also share speech; never block finalization.
 
@@ -198,49 +211,36 @@ def _group_confirmed_captures(uid: str, conversation: Any, candidate: CaptureRec
         _record_degraded(to_mode='separate_captures')
         return
     own_segments = _segments_of(own_row or {})
-    containment_mode = capture_group_containment_mode()
+    own_window = _fresh_stored_window(candidate, own_row)
     for other in matches:
         try:
             other_row, other_fingerprint = conversations_db.get_conversation_for_capture_check(
                 uid, other.conversation_id
             )
             shared = measure_shared_speech(own_segments, _segments_of(other_row or {}))
-            containment = None
-            if containment_mode != 'off':
-                try:
-                    containment = measure_capture_containment(own_row or {}, other_row or {}, mode=containment_mode)
-                    record_capture_containment(containment, mode=containment_mode)
-                except Exception:
-                    logger.warning('capture_group_containment detector failed')
-                    _record_degraded(to_mode='separate_captures')
-                    containment = None
-            if shared.confirms():
-                evidence = shared.evidence()
-            elif (
-                containment_mode == 'on'
-                and containment is not None
-                and containment.would_join
-                and containment.basis == 'full'
-            ):
-                evidence = containment.evidence()
-            else:
+            if not shared.confirms():
                 record_product_event('capture_group_joined', outcome='none')
+                continue
+            evidence = shared.evidence()
+            other_window = _fresh_stored_window(other, other_row)
+            if own_window is None or other_window is None:
+                # Evidence confirms, but a recorded span moved since discovery (or a row is gone):
+                # abstain rather than group on stale evidence.
+                record_product_event('capture_group_joined', outcome='abstained')
                 continue
             group_id = capture_groups_db.join_capture_group(
                 uid,
                 candidate.conversation_id,
                 other.conversation_id,
                 evidence,
-                expected_windows={
-                    record.conversation_id: (record.started_at, record.finished_at) for record in (candidate, other)
-                },
+                # The join transaction fences on the stored lifecycle window, not the recorded span the
+                # overlap was measured on; the two differ on most phone and desktop rows.
+                expected_windows={candidate.conversation_id: own_window, other.conversation_id: other_window},
                 expected_fingerprints={
                     candidate.conversation_id: own_fingerprint,
                     other.conversation_id: other_fingerprint,
                 },
             )
-            if group_id:
-                schedule_group_attachments(uid, [candidate.conversation_id, other.conversation_id])
             record_product_event('capture_group_joined', outcome='applied' if group_id else 'conflict')
             if group_id and isinstance(own_row, dict):
                 primary = min((candidate, other), key=lambda row: row.primary_rank)

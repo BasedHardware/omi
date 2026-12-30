@@ -25,6 +25,7 @@ import 'package:omi/pages/conversation_detail/widgets/live_summary_section.dart'
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
 import 'package:omi/pages/conversations/widgets/day_summary_link.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -92,6 +93,21 @@ void main() {
       await tester.pump();
     }
 
+    testWidgets('the tile is 36pt, and 44pt with a larger emoji in the experimental design', (tester) async {
+      addTearDown(() => ExperimentalDesign.debugOverride = null);
+      final done = _conversation(state: ConversationTileState.done);
+      ExperimentalDesign.debugOverride = false;
+      await pumpTile(tester, done);
+      expect(tester.getSize(find.byType(ConversationStateTile)), const Size(36, 36));
+      final before = tester.widget<Text>(find.byKey(const Key('conversation_tile_emoji'))).style!.fontSize;
+      ExperimentalDesign.debugOverride = true;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pumpTile(tester, done);
+      expect(tester.getSize(find.byType(ConversationStateTile)), const Size(44, 44));
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_tile_emoji'))).style!.fontSize, 24);
+      expect(before, lessThan(24));
+    });
+
     testWidgets('a conversation in progress breathes', (tester) async {
       await pumpTile(tester, _conversation(state: ConversationTileState.live));
       expect(find.byKey(const Key('conversation_tile_live')), findsOneWidget);
@@ -108,12 +124,6 @@ void main() {
       await pumpTile(tester, _conversation(state: ConversationTileState.writing));
       expect(find.byKey(const Key('conversation_tile_writing')), findsOneWidget);
       expect(find.byIcon(Icons.edit_rounded), findsOneWidget);
-    });
-
-    testWidgets('an account not on v3 shows the emoji, whatever an old document says', (tester) async {
-      await pumpTile(tester, _conversation(state: ConversationTileState.writing), v3: _v3(false));
-      expect(find.text('🚀'), findsOneWidget);
-      expect(find.byType(ConversationWritingPen), findsNothing);
     });
 
     testWidgets('failed shows a warning mark, never the emoji', (tester) async {
@@ -196,7 +206,7 @@ void main() {
     });
   });
 
-  test("End's ownership rule: a shared captured segment, nothing else", () {
+  test('ownsCapture detects overlapping locally received segment IDs', () {
     ServerConversation window(List<String> ids) => ServerConversation(
           id: 'w1',
           createdAt: DateTime(2026, 11, 16, 9),
@@ -340,7 +350,7 @@ void main() {
       await tester.pump();
       expect(opens, 1);
       expect(action, findsNothing);
-      expect(find.text('Writing your summary…'), findsOneWidget);
+      expect(find.text('Writing summary…'), findsOneWidget);
       events.add(const SummarySection('## Launch\n- We confirmed Thursday.'));
       await tester.pump();
       expect(find.textContaining('We confirmed Thursday.'), findsOneWidget);
@@ -348,7 +358,7 @@ void main() {
       await tester.pump();
       expect(find.textContaining('We confirmed Thursday.'), findsOneWidget);
       expect(find.textContaining('Summary through'), findsOneWidget);
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
       expect(action, findsNothing);
       await show(2);
       await tester.pump();
@@ -503,7 +513,7 @@ void main() {
         conversation = _conversation(
           state: ConversationTileState.live,
           latestSpeech: through,
-          speech: '${enoughSpeech} corrected',
+          speech: '$enoughSpeech corrected',
         );
       });
       await tester.pump();
@@ -600,7 +610,7 @@ void main() {
       })));
       await tester.pump();
       expect(find.text('Summary when this conversation ends'), findsOneWidget);
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
       expect(find.text('Something went wrong'), findsNothing);
       expect(opens, 0, reason: 'a conversation still going has no summary to write');
 
@@ -621,7 +631,7 @@ void main() {
       rebuild(() => conversation = _conversation(state: ConversationTileState.writing));
       await tester.pump();
       expect(opens, 1);
-      expect(find.text('Writing your summary…'), findsOneWidget);
+      expect(find.text('Writing summary…'), findsOneWidget);
       unawaited(events.close());
     });
 
@@ -640,7 +650,7 @@ void main() {
         onActiveChanged: active.add,
       )));
       await tester.pump();
-      expect(find.text('Writing your summary…'), findsOneWidget);
+      expect(find.text('Writing summary…'), findsOneWidget);
       expect(find.byKey(const Key('live_summary_skeleton')), findsOneWidget);
       expect(active, [true]);
 
@@ -648,13 +658,13 @@ void main() {
       await tester.pump();
       expect(find.byKey(const Key('live_summary_skeleton')), findsNothing);
       expect(find.textContaining('Ship on Thursday'), findsOneWidget);
-      expect(find.text('Writing your summary…'), findsOneWidget, reason: 'the pen stays until it is stored');
+      expect(find.text('Writing summary…'), findsOneWidget, reason: 'the status stays until it is stored');
 
       events.add(SummaryDone(Structured('Planning', 'We planned.'), DateTime.utc(2026, 11, 16, 9, 30)));
       await tester.pump();
       await tester.pump();
       expect(refreshes, 1);
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
       expect(active, [true, false]);
       unawaited(events.close());
     });
@@ -682,12 +692,12 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pump(const Duration(seconds: 2));
       expect(refreshes, 2);
-      expect(find.text('Writing your summary…'), findsOneWidget);
+      expect(find.text('Writing summary…'), findsOneWidget);
 
       rebuild(
           () => conversation = _conversation(state: ConversationTileState.done, covers: DateTime.utc(2026, 11, 16)));
       await tester.pump();
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
       await tester.pump(const Duration(seconds: 4));
       expect(refreshes, 2, reason: 'polling stopped');
     });
@@ -710,7 +720,7 @@ void main() {
         await tester.pump(const Duration(seconds: 2));
       }
       expect(refreshes, 2, reason: 'a 5 s window at 2 s holds two reads');
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
       expect(find.byKey(const Key('live_summary_failed')), findsOneWidget,
           reason: 'nothing landed and nothing is stored: offer to try again');
     });
@@ -726,7 +736,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.textContaining('launch for Thursday'), findsOneWidget);
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
     });
 
     testWidgets('a failure with no stored summary offers to try again', (tester) async {
@@ -765,7 +775,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byKey(const Key('live_summary_failed')), findsNothing);
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
       expect(active, [true, false]);
     });
   });

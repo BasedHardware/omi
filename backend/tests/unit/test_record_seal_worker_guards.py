@@ -1,6 +1,5 @@
 """Malformed-row isolation, aggregate diagnostics and reviewed adapter changes."""
 
-import copy
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -12,7 +11,7 @@ from database import record_seal_worker as claims
 from utils.batch_pipeline import record_seal_worker as worker
 from tests.unit.test_record_seal_repair import source, PATH, JOB_PATH
 from tests.unit.test_monitoring_adapter_hpa_contract import ADAPTER
-from scripts.diff_prod_adapter import RECORD_SEAL_RULE, expected_config
+from scripts.diff_prod_adapter import RECORD_SEAL_RULE
 
 
 @pytest.mark.parametrize(
@@ -100,17 +99,10 @@ def test_malformed_claim_is_left_for_sweeper_without_pinning_page(claim):
     assert claims.ready(claim, 1000) is False
 
 
-@pytest.mark.parametrize('change', ['missing', 'query', 'duplicate'])
-def test_adapter_accepts_only_exact_seal_backlog_addition(change):
+def test_adapter_seal_backlog_rule_is_held_back_pending_the_combined_rollout():
+    # The reviewed seal rule (6211e125c6) is a merged-but-undeployed addition.
+    # The prod render must stay live+listen only (SCA-8188), so the rule stays
+    # out of the values file until the combined rollout re-lands it; the
+    # deployed record-seal-worker HPA already runs without the metric today.
     rules = yaml.safe_load(ADAPTER.read_text())['rules']
-    live = {'rules': rules['custom'], 'externalRules': rules['external']}
-    altered = copy.deepcopy(live)
-    if change == 'missing':
-        altered['externalRules'].remove(RECORD_SEAL_RULE)
-        assert expected_config(altered) == expected_config(live)
-    else:
-        altered['externalRules'].append(
-            {**RECORD_SEAL_RULE, **({'metricsQuery': 'vector(0)'} if change == 'query' else {})}
-        )
-        with pytest.raises(ValueError, match='Unexpected live record seal rule'):
-            expected_config(altered)
+    assert all(rule['name']['as'] != RECORD_SEAL_RULE['name']['as'] for rule in rules['external'])

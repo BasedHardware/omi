@@ -1,6 +1,10 @@
 import 'package:omi/backend/schema/conversation.dart';
-import 'capture_committed_event.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+
+import 'audio_custody_event.dart';
+import 'capture_committed_event.dart';
+
+export 'audio_custody_event.dart';
 
 abstract class MessageEvent {
   final String eventType;
@@ -11,6 +15,8 @@ abstract class MessageEvent {
     switch (json['type']) {
       case 'capture_committed':
         return CaptureCommittedEvent.parse(json);
+      case 'audio_custody':
+        return AudioCustodyEvent.parse(json) ?? UnknownEvent(eventType: 'invalid_audio_custody');
       case 'conversation_session':
         final id = json['conversation_id'];
         final status = json['status'];
@@ -86,6 +92,7 @@ class MessageServiceStatusEvent extends MessageEvent {
   /// Mobile local-preview lane: the phone renders its own on-device preview and
   /// journals all pendant audio for batch. Only meaningful together with
   /// [mobileStandardBatch]; absent on old servers means today's live transcript.
+  final bool liveWordsFallback;
   final bool localPreview;
 
   /// Seconds without speech after which this phone may declare a silence end
@@ -100,6 +107,7 @@ class MessageServiceStatusEvent extends MessageEvent {
     this.retryable,
     this.reason,
     this.mobileStandardBatch = false,
+    this.liveWordsFallback = false,
     this.localPreview = false,
     this.endSilenceSeconds,
   }) : super(eventType: 'service_status');
@@ -113,6 +121,7 @@ class MessageServiceStatusEvent extends MessageEvent {
       retryable: json['retryable'] as bool?,
       reason: json['reason'] as String?,
       mobileStandardBatch: json['mobile_standard_batch'] == true,
+      liveWordsFallback: json['live_words_fallback'] == true,
       localPreview: json['mobile_standard_batch'] == true && json['local_preview'] == true,
       endSilenceSeconds: json['end_silence_seconds'] is int ? json['end_silence_seconds'] as int : null,
     );

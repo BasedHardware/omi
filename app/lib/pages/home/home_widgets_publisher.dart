@@ -68,10 +68,10 @@ class HomeWidgetsPublisher with WidgetsBindingObserver {
       service.publish(
         HomeWidgetsService.devicesKey,
         HomeWidgetsPayload.devices(
-          saved: SharedPreferencesUtil().btDevices,
+          saved: SharedPreferencesUtil().accountSavedDevices,
           connected: devices.connectedDevice,
           isConnected: devices.isConnected,
-          battery: devices.batteryLevel,
+          battery: devices.displayBatteryLevel,
           charging: devices.isCharging,
         ),
       ),

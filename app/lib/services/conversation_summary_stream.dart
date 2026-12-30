@@ -44,7 +44,7 @@ Stream<SummaryStreamEvent> streamConversationSummary(
               'X-Omi-Recap-Foreground': 'true',
               'X-Omi-Recap-Speech-Eligible': 'true',
             }
-          : const {},
+          : const {'X-Omi-Recording-Detail': '1'},
       seams: seams,
       cancelSignal: cancelSignal,
       canDispatch: canDispatch,
@@ -52,7 +52,7 @@ Stream<SummaryStreamEvent> streamConversationSummary(
       final event = parseSummaryFrame(frame);
       if (event == null) continue;
       yield event;
-      if (event is! SummarySection) return;
+      if (event.isTerminal) return;
     }
     yield const SummaryFailed('stream_ended');
   } on ChatStreamException catch (e) {

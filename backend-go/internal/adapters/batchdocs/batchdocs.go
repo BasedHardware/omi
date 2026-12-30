@@ -48,9 +48,11 @@ var errConflict = errors.New("batchdocs: unit already has a result from another 
 
 // record is the stored document. The field names are a wire contract with every reader.
 type record struct {
-	Operation  string    `firestore:"operation"`
-	Transcript string    `firestore:"transcript"`
-	StoredAt   time.Time `firestore:"stored_at"`
+	CaptureAt   time.Time `firestore:"capture_at"`
+	LateCapture bool      `firestore:"late_capture"`
+	Operation   string    `firestore:"operation"`
+	Transcript  string    `firestore:"transcript"`
+	StoredAt    time.Time `firestore:"stored_at"`
 }
 
 // Results writes transcriptions to Firestore.
@@ -72,7 +74,7 @@ func (r Results) Put(
 	if err != nil {
 		return batchunit.Receipt{}, queue.Classify(err, queue.Fail(CauseStoreRejected))
 	}
-	next := record{Operation: req.Operation, Transcript: sealed, StoredAt: r.Clock.Now()}
+	next := record{CaptureAt: req.CaptureAt, LateCapture: req.LateCapture, Operation: req.Operation, Transcript: sealed, StoredAt: r.Clock.Now()}
 	err = r.Docs.Fenced(ctx, g, req.Owner, func(tx *docstore.Tx) error {
 		var existing record
 		found, getErr := tx.Get(doc, &existing)
@@ -108,7 +110,7 @@ func classify(err error) error {
 		// Another writer created the document between this transaction's read and its
 		// commit. The retry reads it and settles the same way a repeat does.
 		return queue.Classify(err, queue.Retry(CauseStoreUnavailable, 0))
-	case errors.As(err, &fault) && fault.Kind == docstore.KindTransient:
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &fault) && fault.Kind == docstore.KindTransient:
 		return queue.Classify(err, queue.Retry(CauseStoreUnavailable, 0))
 	default:
 		return queue.Classify(err, queue.Fail(CauseStoreRejected))

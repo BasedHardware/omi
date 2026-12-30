@@ -29,16 +29,29 @@ if str(ROOT / "backend") not in sys.path:
 
 # One fingerprint for writer and verifier: the dev qualification records
 # exactly what the production promotion recomputes.
-from scripts.verify_pusher_promotion_evidence import contract_fingerprint  # noqa: E402
+from scripts.verify_pusher_promotion_evidence import (  # noqa: E402
+    contract_fingerprint,
+    workflow_config_map_projection_fingerprints,
+)
+
+# SCA-4763: the isolated image-only canary is derived from the live workload, not
+# rendered from the dispatching main, so its receipt must derive the expected
+# template the same way rather than compare against a chart render.
+from scripts.pusher_canary_from_live import DeriveError, derive_deployment  # noqa: E402
 
 DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 SHA_RE = re.compile(r"^[a-f0-9]{40}$")
 RECEIPT_SCHEMA_VERSION = 1
 QUALIFICATION_SCHEMA_VERSION = 2
+PUSHER_HELD_ENV = {"BATCH_READY_COUNT_CAP_ENABLED", "DELETION_MARKER_FOUND_CACHE"}
 
 
 class ReceiptError(ValueError):
     """The runtime state cannot prove the requested deployment identity."""
+
+
+class ReceiptNotReady(ReceiptError):
+    """The Deployment and its ready pods have not converged yet."""
 
 
 def _canonical_sha256(value: Any) -> str:
@@ -238,6 +251,52 @@ def pod_template_semantic_projection(template: dict[str, Any]) -> dict[str, Any]
     }
 
 
+def pod_template_semantic_difference(expected: dict[str, Any], live: dict[str, Any]) -> str:
+    """Name the differing projection fields without printing any value.
+
+    The receipt log is public, so this names env variables and field paths only.
+    A live-only env name usually means an out-of-band ``kubectl set env`` or
+    patch that Helm's three-way merge preserves because no release manifest owns it.
+    """
+
+    def env_by_name(projection: dict[str, Any]) -> dict[str, Any]:
+        return {str(item.get("name", "")): item for item in projection.get("container", {}).get("env", [])}
+
+    expected_env, live_env = env_by_name(expected), env_by_name(live)
+    parts = []
+    for label, names in (
+        ("live-only env", sorted(set(live_env) - set(expected_env))),
+        ("rendered-only env", sorted(set(expected_env) - set(live_env))),
+        (
+            "differing env",
+            sorted(name for name in set(expected_env) & set(live_env) if expected_env[name] != live_env[name]),
+        ),
+    ):
+        if names:
+            parts.append(f"{label}: {', '.join(names)}")
+    for scope in ("container", "pod"):
+        left, right = expected.get(scope, {}), live.get(scope, {})
+        fields = sorted(key for key in set(left) | set(right) if key != "env" and left.get(key) != right.get(key))
+        if fields:
+            parts.append(f"differing {scope} fields: {', '.join(fields)}")
+    return "; ".join(parts) or "no named difference"
+
+
+def scope_live_helm_env(expected: dict[str, Any], live: dict[str, Any], config_map: dict[str, Any]) -> None:
+    """Keep Helm-managed bindings and reject overrides of the shared ConfigMap."""
+    expected_names = {item["name"] for item in expected["container"]["env"]}
+    live_env = live["container"]["env"]
+    config_names = set(config_map.get("data") or {})
+    bound_names = config_names | {item["name"] for item in live_env}
+    held_names = (PUSHER_HELD_ENV - expected_names) & bound_names
+    if held_names:
+        raise ReceiptError("live Pusher binds held env required to be absent: " + ", ".join(sorted(held_names)))
+    # A live explicit entry takes precedence over envFrom, so keep it in the
+    # comparison when it overrides a key provided by the chart's ConfigMap.
+    owned_names = expected_names | config_names
+    live["container"]["env"] = [item for item in live_env if item["name"] in owned_names]
+
+
 def _normalize_resource_quantity(resource_name: str, raw: Any) -> str:
     value = str(raw)
     try:
@@ -311,10 +370,6 @@ def validate_live_identity(
     replicas = status.get("replicas", 0)
     ready_replicas = status.get("readyReplicas", 0)
     available_replicas = status.get("availableReplicas", 0)
-    if not isinstance(generation, int) or observed_generation != generation:
-        raise ReceiptError("live Pusher Deployment generation is not fully observed")
-    if not isinstance(replicas, int) or replicas < 1 or ready_replicas != replicas or available_replicas != replicas:
-        raise ReceiptError("live Pusher Deployment is not fully ready and available")
     template = spec.get("template") if isinstance(spec.get("template"), dict) else {}
     pod_spec = template.get("spec") if isinstance(template.get("spec"), dict) else {}
     template_images = [
@@ -326,9 +381,15 @@ def validate_live_identity(
     ]
     if template_images != [expected_image]:
         raise ReceiptError("live Pusher Deployment template does not use the exact candidate digest")
+    if not isinstance(generation, int) or observed_generation != generation:
+        raise ReceiptNotReady("live Pusher Deployment generation is not fully observed")
+    if not isinstance(replicas, int) or replicas < 1 or ready_replicas != replicas or available_replicas != replicas:
+        raise ReceiptNotReady("live Pusher Deployment is not fully ready and available")
 
     items = pods.get("items") if isinstance(pods.get("items"), list) else []
     identities: list[dict[str, Any]] = []
+    template_hashes = set()
+    pod_created_at = {}
     for pod in items:
         if not isinstance(pod, dict):
             continue
@@ -361,11 +422,16 @@ def validate_live_identity(
         pod_uid = pod_metadata.get("uid")
         if not isinstance(pod_name, str) or not pod_name or not isinstance(pod_uid, str) or not pod_uid:
             raise ReceiptError("a live Pusher pod identity is incomplete")
-        if not isinstance(image_id, str) or not image_id.endswith(f"@{digest}") or statuses[0].get("ready") is not True:
+        if not isinstance(image_id, str) or not image_id.endswith(f"@{digest}"):
             raise ReceiptError("a live Pusher pod has not started the exact candidate digest as Ready")
+        if statuses[0].get("ready") is not True:
+            raise ReceiptNotReady("a live Pusher pod has not started the exact candidate digest as Ready")
+        template_hashes.add((pod_metadata.get("labels") or {}).get("pod-template-hash"))
+        # Qualification and canary receipts require exactly three fields per pod.
+        pod_created_at[pod_name] = pod_metadata.get("creationTimestamp")
         identities.append({"name": pod_name, "uid": pod_uid, "image_id": image_id})
     if len(identities) != replicas:
-        raise ReceiptError("live Pusher pod identities do not cover every ready replica")
+        raise ReceiptNotReady("live Pusher pod identities do not cover every ready replica")
     identities.sort(key=lambda item: str(item["name"]))
     return {
         "deployment_name": deployment_name,
@@ -375,6 +441,9 @@ def validate_live_identity(
         "namespace": namespace,
         "ready_replicas": ready_replicas,
         "replicas": replicas,
+        "pod_template_hash": next(iter(template_hashes)) if len(template_hashes) == 1 else None,
+        "deployment_template_sha256": _canonical_sha256(template),
+        "pod_created_at": pod_created_at,
         "pods": identities,
     }
 
@@ -390,6 +459,11 @@ def record_live_receipt(
     release_name: str | None = None,
     isolated_canary: bool = False,
     config_map_name: str | None = None,
+    derived_from_live: bool = False,
+    live_release_name: str | None = None,
+    live_config_map_name: str | None = None,
+    manifest_path: Path | None = None,
+    manifest_paths: list[Path] | None = None,
 ) -> dict[str, Any]:
     if not SHA_RE.fullmatch(source_sha):
         raise ReceiptError("Pusher receipt requires a full lowercase source SHA")
@@ -408,14 +482,33 @@ def record_live_receipt(
         digest=digest,
         expected_deployment_name=release,
     )
-    rendered_documents = rendered_chart_documents(
-        environment,
-        repository,
-        digest,
-        release_name=release,
-        isolated_canary=isolated_canary,
-        config_map_name=config_name,
-    )
+    if derived_from_live:
+        # The canary copies the live Pusher template; "expected" is the live
+        # baseline at receipt time with only the candidate image and the isolated
+        # names applied, using the same derivation the creation step ran.
+        baseline_release = live_release_name or f"{environment}-omi-pusher"
+        baseline = _run_json(["kubectl", "-n", namespace, "get", "deployment", baseline_release, "-o", "json"])
+        try:
+            expected = derive_deployment(
+                baseline,
+                name=release,
+                namespace=namespace,
+                image=f"{repository}@{digest}",
+                canary_config_map=config_name,
+                live_config_map=live_config_map_name or f"{environment}-omi-backend-config",
+            )
+        except DeriveError as exc:
+            raise ReceiptError(str(exc)) from exc
+        rendered_documents = [expected]
+    else:
+        rendered_documents = rendered_chart_documents(
+            environment,
+            repository,
+            digest,
+            release_name=release,
+            isolated_canary=isolated_canary,
+            config_map_name=config_name,
+        )
     expected_deployments = [
         document
         for document in rendered_documents
@@ -423,14 +516,32 @@ def record_live_receipt(
     ]
     if len(expected_deployments) != 1:
         raise ReceiptError("rendered Pusher chart must contain exactly one expected Deployment")
-    expected_template_sha = _canonical_sha256(
-        pod_template_semantic_projection(expected_deployments[0].get("spec", {}).get("template", {}))
-    )
-    live_template_sha = _canonical_sha256(
-        pod_template_semantic_projection(deployment.get("spec", {}).get("template", {}))
-    )
+    expected_projection = pod_template_semantic_projection(expected_deployments[0].get("spec", {}).get("template", {}))
+    live_projection = pod_template_semantic_projection(deployment.get("spec", {}).get("template", {}))
+    # Only the shared production Helm release can retain live-only env via a
+    # three-way merge. Keep this decision in the receipt script: the current
+    # workflow can also invoke an older script from a pinned rollback source.
+    if environment == "prod" and not (isolated_canary or derived_from_live):
+        scope_live_helm_env(expected_projection, live_projection, config_map)
+    expected_template_sha = _canonical_sha256(expected_projection)
+    live_template_sha = _canonical_sha256(live_projection)
     if live_template_sha != expected_template_sha:
-        raise ReceiptError("live Pusher PodTemplate semantics do not match the rendered candidate")
+        raise ReceiptError(
+            "live Pusher PodTemplate semantics do not match the rendered candidate ("
+            + pod_template_semantic_difference(expected_projection, live_projection)
+            + ")"
+        )
+    try:
+        manifests = list(manifest_paths or [])
+        if not manifests:
+            manifests = [manifest_path or (ROOT / "backend/deploy/runtime_env.yaml")]
+        config_projections = workflow_config_map_projection_fingerprints(
+            config_map,
+            environment="prod" if environment == "prod" else "dev",
+            manifest_paths=manifests,
+        )
+    except (OSError, ValueError) as exc:
+        raise ReceiptError(f"could not project the live ConfigMap onto workflow-rendered keys: {exc}") from exc
     return {
         "schema_version": RECEIPT_SCHEMA_VERSION,
         "environment": "development" if environment == "dev" else "prod",
@@ -442,6 +553,8 @@ def record_live_receipt(
         "expected_pod_template_sha256": expected_template_sha,
         "live_pod_template_sha256": live_template_sha,
         "config_sha256": config_fingerprint(config_map, expected_name=config_name),
+        "rendered_config_sha256": config_projections["rendered_config_sha256"],
+        "preserved_config_sha256": config_projections["preserved_config_sha256"],
         "live_identity": identity,
     }
 
@@ -500,6 +613,14 @@ def main() -> int:
     live.add_argument("--release-name")
     live.add_argument("--isolated-canary", action="store_true")
     live.add_argument("--config-map-name")
+    live.add_argument(
+        "--derived-from-live",
+        action="store_true",
+        help="The workload is a copy of the live Pusher template; derive the expected template from it",
+    )
+    live.add_argument("--live-release-name")
+    live.add_argument("--live-config-map-name")
+    live.add_argument("--manifest", type=Path, action="append")
     live.add_argument("--output", type=Path, required=True)
     qualification = subparsers.add_parser("record-qualification")
     qualification.add_argument("--deployment-receipt", type=Path, required=True)
@@ -519,6 +640,10 @@ def main() -> int:
                 release_name=args.release_name,
                 isolated_canary=args.isolated_canary,
                 config_map_name=args.config_map_name,
+                derived_from_live=args.derived_from_live,
+                live_release_name=args.live_release_name,
+                live_config_map_name=args.live_config_map_name,
+                manifest_paths=args.manifest,
             )
         else:
             raw = json.loads(args.deployment_receipt.read_text(encoding="utf-8"))

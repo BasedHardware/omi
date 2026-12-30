@@ -1,17 +1,18 @@
 """Synchronous leaf operation called in the existing bounded shadow worker."""
 
 import logging
+import math
 import time
 import uuid
 from models.diarization import OMI_EMBEDDING_SPACE
+from utils.stt.conversation_speakers import OWNER_IDENTITY, unit_voice_vector, voice_cosine_distance
 from utils.stt.speaker_identity import OMI_SPEAKER_ID_SENTINEL
+from utils.stt.speaker_match import OWNER_NEAR_MISS_THRESHOLD
 from models.speaker_label_provenance import project_source
 from utils.observability.fallback import record_fallback
-from utils.stt.diarization import get_diarizer_backend, LegacyAHC
+from utils.stt.diarization import get_diarizer_backend, LegacyAHC, diarize
 from utils.stt.diarization_eval import score_words
 from utils.stt.diarization_turns import exclusive_from_activity
-from utils.stt.local_vad import offline_pcm_speech_segments
-from utils.stt.vad_compaction import diarize_with_speech_compaction
 
 import httpx
 from prometheus_client import Counter, Histogram
@@ -30,6 +31,27 @@ OWNER_DELTA = Histogram(
     ['lane'],
     buckets=(0, 0.01, 0.05, 0.1, 0.2, 0.5, 1),
 )
+
+
+def _owner_name_decisive(decisions, centroids, cache) -> bool:
+    """Certify owner absence only when every rejected voice was compatibly compared and cleared near-miss."""
+    owner_entry = cache.get(OWNER_IDENTITY)
+    owner_vector = unit_voice_vector(owner_entry['embedding']) if isinstance(owner_entry, dict) else None
+    if owner_vector is None:
+        return False
+    for speaker, decision in decisions.items():
+        if decision.accepted:
+            continue
+        if decision.best_id is None or decision.owner_contended:
+            return False
+        centroid_entry = centroids.get(speaker)
+        centroid_vector = unit_voice_vector(centroid_entry['embedding']) if isinstance(centroid_entry, dict) else None
+        if centroid_vector is None or centroid_vector.shape != owner_vector.shape:
+            return False
+        owner_distance = voice_cosine_distance(centroid_vector, owner_vector)
+        if not math.isfinite(owner_distance) or owner_distance < OWNER_NEAR_MISS_THRESHOLD:
+            return False
+    return True
 
 
 def run_final_pass(
@@ -52,10 +74,9 @@ def run_final_pass(
     try:
         skipped = skip_single_speaker(resolution)
         backend = LegacyAHC() if skipped else (diarizer_backend or get_diarizer_backend())
-        output = diarize_with_speech_compaction(
+        output = diarize(
             pcm,
             backend,
-            offline_pcm_speech_segments,
             deadline=deadline,
             segments=segments,
             vectors=vectors or {},
@@ -116,8 +137,13 @@ def run_final_pass(
                                 'speaker_match_source': 'final_centroid',
                             }
                         ),
+                        # A voice naming never evaluated (no centroid, under the evidence floor, no
+                        # compatible prints) is unknown: no new evidence must not revoke an earlier
+                        # resolver or manual-free decision. Only an evaluated, rejected voice is no_match.
                         speaker_identity_status=(
-                            'user' if identity == 'user' else 'not_user' if identity else 'no_match'
+                            'user'
+                            if identity == 'user'
+                            else 'not_user' if identity else 'no_match' if decision is not None else 'unknown'
                         ),
                     )
                 )
@@ -146,6 +172,9 @@ def run_final_pass(
             'naming_outcome': (
                 'compatible' if output['embedding_space'] == OMI_EMBEDDING_SPACE else 'incompatible_space'
             ),
+            # Certify no_match labels as owner absence only when the owner print was
+            # dimension-compatible and every rejected voice cleared the near-miss band.
+            'owner_name_decisive': _owner_name_decisive(decisions, output['centroids'], cache),
         }
     except Exception as error:
         if lane == 'batch' and transient_cause(error) is not None:

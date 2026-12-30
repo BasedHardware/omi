@@ -7,9 +7,9 @@ from tests.support.firestore_query_drivers import (
     CoveredByEntry,
     DriverEntry,
 )
-from utils.episodes.composer_default_context import ReadBudget
+from utils.summary_context.composer_default_context import ReadBudget
 
-PREFIX = 'utils.episodes.composer_default_context_io.'
+PREFIX = 'utils.summary_context.composer_default_context_io.'
 MEMBERS = [{'id': 'current', 'started_at': FROZEN_NOW, 'finished_at': FROZEN_LATER}]
 
 

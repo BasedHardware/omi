@@ -1,13 +1,18 @@
 """Pure legacy Stripe entitlement decisions; IO belongs to payment.py.
 
 The adapter resolves prices, fetches replacement subscriptions and supplies the
-clock. No delivery-order policy is introduced here: legacy last-delivery-wins,
-trialing access and past_due→Basic are deliberately preserved.
+clock. Last-delivery-wins, trialing access and past_due→Basic are preserved.
+The one exception to past_due→Basic is the STRIPE_DUNNING_GRACE_ENABLED rollout
+(default off): for an eligible uid the adapter projects a payable past_due renewal as paid and
+marks it grace_paid, so it stays downgrade-shaped here. One delivery-order
+rule: a downgrade-shaped event for a subscription that Stripe now lists as
+active paid is a late delivery, and the live state wins (#27851).
 """
 
 from dataclasses import dataclass
 from typing import Mapping, Any
 
+from config import prepaid_code_redeem, prepaid_year
 from config.plan_catalog import PAID_PLAN_TYPES
 from models.users import PlanType, PlanLimits, Subscription, SubscriptionStatus
 
@@ -32,13 +37,20 @@ def project_subscription(
     effective_plan = plan if paid_status else PlanType.basic
     if effective_plan is None:
         return None
+    # A prepaid no-card subscription ends at its prepaid term and never renews; so does a cancelled Shopify
+    # prepaid year, at the year's end (during its trial Stripe's own period still ends at trial end).
+    prepaid_end = prepaid_code_redeem.prepaid_end(obj) if paid_status else None
+    fixed_end = prepaid_end or (prepaid_year.kept_end(obj) if paid_status else None)
     return Subscription(
         plan=effective_plan,
         status=SubscriptionStatus.active,
-        current_period_end=obj.get('current_period_end'),
+        current_period_end=fixed_end or obj.get('current_period_end'),
         current_period_start=obj.get('current_period_start'),
         stripe_subscription_id=obj['id'],
-        cancel_at_period_end=obj.get('cancel_at_period_end', False) if paid_status else False,
+        prepaid=True if prepaid_end is not None else None,
+        cancel_at_period_end=(
+            (fixed_end is not None or obj.get('cancel_at_period_end', False)) if paid_status else False
+        ),
         limits=PlanLimits.model_validate(limits),
     )
 
@@ -69,10 +81,13 @@ class ResolvedStripeEvent:
     active_paid: Subscription | None = None
     billing_owner_confirmed: bool = False
     schedule_status: str | None = None
-    # Candidate projects a paid plan only via the early-terminal grace (a
-    # canceled snapshot paid through its period end). Stale-downgrade protection
-    # must still see it as a downgrade-shaped candidate.
+    # Candidate projects a paid plan only via a grace: the early-terminal grace
+    # (a canceled snapshot paid through its period end) or the past_due dunning
+    # grace. Stale-downgrade protection must still see it as downgrade-shaped.
     grace_paid: bool = False
+    # Stripe events arrive out of order: when active_paid is the event's own
+    # subscription, the event is older than the live state. Adopt it too.
+    adopt_live_same_subscription: bool = False
 
 
 @dataclass(frozen=True)
@@ -120,7 +135,9 @@ def transition(current: Subscription | None, event: ResolvedStripeEvent) -> Tran
     if candidate.plan not in PAID_PLAN_TYPES or event.grace_paid:
         if preserves_current_paid_subscription(current, event.subscription_id, event.now):
             return Transition(current, outcome='preserved_current')
-        if event.active_paid and event.active_paid.stripe_subscription_id != event.subscription_id:
+        if event.active_paid and (
+            event.active_paid.stripe_subscription_id != event.subscription_id or event.adopt_live_same_subscription
+        ):
             candidate = event.active_paid
             adopted = True
     paid = candidate.status == SubscriptionStatus.active and candidate.plan in PAID_PLAN_TYPES

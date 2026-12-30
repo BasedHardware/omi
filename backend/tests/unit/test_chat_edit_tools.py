@@ -52,6 +52,25 @@ def test_conversation_correction_keeps_transcript_and_durable_note(monkeypatch, 
     assert 'The Substance' in context
 
 
+def test_a_new_overview_drops_the_generated_sections(monkeypatch, receipts):
+    sections = [{'heading': 'Generated', 'body_markdown': 'Generated text.'}]
+    row = {'structured': {'title': 'Old', 'overview': 'Old overview', 'sections': sections}}
+    writes = []
+    monkeypatch.setattr(edit_tools.conversations, 'get_conversation', lambda *args: row)
+    monkeypatch.setattr(edit_tools.chat_edits, 'snapshot', lambda *args: dict(structured=row['structured']))
+    monkeypatch.setattr(
+        edit_tools.conversations,
+        'update_conversation_chat',
+        lambda uid, target, before, patch: writes.append(patch) or {'structured': patch['structured']},
+    )
+    for edit in ({'overview': 'My words'}, {'title': 'My title'}):
+        edit_tools.update_conversation.invoke(
+            {'conversation_id': 'conversation', 'correction': 'User asked', **edit}, config=CONFIG
+        )
+    assert [write['structured']['sections'] for write in writes] == [[], sections]
+    assert writes[0]['structured']['overview'] == writes[0]['user_overview'] == 'My words'
+
+
 def test_rename_reuses_mcp_with_exact_alias_snapshot(monkeypatch, receipts):
     calls = []
     monkeypatch.setattr(edit_tools.users, 'get_person', lambda uid, target: {'name': 'Old'})
@@ -318,3 +337,51 @@ def test_create_action_item_tool_accepts_valid_conversation(monkeypatch):
     assert 'Added' in result
     create_mock.assert_called_once()
     assert create_mock.call_args[0][1]['conversation_id'] == 'conv-1'
+
+
+@pytest.mark.parametrize(
+    'patch',
+    [
+        {'completed': True},
+        {'completed': False},
+        {'description': 'New description'},
+        {'due_at': datetime(2099, 10, 11, 12, 0, tzinfo=timezone.utc)},
+        {'due_at': None},
+        {'deleted': True, 'deleted_at': datetime(2026, 11, 23, tzinfo=timezone.utc)},
+    ],
+)
+def test_tool_update_fields_stay_inside_the_chat_edit_fence(patch):
+    """Every key the tool can put in `updates` survives the write codec and the fence.
+
+    The codec derives canonical mirrors (`status` from `completed`, `due` from
+    `due_at`); the fence must accept them or every completion/due edit from chat
+    is refused with `Unsupported chat edit field`.
+    """
+    from database.action_item_codec import prepare_action_item_for_write
+
+    prepared = prepare_action_item_for_write({**patch, 'updated_at': datetime.now(timezone.utc)}, partial=True)
+    assert set(prepared) <= set(chat_edits.FIELDS['task'])
+
+
+def test_unsupported_chat_edit_field_names_the_field():
+    from unittest.mock import MagicMock
+
+    with pytest.raises(chat_edits.UnsupportedChatEditField) as excinfo:
+        chat_edits.apply_update('owner', 'task', 'task', {}, {'exported': True}, firestore_client=MagicMock())
+    assert excinfo.value.fields == ('exported',)
+    assert 'exported' in str(excinfo.value)
+
+
+def test_update_action_item_tool_reports_unsupported_field_to_model(monkeypatch, receipts):
+    row = {'id': 'task', 'description': 'Task', 'completed': False, 'due_at': None}
+    monkeypatch.setattr(action_item_tools.action_items_db, 'get_action_item', lambda *args: dict(row))
+    monkeypatch.setattr(chat_edits, 'snapshot', lambda *args: chat_edits.encode(dict(row)))
+
+    def refuse(*args, **kwargs):
+        raise chat_edits.UnsupportedChatEditField({'exported'})
+
+    monkeypatch.setattr(action_item_tools.action_items_db, 'update_action_item', refuse)
+    result = action_item_tools.update_action_item_tool.func('task', completed=True, config=CONFIG)
+    assert 'exported' in result
+    assert 'completed' in result
+    assert not receipts

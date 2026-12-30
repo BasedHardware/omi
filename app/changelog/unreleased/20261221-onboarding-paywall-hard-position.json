@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The hard/soft, start/end onboarding paywall test (onboarding-paywall-hard-position) is server-assigned and enrolls nobody until its Omi flag store rule is created. Nothing changes for any account until then."
+}

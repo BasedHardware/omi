@@ -2,9 +2,32 @@
 // call repairing loaders or infer server receipt from these local sources.
 part of 'recording_inventory.dart';
 
-_Decoded _decode(Uint8List bytes, String kind) {
+final _custodyProofLogName = RegExp(r'^capture_committed_([0-9a-f]{64})\.jsonl(?:\.tmp)?$');
+
+_Decoded _decode(Uint8List bytes, String kind, String name, {int? indexMixAt, void Function()? checkpoint}) {
   try {
-    final decoded = jsonDecode(utf8.decode(bytes));
+    if (kind == 'index_journal') {
+      // Every row a journal record names is a reference, whichever snapshot the journal belongs to. A cut
+      // last record means a commit in flight or a crash: the census cannot be called complete.
+      final scan = scanWalJournal(bytes);
+      if (scan.snapshotId == null) return _Decoded([], 'invalid_schema');
+      final rows = [for (final record in scan.records) ...record.changed.values];
+      return _Decoded([
+        for (final row in rows)
+          row is Map
+              ? _row(row)
+              : const RecordingInventoryRow(
+                  status: 'unknown', captureSeconds: null, audioSeconds: null, indexBytes: 0, disk: false)
+      ], scan.torn ? 'invalid_schema' : null, invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+    }
+    final content = utf8.decode(bytes);
+    final proof = kind == 'capture_committed' ? _custodyProofLogName.firstMatch(name) : null;
+    if (proof != null) {
+      return CaptureCommittedJournal.isReadableProofLog(content, proof.group(1)!)
+          ? _Decoded([], null)
+          : _Decoded([], 'invalid_schema');
+    }
+    final decoded = jsonDecode(content);
     if (kind == 'capture_committed') {
       const fields = {
         'type',
@@ -24,7 +47,13 @@ _Decoded _decode(Uint8List bytes, String kind) {
 
       return decoded is List && !decoded.any(invalid) ? _Decoded([], null) : _Decoded([], 'invalid_schema');
     }
-    if (kind == 'ring_custody') return _decodeRingReferences(decoded);
+    if (kind == 'ring_custody') {
+      if (name.startsWith('legacy_receipts_') &&
+          (name.endsWith('.json') || name.endsWith('.json.tmp') || name.endsWith('.json.recovery.tmp'))) {
+        return _decodeLegacyReceipts(decoded);
+      }
+      return _decodeRingReferences(decoded);
+    }
     if (kind == 'boot_journal') {
       if (decoded is! List) return _Decoded([], 'invalid_schema');
       final events = <Map<String, Object?>>[];
@@ -72,7 +101,11 @@ _Decoded _decode(Uint8List bytes, String kind) {
             ? _row(row)
             : const RecordingInventoryRow(
                 status: 'unknown', captureSeconds: null, audioSeconds: null, indexBytes: 0, disk: false)
-    ], null, invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+    ], null,
+        invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length,
+        indexMix: indexMixAt == null ? null : _IndexMix.tryOf(rows, indexMixAt, checkpoint));
+  } on RecordingCensusCancelled {
+    rethrow;
   } catch (_) {
     return _Decoded([], 'unreadable');
   }
@@ -80,19 +113,80 @@ _Decoded _decode(Uint8List bytes, String kind) {
 
 // Optional legacy storage defaults to mem, exactly as Wal.fromJson. Present
 // unknown storage or path types cannot prove the absence of a file reference.
+bool _reclaimed(Map row) =>
+    row['audio_reclaimed'] == true &&
+    row['file_path'] == null &&
+    row['status'] == 'synced' &&
+    (_integer(row['synced_at']) ?? 0) > 0;
+
 bool _validWalReferenceRow(Object? value) {
   if (value is! Map || value['timer_start'] is! int || value['codec'] is! String) return false;
   final storage = value['storage'], file = value['file_path'];
   if (storage != null && !const {'mem', 'disk', 'sdcard', 'flashPage'}.contains(storage)) return false;
   if (file != null && file is! String) return false;
-  if (storage == 'disk' && (file is! String || file.isEmpty)) return false;
+  if (storage == 'disk' && !_reclaimed(value) && (file is! String || file.isEmpty)) return false;
   return true;
 }
 
+// Every row and every checkpoint in wal_index.sqlite is a reference, whether or
+// not the store is authoritative now: a stale reference only keeps a file.
+_Decoded _decodeSqlite(String file, String kind, {bool streamRows = false, _CensusPacer? pace}) {
+  try {
+    final store = WalSqliteStore.openInventory(file);
+    try {
+      return store.snapshot(() {
+        if (kind == 'ring_custody') {
+          final rows = <RecordingInventoryRow>[];
+          for (final checkpoint in store.allCustodyCheckpoints().values) {
+            final decoded = _decodeRingReferences(checkpoint);
+            if (decoded.error != null) return _Decoded([], decoded.error);
+            rows.addAll(decoded.rows);
+          }
+          return _Decoded(rows, null);
+        }
+        if (streamRows) {
+          // Retain only the reference projection needed for correlation across
+          // sources. A failed scan discards the whole result, including partial rows.
+          final references = <RecordingInventoryRow>[];
+          var invalid = 0;
+          store.withPayloads((rows) {
+            for (final (_, row) in rows) {
+              references.add(_row(row));
+              if (!_validWalReferenceRow(row)) invalid++;
+              if (references.length % 100 == 0) pace?.checkpoint();
+            }
+          });
+          return _Decoded(references, null, authoritative: store.authoritative, invalidRows: invalid);
+        }
+        final rows = store.allRows();
+        return _Decoded([for (final row in rows) _row(row)], null,
+            authoritative: store.authoritative, invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+      });
+    } finally {
+      store.dispose();
+    }
+  } on RecordingCensusCancelled {
+    rethrow;
+  } catch (_) {
+    return _Decoded([], 'unreadable');
+  }
+}
+
 String? _kind(String name) {
+  if (name == WalSqliteStore.fileName) return 'sqlite_index';
+  // Protect any legacy inline audio and SQLite companions from orphan reclaim.
+  if (name == 'omi-pendant-v1.sqlite' ||
+      name.startsWith('omi-pendant-v1.sqlite-') ||
+      // SQLite readers themselves update -shm. Only the database and
+      // write-ahead/rollback logs carry committed or recovering data.
+      name == '${WalSqliteStore.fileName}-wal' ||
+      name == '${WalSqliteStore.fileName}-journal') {
+    return 'sqlite_companion';
+  }
   if (name == 'wals.json') return 'main_index';
   if (name == 'wals_backup.json') return 'backup_index';
   if (name == 'wals.json.tmp' || name == 'wals_backup.json.tmp') return 'temporary_index';
+  if (name == walIndexJournalName || name == '$walIndexJournalName.tmp') return 'index_journal';
   if (name.startsWith('wals.json.corrupt-') || name.startsWith('wals_backup.json.corrupt-')) return 'quarantine_index';
   if (name.endsWith('.batch-journal')) return 'batch_journal';
   if (name == 'omibatch_owners.json') return 'ownership_receipts';
@@ -164,6 +258,39 @@ class RecordingInventoryPreferences {
     }
     return true;
   }
+}
+
+// CV1 without a ring ID stores fingerprint receipts alongside checkpoints.
+// Even expired or foreign receipts count as references during orphan scans.
+_Decoded _decodeLegacyReceipts(Object? root) {
+  Never invalid() => throw const FormatException('unsupported legacy receipt schema');
+  if (root is! Map ||
+      root.keys.any((k) => !const {'version', 'device', 'owner', 'receipts'}.contains(k)) ||
+      root['version'] != LegacyRingReceipts.fileVersion ||
+      root['device'] is! String ||
+      (root['device'] as String).isEmpty ||
+      root['owner'] is! String ||
+      (root['owner'] as String).isEmpty ||
+      root['receipts'] is! List) {
+    invalid();
+  }
+  final rows = <RecordingInventoryRow>[];
+  const fields = {'file', 'bytes', 'frames', 'sha256', 'created', 'start', 'count', 'fps'};
+  for (final raw in root['receipts'] as List) {
+    final receipt = LegacyRingReceipt.fromJson(raw);
+    if (raw is! Map || raw.keys.any((k) => !fields.contains(k)) || receipt == null || receipt.bytes < 0) {
+      invalid();
+    }
+    rows.add(RecordingInventoryRow(
+        status: 'unknown',
+        captureSeconds: null,
+        audioSeconds: null,
+        indexBytes: 0,
+        disk: true,
+        filePath: receipt.file,
+        owner: root['owner'] as String));
+  }
+  return _Decoded(rows, null);
 }
 
 _Decoded _decodeRingReferences(Object? decoded) {

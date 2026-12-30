@@ -24,19 +24,6 @@ def test_review_policy_blocks_pending_irreversible_actions():
     assert review_queue.permitted_uses('tombstoned') == set()
 
 
-def test_review_economics_escalates_only_ambiguous_high_impact_conflicts():
-    high_veracity_new = _fact('new', 'Lives in SF', arguments={'location': 'SF'}, veracity=0.9)
-    weak_new = _fact('weak', 'Lives in SF', arguments={'location': 'SF'}, veracity=0.4)
-    weak_new['qualifiers'] = {'importance': 0.8}
-    low_impact = _fact('low', 'Lives in SF', arguments={'location': 'SF'}, veracity=0.4)
-    low_impact['qualifiers'] = {'importance': 0.05}
-    old = _fact('old', 'Lives in NYC', arguments={'location': 'NYC'}, veracity=0.9)
-
-    assert review_queue.should_escalate_conflict(high_veracity_new, old) is False
-    assert review_queue.should_escalate_conflict(low_impact, old) is False
-    assert review_queue.should_escalate_conflict(weak_new, old) is True
-
-
 def test_pending_timeout_resolves_by_evidence_not_fixed_outcome():
     assert review_queue.timeout_decision({'review_id': 'r1'}, current_veracity=0.8) == 'accept'
     assert review_queue.timeout_decision({'review_id': 'r1'}, current_veracity=0.5) == 'drop'

@@ -14,6 +14,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from database.operator_firestore import operator_firestore_database
 from config.record_wal_storage import private_archive_bucket
 from database import conversation_batch_purge_jobs as jobs
 from database.batch_pipeline_conversation_purge import DEPENDENT_TABLES, DISCOVER_TABLES
@@ -256,7 +257,7 @@ def main():
         parser.error('require start < end and a positive request budget')
     logging.disable(logging.CRITICAL)
     try:
-        db = firestore.Client(project=args.project)
+        db = firestore.Client(project=args.project, database=operator_firestore_database(args.project))
         gcs = storage.Client(project=args.project)
     except Exception:
         print(json.dumps({**coverage_report(), 'verdict': 'incomplete_scan', 'reason': 'client_initialization_failed'}))

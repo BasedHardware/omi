@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import runpy
 import threading
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +25,7 @@ from charts.monitoring.grafana.stats_proxy import (
     REFRESHING_TTL,
     SERIES_NAMES,
     PROMETHEUS,
+    UPTIME_DAYS,
     UPTIME_JOURNEYS,
     UPTIME_MAX_STALE,
     UPTIME_PATH,
@@ -557,7 +559,32 @@ def test_a_body_already_past_its_stale_bound_is_not_served():
     assert proxy.fetch(path)[0] == 502  # shared for FAILURE_TTL, not re-forwarded
 
 
-# --- Uptime (fixed PromQL against in-cluster Prometheus) ---------------------
+# --- Uptime (fixed PromQL against GMP) ---------------------
+
+
+def test_uptime_defaults_to_gmp_and_120_days(monkeypatch):
+    monkeypatch.delenv("OMI_UPTIME_PROMETHEUS_URL", raising=False)
+    proxy_script = Path(__file__).resolve().parents[2] / "charts/monitoring/grafana/stats_proxy.py"
+    assert (
+        runpy.run_path(str(proxy_script))["PROMETHEUS"]
+        == "http://prod-omi-gmp-query-frontend.prod-omi-monitoring.svc:9090"
+    )
+    assert UPTIME_DAYS == 120
+
+
+@pytest.mark.parametrize("key,label,success,settled", UPTIME_JOURNEYS)
+def test_uptime_selectors_pin_gmp_source(key, label, success, settled):
+    for selector in (success, settled):
+        matchers = set(selector.split("{", 1)[1].removesuffix("}").split(","))
+        assert 'project_id="based-hardware"' in matchers
+        if key in ("capture", "saved"):
+            assert {'job=~"prod-omi-pusher(-bulk)?"', 'cluster="prod-omi-gke"'} <= matchers
+        else:
+            assert {
+                'job="omi-cloud-run-application-metrics"',
+                'namespace="backend"',
+                'cluster="__run__"',
+            } <= matchers
 
 
 def test_uptime_path_is_admitted_but_never_with_a_query_string():

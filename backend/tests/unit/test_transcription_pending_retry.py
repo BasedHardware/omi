@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from routers import conversations as routes
 from models.conversation import Conversation
 from utils.conversations import home_step, transcribing_hold
-from utils.episodes import home_read
+from utils.conversations.v3 import policy
 from config import transcription_pending as switches
 
 T0 = datetime(2026, 11, 1, tzinfo=timezone.utc)
@@ -92,27 +92,15 @@ def test_seal_before_finalize_does_not_shorten_the_wait():
 
 def test_pending_read_masks_carry_first_admission():
     assert 'record_admitted_at' in transcribing_hold.READ_FIELDS
-    assert set(transcribing_hold.READ_FIELDS) <= set(home_read.MEMBER_FIELDS)
 
 
-def test_seal_clock_is_shared_by_activity_and_episode_wire_without_job_reads():
+def test_seal_clock_drives_the_activity_wire_without_job_reads():
     now = datetime.now(timezone.utc)
     row = capture(record_admitted_at=(now - timedelta(hours=1)).timestamp())
     before = deepcopy(row)
     activity = transcribing_hold.project(home_step.project(row))
     assert activity['home_step'] == 'transcribing' and activity['status'] == 'processing'
-    ep = {
-        'id': 'ep',
-        'status': 'closed',
-        'started_at': T0,
-        'last_activity_at': T0,
-        'conversation_ids': ['capture'],
-        'moments': [],
-        'provisional_items': [],
-    }
-    member = home_read.project_episode('synthetic', ep, members={'capture': row})['members'][0]
-    assert member['title'] == 'Transcribing…' and member['home_step'] == 'transcribing'
-    assert member['status'] == 'processing' and row == before
+    assert row == before
 
 
 @pytest.mark.parametrize('title', ['', "Couldn't transcribe", 'My recording'])
@@ -170,9 +158,18 @@ def test_route_200_pending_wire_matches_build_1563_and_main(monkeypatch, no_paid
         call.assert_not_called()
 
 
-@pytest.mark.parametrize('changes', [{}, {'record_upload_failed': True}, {'finalization_status': 'dead_letter'}])
-def test_expired_or_explicit_failure_is_clear_non200_without_model(monkeypatch, no_paid_path, changes):
-    row = capture(**changes)
+@pytest.mark.parametrize(
+    'changes,wait',
+    [({}, 'overdue'), ({'record_upload_failed': True}, 'failed'), ({'finalization_status': 'dead_letter'}, 'failed')],
+)
+def test_expired_or_explicit_failure_is_clear_non200_without_model(monkeypatch, no_paid_path, changes, wait):
+    started = datetime.now(timezone.utc) - timedelta(hours=25)
+    row = capture(
+        home_transcription_pending_at=started,
+        home_transcription_deadline_at=started + timedelta(hours=2),
+        **changes,
+    )
+    assert transcribing_hold.project(row)['transcription_wait'] == wait
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
     with pytest.raises(HTTPException) as caught:
         routes.reprocess_conversation('capture', uid='synthetic')
@@ -188,6 +185,23 @@ def test_expired_or_explicit_failure_is_clear_non200_without_model(monkeypatch, 
 def test_guard_can_roll_back_independently(monkeypatch):
     monkeypatch.setenv('CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED', 'false')
     assert not transcribing_hold.retry_pending(capture())
+
+
+def test_end_record_retry_reports_pending_without_claiming_summary_work(monkeypatch, no_paid_path):
+    row = {
+        'id': 'capture',
+        'status': 'processing',
+        'v3_derived': True,
+        policy.END_RECORD: True,
+        'transcript_segments': [],
+    }
+    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
+    with pytest.raises(HTTPException) as caught:
+        routes.reprocess_conversation('capture', uid='synthetic')
+    assert caught.value.status_code == 409
+    assert caught.value.detail['code'] == 'transcription_pending'
+    for call in no_paid_path:
+        call.assert_not_called()
 
 
 def test_episode_only_stamp_uses_the_same_seal_bound_and_rolls_back(monkeypatch):

@@ -150,6 +150,15 @@ def _install_rest_finalization_race_barrier() -> None:
     harness seam gates only the first N target reads after they have used the
     production lookup. The route, auth, lifecycle transaction, and Cloud Tasks
     call therefore stay real while the intended named-task race is repeatable.
+
+    The released parties then admit one at a time. Each still acts on its stale
+    ``in_progress`` snapshot, so every one reaches the same named task, but their
+    lifecycle transactions no longer start together. Started together, all four
+    abort and retry in step, about ten seconds a round against the emulator, and
+    a run that needs all five rounds returns the route's designed 503 retry
+    boundary to three parties (nine pull-request runs in the 48 hours to
+    2026-12-10, bursts of 54-59 s). Read-time contention retry stays covered by
+    ``test_create_or_get_intent_retries_read_contention_with_a_fresh_transaction``.
     """
     uid = os.getenv('OMI_STACK_FINALIZATION_RACE_UID', '')
     conversation_id = os.getenv('OMI_STACK_FINALIZATION_RACE_CONVERSATION_ID', '')
@@ -189,7 +198,17 @@ def _install_rest_finalization_race_barrier() -> None:
             raise RuntimeError('REST finalization race barrier did not receive every request') from error
         return snapshot
 
+    original_request = conversations_router.lifecycle_service.request_finalization
+    admission = Lock()
+
+    def request_one_at_a_time(request_uid: str, request_conversation_id: str, **options):
+        if request_uid != uid or request_conversation_id != conversation_id:
+            return original_request(request_uid, request_conversation_id, **options)
+        with admission:
+            return original_request(request_uid, request_conversation_id, **options)
+
     conversations_router._get_valid_conversation_by_id = lookup_with_race_gate
+    conversations_router.lifecycle_service.request_finalization = request_one_at_a_time
 
 
 _install_recording_lifecycle_fault()

@@ -4,6 +4,8 @@
 fullnameOverride: dev-omi-diarizer-batch
 command: [uvicorn, "batch_main:app", "--host", "0.0.0.0", "--port", "8080", "--loop", uvloop]
 replicaCount: 1
+# Batch requests may run 900 s (gateway timeout): 15 s preStop + 900 s + margin.
+terminationGracePeriodSeconds: 960
 # New batch release uses the shared Gateway; it has no legacy callers to retain.
 ingress:
   enabled: false

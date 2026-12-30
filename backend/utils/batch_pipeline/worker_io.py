@@ -1,6 +1,7 @@
 """Attempt-local CPU preparation and a bounded, post-CUDA persistence receipt."""
 
 from concurrent.futures import wait
+from contextlib import contextmanager
 import threading
 
 
@@ -50,6 +51,23 @@ class FirstDecode:
         if future is None or item is not self.item or self._closed or self.cancelled:
             raise ValueError('prepared decode belongs to another attempt')
         return future.result()
+
+    @contextmanager
+    def pin_ready(self):
+        """Hold a settled decode's existing reservation until the caller is quiescent."""
+        if not self._lock.acquire(blocking=False):
+            yield None
+            return
+        try:
+            future = self.future
+            if self._closed or self.cancelled or future is None or not future.done() or future.cancelled():
+                yield None
+            elif future.exception() is not None:
+                yield None
+            else:
+                yield future.result()
+        finally:
+            self._lock.release()
 
     def close(self):
         with self._lock:

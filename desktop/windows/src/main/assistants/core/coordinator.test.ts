@@ -16,10 +16,14 @@ vi.mock('../../appSettings', () => ({
 
 import {
   AssistantCoordinator,
+  getAssistantCoordinator,
+  registerAssistant,
   type CoordinatorDeps,
   type ProactiveAssistant,
   type SendEvent
 } from './coordinator'
+import { latestRewindFrame } from '../../ipc/db'
+import { setRewindAccount } from '../../rewind/rewindAccount'
 import type { RewindFrame } from '../../../shared/types'
 
 const T0 = 1_700_000_000_000
@@ -51,6 +55,7 @@ class TestAssistant implements ProactiveAssistant {
   switches: { departing: RewindFrame | null; app: string; title: string }[] = []
   cleared = 0
   stopped = 0
+  forgotten = 0
   shouldAnalyzeCalls: { frameNumber: number; since: number }[] = []
   shouldAnalyzeResult = true
   /** While set, analyze() hangs — that's how a test holds the in-flight slot. */
@@ -97,12 +102,16 @@ class TestAssistant implements ProactiveAssistant {
   stop(): void {
     this.stopped += 1
   }
+  forgetAccount(): void {
+    this.forgotten += 1
+  }
 }
 
 let now = T0
 let latest: RewindFrame | null = null
 let onBattery = false
 let enabled = true
+let signedIn = true
 
 function make(over: Partial<CoordinatorDeps> = {}): AssistantCoordinator {
   return new AssistantCoordinator({
@@ -115,6 +124,7 @@ function make(over: Partial<CoordinatorDeps> = {}): AssistantCoordinator {
     now: () => now,
     isOnBattery: () => onBattery,
     isScreenAnalysisEnabled: () => enabled,
+    isSignedIn: () => signedIn,
     analysisDelayMs: () => 60_000,
     ...over
   })
@@ -127,6 +137,7 @@ beforeEach(() => {
   latest = null
   onBattery = false
   enabled = true
+  signedIn = true
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 
@@ -666,6 +677,87 @@ describe('DB-read gate (idle burn)', () => {
     // And concretely: frame 1, then frame 3 — never a timer-driven flush during
     // the idle stretch (which would have inserted an analysis of frame 2).
     expect(gated).toEqual([1, 3])
+  })
+})
+
+describe('account change', () => {
+  it('starts fresh after an account change', async () => {
+    const c = make()
+    const a = new TestAssistant()
+    c.register(a)
+    latest = frame({ id: 1, app: 'Slack', windowTitle: 'general' })
+    c.tick()
+    await flush()
+
+    // Signed out: the last stored row is still there, and nothing reads it.
+    signedIn = false
+    c.forgetAccount()
+    latest = frame({ id: 2, ts: T0 + 1_000, app: 'Slack', windowTitle: 'general' })
+    c.tick()
+    await flush()
+    expect(a.analyzed).toHaveLength(1)
+
+    signedIn = true
+    c.forgetAccount()
+    now = T0 + 120_000
+    latest = frame({ id: 3, ts: now, app: 'Chrome', windowTitle: 'Docs' })
+    c.tick()
+    await flush()
+    expect(a.switches).toEqual([])
+    expect(a.forgotten).toBe(2)
+    expect(a.analyzed.map((f) => f.id)).toEqual([1, 3])
+
+    now += 5_000
+    latest = frame({ id: 4, ts: now, app: 'Slack', windowTitle: 'general' })
+    c.tick()
+    expect(a.switches[0].departing?.id).toBe(3)
+  })
+
+  it('waits for a new capture when the same account signs in again', async () => {
+    const c = make()
+    const a = new TestAssistant()
+    c.register(a)
+    latest = frame({ id: 1 })
+    c.tick()
+    await flush()
+    c.forgetAccount()
+    now += 5 * 60 * 60_000
+    c.tick()
+    await flush()
+    expect(a.analyzed).toHaveLength(1)
+  })
+
+  it('resets every assistant even when one of them fails', () => {
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {})
+    const c = make()
+    const broken = new TestAssistant('broken')
+    broken.forgetAccount = () => {
+      throw new Error('x')
+    }
+    const a = new TestAssistant()
+    c.register(broken)
+    c.register(a)
+    c.forgetAccount()
+    expect(a.forgotten).toBe(1)
+  })
+
+  it('follows the Rewind account once an assistant is registered', () => {
+    const a = new TestAssistant()
+    registerAssistant(a)
+    try {
+      vi.mocked(latestRewindFrame).mockClear()
+      getAssistantCoordinator().tick()
+      expect(latestRewindFrame).not.toHaveBeenCalled()
+      setRewindAccount('a')
+      expect(a.forgotten).toBe(1)
+      getAssistantCoordinator().tick()
+      expect(latestRewindFrame).toHaveBeenCalledTimes(1)
+      setRewindAccount(null)
+      expect(a.forgotten).toBe(2)
+    } finally {
+      setRewindAccount(null)
+      void getAssistantCoordinator().stopAll()
+    }
   })
 })
 

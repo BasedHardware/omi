@@ -12,7 +12,15 @@ import subprocess
 import pytest
 import yaml
 
-from scripts.runtime_env_canary_ops import BACKOFF, PROVIDER, QUALITY, SERVICES, SOURCE, RESTORED_DEFAULTS, compose
+from scripts.runtime_env_canary_ops import (
+    RETIRED_BATCH_ENV,
+    PROVIDER,
+    QUALITY,
+    SERVICES,
+    SOURCE,
+    RESTORED_DEFAULTS,
+    compose,
+)
 from scripts.runtime_env_validation.cloud_run import _validate_cloud_run
 from scripts.runtime_env_validation.manifest import validate_runtime_env
 from scripts.runtime_env_validation import workflows as workflow_validation
@@ -46,7 +54,7 @@ def snapshot():
                                         'name': 'SYNC_JOB_SECRET',
                                         'valueFrom': {'secretKeyRef': {'name': 'ops-ref', 'key': '4'}},
                                     },
-                                    {'name': BACKOFF, 'value': 'true'},
+                                    *({'name': key, 'value': 'false'} for key in sorted(RETIRED_BATCH_ENV)),
                                     {'name': PROVIDER, 'value': 'false'},
                                     {'name': 'UNOWNED', 'value': 'private-live'},
                                 ],
@@ -97,8 +105,8 @@ def test_integration_only_composition_preserves_every_other_service_and_live_bin
     assert desired['env']['UNOWNED']['value'] == 'private-live'
     assert desired['env']['SYNC_TASKS_QUEUE']['value'] == 'backend-integration-fresh'
     assert desired['secrets']['SYNC_JOB_SECRET'] == {'secret': 'ops-ref', 'version': '4'}
-    assert set(desired['forbidden_env']) == set(RESTORED_DEFAULTS) | {'BATCH_PIPELINE_RETIRED'}
-    assert not set(RESTORED_DEFAULTS) & (set(desired['env']) | set(desired['secrets']))
+    assert set(desired['forbidden_env']) == set(RESTORED_DEFAULTS) | RETIRED_BATCH_ENV | {'BATCH_PIPELINE_RETIRED'}
+    assert not (RESTORED_DEFAULTS.keys() | RETIRED_BATCH_ENV) & (set(desired['env']) | set(desired['secrets']))
     assert desired['env']['OMI_BACKEND_RELEASE_SHA']['value'] == source
     entries[-1]['value'] = '20'
     with pytest.raises(ValueError, match='saved inverse'):
@@ -153,7 +161,6 @@ def test_unbound_adapter_preflight_precedes_provider_writers_and_native_repair_i
             assert 'inputs.integration_only }}" != true' in script
         if step.get('id') in {
             'deploy-backend',
-            'sync-backfill',
             'shift-cloud-run-traffic',
             'configure-sync-queue',
             'deploy-backend-sync',
@@ -241,10 +248,9 @@ def test_serving_ops_fresh_queue_secret_and_dispositions_are_composed_without_mu
         assert env['OMI_BACKEND_RELEASE_SHA']['value'] == SOURCE
         assert {k: env[k]['value'] for k in QUALITY} == QUALITY
         assert env[PROVIDER]['value'] == 'false'
-        if s in ('backend-sync', 'backend-integration'):
-            assert env[BACKOFF]['value'] == 'false'
-        else:
-            assert BACKOFF not in env and BACKOFF in role['forbidden_env']
+        assert not RETIRED_BATCH_ENV.intersection(env)
+        assert not RETIRED_BATCH_ENV.intersection(role['secrets'])
+        assert RETIRED_BATCH_ENV <= set(role['forbidden_env'])
 
 
 def test_projection_and_firestore_read_ops_are_preserved_from_serving():
@@ -267,7 +273,6 @@ def test_projection_and_firestore_read_ops_are_preserved_from_serving():
         'shift-cloud-run-traffic',
         'verify-serving-release-vector',
         'smoke-promoted-production-serving-api',
-        'smoke-what-matters-now-datastore-query',
     ],
 )
 def test_actual_restore_condition_recovers_cancelled_and_failed_steps(step_id, outcome):
@@ -284,13 +289,15 @@ def test_actual_restore_condition_recovers_cancelled_and_failed_steps(step_id, o
         'cancelled()', str(outcome == 'cancelled')
     )
 
-    def evaluate(snapshot_outcome):
+    def evaluate(snapshot_outcome, binding=''):
         states = {'cloud-run-traffic-snapshot': snapshot_outcome, step_id: outcome}
-        rendered = re.sub(r'steps\.([a-z0-9-]+)\.outcome', lambda m: repr(states.get(m[1], 'success')), expression)
+        rendered = expression.replace('inputs.selected_split_binding', repr(binding))
+        rendered = re.sub(r'steps\.([a-z0-9-]+)\.outcome', lambda m: repr(states.get(m[1], 'success')), rendered)
         return eval(rendered.replace('&&', ' and ').replace('||', ' or ').replace('\n', ' '), {'__builtins__': {}})
 
     assert evaluate('success')
     assert not evaluate('skipped')
+    assert not evaluate('success', binding='a' * 64)
 
 
 @pytest.mark.parametrize('failure', ['source', 'scope', 'duplicate', 'ingress', 'secret', 'quality-conflict'])
@@ -315,7 +322,7 @@ def test_bad_snapshot_or_manifest_conflict_refuses(failure):
 def test_workflow_keeps_native_admission_and_exact_pin_selects_canary_without_new_public_mode():
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend.yml').read_text())
     assert workflow['concurrency']['cancel-in-progress'] is False
-    assert 'prod-train' in workflow['concurrency']['group']
+    assert 'deploy-backend-cloud-run-prod' in workflow['concurrency']['group']
     deploy = workflow['jobs']['deploy']
     assert 'firestore_readiness' in deploy['needs']
     assert deploy['environment']
@@ -410,7 +417,6 @@ def step_script(name, values=None, *, index=-1):
         'inputs.admitted_sha': SOURCE,
         'steps.capture-backend-revision.outputs.revision': 'backend-new',
         'steps.capture-backend-sync-revision.outputs.revision': 'sync-new',
-        'steps.sync-backfill.outputs.revision': 'backfill-new',
         'steps.capture-backend-integration-revision.outputs.revision': 'integration-new',
     }
     context.update(values or {})
@@ -481,8 +487,8 @@ def test_actual_traffic_shell_routes_only_through_controller_for_ruled_source(ca
     )
     assert result.returncode == 0
     calls = log.read_text().splitlines()
-    assert len(calls) == 4
-    assert all('update-traffic ' + role in calls[i] for i, role in enumerate(SERVICES[:3]))
+    assert len(calls) == len(SERVICES)
+    assert all('update-traffic ' + role in calls[i] for i, role in enumerate(SERVICES[:-1]))
     if canary == 'true':
         assert 'integration_canary_controller.py promote --state' in calls[-1]
         assert not any('update-traffic backend-integration' in call for call in calls)

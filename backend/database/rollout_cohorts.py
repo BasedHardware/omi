@@ -2,17 +2,39 @@
 
 from collections.abc import Iterable, Mapping
 import math
+from pathlib import Path
 import re
 from typing import Any
 
 from google.cloud import firestore
 
+from config.go_batch import GO_BATCH_BUCKET_PERCENT
 from config.rollout_cohorts import COLLECTION, COHORT_ENVS, valid_uid
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.rollout_membership_cache import read_memberships_cached
 
 STT_CAP_DOCUMENT = 'stt-cap-dispatch'
 HELD_CONTENT_DOCUMENT = 'held-content'
+# Go intake pause. A separate document: an unknown name inside `_ramp` makes every older reader reject it.
+GO_BATCH_INTAKE_DOCUMENT = 'go-batch-intake'
+
+
+def go_batch_intake_open(doc: object) -> bool:
+    """Open only for an exact production document with ``open: true``. Everything else is paused."""
+    return (
+        isinstance(doc, dict)
+        and type(doc.get('schema_version')) is int
+        and doc['schema_version'] == 1
+        and doc.get('environment') == 'prod'
+        and doc.get('open') is True
+    )
+
+
+def read_go_batch_intake(*, firestore_client: Any | None = None) -> dict | None:
+    """One process-wide control document. None when absent; callers treat absent as paused."""
+    client = firestore_client or get_data_plane_firestore_client()
+    doc = client.collection(COLLECTION).document(GO_BATCH_INTAKE_DOCUMENT).get(timeout=1.0, retry=None)
+    return (doc.to_dict() or {}) if doc.exists else None
 
 
 def read_stt_cap_cohort(*, firestore_client: Any | None = None) -> dict | None:
@@ -52,7 +74,7 @@ def _read_memberships(uid: str, client: Any) -> dict[str, dict[str, bool]]:
     return members
 
 
-def read_cohort_members(name: str, *, firestore_client: Any | None = None) -> tuple[str, ...]:
+def read_cohort_members(name: str, *, firestore_client: Any | None = None, timeout: float = 1.0) -> tuple[str, ...]:
     client = firestore_client or get_data_plane_firestore_client()
     environment, name = name.split(':', 1)
     if environment not in {'prod', 'dev', 'local', 'offline'} or name not in COHORT_ENVS:
@@ -61,7 +83,7 @@ def read_cohort_members(name: str, *, firestore_client: Any | None = None) -> tu
         client.collection(COLLECTION)
         .where(f'cohorts.{environment}.`{name}`', '==', True)
         .limit(500)
-        .stream(timeout=1.0, retry=None)
+        .stream(timeout=timeout, retry=None)
     )
     if len(rows) >= 500:
         raise ValueError('cohort discovery limit exceeded')
@@ -72,9 +94,11 @@ def read_cohort_members(name: str, *, firestore_client: Any | None = None) -> tu
 # `_ramp` control document (contract (f)): runtime percents and legacy_sync mode.
 # ---------------------------------------------------------------------------
 
+GO_BATCH_INCIDENT = Path(__file__).resolve().parents[1] / 'config' / 'incident-29267.txt'
 RAMP_DOC_ID = '_ramp'
 RAMP_HISTORY_COLLECTION = 'history'
 RAMP_SCHEMA_VERSION = 1
+GO_FINALIZATION_BUCKET_PERCENT = 'go-finalization-bucket-percent'
 # A reader older than a name rejects the whole document (it serves last-known-good), so a new
 # name is written only after every `_ramp` reader runs a build that knows it.
 RAMP_NAMES = (
@@ -84,6 +108,11 @@ RAMP_NAMES = (
     'legacy-sync',
     'batch-vendor-routing',
     'new-owner-cell1',
+    # Go ordinary-sync finalization: retired (Wave B2), inert. Both names must stay while any
+    # `_ramp` revision carries them, or every reader rejects the whole document.
+    'go-finalization',
+    GO_FINALIZATION_BUCKET_PERCENT,
+    GO_BATCH_BUCKET_PERCENT,
 )
 # Names whose percent is a subset of the batch-pipeline bucket (same empty salt).
 BATCH_NESTED_RAMP_NAMES = ('batch-live-stt-retire', 'batch-vendor-routing')
@@ -121,6 +150,13 @@ def _percent_value(value: Any) -> float:
     return value
 
 
+def read_go_finalization_bucket_percent(value: object) -> float:
+    """An invalid bucket only removes the bucket grant, leaving the kill switch readable."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 100:
+        return float(value)
+    return 0.0
+
+
 def _optional_str(value: Any, field: str, limit: int = 128) -> str | None:
     if value is None:
         return None
@@ -153,7 +189,14 @@ def normalize_ramp_env(raw: Any) -> dict[str, Any]:
     if legacy_sync not in LEGACY_SYNC_MODES:
         raise RampDocumentError('ramp legacy_sync malformed')
     return {
-        'percents': {name: _percent_value(value) for name, value in percents_raw.items()},
+        'percents': {
+            name: (
+                read_go_finalization_bucket_percent(value)
+                if name == GO_FINALIZATION_BUCKET_PERCENT
+                else _percent_value(value)
+            )
+            for name, value in percents_raw.items()
+        },
         'legacy_sync': legacy_sync,
         'locked_by': _optional_str(raw.get('locked_by'), 'locked_by'),
         'updated_at': _optional_str(raw.get('updated_at'), 'updated_at', 40),
@@ -262,6 +305,23 @@ def read_ramp_history(revisions: Iterable[int], *, firestore_client: Any | None 
     return rows
 
 
+def require_go_batch_entry(env: str, before: dict, after: dict, revision: int, actor: str, reason: str) -> None:
+    """An incident entry permits a single production increase at one CAS revision."""
+    target = after['percents'].get(GO_BATCH_BUCKET_PERCENT, 0.0)
+    if env != 'prod' or target <= before['percents'].get(GO_BATCH_BUCKET_PERCENT, 0.0):
+        return
+    expected = (
+        f'#29267 prod {GO_BATCH_BUCKET_PERCENT} revision={revision} percent={target} actor={actor} reason={reason}\n'
+    )
+    try:
+        entry = GO_BATCH_INCIDENT.read_bytes()
+    except OSError:
+        raise RampDocumentError('cannot read config/incident-29267.txt') from None
+    lines = entry.splitlines(keepends=True)
+    if not lines or lines[-1] != expected.encode() or any(not line.startswith(b'# ') for line in lines[:-1]):
+        raise RampDocumentError('Go Batch increase needs a matching entry in config/incident-29267.txt')
+
+
 def write_ramp(
     env: str,
     change: Mapping[str, Any],
@@ -296,6 +356,7 @@ def write_ramp(
             raise RampRevisionConflict(expected_revision, current_revision)
         before: dict[str, Any] = current_envs.get(env) or empty_ramp_env()
         after = apply_ramp_change(before, change)
+        require_go_batch_entry(env, before, after, current_revision, actor, reason)
         after.update(updated_at=at, updated_by=actor, reason=base_reason)
         revision = expected_revision + 1
         envs = {**current_envs, env: after}

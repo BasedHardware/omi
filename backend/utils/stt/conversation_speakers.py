@@ -194,7 +194,6 @@ def resolve_conversation_speakers(
     embedding_seconds: Optional[Mapping[str, float]] = None,
     grouping: str = 'incumbent',
     provider_keys: Optional[Mapping[str, Tuple[str, int]]] = None,
-    cross_scope_threshold: float = CROSS_SCOPE_CLUSTER.distance,
     grouping_deadline: float = float('inf'),
 ) -> Optional[SpeakerResolution]:
     """Resolve one speaker_id per voice across the whole conversation.
@@ -210,13 +209,10 @@ def resolve_conversation_speakers(
     to resolve with, and the caller keeps capture's ids.
     """
     batch = grouping == 'batch_authoritative'
-    if grouping not in ('incumbent', 'provider_strict', 'provider_cannot_link', 'owner_link', 'batch_authoritative'):
+    if grouping not in ('incumbent', 'batch_authoritative'):
         raise ValueError('unknown grouping')
-    if grouping != 'incumbent':
-        if (not batch and len(segments) > 256) or not provider_keys:
-            raise ValueError('grouping input limit or missing provenance')
-        if not 0 < cross_scope_threshold <= AHC_THRESHOLD:
-            raise ValueError('invalid cross-scope threshold')
+    if batch and not provider_keys:
+        raise ValueError('grouping input limit or missing provenance')
     manual_speakers = dict(manual_speakers or {})
     all_eligible = [
         s
@@ -268,9 +264,9 @@ def resolve_conversation_speakers(
         if identity is not None:
             unit_segments[unit_for(('manual', identity.token), identity)].append(segment)
         elif _seg(segment, 'id') in vectors:
-            if grouping != 'incumbent' and _seg(segment, 'id') not in (provider_keys or {}):
+            if batch and _seg(segment, 'id') not in (provider_keys or {}):
                 raise ValueError('missing provider provenance')
-            if grouping in ('provider_strict', 'owner_link', 'batch_authoritative'):
+            if batch:
                 key = ('provider', repr((provider_keys or {})[_seg(segment, 'id')]))
             else:
                 key = ('segment', _seg(segment, 'id'))
@@ -309,7 +305,7 @@ def resolve_conversation_speakers(
         ids_a, ids_b = identities_of(a), identities_of(b)
         if ids_a and ids_b and ids_a != ids_b:
             return False
-        if grouping == 'incumbent' or (ids_a and ids_a == ids_b):
+        if not batch or (ids_a and ids_a == ids_b):
             return True  # Explicit manual must-link outranks the provider prior.
         scopes = {}
         for i in a.members + b.members:
@@ -329,15 +325,11 @@ def resolve_conversation_speakers(
             for i in a.members + b.members
             for s in unit_segments[i]
         }
-        return (
-            cross_scope_threshold
-            if grouping in ('provider_cannot_link', 'batch_authoritative') and len(scopes) > 1
-            else AHC_THRESHOLD
-        )
+        return CROSS_SCOPE_CLUSTER.distance if batch and len(scopes) > 1 else AHC_THRESHOLD
 
     embedded_units = sorted(unit_vector)
     clusters: List[_Cluster] = []
-    if grouping != 'incumbent':
+    if batch:
         clusters = _constrained_clusters(
             embedded_units,
             unit_vector,
@@ -411,9 +403,7 @@ def resolve_conversation_speakers(
                 continue
             distance, position = min((_cosine(fragment, anchor_centroids[id(a)]), k) for k, a in enumerate(candidates))
             nearest = candidates[position]
-            limit = (
-                ABSORB_DISTANCE if grouping == 'incumbent' else min(ABSORB_DISTANCE, merge_threshold(nearest, cluster))
-            )
+            limit = min(ABSORB_DISTANCE, merge_threshold(nearest, cluster)) if batch else ABSORB_DISTANCE
             if distance < limit:
                 nearest.extend(cluster)
                 cluster.members = []
@@ -423,33 +413,6 @@ def resolve_conversation_speakers(
     # owner voiceprint is not evidence that two acoustically distinct voices are
     # one person, especially when it is the only enrolled print.
     prints = {key: v for key, v in ((k, _unit_vector(p)) for k, p in (voiceprints or {}).items()) if v is not None}
-    if grouping == 'owner_link':
-        owner_clusters = []
-        for cluster in clusters:
-            if time.monotonic() >= grouping_deadline:
-                raise TimeoutError('grouping budget')
-            evidence_ids = [
-                _seg(s, 'id') for i in cluster.members for s in unit_segments[i] if _seg(s, 'id') in vectors
-            ]
-            evidence = (
-                sum((embedding_seconds or {}).get(sid, 0.0) for sid in evidence_ids)
-                if embedding_seconds is not None
-                else sum(_duration(s) for i in cluster.members for s in unit_segments[i] if _seg(s, 'id') in vectors)
-            )
-            vector = centroid(cluster)
-            if identities_of(cluster) or evidence < SPEAKER_MATCH_MIN_EVIDENCE_SECONDS or vector is None:
-                continue
-            decision = select_speaker_match(
-                {key: _cosine(vector, p) for key, p in prints.items()}, threshold=VOICE_MATCH_THRESHOLD
-            )
-            if decision.person_id == OWNER_IDENTITY:
-                target = next((c for c in owner_clusters if compatible(c, cluster)), None)
-                if target is not None:
-                    target.extend(cluster)
-                    cluster.members = []
-                else:
-                    owner_clusters.append(cluster)
-        clusters = [c for c in clusters if c.members]
     voice_identity: Dict[int, Identity] = {}
     distances = {}
     decisions = {}
@@ -548,7 +511,7 @@ def resolve_conversation_speakers(
     contradicted = set()
 
     def capture_key(segment):
-        if grouping != 'incumbent':
+        if batch:
             return (provider_keys or {}).get(_seg(segment, 'id'), ('missing:' + _seg(segment, 'id'), -1))
         return (_seg(segment, 'speaker_id_scope') or '', int(_seg(segment, 'speaker_id')))
 

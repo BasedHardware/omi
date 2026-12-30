@@ -35,6 +35,7 @@ from fastapi import HTTPException  # noqa: E402
 from google.api_core.exceptions import ServiceUnavailable  # noqa: E402
 
 from database import conversation_finalization_jobs as jobs_db  # noqa: E402
+from routers.conversations import router as conversations_router  # noqa: E402
 from utils.conversations import lifecycle as lifecycle_service  # noqa: E402
 from utils.conversations.processing_metrics import RETRYABLE_PROCESSING_RESPONSES_TOTAL  # noqa: E402
 from utils.conversations.processing_retry import (  # noqa: E402
@@ -43,6 +44,7 @@ from utils.conversations.processing_retry import (  # noqa: E402
     processing_failure_code,
 )
 from utils.llm.gateway_error_contract import (  # noqa: E402
+    BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL,
     GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL,
     RETRYABLE_CONVERSATION_PROCESSING_ERROR_CODE,
     RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
@@ -307,9 +309,6 @@ def structuring_seam(monkeypatch):
     from utils.conversations import process_conversation as processing
 
     monkeypatch.setenv('NOTES_SHORT_CLIP_FLOOR', 'false')
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
-    monkeypatch.delenv('NOTES_PACKET_V2_MODE_SERVE_PERCENT', raising=False)
-    monkeypatch.delenv('NOTES_PACKET_V2_MODE_SERVE_UID_SHA256S', raising=False)
     monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')
     monkeypatch.setenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', 'false')
 
@@ -333,7 +332,7 @@ def structuring_seam(monkeypatch):
     )
     monkeypatch.setattr(processing, 'should_discard_conversation', lambda *a, **kw: False)
     monkeypatch.setattr(processing, 'adjacent_conversation', lambda *a: None)
-    monkeypatch.setattr(processing, '_calendar_overlap_retains_conversation', lambda *a: False)
+    monkeypatch.setattr(processing, 'calendar_overlap_retains_conversation', lambda *a: False)
     monkeypatch.setattr(processing, 'rich_notes_inputs', lambda *a, **kw: (None, None, None, None, 0))
     monkeypatch.setattr(processing, 'conversation_known_spellings', lambda *_: [])
     monkeypatch.setattr(processing, 'before_notes', lambda *a, **kw: None)
@@ -369,6 +368,51 @@ def test_structuring_timeout_returns_a_typed_retryable_answer_without_persisting
     assert conversation.status == 'processing'
 
 
+def test_structuring_maps_exhausted_notes_reroute_to_typed_byok_failure(structuring_seam, monkeypatch):
+    from utils.byok import set_byok_uid, set_validated_byok_keys
+    from utils.llm.provider_route_errors import OPENROUTER_BASE_URL, invoke_notes_model_with_route_fallback
+
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
+    run, attempts, conversation = structuring_seam
+    before = conversation.model_dump()
+    request = httpx.Request('POST', f'{OPENROUTER_BASE_URL}/chat/completions')
+
+    class NotesModel:
+        openai_api_base = OPENROUTER_BASE_URL
+        model_name = 'google/gemini-2.5-flash-lite'
+
+        def model_copy(self, update):
+            model = NotesModel()
+            model.model_name = update['model_name']
+            return model
+
+        async def ainvoke(self, _messages):
+            attempts.append(1)
+            detail = (
+                {'metadata': {'ineligibility_reasons': [{'reason': 'zdr-violation-by-account'}]}}
+                if len(attempts) == 1
+                else {'message': 'No endpoints found that can be served by your own provider keys.'}
+            )
+            response = httpx.Response(404, request=request, json={'error': detail})
+            raise openai.NotFoundError('route unavailable', response=response, body=detail)
+
+    def notes(*args, **kwargs):
+        return asyncio.run(invoke_notes_model_with_route_fallback(NotesModel(), []))
+
+    set_validated_byok_keys({'openrouter': 'sk-or-byok-unit'}, 'uid-timeout')
+    try:
+        with pytest.raises(HTTPException) as raised:
+            run(notes)
+    finally:
+        set_validated_byok_keys({}, 'uid-timeout')
+        set_byok_uid(None)
+
+    assert raised.value.status_code == 429
+    assert raised.value.detail == BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL
+    assert len(attempts) == 2
+    assert conversation.model_dump() == before
+
+
 def test_cancellation_propagates_from_the_structuring_call(structuring_seam):
     """A cancelled request is not remapped to an HTTP processing response."""
     run, attempts, conversation = structuring_seam
@@ -387,9 +431,12 @@ def test_cancellation_propagates_from_the_structuring_call(structuring_seam):
 
 @pytest.mark.parametrize('path', ['/v1/conversations', '/v1/conversations/{conversation_id}/reprocess'])
 def test_processing_routes_openapi_declare_the_typed_retryable_response(path):
-    from routers.conversations import router
-
-    route = next(route for route in router.routes if getattr(route, 'path', None) == path)
+    # ``conversations_router`` is imported at module scope: the cold
+    # ``routers.conversations`` import graph costs ~0.6-0.7 s CPU, and paying it
+    # inside the call phase put this test at 62-74% of the 1.0 s per-test CPU
+    # budget (SCA-3746). A saturated runner then crossed the budget and the
+    # duration guard failed the whole file with exit 1 and no test failure.
+    route = next(route for route in conversations_router.routes if getattr(route, 'path', None) == path)
     responses = route.responses
     retryable_detail = responses[503]['content']['application/json']['schema']['properties']['detail']
 

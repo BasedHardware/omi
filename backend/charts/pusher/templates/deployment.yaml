@@ -1,6 +1,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ include "pusher.fullname" . }}
   labels:
     {{- include "pusher.labels" . | nindent 4 }}
@@ -22,7 +26,11 @@ spec:
   {{- end }}
   template:
     metadata:
-      {{- with .Values.podAnnotations }}
+      {{- $annotations := deepCopy (.Values.podAnnotations | default dict) }}
+      {{- with .Values.chartSourceCommit }}
+      {{- $_ := set $annotations "omi.ai/chart-source-commit" . }}
+      {{- end }}
+      {{- with $annotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -64,17 +72,28 @@ spec:
           {{- end }}
           image: "{{ if $digest }}{{ $repository }}@{{ $digest }}{{ else }}{{ $repository }}:{{ required "image.tag is required when image.digest is absent" .Values.image.tag }}{{ end }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- $v3StartupEnv := .Values.conversationsV3StartupEnv | default dict }}
           {{- $runtimeConfigMapName := required "runtimeConfigMapName is required" .Values.runtimeConfigMapName }}
           envFrom:
             - configMapRef:
                 name: {{ $runtimeConfigMapName | quote }}
-          {{- with .Values.env }}
+          {{- if or .Values.env $v3StartupEnv }}
           env:
+            {{- if .Values.recordRepairHold.enabled }}
+            - name: RECORD_REPAIR_HOLD_REVISION
+              value: {{ required "recordRepairHold.revision required" .Values.recordRepairHold.revision | quote }}
+            - name: RECORD_REPAIR_HOLD_MANIFEST_JSON
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "recordRepairHold.secretName required" .Values.recordRepairHold.secretName | quote }}
+                  key: RECORD_REPAIR_HOLD_MANIFEST_JSON
+            {{- end }}
             # Immutable rollout exporter identity, including supervised GPU children.
             - name: ROLLOUT_POD_TEMPLATE_HASH
               valueFrom:
                 fieldRef: {apiVersion: v1, fieldPath: "metadata.labels['pod-template-hash']"}
-            {{- range . }}
+            {{- range .Values.env }}
+            {{- if not (hasKey $v3StartupEnv .name) }}
             {{- $entry := deepCopy . }}
             {{- $valueFrom := get $entry "valueFrom" }}
             {{- if and (kindIs "map" $valueFrom) (hasKey $valueFrom "configMapKeyRef") }}
@@ -84,6 +103,10 @@ spec:
             {{- end }}
             {{- end }}
             {{- toYaml (list $entry) | nindent 12 }}
+            {{- end }}
+            {{- end }}
+            {{- if $v3StartupEnv }}
+            {{- include "pusher.conversationsV3StartupEnv" . | nindent 12 }}
             {{- end }}
           {{- end }}
           ports:

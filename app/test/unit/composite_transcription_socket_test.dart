@@ -10,6 +10,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
+import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 
@@ -87,21 +88,137 @@ void main() {
       });
     });
 
-    test('keeps forwarding non-audio control messages to Omi when audio forwarding is disabled', () async {
+    test('words the primary transcribes while stopping still reach Omi before its socket closes', () async {
+      final primary = _FinalWordsSocket();
+      final secondary = _FakeSocket();
+      final socket = CompositeTranscriptionSocket(primarySocket: primary, secondarySocket: secondary);
+
+      expect(await socket.connect(), isTrue);
+      final stopping = socket.stop();
+      await pumpEventQueue();
+      expect(secondary.status, PureSocketStatus.connected);
+      primary.emitMessage(jsonEncode([
+        {'text': 'the last words'},
+      ]));
+      primary.finished.complete();
+      await stopping;
+
+      expect(jsonDecode(secondary.sent.single as String)['segments'], [
+        {'text': 'the last words'},
+      ]);
+      expect(secondary.status, PureSocketStatus.disconnected);
+    });
+
+    test('a primary that never finishes cannot hold the Omi socket open', () async {
+      final primary = _FinalWordsSocket();
+      final secondary = _FakeSocket();
+      final socket = CompositeTranscriptionSocket(
+        primarySocket: primary,
+        secondarySocket: secondary,
+        stopDrainLimit: const Duration(milliseconds: 10),
+      );
+
+      expect(await socket.connect(), isTrue);
+      final stopping = socket.stop();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(secondary.status, PureSocketStatus.disconnected);
+      primary.finished.complete();
+      await stopping;
+    });
+
+    test('routes Omi controls away from the audio-only Custom Live primary', () async {
       final primary = _FakeSocket();
       final secondary = _FakeSocket();
       final socket = CompositeTranscriptionSocket(
         primarySocket: primary,
         secondarySocket: secondary,
+        sttProvider: SttProvider.customLive.name,
         forwardRawAudioToSecondary: false,
       );
+      addTearDown(socket.stop);
 
       expect(await socket.connect(), isTrue);
       final controlMessage = jsonEncode({'type': 'speaker_assigned', 'speaker_id': 1});
       socket.send(controlMessage);
 
-      expect(primary.sent, [controlMessage]);
+      expect(primary.sent, isEmpty);
       expect(secondary.sent, [controlMessage]);
+    });
+
+    for (final shareRawAudio in [false, true]) {
+      test('Custom Live direct send follows Omi raw-audio consent ($shareRawAudio)', () async {
+        final primary = _FakeSocket();
+        final secondary = _FakeSocket();
+        final socket = CompositeTranscriptionSocket(
+          primarySocket: primary,
+          secondarySocket: secondary,
+          sttProvider: SttProvider.customLive.name,
+          forwardRawAudioToSecondary: shareRawAudio,
+        );
+        addTearDown(socket.stop);
+
+        expect(await socket.connect(), isTrue);
+        final audio = <int>[1, 2, 3];
+        socket.send(audio);
+
+        expect(primary.sent, [same(audio)]);
+        expect(secondary.sent, shareRawAudio ? [same(audio)] : isEmpty);
+      });
+
+      test('Custom Live evidence follows Omi raw-audio consent ($shareRawAudio)', () async {
+        final primary = _FakeSocket();
+        final secondary = _FakeSocket();
+        final socket = CompositeTranscriptionSocket(
+          primarySocket: primary,
+          secondarySocket: secondary,
+          sttProvider: SttProvider.customLive.name,
+          forwardRawAudioToSecondary: shareRawAudio,
+        );
+        addTearDown(socket.stop);
+        final service = TranscriptSegmentSocketService.withSocket(16000, BleAudioCodec.opus, 'en', socket);
+
+        expect(await socket.connect(), isTrue);
+        expect(primary.sent, isEmpty, reason: 'initial client state is Omi-only');
+        secondary.sent.clear();
+        final audio = Uint8List.fromList([1, 2, 3]);
+        service.sendEvidenceFrame(WalFrame(
+          payload: audio,
+          syncKey: FrameSyncKey([1]),
+          captureRoot: '12345678-1234-4234-8234-123456789abc',
+          sourceFramePosition: 7,
+          sourceClockEpoch: 2,
+        ));
+
+        expect(primary.sent, [same(audio)]);
+        if (shareRawAudio) {
+          expect(secondary.sent, hasLength(2));
+          expect(jsonDecode(secondary.sent.first as String)['type'], 'capture_evidence_frame');
+          expect(secondary.sent.last, same(audio));
+        } else {
+          expect(secondary.sent, isEmpty);
+        }
+        expect(service.binaryAudioBytesSent, audio.length);
+      });
+    }
+
+    test('preserves evidence and audio order on the Omi record connection for polling STT', () async {
+      final primary = _FakeSocket();
+      final secondary = _FakeSocket();
+      final socket = CompositeTranscriptionSocket(
+        primarySocket: primary,
+        secondarySocket: secondary,
+        sttProvider: SttProvider.custom.name,
+      );
+      addTearDown(socket.stop);
+      expect(await socket.connect(), isTrue);
+
+      final first = Uint8List.fromList([1, 2, 3]);
+      final second = Uint8List.fromList([4, 5, 6]);
+      socket.sendEvidenceAudioFrame('first evidence', first);
+      socket.sendEvidenceAudioFrame('second evidence', second);
+
+      expect(primary.sent, [same(first), same(second)]);
+      expect(secondary.sent, ['first evidence', same(first), 'second evidence', same(second)]);
     });
 
     test('keeps forwarding input frames by default', () async {
@@ -441,7 +558,7 @@ void main() {
 
     test('raw-audio opt-out does not replay buffered transcripts into a later session', () async {
       final primary = _ScriptedSocket();
-      final secondary = _ScriptedSocket(connectResults: [false, true]);
+      final secondary = _ScriptedSocket(connectResults: [false, false, false, true]);
       final composite = CompositeTranscriptionSocket(
         primarySocket: primary,
         secondarySocket: secondary,
@@ -608,6 +725,17 @@ class _FakeSocket implements IPureSocket {
   Future<void> stop() => disconnect();
 
   void emitMessage(dynamic message) => _listener?.onMessage(message);
+}
+
+/// A provider that is still transcribing its last buffer when it is told to stop.
+class _FinalWordsSocket extends _FakeSocket {
+  final finished = Completer<void>();
+
+  @override
+  Future<void> stop() async {
+    await finished.future;
+    await super.stop();
+  }
 }
 
 class _RecordingListener implements IPureSocketListener {

@@ -4,7 +4,7 @@
 // `advance(userAnswer:to:)` walks `Step` raw values. The live app emits one
 // PostHog event per exit:
 //
-//   - `Onboarding Step Completed` { step: 'promise'|'name'|…|'referral',
+//   - `Onboarding Step Completed` { step: 'promise'|'name'|…|'capture',
 //     index, elapsed_ms, skipped, exit_reason: 'answered'|'skipped'|'auto_granted',
 //     permission?, granted? }
 //   - `Onboarding Completed` (terminal; no `step` property)
@@ -67,7 +67,6 @@ export const STEP_DEFINITIONS: OnboardingStepDefinition[] = [
   flowStep("agents", "Agents"),
   flowStep("context", "Context"),
   flowStep("capture", "Capture"),
-  flowStep("referral", "Referral"),
   // Onboarding Completed — not a numbered step.
   { key: "completed", label: "Completed", event: ONBOARDING_COMPLETED_EVENT },
 ];

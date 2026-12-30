@@ -44,9 +44,7 @@ UserSubscriptionResponse _snapshot(
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance: allowance,
     );
 
@@ -55,11 +53,20 @@ class _Usage extends UsageProvider {
   int checkouts = 0;
   final checkoutCodes = <String?>[];
   int upgrades = 0;
+  // These cases count the reads a code causes; the sheet's own opening read is covered elsewhere.
+  bool skipReads = false;
+  @override
+  Future<void> fetchSubscription({bool fresh = false}) =>
+      skipReads ? Future.value() : super.fetchSubscription(fresh: fresh);
   @override
   Future<void> loadAvailablePlans() async {}
   @override
   Future<Map<String, dynamic>?> createUserCheckoutSession(
-      {required String priceId, String? promotionCode, int? trialDays}) async {
+      {required String priceId,
+      String? promotionCode,
+      int? trialDays,
+      String? currency,
+      bool superwallPaywall = false}) async {
     checkouts++;
     checkoutCodes.add(promotionCode);
     return null;
@@ -123,6 +130,7 @@ Future<void> _pump(WidgetTester tester, _Usage usage, {Locale locale = const Loc
     ]
   });
   addTearDown(usage.dispose);
+  usage.skipReads = true;
   await tester.pumpWidget(RepaintBoundary(
       key: _boundary,
       child: MultiProvider(
@@ -149,6 +157,7 @@ Future<void> _pump(WidgetTester tester, _Usage usage, {Locale locale = const Loc
   await tester.pump();
   await tester.ensureVisible(find.byKey(_field));
   await tester.pump();
+  usage.skipReads = false;
 }
 
 Future<void> _capture(WidgetTester tester, String name) async {
@@ -291,6 +300,26 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('monthly-only code on an annual plan explains the mismatch without checkout', (tester) async {
+    final usage = _Usage(
+      redeemCodeRequest: (_, {canSend}) async =>
+          const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'monthly_only')),
+      subscriptionRequest: () async => _snapshot(),
+    )..debugSetSubscription(_snapshot());
+    await _pump(tester, usage);
+    await tester.enterText(find.byKey(_field), 'SYNTHETIC');
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(_apply));
+    await tester.pump();
+    await tester.tap(find.byKey(_apply));
+    await tester.pumpAndSettle();
+    expect(find.text('This code is for the monthly Omi Pro plan.'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(_field)).controller!.text, 'SYNTHETIC');
+    expect(usage.checkouts, 0);
+    expect(usage.upgrades, 0);
+    await _capture(tester, 'monthly-only');
+  });
 
   for (final status in [400, 409, 422, 429, 502, null]) {
     testWidgets('refusal/network $status preserves subscription/allowance and input; no checkout', (tester) async {

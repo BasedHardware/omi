@@ -9,7 +9,18 @@ import re
 import subprocess
 import sys
 
-ALLOWLIST = ('FSR_*', 'FIRESTORE_READ_*', '*_PERCENT', '*_TTL_SECONDS', '*_ENABLED')
+ALLOWLIST = (
+    'FSR_*',
+    'FIRESTORE_READ_*',
+    '*_PERCENT',
+    '*_TTL_SECONDS',
+    '*_ENABLED',
+    # Exact rollout switches outside the patterns. A dropped kill switch reads as on
+    # in the cleared replay environment, so replay would diverge from what ships (SCA-3508).
+    'DELETION_MARKER_FOUND_CACHE',
+    'LIVE_PRIVACY_LEASE',
+    'LIVE_PRIVACY_LEASE_TOMBSTONES',
+)
 # A broad rollout prefix must never admit a connection/identity/credential setting.
 PROTECTED = re.compile(
     r'(^|_)(SECRET|SECRETS|TOKEN|PASSWORD|CREDENTIALS?|AUTH|API_KEY|PRIVATE_KEY|PROJECT|PROJECT_ID|'
@@ -45,6 +56,12 @@ class RuntimeEnv:
         if any(name in settings and settings[name] != value for name, value in self.values.items()):
             raise ValueError('runtime env conflicts with hermetic replay settings')
         settings.update(self.values)
+        if self.service == 'pusher':
+            # Replay calls product helpers directly, without Pusher's startup
+            # defaults. Model those defaults locally while keeping the report
+            # based on the bindings that were actually rendered.
+            settings.setdefault('BATCH_READY_COUNT_CAP_ENABLED', 'false')
+            settings.setdefault('DELETION_MARKER_FOUND_CACHE', 'false')
 
 
 def allowed(name):

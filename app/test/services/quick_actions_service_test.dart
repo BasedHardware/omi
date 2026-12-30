@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/services.dart';
 import 'package:flutter/material.dart';
@@ -9,12 +10,16 @@ import 'package:provider/provider.dart';
 import 'package:quick_actions/quick_actions.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/services/quick_actions_service.dart';
 import 'package:omi/utils/enums.dart';
 
 class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   bool connected = false;
   @override
   bool get isConnected => connected;
@@ -24,8 +29,25 @@ class _Device extends ChangeNotifier implements DeviceProvider {
 
 class _Capture extends ChangeNotifier implements CaptureProvider {
   RecordingState state = RecordingState.stop;
+  Object? toggleError;
+  final toggles = <String>[];
+  final sources = <CaptureMuteSource>[];
   @override
   RecordingState get recordingState => state;
+  @override
+  Future<void> pauseCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {
+    toggles.add('pause');
+    sources.add(source);
+    if (toggleError != null) throw toggleError!;
+  }
+
+  @override
+  Future<void> resumeCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {
+    toggles.add('resume');
+    sources.add(source);
+    if (toggleError != null) throw toggleError!;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -38,8 +60,9 @@ class _Recordings implements LocalRecordingsProvider {
 class _QuickActions extends QuickActions {
   final publications = <List<ShortcutItem>>[];
   Completer<void>? nextCompletion;
+  QuickActionHandler? handler;
   @override
-  Future<void> initialize(QuickActionHandler handler) async {}
+  Future<void> initialize(QuickActionHandler handler) async => this.handler = handler;
   @override
   Future<void> setShortcutItems(List<ShortcutItem> items) {
     publications.add(items);
@@ -130,6 +153,9 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isStateError);
     service.updateShortcuts(context);
+    service.updateShortcuts(context);
+    expect(native.publications, hasLength(6));
+    await tester.pump(const Duration(seconds: 5));
     expect(native.publications, hasLength(7));
     await tester.pumpWidget(const SizedBox());
     device.dispose();
@@ -160,8 +186,9 @@ void main() {
     service.initialize(context);
     expect(native.publications, hasLength(1));
 
-    // The platform rejects the first changed publication; the failure clears
-    // the dedupe cache and schedules the bounded retry.
+    // The platform rejects the first changed publication. The dedupe cache
+    // stays, so a later unchanged update does not republish, and a bounded
+    // retry still runs.
     final failure = Completer<void>();
     native.nextCompletion = failure;
     device.connected = true;
@@ -170,8 +197,9 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isStateError);
     expect(native.publications, hasLength(2));
+    service.updateShortcuts(context);
+    expect(native.publications, hasLength(2));
 
-    // The retry must run even though the failed attempt cleared the cache.
     await tester.pump(const Duration(seconds: 5));
     expect(native.publications, hasLength(3), reason: 'the scheduled retry must republish the failed projection');
 
@@ -236,6 +264,49 @@ void main() {
     // The dedupe cache must still hold B's projection, not be rolled back to A.
     service.updateShortcuts(context);
     expect(native.publications, hasLength(3), reason: 'the superseding projection must keep deduping later updates');
+    await tester.pumpWidget(const SizedBox());
+    device.dispose();
+    capture.dispose();
+  });
+
+  testWidgets('a failed mute or unmute shortcut is reported as a non-fatal, not left uncaught', (tester) async {
+    final device = _Device()..connected = true;
+    final capture = _Capture()..toggleError = StateError('Unable to confirm device mute capabilities');
+    final native = _QuickActions();
+    final reports = <(Object, Map<String, String>)>[];
+    final service = QuickActionsService.forTesting(
+      quickActions: native,
+      reportNonFatal: (error, stack, {userAttributes = const {}}) async => reports.add((error, userAttributes)),
+    );
+    late BuildContext context;
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<DeviceProvider>.value(value: device),
+        ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+      ],
+      child: MaterialApp(
+        navigatorKey: globalNavigatorKey,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(builder: (ctx) {
+          context = ctx;
+          return const SizedBox();
+        }),
+      ),
+    ));
+    service.initialize(context);
+
+    native.handler!('mute');
+    await tester.pump();
+    native.handler!('unmute');
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(capture.toggles, ['pause', 'resume']);
+    expect(capture.sources, everyElement(CaptureMuteSource.quickAction));
+    expect(reports.map((r) => r.$1), everyElement(isStateError));
+    expect(reports.map((r) => r.$2['capture_mute_action']), ['mute', 'unmute']);
+    expect(reports.map((r) => r.$2['capture_mute_source']), everyElement('quick_action'));
     await tester.pumpWidget(const SizedBox());
     device.dispose();
     capture.dispose();

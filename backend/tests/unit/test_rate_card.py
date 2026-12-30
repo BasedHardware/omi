@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 from config.rate_card import (
     budget_units,
-    display_equivalents,
     free_budget_units,
     get_rate_card,
     get_rate_card_version,
@@ -200,10 +199,6 @@ def test_free_and_equivalents_derive_from_card_and_mix():
     )
     assert budget_units({'budget': None}) is None
     assert budget_units({'budget': {'kind': 'units', 'value': 16360}}) == 16360
-    baseline = display_equivalents(239)
-    loaded = display_equivalents(239, {'recording_overhead_units_per_hour': 1, 'chat_overhead_units': 1})
-    assert loaded['recording_hours'] < baseline['recording_hours']
-    assert loaded['chat_messages'] < baseline['chat_messages']
     assert price_request('mcp_api')['micro_units'] == 1000000
     assert price_request('web_search_tool')['status'] == 'provisional'
 
@@ -275,28 +270,6 @@ def test_free_covers_five_hours_of_every_free_routable_provider():
     for provider in ('deepgram', 'soniox', 'modulate', 'parakeet'):
         speech = Decimal(price_transcription(18000, provider=provider, accepted=True)['micro_units']) / 1000000
         assert budget >= speech + 30 * standard_chat_units()
-
-
-def test_display_uses_routed_provider_shares_and_conservative_unknown_mix():
-    units = 1000
-    shares = {'modulate': Decimal('0.75'), 'soniox': Decimal('0.25')}
-    hourly = sum(
-        share * Decimal(price_transcription(3600, provider=provider, accepted=True)['micro_units']) / 1000000
-        for provider, share in shares.items()
-    )
-    result = display_equivalents(units, {'speech_provider_shares': shares})
-    assert result['recording_hours'] == float(Decimal(units) / hourly)
-    assert (
-        display_equivalents(units)['recording_hours']
-        == display_equivalents(units, {'speech_provider': 'deepgram'})['recording_hours']
-    )
-    assert result['recording_hours'] < display_equivalents(units, {'speech_provider': 'parakeet'})['recording_hours']
-
-
-@pytest.mark.parametrize('shares', [{}, {'modulate': 0.5}, {'unlisted': 1}, {'modulate': -1, 'soniox': 2}])
-def test_invalid_display_mix_is_rejected(shares):
-    with pytest.raises(ValueError):
-        display_equivalents(100, {'speech_provider_shares': shares})
 
 
 @pytest.fixture(scope='module')

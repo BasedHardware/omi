@@ -9,6 +9,7 @@ from typing import Any, Optional, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+import database.action_items as action_items_db
 import database.candidates as candidates_db
 import database.task_recommendations as recommendation_db
 import database.workstreams as workstreams_db
@@ -44,6 +45,7 @@ from models.task_recommendation import (
     SnapshotReceipt,
     WhatMattersNowProjection,
 )
+from utils.action_item_visibility import visible_action_items
 from utils.metrics import TASK_INTELLIGENCE_ATTRIBUTION_TOTAL
 from utils.task_intelligence.capture_policy import MINIMUM_CAPTURE_CONFIDENCE
 
@@ -989,6 +991,14 @@ def get_debug_projection(
         firestore_client=firestore_client,
     )
     if projection is None:
+        return None
+    # The saved cards repeat the text of tasks and suggestions, so check the tasks as they are now too.
+    cards = projection.recommendations
+    task_ids = [card.subject_id for card in cards if card.subject_kind == RecommendationSubjectKind.task]
+    rows = [card.model_dump(mode='json') for card in cards]
+    if task_ids:
+        rows += action_items_db.get_action_items_by_ids(uid, task_ids)
+    if len(visible_action_items(uid, rows, include_evidence=True)) < len(rows):
         return None
     decisions = recommendation_db.get_decisions(
         uid,

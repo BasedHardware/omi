@@ -5,9 +5,10 @@ from datetime import timedelta
 import json
 from typing import Any
 
+from config.record_wal_duplicate import has_retained_custody
 from utils.conversations.smart_merge_policy import user_managed
 from utils.conversations.summary_selection import render_sections_markdown
-from utils.conversations.v3 import planner
+from utils.conversations.v3 import planner, sync_repeats
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_FIELD
 
 
@@ -22,6 +23,7 @@ def _eligible(row):
         and row.get('kind') in {'conversation', 'voice_work'}
         and row.get('visibility', 'private') == 'private'
         and not row.get('home_hidden')
+        and not has_retained_custody(row)
         and not user_managed(row)
         and not (row.get('structured') or {}).get('note_claims')
         and row.get('finalization_status') != 'dead_letter'
@@ -39,6 +41,7 @@ def _eligible(row):
                 'v3_unlocked',
                 'v3_process_pending',
                 'v3_process_failed',
+                'v3_quiet_repair',
                 'v3_created_pending',
                 'sync_merged_into',
                 'v3_claims_transferred_to',
@@ -222,7 +225,11 @@ def candidate(windows, existing, recordings):
         previous = {
             _segment_key(segment, *_absolute(row, segment)) for row in rows for segment in row['transcript_segments']
         }
-        proposed = {_segment_key(line['segment'], line['start'], line['end']) for line in window['lines']}
+        proposed = {
+            _segment_key(line['segment'], line['start'], line['end'])
+            for line in window['lines']
+            if not line.get(sync_repeats.HIDDEN)  # never published: the transcript leaves it out
+        }
         if proposed != previous or any(
             not any(
                 claim['start'] <= line['start'] and line['end'] <= claim['end']

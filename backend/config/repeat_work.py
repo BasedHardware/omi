@@ -9,18 +9,12 @@ conversation once. Correctness/observability switch, not a margin lever.
 
 """
 
-from config.refactor_switches import default_off as rollout_default_off
-
 import os
+
+from config.refactor_switches import default_off as rollout_default_off
 
 
 def playback_on_demand() -> bool:
     return rollout_default_off(
         'PLAYBACK_ON_DEMAND_ENABLED', os.getenv('PLAYBACK_ON_DEMAND_ENABLED', 'false').strip().lower() == 'true'
-    )
-
-
-def poll_backoff() -> bool:
-    return rollout_default_off(
-        'SYNC_POLL_BACKOFF_ENABLED', os.getenv('SYNC_POLL_BACKOFF_ENABLED', 'false').strip().lower() == 'true'
     )

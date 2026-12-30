@@ -8,6 +8,8 @@ podMonitoring:
 podLabels:
   service_name: backend-listen
 env:
+  - name: GO_RECORDING_SHADOW
+    value: "false"
   - name: RECORD_TOKEN_LEASE_MODE
     valueFrom:
       configMapKeyRef: {name: dev-omi-backend-config, key: RECORD_TOKEN_LEASE_MODE}
@@ -20,7 +22,8 @@ env:
   - name: RECORD_TOKEN_LEASE_DEPLOYED_AT
     valueFrom:
       configMapKeyRef: {name: dev-omi-backend-config, key: RECORD_TOKEN_LEASE_DEPLOYED_AT}
-  - name: LIVE_CAPTURE_WINDOW_MERGE_PRESERVATION
-    value: "false"
   - name: LIVE_CAPTURE_WINDOW_MERGE_UNION
     value: "false"
+
+# Enable only with matching pinned Cloud Run and repair writer bindings.
+recordRepairHold: {enabled: false, revision: "", secretName: ""}

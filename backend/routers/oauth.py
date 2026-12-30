@@ -10,11 +10,14 @@ from pydantic import BaseModel, Field
 import firebase_admin.auth
 import httpx
 
-from database.apps import get_app_by_id_db
+from utils.apps import get_available_app_by_id
 from utils.executors import critical_executor, db_executor, run_blocking
 from utils.other.endpoints import enforce_account_deletion_http_access
-from utils.http_client import safe_request_target, get_auth_client, UnsafeWebhookURLError
-from database.redis_db import enable_app, increase_app_installs_count
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
+from utils.http_client import safe_request_target, get_auth_client, get_pinned_delivery_client, UnsafeWebhookURLError
+from utils.plugin_transport import plugin_transport, replace_query_params
+from utils.request_validation import is_web_url
+from database.redis_db import enable_app
 from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester
 from models.app import App as AppModel, ActionType
 
@@ -58,14 +61,14 @@ def oauth_authorize(
     state: Optional[str] = None,
 ):
     # A malformed stored app cannot be authorized; treat it as missing rather than a 500.
-    app = AppModel.deserialize_safe(get_app_by_id_db(app_id))
+    app = AppModel.deserialize_safe(get_available_app_by_id(app_id, None, fresh=True))
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
     if not app.external_integration:
         raise HTTPException(status_code=400, detail="App does not support external integration")
 
-    if not app.external_integration.app_home_url:
+    if not is_web_url(app.external_integration.app_home_url):
         raise HTTPException(status_code=400, detail="App home URL not configured for this app.")
 
     # Prepare permission strings
@@ -191,12 +194,19 @@ async def oauth_token(
 
     await run_blocking(db_executor, enforce_account_deletion_http_access, uid)
 
-    app = AppModel.deserialize_safe(await run_blocking(db_executor, get_app_by_id_db, app_id))
+    app = AppModel.deserialize_safe(await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True))
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
-    if not app.external_integration or not app.external_integration.app_home_url:
+    if not app.external_integration or not is_web_url(app.external_integration.app_home_url):
         raise HTTPException(status_code=400, detail="App not configured for OAuth or app home URL not set")
+
+    try:
+        transport = plugin_transport(app.id)
+    except ValueError:
+        raise HTTPException(
+            status_code=503, detail='This app connection is not configured correctly. Please try later.'
+        )
 
     # Validate if the user has enabled this app, if not, try to enable it automatically
     if not await run_blocking(db_executor, is_user_app_enabled, uid, app_id):
@@ -209,13 +219,17 @@ async def oauth_token(
         # Check Setup completes
         if app.works_externally() and app.external_integration.setup_completed_url:
             try:
-                pinned_url, pin_kwargs = await run_blocking(
-                    db_executor, safe_request_target, app.external_integration.setup_completed_url
+                setup_url = app.external_integration.setup_completed_url
+                setup_url = (
+                    transport.setup_url(setup_url, uid, 'status')
+                    if transport
+                    else replace_query_params(setup_url, uid=uid)
                 )
-                client = get_auth_client()
-                separator = '&' if '?' in pinned_url else '?'
+                pinned_url, pin_kwargs = await run_blocking(db_executor, safe_request_target, setup_url)
+                client = get_pinned_delivery_client() if transport else get_auth_client()
+                await check_delivery(uid, event_type='app_setup')
                 res = await client.get(
-                    f'{pinned_url}{separator}uid={uid}',
+                    pinned_url,
                     headers=pin_kwargs['headers'],
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
@@ -226,6 +240,10 @@ async def oauth_token(
                         status_code=400,
                         detail='App setup is not completed. Please complete app setup before authorizing.',
                     )
+            except (DeliveryBlocked, DeliveryCheckUnavailable):
+                raise HTTPException(
+                    status_code=503, detail='App setup is temporarily unavailable. Please try again shortly.'
+                ) from None
             except UnsafeWebhookURLError as e:
                 logger.warning(f'Rejected setup_completed_url for app {app_id}: {e}')
                 raise HTTPException(
@@ -250,14 +268,13 @@ async def oauth_token(
             )
 
         try:
-            newly_enabled = await run_blocking(db_executor, enable_app, uid, app_id)
-            if (
-                newly_enabled
-                and (app.private is None or not app.private)
-                and (app.uid is None or app.uid != uid)
+            counted = bool(
+                app.approved
+                and not app.private
+                and app.uid != uid
                 and not await run_blocking(db_executor, is_tester, uid)
-            ):
-                await run_blocking(db_executor, increase_app_installs_count, app_id)
+            )
+            await run_blocking(db_executor, enable_app, uid, app_id, counted)
         except Exception as e:
             raise HTTPException(
                 status_code=500,
@@ -265,5 +282,13 @@ async def oauth_token(
             )
 
     redirect_url = app.external_integration.app_home_url
+    if transport:
+        # A home page on the registered plugin needs a setup grant for this account.
+        try:
+            redirect_url = transport.launch_url(redirect_url, uid)
+        except ValueError:
+            raise HTTPException(
+                status_code=503, detail='This app connection is not configured correctly. Please try later.'
+            )
 
     return {"uid": uid, "redirect_url": redirect_url, "state": state}

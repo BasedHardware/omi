@@ -12,11 +12,14 @@ import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 
 const _kAddTask = 'add_task';
 const _kAskOmi = 'ask_omi';
@@ -30,21 +33,29 @@ class QuickActionsService {
   static final QuickActionsService _instance = QuickActionsService._();
   QuickActionsService._()
       : _quickActions = const QuickActions(),
-        _isSupported = Platform.isIOS;
+        _isSupported = Platform.isIOS,
+        _reportNonFatal = null;
 
   @visibleForTesting
-  QuickActionsService.forTesting({required QuickActions quickActions})
-      : _quickActions = quickActions,
-        _isSupported = true;
+  QuickActionsService.forTesting({
+    required QuickActions quickActions,
+    Future<void> Function(Object, StackTrace, {Map<String, String> userAttributes})? reportNonFatal,
+  })  : _quickActions = quickActions,
+        _isSupported = true,
+        _reportNonFatal = reportNonFatal;
   static QuickActionsService get instance => _instance;
 
   final QuickActions _quickActions;
+  final Future<void> Function(Object, StackTrace, {Map<String, String> userAttributes})? _reportNonFatal;
   final bool _isSupported;
   bool _initialized = false;
   List<(String, String)>? _publishedShortcuts;
+  bool? _shortcutConnected;
+  bool? _shortcutMuted;
+  Locale? _shortcutLocale;
   // Projections whose publication failed and may still be retried. The dedupe
-  // cache (_publishedShortcuts) is cleared on failure so natural later updates
-  // republish; retries must survive that clearing, so they are tracked here.
+  // cache stays on the failed projection so identical later updates do not
+  // re-enter the platform channel. Retries call setShortcutItems directly.
   final Set<List<(String, String)>> _failedShortcutProjections = {};
   static const _maxShortcutRetries = 2;
   int _shortcutRetries = 0;
@@ -65,6 +76,9 @@ class QuickActionsService {
   void reset() {
     _initialized = false;
     _publishedShortcuts = null;
+    _shortcutConnected = null;
+    _shortcutMuted = null;
+    _shortcutLocale = null;
     _failedShortcutProjections.clear();
     _shortcutRetryTimer?.cancel();
     _shortcutRetryTimer = null;
@@ -81,6 +95,13 @@ class QuickActionsService {
 
     final isDeviceConnected = deviceProvider.isConnected;
     final isMuted = captureProvider.recordingState == RecordingState.pause;
+    final locale = Localizations.localeOf(context);
+    if (_publishedShortcuts != null &&
+        _shortcutConnected == isDeviceConnected &&
+        _shortcutMuted == isMuted &&
+        _shortcutLocale == locale) {
+      return;
+    }
 
     final l10n = context.l10n;
 
@@ -102,6 +123,9 @@ class QuickActionsService {
     ];
 
     final projection = items.map((item) => (item.type, item.localizedTitle)).toList();
+    _shortcutConnected = isDeviceConnected;
+    _shortcutMuted = isMuted;
+    _shortcutLocale = locale;
     if (listEquals(projection, _publishedShortcuts)) return;
     _publishedShortcuts = projection;
     _failedShortcutProjections.clear();
@@ -117,12 +141,9 @@ class QuickActionsService {
       if (!listEquals(projection, _publishedShortcuts ?? const <(String, String)>[])) {
         return;
       }
-      // This call still owns publication. Keep the dedupe cache clear so any
-      // natural later update republishes...
-      _publishedShortcuts = null;
-      // ...and schedule a bounded retry in case quiet wiring never calls back.
-      // The retry must outlive the cache clearing above: it aborts only when a
-      // newer projection has taken over publication.
+      // This call still owns publication. Leave the dedupe cache in place so
+      // capture notifies do not each re-enter the platform channel, and
+      // schedule a bounded retry in case nothing else changes the shortcuts.
       _failedShortcutProjections.add(projection);
       _scheduleShortcutRetry(items, projection);
     });
@@ -136,9 +157,8 @@ class QuickActionsService {
     _shortcutRetries++;
     _shortcutRetryTimer = Timer(const Duration(seconds: 5), () {
       _shortcutRetryTimer = null;
-      // The failed publication cleared the dedupe cache, so compare against
-      // the retry-eligible set instead: abort only when a newer projection
-      // has published since (which clears the failed set).
+      // Abort once a newer projection has taken over publication. That path
+      // clears the failed set; an unchanged update leaves this retry armed.
       if (!_failedShortcutProjections.any((failed) => listEquals(failed, projection))) return;
       _quickActions.setShortcutItems(items).then((_) {
         // Success: restore the dedupe cache so unchanged later updates stay
@@ -202,10 +222,17 @@ class QuickActionsService {
 
   void _toggleMute(BuildContext context, {required bool mute}) {
     final captureProvider = Provider.of<CaptureProvider>(context, listen: false);
-    if (mute) {
-      captureProvider.pauseCapture();
-    } else {
-      captureProvider.resumeCapture();
-    }
+    final toggle = mute
+        ? captureProvider.pauseCapture(source: CaptureMuteSource.quickAction)
+        : captureProvider.resumeCapture(source: CaptureMuteSource.quickAction);
+    // The shortcut has no screen to report on; keep a failed pendant write out of the uncaught handler.
+    unawaited(toggle.catchError((Object error, StackTrace stack) {
+      Logger.debug('QuickActions: ${mute ? 'mute' : 'unmute'} failed: $error');
+      return (_reportNonFatal ?? PlatformManager.instance.crashReporter.reportNonFatal)(
+        error,
+        stack,
+        userAttributes: {'capture_mute_source': 'quick_action', 'capture_mute_action': mute ? 'mute' : 'unmute'},
+      );
+    }));
   }
 }

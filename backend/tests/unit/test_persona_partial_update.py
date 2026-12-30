@@ -19,10 +19,13 @@ patched — no HTTP client, no Firestore, no LLM.
 
 import asyncio
 import json
+from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 import routers.apps as apps_router
+from database.conversation_markers import ConversationMarkersUnavailable
 
 EXISTING = {
     'id': 'persona-1',
@@ -42,7 +45,7 @@ EXISTING = {
 @pytest.fixture
 def calls(monkeypatch):
     """Patch the write/LLM collaborators and record what they were asked to do."""
-    recorded = {'usernames': [], 'descriptions': 0, 'updates': []}
+    recorded: dict[str, Any] = {'usernames': [], 'descriptions': 0, 'updates': []}
 
     async def _run_blocking(executor, fn, *args):
         return fn(*args)
@@ -50,15 +53,20 @@ def calls(monkeypatch):
     def _save_username(username, uid):
         recorded['usernames'].append((username, uid))
 
-    def _generate_desc(uid, name):
+    def _generate_desc(uid, name, private_sources=None):
         recorded['descriptions'] += 1
         return f'generated for {name}'
 
     monkeypatch.setattr(apps_router, 'run_blocking', _run_blocking)
-    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda pid, uid: dict(EXISTING))
-    monkeypatch.setattr(apps_router, 'save_username', _save_username)
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda pid, uid, fresh=False: dict(EXISTING))
+    monkeypatch.setattr(apps_router, 'claim_username', _save_username)
     monkeypatch.setattr(apps_router, 'generate_persona_desc', _generate_desc)
-    monkeypatch.setattr(apps_router, 'update_app_in_db', lambda data: recorded['updates'].append(data))
+
+    def _save(persona_id, uid, edit, *, generated, **_):
+        recorded['updates'].append({**edit, **generated})
+        return {**EXISTING, **edit, **generated}
+
+    monkeypatch.setattr(apps_router, 'save_persona_edit', _save)
     monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda pid: None)
     monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
     return recorded
@@ -95,6 +103,15 @@ def test_a_changed_name_regenerates_the_description(calls):
 
     assert calls['descriptions'] == 1
     assert calls['updates'][0]['description'] == 'generated for Ada Lovelace'
+
+
+def test_an_edit_whose_conversations_cannot_be_read_generates_and_saves_nothing(calls, monkeypatch):
+    unread = AsyncMock(side_effect=ConversationMarkersUnavailable())
+    monkeypatch.setattr(apps_router, 'generate_persona_prompt', unread)
+    with pytest.raises(ConversationMarkersUnavailable):
+        _patch({'name': 'Ada Lovelace', 'connected_accounts': ['omi']})
+    unread.assert_awaited_once()
+    assert calls['descriptions'] == 0 and calls['updates'] == []
 
 
 def test_a_caller_supplied_description_is_not_overwritten(calls):
@@ -156,7 +173,9 @@ def test_an_explicit_null_connected_accounts_does_not_raise(calls):
 
 
 def test_a_persona_owned_by_someone_else_is_rejected(monkeypatch, calls):
-    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda pid, uid: {**EXISTING, 'uid': 'someone-else'})
+    monkeypatch.setattr(
+        apps_router, 'get_available_app_by_id', lambda pid, uid, fresh=False: {**EXISTING, 'uid': 'someone-else'}
+    )
 
     with pytest.raises(apps_router.HTTPException) as excinfo:
         _patch({'name': 'Ada Lovelace'})

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import math
+import os
 from typing import Literal, overload
 
 from config.policy.parts import PolicyPart, boolean, member, policy_environment, source_role
@@ -17,11 +18,21 @@ class ProjectionPolicy(PolicyPart):
     projection_timing: bool = False
 
 
+def projection_phase_sample_percent() -> int:
+    """Read live logging controls without changing persisted projection policy IDs."""
+    if os.environ.get('BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED', '').strip().lower() != 'true':
+        return 100
+    try:
+        percent = int(os.environ.get('BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT', '1'))
+    except ValueError:
+        return 100
+    return percent if 0 <= percent <= 100 else 100
+
+
 @dataclass(frozen=True)
 class SchedulerPolicy(PolicyPart):
     source_role: str = 'scheduler'
     head_priority: bool = False
-    shared_live: bool = False
     max_attempts: int = 5
 
     def __post_init__(self):
@@ -105,7 +116,6 @@ def resolve_stage_policy(uid: str, stage: str, *, flags=None, obligation=None) -
         return SchedulerPolicy(
             source_role=role,
             head_priority=boolean(env, 'BATCH_PIPELINE_HEAD_PRIORITY_ENABLED'),
-            shared_live=boolean(env, 'BATCH_PIPELINE_SHARED_LIVE_ENABLED', strip=False),
             max_attempts=attempts,
         )
     if stage == 'recovery':

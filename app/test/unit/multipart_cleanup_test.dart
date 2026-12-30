@@ -3,12 +3,17 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:http/http.dart' as http;
+import 'package:omi/backend/http/api/apps.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
+import '../support/crashlytics_recorder.dart';
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   final client = _FailingHttpClient();
 
   setUpAll(() {
@@ -20,9 +25,22 @@ void main() {
   setUp(() {
     client.beforeFailure = null;
     client.requests = 0;
+    client.error = const SocketException('Connection refused');
   });
 
   tearDownAll(() => HttpPoolManager.instance.dispose());
+
+  test('app re-enable reports one private-safe multipart failure and keeps the fallback', () async {
+    final recorder = await installCrashlyticsRecorder();
+    Env.overrideApiBaseUrl('https://upload.invalid/');
+    addTearDown(Env.clearApiBaseUrlOverrideForTesting);
+    client.error = http.ClientException('private-message', Uri.parse('https://upload.invalid/private-id'));
+    expect(await reEnableAppServer('private-id'), (false, ''));
+    await Future<void>.delayed(Duration.zero);
+    expect(client.requests, 1);
+    expect(recorder.recordErrors, hasLength(1));
+    expect(recorder.calls.map((call) => call.arguments).toString(), isNot(contains('private-')));
+  });
 
   test('handled multipart connection failure does not also escape to the zone', () async {
     final uncaught = await _captureUncaught(() async {
@@ -40,11 +58,18 @@ void main() {
     final file = _PendingFile();
     client.beforeFailure = file.started.future;
     var callerCompleted = false;
+    var headersBuilt = 0;
 
     final uncaught = await _captureUncaught(() async {
       final upload = makeMultipartApiCall(
         url: 'https://upload.invalid/audio',
         files: [file],
+        headersAtSend: () {
+          expect(file.lengthRead, isTrue);
+          expect(client.requests, 0);
+          headersBuilt++;
+          return {'X-Test-Send-Time': 'now'};
+        },
         onUploadProgress: (_, __, ___) {},
       );
       final handled = expectLater(
@@ -66,6 +91,7 @@ void main() {
     });
 
     expect(client.requests, 1);
+    expect(headersBuilt, 1);
     expect(callerCompleted, isTrue);
     expect(uncaught, isEmpty);
   });
@@ -107,12 +133,13 @@ class _HttpOverrides extends HttpOverrides {
 class _FailingHttpClient implements HttpClient {
   Future<void>? beforeFailure;
   int requests = 0;
+  late Object error;
 
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
     requests++;
     await beforeFailure;
-    throw const SocketException('Connection refused');
+    throw error;
   }
 
   @override
@@ -138,12 +165,16 @@ class _PendingFile implements File {
   final cancelling = Completer<void>();
   final allowCancellation = Completer<void>();
   bool cancelled = false;
+  bool lengthRead = false;
 
   @override
   String get path => '/synthetic/audio.bin';
 
   @override
-  Future<int> length() async => 1;
+  Future<int> length() async {
+    lengthRead = true;
+    return 1;
+  }
 
   @override
   Stream<List<int>> openRead([int? start, int? end]) {

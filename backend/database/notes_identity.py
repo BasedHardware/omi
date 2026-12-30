@@ -9,6 +9,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from database.people_generation import bump_people_generation
 from database.person_aliases import normalized_person_alias
 from utils.manual_speaker_assignments import apply_manual_assignments, manual_rejected_speakers
 
@@ -62,8 +63,8 @@ def identifier_retraction(person: dict, conversation_id: str) -> dict:
     }
 
 
-def stage_notes_identity(transaction, user_ref, write_data, existing, *, decode_segments, decode_receipt, encode):
-    """Read all referenced people before staging any writes. Return final segments.
+def plan_notes_identity(transaction, user_ref, write_data, existing, *, decode_segments, decode_receipt, encode):
+    """Read and plan the people changes without staging any writes.
 
     Catalog IDs are from this user's bounded notes context read; documents are
     re-read here so dismissals, rejections and concurrent manual edits win.
@@ -73,7 +74,7 @@ def stage_notes_identity(transaction, user_ref, write_data, existing, *, decode_
     if context is None:
         if write_data.get('status') == 'completed' and 'structured' in write_data:
             write_data.update(notes_screen_frame_count=0, notes_written_at=datetime.now(timezone.utc))
-        return None
+        return None, {}
     level = existing.get('data_protection_level') or write_data.get('data_protection_level') or 'standard'
     uid = user_ref.id
     conversation_id = write_data['id']
@@ -234,16 +235,38 @@ def stage_notes_identity(transaction, user_ref, write_data, existing, *, decode_
             speaker_match_source='notes_inferred',
         )
     segments = apply_manual_assignments(segments, receipt)
-    encoded = encode({'transcript_segments': segments}, uid, level)
-    write_data.update(encoded)
+    if 'transcript_segments' in write_data:
+        write_data.update(encode({'transcript_segments': segments}, uid, level))
     write_data['notes_screen_frame_count'] = context.get('frame_count', 0)
     write_data['notes_written_at'] = now
+    return segments, pending
+
+
+def stage_notes_people(transaction, user_ref, pending):
+    if not pending:
+        return
+    people_ref = user_ref.collection('people')
     for pid, (created, person) in pending.items():
         ref = people_ref.document(pid)
         if created:
             transaction.create(ref, person)
         else:
             transaction.update(ref, person)
+    # One generation bump covers every Person mutation in this atomic commit.
+    bump_people_generation(transaction, people_ref.document(next(iter(pending))))
+
+
+def stage_notes_identity(transaction, user_ref, write_data, existing, *, decode_segments, decode_receipt, encode):
+    segments, pending = plan_notes_identity(
+        transaction,
+        user_ref,
+        write_data,
+        existing,
+        decode_segments=decode_segments,
+        decode_receipt=decode_receipt,
+        encode=encode,
+    )
+    stage_notes_people(transaction, user_ref, pending)
     return segments
 
 

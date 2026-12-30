@@ -209,5 +209,12 @@ def test_staging_keeps_lake_bindings_on_the_same_services_as_prod():
             assert bindings['OBJECT_LAKE_KMS_KEY']['value'] == ''
             assert bindings['OBJECT_LAKE_WRITE_ENABLED']['value'] == 'false'
             assert bindings['OBJECT_LAKE_WRITE_PERCENT']['value'] == '0'
+        elif service == 'backend-sync-backfill':
+            # #26712 (SCA-5315) adopted backfill's live lake knobs at the values
+            # backend and backend-sync declare. Writes stay off and no lake
+            # location (bucket or KMS key) is ever bound there.
+            assert {'BUCKET_OBJECT_LAKE', 'OBJECT_LAKE_KMS_KEY'}.isdisjoint(bindings)
+            assert bindings['OBJECT_LAKE_WRITE_ENABLED']['value'] == 'false'
+            assert bindings['OBJECT_LAKE_WRITE_PERCENT']['value'] == '0'
         else:
             assert names.isdisjoint(bindings)

@@ -9,6 +9,7 @@ import ast
 import re
 from pathlib import Path
 
+from tests.support.lifecycle_ast import phase_metric_gauge_names
 from tests.support.lifecycle_state_table import STATES
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -84,35 +85,8 @@ def test_documented_metrics_exist_and_expiry_alert_uses_them():
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }
-    # PhaseMetrics builds names from a literal prefix and Gauge suffix. Derive
-    # both sides from source so a spelling change cannot pass on a doc mention.
-    factory = ast.parse((BACKEND / 'utils/lifecycle_metrics.py').read_text())
-    suffixes = {
-        node.args[0].right.value
-        for node in ast.walk(factory)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == 'Gauge'
-        and node.args
-        and isinstance(node.args[0], ast.BinOp)
-        and isinstance(node.args[0].op, ast.Add)
-        and isinstance(node.args[0].left, ast.Name)
-        and node.args[0].left.id == 'prefix'
-        and isinstance(node.args[0].right, ast.Constant)
-        and isinstance(node.args[0].right.value, str)
-    }
-    declared.update(
-        node.args[0].value + suffix
-        for tree in trees
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == 'PhaseMetrics'
-        and node.args
-        and isinstance(node.args[0], ast.Constant)
-        and isinstance(node.args[0].value, str)
-        for suffix in suffixes
-    )
+    for tree in trees:
+        declared.update(phase_metric_gauge_names(tree))
     assert metrics <= declared, f'Metrics absent from runtime source: {metrics - declared}'
     expiry = {
         'omi_batch_held_expired_total',

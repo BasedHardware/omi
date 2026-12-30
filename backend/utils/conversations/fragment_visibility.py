@@ -184,15 +184,24 @@ def held_for_notes(data: Mapping[str, Any], *, now: float | None = None) -> bool
     rows never qualify: a stale bridge field outlives a standalone run.
     The wait counts from the last content arrival and ends with the settling
     bound, so a lost obligation cannot keep a row processing.
+
+    Go Batch waits for quiet in its own store and records no hold or relevance
+    hint, so its own row qualifies while the summary it stamped is owed.
     """
     hold = data.get('sync_processing_hold')
     hold = hold if isinstance(hold, Mapping) else {}
     bridge = data.get('sync_bridge_pending')
     waiting = hold.get('held') is True or (isinstance(bridge, Mapping) and bool(bridge.get('target_id')))
+    waiting = waiting and data.get('sync_relevance') == 'keep'
+    go_waiting = (
+        bool(data.get('sync_batch_session_id'))
+        and data.get('sync_batch_session_id') == data.get('id')
+        and data.get('sync_relevance') is None
+        and data.get('summary_due_at') is not None
+    )
     if (
-        not waiting
+        not (waiting or go_waiting)
         or _value(data.get('status')) != 'completed'
-        or data.get('sync_relevance') != 'keep'
         or not data.get('has_content')
         or data.get('deleted')
         or data.get('sync_merged_into')
@@ -224,7 +233,7 @@ def is_settling_fragment(data: Mapping[str, Any], *, now: float | None = None, s
     as processing: a growing piece's ``finished_at`` keeps moving and would
     otherwise hide it for as long as the capture lasts.
     """
-    from config.episodes import home_hide_below_floor_rows_enabled
+    from config.home import home_hide_below_floor_rows_enabled
 
     if not home_hide_below_floor_rows_enabled():
         return False

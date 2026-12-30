@@ -65,7 +65,7 @@ final class UserMcpRuntimeRefreshTests: XCTestCase {
       "playwright", entry: ["url": "https://mcp.example.com", "auth": ["access_token": "t"]])
     XCTAssertEqual(posted.current, 2, "the OAuth token path writes the shared file and must notify too")
 
-    LocalMcpStore.removeServer(name: "playwright")
+    try LocalMcpStore.removeServer(name: "playwright")
     XCTAssertEqual(posted.current, 3, "a removal must notify so the runtime drops the server")
   }
 

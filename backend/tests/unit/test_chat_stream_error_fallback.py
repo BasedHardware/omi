@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database import voice_chat_wake
 from tests.unit import _chat_router_test_harness as harness
 from tests.unit._chat_router_test_harness import BACKEND_DIR
 
@@ -72,7 +73,7 @@ def _make_client():
     notifications.send_notification = MagicMock()
     notifications.send_notification_async = AsyncMock()
     notifications.send_client_displayed_notification = MagicMock()
-    notifications.send_client_displayed_notification_async = AsyncMock()
+    notifications.send_client_displayed_notification_async = AsyncMock(return_value=1)
 
     fallback_obs = _install('utils.observability.fallback')
     fallback_obs.record_fallback = MagicMock()
@@ -84,6 +85,8 @@ def _make_client():
     vad.VADProcessingError = type('VADProcessingError', (Exception,), {})
     vad.linear16_pcm_is_silent = MagicMock(return_value=False)
     vad.vad_is_empty_strict = MagicMock(return_value=False)
+    vad.linear16_speech_seconds = MagicMock(return_value=1.0)
+    vad.strict_speech_seconds = MagicMock(return_value=1.0)
 
     pre_recorded = _install('utils.stt.pre_recorded')
     pre_recorded.get_deepgram_model_for_language = MagicMock(return_value=('en', 'nova-2'))
@@ -100,10 +103,8 @@ def _make_client():
     # utils.retrieval.graph is imported by both utils.chat and routers.chat -- stub it
     # so tests can install per-scenario streaming behaviour.
     graph = _install('utils.retrieval.graph')
-    graph.execute_graph_chat = MagicMock()
     graph.execute_graph_chat_stream = MagicMock()
     graph.execute_chat_stream = MagicMock()
-    graph.execute_persona_chat_stream = MagicMock()
 
     chat_utils = harness.load_real_module('utils.chat', BACKEND_DIR / 'utils' / 'chat.py')
 
@@ -194,41 +195,15 @@ def test_v2_messages_normal_answer_still_emits_single_done_frame(chat_environmen
         _cleanup(saved)
 
 
-def test_rejected_chat_session_releases_turn_for_next_client(chat_environment, monkeypatch):
-    leases = {}
-
-    def acquire(uid, surface):
-        key = (uid, surface)
-        if key in leases:
-            return None
-        leases[key] = 'test-turn'
-        return leases[key]
-
-    def release(uid, surface, token):
-        assert leases[(uid, surface)] == token
-        del leases[(uid, surface)]
-
-    _exercise_chat_preparation_recovery(
-        chat_environment, monkeypatch, SimpleNamespace(acquire=acquire, release=release)
-    )
-
-
-def _exercise_chat_preparation_recovery(chat_environment, monkeypatch, store):
+def test_rejected_chat_session_allows_next_request(chat_environment, monkeypatch):
     client, _, _, chat_db, _ = chat_environment
     turn = sys.modules['utils.chat_turn']
-
-    def acquire(uid):
-        token = store.acquire(uid, 'app')
-        if token is None:
-            raise RuntimeError('App surface already has an active turn')
-        return store, token
 
     async def answer(*args, **kwargs):
         kwargs['callback_data']['answer'] = 'Recovered reply'
         yield None
 
     monkeypatch.setattr(turn, 'cohort_enabled', lambda uid: True)
-    monkeypatch.setattr(turn.app_awareness, 'acquire', acquire, raising=False)
     monkeypatch.setattr(turn, 'execute_chat_stream', answer)
 
     rejected = client.post(
@@ -247,10 +222,47 @@ def _exercise_chat_preparation_recovery(chat_environment, monkeypatch, store):
     assert reply['text'] == 'Recovered reply'
     ai_writes = [call.args[1] for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'ai']
     assert [message['id'] for message in ai_writes] == [reply['id']]
-    uid = chat_db.add_message.call_args.args[0]
-    next_token = store.acquire(uid, 'app')
-    assert next_token
-    store.release(uid, 'app', next_token)
+
+
+def test_app_awareness_setup_error_releases_charged_chat_quota(chat_environment, monkeypatch):
+    from datetime import datetime, timezone
+
+    client, _, _, chat_db, _ = chat_environment
+    turn = sys.modules['utils.chat_turn']
+    llm_usage_db = sys.modules['database.llm_usage']
+    released = []
+
+    async def unavailable_prepare(*args, **kwargs):
+        raise RuntimeError('Firestore unavailable')
+
+    chat_db.get_chat_session_by_id.return_value = {
+        'id': 'sess-1',
+        'created_at': datetime.now(timezone.utc),
+        'app_id': None,
+        'message_ids': [],
+        'file_ids': [],
+    }
+    monkeypatch.setattr(chat_db, 'add_files_to_chat_session', MagicMock(), raising=False)
+    monkeypatch.setattr(chat_db, 'add_message_to_chat_session', MagicMock(), raising=False)
+    monkeypatch.setattr(turn, 'cohort_enabled', lambda uid: True)
+    monkeypatch.setattr(turn.app_awareness, 'prepare', unavailable_prepare, raising=False)
+    monkeypatch.setattr(
+        llm_usage_db,
+        'release_chat_quota_question',
+        lambda uid, idempotency_key: released.append((uid, idempotency_key)),
+        raising=False,
+    )
+
+    with pytest.raises(RuntimeError, match='Firestore unavailable'):
+        client.post(
+            '/v2/messages',
+            params={'chat_session_id': 'sess-1'},
+            json={'text': 'Question'},
+            headers={'X-App-Platform': 'ios'},
+        )
+
+    assert len(released) == 1
+    assert released[0][1].startswith('v2_messages:')
 
 
 def _collect_voice_frames(chat_utils):
@@ -258,7 +270,7 @@ def _collect_voice_frames(chat_utils):
         return [
             chunk
             async for chunk in chat_utils.process_voice_message_segment_stream(
-                '/tmp/decoded.wav', 'test-uid', language='en'
+                '/tmp/decoded.wav', 'test-uid', language='en', register_answer=lambda *_: None
             )
         ]
 
@@ -292,6 +304,8 @@ def test_voice_stream_emits_fallback_done_frame_on_pipeline_error(chat_environme
         chat_utils.emit_stream_error_fallback = spy_emit
 
         frames = _collect_voice_frames(chat_utils)
+        human = next(call.args[1] for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'human')
+        sys.modules['database.voice_chat_wake'].publish_voice_message.assert_awaited_once_with('test-uid', human['id'])
 
         # Prove the error path actually ran -- a stale patch can never go green.
         assert stub_calls, 'failing_graph_stream was never called (binding was stale)'
@@ -311,6 +325,28 @@ def test_voice_stream_emits_fallback_done_frame_on_pipeline_error(chat_environme
         # Fail-open correctness degrade is recorded once, as a persisted degrade.
         chat_utils.record_fallback.assert_called_once()
         assert chat_utils.record_fallback.call_args.kwargs['outcome'] == 'degraded'
+    finally:
+        _cleanup(saved)
+
+
+def test_a_dead_redis_connection_does_not_fail_a_stored_voice_question(chat_environment, monkeypatch):
+    client, router_module, chat_utils, chat_db, saved = chat_environment
+    try:
+        closed = 'unable to perform operation on <TCPTransport closed=True 0x1>; the handler is closed'
+        redis = AsyncMock()
+        redis.xadd.side_effect = RuntimeError(closed)
+        monkeypatch.setattr(voice_chat_wake, 'get_async_redis_client', AsyncMock(return_value=redis))
+        monkeypatch.setattr(
+            sys.modules['database.voice_chat_wake'], 'publish_voice_message', voice_chat_wake.publish_voice_message
+        )
+
+        frames = _collect_voice_frames(chat_utils)
+
+        assert redis.xadd.await_count == 2
+        assert [frame.split(':')[0] for frame in frames if frame.startswith(('message:', 'done:'))] == [
+            'message',
+            'done',
+        ]
     finally:
         _cleanup(saved)
 
@@ -463,7 +499,7 @@ def test_v2_messages_keeps_typed_answer_when_persistence_fails(chat_environment)
 
         sys.modules['utils.chat_turn'].execute_chat_stream = timeout_stream
 
-        def add_message(uid, message_data):
+        def add_message(uid, message_data, **_):
             if message_data.get('sender') == 'ai':
                 raise RuntimeError('firestore down')
             return message_data
@@ -564,3 +600,201 @@ def chat_environment():
         yield environment
     finally:
         _cleanup(environment[-1])
+
+
+def test_voice_stream_binds_the_stored_voice_message_to_the_turn(chat_environment):
+    client, router_module, chat_utils, chat_db, saved = chat_environment
+    try:
+        seen = {}
+
+        async def answering_graph_stream(*args, **kwargs):
+            seen.update(kwargs)
+            kwargs['callback_data']['answer'] = 'ok'
+            yield None
+
+        chat_utils.execute_graph_chat_stream = answering_graph_stream
+
+        _collect_voice_frames(chat_utils)
+
+        human_writes = [
+            call.args[1] for call in chat_db.add_message.call_args_list if call.args[1].get('sender') == 'human'
+        ]
+        assert len(human_writes) == 1
+        assert seen['voice_message_id'] == human_writes[0]['id']
+        assert 'typed_message_id' not in seen
+    finally:
+        _cleanup(saved)
+
+
+def test_typed_stream_binds_the_stored_typed_message_to_the_turn(chat_environment):
+    client, router_module, chat_utils, chat_db, saved = chat_environment
+    try:
+        seen = {}
+
+        async def answering_stream(*args, **kwargs):
+            seen.update(kwargs)
+            kwargs['callback_data']['answer'] = 'ok'
+            yield None
+
+        sys.modules['utils.chat_turn'].execute_chat_stream = answering_stream
+
+        response = client.post(
+            '/v2/messages',
+            json={'text': 'Ask infrastructure to check the test Samsung', 'device_tools': ['search_contacts']},
+            headers={'X-App-Platform': 'ios'},
+        )
+
+        assert response.status_code == 200
+        human_writes = [
+            call.args[1] for call in chat_db.add_message.call_args_list if call.args[1].get('sender') == 'human'
+        ]
+        assert len(human_writes) == 1
+        assert seen['typed_message_id'] == human_writes[0]['id']
+        assert seen.get('voice_message_id') is None
+        assert seen['device_tool_names'] == {'search_contacts'}
+    finally:
+        _cleanup(saved)
+
+
+def _existing_session(chat_db, monkeypatch, order):
+    from datetime import datetime, timezone
+
+    session = {
+        'id': 'sess-1',
+        'created_at': datetime.now(timezone.utc),
+        'app_id': None,
+        'message_ids': [],
+        'file_ids': [],
+    }
+    chat_db.get_chat_session_by_id.return_value = session
+    chat_db.get_chat_session.return_value = session
+    monkeypatch.setattr(chat_db, 'add_files_to_chat_session', MagicMock(), raising=False)
+    monkeypatch.setattr(
+        chat_db,
+        'add_message_to_chat_session',
+        MagicMock(side_effect=lambda uid, session_id, message_id: order.append(('link', message_id))),
+        raising=False,
+    )
+
+
+def _answer_stream(text):
+    async def stream(*args, **kwargs):
+        kwargs['callback_data']['answer'] = text
+        yield None
+
+    return stream
+
+
+def test_v2_messages_persists_ai_message_before_linking_it_to_the_session(chat_environment, monkeypatch):
+    client, _, _, chat_db, _ = chat_environment
+    order = []
+    _existing_session(chat_db, monkeypatch, order)
+    chat_db.add_message.side_effect = lambda uid, data, **_: order.append(('persist', data['id'])) or data
+    monkeypatch.setattr(sys.modules['utils.chat_turn'], 'execute_chat_stream', _answer_stream('Linked reply'))
+
+    response = client.post(
+        '/v2/messages', params={'chat_session_id': 'sess-1'}, json={'text': 'Q'}, headers={'X-App-Platform': 'ios'}
+    )
+
+    reply = _decode_done_frame(response.text)
+    assert order.index(('persist', reply['id'])) < order.index(('link', reply['id']))
+
+
+def test_v2_messages_failed_ai_persist_leaves_no_dangling_session_id(chat_environment, monkeypatch):
+    client, _, _, chat_db, _ = chat_environment
+    order = []
+    _existing_session(chat_db, monkeypatch, order)
+
+    def add_message(uid, data, **_):
+        if data.get('sender') == 'ai':
+            raise RuntimeError('firestore down')
+        order.append(('persist', data['id']))
+        return data
+
+    chat_db.add_message.side_effect = add_message
+    monkeypatch.setattr(sys.modules['utils.chat_turn'], 'execute_chat_stream', _answer_stream('Unsaved reply'))
+
+    response = client.post(
+        '/v2/messages', params={'chat_session_id': 'sess-1'}, json={'text': 'Q'}, headers={'X-App-Platform': 'ios'}
+    )
+
+    reply = _decode_done_frame(response.text)
+    assert reply['text'] == 'Unsaved reply'
+    linked = [message_id for kind, message_id in order if kind == 'link']
+    persisted = {message_id for kind, message_id in order if kind == 'persist'}
+    assert set(linked) <= persisted
+
+
+def test_voice_stream_persists_ai_message_before_linking_it_to_the_session(chat_environment, monkeypatch):
+    _, _, chat_utils, chat_db, _ = chat_environment
+    order = []
+    _existing_session(chat_db, monkeypatch, order)
+    chat_db.add_message.side_effect = lambda uid, data, **_: order.append(('persist', data['id'])) or data
+    chat_utils.execute_graph_chat_stream = _answer_stream('Voice reply')
+
+    frames = _collect_voice_frames(chat_utils)
+
+    reply = _decode_done_frame(''.join(frames))
+    assert reply['text'] == 'Voice reply'
+    assert order.index(('persist', reply['id'])) < order.index(('link', reply['id']))
+
+
+def test_v2_messages_still_emits_done_when_app_awareness_record_fails(chat_environment, monkeypatch):
+    client, _, _, chat_db, _ = chat_environment
+    turn = sys.modules['utils.chat_turn']
+    _existing_session(chat_db, monkeypatch, [])
+
+    async def prepare(*args, **kwargs):
+        return None, MagicMock()
+
+    async def failing_record(*args, **kwargs):
+        raise RuntimeError('messaging store unavailable')
+
+    monkeypatch.setattr(turn, 'cohort_enabled', lambda uid: True)
+    monkeypatch.setattr(turn.app_awareness, 'prepare', prepare, raising=False)
+    monkeypatch.setattr(turn.app_awareness, 'record', failing_record, raising=False)
+    monkeypatch.setattr(turn, 'execute_chat_stream', _answer_stream('Recorded reply'))
+
+    response = client.post(
+        '/v2/messages', params={'chat_session_id': 'sess-1'}, json={'text': 'Q'}, headers={'X-App-Platform': 'ios'}
+    )
+
+    assert response.status_code == 200
+    assert response.text.count('done: ') == 1
+    assert _decode_done_frame(response.text)['text'] == 'Recorded reply'
+
+
+def test_v2_messages_still_streams_when_time_zone_sync_fails(chat_environment, monkeypatch):
+    client, _, _, _, _ = chat_environment
+    turn = sys.modules['utils.chat_turn']
+    seen = {}
+
+    def failing_sync(uid, time_zone):
+        raise RuntimeError('firestore down')
+
+    async def stream(*args, **kwargs):
+        seen['client_tz'] = kwargs.get('client_tz')
+        kwargs['callback_data']['answer'] = 'Zoned reply'
+        yield None
+
+    monkeypatch.setattr(turn.notification_db, 'sync_user_time_zone_from_client', failing_sync, raising=False)
+    monkeypatch.setattr(turn, 'execute_chat_stream', stream)
+
+    response = client.post(
+        '/v2/messages', json={'text': 'Q', 'time_zone': 'Europe/Berlin'}, headers={'X-App-Platform': 'ios'}
+    )
+
+    assert response.status_code == 200
+    assert _decode_done_frame(response.text)['text'] == 'Zoned reply'
+    assert seen == {'client_tz': None}
+
+
+def test_build_stream_error_reply_failed_persist_leaves_no_dangling_session_id(chat_environment):
+    _, _, chat_utils, chat_db, _ = chat_environment
+    chat_db.add_message.side_effect = RuntimeError('firestore down')
+    chat_db.add_message_to_chat_session = MagicMock()
+
+    with pytest.raises(RuntimeError, match='firestore down'):
+        chat_utils.build_stream_error_reply('test-uid', chat_session=SimpleNamespace(id='sess-1'))
+
+    chat_db.add_message_to_chat_session.assert_not_called()

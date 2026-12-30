@@ -28,6 +28,12 @@ enum OnDeviceReason {
 class OnDeviceProvenance {
   const OnDeviceProvenance({required this.summary, required this.reason, this.engine});
 
+  /// Whether a row's segments are the only record that the phone transcribed it: no provenance
+  /// map, and a segment stamped by the phone. A copy that drops them loses [fromConversation].
+  static bool needsTranscriptForProvenance(ServerConversation conversation) =>
+      conversation.onDeviceProvenance == null &&
+      conversation.transcriptSegments.any((s) => s.sttProvider?.startsWith('on_device:') == true);
+
   static OnDeviceProvenance? fromConversation(ServerConversation conversation) {
     final raw = conversation.onDeviceProvenance;
     final local = conversation.transcriptSegments.any((s) => s.sttProvider?.startsWith('on_device:') == true);

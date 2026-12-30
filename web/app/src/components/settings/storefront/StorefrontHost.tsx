@@ -1,15 +1,13 @@
 'use client';
 
+import { useCheckoutCode } from '@/components/settings/useCheckoutCode';
+import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
+
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
-import {
-  createCheckoutSession,
-  getCustomerPortal,
-  getStorefront,
-  upgradeSubscription,
-} from '@/lib/api';
+import { getCustomerPortal, getStorefront, upgradeSubscription } from '@/lib/api';
 import {
   budgetExhausted,
   showBudgetNudge,
@@ -22,6 +20,7 @@ import {
 import { PlanStorefrontGate } from '@/lib/planStorefrontGate';
 import {
   trackPaywallOpened,
+  trackCheckoutOpened,
   trackUpgradePlanSelected,
   trackUpgradeSucceeded,
 } from '@/lib/analytics/subscriptionFunnel';
@@ -82,6 +81,7 @@ async function purchase(
   source: string,
   livePlanId: string | null | undefined,
   onSubscriptionUpdate: () => void,
+  startCheckout: ReturnType<typeof useCheckoutCode>['startCheckout'],
 ): Promise<string | null> {
   const decision = storefrontCheckoutDecision(data, tier, price, livePlanId);
   if (decision === 'refuse' || price.id === null) return null;
@@ -96,9 +96,10 @@ async function purchase(
     }
     return result?.message || 'Couldn’t change your plan. Try again.';
   }
-  const result = await createCheckoutSession(price.id);
+  const result = await startCheckout(price.id);
   if (result?.url) {
-    window.open(result.url, '_blank');
+    if (!openCheckoutWindow(result.url)) return CHECKOUT_POPUP_BLOCKED;
+    trackCheckoutOpened(tier.planId, price.interval, source);
     const handleFocus = () => {
       onSubscriptionUpdate();
       window.removeEventListener('focus', handleFocus);
@@ -133,6 +134,7 @@ export function StorefrontPanel({
   const { data, loading, failed, reload } = useStorefront(source, trigger, true, initial);
   const [busyPriceId, setBusyPriceId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const checkout = useCheckoutCode(busyPriceId !== null);
   const opened = useRef(false);
   const [confirmation, setConfirmation] = useState<{
     tier: PlanStorefrontTier;
@@ -152,15 +154,25 @@ export function StorefrontPanel({
     if (!data || busyPriceId !== null) return;
     setBusyPriceId(price.id);
     setError(null);
+    let checkoutBlocked = false;
     try {
-      setError(
-        await purchase(data, tier, price, source, livePlanId, onSubscriptionUpdate),
+      const purchaseError = await purchase(
+        data,
+        tier,
+        price,
+        source,
+        livePlanId,
+        onSubscriptionUpdate,
+        checkout.startCheckout,
       );
+      setError(purchaseError);
+      checkoutBlocked = purchaseError === CHECKOUT_POPUP_BLOCKED;
     } catch {
       setError('Something went wrong. Try again.');
     } finally {
       setBusyPriceId(null);
-      void reload();
+      // Reloading unmounts the interval picker and would reset a blocked offer.
+      if (!checkoutBlocked) void reload();
     }
   };
 
@@ -184,6 +196,10 @@ export function StorefrontPanel({
 
   return (
     <>
+      {data?.showSubscriptionUi &&
+        !data.current?.priceId &&
+        !data.current?.legacy &&
+        data.tiers.length > 0 && <div className="mb-4">{checkout.field}</div>}
       <StorefrontPlans
         data={data}
         loading={loading}

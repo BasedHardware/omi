@@ -89,6 +89,10 @@ def _stub_admission_dependencies(monkeypatch):
     fake_redis_db = MagicMock()
     fake_redis_db.reserve_screen_frame_adjudication_attempt.return_value = None
     monkeypatch.setattr(screen_frames_mod, "redis_db", fake_redis_db)
+
+    fake_tombstones = MagicMock()
+    fake_tombstones.is_deleted.return_value = False
+    monkeypatch.setattr(screen_frames_mod, "conversation_tombstones", fake_tombstones)
     # The owner GET route drains cross-environment cleanup records in the background.
     monkeypatch.setattr(screen_frames_mod.screen_frame_store, "drain_screen_frame_cleanups", MagicMock(return_value=0))
 
@@ -265,6 +269,19 @@ class TestAuthenticatedScreenshotsRoute:
         assert result.revision == 3 and result.trusted_selection_fingerprint is None
         fake_enforcement.build_frame_set_response.assert_called_once_with(UID, CONVERSATION_ID)
 
+    def test_only_a_conversation_that_still_exists_has_screenshots(self, monkeypatch):
+        fake_enforcement = MagicMock()
+        monkeypatch.setattr(screen_frames_mod, "enforcement", fake_enforcement)
+        tombstones = screen_frames_mod.conversation_tombstones
+        tombstones.is_deleted.return_value = True
+        with pytest.raises(HTTPException) as gone:
+            screen_frames_mod.get_conversation_screenshots(CONVERSATION_ID, uid=UID)
+        tombstones.is_deleted.side_effect = RuntimeError("firestore unavailable")
+        with pytest.raises(HTTPException) as unchecked:
+            screen_frames_mod.get_conversation_screenshots(CONVERSATION_ID, uid=UID)
+        assert (gone.value.status_code, unchecked.value.status_code) == (404, 503)
+        fake_enforcement.build_frame_set_response.assert_not_called()
+
 
 class TestSharedScreenshotsRoute:
     def test_empty_when_conversation_id_unknown(self, monkeypatch):
@@ -337,6 +354,51 @@ class TestSharedScreenshotsRoute:
         # and serving any other uid's frames from an unauthenticated endpoint is the worst thing
         # it could do. Asserting the return value alone would not catch that.
         fake_enforcement.build_frame_set_response.assert_called_once_with(UID, CONVERSATION_ID)
+
+    def test_empty_when_deleted_conversation_is_still_shared(self, monkeypatch):
+        fake_redis_db = MagicMock()
+        fake_redis_db.get_conversation_uid.return_value = UID
+        monkeypatch.setattr(screen_frames_mod, "redis_db", fake_redis_db)
+        fake_conversations_db = MagicMock()
+        fake_conversations_db.get_conversation.return_value = _conversation(
+            visibility=ConversationVisibility.shared.value, screenshot_sharing_enabled=True
+        )
+        fake_conversations_db.is_soft_deleted.return_value = False
+        fake_conversations_db.get_conversation_screenshot_sharing_enabled.return_value = True
+        monkeypatch.setattr(screen_frames_mod, "conversations_db", fake_conversations_db)
+        monkeypatch.setattr(screen_frames_mod, "screen_frames_db", fake_conversations_db)
+        screen_frames_mod.conversation_tombstones.is_deleted.return_value = True
+        fake_enforcement = MagicMock()
+        monkeypatch.setattr(screen_frames_mod, "enforcement", fake_enforcement)
+
+        result = screen_frames_mod.get_shared_conversation_screenshots(CONVERSATION_ID)
+        assert result == screen_frames_mod.EMPTY_FRAME_SET
+        screen_frames_mod.conversation_tombstones.is_deleted.assert_called_once_with(UID, CONVERSATION_ID)
+        fake_enforcement.build_frame_set_response.assert_not_called()
+
+    def test_tombstone_read_failure_fails_closed(self, monkeypatch):
+        fake_redis_db = MagicMock()
+        fake_redis_db.get_conversation_uid.return_value = UID
+        monkeypatch.setattr(screen_frames_mod, "redis_db", fake_redis_db)
+        fake_conversations_db = MagicMock()
+        fake_conversations_db.get_conversation.return_value = _conversation(
+            visibility=ConversationVisibility.shared.value, screenshot_sharing_enabled=True
+        )
+        fake_conversations_db.is_soft_deleted.return_value = False
+        fake_conversations_db.get_conversation_screenshot_sharing_enabled.return_value = True
+        monkeypatch.setattr(screen_frames_mod, "conversations_db", fake_conversations_db)
+        monkeypatch.setattr(screen_frames_mod, "screen_frames_db", fake_conversations_db)
+        fake_users_db = MagicMock()
+        fake_users_db.get_meeting_note_screenshots_enabled.return_value = True
+        monkeypatch.setattr(screen_frames_mod, "users_db", fake_users_db)
+        screen_frames_mod.conversation_tombstones.is_deleted.side_effect = RuntimeError("firestore unavailable")
+        fake_enforcement = MagicMock()
+        monkeypatch.setattr(screen_frames_mod, "enforcement", fake_enforcement)
+
+        with pytest.raises(HTTPException) as exc_info:
+            screen_frames_mod.get_shared_conversation_screenshots(CONVERSATION_ID)
+        assert exc_info.value.status_code == 503
+        fake_enforcement.build_frame_set_response.assert_not_called()
 
     def test_empty_when_account_setting_off_even_if_publicly_shared(self, monkeypatch):
         """Contract §9 on the public route too: the owner turning the account gate off
@@ -662,8 +724,8 @@ def _ordered_pass(deps, monkeypatch, *, build):
     fake_conversations_db, _fake_users_db, _fake_redis_db = deps
     fake_conversations_db.get_conversation.return_value = _live_meeting(ConversationStatus.in_progress.value)
     order = []
-    fake_conversations_db.mark_conversation_screen_frames_adjudicated.side_effect = lambda *a, **k: order.append(
-        "stamp"
+    fake_conversations_db.mark_conversation_screen_frames_adjudicated.side_effect = lambda *a, **k: (
+        order.append("stamp") or datetime(2026, 1, 1, tzinfo=timezone.utc)
     )
 
     def persist(*_args):
@@ -709,3 +771,18 @@ def test_a_response_failure_after_persistence_still_leaves_the_pass_marked(_stub
         screen_frames_mod.adjudicate_screen_frames(_request(candidates=[]), background_tasks=BackgroundTasks(), uid=UID)
 
     assert order == ["persist", "stamp", "respond"]
+
+
+def test_a_conversation_deleted_during_the_pass_is_not_marked_or_answered(_stub_admission_dependencies, monkeypatch):
+    """The marker write refuses a deleted parent; the route must not answer as if the pass landed."""
+    order = _ordered_pass(_stub_admission_dependencies, monkeypatch, build=lambda: screen_frames_mod.EMPTY_FRAME_SET)
+    fake_conversations_db = _stub_admission_dependencies[0]
+    fake_conversations_db.mark_conversation_screen_frames_adjudicated.side_effect = lambda *a, **k: (
+        order.append("stamp") or None
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        screen_frames_mod.adjudicate_screen_frames(_request(candidates=[]), background_tasks=BackgroundTasks(), uid=UID)
+
+    assert exc_info.value.status_code == 404
+    assert order == ["persist", "stamp"]

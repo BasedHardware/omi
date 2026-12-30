@@ -19,6 +19,7 @@ export const SCOPES = [
   "finance:write",
   "users:read",
   "users:write",
+  "users:content:read",
   "apps:read",
   "apps:write",
   "content:read",
@@ -26,6 +27,8 @@ export const SCOPES = [
   "partners:read",
   "partners:write",
   "dev:agent",
+  "ops:read",
+  "ops:write",
   "team:read",
   "team:invite",
   "team:manage",
@@ -38,9 +41,11 @@ export const SCOPE_LABELS: Record<Scope, string> = {
   "analytics:share": "Create and revoke TV wall links",
   "finance:read": "Revenue, subscriptions, payouts, affiliates",
   "finance:write": "Affiliate payout actions",
-  "users:read": "User support data (fair use, feedback, notification history)",
+  "users:read": "User support data (fair use, feedback, CSAT comments)",
   "users:write":
     "Change user state (fair-use resets, regenerate notifications)",
+  "users:content:read":
+    "User conversation content (notification context, Chat Lab message sampling)",
   "apps:read": "App store listings and review queue",
   "apps:write": "Approve, edit and feature apps",
   "content:read": "Announcements, prompts, CSAT, releases, Chat Lab",
@@ -48,6 +53,8 @@ export const SCOPE_LABELS: Record<Scope, string> = {
   "partners:read": "Distributors and organizations",
   "partners:write": "Edit distributors and organizations",
   "dev:agent": "Run the dashboard coding agent",
+  "ops:read": "Scheduled jobs on the office machines and their run history",
+  "ops:write": "Switch scheduled jobs on or off",
   "team:read": "See the admin roster, proposals and audit log",
   "team:invite": "Add people with a role no broader than your own",
   "team:manage": "Change roles, remove people, approve agent proposals",
@@ -192,6 +199,9 @@ export function accessFor(
   const scopes = new Set<Scope>(ROLES[raw].scopes);
   for (const scope of overrides.grant ?? []) scopes.add(scope);
   for (const scope of overrides.deny ?? []) scopes.delete(scope);
+  // Conversation content is a sub-scope of user data: denying users:read
+  // also denies it, and a grant cannot hand it out on its own.
+  if (!scopes.has("users:read")) scopes.delete("users:content:read");
   return {
     kind: "role",
     role: raw,
@@ -267,7 +277,7 @@ export const PAGE_SCOPES: { prefix: string; scope: Scope; write?: Scope }[] = [
     write: "users:write",
   },
   { prefix: "/dashboard/fair-use", scope: "users:read", write: "users:write" },
-  { prefix: "/dashboard/feedback", scope: "users:read", write: "users:write" },
+  { prefix: "/dashboard/ops", scope: "ops:read", write: "ops:write" },
   { prefix: "/dashboard", scope: "analytics:read" },
 ];
 

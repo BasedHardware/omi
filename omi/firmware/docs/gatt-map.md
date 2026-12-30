@@ -26,10 +26,10 @@ change; discover by UUID.
 | Features `19B10020` | Bitmask `21` |
 | Time sync `19B10030` | Write `31`; read `32` |
 | Storage `30295780-4301-EABD-2904-2849ADFEAE43` | `30295781`, CCC; `30295782`, CCC (same suffix) |
-| Diagnostics `19B10040` | Device telemetry `41`; recovery state `42`; both read-only, no CCC |
+| Diagnostics `19B10040` | Device telemetry `41`; recovery state `42`; loader identity `43`; all read-only, no CCC |
 
 Append-only telemetry remains at `19B10041` (25-byte base plus the optional
-battery and connection tails described below), including its coherent
+battery, connection and temperature tails described below), including its coherent
 per-connection long-read cache and single-ATT-bearer requirement. A new offset-zero
 read refreshes that snapshot. The safe-mode release also claimed `41` for an
 incompatible 16-byte format. This candidate moves that recovery prefix to
@@ -38,19 +38,21 @@ for 3.0.22 must discover `42` on 3.0.23; never decode `41` as recovery state.
 
 ## SAFE subset
 
-SAFE registers only `19B10040` with recovery characteristic `19B10042`, plus
+SAFE registers only `19B10040` with recovery characteristic `19B10042` and loader identity `19B10043`, plus
 Zephyr's static services (DIS, SMP, configured BAS). Device telemetry `41` and all
 other application services, capture callbacks and workers are absent. A minimal
 connection callback invalidates only the recovery read cache. This avoids normal
-telemetry claiming initialized capture/battery/storage state. SAFE uses the default
-`CONFIG_BT_DEVICE_NAME`, without loading application settings, identities or bonds;
-normal mode retains the persisted name in the scan response. Both advertise the
-existing audio-service UUID, which alone does not establish capture availability.
+telemetry claiming initialized capture/battery/storage state. SAFE advertises the
+hardware-derived default `Omi XXXX` and publishes the full hardware ID in DIS.
+It skips loading application settings, identities and bonds. Normal mode uses
+the same default when no persisted name is present. Both advertise the existing
+audio-service UUID, which alone does not establish capture availability.
 
 ## Device telemetry (`19B10041`)
 
 Append-only version 1, little endian: 25-byte base, optional battery tail through
-byte 29, and connection tail through byte 37 (38 bytes total). Readers accept the
+byte 29, connection tail through byte 37, temperature tail through byte 43,
+and controller TX power through byte 44 (45 bytes total). Readers accept the
 base and ignore trailing fields they do not understand. Normal offset reads use a
 per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 
@@ -60,7 +62,7 @@ per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 | 1 | 4 | Zephyr reset-cause flags, captured before early raw-register clearing |
 | 5 | 4 | Uptime seconds |
 | 9 | 2 | Uncorrected battery ADC millivolts; `0xffff` unavailable |
-| 11 | 1 | Charging state; `0xff` unavailable |
+| 11 | 1 | Active charger output (/CHG low = 1); `0xff` unavailable |
 | 12 | 1 | Reserved zero |
 | 13 | 4 | Microphone overrun count |
 | 17 | 4 | BLE TX drop count |
@@ -73,6 +75,33 @@ per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 | 34 | 2 | Negotiated supervision timeout, 10 ms units; `0xffff` unavailable |
 | 36 | 1 | TX PHY: 1 = 1M, 2 = 2M, 4 = Coded; `0xff` unavailable |
 | 37 | 1 | RX PHY, same encoding as TX |
+| 38 | 2 | IMU die temperature, signed LE16 in 0.1 °C, unavailable `0x8000` |
+| 40 | 2 | Maximum valid IMU die temperature this boot, same encoding |
+| 42 | 1 | nRF5340 die temperature, signed int8 in °C, unavailable `0x80` |
+| 43 | 1 | Maximum valid nRF5340 die temperature this boot, same encoding |
+| 44 | 1 | Current connection TX power, signed int8 dBm from cpunet, unavailable `0x80` |
+
+Read byte 44 only at length ≥45. The background sampler polls HCI Read
+Transmit Power Level every 10 s. Reconnect clears the sample. This is the
+controller level, without antenna or enclosure losses.
+
+Decode the temperature tail only with at least 44 bytes. All four fields use
+two's complement. Normal mode samples after transport startup and then roughly
+every 10 seconds, independent of connections and reads. Until the first valid
+sample each field is unavailable. A failed conversion or unsupported controller
+command clears only that sensor's current reading. Each maximum persists across
+disconnects and resets on reboot. Peaks between samples can be missed.
+
+With both motion sensors normally off, the LSM6DS3TR-C requires a brief
+accelerometer conversion window ([ST AN5130, p. 96](https://www.st.com/resource/en/application_note/dm00472670-lsm6ds3trc-alwayson-3d-accelerometer-and-3d-gyroscope-stmicroelectronics.pdf#page=96)).
+The nRF5340 reading uses the optional controller command `0xfc0b`. Neither
+reading measures shell, battery or dock temperature. These are uncalibrated
+diagnostics only and trigger no thermal action.
+
+The Settings charging byte and diagnostic charging byte report the active charger
+pin. A powered dock can read 0 after termination. BAS can then report 100 once
+VIN, released /CHG and near-regulation cell voltage agree. The critical cutoff
+and diagnostic mV use measured terminal voltage before display compensation.
 
 Reset cause defaults to `0xffffffff` if unavailable. Counters start at zero.
 The current firmware leaves bytes 25–29 unavailable, preserving their existing
@@ -196,3 +225,52 @@ shutdown, not completed shutdown.
 `06` belong to image characteristics. The app also uses `19B10010`–`12` for
 omiGlass OTA; do not reuse image slots on CV1. Future additions must allocate a
 free UUID here and append attributes after existing members.
+
+## Installed bootloader identity (`19B10043`, candidate)
+
+Read-only characteristic appended to diagnostics service `19B10040` in NORMAL
+and SAFE. Fixed 44-byte value, immutable for the current boot, prepared before
+BLE registration; ATT offsets do not initiate flash reads or reset the device.
+No write command, caller-selected range or raw-memory export exists.
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 0 | 1 | Schema 1 |
+| 1 | 1 | Status: 0 unsupported, 1 measured, 2 unsafe/unreadable, 3 read/hash error, 4 not ready |
+| 2 | 1 | Algorithm 1 = SHA-256 |
+| 3 | 1 | Reserved zero |
+| 4 | 4 | LE start address, exactly zero |
+| 8 | 4 | LE byte length, exactly 65536 |
+| 12 | 32 | Digest of actual installed bytes, all zero unless status 1 |
+
+The nRF5340 APP adapter first requires every covered SPU region to permit reads,
+be locked and disallow writes. Unsupported targets return status 0. No protection
+register is changed. Failure is unknown eligibility, not proof of a bad loader.
+Clients must validate schema, algorithm, reserved byte, range and status before
+using a digest, bind it to the same device, and compare full digests against the
+release policy. This is diagnostic self-report, not cryptographic attestation.
+It identifies devices that can install this firmware; it cannot reach or rescue
+unchanged stock-.21-loader devices blocked from OTA. Application version strings,
+SMP bootloader mode and application slot hashes remain different concepts.
+
+Target build and physical read-permission/hash comparison remain required before
+this candidate is considered jig-ready. Approved-loader hashes and qualification
+policy remain in `../bootloader/cv1-bootloader-policy.json`.
+
+
+## Button end checkpoint (`23BA7925`)
+
+Reads and ordinary gesture notifications contain two little-endian int32 words.
+A double-tap notification starts with the original words (2, 0) and appends a
+little-endian uint32. Its value is 0x10000 OR the 16-bit packet index of the
+last fragment of the Opus frame being captured at recognition. Zero means
+there is no usable live marker (including mute, no audio subscription, or a
+dropped target frame). Older firmware sends eight bytes for double tap.
+
+CV1 captures 320 stereo samples per channel in each DMA block. The PDM STARTED
+interrupt identifies the active block even when completed blocks await the mic
+thread. Its ordinal follows the mono frame through the PCM and encoded queues.
+The sender resolves the index after successful submission, including across
+16-bit wrap. A stalled frame falls back to zero after two seconds. A transient
+notification failure retries the same payload on the original connection up
+to three times at 100-ms intervals.

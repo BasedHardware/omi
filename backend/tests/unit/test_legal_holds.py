@@ -452,6 +452,21 @@ def test_finish_refuses_different_kind_fresh_owner():
 
 
 @pytest.mark.parametrize("outcome", ["failed", "completed"])
+def test_finish_cannot_release_account_deletion_with_unresolved_remote_erase(outcome):
+    now = legal_holds.datetime.now(legal_holds.timezone.utc)
+    path = "legal_hold_deletion_gates/uid1"
+    original = {**_gate(kind="account_deletion"), "remote_inflight": True, "remote_target": "go_queue_erase"}
+    client = _FakeClient({path: original})
+
+    with pytest.raises(legal_holds.LegalHoldAuthorityUnavailable, match="remote outcome is unresolved"):
+        legal_holds._finish_destructive_operation_transaction.to_wrap(
+            client.transaction(), client, "uid1", "account_deletion", "token-1", outcome, now
+        )
+
+    assert client.docs[path] == original
+
+
+@pytest.mark.parametrize("outcome", ["failed", "completed"])
 def test_finish_same_outcome_is_idempotent_but_opposite_outcome_fails(outcome):
     now = legal_holds.datetime.now(legal_holds.timezone.utc)
     original = _gate(state=outcome)
@@ -633,3 +648,54 @@ def test_gate_owner_exemption_ends_after_peer_takeover_and_never_skips_account_d
         with legal_holds.destructive_operation_gate("uid1", firestore_client=client):
             with legal_holds.external_write_fence("uid1", firestore_client=client):
                 raise AssertionError("account deletion still blocks the gate owner")
+
+
+def _erase_gate(expires_in, **changes):
+    now = legal_holds.datetime.now(legal_holds.timezone.utc)
+    return {
+        **_gate(kind="go_session_erase"),
+        "expires_at": now + timedelta(seconds=expires_in),
+        **changes,
+    }
+
+
+def _place(client, active=True):
+    now = legal_holds.datetime.now(legal_holds.timezone.utc)
+    legal_holds._place_legal_hold_transaction.to_wrap(client.transaction(), client, "uid1", "admin", active, now)
+
+
+def test_live_session_erase_gate_rejects_only_a_new_hold():
+    client = _FakeClient({"go_session_erase_gates/uid1": _erase_gate(15)})
+
+    with pytest.raises(legal_holds.DestructiveOperationInProgress, match="try again in a minute"):
+        _place(client)
+    assert "legal_holds/uid1" not in client.docs
+
+    _place(client, active=False)
+    legal_holds._acquire_destructive_operation_transaction.to_wrap(
+        client.transaction(),
+        client,
+        "uid1",
+        "explicit_memory_deletion",
+        "token-1",
+        legal_holds.datetime.now(legal_holds.timezone.utc),
+    )
+
+
+@pytest.mark.parametrize(
+    "gate",
+    [
+        _erase_gate(-1),
+        _erase_gate(3600),
+        _erase_gate(15, state="completed"),
+        _erase_gate(15, expires_at=None),
+        _erase_gate(15, expires_at="soon"),
+        {},
+    ],
+)
+def test_expired_or_malformed_session_erase_gate_never_blocks_a_hold(gate):
+    client = _FakeClient({"go_session_erase_gates/uid1": gate})
+
+    _place(client)
+
+    assert client.docs["legal_holds/uid1"]["active"] is True

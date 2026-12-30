@@ -6,13 +6,25 @@ from pydantic import BaseModel, Field
 from utils.sync.lanes import SyncLane
 
 
+class FrameProcessingRange(BaseModel):
+    capture_root: str
+    clock_epoch: int
+    start: int
+    end: int
+    status: Literal['text', 'empty']
+
+
 class SyncLocalFilesResultResponse(BaseModel):
+    reason_code: str | None = None
+    audio_disposition: str | None = None
     new_memories: list[str] = Field(default_factory=list)
     updated_memories: list[str] = Field(default_factory=list)
     failed_segments: int = 0
     total_segments: int = 0
     errors: list[str] = Field(default_factory=list)
     held_audio: bool | None = None
+    speech_detected_no_text: bool | None = None
+    frame_outcomes_v1: list[FrameProcessingRange] | None = None
 
 
 class SyncJobStartResponse(BaseModel):
@@ -25,6 +37,7 @@ class SyncJobStartResponse(BaseModel):
 
 
 class SyncJobStatusResponse(BaseModel):
+    audio_disposition: str | None = None
     job_id: str
     status: str
     total_files: int = 0
@@ -74,3 +87,17 @@ class SyncCaptureEndResponse(BaseModel):
 
 class SyncUploadHoldReleaseResponse(BaseModel):
     accepted: bool
+
+
+class SyncJobCancelResponse(BaseModel):
+    """Owner deletion of an uploaded recording's server job (``DELETE /v2/sync-local-files/{job_id}``).
+
+    ``cancelled``: nothing will transcribe; ``erasure`` says whether every server copy is gone yet
+    (``pending`` is resumed by calling again). ``already_processed``: a transcript exists; delete those
+    conversations instead. ``not_found``: nothing on the server for this owner and handle.
+    """
+
+    job_id: str
+    outcome: Literal['cancelled', 'already_processed', 'not_found']
+    erasure: Literal['complete', 'pending'] | None = None
+    conversation_ids: list[str] = Field(default_factory=list)

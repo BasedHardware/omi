@@ -134,7 +134,10 @@ def _replay(recommendations, config):
 
 
 def test_max_of_two_dominates_ready_only_and_never_starves_below_capacity_ceiling():
-    config = _replay_config()
+    # Pin the floor at 6 to exercise signal starvation in the 1 Nov window.
+    # At a floor of 12 the ready-only replay also covers demand. Use the chart's
+    # ceiling and check that the combined signals cover demand within that capacity.
+    config = dict(_replay_config(), min_replicas=6)
     epochs, actual, chain, pool = _load_series()
 
     def ready_only_rec(t):
@@ -182,3 +185,19 @@ def test_max_of_two_dominates_ready_only_and_never_starves_below_capacity_ceilin
         t for t, replicas in ready_only if replicas * CHAIN_CEILING_PER_WORKER < (_interp(chain, t) or 0)
     ]
     assert ready_only_starved
+
+
+def test_shadow_replay_separates_parked_stock_from_peak_chain_and_unknown_sample():
+    config = dict(_replay_config(), min_replicas=6, max_replicas=24)
+
+    def demand(ready, chain):
+        return max(
+            _recommendation(ready, config['ready_target'], config),
+            _recommendation(chain, config['chain_target'], config),
+        )
+
+    assert demand(11_000, 2) == 24
+    assert demand(41, 2) == 6
+    assert demand(41, 13.4) == 24
+    assert demand(41 * 15, 2) == 15
+    assert _recommendation(None, config['ready_target'], config) is None

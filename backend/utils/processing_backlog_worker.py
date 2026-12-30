@@ -13,13 +13,17 @@ from google.cloud import firestore
 from database import processing_backlog as store, conversations as conversations_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from models.conversation import Conversation
+from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils import backlog_release, funded_processing
 from utils.processing_backlog import choose, is_active, rolls
+from utils.conversations import speaker_budget
 from utils.conversations.process_conversation import process_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.v3 import Conflict as V3Conflict
 from utils.executors import db_executor, postprocess_executor, storage_executor, run_blocking
 from utils.sync import cap_hold, cap_hold_recovery, cap_hold_reservations, cap_work_budget
-from config.backlog_release import enabled as release_enabled
+from utils.workers.retry import firestore_retry_reason
+from config.backlog_release import enabled as release_enabled, upgrade_release_rolls
 from config.rate_card import recording_units_per_hour
 from config.stt_cap_dispatch import hold_lane, recovery_admission_enabled, recovery_cohort_admits
 from utils.observability.held_content import record_backlog_choice, record_recovery_skipped, record_release
@@ -27,12 +31,68 @@ from utils.observability.reasons import BacklogChoiceOutcome, HeldRecoverySkipOu
 
 logger = logging.getLogger(__name__)
 PAGE = 10
+# Every held file is refused the same way while intake is closed to the owner, so the release asks again
+# after 10 minutes, doubling to 6 hours.
+INTAKE_WAIT_SECONDS = 600
+INTAKE_WAIT_MAX_SECONDS = 6 * 3600
 
 
 class AttemptOutcome(Enum):
     COMPLETE = 'complete'
     DEFERRED = 'deferred'
+    SKIPPED = 'skipped'
+    WAITING = 'waiting'
     RETRY = 'retry'
+
+
+def _skip_refund_updates(job: dict[str, Any], item: dict[str, Any], *, now: float | None = None) -> dict[str, Any]:
+    """Clear a never-admitted reservation and restore its reserved choice and daily units atomically."""
+    updates: dict[str, Any] = {'reserved': {}}
+    units = item.get('units')
+    if isinstance(units, bool) or not isinstance(units, (int, float)) or not math.isfinite(units) or units <= 0:
+        return updates
+    priority_units = item.get('priority_units')
+    if priority_units:
+        updates['release_priority_units'] = float(job.get('release_priority_units') or 0) + priority_units
+    remaining = job.get('remaining')
+    if (
+        remaining is not None
+        and not isinstance(remaining, bool)
+        and isinstance(remaining, (int, float))
+        and math.isfinite(remaining)
+    ):
+        updates['remaining'] = remaining + units
+    if job.get('automatic'):
+        today = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc).strftime('%Y-%m-%d')
+        if job.get('release_day') == today:
+            day_units = job.get('release_day_units')
+            if not isinstance(day_units, bool) and isinstance(day_units, (int, float)) and math.isfinite(day_units):
+                updates['release_day_units'] = max(0.0, day_units - units)
+    return updates
+
+
+def _intake_wait(job: dict[str, Any]) -> dict[str, Any]:
+    count = int((job.get('intake_wait') or {}).get('count') or 0) + 1
+    pause = min(INTAKE_WAIT_MAX_SECONDS, INTAKE_WAIT_SECONDS * 2 ** min(count - 1, 10))
+    return {'count': count, 'until': time.time() + pause}
+
+
+def _intake_wait_updates(job: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+    """Put a refused hold back as the release's next one and pause before asking intake again."""
+    updates = {**_skip_refund_updates(job, item), 'intake_wait': _intake_wait(job)}
+    if job.get('cursor_audio'):
+        # Pages run newest first, then by descending name: this name sorts just before the hold's own.
+        # No cursor means the month rolled: the next page starts from the newest hold, this one included.
+        updates['cursor_audio'] = {'at': item['at'], 'id': item['id'] + '0'}
+    return updates
+
+
+async def _intake_closed(uid: str, item: dict[str, Any]) -> bool:
+    if item['kind'] != 'audio' or item.get('legacy_started'):
+        return False
+    from utils.batch_pipeline import cap_hold_admission
+
+    return await cap_hold_admission.intake_closed(uid)
 
 
 def _cursor_problem(cursor) -> str | None:
@@ -131,14 +191,23 @@ def _process_text(uid, identity) -> AttemptOutcome:
     if not row.get('processing_deferred'):
         store.remove(uid, identity)
         return AttemptOutcome.COMPLETE
+    if not python_owns_finalization(row):
+        return AttemptOutcome.DEFERRED
     lease = store.claim_item(uid, identity)
     if lease is None:
         return AttemptOutcome.RETRY
     try:
-        result = process_conversation(
-            uid, row.get('language') or 'en', Conversation(**row), trigger=ProcessingTrigger.BACKLOG_CHOICE
-        )
+        with speaker_budget.path('backlog'):
+            result = process_conversation(
+                uid, row.get('language') or 'en', Conversation(**row), trigger=ProcessingTrigger.BACKLOG_CHOICE
+            )
         return AttemptOutcome.DEFERRED if result.processing_deferred else AttemptOutcome.COMPLETE
+    except FinalizationOwnedElsewhere:
+        return AttemptOutcome.DEFERRED
+    except V3Conflict as error:
+        if str(error) != 'account_deletion':
+            raise
+        return AttemptOutcome.RETRY
     finally:
         store.release_item(uid, identity, lease)
 
@@ -190,25 +259,55 @@ async def _process(uid, item) -> AttemptOutcome:
         # never takes the legacy route. The hold stays held for a manual choice.
         record_release('legacy_started')
         return AttemptOutcome.DEFERRED
-    recovered = await cap_hold_recovery.recover_selected(uid, snap)
+    try:
+        recovered = await cap_hold_recovery.recover_selected(uid, snap)
+    except cap_hold_recovery.HeldAdmissionDeferred as error:
+        if error.reason == 'waiting':
+            return AttemptOutcome.WAITING
+        logger.warning(
+            'event=processing_backlog outcome=hold_skipped uid=%s hold_id=%s reason=%s',
+            uid,
+            item['id'],
+            error.reason,
+        )
+        return AttemptOutcome.SKIPPED
     return AttemptOutcome.COMPLETE if recovered else AttemptOutcome.RETRY
 
 
 async def _roll(uid: str, job: dict) -> dict:
     """An Unlimited owner's earlier-month tap continues on its own; anything else stays parked."""
     current = await run_blocking(db_executor, funded_processing.allowance, uid)
-    if not current.managed or not rolls(job, funded_processing.capacity(current)[0]):
+    remaining = funded_processing.capacity(current)[0]
+    if not current.managed or not rolls(job, remaining):
         return job
     rolled = await run_blocking(
-        db_executor, partial(store.roll, uid, period=funded_processing.period_id(), cutoff=time.time())
+        db_executor,
+        partial(
+            store.roll,
+            uid,
+            period=funded_processing.period_id(),
+            cutoff=time.time(),
+            unlimited=remaining is None,
+            upgrade_releases=upgrade_release_rolls(),
+        ),
     )
     return rolled or job
 
 
 async def run(
-    uid: str, *, continuation: bool = False, max_items: int = PAGE, time_budget: float | None = None
+    uid: str,
+    *,
+    continuation: bool = False,
+    max_items: int = PAGE,
+    time_budget: float | None = None,
+    observe: Any = None,
 ) -> bool | None:
-    """True permits another round; false/None parks a blocked or inactive owner."""
+    """True permits another round; false/None parks a blocked or inactive owner.
+
+    ``observe`` receives the oldest held-audio ``listed_at`` this call examined and
+    whether the release waits for intake, once per turn, so the scheduler can publish
+    paid-only ages without a second query. It is never called for text candidates or an empty page.
+    """
     if not recovery_cohort_admits(uid) or not funded_processing.enabled(uid):
         return
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
@@ -220,12 +319,12 @@ async def run(
     if not continuation and not await run_blocking(db_executor, cap_hold.recovery_cooldown, uid):
         return
     job = await run_blocking(db_executor, store.read, uid)
+    # The kill switch stops a release already under way, before it can roll. Its holds stay held.
+    if job.get('automatic') and not release_enabled():
+        return
     if not is_active(job) and job.get('state') == 'processing':
         job = await _roll(uid, job)
     if not is_active(job):
-        return
-    # The kill switch stops a release already under way. Its holds stay held.
-    if job.get('automatic') and not release_enabled():
         return
     token = job['token']
     lease = await run_blocking(db_executor, store.claim, uid, token, funded_processing.period_id())
@@ -247,25 +346,48 @@ async def run(
             logger.warning('event=processing_backlog outcome=finish_deferred exception_type=%s', type(exc).__name__)
             return False
 
+    async def finish_after_failure(error):
+        # A failed visit must not end a release that is still waiting for intake, nor one whose Firestore
+        # transaction expired or lost to another writer: nothing was written, so the next sweep tries again.
+        if job.get('intake_wait') or firestore_retry_reason(error):
+            return False
+        return await finish()
+
+    async def wait_for_intake(updates) -> bool:
+        record_release('intake_waiting')
+        # The write can commit and lose its reply; the release must not end then.
+        job['intake_wait'] = updates['intake_wait']
+        await save(updates)
+        return False
+
     async def attempt(item):
         if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
             return False
         # Executors and spawned callbacks inherit this UID/month grant. Later
         # model/STT dispatches must not silently adopt a reset allowance.
         token_priority = backlog_release.normal_priority.set(bool(item.get('normal_priority')))
-        token_source = backlog_release.source.set(
-            item.get('release') if item.get('release') in backlog_release.SOURCES else None
-        )
+        release = item.get('release')
+        if release not in backlog_release.SOURCES and job.get('automatic'):
+            # A reservation made before items carried a source (6c367171aa) is still automatic work.
+            release = 'trial' if job.get('trial_grant') else 'conversion'
+        token_source = backlog_release.source.set(release if release in backlog_release.SOURCES else None)
         try:
             with funded_processing.backlog_consent(uid, job['period']):
                 outcome = await _process(uid, item)
         finally:
             backlog_release.source.reset(token_source)
             backlog_release.normal_priority.reset(token_priority)
+        if outcome is AttemptOutcome.WAITING:
+            return await wait_for_intake(_intake_wait_updates(job, item))
+        if outcome is AttemptOutcome.SKIPPED:
+            # Never admitted (privacy fence or unsupported Go missing target): keep the hold intact,
+            # clear the reservation, and refund the units reserved for it in one fenced checkpoint.
+            return await save(_skip_refund_updates(job, item))
         if outcome in (AttemptOutcome.COMPLETE, AttemptOutcome.DEFERRED):
             # A returned deferred result is known complete, unlike a busy lease
             # or an ambiguous application failure. Its queue row stays waiting.
-            return await save({'reserved': {}})
+            opened = item['kind'] == 'audio' and outcome is AttemptOutcome.COMPLETE and job.get('intake_wait')
+            return await save({'reserved': {}, **({'intake_wait': {}} if opened else {})})
         return False
 
     fence_lost = asyncio.Event()
@@ -276,6 +398,17 @@ async def run(
             if not await save({'lease_until': time.time() + 1800}):
                 fence_lost.set()
                 return
+
+    def carried_choice() -> bool:
+        return job.get('rolled_into') == job['period'] and not job.get('trial_grant')
+
+    async def end_carried_choice() -> bool:
+        # Consent carried from an earlier month never spends a finite allowance: the owner moved
+        # to a finite plan after the roll, so the choice waits for a new tap. Clear any scope skip
+        # first, or finish() rewinds instead of ending.
+        if not await save({'scope_skipped': False}):
+            return False
+        return await finish()
 
     async def work(limit: int) -> bool:
         if cap_work_budget.exhausted():
@@ -306,13 +439,39 @@ async def run(
                 return False
             elif limit == 1:
                 return True  # Resuming a reservation consumes this owner's turn.
+        if carried_choice():
+            # Checked before the page, after a carried reservation finished once, so a pass whose
+            # every hold is out of scope still ends; the per-item check below covers a mid-page move.
+            current = await run_blocking(db_executor, funded_processing.allowance, uid)
+            if current.managed and funded_processing.capacity(current)[0] is not None:
+                return await end_carried_choice()
         pages = await run_blocking(db_executor, _page, uid, 'audio', job.get('cursor_audio'))
         pages += await run_blocking(db_executor, _page, uid, 'text', job.get('cursor_text'))
+        examined = [_candidate(kind, snap) for kind, snap in pages]
+        waiting = (job.get('intake_wait') or {}).get('until', 0) > time.time() and any(
+            row['kind'] == 'audio' for row in examined
+        )
+        if waiting and job.get('pending_upgrade'):
+            return await finish()  # Take the larger choice now: it lapses with the month.
         candidates = sorted(
-            (_candidate(kind, snap) for kind, snap in pages),
+            [row for row in examined if not waiting or row['kind'] != 'audio'],
             key=lambda row: (_timestamp(row['at']), row['id']),
             reverse=True,
         )[:limit]
+        if observe is not None:
+            # Legacy manifests store listed_at as a Firestore timestamp and sort ahead
+            # of numbers, so compare normalized seconds. A gauge must never cost the
+            # owner their turn.
+            held = [_timestamp(row['at']) for row in examined if row['kind'] == 'audio']
+            held = [at for at in held if at > 0]
+            if held:
+                try:
+                    observe(min(held), bool(job.get('intake_wait')))
+                except Exception as exc:
+                    logger.warning(
+                        'event=processing_backlog outcome=paid_age_observe_failed exception_type=%s',
+                        type(exc).__name__,
+                    )
         for item in candidates:
             if (
                 cap_work_budget.exhausted()
@@ -344,6 +503,8 @@ async def run(
             if item.get('state') in {'staging', 'sealing'}:
                 return False
             actual_remaining, _ = funded_processing.capacity(current)
+            if actual_remaining is not None and carried_choice():
+                return await end_carried_choice()
             if actual_remaining is not None:
                 # Cap-hold units handed to batch are debited only at projection; their open
                 # reservations stand in for that spend until the batch outcome is known.
@@ -377,6 +538,8 @@ async def run(
                 if not await save(updates):
                     return False
                 continue
+            if await _intake_closed(uid, item):
+                return await wait_for_intake({'intake_wait': _intake_wait(job)})
             if job.get('automatic'):
                 release = await run_blocking(
                     db_executor, partial(backlog_release.decide, uid, job, item['units'], kind=item['kind'])
@@ -386,6 +549,8 @@ async def run(
                     return False  # Nothing advanced: the next sweep asks again for this same recording.
                 item['normal_priority'] = release.normal_priority
                 item['release'] = 'trial' if job.get('trial_grant') else 'conversion'
+                if release.normal_priority:
+                    item['priority_units'] = min(item['units'], float(job.get('release_priority_units') or 0))
                 updates.update(release.updates)
             updates.update(reserved=item, remaining=None if remaining is None else max(0, remaining - item['units']))
             if not await save(updates):
@@ -394,7 +559,7 @@ async def run(
                 return False
         if len(candidates) == limit:
             return True
-        return await finish()
+        return False if waiting else await finish()
 
     continuation = False
     heartbeat = asyncio.create_task(renew(), name='processing_backlog_lease')
@@ -413,7 +578,7 @@ async def run(
             exc.live,
             exc.settled,
         )
-        continuation = await finish()
+        continuation = await finish_after_failure(exc)
     except Exception as exc:
         # The traceback names the failing call and, for a rejected query, the
         # server's reason; the type alone could not type the InvalidArgument
@@ -424,7 +589,7 @@ async def run(
             type(exc).__name__,
             exc_info=True,
         )
-        continuation = await finish()
+        continuation = await finish_after_failure(exc)
     finally:
         heartbeat.cancel()
         await asyncio.gather(heartbeat, return_exceptions=True)

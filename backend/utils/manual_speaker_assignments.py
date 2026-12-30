@@ -16,10 +16,7 @@ from utils.stt.speaker_identity import canonical_speaker_label
 from pydantic import BaseModel, Field, StrictStr
 
 from config.live_capture import capture_window_reason
-from config.audio_timeline import (
-    live_capture_window_merge_preservation_enabled,
-    live_capture_window_merge_union_enabled,
-)
+from config.audio_timeline import live_capture_window_merge_union_enabled
 from models.capture_window_proof import CaptureWindowProof
 from database.read_boundary import parse_payload_strict
 from models.speaker_exclusion import receipt_rejected_speakers
@@ -432,6 +429,8 @@ class LiveTranscriptMerge:
     capture_reasons: dict[str, str] = field(default_factory=dict)
     created_ids: set[str] = field(default_factory=set)
     capture_proofs: dict[str, CaptureWindowProof] = field(default_factory=dict)
+    # Inputs left after replay filtering, including words absorbed by a previous turn.
+    fresh_segments: list[dict] = field(default_factory=list)
 
     def with_segments(self, segments: list[dict]) -> 'LiveTranscriptMerge':
         return replace(self, segments=segments)
@@ -552,7 +551,6 @@ def merge_live_segments(
         incoming,
         protected_segment_ids=covered,
         speaker_bound_ids=speaker_bound,
-        preserve_capture_windows=live_capture_window_merge_preservation_enabled(),
     )
     kept = persisted[:anchor] + persisted[anchor:][1:]
     result = kept + [segment.model_dump() for segment in combined.segments]
@@ -565,6 +563,7 @@ def merge_live_segments(
         {str(s.id): s.capture_window_reason for s in combined.joined if s.id},
         {str(s.id) for s in combined.segments if s.id and str(s.id) not in prior_ids},
         _kept_capture_proofs(combined.segments, result, capture_proofs, behind_tail=anchor != len(persisted) - 1),
+        fresh_segments=unique_fresh,
     )
 
 

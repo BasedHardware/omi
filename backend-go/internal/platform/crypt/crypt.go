@@ -19,6 +19,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -60,6 +61,14 @@ type Codec struct{ secret []byte }
 
 // New returns a codec for the deployment secret, used as raw UTF-8 bytes as Python does.
 func New(secret string) Codec { return Codec{[]byte(secret)} }
+
+// Sign is HMAC-SHA256 of message under the deployment secret, as Python's
+// hmac.digest(ENCRYPTION_SECRET, message, 'sha256').
+func (c Codec) Sign(message []byte) []byte {
+	mac := hmac.New(sha256.New, c.secret)
+	mac.Write(message)
+	return mac.Sum(nil)
+}
 
 // aead derives the user's key: HKDF-SHA256 over the secret, salted with the user id.
 func (c Codec) aead(uid string) (cipher.AEAD, error) {
@@ -125,6 +134,13 @@ func (c Codec) Open(uid, envelope string) ([]byte, error) {
 		return nil, ErrUnreadable
 	}
 	return plaintext, nil
+}
+
+// IsEnvelope reports whether text looks like what Seal returns, whole or cut short: base64
+// of 28 bytes or more. As Python's encryption.is_envelope.
+func IsEnvelope(text string) bool {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
+	return len(text) >= 40 && strings.Trim(text, alphabet) == ""
 }
 
 // Transcript is a conversation's stored transcript: the two fields a document carries.
@@ -305,6 +321,33 @@ func (c Codec) Encode(uid string, format Format, raw, nonce []byte) (Transcript,
 	return Transcript{}, ErrUnreadable
 }
 
+// OpenProtectedJSON reverses ProtectJSON for enhanced storage only. Reject
+// plaintext, invalid JSON, and envelopes that fail owner authentication.
+func (c Codec) OpenProtectedJSON(uid, envelope string) ([]byte, error) {
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		return nil, ErrUnreadable
+	}
+	raw, err := c.plain(uid, Transcript{Segments: encoded, Compressed: true})
+	if err != nil || !json.Valid(raw) {
+		return nil, ErrUnreadable
+	}
+	return raw, nil
+}
+
+// ProtectJSON stores a derived JSON blob in the Python compressed format.
+// Enhanced storage seals the lowercase hex representation of the zlib bytes.
+func (c Codec) ProtectJSON(uid string, raw []byte, enhanced bool) (any, error) {
+	compressed, err := deflate(raw)
+	if err != nil {
+		return nil, err
+	}
+	if enhanced {
+		return c.Seal(uid, []byte(hex.EncodeToString(compressed)))
+	}
+	return compressed, nil
+}
+
 func deflate(raw []byte) ([]byte, error) {
 	var out bytes.Buffer
 	z := zlib.NewWriter(&out)
@@ -327,4 +370,56 @@ func (c Codec) sealed(uid string, raw, nonce []byte, compressed bool) (Transcrip
 		return Transcript{}, ErrUnreadable
 	}
 	return Transcript{Segments: payload, Compressed: compressed}, nil
+}
+
+// UpgradeJSON moves retained standard JSON to the canonical enhanced zlib
+// representation. An unreadable blob cannot be omitted during an upgrade.
+func (c Codec) UpgradeJSON(uid string, value any, compressed bool, prefix byte) (string, error) {
+	raw, err := standardJSON(value, compressed)
+	if err != nil {
+		return "", err
+	}
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || len(raw) > maxTranscript || raw[0] != prefix || !json.Valid(raw) {
+		return "", ErrUnreadable
+	}
+	deflated, err := deflate(raw)
+	if err != nil {
+		return "", err
+	}
+	return c.Seal(uid, []byte(hex.EncodeToString(deflated)))
+}
+
+func standardJSON(value any, compressed bool) ([]byte, error) {
+	switch raw := value.(type) {
+	case []byte:
+		if compressed {
+			return inflate(raw)
+		}
+		return raw, nil
+	case []any, map[string]any:
+		// Legacy standard rows can still contain an uncompressed JSON value.
+		if !compressed {
+			return json.Marshal(raw)
+		}
+	}
+	return nil, ErrUnreadable
+}
+
+// StandardJSON opens an enhanced JSON field for an explicit protection-level
+// migration. Validate the shape and decoded budget before storing standard zlib.
+func (c Codec) StandardJSON(uid, envelope string, compressed bool, prefix byte) ([]byte, error) {
+	payload, err := json.Marshal(envelope)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := c.plain(uid, Transcript{Segments: payload, Compressed: compressed})
+	if err != nil {
+		return nil, err
+	}
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || len(raw) > maxTranscript || raw[0] != prefix || !json.Valid(raw) {
+		return nil, ErrUnreadable
+	}
+	return deflate(raw)
 }

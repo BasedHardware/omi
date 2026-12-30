@@ -186,3 +186,9 @@ TaskCategory categoryForItem(
   }
   return TaskCategory.later;
 }
+
+/// A due-date filter uses actual deadlines, independently of the list's aging rule.
+bool matchesDueFilter(ActionItemWithMetadata item, TaskCategory category, {DateTime? now}) {
+  if (item.dueAt == null) return category == TaskCategory.noDeadline;
+  return categoryForItem(item, false, now: now) == category;
+}

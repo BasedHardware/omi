@@ -7,7 +7,6 @@ import pytest
 from config import historical_tier
 from utils.conversations import sync_hold_completion
 from utils.conversations.processing_trigger import PROCESSING_MODES, ProcessingTrigger, RelevancePolicy
-from utils.episodes import member_notes
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
 HOURS_72 = 72 * 3600
@@ -96,7 +95,6 @@ def test_is_historical_reads_dicts_and_models():
 def test_historical_open_trigger_is_an_explicit_regeneration_that_keeps_the_row():
     mode = PROCESSING_MODES[ProcessingTrigger.HISTORICAL_OPEN]
     assert (mode.run_now, mode.reprocess, mode.relevance) == (True, True, RelevancePolicy.KEEP)
-    # An open-time summary settles an outstanding sync hold and is never a live-member wait.
+    # An open-time summary settles an outstanding sync hold.
     assert ProcessingTrigger.HISTORICAL_OPEN in sync_hold_completion.EXPLICIT
-    assert ProcessingTrigger.HISTORICAL_OPEN in member_notes.EXPLICIT
     assert set(PROCESSING_MODES) == set(ProcessingTrigger)

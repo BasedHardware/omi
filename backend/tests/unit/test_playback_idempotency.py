@@ -4,8 +4,10 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from fastapi.testclient import TestClient
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
+from database import conversation_tombstones
 from utils.other import playback_cache as cache
 from utils.sync import playback_build as build
 
@@ -81,14 +83,154 @@ def test_changed_version_gets_immutable_key_and_strict_source_validation(monkeyp
 
 
 @pytest.fixture
-def route_app():
+def route_app(monkeypatch):
     from fastapi import FastAPI
     from routers import sync
 
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
     app = FastAPI()
     app.include_router(sync.router)
     app.dependency_overrides[sync.verify_audio_merge_cloud_tasks_oidc] = lambda: 0
     return app, sync
+
+
+@pytest.mark.parametrize('schema_version', [1, 2])
+def test_audio_merge_deletion_fence_returns_conflict(monkeypatch, route_app, schema_version):
+    app, sync = route_app
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    deletion_fence = Mock(return_value=True)
+    monkeypatch.setattr(sync, 'account_deletion_blocks_user_work', deletion_fence)
+    acquire_lock = Mock()
+    monkeypatch.setattr(sync, 'try_acquire_job_run_lock', acquire_lock)
+    payload = {'schema_version': schema_version, 'uid': 'synthetic', 'conversation_id': 'conversation'}
+    if schema_version == 1:
+        payload.update(audio_file_id='file', timestamps=[1000.0])
+
+    response = TestClient(app).post('/v2/audio-merge-jobs/run', json=payload)
+
+    assert response.status_code == 409
+    assert response.json() == {'status': 'account_pending_deletion'}
+    deletion_fence.assert_called_once_with('synthetic')
+    acquire_lock.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'scenario',
+    ['metadata', 'chunks', 'window_changed', 'enqueue_failed', 'enqueue_failed_nonfinal', 'expired', 'expired_held'],
+)
+async def test_v3_merge_waits_for_piece_on_final_attempt(monkeypatch, route_app, scenario):
+    from datetime import datetime, timezone
+
+    import httpx
+    from database.legal_holds import DestructiveOperationInProgress
+    from utils.conversations.v3.audio import playback_piece_scope, playback_snapshot
+
+    app, sync = route_app
+    app.dependency_overrides[sync.verify_audio_merge_cloud_tasks_oidc] = lambda: (
+        1 if scenario == 'enqueue_failed_nonfinal' else 2
+    )
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setenv('PLAYBACK_ON_DEMAND_ENABLED', 'false')
+    monkeypatch.setattr(sync, 'account_deletion_blocks_user_work', lambda *_: False)
+    monkeypatch.setattr(sync, 'should_skip_background_account_mutation', lambda *_: False)
+    monkeypatch.setattr(sync, 'try_acquire_job_run_lock', lambda *_: 'token')
+    release, marker, enqueue, upload, stamp = (Mock() for _ in range(5))
+    monkeypatch.setattr(sync, 'release_job_run_lock', release)
+    monkeypatch.setattr(sync, 'get_sync_tasks_max_attempts', lambda: 3)
+    monkeypatch.setattr(sync, 'mark_conversation_playback_unavailable', marker)
+    monkeypatch.setattr(sync, 'enqueue_audio_merge_job_deferred', enqueue)
+    monkeypatch.setattr(build, 'get_conversation_playback_manifest', lambda *_: None)
+    monkeypatch.setattr(build, 'upload_conversation_playback_artifact', upload)
+    monkeypatch.setattr(sync.conversations_db, 'update_conversation', stamp)
+
+    source = {'id': 'file', 'chunk_timestamps': [] if scenario == 'metadata' else [1000.0]}
+    row = {
+        'id': 'conversation',
+        'started_at': datetime.fromtimestamp(1000, timezone.utc),
+        'audio_files': [source],
+        'recording_pieces': [{'recording_id': 'conversation', 'audio_file_id': 'file', 'start': 0, 'end': 1}],
+    }
+    monkeypatch.setattr(sync.conversations_db, 'get_conversation', lambda *_: row)
+    pcm = Mock(side_effect=FileNotFoundError)
+    monkeypatch.setattr(sync.sync_playback, '_merge_playback_sources', pcm)
+    segment = Mock()
+    segment.return_value.export.side_effect = lambda buf, **_: buf.write(b'mp3')
+    monkeypatch.setattr(sync.sync_playback, 'AudioSegment', segment)
+
+    fingerprint = playback_snapshot('synthetic', row)['_v3_playback_fingerprint']
+    payload = dict(schema_version=2, uid='synthetic', conversation_id='conversation', fingerprint=fingerprint)
+    if scenario in {'enqueue_failed', 'enqueue_failed_nonfinal'}:
+        enqueue.side_effect = TimeoutError
+    if scenario == 'expired_held':
+        marker.side_effect = DestructiveOperationInProgress('synthetic destructive operation')
+
+        async def defer_for_destructive_operation(_):
+            return sync.JSONResponse(status_code=200, content={'status': 'deferred', 'reason': 'destructive_operation'})
+
+        monkeypatch.setattr(
+            sync,
+            '_defer_merge_for_destructive_operation',
+            defer_for_destructive_operation,
+        )
+    if scenario in {'expired', 'expired_held'}:
+        payload.update(
+            piece_readiness_scope=playback_piece_scope(row),
+            piece_readiness_deferrals=sync.AUDIO_MERGE_PIECE_READINESS_DEFERRALS_MAX,
+        )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        result = await client.post('/v2/audio-merge-jobs/run', json=payload)
+        release.assert_called_once_with('audio:conversation:conversation', 'token')
+        upload.assert_not_called()
+        stamp.assert_not_called()
+        if scenario == 'enqueue_failed_nonfinal':
+            assert result.status_code == 503 and result.json() == {'status': 'retry'}
+            marker.assert_not_called()
+            return
+        if scenario == 'enqueue_failed':
+            assert result.status_code == 200 and result.json() == {'status': 'failed_final'}
+            marker.assert_called_once_with('synthetic', 'conversation', fingerprint, 'merge_failed')
+            return
+        if scenario == 'expired':
+            assert result.status_code == 200 and result.json()['reason'] == 'piece_readiness_expired'
+            marker.assert_called_once_with('synthetic', 'conversation', fingerprint, 'piece_readiness_expired')
+            enqueue.assert_not_called()
+            return
+        if scenario == 'expired_held':
+            assert result.status_code == 200 and result.json() == {
+                'status': 'deferred',
+                'reason': 'destructive_operation',
+            }
+            marker.assert_called_once_with('synthetic', 'conversation', fingerprint, 'piece_readiness_expired')
+            enqueue.assert_not_called()
+            return
+
+        assert result.status_code == 200
+        assert result.json() == {'status': 'deferred', 'reason': 'v3_piece_not_ready'}
+        marker.assert_not_called()
+        replacement, delay = enqueue.call_args.args
+        assert replacement['piece_readiness_deferrals'] == 1 and delay == 60
+        if scenario == 'window_changed':
+            row['recording_pieces'][0]['end'] = 2
+            result = await client.post('/v2/audio-merge-jobs/run', json=replacement)
+            assert result.status_code == 200 and result.json() == {'status': 'superseded'}
+            upload.assert_not_called()
+            stamp.assert_not_called()
+            return
+
+        source['chunk_timestamps'] = [1000.0]
+        pcm.side_effect = None
+        pcm.return_value = b'\0' * 32000
+        ready_fingerprint = playback_snapshot('synthetic', row)['_v3_playback_fingerprint']
+        assert (fingerprint != ready_fingerprint) == (scenario == 'metadata')
+        result = await client.post('/v2/audio-merge-jobs/run', json=replacement)
+
+    assert result.status_code == 200 and result.json() == {'status': 'done'}
+    assert upload.call_args.args == ('synthetic', 'conversation', b'mp3', ready_fingerprint)
+    assert stamp.call_args.args[2]['conversation_audio']['audio_files_fingerprint'] == ready_fingerprint
+    assert stamp.call_args.args[2]['conversation_audio']['captured_duration'] == 1.0
+    assert enqueue.call_count == 1
+    marker.assert_not_called()
 
 
 @pytest.mark.parametrize('demand', [False, True])
@@ -237,7 +379,9 @@ def test_timeline_origin_change_invalidates_immutable_playback(monkeypatch):
     enqueue.assert_called_once()
 
 
-@pytest.mark.parametrize('reason', ['merge_failed', 'chunks_missing', 'empty_audio', 'source_changed'])
+@pytest.mark.parametrize(
+    'reason', ['merge_failed', 'piece_readiness_expired', 'chunks_missing', 'empty_audio', 'source_changed']
+)
 @pytest.mark.parametrize('conversation', [False, True])
 def test_only_old_failed_merges_get_one_generation_scoped_retry(monkeypatch, reason, conversation):
     from datetime import datetime, timezone
@@ -256,12 +400,26 @@ def test_only_old_failed_merges_get_one_generation_scoped_retry(monkeypatch, rea
     blob.download_as_bytes.assert_not_called()
     clock[0] = 1900
     token = storage.get_playback_failure_retry_epoch(*args, **kwargs)
-    assert token == ('mf123' if reason == 'merge_failed' else None)
+    # Readiness expiry is transient (pieces can land later), but only conversation markers carry it.
+    retryable = reason == 'merge_failed' or (conversation and reason == 'piece_readiness_expired')
+    assert token == ('mf123' if retryable else None)
     blob.download_as_bytes.assert_called_once_with(if_generation_match=123)
     monkeypatch.setenv('PLAYBACK_MANIFEST_RECOVERY_ENABLED', 'false')
     blob.reload.reset_mock()
     assert storage.get_playback_failure_retry_epoch(*args, **kwargs) is None
     blob.reload.assert_not_called()
+
+
+def test_readiness_expiry_retry_is_scoped_to_the_current_fingerprint(monkeypatch):
+    from datetime import datetime, timezone
+    from utils.other import storage
+
+    blob = Mock(generation=7, updated=datetime.fromtimestamp(1000, timezone.utc))
+    blob.download_as_bytes.return_value = b'old-fp:piece_readiness_expired'
+    monkeypatch.setattr(storage, '_conversation_playback_unavailable_blob', lambda *_: blob)
+    monkeypatch.setattr(storage.time, 'time', lambda: 1900)
+    assert storage.get_playback_failure_retry_epoch('u', 'c', fingerprint='new-fp') is None
+    assert storage.get_playback_failure_retry_epoch('u', 'c', fingerprint='old-fp') == 'mf7'
 
 
 @pytest.mark.parametrize('failure', [NotFound('expired'), PreconditionFailed('marker replaced')])
@@ -617,7 +775,12 @@ async def test_empty_sealed_projection_repairs_on_first_http_open(monkeypatch, r
     ):
         monkeypatch.setenv(key, 'true' if enabled else 'false')
     app.dependency_overrides[sync.auth.get_current_user_uid] = lambda: 'synthetic'
-    row = {'audio_files': [], 'record_lane_owner': 'batch_live_v1', 'record_audio_closed': True}
+    row = {
+        'audio_files': [],
+        'record_lane_owner': 'batch_live_v1',
+        'private_cloud_sync_enabled': True,
+        'record_audio_closed': True,
+    }
     monkeypatch.setattr(sync.conversations_db, 'get_conversation', lambda *a, **kw: dict(row))
 
     def readback(*args, **kwargs):
@@ -687,6 +850,7 @@ async def test_empty_sealed_projection_repairs_on_first_http_open(monkeypatch, r
             assert response.json() == {
                 'audio_files': [],
                 'conversation_audio': None,
+                'original_file_ids': [],
                 'poll_after_ms': 5000 if enabled else None,
             }
             deletion.assert_not_called()

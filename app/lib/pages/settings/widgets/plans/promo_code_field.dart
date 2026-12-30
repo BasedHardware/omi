@@ -14,7 +14,8 @@ class PlanPromoCodeField extends StatefulWidget {
       required this.applyEnabled,
       required this.applied,
       required this.onApply,
-      required this.onChanged});
+      required this.onChanged,
+      this.initiallyExpanded = false});
 
   final TextEditingController controller;
   final String? error;
@@ -24,13 +25,14 @@ class PlanPromoCodeField extends StatefulWidget {
   final bool applied;
   final Future<void> Function() onApply;
   final VoidCallback onChanged;
+  final bool initiallyExpanded;
 
   @override
   State<PlanPromoCodeField> createState() => _PlanPromoCodeFieldState();
 }
 
 class _PlanPromoCodeFieldState extends State<PlanPromoCodeField> {
-  bool _expanded = false;
+  late bool _expanded = widget.initiallyExpanded;
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +51,9 @@ class _PlanPromoCodeFieldState extends State<PlanPromoCodeField> {
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   ExcludeSemantics(child: Icon(Icons.local_offer_outlined, color: OmiColors.textSecondary, size: 18)),
                   const SizedBox(width: OmiSpacing.xs),
-                  Text(l10n.promoCode, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                  Flexible(
+                    child: Text(l10n.promoCode, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                  ),
                   const SizedBox(width: OmiSpacing.xxs),
                   ExcludeSemantics(
                       child: Icon(_expanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,

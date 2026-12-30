@@ -18,8 +18,12 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 
+from database import conversation_tombstones
+from database.audio_file_projection import finalize_audio_file_group
+from database.audio_timeline import group_chunks_by_coverage
 import database.conversations as conversations_db
 from utils import plugin_backup_audio as backup
+from utils.other.playback_identity import PlaybackSourceChanged
 from testing.import_isolation import load_module_fresh, stub_modules
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -80,7 +84,7 @@ class _FakeAudioSegment:
 _PART_PCM = {1000.0: b'\x01' * 320_000, 1200.0: b'\x02' * 160_000}
 
 
-def _fake_download(uid, conversation_id, timestamps, fill_gaps=True, sample_rate=16000):
+def _fake_download(uid, conversation_id, timestamps, fill_gaps=True, sample_rate=16000, *, raw_memo=None):
     first = sorted(timestamps)[0]
     if first not in _PART_PCM:
         raise FileNotFoundError(f'no chunks at {first}')
@@ -89,7 +93,8 @@ def _fake_download(uid, conversation_id, timestamps, fill_gaps=True, sample_rate
 
 def test_span_math_collapses_inter_part_gap(monkeypatch):
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
-    monkeypatch.setattr(playback, 'download_audio_chunks_and_merge', _fake_download)
+    download = MagicMock(wraps=_fake_download)
+    monkeypatch.setattr(playback, 'download_audio_chunks_and_merge', download)
 
     audio_files = [
         {'id': 'A', 'chunk_timestamps': [1000.0]},
@@ -97,6 +102,9 @@ def test_span_math_collapses_inter_part_gap(monkeypatch):
     ]
     mp3, spans = playback.build_conversation_playback_artifact('u', 'c', audio_files, 990.0)
 
+    first_read, second_read = download.call_args_list
+    assert first_read.kwargs['raw_memo'] is not None
+    assert first_read.kwargs['raw_memo'] is second_read.kwargs['raw_memo']
     assert mp3 == b'MP3'
     assert spans == [
         {'file_id': 'A', 'wall_offset': 10.0, 'artifact_offset': 0.0, 'len': 10.0},
@@ -132,6 +140,35 @@ def test_missing_part_is_skipped_and_offsets_stay_contiguous(monkeypatch):
     _, spans = playback.build_conversation_playback_artifact('u', 'c', audio_files, 990.0)
     assert [s['file_id'] for s in spans] == ['A', 'B']
     assert spans[1]['artifact_offset'] == 10.0  # contiguous despite the skipped part
+
+
+def test_a_recording_plays_with_a_gap_once_an_erased_piece_is_off_its_list(monkeypatch):
+    """Until the list is rebuilt, one listed piece whose object is gone refuses the whole recording."""
+
+    def piece(start):
+        return {
+            'timestamp': start,
+            'path': f'chunks/u/c/{start:.3f}.opus',
+            'generation': 1,
+            'span': {'start': start, 'samples': 160_000, 'sample_rate': 16000},
+        }
+
+    def listed(chunks):
+        groups = group_chunks_by_coverage(chunks, gap_threshold=90)
+        return [finalize_audio_file_group('u', 'c', group, []).model_dump() for group in groups]
+
+    def download(*_args, listed_chunks, **_kwargs):
+        return b'\x01\x00' * sum(chunk['span']['samples'] for chunk in listed_chunks)
+
+    before = [piece(1000.0), piece(1010.0), piece(1020.0)]
+    left = [before[0], before[2]]
+    monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
+    monkeypatch.setattr(playback, 'download_audio_chunks_and_merge', download)
+    monkeypatch.setattr(playback, 'list_audio_chunks', lambda *_args, **_kwargs: left)
+    with pytest.raises(PlaybackSourceChanged):
+        playback.build_conversation_playback_artifact('u', 'c', listed(before), 1000.0, strict_sources=True)
+    _, spans = playback.build_conversation_playback_artifact('u', 'c', listed(left), 1000.0, strict_sources=True)
+    assert [(span['wall_offset'], span['len']) for span in spans] == [(0.0, 10.0), (20.0, 10.0)]
 
 
 def test_all_parts_missing_raises_file_not_found(monkeypatch):
@@ -325,7 +362,7 @@ def test_skewed_part_wall_offset_uses_persisted_playback_start(monkeypatch):
     """
     pcm = {1171.0: b'\x01' * 320_000, 1300.0: b'\x02' * 320_000}
 
-    def fake_download(uid, conversation_id, timestamps, fill_gaps=True, sample_rate=16000):
+    def fake_download(uid, conversation_id, timestamps, fill_gaps=True, sample_rate=16000, *, raw_memo=None):
         first = sorted(timestamps)[0]
         if first not in pcm:
             raise FileNotFoundError(f'no chunks at {first}')
@@ -386,6 +423,8 @@ def test_conversation_merge_handler_structure():
 
 
 def _v3_fixture(monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     from datetime import datetime, timezone
     from copy import deepcopy
     from utils.conversations.v3 import audio
@@ -407,6 +446,20 @@ def _v3_fixture(monkeypatch):
     return audio, row, recording
 
 
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+@pytest.mark.parametrize('bounds', ['missing', 'inverted'])
+def test_v3_playback_omits_pieces_with_invalid_bounds(monkeypatch, field, bounds):
+    from datetime import timedelta
+
+    audio, row, recording = _v3_fixture(monkeypatch)
+    start = row['started_at']
+    recording[field] = [{'start': start}]
+    if bounds == 'inverted':
+        recording[field][0]['end'] = start - timedelta(seconds=1)
+    snapshot = audio.playback_snapshot('u', row)
+    assert snapshot['_v3_playback_parts'] == [{'piece': piece} for piece in row['recording_pieces']]
+
+
 def test_v3_dense_artifact_trims_pieces_and_neighbour_speech(monkeypatch):
     audio, row, recording = _v3_fixture(monkeypatch)
     captured = []
@@ -418,7 +471,7 @@ def test_v3_dense_artifact_trims_pieces_and_neighbour_speech(monkeypatch):
 
     monkeypatch.setattr(playback, 'AudioSegment', CaptureSegment)
     pcm = b''.join(bytes([i]) * 32000 for i in range(10))
-    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a: pcm)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: pcm)
     snapshot = audio.playback_snapshot('u', row)
     _, spans = audio.build_artifact('u', snapshot)
     assert captured == [pcm[32000:96000] + pcm[192000:256000]]
@@ -433,6 +486,10 @@ def test_v3_dense_artifact_trims_pieces_and_neighbour_speech(monkeypatch):
     recording['deleted_spans'] = [
         {'start': row['started_at'] + timedelta(seconds=2), 'end': row['started_at'] + timedelta(seconds=3)}
     ]
+    # Only the window renderer may consume a partially deleted recording.
+    with pytest.raises(HTTPException) as denied:
+        audio.resolve('u', row, row['audio_files'][0])
+    assert denied.value.status_code == 404
     changed = audio.playback_snapshot('u', row)
     assert changed['_v3_playback_fingerprint'] != snapshot['_v3_playback_fingerprint']
     _, spans = audio.build_artifact('u', changed)
@@ -472,7 +529,7 @@ def test_v3_missing_recording_piece_does_not_hide_playable_piece(monkeypatch):
     audio, row, _ = _v3_fixture(monkeypatch)
     row['recording_pieces'].append({'recording_id': 'gone', 'audio_file_id': 'gone', 'start': 0, 'end': 2})
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
-    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a: b'\0' * 320000)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: b'\0' * 320000)
     _, spans = audio.build_artifact('u', audio.playback_snapshot('u', row))
     assert sum(s['len'] for s in spans) == 4
 
@@ -483,7 +540,12 @@ def test_backup_manifest_uses_exact_artifact_or_pending(monkeypatch):
     _, row, _ = _v3_fixture(monkeypatch)
     monkeypatch.setattr(backup, 'get_conversation', lambda *a: row)
     monkeypatch.setattr(
-        backup, 'plugin_transport', lambda *a: SimpleNamespace(decode=lambda *a: {'sub': 'u', 'conversation_id': 'c'})
+        backup,
+        'plugin_transport',
+        lambda *a: SimpleNamespace(
+            capabilities=frozenset({'backup_audio'}),
+            decode=lambda *a: {'sub': 'u', 'conversation_id': 'c'},
+        ),
     )
     monkeypatch.setattr(backup, 'enforce_account_deletion_http_access', lambda *a: None)
     monkeypatch.setattr(backup, 'get_available_app_by_id', lambda *a: True)
@@ -550,7 +612,12 @@ def test_cached_backup_artifact_keeps_legacy_audio_files_protocol(monkeypatch):
     )
     monkeypatch.setattr(backup, 'get_conversation', lambda *a: row)
     monkeypatch.setattr(
-        backup, 'plugin_transport', lambda *a: SimpleNamespace(decode=lambda *a: {'sub': 'u', 'conversation_id': 'c'})
+        backup,
+        'plugin_transport',
+        lambda *a: SimpleNamespace(
+            capabilities=frozenset({'backup_audio'}),
+            decode=lambda *a: {'sub': 'u', 'conversation_id': 'c'},
+        ),
     )
     monkeypatch.setattr(backup, 'enforce_account_deletion_http_access', lambda *a: None)
     monkeypatch.setattr(backup, 'get_available_app_by_id', lambda *a: True)
@@ -592,7 +659,7 @@ def test_v3_temporarily_missing_piece_never_exports_partial_artifact(monkeypatch
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
     ready = False
 
-    def pcm(uid, rid, timestamps, *args):
+    def pcm(uid, rid, timestamps, *args, **kwargs):
         if timestamps == [1010.0] and not ready:
             if missing == 'chunks':
                 raise FileNotFoundError('not ready')
@@ -616,7 +683,7 @@ def test_v3_artifact_wall_clock_uses_normalized_playback_start(monkeypatch):
     audio, row, recording = _v3_fixture(monkeypatch)
     recording['audio_files'][0].update(chunk_timestamps=[1171.0], playback_start=1000.0)
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
-    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a: b'\0' * 320000)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: b'\0' * 320000)
     _, spans = audio.build_artifact('u', audio.playback_snapshot('u', row))
     assert [s['wall_offset'] for s in spans] == [1.0, 6.0]
 
@@ -627,7 +694,7 @@ def test_v3_fully_deleted_piece_needs_no_source_download(monkeypatch):
     snapshot['_v3_playback_parts'][0]['intervals'] = []
     snapshot['_v3_playback_parts'][0]['source'] = {'id': 'gone', 'chunk_timestamps': [999.0]}
 
-    def merge(uid, rid, timestamps, *args):
+    def merge(uid, rid, timestamps, *args, **kwargs):
         assert timestamps != [999.0], 'fully deleted piece must not require source bytes'
         return b'\0' * 320000
 
@@ -646,9 +713,62 @@ def test_v3_merged_legacy_audio_without_alias_stays_playable(monkeypatch):
     )
     row['recording_pieces'].append({'recording_id': 'c', 'audio_file_id': 'legacy', 'start': 0, 'end': 2})
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
-    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a: b'\0' * 320000)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: b'\0' * 320000)
     snapshot = audio.playback_snapshot('u', row)
     assert all('source' in part for part in snapshot['_v3_playback_parts'])
     _, spans = audio.build_artifact('u', snapshot)
     assert sum(s['len'] for s in spans) == 6
     assert {s['file_id'] for s in spans} == {'file', 'legacy'}
+
+
+@pytest.mark.parametrize(
+    'reason',
+    [
+        'pre_pairing_quarantined',
+        'v3_audio_erased',
+        'v3_audio_purge_pending',
+        'record_audio_removal_pending',
+        'tombstone',
+        'v3_pending',
+        'denied',
+        'invalid_cut',
+        'invalid_claim',
+        'other_deleted_claimant',
+        'uncertain_claim',
+    ],
+)
+def test_v3_cached_artifact_requires_current_source_authority(monkeypatch, reason):
+    audio, row, source = _v3_fixture(monkeypatch)
+    fingerprint = audio.playback_snapshot('u', row)['_v3_playback_fingerprint']
+    row.update(
+        conversation_audio={'audio_files_fingerprint': fingerprint, 'spans': []},
+        conversation_audio_artifact_fingerprint=fingerprint,
+    )
+    if reason == 'tombstone':
+        monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: cid == 'r')
+    elif reason in ('other_deleted_claimant', 'uncertain_claim'):
+        source['claims'].append({'conversation_id': 'second'})
+        assert not source.get('deleted_spans')
+
+        def marker(uid, cid):
+            if cid == 'second' and reason == 'uncertain_claim':
+                raise TimeoutError
+            return cid == 'second'
+
+        monkeypatch.setattr(conversation_tombstones, 'is_deleted', marker)
+    elif reason == 'invalid_cut':
+        source['deleted_spans'] = [{'start': row['started_at'], 'end': row['started_at']}]
+    elif reason == 'invalid_claim':
+        source['claims'] = [{}]
+    elif reason == 'denied':
+        source.update(record_lane_owner='batch_live_v1', private_cloud_sync_enabled=False)
+    else:
+        source[reason] = True
+    monkeypatch.setattr(
+        playback, 'get_conversation_playback_signed_url', lambda *a, **kw: pytest.fail('signed stale audio')
+    )
+    monkeypatch.setattr(playback, 'get_conversation_playback_unavailable_fingerprint', lambda *a: None)
+    monkeypatch.setattr(playback, 'enqueue_conversation_artifact_build', lambda *a, **kw: None)
+    result = playback.get_audio_signed_urls('u', 'c', row['audio_files'], row)
+    assert not result['conversation_audio']['signed_url']
+    assert not any(p.get('source') for p in audio.playback_snapshot('u', row)['_v3_playback_parts'])

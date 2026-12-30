@@ -12,6 +12,8 @@ from collections.abc import Mapping
 
 from prometheus_client import REGISTRY, Counter, Histogram
 
+from utils.observability.reasons import SmartMergeSkipReason
+
 
 def _reuse_or_create(factory, name: str, documentation: str, labelnames: list[str], **kwargs):
     """Module-reload-safe collector: reuse only an identical registration, else raise."""
@@ -64,9 +66,12 @@ CONVERSATION_SMART_MERGE_REASONS = frozenset(
         'wallclock_gap_negative',
         'wallclock_time_invalid',
         'intervening_discarded',
+        'v3_owned',
+        SmartMergeSkipReason.OFFER.value,
+        SmartMergeSkipReason.WRITE.value,
     }
 )
-CONVERSATION_SMART_MERGE_REFRESH_OUTCOMES = frozenset({'refreshed', 'fenced', 'lease_busy', 'failed'})
+CONVERSATION_SMART_MERGE_REFRESH_OUTCOMES = frozenset({'refreshed', 'fenced', 'lease_busy', 'deferred', 'failed'})
 
 CONVERSATION_SMART_MERGE_DECISION_TOTAL = _reuse_or_create(
     Counter,

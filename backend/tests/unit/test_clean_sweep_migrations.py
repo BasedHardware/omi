@@ -3,7 +3,6 @@
 Covers round 1:
 - routers/memories.py: postprocess_executor for persona updates, db_executor for DB (not threading.Thread)
 - routers/imports.py: storage_executor for long-running import batch (not critical_executor/Thread)
-- utils/other/hume.py: httpx migration with follow_redirects and RequestError handling
 - utils/llm/knowledge_graph.py: threading import present, llm_executor + bounded semaphore for batch rebuild
 
 Covers round 2:
@@ -59,9 +58,13 @@ class TestImportsExecutorMigration:
     """Verify imports router uses storage_executor for batch import work."""
 
     def test_import_uses_storage_executor(self):
-        """Limitless import dispatched to storage_executor (batch I/O, not latency-sensitive)."""
-        src = _read_source('routers/imports.py')
-        assert 'storage_executor.submit(process_limitless_import' in src
+        """Limitless import uses async coordinator/Cloud Tasks and borrows storage_executor per step."""
+        router_src = _read_source('routers/imports.py')
+        worker_src = _read_source('utils/imports/limitless.py')
+        assert 'run_limitless_import_background' in router_src
+        assert 'storage_executor' in router_src
+        assert 'storage_executor' in worker_src
+        assert 'storage_executor.submit(process_limitless_import' not in router_src
 
     def test_import_does_not_use_critical_executor(self):
         """Long-running import must not use critical_executor (would starve request-path)."""
@@ -72,36 +75,6 @@ class TestImportsExecutorMigration:
         """No bare threading.Thread usage in imports router."""
         src = _read_source('routers/imports.py')
         assert 'threading.Thread' not in src
-
-
-class TestHumeHttpxMigration:
-    """Verify Hume client uses httpx, not requests."""
-
-    def test_hume_uses_httpx_not_requests(self):
-        """HumeClient should import httpx, not requests."""
-        src = _read_source('utils/other/hume.py')
-        assert 'import httpx' in src
-        assert 'import requests' not in src
-
-    def test_hume_uses_follow_redirects(self):
-        """httpx.post call must include follow_redirects=True (requests follows by default)."""
-        src = _read_source('utils/other/hume.py')
-        assert 'follow_redirects=True' in src
-
-    def test_hume_catches_request_error(self):
-        """Exception handler should catch httpx.RequestError (closest to requests.RequestException)."""
-        src = _read_source('utils/other/hume.py')
-        assert 'httpx.RequestError' in src
-
-    def test_hume_catches_timeout(self):
-        """Exception handler should catch httpx.TimeoutException."""
-        src = _read_source('utils/other/hume.py')
-        assert 'httpx.TimeoutException' in src
-
-    def test_hume_catches_too_many_redirects(self):
-        """Exception handler should catch httpx.TooManyRedirects."""
-        src = _read_source('utils/other/hume.py')
-        assert 'httpx.TooManyRedirects' in src
 
 
 class TestKnowledgeGraphMigration:
@@ -160,16 +133,16 @@ class TestSyncHttpxMigration:
     """Verify sync pipeline uses httpx, not requests."""
 
     def test_sync_uses_httpx(self):
-        src = _read_source('utils/sync/pipeline.py')
+        src = _read_source('utils/sync/legacy_segment_core.py')
         assert 'import httpx' in src
         assert 'import requests' not in src
 
     def test_download_audio_uses_httpx_get(self):
-        src = _read_source('utils/sync/pipeline.py')
+        src = _read_source('utils/sync/legacy_segment_core.py')
         assert 'httpx.get(' in src
 
     def test_download_audio_has_float_timeout(self):
-        src = _read_source('utils/sync/pipeline.py')
+        src = _read_source('utils/sync/legacy_segment_core.py')
         assert 'timeout=60.0' in src
 
 
@@ -296,7 +269,7 @@ class TestWrappedExecutorMigration:
 
 
 class TestChatUtilsExecutorMigration:
-    """Verify utils/chat.py uses storage_executor for file cleanup."""
+    """Verify utils/chat.py keeps deferred cleanup off executor-sleeping threads."""
 
     def test_no_threading_thread(self):
         src = _read_source('utils/chat.py')
@@ -394,7 +367,8 @@ class TestNoRequestsInProductionCode:
 
     def test_no_import_requests_in_utils(self):
         # vad.py retains requests for sync onnx-compatible path (not yet migrated)
-        excluded = {'utils/stt/vad.py'}
+        # audio_saver_budget.py meters the requests adapter that the Cloud Storage client sends through; it calls nothing itself
+        excluded = {'utils/stt/vad.py', 'utils/batch_pipeline/audio_saver_budget.py'}
         for root, dirs, files in os.walk(os.path.join(BACKEND_DIR, 'utils')):
             for fname in files:
                 if fname.endswith('.py'):

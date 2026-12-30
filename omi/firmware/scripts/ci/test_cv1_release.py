@@ -3,7 +3,9 @@
 
 import ast
 import copy
+from contextlib import redirect_stderr
 import hashlib
+import io
 import re
 import json
 import os
@@ -18,6 +20,7 @@ from unittest.mock import patch
 import zipfile
 
 import cv1_bootloader as boot
+import cv1_g0_report as g0
 import cv1_release as release
 from cv1_bootloader import write_hex, read_hex, inspect_hex, POLICY
 
@@ -293,12 +296,42 @@ class ReleaseTests(unittest.TestCase):
             'path': 'other.yml',
             'event': 'push',
             'repository': {'full_name': 'fork/omi'},
-            'head_sha': 'b' * 40,
             'status': 'in_progress',
             'conclusion': 'failure',
         }.items():
             with self.subTest(key=key), self.assertRaises(ValueError):
                 release.validate_run(dict(self.run, **{key: value}), 42, 'BasedHardware/omi', 'a' * 40, '123', '1')
+
+    def test_main_may_advance_only_without_firmware_or_workflow_changes(self):
+        tested, main = 'a' * 40, 'b' * 40
+
+        def fake_gh(status='ahead', firmware='f1', workflow='w1', name='firmware'):
+            def respond(_, path):
+                changed = path.endswith(main)
+                if '/compare/' in path:
+                    self.assertIn(f'/compare/{tested}...{main}', path)
+                    return json.dumps({'status': status})
+                if '/contents/omi?' in path:
+                    sha = firmware if changed else 'f1'
+                    return json.dumps([{'name': 'docs', 'type': 'dir', 'sha': path}, {'name': name, 'type': 'dir', 'sha': sha}])
+                return json.dumps({'sha': workflow if changed else 'w1'})
+
+            return patch.object(release, 'gh', side_effect=respond)
+
+        def check():
+            release.validate_run(self.run, 42, 'BasedHardware/omi', main, '123', '1')
+
+        with fake_gh():
+            check()
+        for change, error in (
+            ({'firmware': 'f2'}, 'Firmware changed'),
+            ({'workflow': 'w2'}, 'Firmware changed'),
+            ({'status': 'diverged'}, 'must be on the published ref'),
+            ({'status': 'behind'}, 'must be on the published ref'),
+            ({'name': 'moved'}, 'tree not found'),
+        ):
+            with self.subTest(change=change), fake_gh(**change), self.assertRaisesRegex(ValueError, error):
+                check()
 
     def test_provenance_gate(self):
         release.validate_assets(self.assets, self.run, '3.0.21', False, self.signed_sha256)
@@ -581,6 +614,8 @@ class ReleaseTests(unittest.TestCase):
                 ),
             )
             self.assertEqual(gh.call_args.args[:3], ('release', 'edit', 'Omi_CV1_v3.0.21'))
+            self.assertIn('--draft=false', gh.call_args.args)
+            self.assertIn('--latest=false', gh.call_args.args)
             gh.reset_mock()
             (self.assets / release.asset_names('3.0.21')[1]).write_bytes(b'changed after promotion')
             with self.assertRaisesRegex(ValueError, 'checksum'):
@@ -619,6 +654,70 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     release.main()
                 gh.assert_not_called()
+
+    def test_cv1_publish_requires_minimum_firmware_for_update_offer(self):
+        workflow = (g0.REPO / g0.WORKFLOW).read_text()
+        blank = g0.replay_offer(workflow, g0.REPO, self.root / 'blank', '', version='3.0.25')
+        self.assertEqual(blank['exit_code'], 1)
+        self.assertTrue(blank['required_minimum_error'])
+        self.assertFalse(blank['body_written'])
+        self.assertFalse(blank['output_written'])
+
+        # The stock app requires the resulting min_version to show a newer release.
+        explicit = g0.replay_offer(workflow, g0.REPO, self.root / 'explicit', '3.0.6', version='3.0.25')
+        self.assertEqual(explicit['exit_code'], 0)
+        self.assertEqual(explicit['release_versions'], ['3.0.25'])
+        self.assertTrue(explicit['output_written'])
+        self.assertEqual(explicit['minimums'], ['3.0.6'])
+
+    def test_g0_cli_distinguishes_usage_error_from_written_blocked_receipt(self):
+        with patch.object(sys, 'argv', ['cv1_g0_report.py']), redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                g0.main()
+        self.assertEqual(error.exception.code, 2)
+
+        repo = self.root / 'repo'
+        conf = repo / 'omi/firmware/omi/omi.conf'
+        conf.parent.mkdir(parents=True)
+        conf.write_text('CONFIG_BT_DIS_FW_REV_STR="3.0.25"\n')
+        output = self.root / 'g0.json'
+        passed = {'baseline_reproduced': True, 'candidate_passed': True}
+        with (
+            patch.object(g0, 'REPO', repo),
+            patch.object(g0, 'git', side_effect=['a' * 40, '']),
+            patch.object(g0, 'host_checks', return_value={'ble-retry-churn': passed, 'recording-polls-stalled-drain': passed}),
+            patch.object(g0, 'offer_check', return_value=passed) as offer,
+            patch.object(sys, 'argv', ['cv1_g0_report.py', '--output', str(output)]),
+        ):
+            self.assertEqual(g0.main(), 3)
+        self.assertEqual(offer.call_args.args[1], '3.0.25')
+        report = json.loads(output.read_text())
+        self.assertEqual(report['firmware_version'], '3.0.25')
+        self.assertEqual(report['software_verdict'], 'pass')
+        self.assertEqual(report['g0_verdict'], 'blocked')
+
+    def test_g0_simulator_requires_exact_clean_source_and_40_seeds(self):
+        path = self.root / 'g0-simulator.json'
+        sha = 'a' * 40
+        version = '3.0.24'
+        report = sim_report(sha, version, fuzz={'verdict': 'pass', 'seeds': 40})
+        path.write_text(json.dumps(report))
+        with patch.object(g0, 'sim_catalog', return_value=CATALOG):
+            self.assertEqual(g0.simulator_receipt(path, sha, False, version)['fuzz_seeds'], 40)
+            with self.assertRaisesRegex(ValueError, 'source SHA mismatch'):
+                g0.simulator_receipt(path, 'b' * 40, False, version)
+            with self.assertRaisesRegex(ValueError, 'clean firmware'):
+                g0.simulator_receipt(path, sha, True, version)
+            report['fuzz']['seeds'] = 39
+            path.write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, 'at least 40'):
+                g0.simulator_receipt(path, sha, False, version)
+            for seeds in (40.5, 40.0, '40', True, False):
+                with self.subTest(seeds=seeds):
+                    report['fuzz']['seeds'] = seeds
+                    path.write_text(json.dumps(report))
+                    with self.assertRaisesRegex(ValueError, 'seed count must be an integer'):
+                        g0.simulator_receipt(path, sha, False, version)
 
     def test_body_writes_policy_without_affecting_other_families(self):
         body = self.root / 'body.md'

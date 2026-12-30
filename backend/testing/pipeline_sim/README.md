@@ -102,6 +102,24 @@ projection queue shapes with `owner_drain_first_turn_seconds=15` and `0`. The de
 - Recovery provider latency is paid before the synchronous `recover()` call, so `running` has zero
   duration.
 
+## New audio behind catch-up audio (`new-audio-wait`)
+
+```bash
+python -m testing.pipeline_sim new-audio-wait                     # experiment off, then on
+python -m testing.pipeline_sim new-audio-wait --param gpu_seconds_per_unit=20 --param pause_units=10
+```
+
+`new_audio_wait.py` runs one seeded workload twice on the real `admit`, `Scheduler` and `Pump`: sixty owners
+each hold a stock of day-old uploads, thirty owners keep uploading audio that is a minute or two old in the
+`backfill` lane (as production files a phone's upload without capture proof), and the fleet is smaller than
+both together. The arms differ only in experiment `fresh_class_for_new_audio`. It reports the wait from
+admission to the first time a worker takes the unit, how many units of each group a worker reached, and the
+class each row ended with. The whole-fleet gate does not apply. `tests/unit/test_pipeline_sim_new_audio_wait.py`
+pins that the wait of new audio falls by more than ten times, that the two arms serve the same amount of work
+to within one worker pass (8 units; the experiment reorders, it adds no capacity), that promotion pauses when
+new audio alone exceeds the fleet, and that the off arm ignores an `OMI_RELIABILITY_EXPERIMENTS` value left in
+the environment (the simulator's default flags clear it; an arm turns an experiment on through its own flags).
+
 ## Owner-chain projection throughput (`projection-drain`)
 
 ```bash
