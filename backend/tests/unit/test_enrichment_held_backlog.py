@@ -29,6 +29,7 @@ from tests.unit.fixtures.strict_firestore_transaction import (
 from tests.unit.test_batch_pipeline_projection import binding  # noqa: F401
 from tests.unit.test_enrichment_route import client, rows, KEY  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state  # noqa: F401
+from utils.conversations import media_disclosure
 from utils.conversations.processing_trigger import (
     PROCESSING_MODES,
     ProcessingTrigger,
@@ -767,6 +768,7 @@ def test_the_real_callback_takes_the_summary_only_trigger_and_sends_no_webhook(m
     processed = SimpleNamespace(discarded=False)
     process = Mock(return_value=processed)
     monkeypatch.setattr(callback, 'process_conversation', process)
+    monkeypatch.setattr(media_disclosure.copies, 'evidence', lambda *a, **kw: {})
     monkeypatch.setattr(
         callback, 'submit_with_context', lambda _executor, fn, *args: contextvars.copy_context().run(fn, *args)
     )

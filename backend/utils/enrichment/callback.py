@@ -32,7 +32,7 @@ from utils.conversations.fragment_visibility import is_user_curated
 from utils.conversations.process_conversation import process_conversation
 from utils.sync import processing_hold, bridge_pending, bridge, capture_deadline
 from database import capture_end as capture_end_db
-from utils.enrichment import recording_source
+from utils.enrichment import card_read, recording_source
 from utils.enrichment.smart_refresh import settle_survivor
 from utils.conversations.smart_merge_policy import refresh_owed
 from utils.enrichment.admission import ConversationAbsorbed
@@ -280,6 +280,10 @@ def enrich_conversation(
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
     try:
+        before_persist = card_read.before_save(uid, conversation_id, conversation_data)
+    except card_read.REFUSALS as error:
+        return card_read.refused(uid, conversation_id, conversation_data, error, context)
+    try:
         # The client factory is called only when BPP_CERT_MODE is not off.
         permit = batch_privacy_cert.authorize_precall(get_firestore_client, uid, (conversation_id,), 'summary_precall')
     except BatchPrivacyBlocked as error:
@@ -299,6 +303,7 @@ def enrich_conversation(
                 first_party_only=first_week_forced,
                 user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
                 persistence_observer=_require_current_conversation_persistence,
+                before_persist=before_persist,
                 # Deserialize drops relevance_decision. The raw row still has it:
                 # sync_update means a previous enrichment, sync_intake or absence does not.
                 prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
@@ -309,6 +314,8 @@ def enrich_conversation(
         if context is not None:  # refused at a model request: that request was never sent
             context['defer_reason'] = 'privacy_blocked'
         return sync_result('deferred')
+    except card_read.REFUSALS as error:
+        return card_read.refused(uid, conversation_id, conversation_data, error, context)
     except (NotesHandbackUnavailable, ConversationEffectFenced, FinalizationOwnedElsewhere) as error:
         raise processing_hold.finalization_owner_deferral() from error
     except ConversationAbsorbed as absorbed:

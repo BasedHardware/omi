@@ -74,7 +74,7 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.process_conversation import process_conversation
 from config.occasion_relevance import enabled as occasion_relevance_enabled
 from utils.sync import processing_hold, bridge_pending, bridge, capture_deadline
-from utils.enrichment import recording_source
+from utils.enrichment import card_read, recording_source
 from utils.enrichment.smart_refresh import settle_survivor
 from utils.conversations.sync_hold_completion import complete_explicit
 from utils.conversations.smart_merge_policy import refresh_owed
@@ -727,6 +727,10 @@ def _reprocess_conversation_after_update(
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
     try:
+        before_persist = card_read.before_save(uid, conversation_id, conversation_data)
+    except card_read.REFUSALS as error:
+        return card_read.refused(uid, conversation_id, conversation_data, error, context)
+    try:
         permit = batch_privacy_cert.authorize_precall(get_firestore_client, uid, (conversation_id,), 'summary_precall')
     except BatchPrivacyBlocked as error:
         if context is not None:
@@ -745,6 +749,7 @@ def _reprocess_conversation_after_update(
                 first_party_only=first_week_forced,
                 user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
                 persistence_observer=_require_current_conversation_persistence,
+                before_persist=before_persist,
                 # The raw row retains the prior relevance decision.
                 prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
             )
@@ -754,6 +759,8 @@ def _reprocess_conversation_after_update(
         if context is not None:  # refused at a model request: that request was never sent
             context['defer_reason'] = 'privacy_blocked'
         return sync_result('deferred')
+    except card_read.REFUSALS as error:
+        return card_read.refused(uid, conversation_id, conversation_data, error, context)
     except (NotesHandbackUnavailable, ConversationEffectFenced, FinalizationOwnedElsewhere) as error:
         raise processing_hold.finalization_owner_deferral() from error
     except ConversationAbsorbed as absorbed:

@@ -9,6 +9,7 @@ from tests.unit.test_batch_pipeline_quarantine_recovery import setup, legacy_dep
 from tests.unit.test_batch_pipeline_speech_redrive import enabled
 from tests.unit.test_batch_pipeline_empty_disposition import SERVING_ENV
 from utils.batch_pipeline.speech_redrive import redrive_one
+from utils.conversations import media_disclosure
 from utils.conversations.silent_redrive import is_silent_redrive
 from database.batch_pipeline_projection import ProjectionStore
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
@@ -84,6 +85,7 @@ def test_enrichment_uses_durable_revision_and_never_sends_silent_creation_webhoo
     processed = SimpleNamespace(discarded=False)
     process = Mock(return_value=processed)
     monkeypatch.setattr(callback, 'process_conversation', process)
+    monkeypatch.setattr(media_disclosure.copies, 'evidence', lambda *a, **kw: {})
     webhook = Mock()
     monkeypatch.setattr(callback, 'submit_with_context', webhook)
     monkeypatch.setattr(callback, 'record_client_journey_accepted', lambda *a: None)
