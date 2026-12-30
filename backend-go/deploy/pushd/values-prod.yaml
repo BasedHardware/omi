@@ -1,7 +1,7 @@
 GO_RECORDING_STATE_READS: "false"
 GO_OWNER_RETRY: "false"
 GO_RECORD_SEAL: "false"
-GO_RECORDING_SHADOW: "false"
+GO_RECORDING_SHADOW: "true"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"
 environment: prod
