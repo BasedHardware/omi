@@ -5,7 +5,6 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 from utils.sync.lanes import SyncLane
 
-
 RECORDING_PART_PREFIX = 'part_'
 
 
