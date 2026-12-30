@@ -2,9 +2,12 @@
 
 import logging
 import time
+from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
+import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import Cancelled, DeadlineExceeded, PermissionDenied, ServiceUnavailable
@@ -15,6 +18,8 @@ from database.rpc_deadline import bind_firestore_client, bind_storage_client, rp
 from routers import batch_pipeline, batch_provider_stt, conversation_finalization, conversations
 from routers import conversations_v3_tasks as v3
 from routers import developer, enrichment, users
+from scripts.cross_service_contract import TASK_EDGES
+from utils import cloud_tasks
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.list_budget import ListReadBudget
 
@@ -174,3 +179,46 @@ def test_finalization_claim_failure_releases_lock_and_retries(client, monkeypatc
     assert released == [('listen-finalization:j', True)]
     assert response.status_code == 409
     assert response.json() == {'status': 'retry', 'reason': 'dependency_warming'}
+
+
+def test_task_and_scheduler_inventory_uses_queue_safe_retry():
+    # Keep deployment tooling out of the serving image. Exercise the shared
+    # handler against the dispatch inventory independently of the route bodies.
+    paths = {edge.route for edge in TASK_EDGES}
+    paths.update(
+        {
+            cloud_tasks.CONVERSATION_BATCH_PURGE_PATH,
+            cloud_tasks.IMPORT_JOBS_PATH,
+            '/v2/audio-merge-jobs/run',
+            '/v1/speaker-learning-jobs/run',
+            '/v1/conversations-v3/memory',
+            '/v1/conversations-v3/backfill',
+            '/v1/payments/new-owner-offer/last-call-sweep',
+            '/v2/internal/superwall/first-report',
+        }
+    )
+    jobs = Path(__file__).resolve().parents[2] / 'deploy/scheduler/jobs.yaml'
+    for environment in yaml.safe_load(jobs.read_text())['environments'].values():
+        for job in environment['jobs']:
+            target = job['target']
+            if target.get('method') == 'POST':
+                uri = urlsplit(target['uri'])
+                if uri.netloc == 'api.omi.me' or uri.netloc.startswith('backend-'):
+                    paths.add(uri.path)
+
+    def fail():
+        fail_rpc(ServiceUnavailable, 'The service is currently unavailable.')
+
+    app = FastAPI()
+    register_account_gate_handlers(app)
+    for path in paths:
+        app.post(path)(fail)
+    app.post('/v1/user-action')(fail)
+    with TestClient(app) as http:
+        for path in sorted(paths):
+            response = http.post(path)
+            assert response.status_code == 409, path
+            assert response.json() == {'status': 'retry', 'reason': 'dependency_warming'}
+        response = http.post('/v1/user-action', headers={'X-CloudTasks-TaskName': 'spoofed'})
+        assert response.status_code == 503
+        assert int(response.headers['Retry-After']) > 0

@@ -25,6 +25,7 @@ from database.legal_holds import (
 )
 from database.transcript_part_retirement import TranscriptRetirementQueueFull
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
+from utils.cloud_tasks import CONVERSATION_BATCH_PURGE_PATH, IMPORT_JOBS_PATH
 from utils.multipart import settle_upload_refusal
 from utils.observability.reasons import RetryReason
 from utils.other.account_gate_http import account_gate_busy_http_exception
@@ -82,17 +83,42 @@ async def _busy(request: Request, error: BaseException) -> Response:
     return settle_upload_refusal(request, path, response)
 
 
-# These task targets must avoid Cloud Tasks queue throttling on a fast 503.
-# Match the mounted route, never a caller-supplied queue header.
+# Cloud Tasks throttles queues on fast 503s. Match the mounted POST route,
+# never a caller-supplied header. The HTTP tests check TASK_EDGES and scheduler
+# jobs against this set without loading deployment scripts on serving hosts.
 _FIRESTORE_TASK_PATHS = frozenset(
     {
-        '/v1/conversations-v3/reconcile',
-        '/v1/conversations-v3/early-name',
-        '/v1/conversations/deletion-batch-purges/run',
+        CONVERSATION_BATCH_PURGE_PATH,
+        IMPORT_JOBS_PATH,
         '/v1/conversation-finalization-jobs/run',
-        '/v2/batch-pipeline/recover-quarantine',
+        '/v1/conversations-v3/backfill',
+        '/v1/conversations-v3/early-name',
+        '/v1/conversations-v3/legacy-users',
+        '/v1/conversations-v3/memory',
+        '/v1/conversations-v3/reconcile',
+        '/v1/conversations-v3/sweep',
+        '/v1/conversations-v3/sweep-transcript-parts',
+        '/v1/payments/new-owner-offer/last-call-sweep',
+        '/v1/speaker-learning-jobs/run',
+        '/v1/users/account-deletion-wipes/run',
+        '/v1/users/recurring-voice-privacy/sweep',
+        '/v2/app-review-config/sweep',
+        '/v2/audio-merge-jobs/run',
+        '/v2/batch-census/run',
         '/v2/batch-pipeline/provider-stt/run',
+        '/v2/batch-pipeline/pull',
+        '/v2/batch-pipeline/recover-quarantine',
+        '/v2/candidate-integrations/sweep',
+        '/v2/cap-hold-recovery/sweep',
+        '/v2/dream-agent/canary',
+        '/v2/dream-agent/sweep',
         '/v2/enrichment/run',
+        '/v2/enrichment/sweep',
+        '/v2/error-class-alerts/sweep',
+        '/v2/internal/play-billing/reconcile',
+        '/v2/internal/superwall/first-report',
+        '/v2/summary-auto-retry/sweep',
+        '/v2/sync-jobs/run',
     }
 )
 
