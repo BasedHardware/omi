@@ -3,11 +3,15 @@
 import logging
 
 try:
-    from google.cloud.exceptions import NotFound
+    from google.cloud.exceptions import NotFound as _NotFound
 except ImportError:  # unit tests that stub google.cloud without exceptions
 
-    class NotFound(Exception):
+    class _FallbackNotFound(Exception):
         pass
+
+    _NotFound = _FallbackNotFound
+
+_NOT_FOUND_TYPE: type[Exception] = _NotFound
 
 
 from prometheus_client import Counter
@@ -65,7 +69,7 @@ def error_result(error: Exception) -> str:
         ChecksumMismatch: 'checksum_mismatch',
         DecodeError: 'decode_error',
         DecryptError: 'decrypt_error',
-        NotFound: 'no_pack',
+        _NOT_FOUND_TYPE: 'no_pack',
     }
     return results.get(type(error), 'other')
 
