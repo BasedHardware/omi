@@ -1098,6 +1098,8 @@ def test_backend_unit_inline_merge_group_runs_the_same_work_as_the_matrix():
             for step in steps
             if not str(step.get("uses", "")).startswith(ours)
             and not str(step.get("name", "")).startswith("Recover checkout")
+            # Never runs in a merge group.
+            and not str(step.get("if", "")).startswith("github.event_name == 'pull_request' &&")
         ]
 
     guardrails = work(jobs["backend-unit-guardrails"]["steps"])

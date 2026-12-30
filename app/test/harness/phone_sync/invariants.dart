@@ -19,10 +19,9 @@ String? stuckReason(Wal wal, {required bool parked, required bool kept}) {
 /// that a new way into the same state still fails. The sweep prints them. Delete an entry with its fix.
 String? knownStuck(String why, {required Iterable<Object?> replies}) {
   final waiting = why.contains('stuck: waiting can=cloud reason=null');
-  if (waiting &&
-      why.contains('parked=true') &&
-      replies.any((r) => '$r'.startsWith('409 record privacy') || r == '409 record_capture_byok_conflict')) {
-    return 'one privacy or BYOK conflict parks the file for good, shown as waiting';
+  // #31126 shows both kinds of refused recording as refused.
+  if (waiting && why.contains('parked=true') && replies.any((r) => '$r'.startsWith('409 record privacy'))) {
+    return 'one privacy conflict parks the file for good, shown as waiting';
   }
   if (why.contains('stuck: waiting can=phoneBackup') && replies.contains('202 kept_on_device')) {
     return 'a linked recording kept on the phone has no way on, by itself or by hand';

@@ -3,7 +3,7 @@
 //
 // Two invariants fail a case (invariants.dart). Once an injected answer or random trouble is over, every
 // recording must arrive or ask for an action within [healingDays]. In every case, no audio may leave the
-// phone without a stored receipt for the same bytes. "life" and "go" cases print what is stuck, because
+// phone without a stored receipt for the same bytes. "life" and "go" cases only print what is stuck:
 // their trouble may never end. KNOWN lines are stuck states that main already had (knownStuck).
 //
 // PHONE_EXPLORE=<text> limits it to cases whose name contains the text. PHONE_EXPLORE_SEED and

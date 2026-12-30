@@ -858,6 +858,18 @@ jobs:
           UNIT_SHARD: ${{ matrix.shard }}
         run: *backend_unit_contract
 
+      # Report only: whether this fix's changed Python tests fail once the fix is taken out.
+      - name: Fix test proof (report only)
+        if: github.event_name == 'pull_request' && matrix.shard == 1
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          OMI_PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          # The base is the merge commit's first parent, which a depth-1 checkout lacks.
+          git rev-parse --quiet --verify HEAD^1 > /dev/null || git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          python3 .github/scripts/check_fix_pr_test_proof.py --base HEAD^1 --runner pytest
+
   # The same shards for pull requests and manual runs, two at a time: full
   # eight-shard runs held 19 of the 40 shared ubuntu-latest slots while merge
   # groups queued for one (SCA-9202). A second job because max-parallel takes
