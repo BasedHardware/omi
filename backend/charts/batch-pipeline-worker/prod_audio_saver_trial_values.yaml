@@ -1,3 +1,5 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
 GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
 # SCA-10741: the playback saver's one trial. One pod, never replaced, that ends itself at $2 of list-price spending;

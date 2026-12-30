@@ -14,13 +14,11 @@ from database import conversation_visibility_counts, processing_backlog, speaker
 from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
-from database import conversation_merge_policy
-from database import recording_writes
+from database import conversation_merge_policy, recording_writes, recording_facts
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
-from database import recording_facts
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
-from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
+from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled, recording_state
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
 from utils.conversations.v3 import metrics as v3_metrics, policy as v3_policy
 from utils.observability import transcript_omissions
@@ -2109,6 +2107,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
             stage_conversation_flow(transaction, existing, write_data)
             ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
+            recording_state.stage_summary(existing, write_data, ledger_stages)
             delivery_outcome = summary_terminal_outcome(existing, write_data)
             summary_changed = processing_backlog.stage_transition(
                 transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
@@ -2635,6 +2634,7 @@ def persist_processing_result_with_lifecycle(
             first_v3_summary = existing
         ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
         delivery_outcome = summary_terminal_outcome(existing, write_data)
+        recording_state.stage_summary(existing, write_data, ledger_stages)
         summary_changed = processing_backlog.stage_transition(
             transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
         )

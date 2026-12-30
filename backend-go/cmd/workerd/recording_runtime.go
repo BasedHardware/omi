@@ -13,13 +13,14 @@ import (
 )
 
 func configureRecording(ctx context.Context, cfg config, store *sessionstore.Store, objects sessionstore.HeldCopier, logger *slog.Logger) {
-	if !cfg.allowanceColdline && !cfg.recordingShadow {
+	if !cfg.recordingReads && !cfg.allowanceColdline && !cfg.recordingShadow {
 		return
 	}
 	if !store.RecordingInstalled(ctx) {
-		logger.Warn("recording migration unavailable, shadow and allowance copying disabled until restart")
+		logger.Warn("recording migration unavailable, reads, shadow and allowance copying disabled until restart")
 		return
 	}
+	store.RecordingReads = cfg.recordingReads
 	if cfg.allowanceColdline {
 		store.HeldCopies = objects
 	}

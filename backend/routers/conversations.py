@@ -118,6 +118,7 @@ from utils.client_device import resolve_client_device_from_request
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.processing_retry import ProcessingNotCompleted
+from routers import conversation_retry
 from utils.conversations.reprocess_contract import DERIVED_EFFECTS_TRANSCRIPT_FIELD, FIRST_PARTY_SUMMARY_SOURCE
 from utils.conversations.analytics import build_conversation_analytics
 from utils.conversations.render import (
@@ -1467,21 +1468,17 @@ def _prepare_reprocess(
     # on the raw doc because the Conversation model does not carry `deleted`.
     if conversations_db.is_soft_deleted(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
+    retry = conversation_retry.retry_recording(
+        uid, conversation_id, conversation, lambda: _release_reprocess_slot(uid, rate_limit_expiry)
+    )
+    if retry is not None:
+        return retry
     if not python_owns_finalization(conversation):
         raise HTTPException(status_code=409, detail='Conversation finalization is in progress')
     if app_id and historical_tier.is_historical(conversation):
         raise HTTPException(status_code=400, detail='Historical conversations can only be reprocessed with Omi notes')
-    awaiting_end_transcript = v3_policy.awaiting_end_transcript(conversation)
-    if awaiting_end_transcript or transcribing_hold.retry_pending(conversation):
-        pending = None if awaiting_end_transcript else transcribing_hold.retry_wire(conversation)
-        if pending is None:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    'code': 'transcription_pending',
-                    'message': 'Audio is awaiting transcription; summary retry cannot transcribe it',
-                },
-            )
+    pending = conversation_retry.pending_transcript(conversation)
+    if pending is not None:
         return pending
     try:
         card = read_card(uid, conversation_id, conversation, for_notes=True)
