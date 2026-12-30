@@ -128,3 +128,49 @@ def test_renewal_is_explicit_and_bound_to_current_access(monkeypatch, legacy):
     assert not redis_db.get_app_grants('user', ['app-1'])
     with pytest.raises(apps.HTTPException):
         install(current)
+
+
+def test_personas_onboarding_respects_access_review(monkeypatch):
+    import json
+    from pathlib import Path
+    from urllib.parse import parse_qs, urlsplit
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from utils import apps as service
+
+    root = Path(__file__).resolve().parents[3]
+    fixture = root / 'web/personas-open-source/src/lib/server/enable-plugins.requests.json'
+    requests = json.loads(fixture.read_text())
+    ids = [parse_qs(urlsplit(req['url']).query)['app_id'][0] for req in requests]
+    catalog = {key: dict(_public_app(), id=key) for key in ids}
+
+    def lookup(app_id, uid, **kwargs):
+        return catalog[app_id].copy()
+
+    monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
+    monkeypatch.setattr(apps, 'get_available_app_by_id', lookup)
+    monkeypatch.setattr(service, 'get_available_app_by_id', lookup)
+    monkeypatch.setattr(apps, 'get_available_app_by_id_with_reviews', lambda key, *a: dict(catalog[key], enabled=True))
+    monkeypatch.setattr(apps, 'get_is_user_paid_app', lambda *a: False)
+    monkeypatch.setattr(apps, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps, 'record_product_event', lambda *a, **kw: None)
+
+    api = FastAPI()
+    api.include_router(apps.router)
+    api.dependency_overrides[apps.auth.get_current_user_uid] = lambda: 'user'
+    client = TestClient(api)
+    for req in requests:
+        assert client.request(**req).status_code == 200
+    assert redis_db.get_app_grants('user', ids) == {key: {'capability:memories'} for key in ids}
+
+    key = ids[0]
+    catalog[key]['capabilities'].add('chat')
+    assert client.request(**requests[0]).status_code == 200
+    assert set(service.get_app_for_execution(key, 'user')['capabilities']) == {'memories'}
+    details = apps.Response()
+    apps.get_app_details(key, uid='user', response=details)
+    headers = {**requests[0]['headers'], 'X-App-Access-Review': details.headers['X-App-Access-Review']}
+    assert client.request(**dict(requests[0], headers=headers)).status_code == 200
+    assert set(service.get_app_for_execution(key, 'user')['capabilities']) == {'memories', 'chat'}
