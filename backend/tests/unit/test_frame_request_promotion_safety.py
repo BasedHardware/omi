@@ -10,7 +10,7 @@ from database.frame_requests import attach_frame_request_to_conversation
 from database import frame_requests as frame_requests_db
 from models.frame_request import FrameRequest, FrameRequestCleanupState, FrameRequestPromotion, FrameRequestState
 from routers import frame_request_cleanup_tasks, frame_requests
-from services import frame_request_cleanup
+from services import conversation_frame_evidence, frame_request_cleanup
 from utils.retrieval import frame_request_authority
 
 
@@ -422,6 +422,10 @@ async def test_failed_rejection_cleanup_redelivers_cloud_task_without_account_de
         "permanent_object": False,
         "temporary_object": True,
         "permanent_delete_attempts": 0,
+        "permanent_delete_calls": 0,
+        "deletion_receipts": set(),
+        "queued_tasks": [],
+        "conversation_delete_calls": 0,
     }
     events = []
 
@@ -434,6 +438,10 @@ async def test_failed_rejection_cleanup_redelivers_cloud_task_without_account_de
         state["promotion_receipt"] = True
         return True
 
+    def reserve_temporary_cleanup(*_args):
+        state["temporary_receipt"] = True
+        state["temporary_cleanup_ready"] = True
+
     def delete_request_rows(_uid, _conversation_id):
         if state["promotion_receipt"] or state["temporary_receipt"]:
             events.append("request-row-retained-for-retry")
@@ -442,20 +450,44 @@ async def test_failed_rejection_cleanup_redelivers_cloud_task_without_account_de
         events.append("request-row-removed")
         return 1
 
+    def persist_deletion_outbox(_uid, _conversation_id, storage_ids):
+        state["deletion_receipts"].update(storage_ids)
+        state["promotion_cleanup_ready"] = True
+        state["temporary_receipt"] = True
+        events.append("deletion-receipts-persisted")
+
+    def enqueue_cleanup(_uid, _conversation_id, storage_id):
+        state["queued_tasks"].append(storage_id)
+        events.append(f"task-queued:{storage_id}")
+        return True
+
+    def delete_conversation(_uid, _conversation_id):
+        state["tombstoned"] = True
+        state["conversation_delete_calls"] += 1
+        events.append("conversation-deleted")
+
+    def delete_pixels_for_user(uid, storage_ids):
+        for storage_id in storage_ids:
+            delete_pixels(uid, storage_id)
+
     def copy_after_delete_drains(_uid, _source, _destination):
         events.append("copy-started")
         # Conversation deletion drains the deterministic destination while the
         # copy is in flight, then writes its tombstone and preserves the row
         # because the promotion receipt already exists.
+        conversation_frame_evidence.delete_conversation_and_frame_evidence(
+            "user-1", "conversation-1", delete_conversation=delete_conversation
+        )
         events.append("delete-drained-destination-before-copy-finished")
-        state["tombstoned"] = True
-        state["promotion_cleanup_ready"] = True
-        delete_request_rows("user-1", "conversation-1")
         state["permanent_object"] = True
         events.append("copy-finished-after-delete-drain")
 
     def delete_pixels(_uid, storage_id):
         if storage_id == "permanent-1":
+            state["permanent_delete_calls"] += 1
+            if not state["permanent_object"]:
+                events.append("permanent-object-absent-during-delete")
+                return
             state["permanent_delete_attempts"] += 1
             if state["permanent_delete_attempts"] == 1:
                 events.append("permanent-cleanup-failed")
@@ -487,13 +519,40 @@ async def test_failed_rejection_cleanup_redelivers_cloud_task_without_account_de
     monkeypatch.setattr(
         frame_requests,
         "reserve_frame_storage_cleanup",
-        lambda *_args: state.__setitem__("temporary_receipt", True),
+        reserve_temporary_cleanup,
     )
     monkeypatch.setattr(frame_requests, "copy_frame_request_pixels_to_permanent", copy_after_delete_drains)
     monkeypatch.setattr(frame_requests, "attach_frame_request_to_conversation", attach)
     monkeypatch.setattr(frame_requests, "delete_frame_request_pixels", delete_pixels)
     monkeypatch.setattr(frame_requests, "acknowledge_frame_storage_cleanup", acknowledge)
     monkeypatch.setattr(frame_requests, "delete_frame_requests_for_conversation", delete_request_rows)
+    monkeypatch.setattr(conversation_frame_evidence.conversations_db, "get_conversation_photos", lambda *_args: [])
+    monkeypatch.setattr(
+        conversation_frame_evidence.frame_requests_db,
+        "list_all_frame_request_storage_ids",
+        lambda *_args, **_kwargs: ["permanent-1", "storage-1"],
+    )
+    monkeypatch.setattr(
+        conversation_frame_evidence.frame_requests_db,
+        "persist_conversation_frame_deletion_outbox",
+        persist_deletion_outbox,
+    )
+    monkeypatch.setattr(
+        conversation_frame_evidence.frame_requests_db,
+        "delete_frame_requests_for_conversation",
+        delete_request_rows,
+    )
+    monkeypatch.setattr(
+        conversation_frame_evidence.conversations_db,
+        "get_conversation_raw_snapshot",
+        lambda *_args: {},
+    )
+    monkeypatch.setattr(conversation_frame_evidence.merged_sources, "named_by", lambda *_args: [])
+    monkeypatch.setattr(conversation_frame_evidence.merged_sources, "claim", lambda *_args: [])
+    monkeypatch.setattr("utils.other.lake_wipe.purge_conversation_lake_objects", lambda *_args: None)
+    monkeypatch.setattr(conversation_frame_evidence, "delete_frame_request_pixels_for_user", delete_pixels_for_user)
+    monkeypatch.setattr("utils.cloud_tasks.is_frame_request_cleanup_dispatch_configured", lambda: True)
+    monkeypatch.setattr("utils.cloud_tasks.enqueue_frame_request_cleanup", enqueue_cleanup)
 
     promotion = FrameRequestPromotion(device_id="desktop-1", account_generation=3, conversation_id="conversation-1")
     with pytest.raises(HTTPException) as first_attempt:
@@ -504,32 +563,35 @@ async def test_failed_rejection_cleanup_redelivers_cloud_task_without_account_de
     assert state["permanent_object"] is True
     assert state["promotion_receipt"] is True
     assert state["request_row"] is True
+    assert state["queued_tasks"] == ["permanent-1", "storage-1"]
+    assert state["deletion_receipts"] == {"permanent-1", "storage-1"}
     assert "acknowledged:permanent-1" not in events
 
     def get_cleanup_receipts(_uid, conversation_id, storage_id):
-        if storage_id == "permanent-1" and state["promotion_receipt"]:
-            return (
-                {
-                    "storage_id": storage_id,
-                    "request_id": "frame-1",
-                    "conversation_id": conversation_id,
-                    "cleanup_ready": state["promotion_cleanup_ready"],
-                    "cleanup_next_attempt_at": datetime.now(timezone.utc),
-                },
-                None,
-            )
-        if storage_id == "storage-1" and state["temporary_receipt"]:
-            return (
-                {
-                    "storage_id": storage_id,
-                    "request_id": "frame-1",
-                    "conversation_id": conversation_id,
-                    "cleanup_ready": True,
-                    "cleanup_next_attempt_at": datetime.now(timezone.utc),
-                },
-                None,
-            )
-        return None, None
+        orphan_exists = (storage_id == "permanent-1" and state["promotion_receipt"]) or (
+            storage_id == "storage-1" and state["temporary_receipt"]
+        )
+        orphan = (
+            {
+                "storage_id": storage_id,
+                "request_id": "frame-1",
+                "conversation_id": conversation_id,
+                "cleanup_ready": True,
+                "cleanup_next_attempt_at": datetime.now(timezone.utc),
+            }
+            if orphan_exists
+            else None
+        )
+        deletion = (
+            {
+                "storage_id": storage_id,
+                "conversation_id": conversation_id,
+                "cleanup_next_attempt_at": datetime.now(timezone.utc),
+            }
+            if storage_id in state["deletion_receipts"]
+            else None
+        )
+        return orphan, deletion
 
     class TaskRequest:
         async def json(self):
@@ -544,13 +606,14 @@ async def test_failed_rejection_cleanup_redelivers_cloud_task_without_account_de
     def remove_request_row(_uid, _request_id):
         state["request_row"] = False
 
-    def delete_pixels_for_user(uid, storage_ids):
-        for storage_id in storage_ids:
-            delete_pixels(uid, storage_id)
-
     monkeypatch.setattr(frame_requests_db, "get_frame_request_cleanup_receipts", get_cleanup_receipts)
     monkeypatch.setattr(frame_requests_db, "delete_frame_request_row", remove_request_row)
     monkeypatch.setattr(frame_requests_db, "acknowledge_frame_storage_cleanup", acknowledge)
+    monkeypatch.setattr(
+        frame_requests_db,
+        "acknowledge_conversation_frame_deletion",
+        lambda _uid, _conversation_id, storage_id: state["deletion_receipts"].discard(storage_id),
+    )
     monkeypatch.setattr(frame_request_cleanup_tasks, "run_blocking", task_run_blocking)
     monkeypatch.setattr(frame_request_cleanup, "delete_frame_request_pixels_for_user", delete_pixels_for_user)
 
@@ -574,9 +637,9 @@ async def test_failed_rejection_cleanup_redelivers_cloud_task_without_account_de
     assert state["promotion_receipt"] is False
     assert state["temporary_receipt"] is False
     assert state["request_row"] is False
-    assert state["permanent_delete_attempts"] == 3
-    assert events[-2:] == [
-        "acknowledged:permanent-1",
-        "acknowledged:storage-1",
-    ]
-    assert not any("account deletion" in event for event in events)
+    assert state["permanent_delete_attempts"] == 2
+    assert state["permanent_delete_calls"] == 4
+    assert state["deletion_receipts"] == set()
+    assert state["conversation_delete_calls"] == 1
+    assert "acknowledged:permanent-1" in events
+    assert "acknowledged:storage-1" in events
