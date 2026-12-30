@@ -1249,21 +1249,15 @@ When a deletion hides a reopened upload, and when it does not: [deletion rule an
 
 ## Recording shadow
 
-`GO_RECORDING_SHADOW` defaults on in code. Deployments pin it to `false`. Install session migration 028 manually
-and enable the seven-day `recording_facts.expires_at` TTL first. Release uses
-`scripts/batch_pipeline_ttl.py` with `--policy deploy/batch-pipeline/recording-facts-retention.json`.
-Only the expiry field is exempt from indexing. Producers create immutable
-`users/{uid}/recording_facts/{fact_id}` siblings in the conversation transaction. Each carries
-the conversation ID, optional origin, engine, state and expiry. The drain commits the tenant receipt and
+`GO_RECORDING_SHADOW` defaults on in code; dev pins `false`, while prod enables the `workerd` reader (`#31644`) then producers after migration 028 and `ACTIVE` 7-day `recording_facts.expires_at` TTL (`scripts/batch_pipeline_ttl.py --policy deploy/batch-pipeline/recording-facts-retention.json`, expiry-only index exemption; see [recording owner note](changes/2026-12-29-recording-owner.md)). Producers create immutable
+`users/{uid}/recording_facts/{fact_id}` siblings in the conversation transaction (conversation ID, optional origin, engine, state, expiry). The drain commits the tenant receipt and
 projection before deleting that document version. Go publication
 observes the session revision after commit. Replay reads the projection and computes the
 Home step without affecting serving. V3 backfills do not emit facts. When a builder batch
-exceeds the spare Firestore writes, only the open capture emits a fact. Closed windows
-still get their ordinary notes and batch observations. The shadow never splits a commit.
-Stop producers first on rollback, then the drain.
+exceeds spare Firestore writes, only the open capture emits a fact; closed windows
+keep ordinary notes and batch observations, and the shadow never splits a commit.
+Stop prod producers first on rollback, then the drain; erasure stays enabled.
 
-Start the workerd reader before enabling producers. Reads, DSAR exports and gated erasure
-cover `session-held/owners/{owner_hash}/{chunk_key}/audio` even with the shadow off.
-Keep this read-only image for rollback before enabling held copies.
+Reads, DSAR exports and gated erasure cover `session-held/owners/{owner_hash}/{chunk_key}/audio` even with the shadow off; keep this read-only image for rollback before enabling held copies.
 
 [Activity and retry settings](changes/2026-12-30-recording-activity.md)

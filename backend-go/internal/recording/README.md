@@ -1,10 +1,10 @@
 # Recording projection
 
 Only workerd folds durable facts. No deadline changes a state or a Home response.
-Deployments pin GO_RECORDING_SHADOW=false. Install session migration 028 manually,
-configure the seven-day recording_facts expiry policy and start the workerd reader
-before enabling producers. This image reads and erases held audio but creates no copies.
-Disable producers first on rollback, then stop the drain. Leave purges enabled.
+Dev/default deployments pin GO_RECORDING_SHADOW=false; production enables the workerd
+reader (#31644) first and then prod producers after verifying session migration 028,
+ACTIVE seven-day recording_facts.expires_at TTL on omi-uc1, and reader health.
+Disable prod producers first on rollback, then stop the drain. Leave purges enabled.
 
 | Rule | Test |
 | --- | --- |
