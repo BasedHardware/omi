@@ -8,6 +8,10 @@ podMonitoring:
 podLabels:
   service_name: backend-listen
 env:
+  - name: SYNC_PART_CUSTODY
+    value: "false"
+  - name: SYNC_PART_TRANSCRIBE
+    value: "false"
   - name: GO_RECORDING_STATE_READS
     value: "false"
   - name: GO_OWNER_RETRY

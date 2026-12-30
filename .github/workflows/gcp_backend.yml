@@ -1878,6 +1878,7 @@ jobs:
                    "GO_BATCH_REPEAT_CHECK_ENABLED", "GO_BATCH_AUDIO_SAVER_KEY",
                    "BUCKET_PRIVATE_CLOUD_SYNC", "BUCKET_AUDIO_CANONICAL_REGIONAL", "BUCKET_AUDIO_DERIVED",
                    "GO_RECORDING_SHADOW", "GO_RECORD_SEAL", "GO_ALLOWANCE_COLDLINE_COPY_ENABLED",
+                   "SYNC_PART_CUSTODY", "SYNC_PART_TRANSCRIBE",
                    "GO_RECORDING_STATE_READS", "GO_OWNER_RETRY", "GO_OWNER_RETRY_DAILY_HOURS"] | length) != 0
               then error("unexpected queue consumer configuration") else
                 {replicas: .spec.replicas, account: $pod.serviceAccountName,
@@ -1889,6 +1890,7 @@ jobs:
                     .name == "GO_BATCH_VENDOR_CONCURRENCY" or .name == "GO_BATCH_GPU_SECOND_TRANSCRIBER" or
                     .name == "GO_BATCH_KEEP_STAGED_AUDIO" or .name == "GO_BATCH_SAVE_SESSION_AUDIO" or .name == "GO_BATCH_CHUNK_RECOVERY" or
                     .name == "GO_BATCH_REPEAT_CHECK_ENABLED" or .name == "GO_RECORDING_SHADOW" or
+                    .name == "SYNC_PART_CUSTODY" or .name == "SYNC_PART_TRANSCRIBE" or
                     .name == "GO_ALLOWANCE_COLDLINE_COPY_ENABLED" or
                     .name == "GO_RECORDING_STATE_READS" or .name == "GO_OWNER_RETRY" or .name == "GO_OWNER_RETRY_DAILY_HOURS") or
                    # Admit the disabled sealer on install and rollback without authorizing activation.

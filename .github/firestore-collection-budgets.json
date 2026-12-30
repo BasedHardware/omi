@@ -229,6 +229,17 @@
       "reviewed": "2026-12-25"
     },
     {
+      "collection": "recording_part_jobs",
+      "owner": "Goal: Pipeline (SCA-11601)",
+      "unit": "recording custody offer, status poll, cancellation or review page",
+      "reads_per_unit_budget": 32,
+      "reads_per_day_budget": 306080,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/recording_parts.py and backend/database/recording_part_reads.py. Per offer allow 2 manifest reads, up to 16 part checks, a reservation and a cancellation. Each status poll reads twice. Plan for 1,000 offers and 120 polls per offer per day (260,000 reads), plus 16 due rows and 16 point rechecks per minute at the default erasure cadence (46,080). These are planning assumptions before retries, with admission disabled in deployment.",
+      "retention": "Owner-scoped intents and receipts persist for replay and cancellation until account erasure. The seven-day review applies to proven duplicate audio, not the receipt.",
+      "reviewed": "2026-12-30"
+    },
+    {
       "collection": "session_audio_purge_jobs",
       "owner": "Go Batch playable audio (SCA-7612)",
       "unit": "delete of a conversation or recording, a source or rolled-back target a manual merge removes, or a playable-audio save that died, failed or lost its target",
