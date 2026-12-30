@@ -283,3 +283,20 @@ def test_non_guard_allow_cut_fails_closed_when_row_missing_after_encoding(world,
     assert result == {'blocked': 1}
     assert not world.stored
     assert world.states == {} and world.finished == 0
+
+
+def test_checked_and_pieces_counters_preinitialize_all_outcomes():
+    checked_outcomes = {
+        sample.labels['outcome']
+        for family in go_session_audio.CHECKED.collect()
+        for sample in family.samples
+        if sample.name == 'omi_go_session_audio_checked_total'
+    }
+    assert {'equal', 'different', 'missing', 'gone', 'unreadable'} <= checked_outcomes
+    piece_outcomes = {
+        sample.labels['outcome']
+        for family in go_session_audio.PIECES.collect()
+        for sample in family.samples
+        if sample.name == 'omi_go_session_audio_chunks_total'
+    }
+    assert {'deleted_span', 'send_blocked', 'erased'} <= piece_outcomes
