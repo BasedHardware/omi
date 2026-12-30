@@ -178,10 +178,12 @@ func TestReceiptPollRetriesAfterStatementTimeout(t *testing.T) {
 		done, err := finished(ctx, waited)
 		if first {
 			first = false
-			if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "57014" || ctx.Err() != nil {
-				t.Errorf("locked Finished = %v, context = %v", err, ctx.Err())
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "57014" || ctx.Err() != nil || len(done) != 0 {
+				t.Errorf("locked Finished = %v, %v, context = %v", done, err, ctx.Err())
 			}
 			unlock()
+		} else if err != nil || !slices.Equal(done, waited) {
+			t.Errorf("retry after timeout = %v, %v, want %v", done, err, waited)
 		}
 		return done, err
 	}, clock.System{})
