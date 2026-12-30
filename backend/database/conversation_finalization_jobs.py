@@ -3120,17 +3120,11 @@ def get_stale_processing_orphan_candidates(
 ) -> dict[str, Any]:
     """Return a bounded window of processing orphans, including terminal-job rows.
 
-    Eligibility is bounded by the authoritative, server-owned admission fence
-    ``processing_admitted_at`` — never caller-controlled ``created_at``. A bare
-    ``processing`` row with no job or a terminal job, which is not ``deferred``, is:
-
-    * returned with ``legacy=False`` when its admission age exceeds
-      ``stale_after`` (a genuine crash orphan ready for exactly one terminal), and
-    * returned with ``legacy=True`` when it predates the admission stamp (a
-      stranded legacy row the caller must migrate by stamping the fence, never
-      terminalized on first sight).
-
-    Fresh admissions under ``stale_after`` are filtered out and never returned.
+    Only Python-owned, non-deferred rows with no job or a terminal job qualify.
+    Use the server's processing_admitted_at fence, never caller-controlled created_at.
+    Skip fresh admissions and return stale ones with legacy=False for one terminal.
+    A missing admission stamp means legacy=True. Stamp the fence on first sight
+    before considering that row for terminalization.
 
     The cross-user sweep is a single-equality ``collection_group`` query on
     ``status == 'processing'``. A single-field equality query is served by

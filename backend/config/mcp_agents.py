@@ -104,6 +104,19 @@ def agent_for_key_name(name: object) -> str:
     return _KEY_NAME_AGENTS.get(base, "custom")
 
 
+def is_same_app_agent(name: object, other: object) -> bool:
+    """Whether two keys were made in the app for one agent. A key made anywhere else never joins another key's agent.
+
+    The app groups an agent's keys the same way (``KeyAgent`` in ``agent_connections.dart``).
+    """
+    bases = [
+        text.strip()[: -len(APP_KEY_SUFFIX)].strip().lower()
+        for text in (name, other)
+        if isinstance(text, str) and text.strip().endswith(APP_KEY_SUFFIX)
+    ]
+    return len(bases) == 2 and bool(bases[0]) and bases[0] == bases[1]
+
+
 def key_supports_voice_inbox(name: object) -> bool:
     """Whether the agent holding a key with this name can receive pendant prompts."""
     return agent_for_key_name(name) not in VOICE_INBOX_UNSUPPORTED_AGENTS

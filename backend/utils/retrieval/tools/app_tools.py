@@ -39,6 +39,7 @@ from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker
 from utils.executors import db_executor, run_blocking
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 from utils.notifications import send_notification
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, delivery_check_for_attempt
 from utils.plugin_transport import (
     TURN_HANDLED_FIELD,
     TYPED_MESSAGE_FIELD,
@@ -354,6 +355,8 @@ def create_app_tool(
     mcp_oauth_tokens: Optional[Dict[str, Any]] = None,
     owner_uid: Optional[str] = None,
     connection: Optional[AppConnection] = None,
+    *,
+    viewer_uid: str = '',
 ) -> StructuredTool:
     """
     Dynamically create a LangChain tool from an app tool definition.
@@ -369,6 +372,7 @@ def create_app_tool(
         mcp_oauth_tokens: OAuth tokens dict (for MCP tools requiring auth)
         owner_uid: App owner UID (used to fence transactional OAuth token refreshes)
         connection: Where the person connects this app, for when it refuses a call
+        viewer_uid: Account using the MCP tool, including when it belongs to another person
 
     Returns:
         A LangChain StructuredTool
@@ -438,6 +442,7 @@ def create_app_tool(
                     current_access_token,
                     _mcp_tokens,
                     _transport,
+                    uid=viewer_uid,
                     on_token_refresh=_persist_mcp_token_refresh if _mcp_tokens is not None else None,
                     reload_tokens=_reload_mcp_tokens if _mcp_tokens is not None else None,
                 )
@@ -452,6 +457,9 @@ def create_app_tool(
                     await run_blocking(db_executor, record_app_webhook_success, app_id, ENDPOINT_MCP_TOOL)
                     return _format_external_tool_result(f"{app_name} {app_tool.name} MCP result", result)
                 return _format_external_tool_result(f"{app_name} {app_tool.name} MCP error", result)
+            except (DeliveryBlocked, DeliveryCheckUnavailable):
+                cb.release_unused_probe()
+                return f"The {app_tool.name} tool is temporarily unavailable. Please try again shortly."
             except McpSignInRequired as refused:
                 # The server is up and answered: an expired sign-in is neither an outage nor a
                 # failure that should count toward disabling the app.
@@ -635,7 +643,9 @@ async def _call_tool_endpoint(
                 request_kwargs['headers_for_attempt'] = sign_attempt
 
             # Pin the completed URL. Each address attempt receives a fresh delivery grant.
-            response = await pinned_request(client, method, url, **request_kwargs)
+            response = await pinned_request(
+                client, method, url, before_attempt=delivery_check_for_attempt(uid, 'app_tool'), **request_kwargs
+            )
 
             if response.status_code >= 200 and response.status_code < 300:
                 cb.record_success()
@@ -716,6 +726,9 @@ async def _call_tool_endpoint(
                 # A server error says that something broke, not how far the app got.
                 return f"{error_msg}\n{UNKNOWN_OUTCOME_NOTE}" if response.status_code >= 500 else error_msg
 
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        cb.release_unused_probe()
+        return f"The {app_tool.name} tool is temporarily unavailable. Please try again shortly."
     except UnsafeWebhookURLError as e:
         cb.record_failure()
         logger.warning('Rejected non-public chat tool endpoint for app %s: %s', app_id, e)
@@ -812,6 +825,7 @@ def load_app_tools(uid: str) -> List[BaseTool]:
                         mcp_server_url=mcp_server_url,
                         mcp_oauth_tokens=mcp_oauth_tokens,
                         owner_uid=mcp_owner_uid,
+                        viewer_uid=uid,
                         connection=connection,
                     )
                     tools.append(tool_func)

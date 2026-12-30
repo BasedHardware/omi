@@ -196,29 +196,6 @@ func acceptBy(ctx context.Context, tx pgx.Tx, deadline time.Time) error {
 	return nil
 }
 
-// Record chunks must be covered by a seal. Finish must name such a seal.
-func validateRecord(kind session.Kind, details session.UploadDetails, chunks []session.Chunk) error {
-	if kind == session.ExternalUpload {
-		if len(details.RecordRanges) != 0 || details.Finish != nil {
-			return session.ErrRecordExternal
-		}
-		return nil
-	}
-	if _, ok := rules.MergeRanges(nil, details.RecordRanges); !ok || len(details.RecordRanges) == 0 {
-		return session.ErrRecordRanges
-	}
-	if f := details.Finish; f != nil && (kind != session.NativeRecord || !f.Valid() ||
-		!slices.ContainsFunc(details.RecordRanges, func(r session.RecordRange) bool { return r.Revision == f.UploadRevision })) {
-		return session.ErrRecordFinish
-	}
-	for _, c := range chunks {
-		if len(details.RecordRanges) > 0 && !rules.Covered(details.RecordRanges, c.CaptureStart, c.CaptureEnd) {
-			return session.ErrRecordCoverage
-		}
-	}
-	return nil
-}
-
 type admittedUpload struct {
 	chunks   []session.Chunk
 	inserted bool

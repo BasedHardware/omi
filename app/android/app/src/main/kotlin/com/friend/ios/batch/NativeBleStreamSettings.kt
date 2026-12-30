@@ -9,6 +9,9 @@ interface NativeBlePreferences {
     fun integer(key: String, defaultValue: Int): Int
     fun long(key: String, defaultValue: Long = 0L): Long
 
+    /** Only a durable first claim may stamp the live ID on a background journal. */
+    fun claimJournalHandoff(uid: String, deviceId: String, session: String): Boolean = false
+
     /** Whether a preference key exists, including a present-but-empty value. */
     fun contains(key: String): Boolean = false
 }

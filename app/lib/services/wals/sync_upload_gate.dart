@@ -529,6 +529,7 @@ class SyncUploadGate {
             throw const SyncRecordingWaitException();
           }
         }
+        if (result.completed != null) requireCompleteSyncUpload(result.completed!);
         SyncJobPoller.instance.validateOwner(result);
         if (sameSession() && !(resuming && result.keptOnDevice)) {
           await _recordingWaits.clear(attemptWaitKeys, accepted: !result.keptOnDevice);
@@ -564,9 +565,10 @@ class SyncUploadGate {
           jobId: result.jobId,
         );
         // Bind the receipt to the actual dispatched stream. A reopened path may now hold different bytes.
-        if (result.jobId?.startsWith('bp_wh_') == true) {
+        if (result.jobId != null || result.completed?.audioProved == true) {
           final sent = await _sentDigests(outgoing);
           if (sent != null) {
+            if (result.completed != null) return UploadFilesResult.done(result.completed!, sentDigests: sent);
             return UploadFilesResult.queued(result.jobId!, pollAfterMs: result.pollAfterMs, sentDigests: sent);
           }
         }

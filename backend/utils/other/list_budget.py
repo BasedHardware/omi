@@ -197,6 +197,10 @@ class ListReadBudget:
         self.require_full_conversation_page = False
         self.standard_conversation_page = False
         self.used_deadline_queries = False
+        # Sticky across Home branches and replays, even if no row reaches the router.
+        self.home_v1_projection = False
+        self.home_v1_refill_rows = 0
+        self.home_v1_replay = False
         self.strict_documents = strict_documents
         # Opt in only for routes whose nested SDK queries all have known bounds.
         self.require_bounded_queries = False

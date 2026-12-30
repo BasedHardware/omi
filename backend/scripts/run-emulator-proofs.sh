@@ -188,6 +188,10 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m testing.required_proof tests/integration/test_audio_link_cleanup_emulator.py
   run_proof "archive destination proof" \
     "$PYTHON" -m testing.required_proof tests/integration/test_original_proof_emulator.py
+  run_proof "owner erasure of merged destinations" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_merged_original_proof_emulator.py
+  run_proof "merged conversation originals" \
+    "$PYTHON" -m testing.required_proof tests/integration/test_merge_keeps_originals_emulator.py
   run_proof "generation deletion fence and holds" \
     "$PYTHON" -m testing.required_proof tests/integration/test_bpp_generation_fence_emulator.py
   run_proof "Go queue erase marker" \

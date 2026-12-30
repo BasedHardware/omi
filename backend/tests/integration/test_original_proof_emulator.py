@@ -1,7 +1,9 @@
 """Owner deletion and archive delivery on loopback Firestore and local storage."""
 
+import json
 import time
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from google.cloud import firestore
@@ -65,6 +67,21 @@ def test_a_living_card_uses_an_open_recording(plane, bucket, tap, claimed):
     assert blob.exists() and records(plane)
 
 
+def test_a_late_destination_arms_the_delete(plane, bucket, sent):
+    card(plane, 'c')
+    blob = original(plane, bucket, cid='unknown')
+    link = register(plane, blob)
+    link.update({'since': 0, 'state': 'ready', 'ids': ['c']})
+    owner_deletes(plane, 'c')
+    follow.deliver(plane.client, bucket, link.get())
+    assert not link.get().exists
+    (job,) = records(plane)
+    assert job.get().get('original_due')
+    due(job)
+    _pass(sent)
+    assert not blob.exists() and not records(plane)
+
+
 def test_a_local_retry_is_specific_to_the_file(plane, bucket, sent, monkeypatch):
     card(plane, 'c')
     first = original(plane, bucket, name='first', prefix='raw-sync')
@@ -96,6 +113,15 @@ def test_age_of_active_links(plane):
     follow.publish_report(*follow.report(work, now))
     for state in ('waiting', 'ready', 'unresolved'):
         assert follow.AGED.labels(state)._value.get() == 1
+
+
+def test_merged_age_alert():
+    directory = Path(__file__).resolve().parents[2] / 'charts/monitoring'
+    for name in ('alert-rules.json', 'alerts/go-batch.json'):
+        rules = json.loads((directory / name).read_text())
+        rule = next(item for item in rules if item['uid'] == 'omi-merged-originals-age')
+        assert 'omi_sync_originals_owed_oldest_seconds{why="merged"}' in rule['data'][0]['model']['expr']
+        assert rule['data'][1]['model']['expression'] == '$A > 1209600'
 
 
 def test_a_redirect_to_itself_is_undecided(plane, bucket, sent):
@@ -709,3 +735,37 @@ def test_unreadable_storage_page_is_not_a_clear_pass(plane, bucket, sent, monkey
     assert clear.get() == before
     assert metrics.UNCERTAIN_FILES.labels('reviewed')._value.get() == 2
     assert metrics.UNCERTAIN_AGE.labels('reviewed')._value.get() >= 5 * 86400
+
+
+def test_delivery_distinguishes_a_merge_mark(plane, bucket, sent):
+    blob = original(plane, bucket, cid='unknown')
+    mark_of(plane, 'c').set({'kept_by_merge': True, 'erases_voice_samples': False})
+    link = register(plane, blob)
+    link.update({'state': 'ready', 'ids': ['c']})
+    follow.deliver(plane.client, bucket, link.get())
+    assert not link.get().exists and not records(plane)
+
+
+def test_merged_age_requires_a_complete_review(plane, bucket, sent):
+    card(plane, 'm')
+    owner_deletes(plane, 'm')
+    blob = original(plane, bucket, cid='a')
+    link = register(plane, blob)
+    jobs.owe_originals(plane.uid, 'a', 'shared')
+    ref = jobs.originals_ref(plane.client, plane.uid, 'a')
+    since = jobs._now() - timedelta(days=15)
+    ref.update({'original_merged_into': 'm', 'original_owed_at': since})
+    _pass(sent)
+    assert metrics.ORIGINALS_OWED.labels('merged')._value.get() == 0
+    follow.revisit_shared(plane.client, jobs._now())
+    _pass(sent)
+    assert ref.get().get('original_review_due_at') == since
+    assert metrics.ORIGINALS_OWED_AGE.labels('merged')._value.get() >= 15 * 86400
+    card(plane, 'live')
+    blob.metadata = {**blob.metadata, links.FINAL: '["live"]'}
+    blob.patch()
+    link.delete()
+    follow.revisit_shared(plane.client, jobs._now() + timedelta(days=1))
+    _pass(sent)
+    assert blob.exists() and 'original_review_due_at' not in ref.get().to_dict()
+    assert metrics.ORIGINALS_OWED_AGE.labels('merged')._value.get() == 0

@@ -64,6 +64,7 @@ def shallow_checkout_recovery_gaps(text):
                 (f"retry_deadline=$(( SECONDS + {RECOVERY_DEADLINE_SECONDS} ))", "has no wall-clock retry deadline"),
                 ("remaining=$(( retry_deadline - SECONDS ))", "never enforces the retry deadline in its loop"),
                 ("--depth=1", "does not re-fetch at the shallow checkout's own depth"),
+                ("shallow.lock", "does not clear a stale shallow fetch lock"),
                 ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
                 ("git diff --quiet HEAD --", "drops the tree-completeness gate"),
             ):
@@ -108,9 +109,8 @@ def permissions(text, indentation):
 # test suite. Calling it from the nightly graph would cross the no-writes
 # boundary. Its behavioral tests still run via backend-unit-tests.yml.
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
-# PR Metadata is event-only: it reads the live PR body and labels on edited,
-# labeled, and unlabeled events. The immutable nightly main snapshot has no PR
-# body or label context; Repo Checks still covers its code and hygiene lanes.
+# PR Metadata reads the live PR body on code and metadata events.
+# The nightly main snapshot has no PR body or label context.
 # Release Eligibility runs on pull requests only to report its required check
 # (the job is skipped there); every main push already runs its verdict.
 PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml", "release-eligibility.yml"}
@@ -535,6 +535,7 @@ class WorkflowTests(unittest.TestCase):
             ("git diff --quiet HEAD --", "true"),
             ("git checkout --progress --force", "git checkout"),
             ("--depth=1", "--depth=2"),
+            ("shallow.lock", "stale.lock"),
             ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
             ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
             ("exit 1", "exit 0"),
@@ -579,6 +580,7 @@ class WorkflowTests(unittest.TestCase):
             ("git diff --quiet HEAD --", "true"),
             ("git checkout --progress --force", "git checkout"),
             ("--depth=1", "--depth=2"),
+            ("shallow.lock", "stale.lock"),
             ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
             ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
             ("exit 1", "exit 0"),
@@ -619,6 +621,7 @@ class WorkflowTests(unittest.TestCase):
             ("git diff --quiet HEAD --", "true"),
             ("git checkout --progress --force", "git checkout"),
             ("--depth=1", "--depth=2"),
+            ("shallow.lock", "stale.lock"),
             ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
             ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
             ("exit 1", "exit 0"),
@@ -659,6 +662,7 @@ class WorkflowTests(unittest.TestCase):
             ("git diff --quiet HEAD --", "true"),
             ("git checkout --progress --force", "git checkout"),
             ("--depth=1", "--depth=2"),
+            ("shallow.lock", "stale.lock"),
             ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
             ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
             ("exit 1", "exit 0"),

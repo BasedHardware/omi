@@ -714,6 +714,15 @@ projects N matching jobs and checks the deletion marker once for nonempty pages,
 versus Python's N query hits and N job rereads. Both incur the same empty-query minimum
 and share admission. The manifest writes no documents and never opens audio objects.
 
+A job's optional `local_replay_refused_at` is Unix seconds. Skip the job for 24 hours
+after that time, tolerating one minute of clock skew. Continue from the last owned
+job read, including a skipped tail. Released phones stop on empty pages, so a full
+deferred page can trigger up to seven further page reads per request. At the limit
+return the cursor and increment `omi_held_replay_scan_limit_total`. Each nonempty
+page costs at most 101 reads. `omi_held_replay_deferred_units_total` counts repeated
+observations and `omi_held_replay_deferred_oldest_age_seconds` reports the oldest
+skipped capture in the latest request. Roll out the reader before the writer.
+
 ### Developer conversation cards
 
 `wave_plan.py values --wave developer-cards` loads the exact GET under routed-write

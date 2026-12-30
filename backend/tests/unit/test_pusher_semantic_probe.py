@@ -885,3 +885,8 @@ async def test_alignment_probe_rejects_non_dev_endpoint_before_any_account_write
     receipt, passed = await probe.run_alignment_scenario(args)
     assert not passed
     assert receipt['failure_stage'] == 'dev_api_url'
+
+
+def test_alignment_refuses_a_storage_string_even_with_other_coverage(probe):
+    with pytest.raises(probe.ProbeError, match='packed_spans_on_wire'):
+        probe._alignment_spans([{'chunk_spans': [{'start': 1, 'end': 2}]}, {'chunk_spans': 'z1:bad'}])

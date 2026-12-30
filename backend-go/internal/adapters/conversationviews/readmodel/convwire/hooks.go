@@ -49,16 +49,16 @@ func skipValidation(model, field string) bool {
 
 // beforeModel runs a model's custom __init__ preamble and its mode='before' model validators.
 // It copies the map before changing it, as Python's {**data} does.
-func beforeModel(name string, data map[string]any) (map[string]any, error) {
+func beforeModel(name string, data map[string]any, onDamage func()) (map[string]any, error) {
 	switch name {
 	case "AudioFile":
-		file, err := audiospans.File(data)
+		file, err := audiospans.File(data, onDamage)
 		if err != nil {
 			return nil, invalid("AudioFile: invalid stored spans")
 		}
 		return file, nil
 	case "Conversation":
-		withIDs, err := legacySegmentIDs(data)
+		withIDs, err := legacySegmentIDs(audiospans.ForDisplay(data, onDamage))
 		if err != nil {
 			return nil, err
 		}

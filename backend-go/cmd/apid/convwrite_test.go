@@ -20,7 +20,7 @@ import (
 
 func TestRecordingActions(t *testing.T) {
 	b := docstoretest.Open(t)
-	s := livepoll.New(b.Store, nil, clock.System{}, crypt.New("test-encryption-secret-for-e2e-testing-32chars!"), func(string) (string, bool) { return "", false })
+	s := livepoll.New(b.Store, nil, clock.System{}, crypt.New("test-encryption-secret-for-e2e-testing-32chars!"), func(string) (string, bool) { return "", false }, nil)
 	kit := apitest.Open(t, convwrite.Actions(s), apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 	ctx := t.Context()
 	doc := b.Raw.Doc("users/owner/conversations/source")
@@ -135,7 +135,7 @@ func TestLivePreviewDoesNotEnroll(t *testing.T) {
 		} else {
 			t.Setenv("CONVERSATIONS_V3_UID_ALLOWLIST", "")
 		}
-		s := livepoll.New(fs.Store, redis, clock.System{}, codec, os.LookupEnv)
+		s := livepoll.New(fs.Store, redis, clock.System{}, codec, os.LookupEnv, nil)
 		kit := apitest.Open(t, convwrite.Actions(s), apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 		sealed, err := codec.Seal(owner, []byte("Draft"))
 		if err != nil {

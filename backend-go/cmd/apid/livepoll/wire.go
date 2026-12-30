@@ -18,7 +18,7 @@ import (
 )
 
 // New uses the list's cohort rules without consulting the Home index.
-func New(docs *docstore.Store, redis *redisx.Client, clk clock.Clock, codec crypt.Codec, lookup func(string) (string, bool)) *convwritestore.Polls {
+func New(docs *docstore.Store, redis *redisx.Client, clk clock.Clock, codec crypt.Codec, lookup func(string) (string, bool), onDamage func()) *convwritestore.Polls {
 	s := &convwritestore.Polls{OpenGist: codec.Open, Docs: docs, Redis: redis, Clock: clk}
 	launch, _ := lookup("SUBSCRIPTION_LAUNCH_DATE")
 	if date, err := time.Parse("2006-1-2", launch); err == nil && date.Year() > 0 {
@@ -32,7 +32,7 @@ func New(docs *docstore.Store, redis *redisx.Client, clk clock.Clock, codec cryp
 	s.ConfigureUsage(levers, epoch)
 	zones := rowfacts.NewZoneCache(4096)
 	s.ReadEdit = editReader(clk, codec, zones)
-	s.StageEdit, s.Render, s.Allowed, s.Hidden = stageEdit, renderCard, allowed, hidden
+	s.StageEdit, s.Render, s.Allowed, s.Hidden = stageEdit, cardRenderer{onDamage}.renderCard, allowed, hidden
 	enabled := func(name string) bool {
 		mode, _ := lookup(name)
 		switch strings.ToLower(strings.TrimSpace(mode)) {

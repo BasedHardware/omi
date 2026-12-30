@@ -75,7 +75,7 @@ def decode_for_intake(paths, max_seconds, uid, context, *, decoder):
     return decoder(paths, max_seconds=max_seconds, coverage_context={**context, 'uid': uid}, **clock_kwargs)
 
 
-def covered_response():
+def covered_response(*, disposition='covered'):
     from fastapi.responses import JSONResponse
 
     # No job was admitted and no paid call was made: the committed frame ledger
@@ -83,6 +83,7 @@ def covered_response():
     return JSONResponse(
         status_code=200,
         content={
+            'audio_disposition': disposition,
             'new_memories': [],
             'updated_memories': [],
             'failed_segments': 0,

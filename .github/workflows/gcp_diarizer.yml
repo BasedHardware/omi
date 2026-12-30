@@ -1085,9 +1085,17 @@ jobs:
           }
 
           request_budget=30
+          gpu_hold=false
           if ! wait_for_rollout "$TARGET_RELEASE"; then
-            report || true
-            exit 1
+            if [[ "$SERVICE" == batch-pipeline-worker && "$PRESERVE_LIVE" == true ]] &&
+               grep -Fq 'exceeded its progress deadline' "$command_errors"; then
+              # The receipt step must prove the entire shortfall before the hold can be reported.
+              gpu_hold=true
+              echo "gpu_hold=true" >> "$GITHUB_OUTPUT"
+            else
+              report || true
+              exit 1
+            fi
           fi
           if [[ -n "${EXPECTED_DIGEST:-}" ]]; then
             image_path='{.spec.template.spec.containers[0].image}'
@@ -1125,7 +1133,7 @@ jobs:
             fi
           fi
           # Receipt verification precedes the strict rollback report.
-          if [[ "$WORKER_ROLLBACK" != true ]]; then
+          if [[ "$WORKER_ROLLBACK" != true && "$gpu_hold" != true ]]; then
             report
           fi
 
@@ -1140,9 +1148,22 @@ jobs:
         env:
           ROLLBACK_DIGEST: ${{ steps.validate.outputs.rollback_digest }}
         run: |
+          if [[ "${{ steps.rollout.outputs.gpu_hold }}" == true ]]; then
+            python3 .github/worker-workflow/.github/scripts/worker_image_only.py gpu-hold \
+              --rollback-digest "$ROLLBACK_DIGEST" \
+              --receipt "$RUNNER_TEMP/worker-image-receipt.json"
+            exit 0
+          fi
           python3 .github/worker-workflow/.github/scripts/worker_image_only.py verify \
             --rollback-digest "$ROLLBACK_DIGEST" \
             --receipt "$RUNNER_TEMP/worker-image-receipt.json"
+
+      # Fail distinctly only after the image, fallback and sibling checks pass.
+      - name: Batch rollout held for GPU capacity
+        if: steps.rollout.outputs.gpu_hold == 'true' && inputs.worker_dry_run != true
+        run: |
+          echo "::error::Batch rollout held for GPU capacity"
+          exit 1
 
       - name: Verify worker rollback pod images and health
         if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_rollback_receipt != '' && inputs.worker_dry_run != true

@@ -669,6 +669,8 @@ class TestConversationWriteWiring:
         db.collection.side_effect = lambda name: open_account if name == "account_deletions" else users
         monkeypatch.setattr(conversations_db, "db", db)
         monkeypatch.setattr(conversations_db.firestore, "transactional", lambda fn: fn)
+        monkeypatch.setattr(conversations_db, "get_firestore_client", lambda: db)
+        conversation_ref._snapshot.update_time = None
         return sync, delete, conversation_ref
 
     def test_discard_marks_and_syncs(self, wired):
@@ -767,14 +769,35 @@ class TestConversationWriteWiring:
 
         sync.assert_called_once_with(UID, CONVERSATION_ID)
 
-    def test_persist_processing_result_deletes_for_absent_owner(self, wired):
+    @pytest.mark.parametrize(
+        "row,reason",
+        [
+            pytest.param(None, "missing", id="missing"),
+            pytest.param({"deleted": True}, "deleted", id="deleted"),
+            pytest.param(
+                {"is_locked": True, "transcript_segments": {"format": conversations_db.transcript_multipart.FORMAT}},
+                "unknown",
+                id="locked",
+            ),
+            pytest.param({}, "unknown", id="fenced"),
+        ],
+    )
+    def test_persist_processing_result_delete_reason(self, wired, mock_typesense, monkeypatch, row, reason):
+        from database import conversations_v3_fence
+
         sync, delete, ref = wired
-        ref._snapshot = _Snapshot(None)
+        ref._snapshot = _Snapshot(row)
+        if row == {}:
+            monkeypatch.setattr(conversations_v3_fence, "permits", lambda *args, **kwargs: False)
+        delete.side_effect = delete_conversation_index_doc
+        counter = typesense_index.CONVERSATION_TYPESENSE_DELETE.labels(reason=reason, result="zero")
+        before = next(iter(counter.collect())).samples[0].value
 
         assert conversations_db.persist_processing_result_with_lifecycle(UID, {"id": CONVERSATION_ID}) is False
 
         sync.assert_not_called()
         delete.assert_called_once_with(UID, CONVERSATION_ID)
+        assert next(iter(counter.collect())).samples[0].value == before + 1
 
 
 class TestLifecycleWiring:

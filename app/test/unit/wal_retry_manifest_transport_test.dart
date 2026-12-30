@@ -79,7 +79,7 @@ void main() {
           r.headers.set('X-Omi-Wal-Retry', handle);
         }
         r.write(switch (uploadStatus) {
-          200 => '{"new_memories":[],"updated_memories":[]}',
+          200 => '{"audio_disposition":"covered","new_memories":[],"updated_memories":[]}',
           202 => '{"job_id":"queued-job","status":"queued","total_files":1,"total_segments":1,"poll_after_ms":20000}',
           _ => pending,
         });
