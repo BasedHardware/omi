@@ -200,7 +200,7 @@ class FakeAgentBackend {
           if (id == 'grant-muse') museConnected = false;
         },
         loadKeys: () async => keys.values.toList(),
-        createKey: (name) async {
+        createKey: (name, {unclaimedTtlSeconds}) async {
           created.add(name);
           final id = 'key-new-${created.length}';
           // Each new key is a minute newer than the last, as on the server.

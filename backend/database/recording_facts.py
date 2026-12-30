@@ -61,7 +61,13 @@ def project(transaction, conversation_ref, row, lane: str, batch_size: int, prim
         emit(transaction, conversation_ref, 'visible' if ready else 'words_saved')
 
 
-def delete_for_conversation(uid: str, conversation_id: str, *, firestore_client=None) -> None:
+def delete_for_conversation(
+    uid: str,
+    conversation_id: str,
+    *,
+    firestore_client=None,
+    enforce_legal_hold: bool = True,
+) -> None:
     """Also run after rollback. A failed page leaves a retryable deletion."""
     from google.cloud import firestore
     from google.cloud.firestore_v1.base_query import FieldFilter
@@ -78,7 +84,10 @@ def delete_for_conversation(uid: str, conversation_id: str, *, firestore_client=
     @firestore.transactional
     def remove_page(transaction):
         # A replay can arrive after an account hold, outside the original delete gate.
-        assert_legal_hold_inactive_transaction(transaction, client, uid=uid)
+        # Merge-source retirement preserves the conversation in the merged target, so callers pass
+        # enforce_legal_hold=False there while user deletions keep it enabled.
+        if enforce_legal_hold:
+            assert_legal_hold_inactive_transaction(transaction, client, uid=uid)
         page = list(query.stream(transaction=transaction))
         for snapshot in page:
             transaction.delete(snapshot.reference)

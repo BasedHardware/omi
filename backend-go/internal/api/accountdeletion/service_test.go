@@ -29,6 +29,7 @@ func TestInventory(t *testing.T) {
 type source struct{ snap Snapshot }
 
 func (s source) Snapshot(context.Context, apix.Call) (Snapshot, error)   { return s.snap, nil }
+func (source) DisplayAudio(row Record) Record                            { return row }
 func (source) Pixels(context.Context, apix.Call, string) ([]byte, error) { return []byte("pixel"), nil }
 
 func TestExport(t *testing.T) {

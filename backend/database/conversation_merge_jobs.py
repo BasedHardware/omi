@@ -511,12 +511,12 @@ def finish_recovery(
         )
         now = _now()
         for source, data in zip(refs, sources):
-            if (
-                not hold
-                and python_owns_finalization(data)
-                and data.get('status') == 'merging'
-                and data.get('merge_job_id') == job_id
-            ):
+            if hold or data.get('merge_job_id') != job_id:
+                continue
+            # Another writer may have settled or taken over the source. Only our claim is ours to remove.
+            if data.get('status') != 'merging' or not python_owns_finalization(data):
+                transaction.update(source, {'merge_job_id': firestore.DELETE_FIELD})
+            else:
                 from utils.conversations.terminal_relevance import stamp_terminal_decision
 
                 terminal = {**data, 'status': 'completed'}

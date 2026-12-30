@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:math' show max;
 
+import 'package:clock/clock.dart';
 import 'package:collection/collection.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:crypto/crypto.dart' show sha256;
@@ -30,7 +31,9 @@ import 'package:omi/backend/schema/person.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
+import 'package:omi/services/devices/device_last_seen_store.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
@@ -983,6 +986,8 @@ class SharedPreferencesUtil {
       await removal;
     }
     await _saveBtDevices(remaining);
+    // After the device left the saved list, so a disconnect landing meanwhile cannot write it again.
+    await DeviceLastSeenStore.forget(id);
   }
 
   Future<void> _saveBtDevices(List<BtDevice> devices) =>
@@ -1055,13 +1060,10 @@ class SharedPreferencesUtil {
     return wasOn;
   }
 
-  // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation,
-  // 3 = ask Omi / Lead Agent (disables single tap).
-  int get doubleTapAction => getInt('doubleTapAction');
+  int get doubleTapAction => getInt(PendantButtonMapping.doubleTapKey);
   set doubleTapAction(int value) => unawaited(saveDoubleTapAction(value));
-  Future<bool> saveDoubleTapAction(int value) => saveInt('doubleTapAction', value);
-
-  bool get doubleTapAsks => doubleTapAction == 3;
+  Future<bool> saveDoubleTapAction(int value) =>
+      savePendantButtonMapping(PendantButtonMapping.fromDoubleTapPreset(value));
 
   // Keep backward compatibility
   bool get doubleTapPausesMuting => doubleTapAction == 1;
@@ -1629,6 +1631,7 @@ class SharedPreferencesUtil {
     _cachedConversationsGeneration++;
     final conversations = encodeConversationCacheSnapshot(_excludeConfirmedConversationDeletes(value));
     saveStringList('cachedConversations', conversations);
+    saveInt(_cachedConversationsUpdatedAtKey, clock.now().millisecondsSinceEpoch);
     saveString(_cachedConversationsOwnerKey, uid);
   }
 
@@ -1636,8 +1639,17 @@ class SharedPreferencesUtil {
   /// write a kill cut short leaves the previous stamp or none, and Home shows the skeleton rather
   /// than rows of an account that may no longer be signed in.
   static const String _cachedConversationsOwnerKey = 'cachedConversationsOwner';
+  static const String _cachedConversationsUpdatedAtKey = 'cachedConversationsUpdatedAt';
 
   String get cachedConversationsOwner => getString(_cachedConversationsOwnerKey);
+
+  /// When [cachedConversations] was last written from a server snapshot for the current account.
+  DateTime? get cachedConversationsUpdatedAt {
+    final ownerUid = uid;
+    if (ownerUid.isEmpty || cachedConversationsOwner != ownerUid) return null;
+    final ms = getInt(_cachedConversationsUpdatedAtKey);
+    return ms > 0 ? DateTime.fromMillisecondsSinceEpoch(ms) : null;
+  }
 
   /// Whether Home can count on rows for [ownerUid] before reading them. True only for a cache this
   /// account wrote: one from before accounts were stamped, or another account's, is not.
@@ -1773,10 +1785,18 @@ class SharedPreferencesUtil {
 
   /// Same as the [cachedConversations] setter, but encodes a large list off the
   /// UI isolate. Rows are stored as Home draws them, without transcripts.
-  Future<void> cacheConversations(List<ServerConversation> value) async {
+  ///
+  /// Pass [updatedAt] when writing a fresh server snapshot; omit it for local
+  /// cache maintenance (merges, visibility patches) so an existing sync timestamp
+  /// for the same account is preserved and an absent one is never invented.
+  Future<void> cacheConversations(List<ServerConversation> value, {DateTime? updatedAt}) async {
     final generation = ++_cachedConversationsGeneration;
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
+    final existingUpdatedAt = updatedAt == null && ownerUid.isNotEmpty && cachedConversationsOwner == ownerUid
+        ? getInt(_cachedConversationsUpdatedAtKey)
+        : 0;
+    final resolvedUpdatedAtMs = updatedAt?.millisecondsSinceEpoch ?? (existingUpdatedAt > 0 ? existingUpdatedAt : null);
     bool current() => session == _conversationCacheReadSession && uid == ownerUid;
     final snapshot = List<ServerConversation>.of(_excludeConfirmedConversationDeletes(value));
     final encoded =
@@ -1795,7 +1815,15 @@ class SharedPreferencesUtil {
         !current()) {
       return;
     }
-    if (ownerUid.isNotEmpty) await saveString(_cachedConversationsOwnerKey, ownerUid);
+    if (ownerUid.isNotEmpty) {
+      if (resolvedUpdatedAtMs != null) {
+        await saveInt(_cachedConversationsUpdatedAtKey, resolvedUpdatedAtMs);
+      } else {
+        await remove(_cachedConversationsUpdatedAtKey);
+      }
+      if (generation != _cachedConversationsGeneration || !current()) return;
+      await saveString(_cachedConversationsOwnerKey, ownerUid);
+    }
   }
 
   /// Removes a confirmed deletion from both the current cache and any legacy
@@ -2090,6 +2118,7 @@ class SharedPreferencesUtil {
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey(_yourDaysCacheKey, ownerUid));
     if (ownerUid.isNotEmpty) _preferences?.remove(leadAgentKey(ownerUid));
     _preferences?.remove(_cachedConversationsOwnerKey);
+    _preferences?.remove(_cachedConversationsUpdatedAtKey);
   }
 
   /// Where `LeadAgentState` keeps who has [uid]'s pendant button.
@@ -2208,6 +2237,8 @@ class SharedPreferencesUtil {
 
   int getInt(String key, {int defaultValue = 0}) =>
       PhysicalQualification.enabled ? _preferences?.getInt(key) ?? defaultValue : _readOrDefault(key, defaultValue);
+
+  int? getIntOrNull(String key) => switch (_preferences?.get(key)) { final int v => v, _ => null };
 
   bool getBool(String key, {bool defaultValue = false}) =>
       PhysicalQualification.enabled ? _preferences?.getBool(key) ?? defaultValue : _readOrDefault(key, defaultValue);

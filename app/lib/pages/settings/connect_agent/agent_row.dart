@@ -36,6 +36,7 @@ class AgentRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final guest = this.guest;
     final connections = agents.connections;
     final link = connections?.linkOf(agent);
     final hasButton = guest == null && (connections?.hasButton(agent) ?? false);
@@ -48,7 +49,7 @@ class AgentRow extends StatelessWidget {
       _ => (null, null),
     };
     return IntegrationRow(
-      leading: AgentLogo.forAgent(agent),
+      leading: guest != null ? AgentLogo.forGuest(guest) : AgentLogo.forAgent(agent),
       title: guest?.displayName ?? agent.displayName,
       isLoading: link == null,
       action: switch (link) {

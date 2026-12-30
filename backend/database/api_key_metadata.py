@@ -75,7 +75,7 @@ class ApiKeyCacheReadResult:
     data: Optional[dict[str, Any]] = None
 
 
-def _coerce_utc_datetime(value: object) -> Optional[datetime]:
+def coerce_utc_datetime(value: object) -> Optional[datetime]:
     try:
         parsed: Optional[datetime]
         if isinstance(value, datetime):
@@ -93,6 +93,9 @@ def _coerce_utc_datetime(value: object) -> Optional[datetime]:
         return parsed.astimezone(timezone.utc)
     except (OverflowError, ValueError):
         return None
+
+
+_coerce_utc_datetime = coerce_utc_datetime
 
 
 def contains_raw_api_key(value: object) -> bool:

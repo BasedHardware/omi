@@ -10,6 +10,24 @@ import 'package:omi/services/wals/wal.dart';
 import '../../support/android_batch_journal_fixtures.dart';
 
 void main() {
+  test('native completion survives journal recovery without a new upload', () async {
+    final fixture = loadAndroidHandoverFixtures()['opus_fs160_persisted_job']!;
+    final directory = await Directory.systemTemp.createTemp('native-batch-completed-');
+    addTearDown(() => directory.delete(recursive: true));
+    final files = await fixture.writeTo(directory, journalOverrides: {
+      'job_id': null,
+      'syncJobId': null,
+      'status': 'synced',
+      'synced_at': 123,
+      'audio_evidence': 'transcript_only',
+    });
+    final wal = (await MobileBatchBuffer.recover(directory, [])).single;
+    expect(wal.status, WalStatus.synced);
+    expect(wal.jobId, isNull);
+    expect(wal.audioEvidence, WalAudioEvidence.transcriptOnly);
+    expect(await files.audio.exists(), isTrue);
+  });
+
   test(
       'writer-backed Android fixtures recover both Opus formats, torn tails, and persisted jobs without inferring receipts',
       () async {

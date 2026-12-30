@@ -10,6 +10,7 @@ import struct
 import time
 from functools import partial
 from tempfile import TemporaryFile
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -29,7 +30,7 @@ logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
 _REJECTION_TAGS = frozenset(
     'owner_proof byok_disabled wire envelope manifest expired deleted privacy privacy_pending receipt_conflict '
-    'invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
+    'record_busy record_timeout invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
 )
 
 
@@ -78,6 +79,46 @@ def successor_id(session):
 def upload_handle(keys):
     digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
     return 'bp_go_' + digest
+
+
+class RetainedRecord:
+    """Prepare keys without admission, then submit only after the revision CAS."""
+
+    def __init__(self, uid, source, byok):
+        self.uid = uid
+        self.wire: dict[str, Any] = {'version': 1, 'lane': 'fresh', 'kind': 'native_record', 'record_source': source}
+        prepare = {**self.wire, 'record_source': {**source, 'prepare': True}}
+        reply = _call('POST', ADMISSION_PATH, uid, _json_bytes(prepare), byok=byok)
+        if not isinstance(reply, dict):
+            raise GoAdmissionRefused('invalid retained record manifest')
+        digest = reply.get('source_digest')
+        if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise GoAdmissionRefused('invalid retained source digest')
+        self.wire['record_source'] = {**source, 'source_digest': digest}
+        keys = reply.get('chunk_keys') or []
+        ranges = reply.get('record_ranges') or []
+        if (
+            not isinstance(keys, list)
+            or not isinstance(ranges, list)
+            or not 1 <= len(keys) <= MAX_UPLOAD_CHUNKS
+            or len(set(keys)) != len(keys)
+            or len(ranges) != len(keys)
+            or any(not isinstance(key, str) or not re.fullmatch('[0-9a-f]{64}', key) for key in keys)
+            or any(not isinstance(span, dict) or span.get('revision') != source['revision'] for span in ranges)
+        ):
+            raise GoAdmissionRefused('invalid retained record manifest')
+        self._chunk_keys: list[str] = sorted(keys)
+        self.wire.update(chunk_keys=keys, record_ranges=ranges, total_files=len(keys))
+
+    def handle(self):
+        return upload_handle(self._chunk_keys)
+
+    def submit(self, *, record, send_by, grant):
+        if record['finish'] is not None:
+            self.wire['finish'] = record['finish']
+        return _submit(
+            self.uid, _json_bytes(self.wire), self.handle(), byok=record['byok'], send_by=send_by, grant=grant
+        )
 
 
 class Upload:
@@ -400,6 +441,9 @@ def _call(
             if isinstance(error, (TimeoutError, httpx.TimeoutException)):
                 reason = 'timeout'
             _warn(status, reason)
+            if status == 503 and reason in {'record_busy', 'record_timeout'}:
+                # Workerd only sends these before publication. A lost reply remains ambiguous.
+                raise GoAdmissionRefused('retained record refused before admission', reason=failure) from None
             if status == 503 and reason == 'epoch_sealed':
                 # Only a single-request native claim can hand back on this proof.
                 raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None

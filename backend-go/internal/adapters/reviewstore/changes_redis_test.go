@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/viewtest"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -25,7 +26,7 @@ func TestChangesChargeOnlyTheirRedisBuckets(t *testing.T) {
 	owner := redistest.Unique(t, "uid-test-a2-")
 	deps := apitest.Deps{Gate: apitest.OpenGate{}, Limiter: limiter}
 	docs := docstoretest.Open(t)
-	changes := reviewstore.NewChanges(docs.Store, clock.System{}, journalTestSecret(), reviewstore.DreamAudience{})
+	changes := reviewstore.NewChanges(docs.Store, clock.System{}, journalTestSecret(), reviewstore.DreamAudience{}, viewtest.Review(journalTestSecret()))
 	enabled := apitest.Open(t, review.ChangesUnit(changes, nil, true, true), deps).Handler()
 	disabled := apitest.Open(t, review.ChangesUnit(nil, nil, false, false), deps).Handler()
 	requestChanges(t, disabled, "/v1/review/changes", owner, 404)

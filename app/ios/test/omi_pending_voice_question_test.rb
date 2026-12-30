@@ -9,6 +9,7 @@ class OmiPendingVoiceQuestionTest < Minitest::Test
     root = File.expand_path('../Runner/Ble', __dir__)
     manager = File.read(File.join(root, 'OmiBleManager.swift'))
     assert_includes manager, 'voiceQuestionTapBeforeFlutter(uuid: uuid)'
+    assert_includes manager, 'OmiPendantButtonMapping.fromUserDefaults().isAskTrigger(data)'
     assert_match(/guard let owner = UserDefaults\.standard\.string\(forKey: "flutter\.uid"\), !owner\.isEmpty else/, manager)
     assert_includes manager, 'OmiPendingVoiceQuestion(ownerUid: owner, peripheralUuid: uuid, startedAt: Date())'
     assert_includes manager, 'if pendingVoiceQuestion?.peripheralUuid == uuid { pendingVoiceQuestion?.append(packet: data) }'

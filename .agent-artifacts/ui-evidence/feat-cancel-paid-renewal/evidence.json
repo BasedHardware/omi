@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-next-month.png",
+      "platform": "mobile-ios",
+      "description": "One discounted month and full renewal terms on iPhone 16 Pro in a local QA build with Stripe Sandbox.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-next-year.png",
+      "platform": "mobile-ios",
+      "description": "One discounted year and full renewal terms on iPhone 16 Pro in a local QA build with Stripe Sandbox.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-android-next-month.png",
+      "platform": "mobile-android",
+      "description": "One discounted month and full renewal terms on Samsung Galaxy A15 in a local QA build with Stripe Sandbox.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-android-next-year.png",
+      "platform": "mobile-android",
+      "description": "One discounted year and full renewal terms on Samsung Galaxy A15 in a local QA build with Stripe Sandbox.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

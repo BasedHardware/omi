@@ -103,15 +103,26 @@ def list_recent_chat(
 
 
 def route_message(
-    uid: str, message_id: str, key_id: str, agent_name: str, *, is_follow_up: bool, firestore_client: Any = None
+    uid: str,
+    message_id: str,
+    key_id: str,
+    agent_name: str,
+    *,
+    is_follow_up: bool,
+    named: bool = False,
+    firestore_client: Any = None,
 ) -> None:
-    """Give a message that is already in the chat to an agent. Raises NotFound when it was deleted."""
+    """Give a message that is already in the chat to an agent. Raises NotFound when it was deleted.
+
+    ``named``: the person asked for this agent by name, so a retry does not give the message to another one.
+    """
     _messages(uid, firestore_client).document(message_id).update(
         {
             'routed_to_agent_key_id': key_id,
             'routed_to_agent_name': agent_name,
             'delivery_status': 'pending',
             'routed_as_follow_up': is_follow_up,
+            'asked_for_agent_by_name': named,
         }
     )
 
@@ -131,11 +142,13 @@ def ask_before_sending(
     is_follow_up: bool,
     agent_version: str,
     button_choice: str,
+    named: bool = False,
     firestore_client: Any = None,
 ) -> None:
     """Remember what the person was asked. Raises NotFound when the message was deleted.
 
-    ``agent_version`` and ``button_choice`` are what the card was about. A yes is remembered only while both hold.
+    ``agent_version`` and ``button_choice`` are what the card was about. A yes sends nothing once the first has changed,
+    and it is remembered only while both hold.
     """
     _messages(uid, firestore_client).document(message_id).update(
         {
@@ -143,6 +156,7 @@ def ask_before_sending(
             'asked_agent_version': agent_version,
             'asked_button_choice': button_choice,
             'routed_as_follow_up': is_follow_up,
+            'asked_for_agent_by_name': named,
         }
     )
 
@@ -196,9 +210,12 @@ def include_in_later_request(
     return True
 
 
-def routed_agent_id(uid: str, message_id: str, *, firestore_client: Any = None) -> Optional[str]:
-    snapshot = _messages(uid, firestore_client).document(message_id).get(['routed_to_agent_key_id'])
-    return (snapshot.to_dict() or {}).get('routed_to_agent_key_id') if snapshot.exists else None
+def routed_agent_id(uid: str, message_id: str, *, firestore_client: Any = None) -> Tuple[Optional[str], bool]:
+    """The agent this message was for, and whether the person asked for it by name."""
+    fields = ['routed_to_agent_key_id', 'asked_for_agent_by_name']
+    snapshot = _messages(uid, firestore_client).document(message_id).get(fields)
+    row = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    return row.get(fields[0]), row.get(fields[1]) is True
 
 
 def delivery_state(uid: str, message_id: str, *, firestore_client: Any = None) -> DeliveryState:
@@ -216,12 +233,18 @@ def mark_failed(uid: str, key_id: str, message_id: str, reason: str, *, firestor
 
 
 def claim_unsent(
-    uid: str, message_id: str, key_id: str, agent_name: str, *, said_yes: bool = False, firestore_client: Any = None
+    uid: str,
+    message_id: str,
+    key_id: str,
+    agent_name: str,
+    *,
+    agreed_version: Optional[str] = None,
+    firestore_client: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """Give this agent a message that no agent got, and return it decrypted. None when there is none.
 
-    That is a prompt ChatGPT or Claude did not take, or with ``said_yes`` a request the person was asked about, for the
-    agent the question named. Of two callers at once only one gets it.
+    That is a prompt ChatGPT or Claude did not take, or with ``agreed_version`` a request the person was asked about,
+    for the agent as the question showed it: not after it was renamed, moved or connected again. Of two callers at once only one gets it.
     """
     client = firestore_client or get_firestore_client()
     ref = _messages(uid, client).document(message_id)
@@ -230,8 +253,9 @@ def claim_unsent(
     was_routed = bool(row.get('routed_to_agent_key_id'))
     if row.get('sender') != 'human' or row.get('delivery_error') in (DECLINED, INCLUDED, UNCONFIRMED):
         return None
-    if said_yes:
-        unsent = not was_routed and row.get('asked_about_agent') == key_id
+    if agreed_version is not None:
+        shown = (row.get('asked_about_agent'), row.get('asked_agent_version'))
+        unsent = not was_routed and shown == (key_id, agreed_version)
     else:
         unsent = was_routed and bool(row.get('delivery_error'))
     if not unsent:
