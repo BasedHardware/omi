@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-static-inventory-resolves-names-by-text",
+  "family": "derived-inventory",
+  "violated_contract": "A static source inventory that decides which decode sites belong to a route must resolve the call from Dart source structure, not from identifier text. A bare identifier match treats `Type.fromJson(...)` as a call to any same-file function named `fromJson`, so an unrelated decoder's raw field reads are charged to every route in the file; and a generated-backed type set that scans only the schema tree misses adapter classes in the model-owned REST DTO files, so a route that legitimately delegates to generated wire is reported as a raw decoder. Both directions fail the gate on code the contract allows, and the noise hides the site that is actually wrong.",
+  "canonical_prevention": "Resolve helper calls by qualification: an unqualified call can reach a same-file or top-level helper, while a qualified one dispatches on its receiver, so a same-named function elsewhere in the file is not in scope. Derive the wire-backed type set from every file the inventory already classifies as a REST DTO, including model-owned adapters, instead of from one directory. Pin both in the inventory's own test: a qualified method call must not pull a same-named helper into a route's scope, and an adapter declared outside the schema tree must still count as generated-backed.",
+  "canonical_prevention_artifact": [
+    "backend/scripts/inventory_app_client_schemas.py",
+    "backend/tests/unit/test_app_client_schema_inventory.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/scripts/inventory_app_client_schemas.py",
+    "backend/tests/unit/test_app_client_schema_inventory.py"
+  ],
+  "status": "open"
+}

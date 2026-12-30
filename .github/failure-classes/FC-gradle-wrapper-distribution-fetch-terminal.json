@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "FC-gradle-wrapper-distribution-fetch-terminal",
+  "family": "retry-classification",
+  "violated_contract": "A CI job whose first Gradle invocation must fetch the Gradle wrapper distribution must not report a transient transport failure of that fetch as a check failure. Mobile PR Checks run 49860479088 attempt 1 (job 153651667084) failed \"Priority / Android JVM Unit Tests\" with `Exception in thread \"main\" java.io.IOException: Server returned HTTP response code: 504 for URL: https://github.com/gradle/gradle-distributions/releases/download/v8.14.2/gradle-8.14.2-all.zip`, 121 s into a fetch the wrapper announced as `Downloading https://services.gradle.org/distributions/gradle-8.14.2-all.zip`, before any test ran; attempt 2 of the same commit fetched the same archive in 5.5 s and passed. `org.gradle.wrapper.Download` retries nothing, both services.gradle.org and downloads.gradle.org 307-redirect to that GitHub release, and the job's Gradle User Home cache is restore-only on pull requests, so a cache miss puts a single unretried CDN request in front of every Android Gradle check.",
+  "canonical_prevention": "Fetch the distribution ahead of the first Gradle invocation, retried and verified, through .github/scripts/install_gradle_wrapper_distribution.py: it resolves the wrapper's own target (<base>/<path>/<dist>/<base-36 MD5 of the distributionUrl>/<dist>.zip, the directory Gradle's PathAssembler computes) so the wrapper finds the archive already present and performs no request of its own, retries only transient conditions (HTTP 408/425/429/5xx, refused/reset connections, stalled reads) and never a 4xx, and moves the zip into place only after its Content-Length, entry list and CRCs agree, discarding an interrupted body because the wrapper treats any present zip as complete. The check the fetch enables is never retried, so a real test failure still fails on its first run with its own output. Every job in mobile-app-checks.yml that reaches the wrapper installs it first, and a contract test derives that set from the workflow's own steps, so a new Gradle-invoking job cannot skip it and a merge-group variant cannot lose it.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/install_gradle_wrapper_distribution.py",
+    ".github/scripts/test_install_gradle_wrapper_distribution.py",
+    ".github/scripts/test_mobile_ci_infra_guards.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/scripts/install_gradle_wrapper_distribution.py",
+    ".github/scripts/test_install_gradle_wrapper_distribution.py",
+    ".github/scripts/test_mobile_ci_infra_guards.py",
+    ".github/workflows/mobile-app-checks.yml",
+    "app/android/gradle/wrapper/"
+  ],
+  "status": "open"
+}
