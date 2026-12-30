@@ -18608,4 +18608,19 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Konfigurer i Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Opdateret $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Kunne ikke opdatere · Opdateret $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Senest opdateret $time';
+  }
 }

@@ -70,6 +70,9 @@ extension _ConversationHomeFetch on ConversationProvider {
       for (final conversation in _phoneOnlyConversations.values)
         if (visible(conversation)) conversation.id: conversation,
     };
+    if (restored.isNotEmpty) {
+      _lastConversationsSyncedAt ??= prefs.cachedConversationsUpdatedAt;
+    }
     conversations = restored.values.map(_restoreHomeProcessingProjection).toList()
       ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
     return true;

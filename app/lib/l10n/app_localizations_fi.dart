@@ -18628,4 +18628,19 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Määritä Dotissa';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Päivitetty $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Päivitys ei onnistunut · Päivitetty $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Viimeksi päivitetty $time';
+  }
 }

@@ -13014,5 +13014,8 @@
     "syncInvalidFile": "Omi نتوانست فایلی با این قالب را بارگذاری کند. برای راهنمایی با پشتیبانی تماس بگیرید.",
     "transcriptReadUnavailable": "در حال حاضر نمی‌توانیم این متن مکالمه را بارگذاری کنیم.",
     "connectDotStepPaste": "پیام کپی‌شده را در Dot خود بچسبانید",
-    "connectDotSetUp": "راه‌اندازی در Dot"
+    "connectDotSetUp": "راه‌اندازی در Dot",
+    "homeOfflineUpdated": "آفلاین · {time} به‌روزرسانی شد",
+    "homeCouldNotRefreshUpdated": "بازخوانی نشد · {time} به‌روزرسانی شد",
+    "homeLastUpdated": "آخرین به‌روزرسانی: {time}"
 }

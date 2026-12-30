@@ -18689,4 +18689,19 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Beállítás a Dotban';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Frissítve: $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Nem sikerült frissíteni · Frissítve: $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Utoljára frissítve: $time';
+  }
 }
