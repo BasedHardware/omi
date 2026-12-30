@@ -10084,6 +10084,18 @@
             "title": "Audio Files",
             "type": "array"
           },
+          "audio_status": {
+            "anyOf": [
+              {
+                "const": "sound unavailable",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Status"
+          },
           "audio_timeline": {
             "anyOf": [
               {
@@ -11650,6 +11662,18 @@
             },
             "title": "Audio Files",
             "type": "array"
+          },
+          "audio_status": {
+            "anyOf": [
+              {
+                "const": "sound unavailable",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Status"
           },
           "audio_timeline": {
             "anyOf": [
@@ -24165,6 +24189,17 @@
               }
             ],
             "title": "Scopes"
+          },
+          "unclaimed_ttl_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unclaimed Ttl Seconds"
           }
         },
         "required": [
@@ -28025,6 +28060,131 @@
           "type"
         ],
         "title": "PageContext",
+        "type": "object"
+      },
+      "PaidRenewalOfferRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "quote_id": {
+            "title": "Quote Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quote_id"
+        ],
+        "title": "PaidRenewalOfferRequest",
+        "type": "object"
+      },
+      "PaidRenewalOfferResponse": {
+        "description": "All amounts are USD cents and both dates are Unix seconds. Only treatment gets a redeemable quote.",
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "arm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arm"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due"
+          },
+          "experiment": {
+            "default": "cancel-paid-renewal",
+            "title": "Experiment",
+            "type": "string"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan"
+          },
+          "quote_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Id"
+          },
+          "regular": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular"
+          },
+          "renews": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renews"
+          },
+          "today": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Today"
+          }
+        },
+        "title": "PaidRenewalOfferResponse",
         "type": "object"
       },
       "Participant": {
@@ -44317,6 +44477,7 @@
         "type": "object"
       },
       "VoiceInboxConfigResponse": {
+        "description": "``ready`` only when real prompts reach this key. ``next_step`` says what is missing while they do not.",
         "properties": {
           "active_lead_agent_name": {
             "anyOf": [
@@ -44340,6 +44501,17 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
           },
           "ready": {
             "title": "Ready",
@@ -44403,6 +44575,25 @@
           "mode"
         ],
         "title": "VoiceInboxConfigUpdate",
+        "type": "object"
+      },
+      "VoiceInboxEvents": {
+        "description": "What else wakes this key's agent. Independent of the Lead Agent role; an empty list turns all of it off.",
+        "properties": {
+          "events": {
+            "items": {
+              "const": "conversation.ready",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "VoiceInboxEvents",
         "type": "object"
       },
       "VoiceInboxItem": {
@@ -44529,7 +44720,7 @@
         "type": "object"
       },
       "VoiceInboxStatusResponse": {
-        "description": "What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret.",
+        "description": "What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret.\n\n``ready`` needs a working delivery setup and the Lead Agent role; ``listening`` is about delivery alone.",
         "properties": {
           "active_lead_agent_name": {
             "anyOf": [
@@ -44541,6 +44732,14 @@
               }
             ],
             "title": "Active Lead Agent Name"
+          },
+          "events": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Events",
+            "type": "array"
           },
           "is_lead_agent": {
             "title": "Is Lead Agent",
@@ -44588,6 +44787,17 @@
             ],
             "title": "Mode"
           },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
+          },
           "pending_count": {
             "title": "Pending Count",
             "type": "integer"
@@ -44618,7 +44828,19 @@
         "type": "object"
       },
       "VoiceInboxTestResponse": {
+        "description": "``ok`` is about this one test. Real prompts arrive only while ``is_lead_agent`` is true.",
         "properties": {
+          "active_lead_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Lead Agent Name"
+          },
           "error": {
             "anyOf": [
               {
@@ -44630,6 +44852,10 @@
             ],
             "title": "Error"
           },
+          "is_lead_agent": {
+            "title": "Is Lead Agent",
+            "type": "boolean"
+          },
           "mode": {
             "enum": [
               "webhook",
@@ -44637,6 +44863,17 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
           },
           "ok": {
             "title": "Ok",
@@ -44667,13 +44904,29 @@
         },
         "required": [
           "ok",
-          "mode"
+          "mode",
+          "is_lead_agent"
         ],
         "title": "VoiceInboxTestResponse",
         "type": "object"
       },
       "VoiceInboxWake": {
+        "description": "``conversation_ids`` is present when conversations the agent asked to hear about became ready.",
         "properties": {
+          "conversation_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Ids"
+          },
           "cursor": {
             "title": "Cursor",
             "type": "string"
@@ -74345,6 +74598,56 @@
         ]
       }
     },
+    "/v1/mcp/voice-inbox/events": {
+      "put": {
+        "description": "Choose what else wakes this agent, over the delivery it already set up. Changes nothing else about the key.",
+        "operationId": "set_voice_inbox_events_v1_mcp_voice_inbox_events_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceInboxEvents"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceInboxEvents"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Set Voice Inbox Events",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/v1/mcp/voice-inbox/guide": {
       "get": {
         "operationId": "get_voice_inbox_guide_v1_mcp_voice_inbox_guide_get",
@@ -76240,6 +76543,164 @@
           }
         ],
         "summary": "Get Overage Info Endpoint"
+      }
+    },
+    "/v1/payments/paid-renewal-offer": {
+      "get": {
+        "description": "Check eligibility for both arms against the same Stripe preview before counting an exposure.",
+        "operationId": "get_paid_renewal_offer_v1_payments_paid_renewal_offer_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaidRenewalOfferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Paid Renewal Offer"
+      },
+      "post": {
+        "description": "Only the quote reference travels back. Stripe and the authenticated subscription determine the terms.",
+        "operationId": "accept_paid_renewal_offer_v1_payments_paid_renewal_offer_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaidRenewalOfferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaidRenewalOfferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Accept Paid Renewal Offer"
       }
     },
     "/v1/payments/payment-issue/monthly-switch": {
@@ -95559,6 +96020,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversation Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -95705,6 +96182,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversation Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -95829,6 +96322,22 @@
                 }
               ],
               "title": "Chat Session Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversation Id"
             }
           },
           {

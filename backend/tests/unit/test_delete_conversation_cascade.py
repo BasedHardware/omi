@@ -43,15 +43,23 @@ class _FakeBatch:
 
 
 class _FakeQuery:
-    def __init__(self, collection: "_FakeCollectionReference", limit: int | None = None):
+    def __init__(self, collection: "_FakeCollectionReference", limit: int | None = None, *, conversation_id=None):
         self._collection = collection
         self._limit = limit
+        self._conversation_id = conversation_id
+
+    def select(self, fields):
+        assert fields == [] and self._conversation_id is not None
+        return self
 
     def limit(self, count: int) -> "_FakeQuery":
-        return _FakeQuery(self._collection, count)
+        return _FakeQuery(self._collection, count, conversation_id=self._conversation_id)
 
     def stream(self, transaction=None):
         docs = [doc for doc in self._collection.documents.values() if doc.exists]
+        if self._conversation_id is not None:
+            transaction._assert_read_allowed()
+            docs = [doc for doc in docs if doc.data.get('conversation_id') == self._conversation_id]
         return docs if self._limit is None else docs[: self._limit]
 
 
@@ -152,6 +160,9 @@ class _FakeCollectionReference:
         return _FakeQuery(self)
 
     def where(self, *, filter):
+        if self.id == 'recording_facts':
+            assert filter.field_path == 'conversation_id' and filter.op_string == '=='
+            return _FakeQuery(self, conversation_id=filter.value)
         assert filter.field_path == 'source_id' and filter.op_string == '=='
         # This cascade fixture has no proactive items; the live query is covered
         # by the proactivity emulator proof, including matching-item purges.
@@ -224,9 +235,14 @@ def test_delete_conversation_purges_every_subcollection(store):
     """Before the fix only `photos` was purged; the transcript segments and the
     analytics marker survived as unreachable documents."""
     conversation = _seed_conversation(store)
+    facts = store.collection('users').document('uid-1').collection('recording_facts')
+    facts.document('target').data = {'conversation_id': 'conv-1'}
+    facts.document('sibling').data = {'conversation_id': 'conv-2'}
 
     conversations_db.delete_conversation('uid-1', 'conv-1')
 
+    assert not facts.document('target').exists
+    assert facts.document('sibling').exists
     assert not conversation.exists
     survivors = [
         doc.path for sub in conversation.subcollections.values() for doc in sub.documents.values() if doc.exists

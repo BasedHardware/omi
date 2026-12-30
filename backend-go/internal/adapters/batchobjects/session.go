@@ -189,6 +189,9 @@ func (s SessionObjects) reference(a queue.Admitting, key session.IdempotencyKey,
 		s.Objects == nil || loc.bucket != s.Bucket {
 		return address{}, ErrObjectRef
 	}
+	if !result && loc.name == heldPrefix(s.audioName(a, key)) {
+		return loc, nil
+	}
 	name, ok := strings.CutPrefix(loc.name, s.prefix(a.Tenant(), key))
 	if !ok || (!result && name != "audio") || (result && !validSessionResultName(name)) {
 		return address{}, ErrObjectRef
@@ -244,5 +247,8 @@ func (s SessionObjects) deleteSessionObject(ctx context.Context, a queue.Admitti
 	if err != nil {
 		return err
 	}
+	if !result && loc.name != s.audioName(a, key) {
+		return ErrObjectRef
+	} // held copies leave only through the purge gate
 	return s.deleteGeneration(ctx, loc, ref.Generation, true)
 }

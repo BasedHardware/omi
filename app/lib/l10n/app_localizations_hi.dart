@@ -585,6 +585,35 @@ class AppLocalizationsHi extends AppLocalizations {
       'यह डिवाइस को अनपेयर कर देगा ताकि इसे दूसरे फोन पर इस्तेमाल किया जा सके। प्रक्रिया पूरी करने के लिए आपको सेटिंग्स > ब्लूटूथ पर जाना होगा और डिवाइस को भूलना होगा।';
 
   @override
+  String get deviceLastKnownLocation => 'अंतिम ज्ञात स्थान';
+
+  @override
+  String get deviceApproximateLocation => 'अनुमानित अंतिम स्थान';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'आखिरी बार देखा गया $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'आखिरी बार अभी-अभी देखा गया';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'स्थान सहेजा गया $when, डिस्कनेक्ट होने से पहले';
+  }
+
+  @override
+  String get openInMaps => 'मैप्स में खोलें';
+
+  @override
+  String get deviceSaveLastLocation => 'अंतिम स्थान सहेजें';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'लोकेशन एक्सेस की अनुमति दें ताकि अगली बार आप देख सकें कि आपका डिवाइस कहाँ डिस्कनेक्ट होता है।';
+
+  @override
   String get deviceNotConnected => 'डिवाइस कनेक्ट नहीं है';
 
   @override
@@ -17391,6 +17420,118 @@ class AppLocalizationsHi extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'मेरी योजना रखें';
 
   @override
+  String get cancelTrialTitle30 => '30 दिन लें, मुफ़्त';
+
+  @override
+  String get cancelTrialTitle45 => '15 दिन और लें, मुफ़्त';
+
+  @override
+  String get cancelTrialSub30 => 'एक हफ़्ता जल्दी बीत जाता है। पूरा महीना हमारी तरफ़ से।';
+
+  @override
+  String get cancelTrialSub45 => 'अभी पक्का नहीं? आराम से सोचें, यह हमारी तरफ़ से है।';
+
+  @override
+  String get cancelTrialBadge => 'एक बार का ऑफ़र';
+
+  @override
+  String get cancelTrialWas7 => '7 दिन';
+
+  @override
+  String get cancelTrialWas30 => '30 दिन';
+
+  @override
+  String get cancelTrialFree30 => '30 दिन\nमुफ़्त';
+
+  @override
+  String get cancelTrialFree45 => '45 दिन\nमुफ़्त';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'आज \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Pro की हर सुविधा चालू रहेगी।';
+
+  @override
+  String get cancelTrialReminder => 'कोई चौंकाने वाली बात नहीं';
+
+  @override
+  String get cancelTrialReminderBody => 'खत्म होने से 3 दिन पहले हम याद दिलाएंगे।';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return '$date तक मुफ़्त, फिर $price प्रति वर्ष। उससे पहले कभी भी रद्द करें।';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return '$date तक मुफ़्त, फिर $price प्रति माह। उससे पहले कभी भी रद्द करें।';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '30 मुफ़्त दिन पाएं';
+
+  @override
+  String get cancelTrialAccept45 => '15 और मुफ़्त दिन पाएं';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'अगला महीना सिर्फ़ $price में';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'अगले साल का आधा खर्च हमारा';
+
+  @override
+  String get cancelPaidSubtitle => 'Omi Pro के साथ बने रहें और सभी फ़ायदे पाते रहें।';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return '$price में एक महीना लें';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => '6 महीने मुफ़्त पाएं';
+
+  @override
+  String get cancelPaidFreeYear => '6 महीने\nमुफ़्त';
+
+  @override
+  String get cancelPaidUnitYear => 'अगले साल के सब्सक्रिप्शन पर';
+
+  @override
+  String get cancelPaidUnitMonth => 'पूरे एक महीने के Omi Pro के लिए';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'आपका सब्सक्रिप्शन $date तक चालू है।';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'आपका $price वाला महीना $date से शुरू होगा।';
+  }
+
+  @override
+  String get cancelPaidFact => 'सभी सुविधाएँ चालू रहेंगी';
+
+  @override
+  String get cancelPaidFactBody => 'Omi Pro के सभी फ़ायदे पाते रहें।';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price का शुल्क $date को लगेगा, फिर हर महीने $renewal का शुल्क $renewalDate से लगेगा। कभी भी रद्द करें।';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'साल भर के लिए $price का शुल्क $date को लगेगा, फिर हर साल $renewal का शुल्क $renewalDate से लगेगा। कभी भी रद्द करें।';
+  }
+
+  @override
   String get deviceCalendarTitle => 'डिवाइस कैलेंडर';
 
   @override
@@ -18453,4 +18594,19 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Dot में सेट अप करें';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'ऑफ़लाइन · $time को अपडेट किया गया';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'रीफ्रेश नहीं हो सका · $time को अपडेट किया गया';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'आखिरी बार $time को अपडेट किया गया';
+  }
 }

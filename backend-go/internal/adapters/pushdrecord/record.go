@@ -58,6 +58,7 @@ type Store struct {
 
 // Config contains the existing seal flags and shared batch stage policy.
 type Config struct {
+	RecordingShadow      bool
 	Stage                string // Shared sync stage, either prod or dev.
 	Held                 RepairMembership
 	RefusedStamp         bool

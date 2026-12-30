@@ -1950,6 +1950,136 @@
     "record": null
   },
   {
+    "uid": "omi-go-session-audio-damaged",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Damaged playback spans read",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 3600,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum((increase(omi_go_batch_session_audio_damaged_total{project_id=\"based-hardware\"}[30m]) > 0) or (max_over_time(omi_go_batch_session_audio_damaged_total{project_id=\"based-hardware\"}[30m]) unless max_over_time(omi_go_batch_session_audio_damaged_total{project_id=\"based-hardware\"}[30m] offset 30m))) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-29T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "A reader found a damaged packed playback list.",
+      "threshold": "At least one decode failure in the last 30 minutes, for 5 minutes.",
+      "user_impact": "The damaged file and dependent combined audio are unavailable. Only overlapping held pieces wait for repair. Other recordings and text remain accessible.",
+      "scope": "Python and Go readers exporting omi_go_batch_session_audio_damaged_total. Retries count again.",
+      "verification": "Check reader versions, saved pieces, the decoded list, card wake and next release pass.",
+      "safe_next_action": "Stop new packing. Keep dual readers running. Use the authorized repair in 2026-12-28-playback-span-writer.md. Existing compact lists can still be repaired. Keep the marker on refusal and never clear the list.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-session-audio-damaged",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
     "uid": "omi-go-session-audio-unmarked",
     "orgID": 1,
     "folderUID": "betdycdziadc0e",

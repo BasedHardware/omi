@@ -70,7 +70,7 @@ class Harness:
         monkeypatch.setattr(pc.lifecycle_service, 'persist_processed_conversation', self.persist)
         monkeypatch.setattr(pc, 'update_goal_progress', self.goals)
         monkeypatch.setattr(pc, 'conversation_created_webhook', AsyncMock(side_effect=self.stage('webhook')))
-        monkeypatch.setattr(pc.conversations_db, 'create_audio_files_from_chunks', self.stage('audio', []))
+        monkeypatch.setattr(pc.conversations_db, 'rebuild_playback_list', self.stage('audio', []))
         monkeypatch.setattr(pc.conversation_capture, 'canonical_conversation_fields', lambda *a: {})
         monkeypatch.setattr(pc.action_item_refresh_db, 'replace', self.create_tasks)
         monkeypatch.setattr(pc, '_deliver_written_action_items', MagicMock())

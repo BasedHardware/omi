@@ -5,6 +5,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -68,6 +69,11 @@ func (s *Store) RegisterAudioEvents(reg *prometheus.Registry) error {
 		return err
 	}
 	s.observeReleaseFailed = releaseFailed.Inc
+	damaged, err := registerOnce(reg, audiospans.NewDamageCounter())
+	if err != nil {
+		return err
+	}
+	s.ObserveDamage = damaged.Inc
 	for _, event := range []string{"admitted", "failed"} {
 		correctness.WithLabelValues(event)
 	}

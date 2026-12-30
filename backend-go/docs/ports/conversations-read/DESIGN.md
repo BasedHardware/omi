@@ -70,6 +70,7 @@ In code since I1 (`internal/adapters/conversationviews/metrics.go`):
 - `omi_apid_conversation_read_refused_total{route,reason}`: every refusal and raise no route rule excludes; holds a stage;
 - `omi_apid_conversation_read_deferred_total{route,reason}`: list `unsupported_shape`, `pending_audio_card`, `compact_rows` only;
 - `omi_apid_conversation_read_truncated_total{route,cause}` (cause: `documents`, `deadline` or `loader`);
+- `omi_apid_conversation_capture_ranges_total{outcome}` counts capture list rows prepared with stored line ranges (`ranged`, `changed`, `malformed`, `claim_kept`). Each outcome starts at zero.
 - `omi_apid_conversation_home_fault_total{fault}`: each degraded Home negotiation read (`homemode.Facts.Faults`: `marker_read`, `cohort_read`, `cohort_malformed`, `holdout_unknown`), Go's own counter (Python's `record_fallback` counts only the holdout read, as `feature_flags` `v3_holdout`); counted once per request, after the transaction.
 
 Every route/reason series of the first two is exported at 0 from startup.

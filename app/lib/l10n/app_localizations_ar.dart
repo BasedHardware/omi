@@ -582,6 +582,34 @@ class AppLocalizationsAr extends AppLocalizations {
       'سيؤدي هذا إلى إلغاء إقران الجهاز بحيث يمكن توصيله بهاتف آخر. ستحتاج إلى الذهاب إلى الإعدادات > البلوتوث ونسيان الجهاز لإكمال العملية.';
 
   @override
+  String get deviceLastKnownLocation => 'آخر موقع معروف';
+
+  @override
+  String get deviceApproximateLocation => 'آخر موقع تقريبي';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'آخر ظهور $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'آخر ظهور قبل لحظات';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'تم حفظ الموقع $when، قبل انقطاع الاتصال';
+  }
+
+  @override
+  String get openInMaps => 'فتح في الخرائط';
+
+  @override
+  String get deviceSaveLastLocation => 'حفظ آخر موقع';
+
+  @override
+  String get deviceSaveLastLocationDesc => 'اسمح بالوصول إلى الموقع لمعرفة مكان انقطاع اتصال جهازك في المرة القادمة.';
+
+  @override
   String get deviceNotConnected => 'الجهاز غير متصل';
 
   @override
@@ -17303,6 +17331,118 @@ class AppLocalizationsAr extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'الإبقاء على خطتي';
 
   @override
+  String get cancelTrialTitle30 => 'احصل على 30 يومًا مجانًا';
+
+  @override
+  String get cancelTrialTitle45 => 'احصل على 15 يومًا إضافيًا مجانًا';
+
+  @override
+  String get cancelTrialSub30 => 'الأسبوع يمر سريعًا. الشهر كله على حسابنا.';
+
+  @override
+  String get cancelTrialSub45 => 'لم تقرر بعد؟ خذ وقتك، على حسابنا.';
+
+  @override
+  String get cancelTrialBadge => 'عرض لمرة واحدة';
+
+  @override
+  String get cancelTrialWas7 => '7 أيام';
+
+  @override
+  String get cancelTrialWas30 => '30 يومًا';
+
+  @override
+  String get cancelTrialFree30 => '30 يومًا\nمجانًا';
+
+  @override
+  String get cancelTrialFree45 => '45 يومًا\nمجانًا';
+
+  @override
+  String get cancelTrialUnit => 'من Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 اليوم';
+
+  @override
+  String get cancelTrialTodayBody => 'تبقى كل ميزات Pro متاحة.';
+
+  @override
+  String get cancelTrialReminder => 'بلا مفاجآت';
+
+  @override
+  String get cancelTrialReminderBody => 'سنذكّرك قبل 3 أيام من انتهائها.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'مجاني حتى $date، ثم $price في السنة. يمكنك الإلغاء في أي وقت قبل ذلك.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'مجاني حتى $date، ثم $price في الشهر. يمكنك الإلغاء في أي وقت قبل ذلك.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'احصل على 30 يومًا مجانًا';
+
+  @override
+  String get cancelTrialAccept45 => 'احصل على 15 يومًا إضافيًا مجانًا';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'شهرك المقبل مقابل $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'نتكفّل بنصف تكلفة عامك المقبل';
+
+  @override
+  String get cancelPaidSubtitle => 'تابع مع Omi Pro واحتفظ بكل مزاياك.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'احصل على شهر مقابل $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'احصل على 6 أشهر مجانًا';
+
+  @override
+  String get cancelPaidFreeYear => '6 أشهر\nمجانًا';
+
+  @override
+  String get cancelPaidUnitYear => 'من عام اشتراكك المقبل';
+
+  @override
+  String get cancelPaidUnitMonth => 'لشهر كامل من Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'اشتراكك سارٍ حتى $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'يبدأ شهرك بسعر $price في $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'تظل كل الميزات متاحة';
+
+  @override
+  String get cancelPaidFactBody => 'احتفظ بكل مزايا Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price في $date، ثم $renewal شهريًا بدءًا من $renewalDate. يمكنك الإلغاء في أي وقت.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price للسنة في $date، ثم $renewal سنويًا بدءًا من $renewalDate. يمكنك الإلغاء في أي وقت.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'تقويم الجهاز';
 
   @override
@@ -18355,4 +18495,19 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'الإعداد في Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'دون اتصال · تم التحديث $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'تعذّر التحديث · تم التحديث $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'آخر تحديث $time';
+  }
 }
