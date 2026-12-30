@@ -29,6 +29,7 @@ from __future__ import annotations
 import os
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Callable, Iterable, Iterator, List, Optional
 
 try:  # google-api_core ships with google-cloud-firestore
@@ -73,6 +74,11 @@ LIST_READ_MIN_PAGE_SECONDS = 1.0
 CONVERSATION_SEARCH_READ_BUDGET_SECONDS = 5.75
 
 BudgetExhaustionReason = str  # 'deadline' | 'documents'
+
+# Set by a dispatcher before it queues a request's work on an executor. Every budget built
+# under it ends no later than one list-read allowance after that moment, so queue delay is
+# charged even where a handler starts its own clock. Shorter stage budgets are unchanged.
+dispatched_monotonic: ContextVar[Optional[float]] = ContextVar('omi_dispatched_monotonic', default=None)
 
 
 def indexed_list_reads_enabled() -> bool:
@@ -170,6 +176,9 @@ class ListReadBudget:
         strict_documents: bool = False,
     ) -> None:
         self.route = route
+        dispatched = dispatched_monotonic.get()
+        if dispatched is not None:
+            deadline_monotonic = min(deadline_monotonic, dispatched + resolve_list_read_budget_seconds())
         self._deadline = float(deadline_monotonic)
         self._started = float(started_monotonic if started_monotonic is not None else deadline_monotonic)
         self._remaining_documents = int(max_documents)
