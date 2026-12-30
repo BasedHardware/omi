@@ -19,4 +19,10 @@ void main() {
     requireCompatibleOnnx(abi: Abi.androidArm64, readHwcap2: () => 0);
     requireCompatibleOnnx(abi: Abi.androidArm64, readHwcap2: () => (1 << 23) | (1 << 37));
   });
+
+  test('a phone whose CPU would crash the engine is not offered on-device transcription', () {
+    expect(runsBundledOnnx(abi: Abi.androidArm64, readHwcap2: () => 1 << 23), isFalse);
+    expect(runsBundledOnnx(abi: Abi.androidArm64, readHwcap2: () => 0), isTrue);
+    expect(runsBundledOnnx(abi: Abi.androidX64, readHwcap2: () => 0), isFalse);
+  });
 }

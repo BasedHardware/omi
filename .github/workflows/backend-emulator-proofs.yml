@@ -7,9 +7,7 @@ name: Backend Emulator Proofs
 # green deploy does not reveal.
 #
 # The daily-sweep crash-replay proof sat red on main from the day #12084
-# introduced it until #12403 repaired it, undetected, while
-# .github/failure-classes/FC-daily-memory-sweep-fence.json listed it as that
-# class's canonical prevention artifact.
+# introduced it until #12403 repaired it, undetected.
 #
 # This check is required (ruleset 28966904), so it must report on every pull
 # request: an absent check blocks admission as surely as a failing one. The

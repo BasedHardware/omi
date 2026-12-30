@@ -1439,6 +1439,68 @@
       "routes": [
         "GET /v1/screen-task/admission"
       ]
+    },
+    "wave-chat": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/chat_sessions.py",
+        "backend/database/chat.py",
+        "backend/models/chat_session.py"
+      ],
+      "routes": [
+        "GET /v2/chat-sessions",
+        "GET /v2/chat-sessions/{session_id}",
+        "PATCH /v2/chat-sessions/{session_id}"
+      ],
+      "rules": []
+    },
+    "wave-goals": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/goals.py",
+        "backend/database/goals.py",
+        "backend/models/goal.py"
+      ],
+      "routes": [
+        "GET /v1/goals/canonical/list",
+        "GET /v1/goals/{goal_id}/detail"
+      ],
+      "rules": []
+    },
+    "wave-legacy": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/staged_tasks.py"
+      ],
+      "routes": [
+        "POST /v1/staged-tasks/migrate",
+        "POST /v1/staged-tasks/migrate-conversation-items",
+        "POST /v1/action-items/restore-legacy-conversation-items"
+      ],
+      "rules": []
+    },
+    "wave-edge": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/other.py",
+        "backend/routers/trends.py",
+        "backend/database/trends.py",
+        "backend/models/trend.py",
+        "backend/routers/retired_app_client_contracts.py",
+        "backend/routers/omi_flags.py"
+      ],
+      "routes": [
+        "GET /v1/health",
+        "HEAD /v1/health",
+        "GET /v1/trends",
+        "GET /v1/flags",
+        "GET /v1/jit/knowledge-ledger/prompt-snapshot",
+        "GET /v1/jit/knowledge-ledger/mirror-snapshot",
+        "GET /v1/jit/trigger-snapshot",
+        "POST /v1/jit/trigger-feedback",
+        "POST /v1/jit/proactivity/reservations"
+      ],
+      "rules": []
     }
   },
   "version": 1

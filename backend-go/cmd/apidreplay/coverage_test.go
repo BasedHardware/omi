@@ -101,7 +101,7 @@ func TestOracleCoverage(t *testing.T) {
 	// Existing gaps are not parity evidence. Refuse new gaps, including a
 	// previously covered unit losing its last successful recording.
 	known := strings.Fields(`app-installs appscatalog authsession conversations desktop desktop-chat
- desktop-prompts desktop-realtime developer-cards device-diagnostics edge entitlements insights
+ desktop-prompts desktop-realtime developer-cards device-diagnostics entitlements insights
  integrations mcp-metadata memories phone-calls speech-stt-availability synchttp-capture-upload
  synchttp-held-manifest synchttp-receipts-wait synchttp-status-poll synchttp-upload task-integrations-reads
  task-presence updates usage-quota user-migration user-notifications userstail workstreams`)

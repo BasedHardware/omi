@@ -4342,26 +4342,8 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "repo-hygiene.yml/failure-class-retirement": {
-      "budget_p50_minutes": 5,
-      "display_name": "Failure-class retirement",
-      "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
-      "if": null,
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
     "repo-hygiene.yml/pipeline-change-notes-retirement": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 3,
       "display_name": "Pipeline change notes retirement",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0,
@@ -4370,7 +4352,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Weekly change note scan and retirement PR, outside PR checks",
+      "rationale": "Weekly change note scan and retirement PR, outside PR checks; a checkout and one script",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -8019,22 +8001,14 @@
     "repo-hygiene.yml": {
       "name": "Repo Hygiene",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Weekly change-note retirement; the failure-class job and its input were removed",
       "triggers": {
         "schedule": [
           {
             "cron": "0 9 * * 1"
           }
         ],
-        "workflow_dispatch": {
-          "inputs": {
-            "since": {
-              "default": "14d",
-              "description": "Quiet period before a failure class may be retired (e.g. 14d)",
-              "required": "false"
-            }
-          }
-        }
+        "workflow_dispatch": ""
       }
     },
     "role_images.yml": {
