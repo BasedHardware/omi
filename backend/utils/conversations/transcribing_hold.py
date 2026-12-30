@@ -320,6 +320,10 @@ def project(
     admission: TranscriptionAdmission | None = None,
 ) -> dict[str, Any]:
     """Return a wire copy; expired/error captures stay visible as completed rows."""
+    from utils.conversations import recording_state
+
+    if recording_state.state(row) in recording_state.STEPS:
+        return recording_state.project(row)
     empty = empty_capture.project(row, now=now)
     if empty is not row:
         return empty

@@ -17,7 +17,7 @@ const deletedBinding = `( s.deleted_at IS NOT NULL OR EXISTS(SELECT FROM session
  AND p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))))`
 
 const vendorBinding = ` SELECT DISTINCT s.session_id,COALESCE(s.conversation_id,''),COALESCE(s.target_conversation_id,''),
- c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + deletedBinding + "," + finalTry
+ c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + deletedBinding + "," + finalTry + ",COALESCE(c.metadata->>'vendor_resend'='owner',false)"
 
 const chunkBindingSQL = vendorBinding + ` FROM session_chunks c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`
 
@@ -46,7 +46,7 @@ func (s *Store) checkVendorDeletion(parent context.Context, a queue.Admitting, k
 	if err != nil {
 		return deletionFailure(parent, ctx, "postgres_wait", err), err
 	}
-	ids, fenced, extra, err := deletionBindings(ctx, conn, a.Tenant(), key, handle)
+	ids, fenced, extra, ownerRetry, err := deletionBindings(ctx, conn, a.Tenant(), key, handle)
 	if err != nil {
 		return deletionFailure(parent, ctx, "postgres_query_timeout", err), err
 	}
@@ -61,10 +61,22 @@ func (s *Store) checkVendorDeletion(parent context.Context, a queue.Admitting, k
 		}
 		return "other", session.ErrPrivacyPending
 	}
-	if reason, err := s.checkDeletionBindings(parent, ctx, a, ids, handle); err != nil {
-		return reason, err
+	if err := s.checkDeletionBindings(ctx, a, ids, handle); err != nil {
+		if s.ReadDeletion == nil {
+			return "other", err
+		}
+		return deletionFailure(parent, ctx, "firestore_timeout", err), err
 	}
-	if extra && handle == "" {
+	if handle != "" {
+		return "", nil
+	}
+	if ownerRetry {
+		if err := s.checkRetryBinding(parent, a, ids, fenced); err != nil {
+			return deletionFailure(parent, parent, "other", err), err
+		}
+		return "", nil
+	}
+	if extra {
 		finalCtx, stop := context.WithTimeout(parent, 2*time.Second)
 		defer stop()
 		if err := s.checkFinal(finalCtx, a, key); err != nil {
@@ -74,24 +86,31 @@ func (s *Store) checkVendorDeletion(parent context.Context, a queue.Admitting, k
 	return "", nil
 }
 
-func (s *Store) checkDeletionBindings(parent, ctx context.Context, a queue.Admitting, ids []docstore.DeletionBinding, handle string) (string, error) {
+func (s *Store) checkRetryBinding(ctx context.Context, a queue.Admitting, ids []docstore.DeletionBinding, fenced bool) error {
+	if fenced || len(ids) != 1 || ids[0].IDs[1] == "" {
+		return session.ErrDeleted
+	}
+	return s.retryAllowed(ctx, a, ids[0].IDs[1], ids[0].IDs[0])
+}
+
+func (s *Store) checkDeletionBindings(ctx context.Context, a queue.Admitting, ids []docstore.DeletionBinding, handle string) error {
 	if s.ReadDeletion == nil {
-		return "other", session.ErrPrivacyPending
+		return session.ErrPrivacyPending
 	}
 	gone, err := s.ReadDeletion(ctx, a, ids)
 	if handle != "" && (errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown)) {
-		return "", nil
+		return nil
 	}
 	if err != nil {
-		return deletionFailure(parent, ctx, "firestore_timeout", err), err
+		return err
 	}
 	if gone {
-		return "", session.ErrDeleted
+		return session.ErrDeleted
 	}
-	return "", nil
+	return nil
 }
 
-func deletionBindings(ctx context.Context, conn *pgxpool.Conn, uid string, key session.IdempotencyKey, handle string) (ids []docstore.DeletionBinding, fenced, extra bool, err error) {
+func deletionBindings(ctx context.Context, conn *pgxpool.Conn, uid string, key session.IdempotencyKey, handle string) (ids []docstore.DeletionBinding, fenced, extra, ownerRetry bool, err error) {
 	defer conn.Release()
 	query, arg := chunkBindingSQL, string(key)
 	if handle != "" {
@@ -99,15 +118,15 @@ func deletionBindings(ctx context.Context, conn *pgxpool.Conn, uid string, key s
 	}
 	rows, err := conn.Query(ctx, query, uid, arg)
 	if err != nil {
-		return nil, false, false, err
+		return nil, false, false, false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var sid, cid, target string
 		var deleted bool
 		var binding docstore.DeletionBinding
-		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted, &extra); err != nil {
-			return nil, false, false, err
+		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted, &extra, &ownerRetry); err != nil {
+			return nil, false, false, false, err
 		}
 		if deleted {
 			fenced = true
@@ -116,7 +135,7 @@ func deletionBindings(ctx context.Context, conn *pgxpool.Conn, uid string, key s
 		binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
 		ids = append(ids, binding)
 	}
-	return ids, fenced, extra, rows.Err()
+	return ids, fenced, extra, ownerRetry, rows.Err()
 }
 
 // VendorStage identifies the grant and payment state at a deletion check.

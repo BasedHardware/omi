@@ -18641,4 +18641,19 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Siapkan di Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Diperbarui $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Gagal menyegarkan · Diperbarui $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Terakhir diperbarui $time';
+  }
 }

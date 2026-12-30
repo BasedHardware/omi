@@ -235,7 +235,7 @@ BODY_DIGEST = {
     'database.merged_sources.claim': 'f06d37186368b34b923ce20a9b2ae8b682e22121d934f4742eef4293e4dbca31',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
     # Re-reviewed 2026-12-30 after merging #31591. Recording facts use spare writes on live builder commits. Reads and partition limits are unchanged.
-    'database.conversations_v3.commit_projection': '1c6dc828655c2b1e6bccd2550fb53c35e99fc6a6006edc1fbb508c852f5a48fb',
+    'database.conversations_v3.commit_projection': '8f4f7d8d7f3af5d3d682a4693d15732ac11301a04dce1ee8c9bbaaf08e9928d0',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
@@ -515,6 +515,13 @@ def _range_page(client, combo, trial):
 
 _add(
     DriverEntry(
+        'utils.conversations.recording_intervals.probe',
+        base={'uid': UID, 'timeout': 2.0, 'client': CLIENT},
+        domains={'field': ['deleted_spans', 'send_blocked_spans']},
+    )
+)
+_add(
+    DriverEntry(
         'utils.conversations.recording_intervals.evidence',
         base={
             'uid': UID,
@@ -526,6 +533,7 @@ _add(
             'cards': (False, 'Input selection only, same queries for recording references'),
             'versions': (None, 'Builder records the selected query bounds and interval state'),
             'transaction': (None, 'Commit repeats the range queries or their bounded fallback'),
+            'prefetched': (None, 'Reuses the same bounded cut probes when available'),
         },
         setup=_range_page,
     )
@@ -2988,7 +2996,17 @@ _add(
     )
 )
 _add(DriverEntry('database.mcp_api_key.get_mcp_keys_for_user', base={'user_id': UID}))
-_add(DriverEntry('database.mcp_api_key.get_mcp_keys_for_user_with_repair_info', base={'user_id': UID}))
+_add(
+    DriverEntry(
+        'database.mcp_api_key.get_mcp_keys_for_user_with_repair_info',
+        base={'user_id': UID},
+        neutrals={
+            'include_expired_unclaimed': (False, 'in-memory expired unclaimed filter; not a query filter'),
+            'expired_key_ids': (None, 'output list for expired key IDs; not a query filter'),
+        },
+    )
+)
+_add(DriverEntry('database.mcp_api_key.retire_superseded_app_keys', base={'user_id': UID, 'active_key_id': 'key-1'}))
 _add(
     DriverEntry(
         'database.mcp_api_key.get_user_and_scopes_by_api_key',
@@ -4554,6 +4572,7 @@ for entry in (
         'Original playback handles and changes to their claimant use the existing transactional snapshots and planned rows. '
         'The Home index bit is derived from the flags already present in those writes. '
         'Native settlement only updates existing documents and their recording claims. '
+        'The Go chase guard checks the lease and source snapshots already read by this transaction. '
         'Write elision uses only the projection snapshots already read under revision fences. '
         'The collision record and commit meter add no query: on a lock failure the record re-reads by reference '
         'the documents the commit had already loaded. Re-reviewed 2026-11-26: discarded sources clear '

@@ -5540,5 +5540,8 @@
     "syncInvalidFile": "Omi sa nepodarilo nahrať súbor v tomto formáte. Pre pomoc kontaktujte podporu.",
     "transcriptReadUnavailable": "Tento prepis momentálne nemôžeme načítať.",
     "connectDotStepPaste": "Prilepte skopírovanú správu do svojho Dotu",
-    "connectDotSetUp": "Nastaviť v aplikácii Dot"
+    "connectDotSetUp": "Nastaviť v aplikácii Dot",
+    "homeOfflineUpdated": "Offline · Aktualizované {time}",
+    "homeCouldNotRefreshUpdated": "Nepodarilo sa obnoviť · Aktualizované {time}",
+    "homeLastUpdated": "Posledná aktualizácia {time}"
 }

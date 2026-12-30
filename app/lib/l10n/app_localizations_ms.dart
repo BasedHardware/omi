@@ -18664,4 +18664,19 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Sediakan dalam Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Luar talian · Dikemas kini $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Tidak dapat muat semula · Dikemas kini $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Dikemas kini kali terakhir $time';
+  }
 }

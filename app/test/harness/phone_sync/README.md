@@ -33,7 +33,8 @@ under a private 0700 directory, never in the repository.
 
 `real_server_test.dart` drives the same upload code against the real API instead of the model above. It skips
 without a server: start it with `backend/testing/phone_upload_stack/run.sh` (see the README there).
-`real_server_explore.dart` is a sweep for finding new stuck states, not a test.
+`real_server_explore.dart` is a sweep for finding new stuck states. It is not part of CI.
+`invariants.dart` holds what the sweep checks, and `invariants_test.dart` proves that each check can fail.
 
 ## Scenario format
 

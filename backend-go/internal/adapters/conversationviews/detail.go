@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
@@ -34,6 +35,8 @@ type Store struct {
 	CountUnreadableMCP func(float64)
 	ObserveDamage      func()
 
+	// CardHome carries the recording read switch even for stores without list reads.
+	CardHome      readmodel.HomeConfig
 	speechCursor  pagecursor.Codec
 	speechHistory func(context.Context, apix.Call) (string, bool)
 	docs          *docstore.Store

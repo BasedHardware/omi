@@ -18607,4 +18607,19 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Nastaviť v aplikácii Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Aktualizované $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Nepodarilo sa obnoviť · Aktualizované $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Posledná aktualizácia $time';
+  }
 }

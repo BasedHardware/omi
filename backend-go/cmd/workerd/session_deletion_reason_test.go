@@ -148,3 +148,24 @@ func TestVendorDeletionFinalRefusal(t *testing.T) {
 		t.Fatalf("outcomes %v", got)
 	}
 }
+
+// An owner retry with no card must still be refused after the deletion read succeeds.
+func TestVendorDeletionOwnerRetryWithoutCard(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.admitVendor(session.Modulate)
+	f.exec("UPDATE sessions SET conversation_id=NULL")
+	f.exec(`UPDATE session_chunks SET metadata=metadata||'{"vendor_resend":"owner"}'::jsonb`)
+	s := f.gpu.store
+	reg := prometheus.NewRegistry()
+	s.ObserveDeletion = newDeletionMetrics(reg)
+	f.tenant(func(a queue.Admitting) error {
+		err := s.CheckVendorSend(t.Context(), a, handoverKey(), sessionstore.BeforeGrant)
+		if !errors.Is(err, session.ErrDeleted) {
+			t.Fatalf("unbound owner retry: %v", err)
+		}
+		return nil
+	})
+	if got := audioMeter(t, reg, "omi_session_vendor_deletion_checks_total"); got["deleted"] != 1 || got["unavailable"] != 0 {
+		t.Fatalf("outcomes %v", got)
+	}
+}

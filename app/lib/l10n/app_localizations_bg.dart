@@ -18676,4 +18676,19 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Настройка в Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Офлайн · Актуализирано $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Неуспешно опресняване · Актуализирано $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Последно актуализирано $time';
+  }
 }

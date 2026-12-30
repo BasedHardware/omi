@@ -44,6 +44,11 @@ FIELD_SITES = {
     'utils/conversations/end_checkpoint_receipt.py': [
         ('receipt', 'status', 'status', ('conversation_id', 'segments', 'status', 'through_s')),
     ],
+    # Under GO_RECORDING_STATE_READS, project Go recording_state into the HTTP response only.
+    # Nothing is stored.
+    'utils/conversations/recording_state.py': [
+        ('project', 'status', "'completed'", ('status', 'tile_state')),
+    ],
     # An End answered while its conversation is still open projects processing into the HTTP response
     # only (flag end_open_conversation). Nothing is stored.
     'utils/conversations/v3/end_answer.py': [

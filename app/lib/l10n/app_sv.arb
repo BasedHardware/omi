@@ -5540,5 +5540,8 @@
     "syncInvalidFile": "Omi kunde inte ladda upp en fil i det här formatet. Kontakta supporten för hjälp.",
     "transcriptReadUnavailable": "Vi kan inte läsa in den här transkriptionen just nu.",
     "connectDotStepPaste": "Klistra in det kopierade meddelandet i din Dot",
-    "connectDotSetUp": "Konfigurera i Dot"
+    "connectDotSetUp": "Konfigurera i Dot",
+    "homeOfflineUpdated": "Offline · Uppdaterad {time}",
+    "homeCouldNotRefreshUpdated": "Kunde inte uppdatera · Uppdaterad {time}",
+    "homeLastUpdated": "Senast uppdaterad {time}"
 }

@@ -8,6 +8,12 @@ podMonitoring:
 podLabels:
   service_name: backend-listen
 env:
+  - name: GO_RECORDING_STATE_READS
+    value: "false"
+  - name: GO_OWNER_RETRY
+    value: "false"
+  - name: GO_RECORD_SEAL
+    value: "false"
   - name: GO_RECORDING_SHADOW
     value: "false"
   - name: RECORD_TOKEN_LEASE_MODE

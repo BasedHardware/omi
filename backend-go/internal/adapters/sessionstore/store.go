@@ -33,6 +33,8 @@ type CopyLookup interface {
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
+	RecordingReads   bool
+	HeldCopies       HeldCopier
 	RecordingFailure func() // non-nil enables shadow publication
 	ObserveDeletion  func(stage, outcome, reason string)
 	ReadDeletion     func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error)
@@ -158,7 +160,7 @@ func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) erro
 			if _, writeErr := apply.Exec(ctx, "INSERT INTO schema_sessionstore VALUES ($1,$2)", file.Name(), checksum); writeErr != nil {
 				return writeErr
 			}
-		case errors.Is(err, pgx.ErrNoRows) && file.Name() == "028_recording.sql":
+		case errors.Is(err, pgx.ErrNoRows) && (file.Name() == "028_recording.sql" || file.Name() == "029_owner_retry.sql"):
 			// Readiness of the live session log does not depend on the optional
 			// projection. Manual installation and checksum validation remain strict.
 			continue

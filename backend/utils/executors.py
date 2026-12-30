@@ -431,6 +431,15 @@ playback_metadata_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="playback-metadata",
 )
+# Read-time index derivation has its own admission so shadow cannot consume
+# the legacy on-open repair pool.
+playback_index_executor = MonitoredThreadPoolExecutor(
+    name="playback_index",
+    max_workers=2,
+    max_queue_size=0,
+    wait_on_saturation=True,
+    thread_name_prefix="playback-index",
+)
 playback_debt_executor = MonitoredThreadPoolExecutor(
     name="playback_debt",
     max_workers=2,
@@ -504,6 +513,7 @@ _ALL_EXECUTORS = [
     batch_identity_revalidation_executor,
     batch_identity_lookup_executor,
     playback_metadata_executor,
+    playback_index_executor,
     playback_debt_executor,
     speaker_tag_verify_executor,
     cimd_executor,

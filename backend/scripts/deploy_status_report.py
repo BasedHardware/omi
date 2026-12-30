@@ -6,6 +6,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+import os
 import subprocess
 import sys
 import time
@@ -35,6 +36,10 @@ class Finding:
     severity: str
     scope: str
     message: str
+
+
+class RollbackGpuWait(Finding):
+    """Only unbound GPU requests remain after the rollback image checks."""
 
 
 class RollbackStarting(Finding):
@@ -161,7 +166,12 @@ def main() -> int:
         for finding in findings:
             print(f'- {finding.severity} [{finding.scope}] {finding.message}')
 
-    return 1 if any(f.severity == 'FAIL' for f in findings) else 0
+    if any(f.severity == 'FAIL' for f in findings):
+        return 1
+    if os.environ.get('GITHUB_OUTPUT') and any(isinstance(f, RollbackGpuWait) for f in findings):
+        with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+            print('gpu_hold=true', file=output)
+    return 0
 
 
 def candidate_acceptance_tracker(*, manifest_path: Path, evidence_path: Path) -> dict[str, Any]:
@@ -346,7 +356,7 @@ def check_worker_rollback(deployment: dict[str, Any], pods: list[dict[str, Any]]
     ):
         return [RollbackCountMismatch('FAIL', name, 'rollback pod evidence inconsistent with deployment counts')]
     if pending:
-        return [Finding('WARN', name, f'{running} verified on {digest}, {pending} waiting for GPU capacity')]
+        return [RollbackGpuWait('WARN', name, f'{running} verified on {digest}, {pending} waiting for GPU capacity')]
     return []
 
 
@@ -417,7 +427,7 @@ def render_gke_report(
         if worker_rollback_digest and deployment_name == 'prod-omi-batch-pipeline-worker':
             evidence = check_worker_rollback(deployment, pods, worker_rollback_digest)
             findings.extend(evidence)
-            gpu_wait = any(f.severity == 'WARN' for f in evidence)
+            gpu_wait = any(isinstance(f, RollbackGpuWait) for f in evidence)
             if gpu_wait:
                 deploy_status = 'waiting for GPU'
         if not gpu_wait and desired and (updated < desired or available < desired):

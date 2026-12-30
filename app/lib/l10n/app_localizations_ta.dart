@@ -18773,4 +18773,19 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Dot-இல் அமைக்கவும்';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'ஆஃப்லைன் · புதுப்பிக்கப்பட்டது $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'புதுப்பிக்க முடியவில்லை · புதுப்பிக்கப்பட்டது $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'கடைசியாகப் புதுப்பிக்கப்பட்டது $time';
+  }
 }

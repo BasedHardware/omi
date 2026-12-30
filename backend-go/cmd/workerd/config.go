@@ -26,35 +26,38 @@ import (
 const gateAbandoned queue.Cause = "gate_abandoned"
 
 type config struct {
-	recordingShadow                      bool
-	syncJobs                             http.Handler
-	sessionHandler                       http.Handler
-	policy                               queue.Config
-	erase                                eraseConfig
-	intake                               intakeConfig
-	gateway                              llmgateway.Config
-	databaseURL                          string
-	firestoreProject                     string
-	firestoreDatabase                    string
-	encryptionSecret                     string
-	healthPort                           int
-	metricsPort                          int
-	stopTimeout                          time.Duration
-	quietRecovery                        bool
-	summaryRepair                        bool
-	notesDedupe                          bool
-	identityStage                        string
-	summaryLedgerTTL                     time.Duration
-	summaryMaxAge                        time.Duration
-	privateArchive, derivedArchive       string
-	objectBucket, objectKMSKey           string
-	retractionOrigin, retractionAudience string
-	referenceOrigin, referenceAudience   string
-	statusAudience, statusCaller         string
-	syncControlAudience                  string
-	syncAdmissionCaller, syncOperator    string
-	session                              sessionConfig
-	postFenceStall                       time.Duration
+	recordingSeal                               bool
+	recordingShadow, recordingReads, ownerRetry bool
+	allowanceColdline                           bool
+	retrySeconds                                float64
+	syncJobs                                    http.Handler
+	sessionHandler                              http.Handler
+	policy                                      queue.Config
+	erase                                       eraseConfig
+	intake                                      intakeConfig
+	gateway                                     llmgateway.Config
+	databaseURL                                 string
+	firestoreProject                            string
+	firestoreDatabase                           string
+	encryptionSecret                            string
+	healthPort                                  int
+	metricsPort                                 int
+	stopTimeout                                 time.Duration
+	quietRecovery                               bool
+	summaryRepair                               bool
+	notesDedupe                                 bool
+	identityStage                               string
+	summaryLedgerTTL                            time.Duration
+	summaryMaxAge                               time.Duration
+	privateArchive, derivedArchive              string
+	objectBucket, objectKMSKey                  string
+	retractionOrigin, retractionAudience        string
+	referenceOrigin, referenceAudience          string
+	statusAudience, statusCaller                string
+	syncControlAudience                         string
+	syncAdmissionCaller, syncOperator           string
+	session                                     sessionConfig
+	postFenceStall                              time.Duration
 }
 
 type lookupEnv func(string) (string, bool)
@@ -121,8 +124,22 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 }
 
 func (c *config) readWorkerConfig(lookup lookupEnv) error {
+	seal, _ := lookup("GO_RECORD_SEAL")
+	c.recordingSeal = captureconfig.DefaultOn(seal)
 	shadow, _ := lookup("GO_RECORDING_SHADOW")
-	c.recordingShadow = captureconfig.DefaultOn(shadow)
+	coldline, _ := lookup("GO_ALLOWANCE_COLDLINE_COPY_ENABLED")
+	c.recordingShadow, c.allowanceColdline = captureconfig.DefaultOn(shadow), captureconfig.DefaultOn(coldline)
+	reads, _ := lookup("GO_RECORDING_STATE_READS")
+	retry, _ := lookup("GO_OWNER_RETRY")
+	c.recordingReads, c.ownerRetry = captureconfig.DefaultOn(reads), captureconfig.DefaultOn(retry)
+	c.retrySeconds = 3600
+	if raw, _ := lookup("GO_OWNER_RETRY_DAILY_HOURS"); raw != "" {
+		hours, parseErr := strconv.ParseFloat(raw, 64)
+		if parseErr != nil || !(hours >= 0 && hours <= 1000) {
+			return errors.New("invalid GO_OWNER_RETRY_DAILY_HOURS")
+		}
+		c.retrySeconds = hours * 3600
+	}
 	c.firestoreProject, _ = lookup("FIRESTORE_PROJECT")
 	stage, _ := lookup("OMI_ENV_STAGE")
 	c.identityStage = strings.ToLower(strings.TrimSpace(stage))
