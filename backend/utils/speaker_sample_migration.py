@@ -95,18 +95,39 @@ async def migrate_person_samples_v1_to_v2(uid: str, person: Dict[str, Any]) -> D
             fresh_person = await run_blocking(db_executor, users_db.get_person, uid, person_id)
             if fresh_person is None:
                 return person
-            if fresh_person.get('speech_samples_version', 1) >= 2:
+            fresh_version = fresh_person.get('speech_samples_version')
+            if fresh_version is None:
+                fresh_version = 1
+            if fresh_version >= 2:
                 return fresh_person
 
-            samples = fresh_person.get('speech_samples', [])
+            samples = list(fresh_person.get('speech_samples') or [])
             expected_updated_at = fresh_person.get('updated_at')
+            expected_samples = list(samples)
+            expected_speaker_embedding = fresh_person.get('speaker_embedding')
             if not samples:
-                if fresh_person.get('speaker_embedding'):
-                    await run_blocking(db_executor, users_db.clear_person_speaker_embedding, uid, person_id)
+                updated = await run_blocking(
+                    db_executor,
+                    users_db.update_person_speech_samples_after_migration,
+                    uid,
+                    person_id,
+                    samples=[],
+                    transcripts=[],
+                    version=2,
+                    speaker_embedding=None,
+                    expected_updated_at=expected_updated_at,
+                    expected_samples=expected_samples,
+                    expected_version=fresh_version,
+                    expected_speaker_embedding=expected_speaker_embedding,
+                )
+                if updated is False:
+                    logger.warning(f"v1→v2 migration CAS conflict, skipping stale update {uid} {person_id}")
+                    return fresh_person
+                if expected_speaker_embedding:
                     logger.info(
                         f"v1→v2 migration: cleared stale embedding for person with no samples {uid} {person_id}"
                     )
-                await run_blocking(db_executor, users_db.update_person_speech_samples_version, uid, person_id, 2)
+                fresh_person['speech_samples'] = []
                 fresh_person['speech_samples_version'] = 2
                 fresh_person['speech_sample_transcripts'] = []
                 fresh_person['speaker_embedding'] = None
@@ -172,6 +193,9 @@ async def migrate_person_samples_v1_to_v2(uid: str, person: Dict[str, Any]) -> D
                 version=2,
                 speaker_embedding=new_embedding,
                 expected_updated_at=expected_updated_at,
+                expected_samples=expected_samples,
+                expected_version=fresh_version,
+                expected_speaker_embedding=expected_speaker_embedding,
             )
             if updated is False:
                 logger.warning(f"v1→v2 migration CAS conflict, skipping stale update {uid} {person_id}")
@@ -229,23 +253,43 @@ async def migrate_person_samples_v2_to_v3(uid: str, person: Dict[str, Any]) -> D
             fresh_person = await run_blocking(db_executor, users_db.get_person, uid, person_id)
             if fresh_person is None:
                 return person
-            fresh_version = fresh_person.get('speech_samples_version', 1)
+            fresh_version = fresh_person.get('speech_samples_version')
+            if fresh_version is None:
+                fresh_version = 1
             if fresh_version >= 3 or fresh_version < 2:
                 return fresh_person
 
-            samples = fresh_person.get('speech_samples', [])
+            samples = list(fresh_person.get('speech_samples') or [])
             transcripts = fresh_person.get('speech_sample_transcripts', [])
             expected_updated_at = fresh_person.get('updated_at')
+            expected_samples = list(samples)
+            expected_speaker_embedding = fresh_person.get('speaker_embedding')
             if not samples:
-                # No samples to re-extract from — clear stale embedding from old model
-                # first, then bump version (order matters: avoids race where a concurrent
-                # sample add writes a valid embedding that we'd then delete)
-                if fresh_person.get('speaker_embedding'):
-                    await run_blocking(db_executor, users_db.clear_person_speaker_embedding, uid, person_id)
+                # Atomically clear stale embedding and bump version inside a CAS-guarded
+                # transaction so concurrent sample uploads are never overwritten or stripped.
+                updated = await run_blocking(
+                    db_executor,
+                    users_db.update_person_speech_samples_after_migration,
+                    uid,
+                    person_id,
+                    samples=[],
+                    transcripts=[],
+                    version=3,
+                    speaker_embedding=None,
+                    expected_updated_at=expected_updated_at,
+                    expected_samples=expected_samples,
+                    expected_version=fresh_version,
+                    expected_speaker_embedding=expected_speaker_embedding,
+                )
+                if updated is False:
+                    logger.warning(f"v2→v3 migration CAS conflict, skipping stale update {uid} {person_id}")
+                    return fresh_person
+                if expected_speaker_embedding:
                     logger.info(
                         f"v2→v3 migration: cleared stale embedding for person with no samples {uid} {person_id}"
                     )
-                await run_blocking(db_executor, users_db.update_person_speech_samples_version, uid, person_id, 3)
+                fresh_person['speech_samples'] = []
+                fresh_person['speech_sample_transcripts'] = []
                 fresh_person['speech_samples_version'] = 3
                 fresh_person['speaker_embedding'] = None
                 return fresh_person
@@ -280,6 +324,9 @@ async def migrate_person_samples_v2_to_v3(uid: str, person: Dict[str, Any]) -> D
                 version=3,
                 speaker_embedding=new_embedding,
                 expected_updated_at=expected_updated_at,
+                expected_samples=expected_samples,
+                expected_version=fresh_version,
+                expected_speaker_embedding=expected_speaker_embedding,
             )
             if updated is False:
                 logger.warning(f"v2→v3 migration CAS conflict, skipping stale update {uid} {person_id}")

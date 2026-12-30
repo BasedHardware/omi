@@ -3,6 +3,9 @@
 import asyncio
 from datetime import datetime, timezone
 
+import pytest
+from google.cloud import firestore
+
 from database import owner_data_registry, users as users_db
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 import utils.speaker_sample_migration as migration
@@ -326,24 +329,93 @@ def test_v2_to_v3_respects_fresh_person_version(monkeypatch):
     assert result["speech_samples"] == ["fresh.wav"]
 
 
+def test_update_person_speech_samples_after_migration_legacy_missing_updated_at_rejects_concurrent_write(monkeypatch):
+    store = _make_store(
+        {
+            "id": PERSON_ID,
+            "speech_samples": ["new.wav"],
+            "speech_sample_transcripts": ["new words"],
+            "speech_samples_version": 3,
+            "speaker_embedding": [9.9],
+            "updated_at": T2,
+        }
+    )
+    monkeypatch.setattr(users_db, "db", store)
+
+    ok = users_db.update_person_speech_samples_after_migration(
+        UID,
+        PERSON_ID,
+        samples=[],
+        transcripts=[],
+        version=2,
+        speaker_embedding=None,
+        expected_updated_at=None,
+        expected_samples=[],
+        expected_version=1,
+        expected_speaker_embedding=[0.3],
+    )
+
+    assert ok is False
+    assert store.rows[PERSON_PATH]["speech_samples"] == ["new.wav"]
+    assert store.rows[PERSON_PATH]["speech_samples_version"] == 3
+    assert store.rows[PERSON_PATH]["speaker_embedding"] == [9.9]
+    assert store.rows[GENERATION_PATH]["generation"] == 7
+
+
+def test_update_person_speech_samples_after_migration_rejects_sample_or_version_change_without_updated_at(monkeypatch):
+    store = _make_store(
+        {
+            "id": PERSON_ID,
+            "speech_samples": ["uploaded.wav"],
+            "speech_sample_transcripts": ["uploaded words"],
+            "speech_samples_version": 3,
+            "speaker_embedding": [0.8, 0.2],
+        }
+    )
+    monkeypatch.setattr(users_db, "db", store)
+
+    ok = users_db.update_person_speech_samples_after_migration(
+        UID,
+        PERSON_ID,
+        samples=[],
+        transcripts=[],
+        version=2,
+        speaker_embedding=None,
+        expected_updated_at=None,
+        expected_samples=[],
+        expected_version=1,
+        expected_speaker_embedding=None,
+    )
+
+    assert ok is False
+    assert store.rows[PERSON_PATH]["speech_samples"] == ["uploaded.wav"]
+    assert store.rows[PERSON_PATH]["speech_samples_version"] == 3
+    assert store.rows[PERSON_PATH]["speaker_embedding"] == [0.8, 0.2]
+    assert store.rows[GENERATION_PATH]["generation"] == 7
+
+
 def test_v1_to_v2_uses_fresh_person_empty_samples(monkeypatch):
-    fresh = {
-        "id": PERSON_ID,
-        "speech_samples": [],
-        "speech_samples_version": 1,
-        "speaker_embedding": [0.3] * 4,
-        "updated_at": T1,
-    }
-    cleared = []
-    versions = []
-    monkeypatch.setattr(migration.users_db, "get_person", lambda _u, _p: dict(fresh))
+    store = _make_store(
+        {
+            "id": PERSON_ID,
+            "speech_samples": [],
+            "speech_samples_version": 1,
+            "speaker_embedding": [0.3] * 4,
+            "updated_at": T1,
+        }
+    )
+    monkeypatch.setattr(owner_data_registry, "owner_stores", lambda: ())
+    monkeypatch.setattr(users_db, "db", store)
+    monkeypatch.setattr(migration.users_db, "get_person", lambda _u, _p: dict(store.rows[PERSON_PATH]))
     monkeypatch.setattr(
-        migration.users_db, "clear_person_speaker_embedding", lambda _u, pid: cleared.append(pid) or True
+        migration.users_db,
+        "clear_person_speaker_embedding",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should use single atomic transaction")),
     )
     monkeypatch.setattr(
         migration.users_db,
         "update_person_speech_samples_version",
-        lambda _u, _p, ver: versions.append(ver) or True,
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should use single atomic transaction")),
     )
     monkeypatch.setattr(
         migration,
@@ -359,8 +431,300 @@ def test_v1_to_v2_uses_fresh_person_empty_samples(monkeypatch):
     }
     result = _run(migration.migrate_person_samples_v1_to_v2(UID, stale_person))
 
-    assert cleared == [PERSON_ID]
-    assert versions == [2]
     assert result["speech_samples_version"] == 2
     assert result["speech_sample_transcripts"] == []
     assert result["speaker_embedding"] is None
+    assert store.rows[PERSON_PATH]["speech_samples"] == []
+    assert store.rows[PERSON_PATH]["speech_sample_transcripts"] == []
+    assert store.rows[PERSON_PATH]["speech_samples_version"] == 2
+    assert store.rows[PERSON_PATH]["speaker_embedding"] is firestore.DELETE_FIELD
+    assert store.rows[GENERATION_PATH]["generation"] == 8
+    written_txs = [tx for tx in store.transactions if tx.has_written]
+    assert len(written_txs) == 1
+    assert len(written_txs[0].updates) == 1
+
+
+def test_v2_to_v3_uses_fresh_person_empty_samples_atomically(monkeypatch):
+    store = _make_store(
+        {
+            "id": PERSON_ID,
+            "speech_samples": [],
+            "speech_samples_version": 2,
+            "speaker_embedding": [0.3] * 4,
+            "updated_at": T1,
+        }
+    )
+    monkeypatch.setattr(owner_data_registry, "owner_stores", lambda: ())
+    monkeypatch.setattr(users_db, "db", store)
+    monkeypatch.setattr(migration.users_db, "get_person", lambda _u, _p: dict(store.rows[PERSON_PATH]))
+    monkeypatch.setattr(
+        migration.users_db,
+        "clear_person_speaker_embedding",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should use single atomic transaction")),
+    )
+    monkeypatch.setattr(
+        migration.users_db,
+        "update_person_speech_samples_version",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should use single atomic transaction")),
+    )
+
+    stale_person = {
+        "id": PERSON_ID,
+        "speech_samples": ["stale.wav"],
+        "speech_samples_version": 2,
+        "updated_at": T0,
+    }
+    result = _run(migration.migrate_person_samples_v2_to_v3(UID, stale_person))
+
+    assert result["speech_samples_version"] == 3
+    assert result["speech_sample_transcripts"] == []
+    assert result["speaker_embedding"] is None
+    assert store.rows[PERSON_PATH]["speech_samples"] == []
+    assert store.rows[PERSON_PATH]["speech_sample_transcripts"] == []
+    assert store.rows[PERSON_PATH]["speech_samples_version"] == 3
+    assert store.rows[PERSON_PATH]["speaker_embedding"] is firestore.DELETE_FIELD
+    assert store.rows[GENERATION_PATH]["generation"] == 8
+    written_txs = [tx for tx in store.transactions if tx.has_written]
+    assert len(written_txs) == 1
+    assert len(written_txs[0].updates) == 1
+
+
+def _simulate_concurrent_upload(store: StrictFirestore, *, set_updated_at: bool = True):
+    row = store.rows[PERSON_PATH]
+    row["speech_samples"] = ["uploaded.wav"]
+    row["speech_sample_transcripts"] = ["uploaded speech"]
+    row["speech_samples_version"] = 3
+    row["speaker_embedding"] = [0.7, 0.3]
+    if set_updated_at:
+        row["updated_at"] = T2
+
+
+@pytest.mark.parametrize(
+    ("initial_row", "set_updated_at"),
+    [
+        (
+            {
+                "id": PERSON_ID,
+                "speech_samples": [],
+                "speech_samples_version": 1,
+                "speaker_embedding": [0.1, 0.2],
+                "updated_at": T1,
+            },
+            True,
+        ),
+        (
+            {
+                "id": PERSON_ID,
+                "speech_samples": [],
+                "speech_samples_version": 1,
+                "speaker_embedding": [0.1, 0.2],
+            },
+            False,
+        ),
+        (
+            {
+                "id": PERSON_ID,
+                "speech_samples": [],
+                "speech_samples_version": 1,
+                "speaker_embedding": [0.1, 0.2],
+            },
+            True,
+        ),
+    ],
+)
+def test_v1_to_v2_empty_samples_preserves_concurrent_upload(monkeypatch, initial_row, set_updated_at):
+    store = _make_store(initial_row)
+    monkeypatch.setattr(owner_data_registry, "owner_stores", lambda: ())
+    monkeypatch.setattr(users_db, "db", store)
+    monkeypatch.setattr(migration.users_db, "get_person", lambda _u, _p: dict(store.rows[PERSON_PATH]))
+
+    real_update = users_db.update_person_speech_samples_after_migration
+
+    def racing_update(*args, **kwargs):
+        _simulate_concurrent_upload(store, set_updated_at=set_updated_at)
+        return real_update(*args, **kwargs)
+
+    monkeypatch.setattr(migration.users_db, "update_person_speech_samples_after_migration", racing_update)
+
+    result = _run(migration.migrate_person_samples_v1_to_v2(UID, {"id": PERSON_ID, "speech_samples_version": 1}))
+
+    assert result["speech_samples_version"] == 1
+    assert store.rows[PERSON_PATH]["speech_samples"] == ["uploaded.wav"]
+    assert store.rows[PERSON_PATH]["speech_sample_transcripts"] == ["uploaded speech"]
+    assert store.rows[PERSON_PATH]["speaker_embedding"] == [0.7, 0.3]
+    assert store.rows[PERSON_PATH]["speech_samples_version"] == 3
+    assert store.rows[GENERATION_PATH]["generation"] == 7
+
+
+@pytest.mark.parametrize(
+    ("initial_row", "set_updated_at"),
+    [
+        (
+            {
+                "id": PERSON_ID,
+                "speech_samples": [],
+                "speech_samples_version": 2,
+                "speaker_embedding": [0.1, 0.2],
+                "updated_at": T1,
+            },
+            True,
+        ),
+        (
+            {
+                "id": PERSON_ID,
+                "speech_samples": [],
+                "speech_samples_version": 2,
+                "speaker_embedding": [0.1, 0.2],
+            },
+            False,
+        ),
+        (
+            {
+                "id": PERSON_ID,
+                "speech_samples": [],
+                "speech_samples_version": 2,
+                "speaker_embedding": [0.1, 0.2],
+            },
+            True,
+        ),
+    ],
+)
+def test_v2_to_v3_empty_samples_preserves_concurrent_upload(monkeypatch, initial_row, set_updated_at):
+    store = _make_store(initial_row)
+    monkeypatch.setattr(owner_data_registry, "owner_stores", lambda: ())
+    monkeypatch.setattr(users_db, "db", store)
+    monkeypatch.setattr(migration.users_db, "get_person", lambda _u, _p: dict(store.rows[PERSON_PATH]))
+
+    real_update = users_db.update_person_speech_samples_after_migration
+
+    def racing_update(*args, **kwargs):
+        _simulate_concurrent_upload(store, set_updated_at=set_updated_at)
+        return real_update(*args, **kwargs)
+
+    monkeypatch.setattr(migration.users_db, "update_person_speech_samples_after_migration", racing_update)
+
+    result = _run(migration.migrate_person_samples_v2_to_v3(UID, {"id": PERSON_ID, "speech_samples_version": 2}))
+
+    assert result["speech_samples_version"] == 2
+    assert store.rows[PERSON_PATH]["speech_samples"] == ["uploaded.wav"]
+    assert store.rows[PERSON_PATH]["speech_sample_transcripts"] == ["uploaded speech"]
+    assert store.rows[PERSON_PATH]["speaker_embedding"] == [0.7, 0.3]
+    assert store.rows[PERSON_PATH]["speech_samples_version"] == 3
+    assert store.rows[GENERATION_PATH]["generation"] == 7
+
+
+@pytest.mark.parametrize("set_updated_at", [True, False])
+def test_v1_to_v2_legacy_row_without_updated_at_preserves_concurrent_upload(monkeypatch, set_updated_at):
+    store = _make_store(
+        {
+            "id": PERSON_ID,
+            "speech_samples": ["bad.wav", "v1.wav"],
+            "speech_samples_version": 1,
+        }
+    )
+    monkeypatch.setattr(users_db, "db", store)
+    monkeypatch.setattr(migration.users_db, "get_person", lambda _u, _p: dict(store.rows[PERSON_PATH]))
+
+    deletions = []
+
+    async def fake_verify(audio_bytes, _rate, _expected_text=None):
+        if b"bad.wav" in audio_bytes:
+            return None, False, "insufficient_words: 1/5"
+        _simulate_concurrent_upload(store, set_updated_at=set_updated_at)
+        return "old v1 words", True, "ok"
+
+    monkeypatch.setattr(migration, "download_sample_audio", lambda path: path.encode("utf-8"))
+    monkeypatch.setattr(migration, "verify_and_transcribe_sample", fake_verify)
+    monkeypatch.setattr(migration, "extract_embedding_from_bytes", lambda _b, _n: _FakeEmbedding([0.1, 0.2]))
+    monkeypatch.setattr(migration, "delete_sample_from_storage", lambda p: deletions.append(p) or True)
+
+    result = _run(migration.migrate_person_samples_v1_to_v2(UID, {"id": PERSON_ID, "speech_samples_version": 1}))
+
+    assert result["speech_samples_version"] == 1
+    assert deletions == []
+    assert store.rows[PERSON_PATH]["speech_samples"] == ["uploaded.wav"]
+    assert store.rows[PERSON_PATH]["speech_sample_transcripts"] == ["uploaded speech"]
+    assert store.rows[PERSON_PATH]["speaker_embedding"] == [0.7, 0.3]
+    assert store.rows[PERSON_PATH]["speech_samples_version"] == 3
+    assert store.rows[GENERATION_PATH]["generation"] == 7
+
+
+@pytest.mark.parametrize("set_updated_at", [True, False])
+def test_v2_to_v3_legacy_row_without_updated_at_preserves_concurrent_upload(monkeypatch, set_updated_at):
+    store = _make_store(
+        {
+            "id": PERSON_ID,
+            "speech_samples": ["v2.wav"],
+            "speech_sample_transcripts": ["v2 transcript"],
+            "speech_samples_version": 2,
+            "speaker_embedding": [0.1, 0.2],
+        }
+    )
+    monkeypatch.setattr(users_db, "db", store)
+    monkeypatch.setattr(migration.users_db, "get_person", lambda _u, _p: dict(store.rows[PERSON_PATH]))
+    monkeypatch.setattr(migration, "download_sample_audio", lambda _p: b"wav")
+
+    def fake_extract(_bytes, _name):
+        _simulate_concurrent_upload(store, set_updated_at=set_updated_at)
+        return _FakeEmbedding([0.5, 0.6])
+
+    monkeypatch.setattr(migration, "extract_embedding_from_bytes", fake_extract)
+
+    result = _run(migration.migrate_person_samples_v2_to_v3(UID, {"id": PERSON_ID, "speech_samples_version": 2}))
+
+    assert result["speech_samples_version"] == 2
+    assert store.rows[PERSON_PATH]["speech_samples"] == ["uploaded.wav"]
+    assert store.rows[PERSON_PATH]["speech_sample_transcripts"] == ["uploaded speech"]
+    assert store.rows[PERSON_PATH]["speaker_embedding"] == [0.7, 0.3]
+    assert store.rows[PERSON_PATH]["speech_samples_version"] == 3
+    assert store.rows[GENERATION_PATH]["generation"] == 7
+
+
+def test_retry_after_cas_conflict_migrates_from_fresh_snapshot(monkeypatch):
+    store = _make_store(
+        {
+            "id": PERSON_ID,
+            "speech_samples": [],
+            "speech_samples_version": 1,
+            "speaker_embedding": [0.1, 0.2],
+        }
+    )
+    monkeypatch.setattr(owner_data_registry, "owner_stores", lambda: ())
+    monkeypatch.setattr(users_db, "db", store)
+    monkeypatch.setattr(migration.users_db, "get_person", lambda _u, _p: dict(store.rows[PERSON_PATH]))
+
+    real_update = users_db.update_person_speech_samples_after_migration
+    attempts = {"count": 0}
+
+    def update_with_first_attempt_race(*args, **kwargs):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            # Concurrent upload adds a v1 sample (without transcript) before cleanup commits.
+            store.rows[PERSON_PATH]["speech_samples"] = ["fresh_v1.wav"]
+            store.rows[PERSON_PATH]["updated_at"] = T2
+        return real_update(*args, **kwargs)
+
+    monkeypatch.setattr(
+        migration.users_db, "update_person_speech_samples_after_migration", update_with_first_attempt_race
+    )
+
+    first = _run(migration.migrate_person_samples_v1_to_v2(UID, {"id": PERSON_ID, "speech_samples_version": 1}))
+    assert first["speech_samples_version"] == 1
+    assert store.rows[PERSON_PATH]["speech_samples"] == ["fresh_v1.wav"]
+
+    async def fake_verify(_audio, _rate, _expected_text=None):
+        return "fresh v1 transcript", True, "ok"
+
+    monkeypatch.setattr(migration, "download_sample_audio", lambda _p: b"wav")
+    monkeypatch.setattr(migration, "verify_and_transcribe_sample", fake_verify)
+    monkeypatch.setattr(migration, "extract_embedding_from_bytes", lambda _b, _n: _FakeEmbedding([0.4, 0.6]))
+
+    second = _run(migration.migrate_person_samples_v1_to_v2(UID, {"id": PERSON_ID, "speech_samples_version": 1}))
+    assert second["speech_samples_version"] == 2
+    assert second["speech_samples"] == ["fresh_v1.wav"]
+    assert second["speech_sample_transcripts"] == ["fresh v1 transcript"]
+    assert store.rows[PERSON_PATH]["speech_samples"] == ["fresh_v1.wav"]
+    assert store.rows[PERSON_PATH]["speech_sample_transcripts"] == ["fresh v1 transcript"]
+    assert store.rows[PERSON_PATH]["speech_samples_version"] == 2
+    assert store.rows[PERSON_PATH]["speaker_embedding"] == [0.4, 0.6]
+    assert store.rows[GENERATION_PATH]["generation"] == 8
