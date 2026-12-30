@@ -60,6 +60,9 @@ class ListenSessionPolicy(PolicyPart):
     learned_language_profile: bool = False
     # Retain the serialized field so existing recorded policy hashes remain valid.
     multi_language_hints: bool = True
+    # K-078: v1 records hash both fields. Keep them for reconnects only, never for provider selection.
+    hintable_percent: float = 0.0
+    hintable_allocated: bool = False
     demand_enabled: bool = False
     demand_percent: float = 0.0
     demand_admitted: bool = False

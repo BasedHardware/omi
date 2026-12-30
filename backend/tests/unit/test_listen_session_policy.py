@@ -117,6 +117,21 @@ def test_invalid_window_keeps_legacy_clamp_and_strict_permission(monkeypatch, ra
         assert window_allocation('owner') == expected
 
 
+@pytest.mark.parametrize('percent,allocated', [(0.0, False), (100.0, True)])
+def test_resume_v1_policy_keeps_original_hash_without_reactivating_provider_preference(percent, allocated):
+    from utils.stt.language_policy import LiveLanguageProfile
+
+    # Rebuild the previous writer's record independently of the current dataclass fields.
+    record = resolve_listen_policy('synthetic', flags={}).to_dict()
+    del record['policy_id']
+    record.update(hintable_percent=percent, hintable_allocated=allocated)
+    record['policy_id'] = hashlib.sha256(json.dumps(record, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    resumed = store._decode(json.dumps(record))
+    assert resumed.policy_id == record['policy_id']
+    current_listen_policy.set(resumed)
+    assert LiveLanguageProfile.create('pt', multi=True, uid='synthetic').arm == 'control'
+
+
 def test_roundtrip_immutability_hash_and_secret_exclusion():
     policy = resolve_listen_policy('owner', flags={'STT_ROUTING_MODE': 'on', 'STT_ROUTING_ON_PERCENT': '100'})
     raw = json.loads(json.dumps(policy.to_dict()))
