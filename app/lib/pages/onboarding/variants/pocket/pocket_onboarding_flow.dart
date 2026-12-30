@@ -20,6 +20,7 @@ import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/retention_tuning.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -238,6 +239,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     }
     final saved = await widget.onComplete(paywallShown: false);
     if (saved) {
+      unawaited(OmiHaptics.celebration());
       SharedPreferencesUtil().remove(resumeKey(uid));
       SharedPreferencesUtil().remove(voiceStepBypassedKey(uid));
     }
