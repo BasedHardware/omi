@@ -188,10 +188,10 @@ def test_prod_values_render_the_weight_zero_release():
         "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
         "TYPESENSE_HOST": {"configMapKeyRef": {"name": "prod-omi-backend-config", "key": "TYPESENSE_HOST"}},
         "TYPESENSE_API_KEY": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "TYPESENSE_API_KEY"}},
-        # Keep the secret references fixed and match all literals through the hosted MCP waves.
+        # Keep the secret references fixed and match all literals through the loaded developer-cards wave.
         **{name: {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": name}}
            for name in ("GITHUB_TOKEN", "ADMIN_KEY", "GOOGLE_MAPS_API_KEY", "ENCRYPTION_SECRET", "GO_BATCH_SESSION_UID_ALLOWLIST", "MEMORY_V3_CURSOR_SECRET")},
-        **{e["name"]: e["value"] for e in wave_plan.wave("mcp-read-post")["env"]},
+        **{e["name"]: e["value"] for e in wave_plan.wave("developer-cards")["env"]},
     }
     # Rolls under live traffic: a new pod is Ready before an old one stops, and one always stays.
     assert deployment["spec"]["strategy"] == {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}}

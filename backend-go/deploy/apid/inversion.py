@@ -1,0 +1,163 @@
+"""Offline, fingerprint-preserving default change (R-20261230-02)."""
+
+from __future__ import annotations
+
+from collections import Counter
+from copy import deepcopy
+import json
+import re
+
+import canary
+import urlmap
+
+
+def pattern(path: str) -> str:
+    """Canonical ALB path. Go ServeMux's {$} is an end anchor, not a wildcard."""
+    path = path.removesuffix('{$}')
+    if not path.startswith('/') or any(c in path for c in '?#*'):
+        raise ValueError('expected an absolute route pattern')
+    parts = path.split('/')
+    for i, part in enumerate(parts):
+        if '{' not in part and '}' not in part:
+            continue
+        if re.fullmatch(r'\{\w+\}', part):
+            parts[i] = '*'
+        elif i == len(parts) - 1 and re.fullmatch(r'\{\w+(:path|\.\.\.)\}', part):
+            parts[i] = '**'
+        else:
+            raise ValueError(f'unsupported route template {path}')
+    return '/'.join(parts)
+
+
+def inventory(apid, python):
+    if not apid or not python:
+        raise ValueError('both --apid and --python route dumps are required')
+    return {(r['method'], pattern(r['path'])) for r in [*apid, *python]}
+
+
+def exceptions(paths):
+    """Only coalesce dynamic siblings below a literal resource boundary.
+
+    These are *last* priority fallbacks. No exception can intercept a Go match,
+    including a template, a query-specific split or an unusual header reading.
+    Keep static paths exact outside the collapsed subtrees.
+    """
+    stems = Counter(p.split('*', 1)[0] for p in paths if '*' in p)
+    prefixes = set()
+    for stem in sorted(stems, key=len):
+        if stems[stem] > 1 and stem.count('/') >= 3 and not stem.startswith(tuple(prefixes)):
+            prefixes.add(stem)
+    for prefix in sorted(prefixes):
+        yield {'prefixMatch': prefix}
+    for path in sorted(paths):
+        if not path.startswith(tuple(prefixes)):
+            yield {'pathTemplateMatch' if '*' in path else 'fullPathMatch': path}
+
+
+def invert(snapshot, apid, python):
+    """Keep every existing decision in order. Replace only the default fall-through."""
+    matcher = canary._matcher(snapshot)
+    if urlmap.default_target(matcher) != {'service': canary.INCUMBENT}:
+        raise ValueError('expected a Python-default routeRules snapshot')
+    if sum(h['pathMatcher'] == matcher['name'] for h in snapshot['hostRules']) != 1:
+        raise ValueError('api matcher shared by other hosts')
+    routes = inventory(apid, python)
+    rules = matcher.get('routeRules', [])
+    urlmap.check_limits(matcher)
+    for rule in rules:
+        for m in rule['matchRules']:
+            key, value = urlmap.path_predicate(m)
+            methods = urlmap._methods(m)
+            if key == 'prefixMatch' and value in ('', '/') and not m.get('headerMatches') and not m.get('queryParameterMatches'):
+                raise ValueError('a catch-all hides the default')
+            if canary._to_apid(rule) and (methods is None or 'OPTIONS' in methods):
+                raise ValueError('a Go rule could intercept OPTIONS')
+    # An existing unconditional path already has its own backend (sync,
+    # integration, listen). Never synthesize that split from a route name.
+    covered = {m['fullPathMatch'] for r in rules for m in r['matchRules'] if set(m) == {'fullPathMatch'}}
+    prefixes = tuple(m['prefixMatch'] for r in rules for m in r['matchRules'] if set(m) == {'prefixMatch'})
+    # Keep fall-through for other methods on Go paths and for dark routes.
+    # The higher priority Go rules never enter this fallback.
+    paths = {p for _, p in routes if p not in covered and not p.startswith(prefixes)}
+    out = deepcopy(snapshot)
+    result = canary._matcher(out)
+    result['defaultService'] = canary.TARGET
+    priority = max([urlmap.CONVERTED_BASE, *(r['priority'] for r in rules)]) + 1
+    # Preflights for explicit Python service splits keep that service.
+    target_rules = result.setdefault('routeRules', [])
+    target_rules.append({
+        'priority': priority, 'description': 'Python CORS',
+        'matchRules': [{'prefixMatch': '/', 'headerMatches': [{'headerName': ':method', 'exactMatch': 'OPTIONS'}]}],
+        'service': canary.INCUMBENT,
+    })
+    for index, match in enumerate(exceptions(paths), start=1):
+        target_rules.append({'priority': priority + index, 'description': 'Python fallback',
+                             'matchRules': [match], 'service': canary.INCUMBENT})
+    urlmap.check_limits(result, urlmap.INVERTED_LIMITS)
+    # The old default assertion is methodless. All other existing tests must
+    # still pass. Do not expand hundreds of exceptions into >100 UrlMapTests.
+    out['tests'] = [t for t in out.get('tests', []) if not (
+        t.get('host') == canary.CONTRACT['host'] and t['path'] == '/url-map-sample-default')]
+    if len(out['tests']) > urlmap.LIMITS['tests']:
+        raise ValueError('too many URL map tests')
+    if not out['tests']:
+        del out['tests']
+    return out
+
+
+def shapes(rows):
+    """Sanitized JSONL. Never echo a caller's URL, query, or header values."""
+    for i, line in enumerate(rows, 1):
+        row = json.loads(line)
+        if set(row) - {'method', 'path', 'query', 'headers', 'count'}:
+            raise ValueError(f'unsupported shape fields at row {i}')
+        method, path = row['method'], row['path']
+        headers = row.get('headers', [])
+        if isinstance(headers, dict):
+            headers = headers.items()
+        if row.get('query'):
+            if '?' in path:
+                raise ValueError(f'duplicate query at row {i}')
+            path += '?' + row['query']
+        if not path.startswith('/') or '#' in path or not method or method.upper() != method:
+            raise ValueError(f'invalid request shape at row {i}')
+        pairs = tuple((k, v) for k, v in headers)
+        if any(not isinstance(k, str) or not isinstance(v, str) or k.startswith(':') for k, v in pairs):
+            raise ValueError(f'invalid headers at row {i}')
+        yield method, path, pairs
+
+
+def replay(before, after, apid, python, rows, expected):
+    """Compare complete weighted targets, including each ambiguous predicate reading."""
+    a, b = canary._matcher(before), canary._matcher(after)
+    known = inventory(apid, python)
+    problems = []
+    # Bind the replay to the complete deterministic output. A hand-edited rule
+    # could otherwise move a request that happened not to appear in the window.
+    if after != expected:
+        problems.append('candidate differs from generated inversion')
+    problems += urlmap.test_failures(canary.CONTRACT['host'], b, after.get('tests', []))
+    paths = {p for _, p in known}
+    templates = [urlmap._template_regex(p) for p in paths if '*' in p]
+    samples = {(method, p.replace('**', 'a/b').replace('*', 'sample'), ()) for method, p in known}
+    samples |= {('OPTIONS', p, ()) for _, p, _ in samples}
+    for s in urlmap.rule_samples(a) + urlmap.predicate_edges(a):
+        samples.update((m, *urlmap._request(s)) for m in urlmap.METHODS)
+    supplied = set(shapes(rows))
+    if not supplied:
+        raise ValueError('empty request replay')
+    moves, unknown = [], 0
+    for i, (method, url, headers) in enumerate(sorted(samples | supplied), 1):
+        old = urlmap.resolve_all(a, method, url, headers)
+        new = urlmap.resolve_all(b, method, url, headers)
+        if old == new:
+            continue
+        path = urlmap.split(url)[0]
+        if (method != 'OPTIONS' and old == [{'service': canary.INCUMBENT}] and new == [{'service': canary.TARGET}]
+                and path not in paths and not any(t.fullmatch(path) for t in templates)):
+            unknown += 1
+        else:
+            moves.append(i)
+    return {'equivalent': not problems and not moves, 'problems': problems, 'knownRoutes': len(known),
+            'replayShapes': len(supplied), 'samples': len(samples | supplied), 'routeMoves': len(moves),
+            'movedSampleIndexes': moves, 'unknownToGo': unknown, 'after': urlmap.check_limits(b, urlmap.INVERTED_LIMITS)}

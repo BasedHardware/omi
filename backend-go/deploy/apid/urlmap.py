@@ -36,6 +36,7 @@ TARGET_KEYS = ('service', 'routeAction', 'urlRedirect')
 METHODS = ('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS')
 # Quotas for a global external Application Load Balancer path matcher and URL map.
 LIMITS = {'rules': 1000, 'predicates': 1000, 'pathTemplateMatch': 100, 'tests': 100}
+INVERTED_LIMITS = {'rules': 900, 'predicates': 900, 'pathTemplateMatch': 90}
 # Priority bands. apid's managed rules sit above every converted rule, so a more specific
 # apid rule always wins; the planners refuse an apid rule that would split another service's.
 CONVERTED_BASE, CONVERTED_STEP = 100_000, 10
@@ -388,9 +389,9 @@ def counts(matcher: dict) -> dict:
             'pathTemplateMatch': sum('pathTemplateMatch' in m for m in matches)}
 
 
-def check_limits(matcher: dict) -> dict:
+def check_limits(matcher: dict, limits=LIMITS) -> dict:
     c = counts(matcher)
-    over = [k for k, v in c.items() if v > LIMITS[k]]
+    over = [k for k, v in c.items() if v > limits[k]]
     if over:
         raise ValueError(f'path matcher over its limits: {over} ({c})')
     if mode(matcher) == 'route':
