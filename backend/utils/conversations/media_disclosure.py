@@ -860,7 +860,10 @@ def read_card(
         if not isinstance(claims, list):
             return CardRead(None, holds_deleted=True)
         if (preview or listed) and 'transcript_segments' not in row:
-            if copy_sources and copies.overlaps_any(row, copy_sources) and (ids or copies.has_sync(row)):
+            if (
+                (listed and getattr(copy_sources, 'incomplete', False))
+                or (copy_sources and copies.overlaps_any(row, copy_sources))
+            ) and (ids or copies.has_sync(row)):
                 return CardRead(None, needs_lines=listed)
         if (
             not ids
@@ -1199,7 +1202,7 @@ def visible_cards(
                 owner=owner,
                 budget=budget,
                 allow_claimed_sources=allow_claimed_sources,
-                copy_sources=copy_sources,
+                copy_sources=... if getattr(copy_sources, 'incomplete', False) else copy_sources,
             ):
                 cards[view['id']] = view
         else:
@@ -1346,12 +1349,12 @@ def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
     marked = deleted_ids(uid, claimants, budget=budget) if claimants and probes.get('markers') is not False else set()
     affected_sources.difference_update(rid for rid, others in off_page.items() if not marked.intersection(others))
     copy_sources = {} if clean else copies.evidence(uid, candidates, budget=budget, cards=True, prefetched=probes)
+    incomplete_copies = getattr(copy_sources, 'incomplete', False)
     affected = [
         row
         for row in candidates
         if (
-            copy_sources
-            and copies.overlaps_any(row, copy_sources)
+            (incomplete_copies or (copy_sources and copies.overlaps_any(row, copy_sources)))
             and (copies.has_sync(row) or row.get('v3_recording_ids'))
         )
         or has_ranges(row)

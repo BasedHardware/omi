@@ -977,3 +977,61 @@ async def test_home_checks_deletion_committed_during_admissions(pair, monkeypatc
     assert response.status_code == 200
     [card] = response.json()
     assert [s['id'] for s in card['transcript_segments']] == ['card-s1', 'card-s2']
+
+
+def test_home_incomplete_copy_evidence_reloads_and_omits_cut(pair, monkeypatch):
+    arm = pair.old
+    uid = arm.user.id
+    later = DAY + timedelta(days=3)
+    words = 'Synthetic words about the meeting time and where we park'
+    arm.user.collection('deleted_conversations').document('old-part').set(
+        {'delete_scope': 'conversation', 'erases_voice_samples': True, 'deleted_at': DAY}
+    )
+    arm.user.collection('deleted_conversations').document('part').set(
+        {'delete_scope': 'conversation', 'erases_voice_samples': True, 'deleted_at': later}
+    )
+    c0: dict = recording('c0', DAY, 2, recording=False, v3_pending=False, sync_content_revision=1)
+    c1: dict = recording('c1', later, 2, recording=False, v3_pending=False, sync_content_revision=1)
+    c1['transcript_segments'][0].update(text=words, speaker_id_scope='sync:wal')
+    for row in (c0, c1):
+        arm.coll.document(row['id']).set(row)
+    unrelated = recording('unrelated', DAY, 1, v3_pending=False, deleted=True, deleted_spans=[span(0, 8, 'old-part')])
+    arm.coll.document('unrelated').set(unrelated)
+    blocked = recording(
+        'blocked',
+        later,
+        2,
+        v3_pending=False,
+        deleted=True,
+        send_blocked_spans=[{'start': later, 'end': later + timedelta(seconds=10), 'conversation_id': 'part'}],
+    )
+    blocked['transcript_segments'][0].update(text=words, speaker_id_scope='socket:0')
+    arm.coll.document('blocked').set(blocked)
+    rows = [dict(c0), dict(c1)]
+    for row in rows:
+        row.pop('transcript_segments')
+    copies = media_disclosure.copies
+    query_cls = type(arm.coll.where(filter=FieldFilter('started_at', '>=', DAY)))
+    stream = query_cls.stream
+    failed_once = False
+
+    def flaky_stream(self, *args, **kwargs):
+        nonlocal failed_once
+        if (
+            not failed_once
+            and self._limit == 65
+            and any(f.field.field_path == media_disclosure.SEND_BLOCKED for f in self._field_filters)
+        ):
+            failed_once = True
+            raise TimeoutError('transient cut query failure')
+        return stream(self, *args, **kwargs)
+
+    evidence = Mock(wraps=copies.evidence)
+    monkeypatch.setattr(query_cls, 'stream', flaky_stream)
+    monkeypatch.setattr(copies, 'evidence', evidence)
+    load = Mock(side_effect=lambda ids: conversations.get_conversations_by_id_without_photos(uid, ids))
+    views = media_disclosure.page_views(uid, rows, None, load)
+    assert failed_once
+    assert evidence.call_count == 2
+    assert set(load.call_args.args[0]) == {'c0', 'c1'}
+    assert [s['id'] for s in views['c1']['transcript_segments']] == ['c1-s1']
