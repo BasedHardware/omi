@@ -74,7 +74,7 @@ func (s *Store) newSpeechScan(tx docstore.TenantReadTx, uid string, b *viewBudge
 	}
 	facts := rowfacts.New(tx, uid, s.codec, b.clk, nil, &b.Budget)
 	facts.SuggestableVoices = voicefacts.New(tx, uid, s.codec, b.clk, &b.Budget)
-	return &speechScan{speechReader{tx, b, pageMarkers{}}, uid, facts, loc, s.cardConfig()}, nil
+	return &speechScan{speechReader{tx, b, pageMarkers{}}, uid, facts, loc, s.CardHome}, nil
 }
 
 func speechVisible(fields mcpDoc, now time.Time) (bool, error) {
