@@ -102,7 +102,7 @@ vi.mock('../lib/apiClient', () => ({
       if (url === '/v1/conversations/merge') {
         const ids = body.conversation_ids as unknown as string[]
         if (server.result === 'rejected') throw unavailable()
-        if (server.result === 'completed' || server.result === 'legacy') {
+        if (server.result === 'completed') {
           const old = server.rows.filter((r) => ids.includes(r.id))
           const oldest = old[old.length - 1]
           server.rows = server.rows.flatMap((r) =>
@@ -789,41 +789,93 @@ describe('tracking the merge job', () => {
     expect(server.checks).toBe(1)
   })
 
-  it('reloads an accepted legacy merge without a job id instead of undoing it', async () => {
+  it('keeps legacy sources hidden through partial cleanup and stops after the last one disappears', async () => {
     server.result = 'legacy'
     await open()
-    const before = server.lists.length
     await mergePair()
     await tick()
+    expect(titles()).toEqual(['Talk 3'])
+    server.rows.shift()
+    await tick()
+    expect(titles()).toEqual(['Talk 3'])
+    server.rows[0] = { ...server.rows[0], id: 'merged', title: 'Merged talk' }
+    await tick()
     expect(titles()).toEqual(['Merged talk', 'Talk 3'])
-    expect(server.lists).toHaveLength(before + 1)
+    const reads = server.lists.length
+    await tick(15000)
+    expect(server.lists).toHaveLength(reads)
     expect(server.checks).toBe(0)
   })
 
-  it('prevents a second merge from displacing a running job until its reload finishes', async () => {
-    server.rows = make(4)
-    server.result = 'running'
+  it('checks older pages even when the current folder excludes the legacy sources', async () => {
+    server.result = 'legacy'
+    server.rows = make(150)
+    await open()
+    await scrollThrough()
+    await mergePair(130)
+    fireEvent.click(screen.getByText('Work'))
+    await tick()
+    expect(server.lists.at(-1)?.offset).toBeGreaterThan(0)
+    expect(server.lists.at(-1)?.folder_id).toBeUndefined()
+    fireEvent.click(screen.getAllByText('All').at(-1)!)
+    await tick()
+    expect(conversationsCache.merge).not.toBeNull()
+    server.rows.splice(129, 2, { ...server.rows[130], id: 'merged', title: 'Merged talk' })
+    await tick()
+    expect(titles()).toContain('Merged talk')
+    expect(titles()).not.toContain('Talk 130')
+    expect(titles()).not.toContain('Talk 131')
+  })
+
+  it('bounds legacy polling across a failed read and reopening the list', async () => {
+    server.result = 'legacy'
     await open()
     await mergePair()
+    server.beforeList = () => {
+      throw unavailable()
+    }
     await tick()
-    fireEvent.click(screen.getByTitle('Select conversations'))
-    fireEvent.click(screen.getByText('Talk 3'))
-    fireEvent.click(screen.getByText('Talk 4'))
-    const button = screen.getByRole('button', { name: 'Merge' })
-    expect(button.hasAttribute('disabled')).toBe(true)
-    fireEvent.click(button)
-    expect(screen.queryByText('Merge 2 conversations?')).toBeNull()
-    expect(titles()).toEqual(['Talk 3', 'Talk 4'])
-    server.rows = [
-      { ...server.rows[1], id: 'merged', title: 'Merged talk' },
-      ...server.rows.slice(2)
-    ]
-    server.result = 'completed'
+    server.beforeList = null
+    await tick(4400)
+    cleanup()
+    const reads = server.lists.length
+    await tick(10000)
+    expect(server.lists).toHaveLength(reads)
+    await open(true)
+    await tick(4400)
+    expect(titles()).toEqual(['Talk 3'])
     await tick()
-    expect(titles()).toEqual(['Merged talk', 'Talk 3', 'Talk 4'])
-    expect(button.hasAttribute('disabled')).toBe(false)
-    expect(server.checks).toBe(2)
+    expect(titles()).toEqual(['Talk 1', 'Talk 2', 'Talk 3'])
+    expect(conversationsCache.merge).toBeNull()
   })
+
+  it.each(['running', 'legacy'])(
+    'blocks a second merge while a %s merge is pending',
+    async (result) => {
+      server.rows = make(4)
+      server.result = result
+      await open()
+      await mergePair()
+      await tick()
+      fireEvent.click(screen.getByTitle('Select conversations'))
+      fireEvent.click(screen.getByText('Talk 3'))
+      fireEvent.click(screen.getByText('Talk 4'))
+      const button = screen.getByRole('button', { name: 'Merge' })
+      expect(button.hasAttribute('disabled')).toBe(true)
+      fireEvent.click(button)
+      expect(screen.queryByText('Merge 2 conversations?')).toBeNull()
+      expect(titles()).toEqual(['Talk 3', 'Talk 4'])
+      server.rows = [
+        { ...server.rows[1], id: 'merged', title: 'Merged talk' },
+        ...server.rows.slice(2)
+      ]
+      server.result = 'completed'
+      await tick()
+      expect(titles()).toEqual(['Merged talk', 'Talk 3', 'Talk 4'])
+      expect(button.hasAttribute('disabled')).toBe(false)
+      expect(server.checks).toBe(result === 'legacy' ? 0 : 2)
+    }
+  )
 
   it('restores on admission rejection without polling', async () => {
     server.result = 'rejected'
