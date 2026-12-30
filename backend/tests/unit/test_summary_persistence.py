@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from google.api_core.exceptions import InvalidArgument
 from database import conversations as db
+from models.playback_spans import pack_audio_file
 from utils.conversations import lifecycle
 from utils.conversations import summary_delivery as delivery
 from utils.conversations.v3 import policy
@@ -535,3 +536,18 @@ def test_an_existing_outline_is_not_measured_when_processing_returns_empty_notes
     assert db.persist_processing_result_with_lifecycle('u', payload(overview=''))
     observe.assert_not_called()
     assert not writer.commits[0].get(metrics.FIRST_SUMMARY_STORED_FIELD)
+
+
+def test_summary_headroom_excludes_unowned_plain_audio(writer, monkeypatch):
+    plain = {'chunk_timestamps': [1.0], 'chunk_spans': [{'start': 1.0, 'end': 2.0}]}
+    stored = [pack_audio_file(plain)]
+    writer.document['audio_files'] = stored
+    measured = []
+
+    def measure(tx, ref, uid, current, patch):
+        measured.append({**current, **patch}['audio_files'])
+
+    monkeypatch.setattr(db.conversation_headroom, 'make_space', measure)
+    assert db.persist_processing_result_with_lifecycle('u', {**payload(), 'audio_files': [plain]})
+    assert measured == [stored]
+    assert writer.document['audio_files'] == stored

@@ -11,6 +11,8 @@ import (
 
 type beforeEdit func()
 
+func (beforeEdit) BumpListVersion(context.Context, string) {}
+
 func (f beforeEdit) Begin(context.Context, string) func(context.Context, bool) {
 	f()
 	return func(context.Context, bool) {}

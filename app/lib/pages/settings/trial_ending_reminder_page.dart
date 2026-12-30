@@ -138,7 +138,7 @@ class _TrialEndingReminderPageState extends State<TrialEndingReminderPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
+        appBar: OmiPageBar(
           leading: const OmiBackButton(),
           title: Text(context.l10n.trialReminderManageTitle),
         ),
@@ -189,30 +189,36 @@ class TrialEndingReminderScreen extends StatelessWidget {
       );
     }
     if (state == TrialReminderScreenState.loadFailed || preview == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(OmiSpacing.xl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.refresh_rounded,
-                color: OmiColors.textSecondary,
-                size: 32,
+      return LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Padding(
+              padding: const EdgeInsets.all(OmiSpacing.xl),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.refresh_rounded,
+                    color: OmiColors.textSecondary,
+                    size: 32,
+                  ),
+                  const SizedBox(height: OmiSpacing.md),
+                  Text(
+                    l10n.trialReminderLoadFailure,
+                    textAlign: TextAlign.center,
+                    style: OmiType.body.copyWith(color: OmiColors.textSecondary),
+                  ),
+                  const SizedBox(height: OmiSpacing.lg),
+                  OmiButton.secondary(
+                    label: l10n.tryAgain,
+                    onPressed: onRetry,
+                    size: OmiButtonSize.compact,
+                  ),
+                ],
               ),
-              const SizedBox(height: OmiSpacing.md),
-              Text(
-                l10n.trialReminderLoadFailure,
-                textAlign: TextAlign.center,
-                style: OmiType.body.copyWith(color: OmiColors.textSecondary),
-              ),
-              const SizedBox(height: OmiSpacing.lg),
-              OmiButton.secondary(
-                label: l10n.tryAgain,
-                onPressed: onRetry,
-                size: OmiButtonSize.compact,
-              ),
-            ],
+            ),
           ),
         ),
       );
@@ -349,6 +355,7 @@ class TrialEndingNotificationCard extends StatelessWidget {
             const SizedBox(width: OmiSpacing.md),
             Expanded(
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(

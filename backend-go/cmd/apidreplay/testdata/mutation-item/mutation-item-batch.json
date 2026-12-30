@@ -1,0 +1,164 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/action_items/a": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "description": {
+            "stringValue": "description a"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "internal_note": {
+            "stringValue": "stored only"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/b": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "description": {
+            "stringValue": "description b"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "internal_note": {
+            "stringValue": "stored only"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/c": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "description": {
+            "stringValue": "description c"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "internal_note": {
+            "stringValue": "stored only"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "mutation-item-batch",
+  "normalize": [],
+  "python": {
+    "commit": "5b15a34bae0bfcd089991df7bc67efab8d97262e",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave-goals.detail"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "status": "ok",
+      "updated_count": 1
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/action_items/b": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "description": {
+            "stringValue": "description b"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "internal_note": {
+            "stringValue": "stored only"
+          },
+          "sort_order": {
+            "integerValue": "7"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "ail:ver:uid-test-w1": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "1"
+      },
+      "external-action-items:v1:{b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98}": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "88b90c41be2e488b9131b2c8abe0d499"
+      }
+    },
+    "status": 200
+  },
+  "unit": "mutation-item",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "items": [
+        {
+          "id": "b",
+          "sort_order": 7
+        }
+      ]
+    },
+    "method": "PATCH",
+    "path": "/v1/action-items/batch",
+    "query": []
+  }
+}

@@ -10,13 +10,13 @@ secret is encrypted with the owner's key and never leaves this module through a 
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Literal, NamedTuple, Optional
+from typing import Any, Callable, Dict, List, Literal, NamedTuple, Optional, Sequence
 
 from google.api_core.exceptions import NotFound
 from google.cloud.firestore_v1 import FieldFilter
 
 import database.button_agents as button_agents_db
-from config.mcp_agents import button_agent_for_id, key_supports_voice_inbox
+from config.mcp_agents import button_agent_for_id, is_same_app_agent, key_supports_voice_inbox
 from database._client import get_firestore_client
 from database.live_account_writes import change_user_row, merge_user_row
 from utils import encryption
@@ -167,8 +167,8 @@ def get_listening_key(uid: str, key_id: str, *, firestore_client: Any = None) ->
     return {**key_data, 'id': key_id}
 
 
-def find_listening_key(uid: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
-    """The newest key whose agent has a webhook or asked for prompts just now."""
+def find_listening_keys(uid: str, *, firestore_client: Any = None) -> List[Dict[str, Any]]:
+    """The keys whose agent has a webhook or asked for prompts just now, newest first."""
     client = firestore_client or get_firestore_client()
     rows = client.collection('mcp_api_keys').where(filter=FieldFilter('user_id', '==', uid)).stream()
     keys = [{**(row.to_dict() or {}), 'id': row.id} for row in rows]
@@ -177,7 +177,25 @@ def find_listening_key(uid: str, *, firestore_client: Any = None) -> Optional[Di
         for key in keys
         if key_supports_voice_inbox(key.get('name')) and (voice_inbox_summary(key) or {}).get('listening')
     ]
-    return max(listening, key=lambda key: key['created_at'], default=None)
+    return sorted(listening, key=lambda key: key['created_at'], reverse=True)
+
+
+def list_event_keys(uid: str, event: str, *, firestore_client: Any = None) -> List[Dict[str, Any]]:
+    """The user's keys, with their ``id``, whose agents asked for ``event`` and have a way to get it."""
+    client = firestore_client or get_firestore_client()
+    rows = client.collection('mcp_api_keys').where(filter=FieldFilter('user_id', '==', uid)).stream()
+    keys = [{**(row.to_dict() or {}), 'id': row.id} for row in rows]
+    return [key for key in keys if event in event_names(key) and voice_inbox_config(key).get('mode')]
+
+
+def event_names(key_data: Dict[str, Any]) -> List[str]:
+    names = voice_inbox_config(key_data).get('events')
+    return [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
+
+
+def save_event_names(key_id: str, events: Sequence[str], *, firestore_client: Any = None) -> None:
+    """Raises NotFound when the key is gone."""
+    _key_ref(key_id, firestore_client).update({'voice_inbox.events': list(events)})
 
 
 def set_lead_agent_key_id(
@@ -188,6 +206,45 @@ def set_lead_agent_key_id(
     if key_id is None:
         row['agent_requests_agreed'] = []  # The person wants Omi to answer, so an earlier yes ends.
     merge_user_row(uid, row, client=client)
+
+
+def rotate_lead_agent_key(
+    uid: str,
+    old_key_id: str,
+    new_key_id: str,
+    *,
+    firestore_client: Any = None,
+) -> bool:
+    """Atomically move ``lead_agent_key_id`` from ``old_key_id`` to ``new_key_id``.
+
+    Returns True only when the stored pointer still named ``old_key_id`` and
+    ``new_key_id`` still exists for ``uid``. Preserves ``lead_agent_chosen``
+    verbatim: a legacy row without the field stays without it instead of
+    promoting non-consent into explicit consent.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    if get_owned_key(uid, new_key_id, firestore_client=client) is None:
+        return False
+    moved = False
+
+    def rotate(row: Dict[str, Any]) -> Dict[str, Any]:
+        nonlocal moved
+        moved = False
+        if row.get('lead_agent_key_id') != old_key_id:
+            return {}
+        if get_owned_key(uid, new_key_id, firestore_client=client) is None:
+            return {}
+        patch: Dict[str, Any] = {
+            'lead_agent_key_id': new_key_id,
+            'lead_agent_set_at': datetime.now(timezone.utc),
+        }
+        if 'lead_agent_chosen' in row:
+            patch['lead_agent_chosen'] = row['lead_agent_chosen']
+        moved = True
+        return patch
+
+    _save_agreed(uid, rotate, client)
+    return moved
 
 
 def read_stored_lead_agent(uid: str, *, firestore_client: Any = None) -> StoredLeadAgent:
@@ -209,19 +266,38 @@ def read_stored_lead_agent(uid: str, *, firestore_client: Any = None) -> StoredL
     return StoredLeadAgent(agent_id, works, pointer.get('lead_agent_chosen') is not False)
 
 
+def _is_replacement_key(uid: str, old_id: str, new_id: str, firestore_client: Any) -> bool:
+    """Whether ``new_id`` is a newer key that the app made for the agent holding ``old_id``."""
+    old = get_owned_key(uid, old_id, firestore_client=firestore_client)
+    new = get_owned_key(uid, new_id, firestore_client=firestore_client)
+    if not old or not new or not is_same_app_agent(old.get('name'), new.get('name')):
+        return False
+    old_made, new_made = old.get('created_at'), new.get('created_at')
+    return isinstance(old_made, datetime) and isinstance(new_made, datetime) and new_made > old_made
+
+
 def switch_lead_agent(
     uid: str, agent_id: str, *, keep: Optional[Literal['working', 'chosen']] = None, firestore_client: Any = None
 ) -> Optional[str]:
     """Make ``agent_id`` the Lead Agent. Without ``keep`` this is the person's own choice.
 
     ``keep='chosen'`` leaves a different working one that the person chose, ``keep='working'`` any working one.
-    Returns the replaced agent when it could not receive prompts, because its pending ones must move.
+    Either way a newer key of the same agent takes over from its old key, and the person's choice stays theirs.
+    Returns the replaced agent when its pending prompts must move: it could not receive them, or this is its new key.
     """
     old = read_stored_lead_agent(uid, firestore_client=firestore_client)
-    if keep and (old.agent_id == agent_id or (old.works and (keep == 'working' or old.chosen))):
+    if keep and old.agent_id == agent_id:
         return None
-    set_lead_agent_key_id(uid, agent_id, chosen=keep is None, firestore_client=firestore_client)
-    return None if old.works or old.agent_id == agent_id else old.agent_id
+    rotated = bool(
+        keep and old.agent_id and old.works and _is_replacement_key(uid, old.agent_id, agent_id, firestore_client)
+    )
+    if keep and old.works and not rotated and (keep == 'working' or old.chosen):
+        return None
+    chosen = old.chosen if rotated else keep is None
+    set_lead_agent_key_id(uid, agent_id, chosen=chosen, firestore_client=firestore_client)
+    if old.agent_id == agent_id or (old.works and not rotated):
+        return None
+    return old.agent_id
 
 
 def save_voice_inbox_config(

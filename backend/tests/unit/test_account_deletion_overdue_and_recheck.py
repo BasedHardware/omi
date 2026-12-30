@@ -328,6 +328,12 @@ def test_batch_owners_checked_at_t0_and_session_staging_checked_a_week_later(sto
     stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/owners/{key}/audio/a']
     assert recheck.verify_account_deletion(UID, firestore_client=db)['gcs_nonempty_buckets'] == ['batch']
 
+    stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/session-held/owners/{key}/seg-1/audio']
+    for include_expiring in (False, True):
+        result = recheck.verify_account_deletion(UID, include_expiring=include_expiring, firestore_client=db)
+        assert result['gcs_nonempty_buckets'] == ['batch']
+        assert result['residual'] is True
+
     stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/session-staging/owners/{key}/seg-1/a']
     assert recheck.verify_account_deletion(UID, firestore_client=db)['clean'] is True
     week_later = recheck.verify_account_deletion(UID, include_expiring=True, firestore_client=db)

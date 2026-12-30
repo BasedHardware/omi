@@ -200,6 +200,7 @@ def _home(monkeypatch, rows, *, v3=False, query=''):
     if v3 is not None:
         monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: v3)
     _install_listing(monkeypatch, {row['id']: row for row in rows})
+    monkeypatch.setattr(routes.media_disclosure.copies, 'evidence', lambda *a, **kw: {})
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
     app = FastAPI()
     app.include_router(routes.router)

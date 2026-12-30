@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The additional cancellation step is server-gated by cancel-paid-renewal. Without a verified offer, the existing cancellation flow is unchanged."
+}

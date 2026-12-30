@@ -55,6 +55,7 @@ BUDGET_PATH = BACKEND_DIR / 'config' / 'flag_budget.json'
 FEATURE_FLAGS_PATH = BACKEND_DIR.parent / 'config' / 'feature-flags.yaml'
 SEED_BUDGET = 165  # 2026-10-25 seed; lower it when the surface shrinks, never raise it.
 HELPER_KILL_SWITCHES = {
+    'SYNC_LEGACY_CONFLICT_WAIT_ENABLED',
     'CLOUD_ADMISSION_GATE_ENABLED',
     'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED',
     'BATCH_RESULT_PROTOCOL_GUARD_ENABLED',
@@ -352,6 +353,9 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         elif name == 'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2026-12-28'
+        elif name == 'SYNC_LEGACY_CONFLICT_WAIT_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2027-03-28'
         elif name == 'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2027-01-15'

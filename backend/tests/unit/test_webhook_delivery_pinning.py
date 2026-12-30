@@ -681,6 +681,7 @@ async def test_delivery_check_labels_are_closed(delivery, delivery_check):
         'dev_transcript',
         'dev_audio',
         'voice_prompt',
+        'conversation_ready',
         'app_conversation',
         'app_audio',
         'app_transcript',

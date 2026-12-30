@@ -55,11 +55,13 @@ final trialReminderScenarios = <AuditScenario>[
         Scaffold(
           backgroundColor: OmiColors.surface0,
           appBar: AppBar(title: const Text('Notification preview')),
-          body: const Padding(
-            padding: EdgeInsets.all(OmiSpacing.lg),
-            child: SizedBox(
-              height: 220,
-              child: TrialEndingNotificationCard(body: _notificationBody),
+          body: Padding(
+            padding: const EdgeInsets.all(OmiSpacing.lg),
+            child: SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 220),
+                child: TrialEndingNotificationCard(body: _notificationBody),
+              ),
             ),
           ),
         ),

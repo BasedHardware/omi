@@ -30,7 +30,7 @@ spec:
         omi_image_revision: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 40 | quote }}
     spec:
       serviceAccountName: {{ .Release.Name }}
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ eq (toString .Values.GO_RECORD_SEAL) "true" }}
       # Allow two 25s shutdown phases plus up to 3s to release claims.
       terminationGracePeriodSeconds: 65
       securityContext:
@@ -65,6 +65,9 @@ spec:
           securityContext:
             {{- include "workerd.securityContext" . | nindent 12 }}
           env:
+            - {name: GO_ALLOWANCE_COLDLINE_COPY_ENABLED, value: {{ .Values.GO_ALLOWANCE_COLDLINE_COPY_ENABLED | quote }}}
+            - {name: GO_RECORD_SEAL, value: {{ .Values.GO_RECORD_SEAL | quote }}}
+            - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -119,6 +122,15 @@ spec:
                 secretKeyRef:
                   name: {{ . | quote }}
                   key: GO_BATCH_AUDIO_SAVER_KEY
+            {{- end }}
+            {{- with .Values.intake.recordPrivateBucket }}
+            - {name: BUCKET_PRIVATE_CLOUD_SYNC, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.intake.recordRegionalBucket }}
+            - {name: BUCKET_AUDIO_CANONICAL_REGIONAL, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.intake.recordDerivedBucket }}
+            - {name: BUCKET_AUDIO_DERIVED, value: {{ . | quote }}}
             {{- end }}
             - {name: GO_BATCH_SESSION_BUCKET, value: {{ .Values.intake.bucket | quote }}}
             - {name: GO_BATCH_SESSION_NAMESPACE, value: {{ .Values.intake.namespace | quote }}}

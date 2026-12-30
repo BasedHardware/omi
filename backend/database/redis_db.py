@@ -1234,6 +1234,14 @@ def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
 
 TRIAL_ENDING_NOTIFICATION_TTL_SECONDS = 60 * 24 * 60 * 60
 TRIAL_ENDING_NOTIFICATION_PENDING_TTL_SECONDS = 5 * 60
+_CLAIM_TRIAL_ENDING_NOTIFICATION = """
+if redis.call('EXISTS', KEYS[1]) == 1 then return 2 end
+local current = redis.call('GET', KEYS[2])
+if current == ARGV[1] then return 1 end
+if current then return 0 end
+redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[2])
+return 1
+"""
 
 
 def _trial_ending_notification_key(uid: str, subscription_id: str, trial_end: int) -> str:
@@ -1246,20 +1254,31 @@ def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: i
     Returns ``('claimed', token)``, ``('pending', None)`` for another in-flight send, or
     ``('sent', None)`` for a completed/legacy claim. The short pending TTL recovers even
     when a failed delivery cannot release its lock; successful delivery gets the longer
-    sent TTL. An extended trial earns its own key.
+    sent TTL. An extended trial earns its own key. Retrying the same atomic claim with the
+    same token makes a lost Redis reply distinguishable from another worker's claim.
     """
     key = _trial_ending_notification_key(uid, subscription_id, trial_end)
-    if r.exists(key):
-        return 'sent', None
-
     token = secrets.token_hex(16)
-    claimed = r.set(
+    args = (
+        _CLAIM_TRIAL_ENDING_NOTIFICATION,
+        2,
+        key,
         f'{key}:pending',
         token,
-        nx=True,
-        ex=TRIAL_ENDING_NOTIFICATION_PENDING_TTL_SECONDS,
+        TRIAL_ENDING_NOTIFICATION_PENDING_TTL_SECONDS,
     )
-    return ('claimed', token) if claimed else ('pending', None)
+    try:
+        outcome = r.eval(*args)
+    except Exception as error:
+        try:
+            outcome = r.eval(*args)
+        except Exception:
+            raise error from None
+    if outcome == 2:
+        return 'sent', None
+    if outcome == 1:
+        return 'claimed', token
+    return 'pending', None
 
 
 def release_trial_ending_notification_claim(uid: str, subscription_id: str, trial_end: int, token: str) -> bool:

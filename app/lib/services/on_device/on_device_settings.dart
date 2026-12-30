@@ -120,7 +120,7 @@ class OnDeviceSettingsStore {
       wifiOnlyDownload: _prefs.getBool(wifiOnlyKey, defaultValue: _defaults.wifiOnlyDownload),
       keepEverythingOnDevice: _prefs.getBool(keepOnDeviceKey, defaultValue: _defaults.keepEverythingOnDevice),
       chargingOnlyDownload: _prefs.getBool(chargingOnlyKey, defaultValue: _defaults.chargingOnlyDownload),
-      asrModel: _prefs.getString(asrModelKey, defaultValue: _defaults.asrModel),
+      asrModel: migrateAsrModel(_prefs.getString(asrModelKey, defaultValue: _defaults.asrModel)),
     );
   }
 

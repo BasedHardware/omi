@@ -22,7 +22,7 @@ UID = 'synthetic-owner'
 CLAIMS = {
     'daily recap lock': lambda: redis_db.try_acquire_daily_summary_lock(UID, '2026-02-07'),
     'payment recovery push': lambda: redis_db.claim_payment_recovery_notification(UID, 'in_1'),
-    'trial ending push': lambda: redis_db.claim_trial_ending_notification(UID, 'sub_1', 1_700_000_000),
+    'trial ending push': lambda: redis_db.claim_trial_ending_notification(UID, 'sub_1', 1_700_000_000)[0] == 'claimed',
     'shared tasks accept': lambda: redis_db.try_accept_task_share('share-1', UID),
     'AI profile refresh lock': lambda: redis_db.try_acquire_ai_profile_refresh_lock(UID),
     'conversation goals lock': lambda: redis_db.try_acquire_conversation_goal_lock(UID, 'conversation-1'),

@@ -13,6 +13,7 @@ from database._client import run_transactional
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 from database.conversations_v3_write_equality import same_patch
+from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from models.pre_pairing_quarantine import is_withheld
 from utils.batch_pipeline import record_projection_rebuild as rebuild
 from utils.conversations.v3 import OWNER_DELETED, planner, quiet_server
@@ -72,6 +73,17 @@ def _guard(client, tx, uid, owner):
         raise _Skip('storage_off')
 
 
+def _same_sound(card, sound):
+    if not isinstance(card.get('audio_files'), list):
+        return same_patch(card, sound)
+    try:
+        stored = [unpack_audio_file(f) for f in card['audio_files']]
+        planned = [unpack_audio_file(f) for f in sound['audio_files']]
+    except InvalidPackedSpans:
+        return same_patch(card, sound)
+    return same_patch({**card, 'audio_files': stored}, {**sound, 'audio_files': planned})
+
+
 def _card(client, uid, rid, original, cid):
     if not isinstance(cid, str) or not cid or '/' in cid or len(cid.encode()) > 256:
         return 'invalid'
@@ -114,10 +126,19 @@ def _card(client, uid, rid, original, cid):
                 return 'unclaimed'
             claims[source] = [{'start': a, 'end': b} for a, b in spans]
         sound = planner.playback({source: rows[source] for source in ids}, claims, card)
-        if same_patch(card, sound):
+        if _same_sound(card, sound):
             return 'unchanged'
         if jobs.playback_too_large(card, sound):
-            return 'too_large'
+            if not sync_playback_audio_files.pack_spans_enabled() and not any(
+                isinstance(f.get('chunk_spans'), str) for f in card.get('audio_files') or []
+            ):
+                return 'too_large'
+            packed = jobs.verified_packing(sound['audio_files'])
+            if packed is None:
+                return 'failed'
+            sound['audio_files'] = packed
+            if jobs.playback_too_large(card, sound):
+                return 'too_large'
         tx.update(ref, sound)
         return 'updated'
 

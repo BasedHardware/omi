@@ -601,6 +601,8 @@ SCHEMA_GROUPS = {
             'RetentionOfferResponse',
             'CancelFlowOfferResponse',
             'CancelFlowOfferRequest',
+            'PaidRenewalOfferResponse',
+            'PaidRenewalOfferRequest',
             'YearlySwitchResponse',
             'NewOwnerOfferResponse',
             'PaywallDeclineOfferResponse',

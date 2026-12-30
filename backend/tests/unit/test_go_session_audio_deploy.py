@@ -163,5 +163,9 @@ def test_saver_metrics_have_their_own_scrape():
     (endpoint,) = monitor['endpoints']
     assert endpoint['port'] == 'metrics' and endpoint['path'] == '/metrics'
     assert endpoint['metricRelabeling'] == [
-        {'action': 'keep', 'sourceLabels': ['__name__'], 'regex': 'omi_go_(audio_saver|session_audio)_.*'}
+        {
+            'action': 'keep',
+            'sourceLabels': ['__name__'],
+            'regex': 'omi_go_(audio_saver|session_audio)_.*|omi_playback_span_roundtrip_failures_total|omi_go_batch_session_audio_damaged_total',
+        }
     ]

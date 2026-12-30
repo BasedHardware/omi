@@ -593,7 +593,7 @@ void main() {
           needsLargeRam: false,
         );
 
-    Future<({SherpaOnDeviceModel model, Directory root})> parakeetInstalled({int sdk = 36}) async {
+    Future<({SherpaOnDeviceModel model, Directory root})> parakeetInstalled({int? sdk = 36}) async {
       final root = Directory('${directory.path}/models');
       final dir = Directory('${root.path}/parakeetV3')..createSync(recursive: true);
       File('${dir.path}/tokens.txt').writeAsBytesSync(List.filled(8, 65));
@@ -623,9 +623,9 @@ void main() {
           onDeviceOnly: true);
     }
 
-    test('Android 17 keeps local-only audio and the installed model without opening Sherpa', () async {
+    test('an unsupported phone keeps local-only audio and the installed model without opening Sherpa', () async {
       SharedPreferencesUtil().userPrimaryLanguage = 'en';
-      final (model: blocked, :root) = await parakeetInstalled(sdk: 37);
+      final (model: blocked, :root) = await parakeetInstalled(sdk: null);
       final wal = await pendingWal();
       final audio = File('${directory.path}/synthetic.bin');
       final original = await audio.readAsBytes();
@@ -669,7 +669,7 @@ void main() {
 
       SharedPreferencesUtil().userPrimaryLanguage = 'ja';
       await runner.run(transcribeNow: true);
-      expect(model.engine, 'test_senseVoice');
+      expect(model.engine, 'test_tinyAsr');
       expect(model.status.phase, OnDeviceModelPhase.notDownloaded);
       expect(runner.lastError, isNull);
       expect(persists, 0);

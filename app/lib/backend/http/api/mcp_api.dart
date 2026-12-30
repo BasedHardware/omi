@@ -105,13 +105,18 @@ class McpApi {
   static Future<McpApiKeyCreated> createMcpApiKey(
     String name, {
     List<String>? scopes,
+    int? unclaimedTtlSeconds,
   }) async {
     final account = SignedInAccount();
     final keyScopes = scopes ?? await _defaultKeyScopes();
     account.ensureCurrent();
     final response = await _call(
       url: '$_baseUrl/keys',
-      body: jsonEncode({'name': name, 'scopes': keyScopes}),
+      body: jsonEncode({
+        'name': name,
+        'scopes': keyScopes,
+        if (unclaimedTtlSeconds != null) 'unclaimed_ttl_seconds': unclaimedTtlSeconds,
+      }),
       method: 'POST',
     );
 

@@ -576,6 +576,34 @@ class AppLocalizationsKo extends AppLocalizations {
   String get unpairDialogMessage => '다른 휴대폰에 연결할 수 있도록 기기의 페어링을 해제합니다. 프로세스를 완료하려면 설정 > 블루투스로 이동하여 기기를 삭제해야 합니다.';
 
   @override
+  String get deviceLastKnownLocation => '마지막으로 확인된 위치';
+
+  @override
+  String get deviceApproximateLocation => '대략적인 마지막 위치';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return '마지막 연결: $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => '마지막 연결: 방금 전';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return '위치가 $when에 저장되었습니다(연결 끊김 전)';
+  }
+
+  @override
+  String get openInMaps => '지도에서 열기';
+
+  @override
+  String get deviceSaveLastLocation => '마지막 위치 저장';
+
+  @override
+  String get deviceSaveLastLocationDesc => '위치 접근 권한을 허용하면 다음에 기기 연결이 끊기는 위치를 확인할 수 있습니다.';
+
+  @override
   String get deviceNotConnected => '기기가 연결되지 않음';
 
   @override
@@ -17155,6 +17183,118 @@ class AppLocalizationsKo extends AppLocalizations {
   String get cancelOfferConfirmKeep => '플랜 유지하기';
 
   @override
+  String get cancelTrialTitle30 => '30일 무료로 사용하세요';
+
+  @override
+  String get cancelTrialTitle45 => '15일 더 무료로 사용하세요';
+
+  @override
+  String get cancelTrialSub30 => '일주일은 금방 지나가죠. 한 달 전체를 무료로 드려요.';
+
+  @override
+  String get cancelTrialSub45 => '아직 고민 중인가요? 천천히 써 보세요. 무료예요.';
+
+  @override
+  String get cancelTrialBadge => '단 한 번의 혜택';
+
+  @override
+  String get cancelTrialWas7 => '7일';
+
+  @override
+  String get cancelTrialWas30 => '30일';
+
+  @override
+  String get cancelTrialFree30 => '30일\n무료';
+
+  @override
+  String get cancelTrialFree45 => '45일\n무료';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => '오늘 \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Pro의 모든 기능을 그대로 쓸 수 있어요.';
+
+  @override
+  String get cancelTrialReminder => '갑작스러운 결제 없음';
+
+  @override
+  String get cancelTrialReminderBody => '종료 3일 전에 알려 드릴게요.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return '$date까지 무료, 이후 연 $price. 그 전에 언제든지 취소할 수 있어요.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return '$date까지 무료, 이후 월 $price. 그 전에 언제든지 취소할 수 있어요.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '30일 무료로 받기';
+
+  @override
+  String get cancelTrialAccept45 => '15일 더 무료로 받기';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return '다음 한 달은 $price에';
+  }
+
+  @override
+  String get cancelPaidTitleYear => '다음 1년은 절반을 저희가 부담해요';
+
+  @override
+  String get cancelPaidSubtitle => 'Omi Pro를 계속 사용하고 지금의 혜택을 모두 누리세요.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return '$price에 한 달 이용하기';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => '6개월 무료 혜택 받기';
+
+  @override
+  String get cancelPaidFreeYear => '6개월\n무료';
+
+  @override
+  String get cancelPaidUnitYear => '다음 연간 구독 갱신 시';
+
+  @override
+  String get cancelPaidUnitMonth => 'Omi Pro 한 달 이용 요금';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return '$date까지 이용 요금이 결제되어 있어요.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return '$price에 이용하는 한 달은 $date부터 시작돼요.';
+  }
+
+  @override
+  String get cancelPaidFact => '모든 기능을 계속 쓸 수 있어요';
+
+  @override
+  String get cancelPaidFactBody => 'Omi Pro의 모든 혜택을 누리세요.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '첫 요금 $price 결제일은 $date이며, 이후 월 $renewal 요금이 $renewalDate부터 적용돼요. 언제든지 해지할 수 있어요.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '1년 요금 $price 결제일은 $date이며, 이후 연 $renewal 요금이 $renewalDate부터 적용돼요. 언제든지 해지할 수 있어요.';
+  }
+
+  @override
   String get deviceCalendarTitle => '기기 캘린더';
 
   @override
@@ -18187,7 +18327,28 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncInvalidFile => 'Omi에서 이 형식의 파일을 업로드하지 못했습니다. 도움이 필요하면 지원팀에 문의해 주세요.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => '지금은 이 녹취록을 불러올 수 없습니다.';
+
+  @override
+  String get connectDotStepPaste => '복사한 메시지를 Dot에 붙여넣으세요';
+
+  @override
+  String get connectDotSetUp => 'Dot에서 설정';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return '오프라인 · $time 업데이트됨';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return '새로고침할 수 없음 · $time 업데이트됨';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return '마지막 업데이트 $time';
+  }
 
   @override
   String get trialReminderManageTitle => 'Manage your trial';

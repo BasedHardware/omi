@@ -1585,7 +1585,8 @@
             "app_closed",
             "manual",
             "gatt_error",
-            "unknown"
+            "unknown",
+            "discovery_timeout"
           ]
         },
         "reasonCode": {
@@ -7655,7 +7656,11 @@
             "none",
             "trial_extension",
             "first_year_199",
-            "yearly_first_year_199"
+            "yearly_first_year_199",
+            "trial_to_30",
+            "trial_to_45",
+            "paid_month_1",
+            "paid_year_half"
           ]
         },
         "reason": {
@@ -7693,7 +7698,11 @@
           "values": [
             "trial_extension",
             "first_year_199",
-            "yearly_first_year_199"
+            "yearly_first_year_199",
+            "trial_to_30",
+            "trial_to_45",
+            "paid_month_1",
+            "paid_year_half"
           ]
         },
         "outcome": {

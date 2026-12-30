@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/wals/wal.dart';
 
+import 'invariants.dart';
 import 'real_server.dart';
 
 void main() {
@@ -28,12 +29,14 @@ void main() {
       const MethodChannel('plugins.flutter.io/path_provider'),
       (call) async => call.method == 'getApplicationDocumentsDirectory' ? dir.path : null,
     );
-    phone = Phone(server!, dir, 'phone-harness-${owner++}');
+    server!.audit = CustodyAudit();
+    phone = Phone(server, dir, 'phone-harness-${owner++}');
     await phone.install();
   });
 
   tearDown(() async {
     await server!.edge(null);
+    expect(await phone.lostAudio(), isEmpty);
     await phone.sync.stop();
     if (dir.existsSync()) dir.deleteSync(recursive: true);
   });

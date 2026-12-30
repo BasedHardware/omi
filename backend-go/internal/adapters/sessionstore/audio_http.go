@@ -135,11 +135,14 @@ type PaidRelease struct {
 	// Gone more had expired and their stored copy no longer exists. They are
 	// counted only for a release under the edge's allowance decision.
 	Reopened, OverLimit, Gone int64
+	Barred                    int64 // A hold other than allowance recovery keeps these copies closed.
 	// Recorded more were set aside: the owner's conversations already have
 	// RecordedSeconds of them. LeftSeconds of them were in no conversation.
 	Recorded                     int64
 	RecordedSeconds, LeftSeconds float64
 }
+
+var errNotCompared = errors.New("held audio could not be compared with the owner's recordings")
 
 // ReleasePaid unparks a newly paid owner's held chunks through ProcessHeld's
 // statement, paced at PaidReleaseRate. It reads the plan itself and never acts
@@ -167,9 +170,14 @@ func (s *Store) ReleasePaid(ctx context.Context, uid, key string, claim *session
 		if !plan.paid() {
 			return nil
 		}
-		backlog, done, err := s.processHeld(ctx, a, key, plan, releaseMode{Rate: PaidReleaseRate, DryRun: dryRun})
-		out = PaidRelease{State: backlog.State, Chunks: done.Chunks, Seconds: done.Seconds}
-		return err
+		if _, out, err = s.processHeld(ctx, a, key, plan, releaseMode{Rate: PaidReleaseRate, DryRun: dryRun}); err != nil || out.State != "waiting_choice" {
+			return err
+		}
+		if out.Recorded == 0 {
+			return errNotCompared // the caller asks again with the same key
+		}
+		out.State = "capped" // like releaseCovered: over_limit asks for the rest
+		return nil
 	})
 	return out, err
 }

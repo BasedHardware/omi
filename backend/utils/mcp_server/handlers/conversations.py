@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from typing import Any, Callable, Dict, Iterator, List, Optional, cast
+from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, cast
 
 from fastapi import HTTPException
 from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition
@@ -107,9 +107,7 @@ def _visible_cards(
 ) -> List[Dict[str, Any]]:
     """Apply the rule of the conversation page in the app, for its owner. ``listed`` rows were read without lines."""
     # Paging state of a read, not content: a cut card keeps it.
-    paging = {
-        row.get('id'): {k: v for k, v in row.items() if k == 'arrival_at' or k.startswith('_mcp_')} for row in rows
-    }
+    paging = {r.get('id'): {k: v for k, v in r.items() if k == 'arrival_at' or k.startswith('_mcp_')} for r in rows}
 
     def load(ids: List[str]) -> List[Dict[str, Any]]:
         with transcript_multipart.use_document_budget(budget):
@@ -123,7 +121,9 @@ def _visible_cards(
         budget = ListReadBudget.for_request(None, route='mcp_conversation_detail', owner_uid=uid)
     try:
         with _retry_if_unreadable(), search_timing.step('privacy_disclosure'):
-            cards = media_disclosure.visible_cards(uid, rows, owner=True, load=load if listed else None, budget=budget)
+            cards = media_disclosure.visible_cards(
+                uid, rows, owner=True, load=load if listed else None, budget=budget, allow_claimed_sources=True
+            )
     except ListReadBudgetExhausted as exc:
         if not standalone:
             raise
@@ -1261,7 +1261,7 @@ def search_conversations_core(
         end_dt=end_dt,
         extra_field_paths=extra_field_paths,
         include_transcript=include_transcript,
-        mcp_search=True,
+        mcp_search='rest',
     ).conversations
 
 
@@ -1296,7 +1296,7 @@ def search_conversation_hits(
     end_dt: Optional[Any],
     extra_field_paths: Optional[List[str]] = None,
     include_transcript: bool = True,
-    mcp_search: bool = False,
+    mcp_search: Literal['tool', 'rest'] | None = None,
 ) -> ConversationSearchHits:
     """Merge both indexes and hydrate. Keyword search gets one five-second attempt, without retries."""
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
@@ -1355,8 +1355,8 @@ def search_conversation_hits(
         keyword_ids, keyword_ok = [], False
     vector_ids = [str(cid) for cid in vector_ids or []]
     keyword_ids = [str(cid) for cid in keyword_ids or []]
-
-    budget = ListReadBudget(deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS)
+    route = 'mcp-search-conversations' if mcp_search == 'tool' else ''
+    budget = ListReadBudget(route=route, deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS)
 
     # Recheck hydrated dates so stale indexes cannot widen the authorized window.
     @search_timing.timed_hydration
@@ -1437,7 +1437,7 @@ def search_conversations(
         uid, start_date, end_date, arguments.get('timezone'), allow_datetime=True
     )
 
-    hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt, mcp_search=True)
+    hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt, mcp_search='tool')
     with search_timing.phase('result_work'):
         return _search_result(hits, arguments, query, zone)
 

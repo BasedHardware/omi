@@ -13,7 +13,7 @@ from models.connector_access import ConnectorAccess, connector_access
 from models.dev_api_key import DevApiKey, DevApiKeyCreate, DevApiKeyCreated
 from models.mcp_api_key import McpApiKey, McpApiKeyCreate, McpApiKeyCreated
 from utils.dev_cache import invalidate_developer_cache
-from utils.mcp_key_telemetry import emit_mcp_key_created
+from utils.mcp_key_telemetry import emit_mcp_key_created, schedule_expired_mcp_key_cleanup
 from utils.observability.api_keys import record_api_key_repairs, record_api_key_revocation_exhausted
 from utils.mcp_scopes import MCP_SUPPORTED_SCOPES, validate_mcp_scopes
 from utils.scopes import AVAILABLE_SCOPES, validate_scopes
@@ -32,8 +32,15 @@ developer_router = APIRouter()
     operation_id="get_keys_v1_mcp_keys_get",
 )
 def get_mcp_keys(uid: str = Depends(get_current_user_id)):
-    keys, repairs = mcp_api_key_db.get_mcp_keys_for_user_with_repair_info(uid)
+    expired_ids: list[str] = []
+    keys, repairs = mcp_api_key_db.get_mcp_keys_for_user_with_repair_info(
+        uid,
+        include_expired_unclaimed=False,
+        expired_key_ids=expired_ids,
+    )
     record_api_key_repairs(key_kind="mcp", operation="list", repairs=repairs, log=logger)
+    if expired_ids:
+        schedule_expired_mcp_key_cleanup(uid, expired_ids)
     return keys
 
 
@@ -64,11 +71,19 @@ def create_mcp_key(key_data: McpApiKeyCreate, uid: str = Depends(get_current_use
         raise HTTPException(status_code=400, detail=f"Invalid scopes. Available: {MCP_SUPPORTED_SCOPES}")
 
     try:
-        raw_key, api_key_data = mcp_api_key_db.create_mcp_key(
-            uid,
-            key_data.name.strip(),
-            scopes=key_data.scopes,
-        )
+        if key_data.unclaimed_ttl_seconds is not None:
+            raw_key, api_key_data = mcp_api_key_db.create_mcp_key(
+                uid,
+                key_data.name.strip(),
+                scopes=key_data.scopes,
+                unclaimed_ttl_seconds=key_data.unclaimed_ttl_seconds,
+            )
+        else:
+            raw_key, api_key_data = mcp_api_key_db.create_mcp_key(
+                uid,
+                key_data.name.strip(),
+                scopes=key_data.scopes,
+            )
     except ApiKeyValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     emit_mcp_key_created(uid=uid, key_name=api_key_data.name)

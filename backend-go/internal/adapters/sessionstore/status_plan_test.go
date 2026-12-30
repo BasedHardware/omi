@@ -12,6 +12,7 @@ import (
 )
 
 type uploadPlanNode struct {
+	Rejected int              `json:"Rows Removed by Join Filter"`
 	Loops    int              `json:"Actual Loops"`
 	Rows     int              `json:"Actual Rows"`
 	Type     string           `json:"Node Type"`
@@ -184,7 +185,7 @@ func tenantArgs(name string) []any {
 	case "heldAudio":
 		return []any{"u1"}
 	case "release":
-		return []any{"u1", false, 10.0, int64(0), PaidReleaseRate, "", nil}
+		return []any{"u1", false, 10.0, int64(0), PaidReleaseRate, "", nil, nil}
 	default:
 		return []any{"u1", "hp7-0", "token"}
 	}
@@ -216,8 +217,9 @@ func checkFinishedWork(t *testing.T, s *Store) {
 		t.Fatal(err)
 	}
 	plan := decodeUploadPlan(t, raw)
-	lookups := 0
+	lookups, rejected := 0, 0
 	plan.walk(func(n uploadPlanNode) {
+		rejected += n.Rejected * n.Loops
 		if n.Index == "session_upload_lookup" {
 			lookups += n.Loops
 		}
@@ -225,7 +227,12 @@ func checkFinishedWork(t *testing.T, s *Store) {
 			t.Errorf("128 distinct states: %d probes on %s", n.Loops, n.Relation)
 		}
 	})
-	if lookups != 32 || plan.Rows != 128 {
-		t.Errorf("128 handles: got %d GIN scans and %d state rows, want 32 and 128", lookups, plan.Rows)
+	// A join on just the owner and group would recheck each chunk against
+	// all 64 handles in its group.
+	if rejected > 256 {
+		t.Errorf("256 chunks: rejected %d rows by join filters", rejected)
+	}
+	if lookups != 2 || plan.Rows != 128 {
+		t.Errorf("128 handles: got %d GIN scans and %d state rows, want 2 and 128", lookups, plan.Rows)
 	}
 }
