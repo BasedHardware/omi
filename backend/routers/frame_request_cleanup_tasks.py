@@ -30,10 +30,17 @@ async def run_frame_request_cleanup(
         uid = payload.get("uid") if isinstance(payload, dict) else None
         conversation_id = payload.get("conversation_id") if isinstance(payload, dict) else None
         storage_id = payload.get("storage_id") if isinstance(payload, dict) else None
-        valid_ids = all(
-            isinstance(value, str) and value and "/" not in value for value in (uid, conversation_id, storage_id)
-        )
-        if not valid_ids:
+        if (
+            not isinstance(uid, str)
+            or not uid
+            or "/" in uid
+            or not isinstance(conversation_id, str)
+            or not conversation_id
+            or "/" in conversation_id
+            or not isinstance(storage_id, str)
+            or not storage_id
+            or "/" in storage_id
+        ):
             return JSONResponse(status_code=200, content={"status": "dropped", "reason": "invalid_payload"})
     except Exception:
         return JSONResponse(status_code=200, content={"status": "dropped", "reason": "invalid_payload"})
