@@ -2,12 +2,10 @@
 
 import logging
 import time
-from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
-import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import Cancelled, DeadlineExceeded, PermissionDenied, ServiceUnavailable
@@ -19,6 +17,7 @@ from routers import batch_pipeline, batch_provider_stt, conversation_finalizatio
 from routers import conversations_v3_tasks as v3
 from routers import developer, enrichment, users
 from scripts.cross_service_contract import TASK_EDGES
+from scripts.scheduler_reconcile import load_manifest
 from utils import cloud_tasks
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.list_budget import ListReadBudget
@@ -197,8 +196,7 @@ def test_task_and_scheduler_inventory_uses_queue_safe_retry():
             '/v2/internal/superwall/first-report',
         }
     )
-    jobs = Path(__file__).resolve().parents[2] / 'deploy/scheduler/jobs.yaml'
-    for environment in yaml.safe_load(jobs.read_text())['environments'].values():
+    for environment in load_manifest()['environments'].values():
         for job in environment['jobs']:
             target = job['target']
             if target.get('method') == 'POST':
