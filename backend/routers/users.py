@@ -17,6 +17,7 @@ import functools
 import hashlib
 import os
 import asyncio
+from time import monotonic
 
 import pytz
 from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
@@ -47,7 +48,7 @@ from services.users.go_queue_erase import go_queue_erase_required
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
 from services.users.data_export import iter_user_data_export, iter_user_data_export_streaming
 from services.users.data_export_response import DataExportStreamingResponse
-from services.users.account_deletion import run_deletion_wipe_with_lease
+from services.users.account_deletion import enqueue_deletion_wipe, run_deletion_wipe_with_lease
 from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
@@ -179,7 +180,7 @@ from database import (
 )
 from database.speaker_auto_enroll import NewerPrivacyChoiceSaved
 from database.speaker_evidence_verification import observe_sweep
-from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
+from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking, wipe_heartbeat_executor
 from utils.hidden_paywall_signups import start_hidden_signup_check
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
@@ -351,6 +352,10 @@ async def run_account_deletion_wipe(
     request: Request,
     task_authentication: AccountDeletionTaskAuthentication = Depends(verify_account_deletion_cloud_tasks_oidc),
 ):
+    # The upstream request can expire without cancelling the ASGI task.
+    # Include resolution, lock acquisition and executor queueing in the budget.
+    started = getattr(request.state, 'omi_request_started_monotonic', monotonic())
+    deadline = min(started + 1500, getattr(request.state, 'omi_request_deadline_monotonic', started + 1500))
     try:
         payload = await request.json()
         if not isinstance(payload, dict):
@@ -406,10 +411,8 @@ async def run_account_deletion_wipe(
 
     release_lock = True
     try:
-        claim_status = (
-            await run_blocking(db_executor, claim_deletion_wipe_for_task, uid, expected_job_id=wipe_job_id)
-            if needs_erase
-            else await run_blocking(db_executor, claim_deletion_wipe_for_task, uid)
+        claim_status = await run_blocking(
+            db_executor, claim_deletion_wipe_for_task, uid, expected_job_id=wipe_job_id, protected=needs_erase
         )
         if claim_status == 'completed':
             return JSONResponse(status_code=200, content={'status': 'acked', 'job_status': 'completed'})
@@ -425,9 +428,48 @@ async def run_account_deletion_wipe(
         terminal = task_authentication.retry_count >= max_attempts - 1
         erase_args = (wipe_job_id,) if needs_erase else ()
         with observe_sweep(receipt):
-            outcome = await run_deletion_wipe_with_lease(
-                uid, task_authentication.retry_count, terminal, lock_token, *erase_args
-            )
+            # The worker yields between pages. If a single call outlasts the
+            # reserve, it still owns its lease until it actually drains.
+            timer = asyncio.timeout(max(0, deadline - monotonic() - 30))
+            try:
+                if deadline - monotonic() <= 30:
+                    outcome = 'continue'
+                else:
+                    async with timer:
+                        outcome = await run_deletion_wipe_with_lease(
+                            uid,
+                            task_authentication.retry_count,
+                            terminal,
+                            lock_token,
+                            *erase_args,
+                            deadline=deadline,
+                            delivery_job_id=wipe_job_id,
+                            receive=request.receive,
+                            request_timer=timer,
+                        )
+            except TimeoutError:
+                if not timer.expired():
+                    raise
+                release_lock = False
+                logger.warning('account_deletion handler deferring with run-lock preserved')
+                outcome = 'continue'
+        if outcome == 'continue':
+            # A yield must not spend the last queue retry. The marker remains
+            # reclaimable even if dispatch or acknowledgement is interrupted.
+            try:
+                async with asyncio.timeout(20):
+                    if release_lock:
+                        await run_blocking(wipe_heartbeat_executor, release_job_run_lock, lock_key, lock_token)
+                        release_lock = False
+                        await run_blocking(db_executor, enqueue_deletion_wipe, uid, wipe_job_id)
+                    else:
+                        # The previous commit may still be in flight. It keeps
+                        # the token until drained. Give it time to release.
+                        await run_blocking(db_executor, enqueue_deletion_wipe, uid, wipe_job_id, after_drain=True)
+            except Exception as error:
+                logger.warning('account_deletion continuation dispatch failed: %s', type(error).__name__)
+                return retry_response(RetryReason.CALLBACK_PENDING)
+            return JSONResponse(status_code=200, content={'status': 'continue'})
         if outcome:
             if receipt is not None:
                 await run_blocking(db_executor, evidence_verification.complete_task, receipt)
@@ -445,11 +487,16 @@ async def run_account_deletion_wipe(
         return JSONResponse(status_code=500, content={'status': 'retry'})
     except asyncio.CancelledError:
         release_lock = False
-        logger.warning(f'account_deletion handler cancelled for {uid}; preserving run-lock until TTL')
+        logger.warning('account_deletion handler cancelled, preserving run-lock until worker drains')
         raise
     finally:
         if release_lock:
-            await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
+            try:
+                await asyncio.wait_for(
+                    run_blocking(wipe_heartbeat_executor, release_job_run_lock, lock_key, lock_token), timeout=10
+                )
+            except Exception as error:
+                logger.warning('account_deletion run-lock release deferred to TTL: %s', type(error).__name__)
 
 
 # Rides the conversation-erasure queue with the account-deletion invoker identity; dispatched by the purge reconciler.

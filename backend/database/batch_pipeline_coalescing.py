@@ -440,4 +440,6 @@ def purge_group(client, namespace, group_id, uid, *, fence=None):
             transaction.set(quota_ref, quota)
         transaction.delete(group_ref)
 
-    remove(client.transaction())
+    from database._client import run_transactional
+
+    run_transactional(client, remove)

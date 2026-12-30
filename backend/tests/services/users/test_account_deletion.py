@@ -3,7 +3,7 @@ import importlib.machinery
 import sys
 import types
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import ANY, MagicMock, call, patch
 
 import pytest
 import stripe
@@ -96,6 +96,13 @@ def _default_to_no_legal_hold(monkeypatch):
     below override this patch explicitly.
     """
 
+    from database import account_wipe_budget
+    from utils.executors import wipe_heartbeat_executor
+
+    monkeypatch.setattr(account_deletion, 'account_wipe_budget', account_wipe_budget)
+    monkeypatch.setattr(account_deletion, '_ContinueWipe', account_wipe_budget.ContinueWipe)
+    monkeypatch.setattr(account_deletion, 'WipeRevoked', account_wipe_budget.WipeRevoked)
+    monkeypatch.setattr(account_deletion, 'wipe_heartbeat_executor', wipe_heartbeat_executor)
     monkeypatch.setattr(account_deletion, 'assert_account_deletion_permitted', MagicMock())
     monkeypatch.setattr(
         account_deletion,
@@ -1656,7 +1663,9 @@ def test_background_wipe_finishes_the_rest_and_reports_chat_files_left_at_the_pr
 
     assert account_deletion.background_wipe_user_data('uid1', retry_count=1) is False
 
-    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset())
+    account_deletion.users_db.delete_user_data.assert_called_once_with(
+        'uid1', preserved_plugin_app_ids=frozenset(), check_budget=ANY
+    )
     account_deletion.purge_user_conversation_index.assert_called_once_with('uid1')
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
     [(_uid, event, properties)] = [call.args for call in reported.call_args_list]
@@ -1685,7 +1694,9 @@ def test_background_wipe_proceeds_when_subscription_is_already_canceled(monkeypa
     assert account_deletion.background_wipe_user_data('uid1') is True
 
     account_deletion.stripe_utils.cancel_subscription_for_account_deletion.assert_called_once_with('sub_123')
-    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset())
+    account_deletion.users_db.delete_user_data.assert_called_once_with(
+        'uid1', preserved_plugin_app_ids=frozenset(), check_budget=ANY
+    )
     account_deletion.users_db.mark_user_deletion_billing_failed.assert_not_called()
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
 
@@ -1714,7 +1725,9 @@ def test_background_wipe_purges_conversation_typesense_index_after_firestore_wip
 
     purge.assert_called_once_with('uid1')
     assert calls == ['firestore', 'typesense']
-    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset())
+    account_deletion.users_db.delete_user_data.assert_called_once_with(
+        'uid1', preserved_plugin_app_ids=frozenset(), check_budget=ANY
+    )
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
 
 
@@ -1734,7 +1747,9 @@ def test_background_wipe_retries_after_conversation_typesense_purge_failure(monk
     monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', purge)
     assert account_deletion.background_wipe_user_data('uid1') is False
 
-    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset())
+    account_deletion.users_db.delete_user_data.assert_called_once_with(
+        'uid1', preserved_plugin_app_ids=frozenset(), check_budget=ANY
+    )
     purge.assert_called_once_with('uid1')
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
     account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
@@ -2285,8 +2300,8 @@ def test_background_wipe_user_data_does_not_complete_when_firestore_wipe_returns
 
 def test_background_wipe_emits_bounded_completion_telemetry(monkeypatch):
     emit = MagicMock()
-    monotonic = MagicMock(side_effect=[100.0, 102.3456])
-    monkeypatch.setattr(account_deletion.time, 'monotonic', monotonic)
+    clock = SimpleNamespace(monotonic=lambda: 100.0)
+    monkeypatch.setattr(account_deletion, 'time', clock)
     monkeypatch.setattr(account_deletion, 'emit_posthog_event', emit)
     monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_running', MagicMock())
     monkeypatch.setattr(account_deletion.users_db, 'get_existing_user_subscription', MagicMock(return_value=None))
@@ -2306,7 +2321,11 @@ def test_background_wipe_emits_bounded_completion_telemetry(monkeypatch):
     )
     monkeypatch.setattr(account_deletion.users_db, 'delete_user_data', MagicMock(return_value={'status': 'ok'}))
     monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', MagicMock())
-    monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_completed', MagicMock())
+    monkeypatch.setattr(
+        account_deletion.users_db,
+        'mark_user_deletion_wipe_completed',
+        MagicMock(side_effect=lambda uid: setattr(clock, 'monotonic', lambda: 102.3456)),
+    )
 
     assert account_deletion.background_wipe_user_data('uid1') is True
 
@@ -2673,6 +2692,18 @@ def test_worker_heartbeats_at_major_operation_boundaries(monkeypatch):
     account_deletion.users_db.mark_user_deletion_auth_deleted.assert_called_once_with('uid1')
 
 
+def test_timeout_dispatch_reserves_a_fresh_task_one_minute_later(monkeypatch):
+    from types import SimpleNamespace
+
+    enqueue = MagicMock()
+    monkeypatch.setattr(account_deletion, 'is_account_deletion_dispatch_enabled', lambda: True)
+    monkeypatch.setattr(account_deletion, 'time', SimpleNamespace(time=lambda: 1000))
+    monkeypatch.setattr(account_deletion, 'enqueue_account_deletion_wipe', enqueue)
+    monkeypatch.setattr(account_deletion.speaker_evidence_verification, 'enabled_for', lambda uid: True)
+    account_deletion.enqueue_deletion_wipe('owner', 'job', after_drain=True)
+    enqueue.assert_called_once_with('job', verification_uid='owner', schedule_at=1060)
+
+
 @pytest.mark.parametrize('cancel_handler', [False, True])
 def test_lease_renews_until_worker_finishes_even_after_http_cancellation(monkeypatch, cancel_handler):
     import asyncio
@@ -2683,19 +2714,27 @@ def test_lease_renews_until_worker_finishes_even_after_http_cancellation(monkeyp
         renewed = asyncio.Event()
         worker_finished = asyncio.Event()
         renewals = []
+        marker_updates = []
+        unlock = MagicMock()
 
-        async def run_blocking(_executor, fn, *args):
+        async def run_blocking(_executor, fn, *args, **kwargs):
             if fn is account_deletion.background_wipe_user_data:
                 started.set()
                 await finish.wait()
+                assert kwargs['attempt'].stop.is_set() is cancel_handler
                 worker_finished.set()
                 return True
+            if fn is account_deletion.release_job_run_lock:
+                assert worker_finished.is_set()
+                unlock(_executor, fn, *args)
+                return None
             if fn is account_deletion.renew_job_run_lock:
                 renewals.append(args)
                 if len(renewals) >= 2:
                     renewed.set()
                 return True
             if fn is account_deletion.users_db.heartbeat_user_deletion_wipe:
+                marker_updates.append(args)
                 return None
             raise AssertionError(fn)
 
@@ -2715,13 +2754,27 @@ def test_lease_renews_until_worker_finishes_even_after_http_cancellation(monkeyp
             handler.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await handler
+        updates_before = len(marker_updates)
+        renewed.clear()
         await asyncio.wait_for(renewed.wait(), timeout=1)
         assert not worker_finished.is_set()
+        if cancel_handler:
+            assert len(marker_updates) == updates_before
+        unlock.assert_not_called()
         finish.set()
         if not cancel_handler:
             assert await handler is True
         await asyncio.gather(*tasks)
         assert worker_finished.is_set()
+        if cancel_handler:
+            unlock.assert_called_once_with(
+                account_deletion.wipe_heartbeat_executor,
+                account_deletion.release_job_run_lock,
+                'account-deletion:uid1',
+                'token',
+            )
+        else:
+            unlock.assert_not_called()
         assert all(args == ('account-deletion:uid1', 'token') for args in renewals)
         count = len(renewals)
         await asyncio.sleep(0.005)
@@ -3141,3 +3194,76 @@ def test_a_wipe_failing_at_the_play_records_step_names_it_in_failure_telemetry(m
     assert event == 'Account Deletion Wipe Failed'
     assert props['failed_operations'] == ['speech_profile_audio', 'play_billing_records']
     assert 'uid1' not in str(props)
+
+
+@pytest.mark.parametrize("hang", ["redis", "firestore"])
+def test_stuck_foreground_heartbeat_does_not_hold_the_wipe_or_start_billing(monkeypatch, hang):
+    from threading import Event
+    from time import monotonic
+
+    _stub_wipe_steps_after_billing(monkeypatch)
+    entered, release = Event(), Event()
+    billing = MagicMock()
+    monkeypatch.setattr(account_deletion, '_cancel_subscription_for_account_deletion', billing)
+    monkeypatch.setattr(account_deletion, '_HEARTBEAT_TIMEOUT', 0.5)
+
+    def stuck(*args):
+        entered.set()
+        return release.wait(10)
+
+    monkeypatch.setattr(account_deletion, 'renew_job_run_lock', stuck if hang == 'redis' else lambda *_: True)
+    if hang == 'firestore':
+        monkeypatch.setattr(account_deletion.users_db, 'heartbeat_user_deletion_wipe', stuck)
+    start = monotonic()
+    try:
+        result = account_deletion.background_wipe_user_data('uid1', erase_claim=('job', 'token'))
+        assert entered.is_set() and monotonic() - start < 5
+        assert result is not True
+        billing.assert_not_called()
+        account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize('failure', ['lock_lost', 'marker_refused', 'redis', 'firestore'])
+def test_periodic_exit_is_bounded_and_reports_only_step_and_time(monkeypatch, caplog, failure):
+    import asyncio
+    from threading import Event
+
+    async def scenario():
+        stop = asyncio.Event()
+        lost = Event()
+        attempt = account_deletion._WipeAttempt()
+        attempt.step = 'firestore_user_data'
+
+        async def run_blocking(pool, fn, *args):
+            if fn is account_deletion.renew_job_run_lock:
+                if failure == 'lock_lost':
+                    return False
+                if failure == 'redis':
+                    stop.set()
+                    await asyncio.Event().wait()
+                return True
+            assert fn is account_deletion.users_db.heartbeat_user_deletion_wipe
+            stop.set()
+            if failure == 'firestore':
+                await asyncio.Event().wait()
+            return False if failure == 'marker_refused' else None
+
+        monkeypatch.setattr(account_deletion, 'run_blocking', run_blocking)
+        monkeypatch.setattr(account_deletion, '_HEARTBEAT_TIMEOUT', 0.5)
+        await asyncio.wait_for(
+            account_deletion._renew_deletion_wipe_lease('secret-owner', 'secret-lock', stop, lost, False, attempt),
+            timeout=3,
+        )
+        if failure in ('redis', 'firestore'):
+            assert attempt.stop.is_set()
+            assert 'heartbeat failed' in caplog.text
+        else:
+            assert lost.is_set()
+            assert 'exit=' + failure in caplog.text
+        assert 'step=firestore_user_data elapsed_s=' in caplog.text
+        assert 'secret-' not in caplog.text
+
+    with caplog.at_level('INFO', logger=account_deletion.logger.name):
+        asyncio.run(scenario())

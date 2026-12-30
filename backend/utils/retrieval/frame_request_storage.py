@@ -12,6 +12,7 @@ import hashlib
 import os
 from typing import Any
 
+from database import account_wipe_budget
 from utils.other.storage import _get_storage_client, owner_storage_write_gate
 
 TEMPORARY_STORAGE_PREFIX = "temporary-"
@@ -92,6 +93,7 @@ def copy_frame_request_pixels_to_permanent(uid: str, temporary_storage_id: str, 
 def delete_frame_request_pixels_for_user(uid: str, storage_ids: list[str]) -> int:
     deleted = 0
     for storage_id in storage_ids:
+        account_wipe_budget.before_file('frame_objects', deleted)
         delete_frame_request_pixels(uid, storage_id)
         deleted += 1
     return deleted
@@ -117,9 +119,10 @@ def delete_all_frame_request_pixels_for_user(uid: str) -> int:
             continue
         bucket = _bucket(permanent=permanent)
         prefix = f'frame-requests/{uid}/'
-        blobs = list(bucket.list_blobs(prefix=prefix))
-        for blob in blobs:
+        for blob in bucket.list_blobs(prefix=prefix):
+            account_wipe_budget.before_file('frame_orphans', deleted)
             blob.delete()
+            account_wipe_budget.note_deletion()
             deleted += 1
         remaining = list(bucket.list_blobs(prefix=prefix))
         if remaining:

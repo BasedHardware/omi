@@ -75,7 +75,7 @@ from database.redis_db import (
     delete_cached_signed_url,
 )
 from database.legal_holds import delegated_audio_prefixes, external_write_fence, destructive_operation_gate
-from database import audio_purge, kept_originals, legal_holds, live_privacy_lease
+from database import account_wipe_budget, audio_purge, kept_originals, legal_holds, live_privacy_lease
 from utils.other import audio_packs
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
 from utils import encryption
@@ -637,7 +637,9 @@ def delete_all_conversation_recordings(uid: str) -> int:
     blobs = bucket.list_blobs(prefix=f"{uid}/")
     deleted = 0
     for blob in blobs:
+        account_wipe_budget.before_file('conversation_recordings', deleted)
         blob.delete()
+        account_wipe_budget.note_deletion()
         deleted += 1
     # Concrete GCS has strong list consistency. Lightweight custom fakes also
     # support this proof; only the legacy MagicMock fixture is exempt because

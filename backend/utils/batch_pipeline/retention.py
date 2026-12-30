@@ -29,7 +29,7 @@ from config.batch_language_recovery import language_guarded, words_repair_eligib
 from config.firestore_read_levers import lever_enabled
 from config.policy import RecoveryPolicy
 from config.record_wal_storage import canonical_archive_buckets
-from database import rpc_deadline
+from database import account_wipe_budget, rpc_deadline
 from database import batch_pipeline_privacy_queries as queries
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed, privacy_owner_key
 from database.batch_privacy_attempt import current_attempt
@@ -1462,9 +1462,11 @@ def _sweep_owner_prefix(uid: str, namespace: str, root: str, storage_client: Any
     client: Any = storage_client if storage_client is not None else create_storage_client()
     bucket = client.bucket(bucket_name)
     prefix = f'batch-pipeline/{namespace}/{root}/{privacy_owner_key(uid)}/'
-    for blob in bucket.list_blobs(prefix=prefix, versions=True):
+    for count, blob in enumerate(bucket.list_blobs(prefix=prefix, versions=True)):
+        account_wipe_budget.before_file('batch_objects', count)
         try:
             blob.delete(if_generation_match=int(blob.generation))
+            account_wipe_budget.note_deletion()
         except NotFound:
             pass
     if list(bucket.list_blobs(prefix=prefix, versions=True, max_results=1)):

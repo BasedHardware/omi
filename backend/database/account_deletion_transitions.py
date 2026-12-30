@@ -47,17 +47,27 @@ def read_agent_vm_migration_journals(uid: str) -> list[dict[str, Any]]:
 
 
 @transactional
-def mark_wipe_completed(transaction, doc_ref, *, operation_id: str) -> bool:
+def mark_wipe_completed(transaction, doc_ref, *, operation_id: str, firestore_client=None) -> bool:
+    from database.account_wipe_budget import matches_delivery
+    from database.batch_pipeline_purge import owner_jobs_remain
+    from database.legal_holds import assert_legal_hold_inactive_transaction
+
+    client = firestore_client if firestore_client is not None else transaction._client
     snapshot = doc_ref.get(transaction=transaction)
     data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    if not snapshot.exists or not matches_delivery(data) or data.get('wipe_status') == 'cancelled':
+        return False
+    assert_legal_hold_inactive_transaction(transaction, client, uid=doc_ref.id)
     erase_armed = data.get('go_queue_erase_armed_at') is not None
     erase_verified = isinstance(data.get('go_queue_erase_receipt_at'), datetime) and isinstance(
         data.get('go_queue_erase_wipe_started_at'), datetime
     )
+    # A late row after the subtree sweep must block the terminal marker in the same transaction.
     if (
         data.get('late_agent_vm_cleanup')
         or data.get('pending_chat_provider_files')
         or (erase_armed and not erase_verified)
+        or owner_jobs_remain(client, doc_ref.id, transaction=transaction)
     ):
         write_account_authority(
             transaction,

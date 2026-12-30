@@ -1,8 +1,9 @@
 import asyncio
 from contextvars import copy_context
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import threading
 import types
 from unittest.mock import AsyncMock, ANY, MagicMock, patch
 
@@ -22,11 +23,15 @@ from utils import byok, subscription as subscription_utils
 class _FakeRequest:
     def __init__(self, payload):
         self._payload = payload
+        self.state = types.SimpleNamespace()
 
     async def json(self):
         if isinstance(self._payload, Exception):
             raise self._payload
         return self._payload
+
+    async def receive(self):
+        await asyncio.Event().wait()
 
 
 def _task_auth(retry_count=0):
@@ -165,7 +170,7 @@ def test_run_account_deletion_wipe_retries_failed_wipe(monkeypatch, setting, arm
     protected = setting == 'true' or armed
     calls = []
 
-    async def run_wipe(*args):
+    async def run_wipe(*args, deadline, delivery_job_id, receive, request_timer):
         calls.append((users_router.run_deletion_wipe_with_lease, args))
         return False
 
@@ -176,7 +181,7 @@ def test_run_account_deletion_wipe_retries_failed_wipe(monkeypatch, setting, arm
         if fn is users_router.try_acquire_job_run_lock:
             return 'lock-token'
         if fn is users_router.claim_deletion_wipe_for_task:
-            assert kwargs == ({'expected_job_id': 'job-1'} if protected else {})
+            assert kwargs == {'expected_job_id': 'job-1', 'protected': protected}
             return 'claimed'
         if fn is users_router.release_job_run_lock:
             return None
@@ -208,7 +213,7 @@ def test_run_account_deletion_wipe_consumes_final_failed_attempt(monkeypatch):
     monkeypatch.setenv('GO_QUEUE_ERASE_REQUIRED', 'false')
     background_args = []
 
-    async def run_wipe(*args):
+    async def run_wipe(*args, deadline, delivery_job_id, receive, request_timer):
         background_args.append(args)
         return False
 
@@ -359,7 +364,7 @@ def test_persisted_wipe_recovers_after_enqueue_crash_and_handler_runs_once(monke
     assert reconcile() == {'requeued': 1, 'skipped': 0}
     assert state['enqueue_attempts'] == 2
 
-    async def run_wipe(*args):
+    async def run_wipe(*args, deadline, delivery_job_id, receive, request_timer):
         state['wipe_runs'] += 1
         state['status'] = 'completed'
         return True
@@ -419,7 +424,7 @@ def test_run_account_deletion_wipe_drops_non_actionable_job(monkeypatch):
 def test_run_account_deletion_wipe_preserves_lock_on_cancel(monkeypatch):
     released = []
 
-    async def run_wipe(*args):
+    async def run_wipe(*args, deadline, delivery_job_id, receive, request_timer):
         raise asyncio.CancelledError()
 
     async def run_blocking(_executor, fn, *args, **kwargs):
@@ -1447,3 +1452,224 @@ def test_subscription_http_serves_the_cancel_flag_only_while_a_paid_cancellation
         response = client.get('/v1/users/me/subscription', headers={'X-App-Platform': 'web', 'X-App-Version': '0.1.0'})
     assert response.status_code == 200
     assert response.json()['subscription']['cancel_at_period_end'] is (paid or kill_switch)
+
+
+def test_wipe_yields_in_minute_25_unlocks_and_next_delivery_finishes(monkeypatch, caplog):
+    asyncio.run(_exercise_wipe_redelivery(monkeypatch, caplog, cancel_during_commit=False))
+
+
+@pytest.mark.parametrize('disconnect', [False, True], ids=['cancel-task', 'asgi-disconnect'])
+def test_wipe_cancelled_mid_commit_keeps_lock_until_drain_and_next_delivery_finishes(monkeypatch, caplog, disconnect):
+    asyncio.run(_exercise_wipe_redelivery(monkeypatch, caplog, cancel_during_commit=True, disconnect=disconnect))
+
+
+def test_wipe_last_attempt_reschedules_before_ack_even_when_commit_outlives_reserve(monkeypatch, caplog):
+    asyncio.run(_exercise_wipe_redelivery(monkeypatch, caplog, cancel_during_commit=True, timeout=True))
+
+
+async def _exercise_wipe_redelivery(monkeypatch, caplog, *, cancel_during_commit, disconnect=False, timeout=False):
+    """Real handler, worker, renewal loop, task claim and recursive page deletion."""
+    from database import _client, users
+    from services.users import account_deletion as wipe
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from tests.unit.test_delete_collection_recursive import _FakeFirestore, _FakeBatch
+
+    owner, other = 'synthetic-owner', 'other'
+    marker = ('account_deletions', owner)
+    db = StrictFirestore({marker: {'wipe_status': 'pending', 'wipe_job_id': 'job-1'}}, require_begun=True)
+    paths = {f'users/{owner}/items/{i}' for i in range(3)}
+    other_path = f'users/{other}/items/0'
+    store = _FakeFirestore(paths | {other_path})
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    committing = asyncio.Event()
+    finish_commit = threading.Event()
+    released = asyncio.Event()
+    broken = asyncio.Event()
+    observed = asyncio.Event()
+    dispatched = asyncio.Event()
+    lock_key = f'account-deletion:{owner}'
+    lock = {}
+    releases = []
+    start = 1000.0
+    now = [start]
+    clock = types.SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr(wipe, 'time', clock)
+    monkeypatch.setattr(users_router, 'monotonic', clock.monotonic)
+    monkeypatch.setattr(users_router.rpc_deadline, 'now', clock.monotonic)
+    monkeypatch.setattr(users_router, 'go_queue_erase_required', lambda: False)
+    monkeypatch.setattr(wipe, 'go_queue_erase_required', lambda: False)
+    monkeypatch.setattr(users_router, 'resolve_deletion_wipe_job_id', lambda job: {'outcome': 'resolved', 'uid': owner})
+
+    def acquire(key):
+        assert key == lock_key
+        if key in lock:
+            return None
+        lock[key] = f'token-{len(releases) + 1}'
+        return lock[key]
+
+    def release(key, token):
+        releases.append((key, token, len(store.commits), db.rows[marker]['wipe_status']))
+        if lock.get(key) == token:
+            del lock[key]
+            loop.call_soon_threadsafe(released.set)
+
+    monkeypatch.setattr(users_router, 'try_acquire_job_run_lock', acquire)
+    monkeypatch.setattr(users_router, 'release_job_run_lock', release)
+    monkeypatch.setattr(wipe, 'release_job_run_lock', release)
+    monkeypatch.setattr(wipe, 'renew_job_run_lock', lambda key, token: lock.get(key) == token)
+    monkeypatch.setattr(users, 'write_account_authority', lambda tx, ref, data, **kw: tx.update(ref, data))
+    monkeypatch.setattr(
+        users_router,
+        'claim_deletion_wipe_for_task',
+        lambda uid, **kwargs: users._claim_deletion_wipe_task_txn(
+            db.transaction(), db.document('/'.join(marker)), timedelta(minutes=45), operation_id='test', **kwargs
+        ),
+    )
+    monkeypatch.setattr(users, 'account_deletion_firestore_client', lambda: db)
+
+    timers = []
+    if timeout:
+
+        async def capture_timer(*args, **kwargs):
+            timers.append(kwargs['request_timer'])
+            return await wipe.run_deletion_wipe_with_lease(*args, **kwargs)
+
+        monkeypatch.setattr(users_router, 'run_deletion_wipe_with_lease', capture_timer)
+
+    def dispatch(uid, job, *, after_drain=False):
+        assert uid == owner and job == 'job-1'
+        if timeout:
+            assert after_drain and lock == {lock_key: 'token-1'}
+            assert db.rows[marker]['wipe_status'] == 'running'
+        else:
+            assert not lock and not after_drain
+            assert db.rows[marker]['wipe_status'] == 'retrying'
+        loop.call_soon_threadsafe(dispatched.set)
+
+    enqueue = MagicMock(side_effect=dispatch)
+    monkeypatch.setattr(users_router, 'enqueue_deletion_wipe', enqueue)
+    monkeypatch.setattr(wipe, 'enqueue_deletion_wipe', enqueue)
+    for name in ('running', 'failed', 'completed'):
+        monkeypatch.setattr(
+            users, 'mark_user_deletion_wipe_' + name, lambda uid, name=name: db.rows[marker].update(wipe_status=name)
+        )
+    monkeypatch.setattr(users, 'heartbeat_user_deletion_wipe', lambda uid: None)
+    monkeypatch.setattr(users, 'mark_user_deletion_auth_deleted', MagicMock())
+    for step in (
+        'acquire_destructive_operation',
+        'finish_destructive_operation',
+        '_cancel_subscription_for_account_deletion',
+        'delete_agent_vm_for_account',
+        'MessagingStore',
+        'delete_account_credentials',
+        'delete_user_caller_ids',
+        'purge_owner_lake_content',
+        'purge_user_conversation_index',
+        '_delete_memory_maintenance_registry',
+        'destroy_owner_lake_keys',
+        '_emit_deletion_telemetry',
+    ):
+        monkeypatch.setattr(wipe, step, MagicMock())
+    monkeypatch.setattr(wipe, 'resolve_preserved_plugin_app_ids_for_account', lambda *a, **k: frozenset())
+    monkeypatch.setattr(wipe, 'purge_derived_user_data', lambda *a, **k: {})
+    monkeypatch.setattr(wipe.directory_routing, 'directory_configured', lambda: False)
+    monkeypatch.setattr(wipe.auth, 'delete_account', MagicMock())
+    monkeypatch.setattr(wipe.play_publisher, 'purge_account_records', MagicMock())
+    monkeypatch.setattr(wipe.account_deletion_recheck, 'run_t0_check', MagicMock())
+    commit = _FakeBatch.commit
+
+    def commit_page(batch):
+        assert threading.get_ident() != loop_thread
+        if cancel_during_commit and not store.commits:
+            loop.call_soon_threadsafe(committing.set)
+            finish_commit.wait()
+        commit(batch)
+        if not cancel_during_commit and len(store.commits) == 1:
+            now[0] = start + 1441  # The first page finished in minute 25.
+
+    monkeypatch.setattr(_FakeBatch, 'commit', commit_page)
+
+    def delete_rows(uid, *, check_budget, preserved_plugin_app_ids):
+        assert uid == owner and db.rows[marker]['wipe_status'] == 'running'
+        assert lock == {lock_key: f'token-{len(releases) + 1}'}
+        _client.delete_collection_recursive(
+            store.collection('users').document(uid).collection('items'),
+            client=store,
+            batch_size=2,
+            check_budget=check_budget,
+        )
+        return {'status': 'ok'}
+
+    monkeypatch.setattr(users, 'delete_user_data', delete_rows)
+
+    async def receive():
+        await broken.wait()
+        observed.set()
+        return {'type': 'http.disconnect'}
+
+    async def deliver(*, first_request=False):
+        request = _FakeRequest({'job_id': 'job-1'})
+        if first_request and disconnect:
+            request.receive = receive
+        request.state.omi_request_started_monotonic = now[0]
+        request.state.omi_request_deadline_monotonic = now[0] + 3000  # Longer than the upstream limit.
+        return await users_router.run_account_deletion_wipe(request, task_authentication=_task_auth(retry_count=99))
+
+    with caplog.at_level('INFO', logger=wipe.logger.name):
+        if cancel_during_commit:
+            # Only the events order the race. Bound the wait if a regression strands the worker.
+            async with asyncio.timeout(10):
+                request_task = asyncio.create_task(deliver(first_request=True))
+                try:
+                    await committing.wait()
+                    if timeout:
+                        now[0] = start + 1470
+                        timers[0].reschedule(loop.time())
+                        response = await request_task
+                        assert response.status_code == 200 and json.loads(response.body) == {'status': 'continue'}
+                        enqueue.assert_called_once_with(owner, 'job-1', after_drain=True)
+                    elif disconnect:
+                        broken.set()
+                        await observed.wait()
+                    else:
+                        request_task.cancel()
+                        with pytest.raises(asyncio.CancelledError):
+                            await request_task
+                    duplicate = await deliver()
+                    assert duplicate.status_code == 409 and json.loads(duplicate.body) == {'status': 'locked'}
+                    assert lock == {lock_key: 'token-1'} and not releases
+                    assert db.rows[marker]['wipe_status'] == 'running'
+                    assert not store.commits and store.existing_docs == paths | {other_path}
+                    assert wipe.acquire_destructive_operation.call_count == 1
+                finally:
+                    finish_commit.set()
+                await released.wait()
+                await dispatched.wait()
+                if disconnect:
+                    assert json.loads((await request_task).body) == {'status': 'continue'}
+                assert enqueue.call_count == 1
+        else:
+            first = await deliver()
+            assert first.status_code == 200 and json.loads(first.body) == {'status': 'continue'}
+            users_router.enqueue_deletion_wipe.assert_called_once_with(owner, 'job-1')
+            assert 'step=firestore_user_data' in caplog.text and owner not in caplog.text
+
+        assert releases == [(lock_key, 'token-1', 1, 'retrying')]
+        assert not lock and db.rows[marker]['wipe_status'] == 'retrying'
+        assert db.rows[marker]['wipe_job_id'] == 'job-1'
+        assert db.rows[marker]['wipe_no_progress'] == 0
+        assert not db.rows[marker].get('wipe_attempts')
+        assert store.list_calls == [(f'users/{owner}/items', 2)]
+        assert len(store.deleted_paths) == 2 and store.existing_docs == {f'users/{owner}/items/2', other_path}
+        wipe.account_deletion_recheck.run_t0_check.assert_not_called()
+        second = await deliver()
+    assert second.status_code == 200 and json.loads(second.body) == {'status': 'done'}
+    assert releases == [(lock_key, 'token-1', 1, 'retrying'), (lock_key, 'token-2', 2, 'completed')]
+    assert not lock and db.rows[marker]['wipe_status'] == 'completed'
+    assert store.existing_docs == {other_path}
+    assert len(store.deleted_paths) == 3 and set(store.deleted_paths) == paths
+    assert wipe.acquire_destructive_operation.call_count == 2
+    assert enqueue.call_count == 1
+    assert wipe._cancel_subscription_for_account_deletion.call_count == 2
+    wipe.account_deletion_recheck.run_t0_check.assert_called_once_with(owner)

@@ -257,10 +257,11 @@ def _observe_claim_transitions(monkeypatch, fake_firestore, test_uid: str) -> li
     production_claim = users_router.claim_deletion_wipe_for_task
     claimed_markers: list[dict[str, Any]] = []
 
-    def observe_claim(uid: str, *, expected_job_id: str | None = None) -> str:
+    def observe_claim(uid: str, *, expected_job_id: str, protected: bool) -> str:
         assert uid == test_uid
-        assert expected_job_id is None
-        outcome = production_claim(uid)
+        assert expected_job_id == _read_marker(fake_firestore, uid)["wipe_job_id"]
+        assert not protected
+        outcome = production_claim(uid, expected_job_id=expected_job_id, protected=protected)
         if outcome == "claimed":
             claimed_markers.append(_read_marker(fake_firestore, uid))
         return outcome
@@ -402,6 +403,38 @@ def test_account_deletion_cloud_task_retries_required_purge_failure_without_losi
     assert redelivery.json() == {"status": "dropped", "reason": "completed"}
     assert len(claimed_markers) == 2
     assert storage_purge.call_args_list == [call(test_uid, before_page=ANY)] * 2
+
+
+def test_hold_after_partial_wipe_blocks_the_next_delivery(
+    client, fake_firestore, monkeypatch, account_deletion_identity, cloud_tasks_client
+):
+    from database import legal_holds
+    from services.users import account_deletion
+
+    uid, headers = account_deletion_identity
+    _configure_durable_account_deletion(monkeypatch)
+    _stub_external_deletion_boundaries(monkeypatch)
+    _seed_deletable_user(fake_firestore, uid)
+    admitted = client.request("DELETE", "/v1/users/delete-account", headers=headers, json={"erase_now": True})
+    assert admitted.status_code == 200
+    payload = _assert_enqueued_task_schema(cloud_tasks_client, _read_marker(fake_firestore, uid)["wipe_job_id"])
+    route = "/v1/users/account-deletion-wipes/run"
+    pending = fake_firestore.document(f"users/{uid}/items/pending")
+    pending.set({"ready": True})
+    purge = Mock(side_effect=account_deletion._ContinueWipe())
+    monkeypatch.setattr(account_deletion.users_db, 'delete_user_data', purge)
+    first = client.post(route, json=payload, headers=_worker_headers(0))
+    assert first.status_code == 200 and first.json() == {"status": "continue"}
+    assert _read_marker(fake_firestore, uid)["wipe_status"] == "retrying"
+    assert not _read_marker(fake_firestore, uid).get("wipe_attempts")
+    assert len(cloud_tasks_client.create_calls) == 2
+    assert json.loads(cloud_tasks_client.create_calls[-1][1].http_request.body) == payload
+    legal_holds.place_legal_hold(uid, issuer="admin", firestore_client=fake_firestore)
+    second = client.post(route, json=payload, headers=_worker_headers(1))
+    assert second.status_code == 200 and second.json() == {"status": "blocked_legal_hold"}
+    assert _read_marker(fake_firestore, uid)["wipe_blocked_class"] == "LegalHoldActive"
+    purge.assert_called_once()
+    assert pending.get().exists
 
 
 def test_legal_hold_parks_one_dispatch_and_releases_the_same_wipe(
@@ -856,7 +889,7 @@ def test_synthetic_speaker_evidence_verification(
     uid, auth_headers = account_deletion_identity
     _configure_durable_account_deletion(monkeypatch)
     _stub_external_deletion_boundaries(monkeypatch)
-    monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda _uid: None)
+    monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda _uid, *, check_budget: None)
     monkeypatch.setattr(account_deletion, '_emit_deletion_telemetry', lambda *a: None)
     monkeypatch.setattr(processing, '_roster', lambda *_: [])
     # Force one transient provider failure on the exact task before the real sweep.

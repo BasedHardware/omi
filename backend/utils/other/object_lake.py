@@ -27,7 +27,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from config import object_lake as config
-from database import rpc_deadline
+from database import account_wipe_budget, rpc_deadline
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from utils.other import space_keys
 from utils.other.local_storage import create_storage_client
@@ -785,8 +785,10 @@ def _purge_prefix(prefix: str) -> int:
         bucket = _lake_bucket()
         count = 0
         for blob in bucket.list_blobs(prefix=prefix):
+            account_wipe_budget.before_file('lake_objects', count)
             try:
                 blob.delete()
+                account_wipe_budget.note_deletion()
                 count += 1
             except NotFound:
                 pass
@@ -828,14 +830,17 @@ def delete_space_upload_candidates(space_id: str, *, firestore_client=None) -> i
 
         count = 0
         for snapshot in query.stream():
+            account_wipe_budget.before_file('lake_candidates', count)
             row = snapshot.to_dict() or {}
             _fence_candidate_attempts(row)
             _delete_candidate_object(row)
-            count += erase(client.transaction(), collection.document(snapshot.id), row)
+            if erase(client.transaction(), collection.document(snapshot.id), row):
+                account_wipe_budget.note_deletion()
+                count += 1
         if next(iter(query.limit(1).stream()), None) is not None:
             raise LakeFetchError('Lake upload candidates remain after purge')
         return count
-    except ObjectLakeError:
+    except (ObjectLakeError, account_wipe_budget.ContinueWipe):
         raise
     except Exception:
         raise LakeFetchError('Lake upload candidate purge unavailable') from None

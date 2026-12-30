@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import pytest
 
@@ -65,7 +65,7 @@ class _Query:
     def limit(self, _n):
         return self
 
-    def stream(self):
+    def stream(self, *, transaction=None):
         results = []
         for path, data in sorted(self._store.docs.items()):
             if len(path) == 2 and path[0] == self._collection_name:
@@ -256,7 +256,10 @@ def _load_account_deletion_service(*, holdback_store: _FakeFirestore | None = No
     else:
         holdback_mod = account_deletion_plugin_holdback_stub()
 
+    from database import account_wipe_budget
+
     fakes = {
+        'database.account_wipe_budget': account_wipe_budget,
         'database': _pkg('database'),
         'database.directory': _pkg('database.directory'),
         'database.directory.wipe': AutoMockModule('database.directory.wipe'),
@@ -492,20 +495,25 @@ def test_background_wipe_unconditionally_forwards_preserved_ids_to_delete_user_d
 
     assert service.background_wipe_user_data(UID) is True
 
-    service.users_db.delete_user_data.assert_called_once_with(UID, preserved_plugin_app_ids=expected)
+    service.users_db.delete_user_data.assert_called_once_with(UID, preserved_plugin_app_ids=expected, check_budget=ANY)
+    assert callable(service.users_db.delete_user_data.call_args.kwargs['check_budget'])
 
 
 def test_users_db_delete_user_data_forwards_preserved_plugin_app_ids(monkeypatch):
     seen = {}
 
-    def fake_purge(uid, client, delete_collection, *, preserved_plugin_app_ids=None):
+    budget = MagicMock()
+
+    def fake_purge(uid, client, delete_collection, *, preserved_plugin_app_ids=None, check_budget=None):
+        assert check_budget is budget
+        assert delete_collection.keywords['check_budget'] is budget
         seen['args'] = (uid, preserved_plugin_app_ids)
         return {'status': 'ok'}
 
     monkeypatch.setattr(users_db, 'account_authority_writer_enabled', lambda: False)
     monkeypatch.setattr(user_data_deletion, 'purge_user_subtree', fake_purge)
 
-    result = users_db.delete_user_data(UID, preserved_plugin_app_ids=frozenset({'app-preserved'}))
+    result = users_db.delete_user_data(UID, preserved_plugin_app_ids=frozenset({'app-preserved'}), check_budget=budget)
     assert result == {'status': 'ok'}
     assert seen['args'] == (UID, frozenset({'app-preserved'}))
 
@@ -772,6 +780,11 @@ def test_mark_wipe_completed_preserves_plugin_holdback_field(monkeypatch):
         doc_ref.set(data, merge=bool(merge))
 
     monkeypatch.setattr(account_deletion_transitions, 'write_account_authority', fake_write)
-    assert account_deletion_transitions.mark_wipe_completed.to_wrap(None, marker_ref, operation_id='op-1') is True
+    assert (
+        account_deletion_transitions.mark_wipe_completed.to_wrap(
+            None, marker_ref, operation_id='op-1', firestore_client=store
+        )
+        is True
+    )
     assert store.docs[('account_deletions', UID)]['wipe_status'] == 'completed'
     assert store.docs[('account_deletions', UID)][PRESERVE_PLUGIN_APP_IDS_FIELD] == ['app-preserved']

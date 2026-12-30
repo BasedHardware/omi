@@ -177,11 +177,11 @@ EXCEPTIONS: dict[str, SelectorException] = {
         '9fc580b03284056aecaa43e5ed36a54023902c0fc5177260cf6eabe3d46c589b',
     ),
     'database.batch_pipeline_privacy_queries.predecessor_documents': _legacy(
-        'Keyed predecessor existence check by unique next segment',
-        1,
+        'One predecessor per next segment, up to twenty keys and one extra row to detect a fork',
+        21,
         'per erasure or recovery link repair',
         'Use an explicit predecessor pointer on the scoped row',
-        '836c8042c4375b7c745bca10f5ad0d7a97d9ab47e350e0e567975625b0e022da',
+        'a46a7bd2f01076fa2cc11f1fc11c322ad93e570a77279ddabef0e42797f50db2',
     ),
     'database.batch_pipeline_projection_release.assignment_held_page_ids': _legacy(
         'Legacy held assignment without indexed recheck deadline',

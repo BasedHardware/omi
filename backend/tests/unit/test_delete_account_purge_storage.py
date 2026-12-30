@@ -13,7 +13,7 @@ testing/import_isolation.load_module_fresh.
 
 import os
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import pytest
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
@@ -35,7 +35,10 @@ def _pkg(name: str) -> AutoMockModule:
 @pytest.fixture(scope="module")
 def users_service():
     """Load a fresh services.users.account_deletion against stubbed database/utils namespaces."""
+    from database import account_wipe_budget
+
     fakes = {
+        'database.account_wipe_budget': account_wipe_budget,
         "database": _pkg("database"),
         "database.directory": _pkg("database.directory"),
         "database.directory.wipe": AutoMockModule("database.directory.wipe"),
@@ -160,7 +163,7 @@ def test_purge_runs_all_backends_before_firestore_wipe(users_service):
     m["delete_screen_activity_vectors"].assert_called_once_with("uid1", ["s1"], bypass_kill_switch=True)
     # GCS + Firestore
     m["delete_all_conversation_recordings"].assert_called_once_with("uid1")
-    m["delete_user_data"].assert_called_once_with("uid1", preserved_plugin_app_ids=frozenset())
+    m["delete_user_data"].assert_called_once_with("uid1", preserved_plugin_app_ids=frozenset(), check_budget=ANY)
     m['purge_user_conversation_index'].assert_called_once_with('uid1')
     m['cancel_subscription_for_account_deletion'].assert_called_once_with('uid1')
 
@@ -187,7 +190,7 @@ def test_typesense_failure_keeps_wipe_incomplete_and_retryable(users_service):
         _stop(patchers)
 
     assert result is False
-    m['delete_user_data'].assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset())
+    m['delete_user_data'].assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset(), check_budget=ANY)
     users_service.users_db.mark_user_deletion_wipe_completed.assert_not_called()
     users_service.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
 

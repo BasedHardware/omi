@@ -4,6 +4,7 @@ from google.cloud.exceptions import NotFound
 from google.api_core.retry import Retry
 
 from config.record_wal_storage import canonical_archive_buckets
+from database import account_wipe_budget
 from utils.other.local_storage import create_storage_client
 
 
@@ -48,7 +49,9 @@ def purge_record_wal_owner(uid: str, conversation_id: str | None = None) -> None
 
 def purge_wal_prefix(bucket, prefix: str) -> None:
     listing_retry = Retry(deadline=10)
-    for blob in bucket.list_blobs(prefix=prefix, versions=True, timeout=10, retry=listing_retry):
+    blobs = bucket.list_blobs(prefix=prefix, versions=True, timeout=10, retry=listing_retry)
+    for count, blob in enumerate(blobs):
+        account_wipe_budget.before_file('record_wal', count)
         generation = int(blob.generation or 0)
         if generation <= 0:
             raise ValueError('WAL erasure requires an immutable generation')
@@ -57,6 +60,7 @@ def purge_wal_prefix(bucket, prefix: str) -> None:
             options['if_metageneration_match'] = int(metadata_generation)
         try:
             blob.delete(**options)
+            account_wipe_budget.note_deletion()
         except NotFound:
             pass
     if list(bucket.list_blobs(prefix=prefix, versions=True, max_results=1, timeout=10, retry=listing_retry)):

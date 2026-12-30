@@ -3563,3 +3563,148 @@ def test_developer_delete_arms_deferred_batch_purge_job_on_emulator(monkeypatch,
     assert not blob.exists()
     assert not _exists(plane, 'users', plane.uid, 'conversations', target_id)
     assert purge_jobs.job_ref(plane.client, plane.uid, target_id).get().exists
+
+
+@pytest.mark.parametrize('interleave', [False, True], ids=['concurrent', 'yield-hold-resume'])
+def test_concurrent_whole_owner_groups_retry_on_one_scheduler_shard(plane, monkeypatch, interleave):
+    from google.api_core.exceptions import Aborted
+    from database import legal_holds
+    from database.account_wipe_budget import ContinueWipe
+    from config.batch_pipeline import scheduler_control_key
+    from database import batch_pipeline_purge as purge, batch_pipeline_privacy as privacy
+
+    client = plane.client
+    ns = purge.NAMESPACES[0]
+    monkeypatch.setattr(privacy, 'push_owner_privacy', lambda *args: None)
+    monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *args: None)
+    monkeypatch.setattr(purge, 'mirror_refresh', lambda *args: None)
+    shard = scheduler_control_key(plane.key)
+    owners = [plane.uid]
+    for i in range(10000):
+        candidate = f'synthetic-neighbor-{i}'
+        if scheduler_control_key(purge.privacy_owner_key(candidate)) == shard:
+            owners.append(candidate)
+            if len(owners) == 3:
+                break
+    assert len(owners) == 3
+    keys = [purge.privacy_owner_key(uid) for uid in owners]
+    queues = [f'0_{key}' for key in keys]
+    control = client.collection(ns + '_control').document(shard)
+    jobs = client.collection(ns + '_jobs')
+    queue = client.collection(ns + '_queues')
+    results = client.collection(ns + '_results')
+    batch = client.batch()
+    batch.set(control, {'rings': {'0': queues}, 'unrelated': True})
+    size = purge.OWNER_JOB_GROUP + 3
+    for n, uid in enumerate(owners):
+        batch.set(queue.document(queues[n]), {'head': f'{n}-0', 'tail': f'{n}-{size - 1}'})
+        for i in range(size):
+            segment = f'{n}-{i}'
+            row = {'owner_key': keys[n], 'owner_id': uid, 'segment_id': segment}
+            batch.set(
+                jobs.document(segment),
+                {**row, 'state': 'ready', 'priority': 0, 'next': f'{n}-{i + 1}' if i + 1 < size else ''},
+            )
+            batch.set(results.document(segment), row)
+    batch.commit()
+    for uid in owners[:2]:
+        client.collection('account_deletions').document(uid).set({'wipe_status': 'running', 'wipe_job_id': 'job'})
+        legal_holds.acquire_destructive_operation(
+            uid, kind='account_deletion', token='account-deletion:' + uid, firestore_client=client
+        )
+
+    # Rendezvous before the shared read, while the two transactions still
+    # hold disjoint locks. Force one contention failure even on a serial emulator.
+    initial = threading.Barrier(2, timeout=20)
+    first = set()
+    transactions = []
+    lock = threading.Lock()
+    predecessors = purge.queries.predecessor_documents
+
+    def collide(db, namespace, targets, tx):
+        owner = targets[0].split('-')[0]
+        with lock:
+            fresh = owner not in first
+            first.add(owner)
+            if owner == '0':
+                transactions.append(tx)
+        if fresh:
+            initial.wait()
+            if owner == '0':
+                raise Aborted('contention')
+        return predecessors(db, namespace, targets, tx)
+
+    paused = False
+
+    def budget():
+        if paused:
+            raise ContinueWipe()
+
+    def sweep(uid):
+        return purge.purge_batch_owner(
+            uid, namespaces=(ns,), firestore_client=client, delete_uri=lambda *args: None, check_budget=budget
+        )
+
+    if interleave:
+
+        def pause_after_commit(namespace, touched):
+            nonlocal paused
+            paused = any(table == 'jobs' for table, _ in touched)
+
+        monkeypatch.setattr(purge, 'mirror_refresh', pause_after_commit)
+        with pytest.raises(ContinueWipe):
+            sweep(owners[0])
+        remaining = {s.id for s in jobs.stream() if s.id.startswith('0-')}
+        assert len(remaining) == size - purge.OWNER_JOB_GROUP
+        with pytest.raises(RuntimeError, match='owner jobs remain'):
+            purge.assert_owner_queue_empty(client, owners[0], (ns,))
+        paused = False
+        monkeypatch.setattr(purge, 'mirror_refresh', lambda *args: None)
+        gate = dict(kind='account_deletion', token='account-deletion:' + owners[0], firestore_client=client)
+        legal_holds.finish_destructive_operation(owners[0], outcome='failed', **gate)
+        marker = client.collection('account_deletions').document(owners[0])
+        marker.update({'wipe_status': 'retrying'})
+        legal_holds.place_legal_hold(owners[0], issuer='admin', firestore_client=client)
+        with pytest.raises(legal_holds.LegalHoldActive):
+            sweep(owners[0])
+        assert sweep(owners[1]) == size
+        for table in (jobs, results):
+            assert {s.id for s in table.stream() if s.id.startswith('0-')} == remaining
+        legal_holds.place_legal_hold(owners[0], issuer='admin', active=False, firestore_client=client)
+        legal_holds.acquire_destructive_operation(owners[0], **gate)
+        marker.update({'wipe_status': 'running'})
+        assert sweep(owners[0]) == len(remaining)
+    else:
+        monkeypatch.setattr(purge.queries, 'predecessor_documents', collide)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert list(pool.map(sweep, owners[:2])) == [size, size]
+        assert len(transactions) >= 3 and transactions[0] is not transactions[1]
+    assert control.get().to_dict() == {'rings': {'0': [queues[2]]}, 'unrelated': True}
+    assert [s.id for s in queue.stream()] == [queues[2]]
+    for table in (jobs, results):
+        assert {s.id for s in table.stream()} == {f'2-{i}' for i in range(size)}
+    for key in keys[:2]:
+        fence = client.collection(purge.PRIVACY_COLLECTION).document(key).get().to_dict()
+        assert fence['blocked'] and not fence['purging']
+
+
+def test_terminal_marker_refuses_a_late_queue_row_and_a_new_hold(plane):
+    from database import account_deletion_transitions as transitions, batch_pipeline_purge as purge, legal_holds
+
+    client, uid = plane.client, plane.uid
+    marker = client.collection('account_deletions').document(uid)
+    marker.set({'wipe_status': 'running', 'wipe_job_id': 'job'})
+    purge.assert_owner_queue_empty(client, uid)
+    late = client.collection('batch_pipeline_prod_jobs').document('late')
+    late.set({'owner_key': plane.key, 'owner_id': uid})
+    assert not transitions.mark_wipe_completed(client.transaction(), marker, operation_id='late')
+    assert marker.get().get('wipe_status') == 'failed' and late.get().exists
+    late.delete()
+    legal_holds.place_legal_hold(uid, issuer='admin', firestore_client=client)
+    with pytest.raises(legal_holds.LegalHoldActive):
+        transitions.mark_wipe_completed(client.transaction(), marker, operation_id='held')
+    assert marker.get().get('wipe_status') == 'failed'
+    legal_holds.place_legal_hold(uid, issuer='admin', active=False, firestore_client=client)
+    marker.update({'wipe_status': 'running'})
+    assert transitions.mark_wipe_completed(client.transaction(), marker, operation_id='finished')
+    assert marker.get().get('wipe_status') == 'completed'

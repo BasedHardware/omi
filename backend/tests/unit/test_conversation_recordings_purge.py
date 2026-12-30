@@ -19,6 +19,25 @@ from utils.other import storage as storage_mod
 
 
 class TestDeleteAllConversationRecordings:
+    def test_yield_before_next_file_leaves_it_discoverable(self, monkeypatch):
+        from database.account_wipe_budget import ContinueWipe, file_walks
+
+        blobs = [MagicMock(), MagicMock()]
+        remaining = list(blobs)
+        for blob in blobs:
+            blob.delete.side_effect = lambda blob=blob: remaining.remove(blob)
+        client = MagicMock()
+        client.bucket.return_value.list_blobs.side_effect = lambda **kwargs: list(remaining)
+        monkeypatch.setattr(storage_mod, 'conversation_recordings_bucket', lambda: 'synthetic')
+        monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: client)
+        with file_walks(MagicMock(side_effect=[None, ContinueWipe()])), pytest.raises(ContinueWipe):
+            storage_mod.delete_all_conversation_recordings('owner')
+        assert remaining == [blobs[1]]
+        assert storage_mod.delete_all_conversation_recordings('owner') == 1
+        assert not remaining
+        for blob in blobs:
+            blob.delete.assert_called_once_with()
+
     def test_unconfigured_bucket_is_a_no_op(self):
         """Before the fix this raised ValueError and blocked the whole account wipe."""
         with patch.object(storage_mod, "memories_recordings_bucket", None), patch.object(

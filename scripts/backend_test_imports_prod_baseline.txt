@@ -91,8 +91,6 @@ test_daily_summary_location_address_fill.py
 test_daily_summary_monitoring_contract.py
 test_db_resize_workflow.py
 test_dead_filters_removed.py
-test_delete_account_purge_storage.py
-test_delete_account_stripe_cancel.py
 test_deletion_feedback_update_only.py
 test_dependency_async_boundaries.py
 test_deploy_diarizer_batch.py

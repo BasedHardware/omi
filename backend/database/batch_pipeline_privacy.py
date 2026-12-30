@@ -1178,10 +1178,11 @@ def begin_privacy_purge(client: Any, uid: str, *, blocked: bool) -> tuple[int, d
         transaction.set(
             reference, {**patch, 'go_revision': firestore.SERVER_TIMESTAMP, 'go_owner_key': key}, merge=True
         )
-        return patch['generation']
+        return patch['generation'], transaction
 
-    transaction = client.transaction()
-    generation = advance(transaction)
+    from database._client import run_transactional
+
+    generation, transaction = run_transactional(client, advance)
     push_owner_privacy(client, uid)
     return generation, transaction.write_results[0].update_time
 
@@ -1211,7 +1212,9 @@ def finish_privacy_purge(client: Any, uid: str, generation: int, *, opened_at_ve
         if previous.get('generation') == generation:
             transaction.update(reference, {'purging': False, 'go_revision': firestore.SERVER_TIMESTAMP})
 
-    finish(client.transaction())
+    from database._client import run_transactional
+
+    run_transactional(client, finish)
     push_owner_privacy(client, uid)
 
 

@@ -388,6 +388,11 @@ postprocess_executor = MonitoredThreadPoolExecutor(
     thread_name_prefix="postproc",
 )
 cleanup_executor = MonitoredThreadPoolExecutor(name="cleanup", max_workers=4, thread_name_prefix="cleanup")
+# One foreground and one periodic check per cleanup worker. A wedged
+# transport must not fill db_executor or queue stale renewals.
+wipe_heartbeat_executor = MonitoredThreadPoolExecutor(
+    name="wipe_heartbeat", max_workers=8, max_queue_size=0, thread_name_prefix="wipe-heartbeat"
+)
 # Sized to the conversation-erasure queue's maxConcurrentDispatches: a delivered task
 # never waits here against its dispatch deadline, and a cleanup burst never waits in
 # front of account wipes on cleanup's four workers.
@@ -498,6 +503,7 @@ _ALL_EXECUTORS = [
     intake_vad_executor,
     postprocess_executor,
     cleanup_executor,
+    wipe_heartbeat_executor,
     erasure_executor,
     account_purge_executor,
     storage_executor,

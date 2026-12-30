@@ -155,7 +155,10 @@ def ceremony(monkeypatch, world):
         utils.retrieval utils.retrieval.frame_request_storage utils.twilio_service utils.integration_telemetry
         utils.sync utils.sync.cap_hold services.users.agent_vm_account_cleanup
         services.users.account_deletion_recheck'''.split()
+    from database import account_wipe_budget
+
     fakes = {name: AutoMockModule(name) for name in names}
+    fakes['database.account_wipe_budget'] = account_wipe_budget
     fakes['database.account_deletion_policy'] = account_deletion_policy_stub()
     fakes['database.account_deletion_operational_holds'] = account_deletion_holds_stub()
     fakes['database.account_deletion_plugin_holdback'] = account_deletion_plugin_holdback_stub()

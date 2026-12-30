@@ -775,7 +775,9 @@ class _LazyDataPlaneFirestoreClient:
 data_plane_db = _LazyDataPlaneFirestoreClient()
 
 
-def delete_collection_recursive(collection_ref: Any, *, client: Any, batch_size: int = 450) -> None:
+def delete_collection_recursive(
+    collection_ref: Any, *, client: Any, batch_size: int = 450, check_budget: Callable[[], None] | None = None
+) -> None:
     """Delete every document under a collection, descending into nested subcollections first.
 
     Firestore does not cascade: deleting a document leaves its subcollections in
@@ -794,14 +796,20 @@ def delete_collection_recursive(collection_ref: Any, *, client: Any, batch_size:
         raise ValueError('batch_size must be positive')
 
     while True:
+        if check_budget:
+            check_budget()
         doc_refs = list(islice(collection_ref.list_documents(page_size=batch_size), batch_size))
         if not doc_refs:
             return
 
         for doc_ref in doc_refs:
+            if check_budget:
+                check_budget()
             for sub in doc_ref.collections():
-                delete_collection_recursive(sub, client=client, batch_size=batch_size)
+                delete_collection_recursive(sub, client=client, batch_size=batch_size, check_budget=check_budget)
 
+        if check_budget:
+            check_budget()
         batch = client.batch()
         for doc_ref in doc_refs:
             batch.delete(doc_ref)
@@ -811,6 +819,10 @@ def delete_collection_recursive(collection_ref: Any, *, client: Any, batch_size:
         ):
             bump_people_generation(batch, doc_refs[0])
         batch.commit()
+        if check_budget:
+            from database.account_wipe_budget import note_deletion
+
+            note_deletion()
 
         if len(doc_refs) < batch_size:
             return

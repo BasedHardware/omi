@@ -685,7 +685,9 @@ def account_deletion_queue_path() -> str:
     return tasks_v2.CloudTasksClient.queue_path(project, location, queue)
 
 
-def enqueue_account_deletion_wipe(wipe_job_id: str, *, verification_uid: str = '') -> None:
+def enqueue_account_deletion_wipe(
+    wipe_job_id: str, *, verification_uid: str = '', schedule_at: int | None = None
+) -> None:
     """Wake one durable deletion job without exposing a user identifier.
 
     The Firestore job is canonical. Cloud Tasks diagnostics must not contain a
@@ -705,12 +707,14 @@ def enqueue_account_deletion_wipe(wipe_job_id: str, *, verification_uid: str = '
     )
     if task is not None:
         payload[verification.TASK_FIELD] = task.run.token
+    schedule_options: dict[str, Any] = {'schedule_at': schedule_at} if schedule_at is not None else {}
     created = enqueue_named_task(
         os.getenv('ACCOUNT_DELETION_TASKS_QUEUE', ''),
         os.getenv('ACCOUNT_DELETION_HANDLER_URL', ''),
         task_id,
         payload,
         audience=_account_deletion_oidc_audience(),
+        **schedule_options,
     )
     if created and task is not None:
         verification.confirm_enqueue(task)
