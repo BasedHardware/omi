@@ -244,8 +244,16 @@ void main() {
         expect(await sync.giveBackUntranscribed(phoneCannot: true), 0);
         expect(header(), {'X-Omi-Phone-Return': 'ready'});
         sync.unclaimForOnDevice([kept]);
+        kept.onDeviceTranscript = {'session': 'ondevice-kept'};
+        expect(await sync.giveBackUntranscribed(phoneCannot: true), 0);
+        kept.onDeviceTranscript = null;
         kept.onDeviceConversation = {'id': 'ondevice-kept'};
         expect(await sync.giveBackUntranscribed(phoneCannot: true), 0);
+      });
+
+      test('a file kept while the clock was ahead does not wait for that date', () async {
+        clock = now.subtract(const Duration(days: 30));
+        expect(await sync.giveBackUntranscribed(phoneCannot: false), 1);
       });
 
       test('not while this month is known to be out of minutes', () async {

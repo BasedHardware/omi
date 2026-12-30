@@ -55,6 +55,8 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
     return _giveBackToCloud(
       keptForAllowanceWals
           .where((wal) => only == null || only.contains(wal))
+          // The phone has its text, and the server may have it too: only sending it failed.
+          .where((wal) => wal.onDeviceTranscript == null)
           .where((wal) => PhoneReturn.isDue(wal.filePath, now, phoneCannot: phoneCannot)),
     );
   }

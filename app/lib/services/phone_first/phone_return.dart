@@ -38,7 +38,8 @@ abstract final class PhoneReturn {
   static bool isDue(String? path, DateTime now, {required bool phoneCannot}) {
     final at = _read(path);
     if (path == null || at == _returned) return false;
-    return phoneCannot || at != null && now.millisecondsSinceEpoch - at >= patience.inMilliseconds;
+    // A stamp from the future was made while the clock was wrong.
+    return phoneCannot || at != null && (now.millisecondsSinceEpoch - at).abs() >= patience.inMilliseconds;
   }
 
   /// Marks the files before they leave the phone. The result undoes it if they did not.
