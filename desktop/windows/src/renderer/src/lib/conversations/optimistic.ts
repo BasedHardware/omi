@@ -1,7 +1,4 @@
-// Pure decision logic for the Conversations list's optimistic mutations (delete
-// undo-window, merge). Extracted from Conversations.tsx so the fragile bits — which
-// rows to hide, whether a merge has landed server-side, and whether a late async load
-// may still commit — are unit-testable without React.
+// Pure row filtering and stale response checks for the Conversations list.
 
 import type { ConversationRow } from '../pageCache'
 
@@ -11,15 +8,6 @@ export function removeRows(rows: ConversationRow[], ids: Iterable<string>): Conv
   const set = ids instanceof Set ? ids : new Set(ids)
   if (set.size === 0) return rows
   return rows.filter((r) => !set.has(r.id))
-}
-
-/** A merge has landed once NONE of the merged originals remain in a freshly-fetched
- *  set of cloud conversation ids (the backend deletes the originals asynchronously).
- *  Drives the merge poll's early-stop. Pure. */
-export function mergeApplied(originalIds: Iterable<string>, cloudIds: Iterable<string>): boolean {
-  const set = cloudIds instanceof Set ? cloudIds : new Set(cloudIds)
-  for (const id of originalIds) if (set.has(id)) return false
-  return true
 }
 
 /** A load/poll response may commit its result only if it is still the newest one
