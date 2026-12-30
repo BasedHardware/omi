@@ -220,9 +220,18 @@ if [ -n "${FAKE_XCRUN_XCTEST_TIMING:-}" ] && [ "${#suites[@]}" -gt 0 ]; then
   echo "	 Executed 4 tests, with 0 failures (0 unexpected) in 0.400 (0.900) seconds"
 fi
 
+# A filter that matches nothing exits 0 and reports zero tests.
+if [ -n "${FAKE_XCRUN_EMPTY_SUITE:-}" ] && has_suite "$FAKE_XCRUN_EMPTY_SUITE"; then
+  echo "	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds"
+  exit 0
+fi
+
 for filtered_suite in ${suites[@]+"${suites[@]}"}; do
   echo "$filtered_suite passed"
 done
+if [ "${#suites[@]}" -gt 0 ]; then
+  echo "	 Executed ${#suites[@]} tests, with 0 failures (0 unexpected) in 0.100 (0.200) seconds"
+fi
 SH
 chmod +x "$TMPDIR/bin/xcrun"
 
@@ -573,6 +582,14 @@ fi
 green_invocations="$(grep -c "swift test" "$FAKE_XCRUN_LOG" | tr -d ' ')"
 if [ "$green_invocations" != "4" ]; then
   fail "green run used $green_invocations SwiftPM invocations, expected 1 batch + 3 sequential suites"
+fi
+
+# A green exit that executed no test must fail the suite it was meant to run.
+if FAKE_XCRUN_EMPTY_SUITE=BetaTests "$RUNNER" >"$TMPDIR/empty.out" 2>"$TMPDIR/empty.err"; then
+  fail "runner passed a suite that executed no tests"
+fi
+if ! grep -q "swift test exited 0 but executed no tests for: BetaTests" "$TMPDIR/empty.out" "$TMPDIR/empty.err"; then
+  fail "runner did not name the suite that executed no tests"
 fi
 
 # A batch gets the per-suite budget PLUS an allowance for every additional suite
