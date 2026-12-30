@@ -39,11 +39,25 @@ load within 8 s) gets today's paywall for that opener, counted as `Superwall Pay
 **Money.** Superwall never charges. Its buy buttons are Purchase actions on two custom store
 products, `omi_pro_yearly` and `omi_pro_monthly`. The SDK hands the purchase to the app, which
 opens the shipped Stripe checkout with the catalog price and the 7-day trial, and answers
-purchased, cancelled, failed or pending. Any other product id is refused. Restore runs the shipped
+purchased, cancelled, failed or pending. Unrecognized products fail closed. Restore runs the shipped
 restore. Pro is granted and revoked by the same Stripe webhook as today. The prices on the paywall
 are user attributes from our catalog (`omi_yearly_price`, `omi_monthly_price`,
 `omi_yearly_per_month`, `omi_trial_days`); none is typed into the Superwall editor. The billed
 amount stays the most prominent price (App Review 3.1.2).
+
+**Additional custom products on iOS.** The optional `ios_custom_products` map in the
+account's existing `superwall-paywalls` payload is empty by default. Key each entry by an
+immutable Omi Stripe product identifier, one per placement per account. Bind it to the exact
+`placement`, SDK `paywall` identifier, numeric `experiment` and `variant`, catalog `price_id`,
+`interval`, `currency` (usd), `amount_minor` and `trial_days`. Never reuse an id for changed terms.
+Target only the matching `omi_custom_product_id` placement parameter. Use `omi_custom_interval`
+to select the displayed catalog price and `omi_custom_trial_days` for the trial on that screen.
+Leave the ordinary paywalls on their existing parameters. A missing match must skip that screen.
+
+The phone refreshes the mapping at purchase and requires the SDK to list that product on
+the assigned screen. Existing server price, currency and trial eligibility checks still apply.
+The mapping cannot create a price, issue a coupon or authorize an Apple in-app purchase.
+Test that the rendered terms and checkout agree on a device before admitting traffic.
 
 **Which checkouts are Superwall's.** Every checkout request says so itself:
 `POST /v1/payments/checkout-session` carries `superwall_paywall`, `true` when a Superwall paywall

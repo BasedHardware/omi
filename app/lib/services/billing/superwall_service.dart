@@ -10,7 +10,7 @@ import 'package:omi/backend/http/api/payment.dart';
 /// reaches [start]; for everyone else the SDK is never configured and makes no request.
 ///
 /// Superwall renders paywalls and counts what happens on them. Money still moves only through the
-/// shipped checkout: the paywalls sell two custom store products ([SuperwallPurchases]) and the
+/// shipped checkout: the paywalls sell custom store products ([SuperwallPurchases]) and the
 /// purchase controller below hands each purchase to the page showing the paywall, which opens
 /// `PaywallCheckout` and reports its outcome back.
 abstract final class SuperwallService {
@@ -208,7 +208,7 @@ abstract final class SuperwallService {
 /// What the page showing a Superwall paywall does when the paywall asks to buy or restore. Both
 /// return what the shipped checkout and restore returned.
 abstract interface class SuperwallPurchaseHandler {
-  Future<SuperwallPurchaseOutcome> buy({required bool yearly});
+  Future<SuperwallPurchaseOutcome> buyProduct(String productId);
   Future<SuperwallRestoreOutcome> restore();
 }
 
@@ -229,24 +229,24 @@ abstract final class SuperwallPurchases {
 
   static void detach(SuperwallPurchaseHandler handler) => _handlers.remove(handler);
 
-  /// True for yearly, false for monthly, null for an id this build does not sell.
+  /// True for yearly, false for monthly, null for an id requiring a catalog lookup.
   static bool? intervalOf(String productId) => switch (productId) {
         yearlyProduct => true,
         monthlyProduct => false,
         _ => null,
       };
 
-  /// A purchase the SDK asked for. Any other product id is refused: nothing is ever sold at a
-  /// price its id does not name. With no paywall page open there is nobody to sell.
+  /// Only the presented iOS paywall can resolve additional custom-store products.
   static Future<PurchaseResult> purchase(String productId) async {
-    final yearly = intervalOf(productId);
-    if (yearly == null) return PurchaseResult.failed('Omi does not sell $productId');
+    if (intervalOf(productId) == null && defaultTargetPlatform != TargetPlatform.iOS) {
+      return PurchaseResult.failed('Unknown product');
+    }
     final handler = _handlers.lastOrNull;
     if (handler == null) return PurchaseResult.failed('No Omi paywall is open');
     _checkoutSession = null;
     final SuperwallPurchaseOutcome outcome;
     try {
-      outcome = await handler.buy(yearly: yearly);
+      outcome = await handler.buyProduct(productId);
     } catch (_) {
       _checkoutSession = null;
       return PurchaseResult.failed('Checkout failed');

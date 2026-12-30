@@ -33,6 +33,7 @@ const _offer = PaywallOffer(
 /// Records what each checkout request said and answers with a Stripe Checkout session.
 class _Usage extends UsageProvider {
   final markers = <bool>[];
+  final quotes = <(String, String?, int?, String?)>[];
   bool catalogLoads = true;
 
   @override
@@ -50,6 +51,7 @@ class _Usage extends UsageProvider {
     bool superwallPaywall = false,
   }) async {
     markers.add(superwallPaywall);
+    quotes.add((priceId, currency, trialDays, promotionCode));
     return {'url': 'https://checkout.stripe.com/c/pay/cs_test_1', 'session_id': 'cs_test_1'};
   }
 }
@@ -132,7 +134,25 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 /// The Superwall page as the router builds it, with the shipped checkout behind it.
-Future<void> _pumpSuperwallPage(WidgetTester tester, _Usage usage) async {
+const _custom = 'custom_test_id';
+const _entry = {
+  'placement': 'omi_onboarding_paywall',
+  'paywall': 'offer-screen',
+  'experiment': 101,
+  'variant': 202,
+  'price_id': 'price_year',
+  'interval': 'year',
+  'currency': 'usd',
+  'amount_minor': 26991,
+  'trial_days': 3,
+};
+
+Future<void> _pumpSuperwallPage(
+  WidgetTester tester,
+  _Usage usage, {
+  Future<Object?> Function(String?)? read,
+  List<String>? products,
+}) async {
   late SuperwallPaywallCallbacks callbacks;
   await tester.pumpWidget(
     ChangeNotifierProvider<UsageProvider>.value(
@@ -143,6 +163,7 @@ Future<void> _pumpSuperwallPage(WidgetTester tester, _Usage usage) async {
         home: SuperwallPaywallPage(
           source: 'onboarding',
           offer: _offer,
+          readProducts: read,
           prepare: (_) async => true,
           paywall: (given) {
             callbacks = given;
@@ -153,7 +174,12 @@ Future<void> _pumpSuperwallPage(WidgetTester tester, _Usage usage) async {
     ),
   );
   await _settle(tester);
-  callbacks.onPresent(101, 202);
+  if (products != null && Theme.of(tester.element(find.text('superwall paywall'))).platform == TargetPlatform.iOS) {
+    expect(callbacks.params['omi_custom_product_id'], _custom);
+    expect(callbacks.params['omi_custom_trial_days'], 3);
+    expect(callbacks.params['omi_custom_interval'], 'year');
+  }
+  callbacks.onPresent(101, 202, paywall: 'offer-screen', products: products);
   await tester.pump();
 }
 
@@ -184,6 +210,88 @@ void main() {
     webView.navigation.navigate(NavigationRequest(url: '${Env.apiBaseUrl}v1/payments/$outcome', isMainFrame: true));
     await _settle(tester);
   }
+
+  group('remote iOS custom-store products', () {
+    Object payload(Map entry) => {
+          'ios_custom_products': {_custom: entry}
+        };
+
+    testWidgets('a new id uses the approved trial and catalog price in the real checkout path', (tester) async {
+      final usage = _usage();
+      await _pumpSuperwallPage(tester, usage, products: [_custom], read: (_) async => payload(_entry));
+      final purchase = SuperwallPurchases.purchase(_custom);
+      await _settle(tester);
+      expect(usage.quotes, [('price_year', 'usd', 3, null)]);
+      expect(usage.markers, [true]);
+      expect(find.byType(PaymentWebViewPage), findsOneWidget);
+      await finishCheckout(tester, 'success');
+      expect(await purchase, isA<sw.PurchaseResultPurchased>());
+      SuperwallPurchases.completed(uuid);
+      await tester.pump();
+      expect(reported, [(uuid, 'cs_test_1')]);
+      await tester.pump(const Duration(seconds: 9));
+      await tester.pumpAndSettle();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('missing or mismatched terms cannot fall back to an ordinary plan', (tester) async {
+      final usage = _usage();
+      Object? answer = payload(_entry);
+      await _pumpSuperwallPage(tester, usage,
+          products: [_custom, SuperwallPurchases.yearlyProduct], read: (_) async => answer);
+      answer = null;
+      expect(await SuperwallPurchases.purchase(_custom), isA<sw.PurchaseResultFailed>());
+      for (final change in {
+        'paywall': 'other',
+        'placement': 'omi_paywall',
+        'experiment': 1,
+        'variant': 0,
+        'price_id': 'other',
+        'amount_minor': 1,
+        'currency': 'eur',
+        'interval': 'month',
+        'trial_days': 0,
+      }.entries) {
+        answer = payload({..._entry, change.key: change.value});
+        expect(await SuperwallPurchases.purchase(_custom), isA<sw.PurchaseResultFailed>(), reason: change.key);
+      }
+      answer = payload(_entry);
+      expect(await SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct), isA<sw.PurchaseResultFailed>());
+      expect(usage.quotes, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('Android refuses even a configured id', (tester) async {
+      final usage = _usage();
+      await _pumpSuperwallPage(tester, usage, products: [_custom], read: (_) async => payload(_entry));
+      expect(await SuperwallPurchases.purchase(_custom), isA<sw.PurchaseResultFailed>());
+      expect(usage.quotes, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('a changed or invalid trial never opens checkout', (tester) async {
+      final usage = _usage();
+      Object? answer = payload(_entry);
+      await _pumpSuperwallPage(tester, usage, products: [_custom], read: (_) async => answer);
+      for (final changed in [7, 31, '3']) {
+        answer = payload({..._entry, 'trial_days': changed});
+        expect(await SuperwallPurchases.purchase(_custom), isA<sw.PurchaseResultFailed>());
+      }
+      expect(usage.quotes, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('a second tap or a change of account while loading never starts checkout', (tester) async {
+      final usage = _usage();
+      final pending = Completer<Object?>();
+      var initial = true;
+      await _pumpSuperwallPage(tester, usage,
+          products: [_custom], read: (_) async => initial ? payload(_entry) : pending.future);
+      initial = false;
+      final purchase = SuperwallPurchases.purchase(_custom);
+      expect(await SuperwallPurchases.purchase(_custom), isA<sw.PurchaseResultFailed>());
+      usage.clearUserData();
+      pending.complete(payload(_entry));
+      expect(await purchase, isA<sw.PurchaseResultFailed>());
+      expect(usage.quotes, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  });
 
   testWidgets('the purchase controller starts a checkout marked true and reports its session with the transaction', (
     tester,
