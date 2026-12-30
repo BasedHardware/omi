@@ -7,21 +7,17 @@ hash in the live custody manifests (``record_wal_packet_diff``).
 An unproven tail stays client-owned. A park cut wholly after a sealed record is separate audio.
 """
 
-from dataclasses import fields
 from datetime import datetime, timedelta, timezone
 from enum import Enum, StrEnum
 from email.utils import format_datetime
 from pathlib import Path
 from typing import Any
-import io
 import hashlib
-import json
 import logging
 import os
 import shutil
 import tempfile
 from time import time
-import wave
 
 from fastapi.responses import JSONResponse
 from prometheus_client import Counter
@@ -33,6 +29,7 @@ from config.batch_pipeline import (
 from config.go_batch import record_wal_route_enabled
 from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
+from config.refactor_modes import default_on
 from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
@@ -65,7 +62,11 @@ from database.sync_record_wait_cache import (
     remember_recovery_waits,
 )
 from utils.batch_pipeline import record_wal_device_shadow
-from utils.batch_pipeline.contracts import WorkItem
+from utils.batch_pipeline.record_wal_coverage import (
+    covered_units,
+    coverage_wait_key as _coverage_wait_key,
+    upload_identity as _upload_identity,
+)
 from utils.batch_pipeline.intake import durable_status, start_response
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
@@ -353,87 +354,8 @@ async def memoized_record_wait(uid, conversation_id) -> JSONResponse | None:
     return _pending(RecordUploadWait(cached), _record_key(uid, conversation_id), path='conversation', memo='hit')
 
 
-def _pcm(wav):
-    with wave.open(io.BytesIO(wav), 'rb') as stream:
-        return stream.readframes(stream.getnframes())
-
-
-def _upload_identity(paths):
-    """Count and total bytes on disk; the byte hash itself is ``content_id``.
-
-    ``compute_sync_content_id`` already HMACs the basename and the SHA-256 of
-    every uploaded file, so a memo keyed on it can never move to different
-    bytes. Carrying the count and the sizes beside it makes that property
-    legible at the key, and keeps it true for any adapter that supplies its own
-    content id. Both are free: the files are already on temp disk.
-    """
-    total = 0
-    for path in paths:
-        try:
-            total += os.path.getsize(path)
-        except OSError:
-            # A file removed under us makes this identity useless for a memo:
-            # the caller treats a missing size as "no identity" and checks in full.
-            return None
-    return (len(paths), total)
-
-
-def _coverage_wait_key(uid, conversation_id, content_id, jobs, upload_identity):
-    # content_id already hashes each uploaded basename (capture timestamp and
-    # codec) plus its bytes, without decoding. record_identity is stable for the
-    # conversation, NOT a revision: hash the current jobs too, so added units or
-    # changed artifact references/timing invalidate immediately. The audio_uri
-    # pins an immutable GCS generation. Its retained manifest, if any, also
-    # pins source generations and authenticates the decoded PCM by digest. A
-    # replacement at the same object name needs a new URI in the job. Existing reads
-    # supply all inputs; no extra Firestore lookup or local file read is needed.
-    # ``upload_identity`` keeps the key sensitive to the upload as well: a second,
-    # different WAL for the same record must never inherit this one's miss.
-    payload = json.dumps([uid, conversation_id, content_id, upload_identity, jobs], sort_keys=True, default=str)
-    return hashlib.sha256(payload.encode()).hexdigest()
-
-
 def _covered(paths, jobs, artifacts):
-    return _covered_units(decode_units(paths), jobs, artifacts, _unproven)
-
-
-def _covered_units(units, jobs, artifacts, unproven):
-    # Input bundles and raw captures can have different chunk boundaries. Match
-    # their actual sample intervals and bytes, never just timestamps or text.
-    record = [
-        WorkItem(**{field.name: job[field.name] for field in fields(WorkItem) if field.name in job})
-        for job in sorted(jobs, key=lambda job: (job['capture_at'], job['segment_id']))
-    ]
-    # A long recording can have 128 units. Keep one source unit at a time and
-    # fetch only intersections, rather than retaining many hours of decoded PCM.
-    for unit in units:
-        pcm = _pcm(unit.wav)
-        consumed = 0
-        for item in record:
-            cursor = unit.capture_at + consumed / 32000
-            if (
-                item.capture_at + item.duration_seconds <= cursor
-                or item.capture_at >= unit.capture_at + unit.duration_seconds
-            ):
-                continue
-            offset = round((cursor - item.capture_at) * 16000) * 2
-            if offset < 0:
-                # The WAL has audio before (or between) the record's units.
-                return unproven('wal_audio_outside_record')
-            source = _pcm(artifacts.fetch_audio(item))
-            length = min(len(source) - offset, len(pcm) - consumed)
-            if length <= 0:
-                return unproven('record_unit_exhausted')
-            if memoryview(source)[offset : offset + length] != memoryview(pcm)[consumed : consumed + length]:
-                return unproven('audio_bytes_differ')
-            consumed += length
-            del source
-            if consumed == len(pcm):
-                break
-        if consumed != len(pcm):
-            # The record ends (or has no unit) before this WAL unit does.
-            return unproven('wal_audio_past_record')
-    return True
+    return covered_units(decode_units(paths), jobs, artifacts, _unproven)
 
 
 def _unproven(cause: str) -> bool:
@@ -846,6 +768,21 @@ async def _registered_record_response(
     late_admit=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
+    async def offer_parts():
+        return await late_rollover.accept_parts(
+            store,
+            uid,
+            conversation_id,
+            recording_session_id,
+            source,
+            client_device_id,
+            measurement_clock,
+            content_id,
+            paths,
+            replay_pin,
+            late_admit,
+        )
+
     session_only = not conversation_id and bool(recording_session_id)
     # A session-only Go upload has no preloaded owner. Permit read-only
     # discovery for park cuts, never a Python claim, settlement or handback.
@@ -888,6 +825,20 @@ async def _registered_record_response(
                         capture_claims or {},
                         coverage_recovery_handle,
                     )
+                    if (
+                        expired
+                        and recording_session_id
+                        and not coverage_recovery_handle
+                        and isinstance(response, _WaitResponse)
+                        and response.coverage_wait
+                        and default_on('SYNC_PART_CUSTODY')
+                    ):
+                        accepted = await offer_parts()
+                        return (
+                            accepted
+                            if accepted is not None
+                            else _custody_conflict(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
+                        )
             except _Mismatch as mismatch:
                 response = _mismatch(mismatch.cause)
             except BatchPrivacyBlocked as error:
@@ -1178,6 +1129,14 @@ async def _registered_record_response(
         if coverage_recovery:
             response.headers[RECOVERY_HEADER] = 'retain'
         return response
+    part_candidate = (
+        expired
+        and recording_session_id
+        and not (prior or coalesced or coverage_recovery_handle)
+        and not row.get('record_wal_handoff_present')
+        and default_on('SYNC_PART_CUSTODY')
+    )
+
     detached = (
         session_only
         and park_start is not None
@@ -1297,6 +1256,10 @@ async def _registered_record_response(
                 )
                 if accepted is not None:
                     return accepted
+            if binding and part_candidate:
+                accepted = await offer_parts()
+                if accepted is not None:
+                    return accepted
             record_wal_metrics.observe_phone_clock(measurement_clock)
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
             if proof is not None and outcome == 'not_attested':
@@ -1405,12 +1368,15 @@ async def _registered_record_response(
     )
     recovery_paths = paths
     recovery_tmpdir = None
-    if recovery_settle_ready:
+    defer_archive = bool(part_candidate and jobs and row.get('record_audio_closed'))
+    if recovery_settle_ready or defer_archive:
         try:
             recovery_tmpdir, recovery_paths = await run_blocking(sync_executor, _preserve_recovery_paths, paths)
         except Exception:
             # A preservation failure must not change the normal answer; fall back to
             # the original paths and let the standard retryable 503 apply.
+            if defer_archive:
+                return _custody_conflict(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
             recovery_tmpdir = None
             recovery_paths = paths
             recovery_settle_ready = False
@@ -1423,7 +1389,7 @@ async def _registered_record_response(
             uid,
             conversation_id,
             content_id,
-            paths,
+            recovery_paths if defer_archive else paths,
             source,
             client_device_id,
             row,
@@ -1438,7 +1404,16 @@ async def _registered_record_response(
             gap_fill=replay_pin is None,
             wait_for_jobs=job_route == 'open' or bool(job_route and replay_pin is None),
             replay_receipt=replay_receipt if expired else None,
+            defer_archive=defer_archive,
         )
+        if (
+            defer_archive
+            and isinstance(response, _WaitResponse)
+            and response.wait_reason == RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
+            and not response.handoff_held
+        ):
+            accepted = await offer_parts()
+            return accepted if accepted is not None else _custody_conflict(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
         if isinstance(response, _WaitResponse) and row.get('status') == 'in_progress':
             response.archive_record_open = True
         if (
@@ -1680,10 +1655,15 @@ async def _answer_registered_upload(
     gap_fill=True,
     wait_for_jobs=False,
     replay_receipt=None,
+    defer_archive=False,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
-    hold = not prior and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
+    hold = (
+        not defer_archive
+        and not prior
+        and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
+    )
     settling = hold and record_wal_settle_enabled()
     replay_only = expired and not settling
     if replay_only:
@@ -1774,7 +1754,7 @@ async def _answer_registered_upload(
                 return response
             return start_response(held)
 
-    if before_coverage is not None:
+    if before_coverage is not None and not defer_archive:
         await before_coverage(hint_cid=conversation_id)
     from utils.batch_pipeline.record_lease_append import rearm_partial, retain_upload
 
@@ -1909,6 +1889,9 @@ async def _answer_registered_upload(
             return _coverage_pending(
                 uid, conversation_id, content, coverage_key, identity, memo='miss' if coverage_key else 'off'
             )
+
+        if defer_archive and before_coverage is not None:
+            await before_coverage(hint_cid=conversation_id)
 
         def alias(tx) -> bool | None:
             """True publishes the alias, False conflicts, None preserves a concurrent receipt."""

@@ -276,8 +276,8 @@ def test_request_tracing_is_off_in_production():
     assert {value for _, value in found} == {'false'}
 
 
-def test_recording_shadow_is_dark_until_reader_and_retention_are_live():
-    key = 'GO_RECORDING_SHADOW'
+@pytest.mark.parametrize('key', ['GO_RECORDING_SHADOW', 'SYNC_PART_CUSTODY', 'SYNC_PART_TRANSCRIBE'])
+def test_recording_shadow_is_dark_until_reader_and_retention_are_live(key):
     for stage, env in COMPOSER['compose_manifest']()['environments'].items():
         cloud = env['cloud_run']
         for service in (env['desktop_backend'], *cloud['services'].values(), *cloud['jobs'].values()):
@@ -289,9 +289,11 @@ def test_recording_shadow_is_dark_until_reader_and_retention_are_live():
                 values = yaml.load((folder / filename).read_text(), Loader=SAFE_LOADER)
                 assert [item['value'] for item in values['env'] if item['name'] == key] == ['false']
 
+    prod_workerd = ROOT / 'backend-go/deploy/workerd/values-prod.yaml'
     for folder in ('backend-go/deploy/pushd', 'backend-go/deploy/workerd', 'backend/charts/batch-pipeline-worker'):
         directory = ROOT / folder
         for manifest in (directory / 'values.yaml', *directory.glob('*prod*.yaml')):
-            assert yaml.load(manifest.read_text(), Loader=SAFE_LOADER)[key] == 'false', manifest
+            expected = 'true' if (key == 'GO_RECORDING_SHADOW' and manifest == prod_workerd) else 'false'
+            assert yaml.load(manifest.read_text(), Loader=SAFE_LOADER)[key] == expected, manifest
     slot = ROOT / 'backend/deploy/listen-canary-slot-b.values.yaml'
     assert yaml.load(slot.read_text(), Loader=SAFE_LOADER)[key] == 'false'

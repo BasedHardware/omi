@@ -1215,9 +1215,16 @@ more than 90 templates, 900 rules or 900 predicates.
 
 This is an offline candidate only. Zero moves on samples cannot establish 24-hour coverage
 or HTTP 404 behavior. Release must verify complete 24-hour coverage, validate the map with
-Google, and retain the saved map for fingerprint-checked `restore`. The existing install guard
-still refuses an apid default until it can prove unit coverage for a default route. Do not
-apply this candidate or bypass the guard. Python backfills remain open.
+Google, and retain the saved map for fingerprint-checked `restore`. Check the rendered release against the same inventories:
+
+```sh
+python3 wave_plan.py guard "$D/candidate.json" "$D/apid.yaml" --apid "$D/go.json" --python "$D/python.json"
+```
+
+For an apid default the guard regenerates the Python exceptions and checks routed units
+against the rendered allowlist. Missing dumps fail closed. The install workflow still needs
+to supply both dumps before the flip. Do not apply this candidate or bypass the guard.
+Python backfills remain open.
 
 `graduate.py list` shows every route. The weight is the highest observed slice, including
 wave query predicates. It does not prove whole-route graduation. Supply `--revision SHA`

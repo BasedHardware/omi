@@ -102,6 +102,7 @@ from services.users.account_analytics_erasure import reconcile_account_analytics
 from services.users.account_deletion import reconcile_pending_deletion_wipes
 from utils.conversations.deletion_batch_purge import reconcile_conversation_batch_purges
 from utils.other.storage import reconcile_audio_purges
+from utils.batch_pipeline.recording_parts import sweep as review_recording_parts
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.local_storage import local_storage_root_from_env
 
@@ -454,6 +455,10 @@ def _reconcile_batch_erasure():
         reconcile_audio_purges()
     except Exception as error:
         logger.error("Audio gate recovery failed (%s)", type(error).__name__)
+    try:
+        review_recording_parts()
+    except Exception as error:
+        logger.error('event=recording_part_review_failed error_type=%s', type(error).__name__)
     result = reconcile_conversation_batch_purges()
     if is_conversation_batch_purge_dispatch_configured():
         reconcile_batch_privacy_late_sweeps()

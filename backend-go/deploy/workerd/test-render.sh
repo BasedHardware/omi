@@ -20,11 +20,7 @@ for manifest in "$disabled" "$dev_manifest"; do
   [[ "$manifest" != *CONVERSATIONS_V3_AUDIO_PURGE_PAUSED* ]]
 done
 enabled="$(render --set migration.enabled=true)"
-for setting in 'replicas: 2' 'minReadySeconds: 60' 'maxSurge: 1' 'maxUnavailable: 0'; do
-  grep -Eq "^[[:space:]]+$setting$" <<< "$disabled" ||
-    { echo "unexpected prod rollout setting, expected $setting" >&2; exit 1; }
-done
-for flag in GO_RECORDING_STATE_READS GO_OWNER_RETRY; do
+for flag in GO_RECORDING_STATE_READS GO_OWNER_RETRY SYNC_PART_CUSTODY SYNC_PART_TRANSCRIBE; do
   [[ "$disabled" == *"{name: $flag, value: \"false\"}"* ]] ||
     { echo "expected $flag to default off" >&2; exit 1; }
 done
@@ -32,6 +28,10 @@ done
   { echo 'expected a one-hour rolling retry budget' >&2; exit 1; }
 [[ "$(render --set-string GO_OWNER_RETRY_DAILY_HOURS=0.5)" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "0.5"}'* ]] ||
   { echo 'retry budget override did not render' >&2; exit 1; }
+for setting in 'replicas: 2' 'minReadySeconds: 60' 'maxSurge: 1' 'maxUnavailable: 0'; do
+  grep -Eq "^[[:space:]]+$setting$" <<< "$disabled" ||
+    { echo "unexpected prod rollout setting, expected $setting" >&2; exit 1; }
+done
 [[ "$disabled" == *'terminationGracePeriodSeconds: 65'* ]] ||
   { echo 'workerd requires 65s for drain, claim release and shutdown' >&2; exit 1; }
 for fragment in 'kind: Job'; do
@@ -285,9 +285,11 @@ claims_ok '[]' "$record_buckets" && claims_ok "$record_buckets" '[]' ||
   { echo 'claims preflight refused the fixed production retained-record buckets' >&2; exit 1; }
 ! claims_ok '[]' "${record_buckets/omi-audio-derived-uc1/other-bucket}" ||
   { echo 'claims preflight admitted an unexpected retained-record bucket' >&2; exit 1; }
-shadow_env='[{"name":"GO_RECORDING_SHADOW","value":"false"}]'
-claims_ok '[]' "$shadow_env" && claims_ok "$shadow_env" '[]' && claims_ok "$shadow_env" "${shadow_env/false/true}" ||
-  { echo 'claims preflight refused GO_RECORDING_SHADOW' >&2; exit 1; }
+for flag in GO_RECORDING_SHADOW SYNC_PART_CUSTODY SYNC_PART_TRANSCRIBE; do
+  switch="$(jq -cn --arg name "$flag" '[{name:$name,value:"false"}]')"
+  claims_ok '[]' "$switch" && claims_ok "$switch" '[]' && claims_ok "$switch" "${switch/false/true}" ||
+    { echo "claims preflight refused $flag" >&2; exit 1; }
+done
 retry_env='[{"name":"GO_RECORDING_STATE_READS","value":"false"},{"name":"GO_OWNER_RETRY","value":"false"},{"name":"GO_OWNER_RETRY_DAILY_HOURS","value":"1"}]'
 claims_ok '[]' "$retry_env" && claims_ok "$retry_env" '[]' && claims_ok "$retry_env" "${retry_env/1/0.5}" ||
   { echo 'claims preflight refused recording state or retry settings' >&2; exit 1; }
