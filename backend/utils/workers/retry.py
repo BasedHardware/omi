@@ -17,7 +17,7 @@ from database.firestore_transaction_retry import (
     is_expired_transaction,
     is_transaction_retry_failure,
 )
-from database.firestore_transient import is_firestore_transient
+from utils.other.firestore_transient import is_firestore_transient
 from utils.observability.reasons import RetryReason
 
 RETRY_STATUS_CODE = 409

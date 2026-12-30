@@ -38,7 +38,7 @@ from database import (
     users as users_db,
 )
 import database.device_pairing_state as device_pairing_state_db
-from database.firestore_transient import is_firestore_transient
+from utils.other.firestore_transient import is_firestore_transient
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from omi_logging import trace_context
 from database._client import get_customer_firestore_client

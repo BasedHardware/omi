@@ -16,7 +16,7 @@ from starlette.exceptions import HTTPException
 
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.firestore_transaction_retry import FirestoreContentionExhausted
-from database.firestore_transient import FIRESTORE_TRANSIENT_ERRORS, is_firestore_transient
+from utils.other.firestore_transient import FIRESTORE_TRANSIENT_ERRORS, is_firestore_transient
 from database.legal_holds import (
     DestructiveGateTakeover,
     DestructiveOperationInProgress,

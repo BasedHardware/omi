@@ -16,7 +16,7 @@ from config.listen_finalization import durable_attempt_cap_enabled as _durable_a
 
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from database import conversation_finalization_jobs as jobs_db
-from database.firestore_transient import is_firestore_transient
+from utils.other.firestore_transient import is_firestore_transient
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock

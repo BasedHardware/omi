@@ -10,7 +10,7 @@ from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorF
 from starlette.responses import JSONResponse
 
 from database import conversations_v3 as store, conversations_v3_leases as leases, early_name_budget
-from database.firestore_transient import is_firestore_transient
+from utils.other.firestore_transient import is_firestore_transient
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_write_probe import count_delivery_writes
 from utils.cloud_tasks import verify_cloud_tasks_oidc
