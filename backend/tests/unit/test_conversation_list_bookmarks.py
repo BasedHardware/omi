@@ -462,7 +462,7 @@ def test_served_stream_error_after_a_published_row_fails_like_the_offset_path(mo
     assert [name for name, _ in _SHARED_CLIENT[0]._firestore_api.calls] == ['begin', 'rollback']
 
 
-def test_served_stream_error_before_any_published_row_reads_the_offset_page_once(monkeypatch):
+def test_served_stream_error_before_any_published_row_reads_the_offset_page_once(monkeypatch, caplog):
     """Only hidden rows were scanned when the served window failed: the full offset page is read instead."""
     before = _sample(
         'omi_conversation_list_bookmark_reads_spent_total', route='conversations', mode='served', kind='fallback'
@@ -477,6 +477,7 @@ def test_served_stream_error_before_any_published_row_reads_the_offset_page_once
     assert published == ['c10', 'c11', 'c12', 'c13', 'c14']
     assert fill.has_more and fill.consumed == 5
     assert log == [('bookmark', True), ('offset', False)]
+    assert not _no_error_traceback(caplog)
     after = _sample(
         'omi_conversation_list_bookmark_reads_spent_total', route='conversations', mode='served', kind='fallback'
     )
