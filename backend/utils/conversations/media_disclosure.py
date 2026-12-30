@@ -1010,6 +1010,16 @@ def read_card(
         return CardRead(None, holds_deleted=True, releasing=releasing)
 
 
+def admit_text(uid: str, cid: str, row: dict[str, Any]) -> CardRead:
+    """The read before the model gets the text of ``row``; ``refuse_deleted_text`` is the one before the save."""
+    card = read_card(uid, cid, row, owner=True, for_notes=True)
+    if card.holds_deleted and not card.releasing:
+        raise ProcessingPersistenceFenced(PIECE_DELETED)
+    if card.holds_deleted or card.view is None:
+        raise CardUnreadable
+    return card
+
+
 def refuse_deleted_text(
     uid: str, cid: str, row: dict[str, Any], *, admitted: CardRead | None = None
 ) -> Callable[[Any], None]:
