@@ -5575,5 +5575,8 @@
     "syncInvalidFile": "O Omi não conseguiu enviar um arquivo neste formato. Entre em contato com o suporte para obter ajuda.",
     "transcriptReadUnavailable": "Não conseguimos carregar esta transcrição neste momento.",
     "connectDotStepPaste": "Cole a mensagem copiada no seu Dot",
-    "connectDotSetUp": "Configurar no Dot"
+    "connectDotSetUp": "Configurar no Dot",
+    "homeOfflineUpdated": "Offline · Atualizado em {time}",
+    "homeCouldNotRefreshUpdated": "Não foi possível atualizar · Atualizado em {time}",
+    "homeLastUpdated": "Última atualização {time}"
 }

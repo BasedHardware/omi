@@ -114,6 +114,8 @@ privateSecretEnv:
     - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
 
 env:
+  - name: GO_RECORD_SEAL
+    value: "false"
   - name: GO_RECORDING_SHADOW
     value: "false"
   - name: LISTEN_DRAIN_JITTER_SECONDS
@@ -336,6 +338,8 @@ env:
     value: "3600"
   - name: PLAYBACK_ON_DEMAND_ENABLED
     value: "true"
+  - name: PLAYBACK_INDEX_READ_DERIVE
+    value: "shadow"
   - name: STALE_IN_PROGRESS_RECOVERY_ENABLED
     value: "true"
   - name: CONVERSATIONS_V3_RECORDING_ROTATION

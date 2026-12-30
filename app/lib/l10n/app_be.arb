@@ -13014,5 +13014,8 @@
     "syncInvalidFile": "Omi не змог загрузіць файл у гэтым фармаце. Звярніцеся ў службу падтрымкі за дапамогай.",
     "transcriptReadUnavailable": "Зараз мы не можам загрузіць гэтую транскрыпцыю.",
     "connectDotStepPaste": "Устаўце скапіяванае паведамленне ў ваш Dot.",
-    "connectDotSetUp": "Наладзіць у Dot"
+    "connectDotSetUp": "Наладзіць у Dot",
+    "homeOfflineUpdated": "Па-за сеткай · Абноўлена {time}",
+    "homeCouldNotRefreshUpdated": "Не ўдалося абнавіць · Абноўлена {time}",
+    "homeLastUpdated": "Апошняе абнаўленне {time}"
 }

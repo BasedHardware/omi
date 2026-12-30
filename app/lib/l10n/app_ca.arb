@@ -5540,5 +5540,8 @@
     "syncInvalidFile": "Omi no ha pogut pujar un fitxer en aquest format. Contacteu amb el suport per obtenir ajuda.",
     "transcriptReadUnavailable": "Ara mateix no podem carregar aquesta transcripció.",
     "connectDotStepPaste": "Enganxeu el missatge copiat al vostre Dot.",
-    "connectDotSetUp": "Configurar al Dot"
+    "connectDotSetUp": "Configurar al Dot",
+    "homeOfflineUpdated": "Fora de línia · Actualitzat {time}",
+    "homeCouldNotRefreshUpdated": "No s'ha pogut actualitzar · Actualitzat {time}",
+    "homeLastUpdated": "Darrera actualització {time}"
 }

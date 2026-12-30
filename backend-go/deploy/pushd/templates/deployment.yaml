@@ -57,6 +57,7 @@ spec:
             capabilities:
               drop: ["ALL"]
           env:
+            - {name: GO_RECORD_SEAL, value: {{ .Values.GO_RECORD_SEAL | quote }}}
             - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
             {{- with .Values.sharedSecretName }}
             - name: PUSHER_SHARED_SECRET

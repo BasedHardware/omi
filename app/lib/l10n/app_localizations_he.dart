@@ -18463,4 +18463,19 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'הגדר ב-Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'לא מקוון · עודכן $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'לא ניתן לרענן · עודכן $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'עודכן לאחרונה $time';
+  }
 }

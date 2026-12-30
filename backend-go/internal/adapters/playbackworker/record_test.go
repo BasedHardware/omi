@@ -62,9 +62,56 @@ func TestWalkRecordEnvelopes(t *testing.T) {
 		s := archive(t, archiveObject{o, tc.data})
 		s.Codec = &codec
 		var got []byte
-		err := s.WalkRecord(t.Context(), "u", "r", func(_ float64, b []byte) error { got = b; return nil })
+		err := s.WalkRecord(t.Context(), "u", "r", func(_, _ string, _, _ int64, _ float64, b []byte) error { got = b; return nil })
 		if (err == nil) != tc.ok || tc.ok && !bytes.Equal(got, plain) {
 			t.Fatal(tc.suffix, got, err)
 		}
+	}
+}
+
+func TestWalkRecordMiddle(t *testing.T) {
+	codec := crypt.New("0123456789abcdef0123456789abcdef")
+	sealed, err := codec.SealAudioChunk("u", []byte{2, 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	corrupt := bytes.Clone(sealed)
+	corrupt[len(corrupt)-1] ^= 1
+	object := func(name string, b []byte) archiveObject {
+		return archiveObject{&gcs.Object{Bucket: "private", Name: "chunks/u/r/" + name, Generation: 7, Metageneration: 1, Size: uint64(len(b))}, b}
+	}
+	for _, tc := range []struct {
+		name   string
+		middle archiveObject
+		ok     bool
+	}{
+		{"encrypted", object("11.enc", sealed), true},
+		{"truncated download", object("11.enc", sealed), false},
+		{"corrupt envelope", object("11.enc", corrupt), false},
+		{"bad PCM", object("11.bin", []byte{2}), false},
+		{"bad Opus", object("11.opus", []byte{2, 0}), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "truncated download" {
+				tc.middle.data = nil
+			}
+			s := archive(t, object("12.bin", []byte{3, 0}), tc.middle, object("10.bin", []byte{1, 0}))
+			s.Codec = &codec
+			var got []byte
+			err := s.WalkRecord(t.Context(), "u", "r", func(bucket, path string, gen, meta int64, at float64, b []byte) error {
+				if bucket != "private" || gen != 7 || meta != 1 || at != 10+float64(len(got)/2) {
+					t.Fatal(bucket, path, gen, meta, at)
+				}
+				got = append(got, b...)
+				return nil
+			})
+			want := []byte{1, 0}
+			if tc.ok {
+				want = append(want, 2, 0, 3, 0)
+			}
+			if (err == nil) != tc.ok || !bytes.Equal(got, want) {
+				t.Fatal(got, err)
+			}
+		})
 	}
 }

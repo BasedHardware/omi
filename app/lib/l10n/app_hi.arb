@@ -5540,5 +5540,8 @@
     "syncInvalidFile": "Omi इस फ़ॉर्मैट की फ़ाइल अपलोड नहीं कर सका। मदद के लिए सपोर्ट से संपर्क करें।",
     "transcriptReadUnavailable": "हम अभी यह प्रतिलेख लोड नहीं कर पा रहे हैं।",
     "connectDotStepPaste": "कॉपी किया गया संदेश अपने Dot में पेस्ट करें",
-    "connectDotSetUp": "Dot में सेट अप करें"
+    "connectDotSetUp": "Dot में सेट अप करें",
+    "homeOfflineUpdated": "ऑफ़लाइन · {time} को अपडेट किया गया",
+    "homeCouldNotRefreshUpdated": "रीफ्रेश नहीं हो सका · {time} को अपडेट किया गया",
+    "homeLastUpdated": "आखिरी बार {time} को अपडेट किया गया"
 }

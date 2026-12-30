@@ -18639,4 +18639,19 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Nastavi v aplikaciji Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Brez povezave · Posodobljeno $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Ni mogoče osvežiti · Posodobljeno $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Zadnja posodobitev $time';
+  }
 }

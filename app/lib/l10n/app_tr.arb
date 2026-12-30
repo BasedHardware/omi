@@ -5575,5 +5575,8 @@
     "syncInvalidFile": "Omi bu biçimdeki bir dosyayı yükleyemedi. Yardım için destek ekibiyle iletişime geçin.",
     "transcriptReadUnavailable": "Bu transkripti şu anda yükleyemiyoruz.",
     "connectDotStepPaste": "Kopyalanan mesajı Dot'unuza yapıştırın",
-    "connectDotSetUp": "Dot'ta Kurulum Yap"
+    "connectDotSetUp": "Dot'ta Kurulum Yap",
+    "homeOfflineUpdated": "Çevrimdışı · {time} güncellendi",
+    "homeCouldNotRefreshUpdated": "Yenilenemedi · {time} güncellendi",
+    "homeLastUpdated": "Son güncelleme {time}"
 }

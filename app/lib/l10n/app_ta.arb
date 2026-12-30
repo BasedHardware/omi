@@ -13014,5 +13014,8 @@
     "syncInvalidFile": "இந்த வடிவத்திலான கோப்பை Omi பதிவேற்ற முடியவில்லை. உதவிக்கு ஆதரவு அணியைத் தொடர்பு கொள்ளுங்கள்.",
     "transcriptReadUnavailable": "இந்த உரைப் பதிவை இப்போது ஏற்ற முடியவில்லை.",
     "connectDotStepPaste": "நகலெடுக்கப்பட்ட செய்தியை உங்கள் Dot-இல் ஒட்டவும்",
-    "connectDotSetUp": "Dot-இல் அமைக்கவும்"
+    "connectDotSetUp": "Dot-இல் அமைக்கவும்",
+    "homeOfflineUpdated": "ஆஃப்லைன் · புதுப்பிக்கப்பட்டது {time}",
+    "homeCouldNotRefreshUpdated": "புதுப்பிக்க முடியவில்லை · புதுப்பிக்கப்பட்டது {time}",
+    "homeLastUpdated": "கடைசியாகப் புதுப்பிக்கப்பட்டது {time}"
 }

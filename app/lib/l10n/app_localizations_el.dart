@@ -18764,4 +18764,19 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Ρύθμιση στο Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Εκτός σύνδεσης · Ενημερώθηκε $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Δεν ήταν δυνατή η ανανέωση · Ενημερώθηκε $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Τελευταία ενημέρωση $time';
+  }
 }

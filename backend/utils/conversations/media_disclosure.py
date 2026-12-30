@@ -859,6 +859,12 @@ def read_card(
         claims = row.get('claims', [])
         if not isinstance(claims, list):
             return CardRead(None, holds_deleted=True)
+        if (preview or listed) and 'transcript_segments' not in row:
+            if (
+                (listed and getattr(copy_sources, 'incomplete', False))
+                or (copy_sources and copies.overlaps_any(row, copy_sources))
+            ) and (ids or copies.has_sync(row)):
+                return CardRead(None, needs_lines=listed)
         if (
             not ids
             and not own
@@ -890,8 +896,6 @@ def read_card(
         shared: list[_Window] = []
         elsewhere: list[dict[str, Any]] = []
         if (preview or listed) and 'transcript_segments' not in row:
-            if copy_sources and (ids or copies.has_sync(row)):
-                return CardRead(None, needs_lines=listed)
             if (
                 preview
                 and any(copies.has_sync(sources[r][0] or {}) for r in ids)
@@ -1193,7 +1197,12 @@ def visible_cards(
             # A reload can change both the card and its sources. Verify that snapshot in its own batch.
             full = load([row['id'] for row in near])
             for view in visible_cards(
-                uid, full, owner=owner, budget=budget, allow_claimed_sources=allow_claimed_sources
+                uid,
+                full,
+                owner=owner,
+                budget=budget,
+                allow_claimed_sources=allow_claimed_sources,
+                copy_sources=... if getattr(copy_sources, 'incomplete', False) else copy_sources,
             ):
                 cards[view['id']] = view
         else:
@@ -1272,41 +1281,90 @@ def has_ranges(row):
     return any(row.get(k, []) != [] for k in ('deleted_spans', SEND_BLOCKED))
 
 
-def page_views(uid, rows, budget, load, *, capture=False):
+def _needs_pairing(row):
+    return row.get('capture_time_trust') == 'untrusted' or pairing.is_pre_pairing_quarantined(row)
+
+
+def _valid_claims(row):
+    claims = row.get('claims', [])
+    return isinstance(claims, list) and all(isinstance(c, dict) and _valid_id(c.get('conversation_id')) for c in claims)
+
+
+def disclosure_probes_needed(rows):
+    """Return (needs_sources, needs_evidence) so plain pages without v3 sources or sync speech run zero probes."""
+    candidates = [r for r in rows if not r.get('is_locked')]
+    needs_sources = any(r.get('v3_recording_ids') or r.get('claims') for r in candidates)
+    needs_evidence = any(
+        copies.has_sync(r) or ('transcript_segments' not in r and r.get('v3_recording_ids')) for r in candidates
+    )
+    return needs_sources, needs_evidence
+
+
+def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
     """Only recheck affected list entries, retaining the original page checkpoints."""
     if capture:
         claimants = set().union(*(_ids(row.get('claims'), 'conversation_id') for row in rows))
         marked = deleted_ids(uid, claimants, budget=budget) if claimants else set()
         return {r['id']: capture_view(r, marked) for r in rows if not r.get('is_locked')}
     candidates = [r for r in rows if not r.get('is_locked')]
-    # The usual Home page needs no claimant or source-marker recheck. A partial
-    # batch is never clearance. Follow redirects with the normal reader.
-    ids = set().union(*(_ids(r.get('v3_recording_ids')) for r in candidates))
+    probes = prefetched or {}
+    if budget and probes:
+        budget.charge(sum(max(1, len(v)) if isinstance(v, list) else 1 for v in probes.values()))
+    clean = probes.get('markers') is False and all(probes.get(k) == [] for k in copies.PROBE_FIELDS)
+    ids = set().union(
+        *(
+            _ids(r.get('v3_recording_ids'))
+            for r in candidates
+            if not clean
+            or _needs_pairing(r)
+            or has_ranges(r)
+            or r.get('sync_merged_from')
+            or _merged_from(r) != []
+            or not _valid_claims(r)
+        )
+    )
     affected_sources = set(ids)
+    listed = _ids(candidates, 'id')
+    off_page = {}
     if ids:
         client = get_firestore_client()
         coll = client.collection('users').document(uid).collection('conversations')
-        fields = ['deleted_spans', SEND_BLOCKED, 'sync_merged_into', 'claims']
+        withdrawal = ('deleted', 'v3_audio_erased', 'v3_audio_purge_pending', 'is_locked', 'v3_claims_transferred_to')
+        fields = ['deleted_spans', SEND_BLOCKED, 'sync_merged_into', 'claims', *withdrawal, *PAIRING_FIELDS]
         docs = budgeted_get_all(client, [coll.document(rid) for rid in sorted(ids)], budget, field_paths=fields)
-        listed = _ids(candidates, 'id')
         for doc in docs:
             source = doc.to_dict() or {}
             if (
                 doc.exists
                 and not source.get('sync_merged_into')
                 and not has_ranges(source)
-                and not (_ids(source.get('claims'), 'conversation_id') - listed)
+                and _valid_claims(source)
+                and not _needs_pairing(source)
+                and not any(source.get(key) for key in withdrawal)
             ):
-                affected_sources.discard(doc.id)
-    copy_sources = copies.evidence(uid, candidates, budget=budget, cards=True)
+                others = _ids(source.get('claims'), 'conversation_id') - listed
+                # Preserve the source's own marker check when clearing a living sibling.
+                off_page[doc.id] = others | {doc.id} if others else set()
+    claimants = set().union(*off_page.values(), *(_ids(r.get('claims'), 'conversation_id') for r in candidates))
+    marked = deleted_ids(uid, claimants, budget=budget) if claimants and probes.get('markers') is not False else set()
+    affected_sources.difference_update(rid for rid, others in off_page.items() if not marked.intersection(others))
+    copy_sources = {} if clean else copies.evidence(uid, candidates, budget=budget, cards=True, prefetched=probes)
+    incomplete_copies = getattr(copy_sources, 'incomplete', False)
     affected = [
         row
         for row in candidates
-        if (copy_sources and (copies.has_sync(row) or row.get('v3_recording_ids')))
+        if (
+            (incomplete_copies or (copy_sources and copies.overlaps_any(row, copy_sources)))
+            and (copies.has_sync(row) or row.get('v3_recording_ids'))
+        )
         or has_ranges(row)
-        or row.get('claims')
+        or _needs_pairing(row)
+        or not _valid_claims(row)
+        or marked.intersection(_ids(row.get('claims'), 'conversation_id'))
         or affected_sources.intersection(_ids(row.get('v3_recording_ids')))
     ]
+    if not affected:
+        return {}
     views: dict[str, dict[str, Any] | None] = {row['id']: None for row in affected}
     for view in visible_cards(
         uid, affected, owner=True, allow_claimed_sources=True, load=load, budget=budget, copy_sources=copy_sources

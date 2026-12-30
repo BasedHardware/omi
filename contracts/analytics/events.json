@@ -1585,7 +1585,8 @@
             "app_closed",
             "manual",
             "gatt_error",
-            "unknown"
+            "unknown",
+            "discovery_timeout"
           ]
         },
         "reasonCode": {

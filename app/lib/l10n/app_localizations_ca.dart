@@ -18718,4 +18718,19 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Configurar al Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Fora de línia · Actualitzat $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'No s\'ha pogut actualitzar · Actualitzat $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Darrera actualització $time';
+  }
 }

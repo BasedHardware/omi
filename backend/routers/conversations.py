@@ -75,6 +75,8 @@ from database.vector_db import (
     delete_transcript_chunk_vectors,
 )
 import database.vector_db as vector_db
+from config.playback_index import read_mode as playback_index_read_mode
+from utils.sync.playback_index_demand import derive_on_open
 from utils.other.storage import (
     delete_privacy_conversation_audio,
     delete_owner_prompt_embedding_cache,
@@ -1984,7 +1986,7 @@ def get_conversations(
 
     trace = list_telemetry.HomeReads(budget) if default_home and not cursor and not offset else None
 
-    def record_unavailable():
+    def record_unavailable(reason):
         if trace is not None:
             list_telemetry.record_slow_home_owner(
                 uid,
@@ -1995,10 +1997,12 @@ def get_conversations(
                 hidden=page.get('hidden_rows'),
                 trace=trace,
                 status=503,
+                limit=limit,
+                reason=reason,
             )
 
-    def unavailable():
-        record_unavailable()
+    def unavailable(reason):
+        record_unavailable(reason)
         return _list_unavailable()
 
     run_read = trace.worker(read_page, 'read') if trace is not None else read_page
@@ -2027,7 +2031,7 @@ def get_conversations(
         if isinstance(error, ConversationMarkersUnavailable):
             if not scanned or not error.budget_or_timeout:
                 logger.info('conversation_list_marker_unavailable limit=%d error=%s', limit, type(error).__name__)
-                raise unavailable() from error
+                raise unavailable('markers') from error
             budget.mark_partial()
             compact_marker_prefix = (
                 limit == 50
@@ -2037,7 +2041,7 @@ def get_conversations(
                 and list_transcript.owner_certified(uid)
             )
         elif budget.visibility_pending and not scanned:
-            raise unavailable() from error
+            raise unavailable('visibility_pending') from error
         else:
             budget.mark_exhausted(error.reason)
         record_fallback(
@@ -2103,6 +2107,38 @@ def get_conversations(
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
         history = history_gate.HistoryGate(uid)
+        # Take deletion evidence at disclosure time, never from an earlier account snapshot.
+        prefetched = {}
+        needs_sources, needs_evidence = (
+            media_disclosure.disclosure_probes_needed(rows)
+            if rows
+            and budget is not None
+            and not budget.truncated
+            and budget.remaining_seconds > 2.0
+            and budget.remaining_documents >= 131
+            and not include_discarded
+            and status_filter != ['in_progress']
+            else (False, False)
+        )
+        if needs_sources or needs_evidence:
+            assert budget is not None
+            timeout = min(2.0, budget.rpc_timeout())
+            pending = {}
+            try:
+                for field in media_disclosure.copies.PROBE_FIELDS:
+                    pending[field] = db_executor.submit(media_disclosure.copies.probe, uid, field, timeout)
+                if needs_sources:
+                    with suppress(ConversationMarkersUnavailable):
+                        prefetched['markers'] = media_disclosure.has_markers(uid, timeout_limit=timeout)
+                for key, future in pending.items():
+                    # Never wait on queued pool work; the ordinary reader handles missing probes.
+                    if not future.cancel():
+                        wait((future,), timeout=min(timeout, budget.remaining_seconds))
+                        if future.done() and future.exception() is None:
+                            prefetched[key] = future.result()
+            finally:
+                for future in pending.values():
+                    future.cancel()
         views = media_disclosure.page_views(
             uid,
             rows,
@@ -2111,6 +2147,7 @@ def get_conversations(
                 uid, ids, include_discarded, read_budget=budget
             ),
             capture=status_filter == ['in_progress'],
+            prefetched=prefetched,
         )
         for stored in rows:
             check_finish_deadline()
@@ -2141,7 +2178,7 @@ def get_conversations(
             run_finish()
         conversations = [row for row, _ in finished]
     except _PaidLockRecoveryUnavailable:
-        record_unavailable()
+        record_unavailable('lock_recovery')
         raise
     except ListReadBudgetExhausted as error:
         if trace is not None:
@@ -2170,7 +2207,7 @@ def get_conversations(
     if limit > 50 and budget.exhaustion_reason is not None:
         raise large_page_retry()
     if budget is not None and budget.truncated and budget.used_deadline_queries and not compact_marker_prefix:
-        raise unavailable()
+        raise unavailable('deadline_queries')
     # Clients unaware of truncation take an interrupted empty page for an empty account.
     if (
         budget is not None
@@ -2178,7 +2215,7 @@ def get_conversations(
         and not conversations
         and not (resume_large or _reads_truncation(request))
     ):
-        raise unavailable()
+        raise unavailable('empty_truncated')
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
@@ -2243,6 +2280,7 @@ def get_conversations(
         budget=budget,
         hidden=page_result.get('hidden_rows'),
         trace=trace,
+        limit=limit,
     )
     if preserve_unknown:
         # The generated SDK's default list response remains Conversation.
@@ -2453,6 +2491,14 @@ def get_conversation_by_id(
         return conversation
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
+    if not polling and conversation.get('id') and playback_index_read_mode() != 'off':
+        derive_on_open(uid, conversation['id'], conversation, 'detail', polling=polling)
+        if playback_index_read_mode() == 'serve' and not conversation.get('audio_files'):
+            refreshed = conversations_db.get_conversation_raw_snapshot(
+                uid, conversation['id'], field_paths=['audio_files', 'deleted']
+            )
+            if refreshed and not refreshed.get('deleted') and refreshed.get('audio_files'):
+                conversation = {**conversation, 'audio_files': refreshed['audio_files']}
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
     if explicit_open and not polling:
         v3_first_open.note(uid, conversation)

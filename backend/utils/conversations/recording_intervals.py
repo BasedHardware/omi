@@ -14,11 +14,11 @@ from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import get_firestore_client
 from database.conversation_disclosure import DECISIONS, cut_windows, own_windows, instant
 from database.recording_cuts import SEND_BLOCKED, recording_ids, shows_deletion
-from utils.conversations.v3 import Conflict, sync_repeats
+from utils.conversations.v3 import Conflict, sync_offset, sync_repeats
 from utils.other.list_budget import ListReadBudgetExhausted
 
-_FIELDS = ('deleted_spans', SEND_BLOCKED)
-_MASK = (*_FIELDS, 'started_at', 'finished_at', 'owner_uid', 'recording', 'claims', 'data_protection_level')
+PROBE_FIELDS = ('deleted_spans', SEND_BLOCKED)
+_MASK = (*PROBE_FIELDS, 'started_at', 'finished_at', 'owner_uid', 'recording', 'claims', 'data_protection_level')
 _TRANSCRIPT = ('transcript_segments', 'transcript_segments_compressed')
 READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
 _LIMIT = 129
@@ -115,15 +115,78 @@ def _timed(row):
         yield segment, origin + timedelta(seconds=start), origin + timedelta(seconds=end)
 
 
-def _window(targets):
-    left = min(instant(r['started_at']) for r in targets) - sync_repeats.WINDOW
-    ends = []
-    for row in targets:
-        ends.append(instant(row.get('finished_at') or row['started_at']))
-        ends.extend(b for _, _, b in _timed(row) if b is not None)
-        ends.extend(b for _, b in cut_windows(row))
-        ends.extend(instant(c['end']) for c in row.get('claims') or () if c.get('end'))
-    return left, max(ends) + sync_repeats.WINDOW
+def _row_window(row, *, cards=True):
+    start = instant(row['started_at'])
+    ends = [instant(row.get('finished_at') or start)]
+    ends.extend(b for _, _, b in _timed(row) if b is not None)
+    ends.extend(b for _, b in cut_windows(row))
+    ends.extend(instant(c['end']) for c in row.get('claims') or () if isinstance(c, dict) and c.get('end'))
+    # A compact card can acquire sync lines on reload. Anchor deltas shift their
+    # clock before the phrase matcher applies its own tolerance.
+    margin = sync_repeats.WINDOW
+    if cards:
+        margin += timedelta(seconds=sync_offset.ANCHOR_REACH)
+    return start - margin, max(ends) + margin
+
+
+def _windows(targets, *, cards):
+    merged = []
+    for a, b in sorted(_row_window(row, cards=cards) for row in targets):
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def overlaps_any(row, sources):
+    try:
+        left, right = _row_window(row)
+        return any(
+            a < right and b > left
+            for rid, source in sources.items()
+            if rid != row['id'] and rid not in (row.get('v3_recording_ids') or ())
+            for a, b in cut_windows(source)
+        )
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
+        return True
+
+
+def probe(uid, field, timeout, *, client=None):
+    client = client if client is not None else get_firestore_client()
+    coll = client.collection('users').document(uid).collection('conversations')
+    query = coll.where(filter=FieldFilter(field, '!=', []))
+    return list(query.select(_MASK).limit(65).stream(timeout=timeout, retry=None))
+
+
+def _filter_markers(client, loaded, near, intersecting):
+    ids = {cid for spans in intersecting.values() for cid in spans if _marker_id(cid)}
+    if not ids:
+        return
+    budget = loaded.budget
+    try:
+        if budget:
+            budget.charge(len(ids))
+        docs = client.get_all(
+            [loaded.markers.document(cid) for cid in sorted(ids)],
+            field_paths=_MARK,
+            timeout=min(2.0, budget.rpc_timeout()) if budget else 2.0,
+            retry=None,
+        )
+        for doc in docs:
+            if doc.exists:
+                loaded.records[doc.id] = dict(doc.to_dict(), accepted=doc.create_time)
+    except _READ_ERRORS:
+        loaded.incomplete = loaded.retryable = True
+    # Missing or unread markers cannot clear a cut. Keep the normal selection path.
+    for rid, spans in intersecting.items():
+        if all(
+            _marker_id(cid)
+            and cid in loaded.records
+            and copy_decision(loaded.records[cid], None, new_card=True) in ('merge', 'unknown_actor')
+            for cid in spans
+        ):
+            del near[rid]
 
 
 def _cut_lines(row):
@@ -138,14 +201,14 @@ def _cut_lines(row):
 
 def _interval_state(raw, cuts):
     """Only the selected ranges and their source metadata participate in the commit fence."""
-    spans = ((field, span['conversation_id']) for field in _FIELDS for span in raw.get(field, ()))
+    spans = ((field, span['conversation_id']) for field in PROBE_FIELDS for span in raw.get(field, ()))
     # finished_at moves with every new phrase and selects nothing. The ranges and the lines inside them are compared.
-    state = {key: raw[key] for key in _MASK if key not in (*_FIELDS, 'finished_at') and key in raw}
+    state = {key: raw[key] for key in _MASK if key not in (*PROBE_FIELDS, 'finished_at') and key in raw}
     state['cuts'] = sorted(zip(spans, cuts, strict=True))
     return state
 
 
-def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None, transaction=None):
+def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None, transaction=None, prefetched=None):
     """Incomplete sources still prove what they hold. Two separate queries include documents that lack the other field."""
     targets = [
         r for r in rows if has_sync(r) or (cards and 'transcript_segments' not in r and r.get('v3_recording_ids'))
@@ -185,9 +248,12 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
         overflow = recheck is not None and recheck['bounded']
         # Only successful probes can be repeated after a bounded wait for unavailable evidence.
         probes = []
-        for field in recheck.get('probes', _FIELDS) if recheck else _FIELDS:
+        for field in recheck.get('probes', PROBE_FIELDS) if recheck else PROBE_FIELDS:
             try:
-                docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65, field)
+                if prefetched is not None and versions is None and transaction is None and field in prefetched:
+                    docs = prefetched[field]
+                else:
+                    docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65, field)
             except _READ_ERRORS:
                 if transaction is not None:
                     raise
@@ -198,7 +264,11 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             found.update((doc.id, doc) for doc in docs)
         if not found and versions is None:
             return loaded
-        left, right = recheck['window'] if recheck else _window(targets)
+        windows = [recheck['window']] if recheck else _windows(targets, cards=cards and versions is None)
+        left, right = windows[0][0], windows[-1][1]
+        # The builder must fence the same range on both passes.
+        if versions is not None or not cards:
+            windows = [(left, right)]
         pages = recheck.get('pages', _PAGES) if recheck else _PAGES
         window_ids = set()
         if overflow:
@@ -220,12 +290,13 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 query = query.start_after(docs[-1])
             else:
                 loaded.incomplete = True
-        near, states = {}, {}
+        near, states, intersecting = {}, {}, {}
         for rid, doc in found.items():
             raw = doc.to_dict()
             try:
                 cuts = cut_windows(raw)
-                if not any(a < right and b > left for a, b in cuts):
+                hits = [i for i, (a, b) in enumerate(cuts) if any(a < end and b > start for start, end in windows)]
+                if not hits:
                     continue
             except (ValueError, OverflowError):
                 loaded.incomplete = True
@@ -234,11 +305,16 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 loaded.incomplete = True
                 continue
             if versions is not None:
-                if any(not _marker_id(span.get('conversation_id')) for field in _FIELDS for span in raw.get(field, [])):
+                if any(
+                    not _marker_id(span.get('conversation_id')) for field in PROBE_FIELDS for span in raw.get(field, [])
+                ):
                     loaded.incomplete = True
                     continue
                 states[rid] = _interval_state(raw, cuts)
             near[rid] = doc
+            if cards and versions is None and transaction is None:
+                spans = [*raw.get('deleted_spans', []), *raw.get(SEND_BLOCKED, [])]
+                intersecting[rid] = [spans[i].get('conversation_id') for i in hits]
         if recheck and states.keys() != recheck['near'].keys():
             return None
         if versions is not None:
@@ -248,6 +324,8 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             versions.update(window=(left, right), bounded=overflow, probes=probes, pages=pages, near=states)
             if transaction is None:
                 versions['unread'] = set(near)
+        if intersecting:
+            _filter_markers(client, loaded, near, intersecting)
         if budget and near:
             budget.charge(len(near))
         ids = list(near)

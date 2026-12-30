@@ -7,6 +7,8 @@ from typing import Literal
 from prometheus_client import Counter
 
 from config import audio_archive, sync_playback_audio_files
+from config.playback_index import read_mode
+from utils.playback_index_batch import serve_project_sync_playback
 from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from database import conversations as conversations_db, conversation_tombstones, record_projection_rebuild as jobs
 from database._client import get_firestore_client
@@ -205,6 +207,9 @@ def project_sync_playback(
         # A quiet saver must never schedule a repair which can wake the builder.
         if guard is None:
             jobs.mark_due(uid, cid)
+
+    if read_mode() == 'serve' and guard is None and not chunks_only:
+        return serve_project_sync_playback(uid, cid, recording=recording)
 
     if not jobs.preflight_projection(uid, cid):
         # Consent, privacy or deletion forbids even listing the owner's objects; cold repair rechecks later.

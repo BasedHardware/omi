@@ -18694,4 +18694,19 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Configurează în Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Actualizat $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Nu s-a putut actualiza · Actualizat $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Ultima actualizare $time';
+  }
 }

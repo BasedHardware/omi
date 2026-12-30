@@ -1,4 +1,4 @@
-import type { Conversation } from './omiApi.generated'
+import type { Conversation, MergeConversationsResponse } from './omiApi.generated'
 import type { NextPage } from './conversations/cloudPages'
 import { readPersistedCache, writePersistedCache } from './persistentCache'
 
@@ -31,7 +31,20 @@ export type ConversationRow = {
   sortAt: number
 }
 
+// Keep the admission across list/detail navigation, never across sign-out.
+// The list owns the timer. No copy of the source rows is needed.
+export type ConversationMerge = {
+  uid: string | null
+  ids: string[]
+  through: number
+  admission: Promise<MergeConversationsResponse | null>
+  settled: boolean
+}
+
 export const conversationsCache = {
+  merge: null as ConversationMerge | null,
+  // A subsequent refresh can undo a completed merge even on an older page.
+  mergeThrough: undefined as number | undefined,
   rows: null as ConversationRow[] | null,
   error: null as string | null,
   loaded: false,
@@ -271,6 +284,8 @@ export function addPendingConversation(transcript: string): string {
 // Drop all optimistic pending rows (sign-out teardown — they belong to the
 // outgoing user). Notifies mounted lists so they re-render without the rows.
 export function clearPendingConversations(): void {
+  conversationsCache.merge = null
+  conversationsCache.mergeThrough = undefined
   pending = []
   subscribers.forEach((cb) => cb())
 }

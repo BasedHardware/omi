@@ -20,6 +20,7 @@ var ErrInvalid = errors.New("invalid retained record")
 // Tail holds the snapshot and fresh barrier clocks, in Unix seconds.
 // Missing raw packs require the partial coordinator. Never publish across one.
 type Tail struct {
+	Inventory     string  `json:"inventory"`
 	Snapshot      float64 `json:"snapshot"`
 	Current       float64 `json:"current"`
 	StrictOverlap bool    `json:"strict_overlap"`
@@ -68,7 +69,8 @@ func (a *assembler) add(stamp float64, pcm []byte) error {
 		return a.accept(capture, pcm, extent)
 	}
 	overlap := int(math.RoundToEven((a.end - capture) * rate))
-	if overlap > a.previous {
+	// Without a pause manifest even one uncovered frame could be a missing object.
+	if overlap < 0 || overlap > a.previous {
 		return ErrInvalid
 	}
 	if overlap > 0 {
@@ -80,11 +82,6 @@ func (a *assembler) add(stamp float64, pcm []byte) error {
 		}
 		pcm = pcm[overlap*2:]
 		capture = a.end
-	}
-	if capture-a.end > 30 {
-		if err := a.flush(); err != nil {
-			return err
-		}
 	}
 	return a.accept(capture, pcm, extent)
 }
@@ -110,11 +107,10 @@ func (a *assembler) appendObject(capture float64, pcm []byte, extent int) error 
 			}
 			continue
 		}
-		if pos*2 < len(a.pcm) || a.refs >= maxRefs || a.units >= maxUnits {
+		if pos*2 != len(a.pcm) || a.refs >= maxRefs || a.units >= maxUnits {
 			return ErrInvalid
 		}
 		n := min(len(pcm)-offset, (maxFrames-pos)*2)
-		a.pcm = append(a.pcm, make([]byte, pos*2-len(a.pcm))...)
 		a.pcm = append(a.pcm, pcm[offset:offset+n]...)
 		offset += n
 		a.refs++

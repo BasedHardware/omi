@@ -39,6 +39,11 @@ func isTrue(v string) bool {
 // checkCustodyGates refuses live custody until repair can prove a pushd producer dead, and
 // whenever the environment asks for custody behaviour pushd does not port.
 func (a *adapterConfig) checkCustodyGates(lookup lookupEnv) error {
+	if seal, _ := lookup("GO_RECORD_SEAL"); isTrue(seal) {
+		if shadow, _ := lookup("GO_RECORDING_SHADOW"); !isTrue(shadow) {
+			return errors.New("GO_RECORD_SEAL requires recording shadow")
+		}
+	}
 	raw, _ := lookup(producerProofCoverageKey)
 	engines := map[string]bool{}
 	for part := range strings.SplitSeq(raw, ",") {

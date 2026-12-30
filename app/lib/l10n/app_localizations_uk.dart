@@ -18657,4 +18657,19 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Налаштувати в Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Офлайн · Оновлено $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Не вдалося оновити · Оновлено $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Останнє оновлення $time';
+  }
 }

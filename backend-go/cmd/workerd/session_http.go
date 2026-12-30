@@ -33,6 +33,7 @@ const (
 )
 
 type sessionHTTP struct {
+	recordingSeal  bool
 	intake         session.Intake
 	store          *sessionstore.Store
 	queue          *queue.Store
@@ -55,6 +56,7 @@ type sessionHTTP struct {
 	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
 	nativeRecord bool
 	walkRecord   recordaudio.Walk
+	recordSlots  chan struct{}
 }
 
 // sessionOwnerProof is the signed edge claim. Funding is only present on an
