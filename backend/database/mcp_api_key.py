@@ -1,8 +1,8 @@
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
-from typing import Any, Dict, Optional, Sequence, Tuple, cast
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, cast
 
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
@@ -11,6 +11,7 @@ import database.redis_db as redis_db
 import database.api_key_cache as api_key_cache
 from database.mcp_auth_read import mcp_auth_client, mcp_auth_rpc_options, mcp_auth_stream
 from database._client import get_firestore_client
+import database.lead_agent as lead_agent_db
 from database.lead_agent import voice_inbox_summary
 from database.api_key_metadata import (
     MCP_API_KEY_AUTH_CONTEXT_VERSION,
@@ -20,6 +21,7 @@ from database.api_key_metadata import (
     ApiKeyMetadataRepair,
     ApiKeyRevocationUnavailableError,
     ApiKeyValidationError,
+    _coerce_utc_datetime,
     api_key_scopes_need_repair,
     api_key_auth_user_id,
     contains_raw_api_key,
@@ -30,7 +32,13 @@ from database.api_key_metadata import (
 )
 from models.mcp_api_key import McpApiKey
 from utils.mcp_api_keys import generate_api_key, hash_api_key
-from config.mcp_agents import agent_for_key_name, bounded_agent
+from config.mcp_agents import (
+    APP_KEY_SUFFIX,
+    agent_for_key_name,
+    bounded_agent,
+    is_same_app_agent,
+    key_supports_voice_inbox,
+)
 from utils.mcp_scopes import (
     MCP_APP_KEY_MEMORY_GRANTS_DOC_ID,
     MCP_DEFAULT_APP_ID,
@@ -48,6 +56,19 @@ logger = logging.getLogger(__name__)
 
 _MCP_API_KEY_PATTERN = re.compile(r"omi_mcp_[0-9a-f]{32}")
 MCP_EXPLICIT_SCOPES_FIELD = "explicit_scopes"
+MCP_UNCLAIMED_EXPIRES_AT_FIELD = "unclaimed_expires_at"
+MCP_UNCLAIMED_TTL_MIN_SECONDS = 300
+MCP_UNCLAIMED_TTL_MAX_SECONDS = 24 * 60 * 60
+
+
+def _is_expired_unclaimed_key(data: Mapping[str, Any], *, now: Optional[datetime] = None) -> bool:
+    """True when a key was minted with an unclaimed TTL and expired before its first auth."""
+    if data.get("last_used_at") is not None:
+        return False
+    expires_at = _coerce_utc_datetime(data.get(MCP_UNCLAIMED_EXPIRES_AT_FIELD))
+    if expires_at is None:
+        return False
+    return (now or datetime.now(timezone.utc)) >= expires_at
 
 
 def _db() -> Any:
@@ -213,6 +234,7 @@ def create_mcp_key(
     name: str,
     scopes: Optional[list[str]] = None,
     app_id: Optional[str] = MCP_DEFAULT_APP_ID,
+    unclaimed_ttl_seconds: Optional[int] = None,
 ) -> Tuple[str, McpApiKey]:
     """
     Creates a new MCP API key for a user.
@@ -229,6 +251,15 @@ def create_mcp_key(
     explicit_scopes = scopes is not None
     if explicit_scopes and not validate_mcp_scopes(scopes):
         raise ApiKeyValidationError("Invalid MCP API key scopes")
+    if unclaimed_ttl_seconds is not None and (
+        isinstance(unclaimed_ttl_seconds, bool)
+        or not isinstance(unclaimed_ttl_seconds, int)
+        or unclaimed_ttl_seconds < MCP_UNCLAIMED_TTL_MIN_SECONDS
+        or unclaimed_ttl_seconds > MCP_UNCLAIMED_TTL_MAX_SECONDS
+    ):
+        raise ApiKeyValidationError(
+            f"unclaimed_ttl_seconds must be between {MCP_UNCLAIMED_TTL_MIN_SECONDS} and {MCP_UNCLAIMED_TTL_MAX_SECONDS}"
+        )
     raw_key, hashed_key, key_prefix = generate_api_key()
     key_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
@@ -248,6 +279,8 @@ def create_mcp_key(
     }
     if explicit_scopes:
         api_key_doc[MCP_EXPLICIT_SCOPES_FIELD] = True
+    if unclaimed_ttl_seconds is not None:
+        api_key_doc[MCP_UNCLAIMED_EXPIRES_AT_FIELD] = now + timedelta(seconds=unclaimed_ttl_seconds)
     firestore_client.collection("mcp_api_keys").document(key_id).set(api_key_doc)
     _seed_mcp_memory_grant(
         user_id,
@@ -271,17 +304,29 @@ def create_mcp_key(
 
 def get_mcp_keys_for_user_with_repair_info(
     user_id: str,
+    *,
+    include_expired_unclaimed: bool = True,
+    expired_key_ids: Optional[list[str]] = None,
 ) -> tuple[list[McpApiKey], frozenset[ApiKeyMetadataRepair]]:
     """
     Retrieves all MCP API keys and bounded metadata-repair reasons for a user.
+
+    When ``include_expired_unclaimed`` is False, keys whose unclaimed TTL has
+    elapsed are omitted from the result and their document IDs are appended to
+    ``expired_key_ids`` when provided so the caller can sweep them asynchronously.
     """
     keys_ref = _db().collection("mcp_api_keys").where("user_id", "==", user_id)
     docs = keys_ref.stream()
     keys: list[McpApiKey] = []
     repairs: set[ApiKeyMetadataRepair] = set()
+    now = datetime.now(timezone.utc)
     for doc in docs:
         raw: object = doc.to_dict()
         data: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
+        if not include_expired_unclaimed and _is_expired_unclaimed_key(data, now=now):
+            if expired_key_ids is not None and isinstance(doc.id, str) and doc.id:
+                expired_key_ids.append(doc.id)
+            continue
         projection = project_api_key_metadata(
             document_id=doc.id,
             raw=data,
@@ -314,9 +359,12 @@ def get_mcp_keys_for_user(user_id: str) -> list[McpApiKey]:
     return keys
 
 
-def delete_mcp_key(user_id: str, key_id: str) -> None:
+def delete_mcp_key(user_id: str, key_id: str, *, require_unclaimed_expired: bool = False) -> bool:
     """
-    Deletes an MCP API key.
+    Deletes an MCP API key. Returns True when a matching key was deleted.
+
+    When ``require_unclaimed_expired`` is True, aborts without deleting if the
+    authoritative key document was claimed meanwhile or is not expired.
     """
     firestore_client = _db()
     key_ref = firestore_client.collection("mcp_api_keys").document(key_id)
@@ -325,6 +373,8 @@ def delete_mcp_key(user_id: str, key_id: str) -> None:
         raw: object = key_doc.to_dict()
         key_data: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
         if key_data.get("user_id") == user_id:
+            if require_unclaimed_expired and not _is_expired_unclaimed_key(key_data):
+                return False
             hashed_key = key_data.get("hashed_key")
             if not is_valid_api_key_hash(hashed_key):
                 raise ApiKeyRevocationUnavailableError("MCP API key credential metadata is invalid")
@@ -343,6 +393,131 @@ def delete_mcp_key(user_id: str, key_id: str) -> None:
                 normalize_api_key_app_id(key_data.get("app_id"), default=MCP_DEFAULT_APP_ID),
                 firestore_client=firestore_client,
             )
+            return True
+    return False
+
+
+def cleanup_expired_unclaimed_mcp_keys(user_id: str, key_ids: Sequence[str]) -> list[str]:
+    """Best-effort deletion of expired unclaimed MCP keys.
+
+    Re-checks expiry on each doc and skips any key still referenced by
+    ``lead_agent_key_id`` (or when Lead Agent state cannot be read).
+    """
+    unique_ids = [key_id for key_id in dict.fromkeys(key_ids) if key_id]
+    if not unique_ids:
+        return []
+    try:
+        lead_id = lead_agent_db.stored_lead_agent_id(user_id)
+    except Exception as exc:  # noqa: BLE001 - never delete a potential Lead Agent key when unreadable
+        logger.warning(
+            "expired unclaimed mcp key cleanup skipped: lead agent unreadable uid=%s error=%s",
+            user_id,
+            type(exc).__name__,
+        )
+        return []
+    deleted: list[str] = []
+    for key_id in unique_ids:
+        if key_id == lead_id:
+            continue
+        try:
+            if delete_mcp_key(user_id, key_id, require_unclaimed_expired=True):
+                deleted.append(key_id)
+        except Exception as exc:  # noqa: BLE001 - background cleanup is best-effort
+            logger.warning(
+                "expired unclaimed mcp key cleanup failed uid=%s key_id=%s error=%s",
+                user_id,
+                key_id,
+                type(exc).__name__,
+            )
+    return deleted
+
+
+def retire_superseded_app_keys(user_id: str, active_key_id: str) -> list[str]:
+    """Retire older ``<Agent> (Omi app)`` keys once a newer key for the same agent has been used.
+
+    Mirrors ``supersededAgentKeys`` in the mobile app so rotation takes effect even if
+    the user closes Omi before the agent connects. If a superseded key still holds the
+    Lead Agent pointer, migrate the pointer (and recent pending prompts) to the newest
+    used key first; skip deleting that key if migration fails.
+    """
+    expired_ids: list[str] = []
+    keys, _repairs = get_mcp_keys_for_user_with_repair_info(
+        user_id,
+        include_expired_unclaimed=False,
+        expired_key_ids=expired_ids,
+    )
+    active_key = next((key for key in keys if key.id == active_key_id), None)
+    superseded: list[McpApiKey] = []
+    newest_used: Optional[McpApiKey] = None
+    if active_key is not None and agent_for_key_name(active_key.name) != "manual_key":
+        same_agent = [key for key in keys if is_same_app_agent(key.name, active_key.name)]
+        used = [key for key in same_agent if key.last_used_at is not None]
+        if used:
+            newest_used = max(used, key=lambda key: (key.created_at, key.id))
+            superseded = [
+                key for key in same_agent if key.id != newest_used.id and key.created_at < newest_used.created_at
+            ]
+
+    if superseded and newest_used is not None:
+        superseded_ids = {key.id for key in superseded}
+        try:
+            stored_lead = lead_agent_db.read_stored_lead_agent(user_id)
+        except Exception as exc:  # noqa: BLE001 - never revoke when Lead Agent state is unknown
+            logger.warning(
+                "superseded app key retirement skipped: lead agent unreadable uid=%s error=%s",
+                user_id,
+                type(exc).__name__,
+            )
+            superseded = []
+            stored_lead = None
+        if stored_lead is not None and stored_lead.agent_id in superseded_ids:
+            old_lead_id = stored_lead.agent_id
+            if key_supports_voice_inbox(newest_used.name):
+                try:
+                    lead_agent_db.set_lead_agent_key_id(
+                        user_id,
+                        newest_used.id,
+                        chosen=stored_lead.chosen,
+                    )
+                except Exception as exc:  # noqa: BLE001 - keep old Lead Agent key until moved
+                    logger.warning(
+                        "superseded app key lead migration failed uid=%s old=%s new=%s error=%s",
+                        user_id,
+                        old_lead_id,
+                        newest_used.id,
+                        type(exc).__name__,
+                    )
+                    superseded = [key for key in superseded if key.id != old_lead_id]
+                else:
+                    agent_name = newest_used.name.strip().removesuffix(APP_KEY_SUFFIX).strip() or "Agent"
+                    try:
+                        import database.voice_inbox as voice_inbox_db
+
+                        voice_inbox_db.reassign_recent_pending(user_id, old_lead_id, newest_used.id, agent_name)
+                    except Exception as exc:  # noqa: BLE001 - prompt reassignment is best-effort
+                        logger.warning(
+                            "superseded app key pending prompt reassign failed uid=%s error=%s",
+                            user_id,
+                            type(exc).__name__,
+                        )
+            else:
+                superseded = [key for key in superseded if key.id != old_lead_id]
+
+    deleted: list[str] = []
+    for key in superseded:
+        try:
+            if delete_mcp_key(user_id, key.id):
+                deleted.append(key.id)
+        except Exception as exc:  # noqa: BLE001 - best-effort retirement; client load() retries
+            logger.warning(
+                "superseded app key retirement failed uid=%s key_id=%s error=%s",
+                user_id,
+                key.id,
+                type(exc).__name__,
+            )
+    if expired_ids:
+        deleted.extend(cleanup_expired_unclaimed_mcp_keys(user_id, [k for k in expired_ids if k not in deleted]))
+    return deleted
 
 
 def get_user_id_by_api_key(api_key: str) -> Optional[str]:
@@ -443,6 +618,12 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
     key_id = key_doc.id if isinstance(key_doc.id, str) and key_doc.id else None
     if user_id is None or key_id is None:
         return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))
+    now = datetime.now(timezone.utc)
+    if _is_expired_unclaimed_key(key_data, now=now):
+        from utils.mcp_key_telemetry import schedule_expired_mcp_key_cleanup
+
+        schedule_expired_mcp_key_cleanup(user_id, [key_id])
+        return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))
     if key_data.get("id") != key_id:
         repairs.add(ApiKeyAuthRepair.DOCUMENT_ID)
     # Missing app identity predates the app/key grant contract and is repairable.
@@ -481,10 +662,12 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
     batch = firestore_client.batch()
     update_payload: Dict[str, Any] = {
         "id": key_id,
-        "last_used_at": datetime.now(timezone.utc),
+        "last_used_at": now,
         "app_id": app_id,
         "scopes": scopes,
     }
+    if MCP_UNCLAIMED_EXPIRES_AT_FIELD in key_data:
+        update_payload[MCP_UNCLAIMED_EXPIRES_AT_FIELD] = firestore.DELETE_FIELD
     if frozenset(scopes) == LEGACY_READ_SCOPES:
         # Never repair malformed scopes into the eligible four-scope preset.
         update_payload.pop("scopes")
