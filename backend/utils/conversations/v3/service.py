@@ -1967,8 +1967,8 @@ async def _builder_evidence(uid, eligible, existing, recordings, page, derive, o
     hydrate = store.hydrate_multipart_candidates
     select = partial(recording_intervals.builder_evidence, derive=derive, page=page, hydrate_claims=hydrate)
     copies, held = await run_blocking(db_executor, select, uid, eligible, existing, recordings)
-    # A full held page can hide newer pending work. Persist its retry times so the next load reads past it.
-    if held and not eligible and len(page.interval_retries) < (limit or 32):
+    # Persist a full held page so the next load reads past it. Derive replans its whole partition or nothing.
+    if held and (derive or (not eligible and len(page.interval_retries) < (limit or 32))):
         raise Conflict('interval_evidence_unavailable')
     if held and not on_open:
         due = min(page.interval_retries[rid] for rid in held)

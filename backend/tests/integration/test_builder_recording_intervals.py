@@ -507,3 +507,104 @@ async def test_open_multipart_claim(pair, monkeypatch, case):
         (s['id'], s['text']) for s in expected
     ]
     assert 'of a about the plan' not in str(result['prompts'])
+
+
+def neighbor_and_sync(arm, **fields):
+    """A running recording with a removed range, and a synced copy that holds those words and some of its own."""
+    end = DAY + timedelta(seconds=94)
+    neighbor = recording('neighbor', DAY, 14, v3_pending=False)
+    neighbor['deleted_spans'] = [{'conversation_id': 'prior', 'start': DAY, 'end': end}]
+    synced = recording('synced', DAY + timedelta(seconds=1), 18, sync_live_target=False, sync_content_revision=1)
+    for i, line in enumerate(synced['transcript_segments']):
+        line['speaker_id_scope'] = 'sync:device'
+        if i < 12:
+            line['text'] = neighbor['transcript_segments'][i]['text']
+        else:
+            line['text'] = f'This orchard has {i} green apple trees growing next to our house by the river bank'
+    synced.update(v3_pending_since=datetime.now(timezone.utc), **fields)
+    marker = arm.user.collection('deleted_conversations').document('prior')
+    marker.set({'erases_voice_samples': True})
+    for row in (neighbor, synced):
+        arm.coll.document(row['id']).set(row)
+    return arm.coll.document('neighbor'), arm.coll.document('synced'), marker
+
+
+def quiet_service(monkeypatch):
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'key')
+    model = Mock(side_effect=lambda _, messages: answer(messages, by=whole_prompt))
+    monkeypatch.setattr(service.models, 'outline', model)
+    monkeypatch.setattr(service.handoff, 'hand_off', AsyncMock(return_value='done'))
+    monkeypatch.setattr(service, '_after_summaries', AsyncMock())
+    monkeypatch.setattr(service, 'enqueue', Mock())
+    return model
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cut_moves', [False, True])
+async def test_builder_commits_while_a_neighbor_is_still_recording(pair, monkeypatch, cut_moves):
+    arm = pair.new
+    quiet_service(monkeypatch)
+    neighbor, synced, _ = neighbor_and_sync(arm)
+    arm.coll.document('live').set(recording('live', DAY + timedelta(hours=5), 12))
+    check = recording_intervals.check_builder_evidence
+
+    def grows(*args):
+        row = neighbor.get().to_dict()
+        lines = row['transcript_segments']
+        added = segment('neighbor', len(lines))
+        update = {'transcript_segments': [*lines, added], 'finished_at': DAY + timedelta(seconds=added['end'])}
+        if cut_moves:
+            [cut] = row['deleted_spans']
+            update['deleted_spans'] = [dict(cut, end=cut['end'] + timedelta(seconds=1))]
+        neighbor.update(update)
+        return check(*args)
+
+    monkeypatch.setattr(recording_intervals, 'check_builder_evidence', grows)
+    outcomes = []
+    for _ in range(6):
+        outcomes.append(await service.reconcile(arm.user.id, background=True))
+        if outcomes[-1] == 'committed':
+            break
+    assert outcomes == (['raced'] * 6 if cut_moves else ['committed'])
+    assert bool(synced.get().get('v3_pending')) == cut_moves
+    if not cut_moves:
+        assert complete(arm, 'live')['v3_recording_ids'] == ['live']
+        card = store.decode_row(arm.user.id, arm.coll.document(arm.conversation_of('synced')).get())
+        texts = [line['text'] for line in card['transcript_segments']]
+        assert len(texts) == 6 and all('orchard' in text for text in texts)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('other_work', [False, True])
+async def test_synced_recording_with_its_own_cut_waits_for_evidence(pair, monkeypatch, other_work):
+    arm = pair.new
+    model = quiet_service(monkeypatch)
+    own = {'conversation_id': 'own', 'start': DAY + timedelta(seconds=129), 'end': DAY + timedelta(seconds=135)}
+    _, synced, marker = neighbor_and_sync(arm, deleted_spans=[own])
+    if other_work:
+        arm.coll.document('live').set(recording('live', DAY + timedelta(hours=5), 12))
+    recovered = False
+    get = type(marker).get
+
+    def read(doc, *args, **kw):
+        if doc == marker and not recovered:
+            raise TimeoutError
+        return get(doc, *args, **kw)
+
+    monkeypatch.setattr(type(marker), 'get', read)
+    before = synced.get().to_dict()
+    outcome = await service.reconcile(arm.user.id, background=True)
+    assert outcome == ('committed' if other_work else 'raced')
+    assert synced.get().to_dict() == before
+    assert 'of neighbor about the plan' not in str(model.call_args_list)
+    if other_work:
+        assert complete(arm, 'live')['v3_recording_ids'] == ['live']
+        builder = arm.user.collection('conversation_v3_leases').document('builder')
+        assert set(builder.get().get(recording_intervals.RETRIES)) == {'synced'}
+        past = datetime.now(timezone.utc) - timedelta(seconds=1)
+        builder.update({recording_intervals.RETRIES: {'synced': past}})
+    recovered = True
+    model.reset_mock()
+    assert await service.reconcile(arm.user.id, background=True) == 'committed'
+    assert not synced.get().get('v3_pending') and synced.get().get('claims')
+    assert model.called and 'of neighbor about the plan' not in str(model.call_args_list)
