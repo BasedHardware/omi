@@ -4,9 +4,11 @@ import pytest
 import stripe
 from fastapi import HTTPException
 
+from database import stripe_event_ledger as ledger
 from database import users as users_db
 from models.users import PlanLimits, PlanType, Subscription, SubscriptionStatus
 from routers import payment
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_subscription_ingestion_characterization import EVENTS, NOW, _post_webhook, event, lane
 
 UID = 'fixture-user'
@@ -311,3 +313,82 @@ def test_schedule_resource_missing_returns_200_without_overwriting(lane, monkeyp
     assert response.json() == {'status': 'success'}
     assert lane.current.model_dump_json() == before
     assert lane.calls == []
+
+
+@pytest.mark.parametrize('ledger_enabled', [False, True])
+def test_schedule_completed_unlock_child_not_found_returns_503_and_replays_without_duplicating_effects(
+    lane, monkeypatch, caplog, ledger_enabled
+):
+    monkeypatch.setenv('BILLING_WEBHOOK_LEDGER_ENABLED', 'true' if ledger_enabled else 'false')
+    ledger_db = StrictFirestore()
+    if ledger_enabled:
+        monkeypatch.setattr(ledger, '_client', lambda client: ledger_db)
+
+    lane.owner = True
+    lane.current = Subscription(
+        plan=PlanType.plus,
+        stripe_subscription_id='sub-current',
+        current_period_end=NOW + 1000,
+    )
+    lane.stripe_obj = _active_sub_snapshot('sub-current', status='active', cancel_at_period_end=False)
+    lane.event = _schedule_webhook('subscription_schedule.completed', 'completed', sub_id='sub-current')
+
+    missing_child = {'active': True}
+
+    def unlock_memories(uid):
+        if missing_child['active']:
+            raise payment.FirestoreNotFound('No document to update: users/fixture-user/memories/mem-deleted')
+        lane.calls.append(('memories', (uid,)))
+
+    monkeypatch.setattr(payment.memories_db, 'unlock_all_memories', unlock_memories)
+
+    with caplog.at_level('WARNING'):
+        first = _post_webhook()
+    assert first.status_code == 503
+    assert not any('not found in Firestore' in r.message for r in caplog.records)
+    assert lane.current.plan == PlanType.unlimited_v2
+    assert [name for name, _ in lane.calls] == ['write', 'credits', 'conversations']
+    if ledger_enabled:
+        receipt = next(v for path, v in ledger_db.rows.items() if path[0] == ledger.EVENT_COLLECTION)
+        assert receipt['outcome'] == 'failed'
+
+    missing_child['active'] = False
+    replay = _post_webhook()
+    assert replay.status_code == 200
+    assert replay.json() == {'status': 'success'}
+
+    names = [name for name, _ in lane.calls]
+    assert names.count('write') == 1
+    assert names.count('credits') == 1
+    assert names.count('fair_use') == 1
+    assert 'memories' in names
+    assert 'actions' in names
+    assert names.index('fair_use') > names.index('actions')
+    if ledger_enabled:
+        receipt = next(v for path, v in ledger_db.rows.items() if path[0] == ledger.EVENT_COLLECTION)
+        assert receipt['outcome'] == 'acknowledged'
+        assert receipt['attempt'] == 2
+
+
+@pytest.mark.parametrize('ledger_enabled', [False, True])
+def test_schedule_completed_missing_user_returns_200_without_unlock(lane, monkeypatch, caplog, ledger_enabled):
+    monkeypatch.setenv('BILLING_WEBHOOK_LEDGER_ENABLED', 'true' if ledger_enabled else 'false')
+    ledger_db = StrictFirestore()
+    if ledger_enabled:
+        monkeypatch.setattr(ledger, '_client', lambda client: ledger_db)
+
+    lane.owner = False
+    lane.current = None
+    lane.error = payment.FirestoreNotFound('No document to update: users/fixture-user')
+    lane.stripe_obj = _active_sub_snapshot('sub-current', status='active', cancel_at_period_end=False)
+    lane.event = _schedule_webhook('subscription_schedule.completed', 'completed', sub_id='sub-current')
+
+    with caplog.at_level('WARNING'):
+        response = _post_webhook()
+    assert response.status_code == 200
+    assert response.json() == {'status': 'success'}
+    assert any('not found in Firestore' in r.message for r in caplog.records)
+    assert lane.calls == []
+    if ledger_enabled:
+        receipt = next(v for path, v in ledger_db.rows.items() if path[0] == ledger.EVENT_COLLECTION)
+        assert receipt['outcome'] == 'acknowledged'

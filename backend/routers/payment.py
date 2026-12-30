@@ -469,18 +469,34 @@ async def _refuse_or_ignore_play_schedule(
 
 async def _persist_schedule_subscription(
     event: dict, uid: str, subscription_id: str, ctx: dict, decision
-) -> dict | None:
+) -> tuple[dict | None, bool]:
     """Apply a schedule transition to Firestore with optional binding-guard CAS fencing."""
     if decision.outcome == 'preserved_current':
         logger.info(
             f"Ignoring {event['type']} (sub {subscription_id}) for user {uid}: "
             f"stored paid sub {ctx['current_subscription'].stripe_subscription_id} is still valid."
         )
-        return {"status": "success"}
+        return {"status": "success"}, False
     if decision.next_state is None:
         raise ValueError('Schedule transition requires a projected state')
     new_subscription = decision.next_state
     subscription_obj = ctx['subscription_obj']
+    current = ctx['current_subscription']
+    # On replay after a post-persist retryable failure (e.g. incomplete unlock),
+    # skip rewriting the identical subscription and re-invalidating credits.
+    already_persisted = (
+        current is not None
+        and current.model_dump(exclude={'features', 'limits'})
+        == new_subscription.model_dump(exclude={'features', 'limits'})
+        and (
+            not ctx['guarded']
+            or not is_paid_plan(new_subscription.plan)
+            or ctx['previous_customer'] == subscription_obj.get('customer')
+        )
+        and subscription_obj.get('status') not in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
+    )
+    if already_persisted:
+        return None, False
     if ctx['guarded']:
         customer_id = subscription_obj.get('customer') if is_paid_plan(new_subscription.plan) else None
         saved = await run_blocking(
@@ -491,7 +507,7 @@ async def _persist_schedule_subscription(
             stripe_write=StripeSubscriptionWrite(ctx['previous_subscription'], customer_id, ctx['previous_customer']),
         )
         if saved == 'deleting':
-            return {"status": "success", "message": "Account deletion is in progress."}
+            return {"status": "success", "message": "Account deletion is in progress."}, False
         if saved == 'changed':
             from utils.observability.billing_ledger import BINDING_CHANGED
 
@@ -506,7 +522,7 @@ async def _persist_schedule_subscription(
         )
     if subscription_obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
         await run_blocking(db_executor, users_db.clear_stripe_renewal_state, uid, subscription_id)
-    return None
+    return None, True
 
 
 def _invoice_subscription_id(invoice: dict) -> str | None:
@@ -3082,12 +3098,20 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         decision = schedule_transition(
                             event, new_subscription, now, current=ctx['current_subscription']
                         )
-                        saved_response = await _persist_schedule_subscription(
-                            event, uid, new_subscription_id, ctx, decision
-                        )
+                        try:
+                            saved_response, persisted = await _persist_schedule_subscription(
+                                event, uid, new_subscription_id, ctx, decision
+                            )
+                        except FirestoreNotFound:
+                            logger.warning(
+                                f"Stripe webhook: user {uid} not found in Firestore, "
+                                f"skipping scheduled upgrade update"
+                            )
+                            return {"status": "success"}
                         if saved_response is not None:
                             return saved_response
-                        await run_blocking(db_executor, set_credits_invalidation_signal, uid)
+                        if persisted:
+                            await run_blocking(db_executor, set_credits_invalidation_signal, uid)
                         if 'unlock_paid_content' in decision.effects:
                             await run_blocking(db_executor, _unlock_paid_content, uid)
                         if 'clear_fair_use' in decision.effects:
@@ -3095,10 +3119,6 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         logger.info(
                             f"Scheduled upgrade completed for user {uid}. New subscription: {new_subscription_id}"
                         )
-                except FirestoreNotFound:
-                    logger.warning(
-                        f"Stripe webhook: user {uid} not found in Firestore, " f"skipping scheduled upgrade update"
-                    )
                 except HTTPException:
                     raise
                 except Exception as e:
@@ -3136,17 +3156,21 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         decision = schedule_transition(
                             event, new_subscription, now, current=ctx['current_subscription']
                         )
-                        saved_response = await _persist_schedule_subscription(
-                            event, uid, subscription_id, ctx, decision
-                        )
+                        try:
+                            saved_response, persisted = await _persist_schedule_subscription(
+                                event, uid, subscription_id, ctx, decision
+                            )
+                        except FirestoreNotFound:
+                            logger.warning(
+                                f"Stripe webhook: user {uid} not found in Firestore, "
+                                f"skipping schedule cancellation update"
+                            )
+                            return {"status": "success"}
                         if saved_response is not None:
                             return saved_response
-                        await run_blocking(db_executor, set_credits_invalidation_signal, uid)
+                        if persisted:
+                            await run_blocking(db_executor, set_credits_invalidation_signal, uid)
                         logger.info(f"Subscription schedule canceled for user {uid}. Subscription: {subscription_id}")
-                except FirestoreNotFound:
-                    logger.warning(
-                        f"Stripe webhook: user {uid} not found in Firestore, " f"skipping schedule cancellation update"
-                    )
                 except HTTPException:
                     raise
                 except Exception as e:
