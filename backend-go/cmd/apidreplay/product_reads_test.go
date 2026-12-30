@@ -22,15 +22,7 @@ import (
 )
 
 func TestProductReadsPython(t *testing.T) {
-	replay(t, unpackCases(t, "goal-reads"), func(t *testing.T, e env) apix.Unit {
-		t.Helper()
-		s := actionitemstore.New(e.Docs, e.Redis, nil, e.Clock, actionitemstore.Config{})
-		u, err := goals.Unit(goalstore.New(e.Docs, e.Clock, rand.Text, s.Invalidator()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return u
-	})
+	replay(t, unpackCases(t, "goal-reads"), goalReadsUnit)
 	replay(t, unpackCases(t, "screen-summary"), func(_ *testing.T, e env) apix.Unit {
 		s := screenframestore.Store{Docs: e.Docs, Clock: e.Clock, Codec: crypt.New(corpusKey)}
 		return screenframes.Unit(screenframes.Ports{Activity: s, Requests: s, Promotions: s, Screenshots: s, NewID: rand.Text})
@@ -80,4 +72,14 @@ func checkProductContent(t *testing.T, id, body string) {
 			}
 		}
 	}
+}
+
+func goalReadsUnit(t *testing.T, e env) apix.Unit {
+	t.Helper()
+	s := actionitemstore.New(e.Docs, e.Redis, nil, e.Clock, actionitemstore.Config{})
+	u, err := goals.Unit(goalstore.New(e.Docs, e.Clock, rand.Text, s.Invalidator()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }
