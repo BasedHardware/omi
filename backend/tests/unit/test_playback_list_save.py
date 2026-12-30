@@ -130,9 +130,14 @@ def test_first_save(listing, row, missing):
     assert len(row['audio_files'][0]['chunk_timestamps']) == 2
 
 
-def test_exhaustion(monkeypatch, row, listing):
-    marker = MagicMock()
-    monkeypatch.setattr(jobs, 'mark_due', marker)
+@pytest.fixture
+def marker(monkeypatch):
+    mock = MagicMock()
+    monkeypatch.setattr(jobs, 'mark_due', mock)
+    return mock
+
+
+def test_exhaustion(marker, row, listing):
     attempts = []
 
     def race(*args, **kwargs):
@@ -191,9 +196,7 @@ def test_unchanged_keeps_aliases_for_build(listing, row):
     db.get_firestore_client().write_option.assert_not_called()
 
 
-def test_deleted_on_final_conflict_skips_marker(monkeypatch, row, listing):
-    marker = MagicMock()
-    monkeypatch.setattr(jobs, 'mark_due', marker)
+def test_deleted_on_final_conflict_skips_marker(marker, row, listing):
     attempts = []
 
     def race(*args, **kwargs):
@@ -202,20 +205,22 @@ def test_deleted_on_final_conflict_skips_marker(monkeypatch, row, listing):
         return pieces(1)
 
     listing.side_effect = race
-    real_update = db.update_conversation
+    ref = db.db.collection.return_value.document.return_value.collection.return_value.document.return_value
+    real_get = ref.get.side_effect
+    gets = []
 
-    def update_then_delete(*args, **kwargs):
-        try:
-            return real_update(*args, **kwargs)
-        except db.AudioFilesChanged:
-            if len(attempts) == 3:
-                row['deleted'] = True
-            raise
+    def get_with_final_delete(*args, **kwargs):
+        gets.append(1)
+        # Gets 1..6 are the 3 attempts (rebuild read + update_conversation read); get 7 is the post-exhaustion re-read.
+        if len(gets) == 7:
+            row['deleted'] = True
+        return real_get(*args, **kwargs)
 
-    monkeypatch.setattr(db, 'update_conversation', update_then_delete)
+    ref.get.side_effect = get_with_final_delete
     gave_up = jobs.PLAYBACK_LIST_SAVES.labels('smart_merge', 'gave_up')
     before = gave_up._value.get()
     assert db.rebuild_playback_list('u', 'c', caller='smart_merge') == []
+    assert len(attempts) == 3
     assert gave_up._value.get() == before
     marker.assert_not_called()
 
