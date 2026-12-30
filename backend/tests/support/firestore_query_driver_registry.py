@@ -2998,16 +2998,7 @@ _add(
         },
     )
 )
-_add(
-    CoveredByEntry(
-        'database.mcp_api_key.retire_superseded_app_keys',
-        (
-            'database.mcp_api_key.get_mcp_keys_for_user_with_repair_info',
-            'database.voice_inbox.reassign_recent_pending',
-        ),
-        'Delegates querying to get_mcp_keys_for_user_with_repair_info and reassign_recent_pending.',
-    )
-)
+_add(DriverEntry('database.mcp_api_key.retire_superseded_app_keys', base={'user_id': UID, 'active_key_id': 'key-1'}))
 _add(
     DriverEntry(
         'database.mcp_api_key.get_user_and_scopes_by_api_key',
