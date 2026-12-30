@@ -6,6 +6,9 @@ every changed production file back to its merge-base version and runs the change
 PROVED when a test fails there on an assertion and passes on the unmodified head. A test that cannot
 compile, import or start without the fix proves nothing about behavior and is listed apart.
 
+Each CI job runs only the tests its toolchain is installed for: the backend, Go and Flutter jobs pass
+--runner, and Hygiene, which has Python alone, runs the unittest files.
+
 Report only: the exit status is always 0. The caller's checkout is never written.
 """
 
@@ -30,6 +33,7 @@ PYTHON_ASSERTION_RE = re.compile(r"^(AssertionError|assert |Failed: )")
 WIDGET_EXPECTATION_RE = re.compile(r"The following TestFailure (object )?was thrown")
 UNITTEST_FAIL_RE = re.compile(r"^FAIL: (.+)$", re.MULTILINE)
 UNITTEST_ERROR_RE = re.compile(r"^ERROR: (.+)$", re.MULTILINE)
+UNITTEST_RAN_RE = re.compile(r"^Ran [1-9]\d* tests? in ", re.MULTILINE)
 # Large trees that no supported test reads.
 NOT_COPIED = ("omi", "omiGlass", "plugins", "sdks", ".agent-artifacts")
 MAX_TEST_FILES = 12
@@ -71,13 +75,14 @@ def is_test_support(path: str) -> bool:
     )
 
 
-def runner_for(path: str) -> str | None:
+def runner_for(root: Path, revision: str, path: str) -> str | None:
     """The runner for a changed test file, or None when this script cannot run it."""
     pure = PurePosixPath(path)
     if path.startswith("backend/tests/unit/") and pure.name.startswith("test_") and pure.suffix == ".py":
         return "pytest"
     if path.startswith((".github/scripts/", "scripts/")) and pure.name.startswith("test_") and pure.suffix == ".py":
-        return "unittest"
+        # Python alone defines the tests of a pytest-style file and exits without running one.
+        return "unittest" if "unittest.main" in git(root, "show", f"{revision}:{path}") else "pytest"
     if path.startswith("backend-go/") and path.endswith("_test.go"):
         return "go"
     if path.startswith("app/test/") and path.endswith("_test.dart"):
@@ -123,6 +128,17 @@ def read_junit(report: Path) -> Outcome:
 
 
 def run_pytest(copy: Path, root: Path, tests: list[str], deadline: float) -> Outcome:
+    """Backend tests run in backend/, tests of repository scripts at the root."""
+    outcome = Outcome()
+    backend = [test.removeprefix("backend/") for test in tests if test.startswith("backend/")]
+    scripts = [test for test in tests if not test.startswith("backend/")]
+    for directory, names in ((copy / "backend", backend), (copy, scripts)):
+        if names:
+            outcome.add(run_pytest_in(directory, copy, root, names, deadline))
+    return outcome
+
+
+def run_pytest_in(directory: Path, copy: Path, root: Path, names: list[str], deadline: float) -> Outcome:
     python = next(
         (p for p in (root / "backend/.venv/bin/python", root / "backend/.venv/Scripts/python.exe") if p.exists()), None
     )
@@ -130,15 +146,17 @@ def run_pytest(copy: Path, root: Path, tests: list[str], deadline: float) -> Out
         raise NotChecked("backend/.venv is missing; run `make setup`")
     report = copy / "proof-junit.xml"
     report.unlink(missing_ok=True)
-    names = [test.removeprefix("backend/") for test in tests]
     result = run(
         [str(python), "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={report}", *names],
-        copy / "backend",
+        directory,
         deadline,
     )
     if not report.exists():
         raise NotChecked(f"pytest did not start: {result.stdout.strip()[-200:]}")
-    return read_junit(report)
+    outcome = read_junit(report)
+    if result.returncode == 5:  # Nothing was collected.
+        outcome.broken.update(f"{name} (no test ran)" for name in names)
+    return outcome
 
 
 def run_unittest(copy: Path, root: Path, tests: list[str], deadline: float) -> Outcome:
@@ -149,7 +167,9 @@ def run_unittest(copy: Path, root: Path, tests: list[str], deadline: float) -> O
         errors = UNITTEST_ERROR_RE.findall(output.stdout)
         outcome.asserted.update(f"{test}: {name}" for name in failed)
         outcome.broken.update(f"{test}: {name}" for name in errors)
-        if output.returncode and not failed and not errors:
+        if not UNITTEST_RAN_RE.search(output.stdout):
+            outcome.broken.add(f"{test} (no test ran)")
+        elif output.returncode and not failed and not errors:
             outcome.broken.add(test)
     return outcome
 
@@ -227,17 +247,20 @@ def run_flutter(copy: Path, root: Path, tests: list[str], deadline: float) -> Ou
 RUNNERS = {"pytest": run_pytest, "unittest": run_unittest, "go": run_go, "flutter": run_flutter}
 
 
-def run_tests(copy: Path, root: Path, tests: list[str], deadline: float) -> Outcome:
+def run_tests(copy: Path, root: Path, tests: dict[str, str], deadline: float) -> Outcome:
+    """*tests* maps each file to its runner."""
     outcome = Outcome()
     for name, runner in RUNNERS.items():
-        mine = [test for test in tests if runner_for(test) == name]
+        mine = [test for test, its_runner in tests.items() if its_runner == name]
         if mine:
             outcome.add(runner(copy, root, mine, deadline))
     return outcome
 
 
 def copy_revision(root: Path, revision: str, destination: Path) -> None:
-    excludes = [f":(exclude){name}" for name in NOT_COPIED]
+    # A sparse CI checkout lacks whole directories, and archiving one would download each of its files.
+    absent = [name for name in git(root, "ls-tree", "--name-only", revision).splitlines() if not (root / name).exists()]
+    excludes = [f":(exclude){name}" for name in (*NOT_COPIED, *absent)]
     command = ["git", "archive", revision, "--", ".", *excludes]
     with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE) as archive:
         extract = subprocess.run(["tar", "-x", "-C", str(destination)], stdin=archive.stdout, capture_output=True)
@@ -256,8 +279,8 @@ def write_version(root: Path, revision: str, path: str, copy: Path) -> None:
         target.write_bytes(shown.stdout)
 
 
-def prove(root: Path, base: str, head: str, title: str = "") -> str:
-    """One verdict line, then its evidence."""
+def prove(root: Path, base: str, head: str, title: str = "", only: str | None = None) -> str:
+    """One verdict line, then its evidence. *only* limits the tests to one runner."""
     base = git(root, "merge-base", base, head).strip()
     subjects = git(root, "log", "--no-merges", "--format=%s", f"{base}..{head}").splitlines()
     if not any(FIX_RE.match(subject) for subject in [title, *subjects]):
@@ -265,9 +288,12 @@ def prove(root: Path, base: str, head: str, title: str = "") -> str:
     changed = git(root, "diff", "--name-only", "--no-renames", base, head).splitlines()
     alive = set(git(root, "diff", "--name-only", "--no-renames", "--diff-filter=d", base, head).splitlines())
     production = [path for path in changed if not is_test_support(path) and not path.endswith((".md", ".mdx"))]
-    tests = [path for path in changed if path in alive and runner_for(path)]
+    runners = {path: runner_for(root, head, path) for path in changed if path in alive}
+    tests = {path: runner for path, runner in runners.items() if runner and only in (None, runner)}
     if not production:
         return "NOT A FIX: no production file changed"
+    if only and not tests:
+        return f"NOTHING TO RUN: no changed {only} test"
     if not tests:
         return "NOT PROVED: no changed test that this check can run"
     if len(tests) > MAX_TEST_FILES:
@@ -304,17 +330,19 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", default="HEAD")
+    parser.add_argument("--runner", choices=RUNNERS, help="run only the changed tests of this runner")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args()
+    runner = args.runner or ("unittest" if os.getenv("GITHUB_ACTIONS") == "true" else None)
     try:
-        verdict = prove(args.root.resolve(), args.base, args.head, os.getenv("OMI_PR_TITLE", ""))
+        verdict = prove(args.root.resolve(), args.base, args.head, os.getenv("OMI_PR_TITLE", ""), runner)
     except NotChecked as reason:
         verdict = f"NOT CHECKED: {reason}"
     except Exception as error:  # A report must never fail the caller.
         verdict = f"NOT CHECKED: {type(error).__name__}: {error}"
     print(f"Fix test proof (report only): {verdict}")
     summary = os.getenv("GITHUB_STEP_SUMMARY")
-    if summary:
+    if summary and not verdict.startswith("NOTHING TO RUN"):
         with open(summary, "a", encoding="utf-8") as out:
             out.write(f"### Fix test proof (report only)\n\n```\n{verdict}\n```\n")
     return 0

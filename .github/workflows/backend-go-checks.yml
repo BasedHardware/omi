@@ -363,6 +363,19 @@ jobs:
           REDIS_TEST_PASSWORD: backend-go-test
         # make lint already passed above; -o keeps it from running twice.
         run: make -o lint check
+      # Report only: whether this fix's changed Go tests fail once the fix is taken out.
+      - name: Fix test proof (report only)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 8
+        working-directory: .
+        env:
+          OMI_PR_TITLE: ${{ github.event.pull_request.title }}
+          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
+          REDIS_TEST_ADDR: 127.0.0.1:6379
+          REDIS_TEST_PASSWORD: backend-go-test
+        run: |
+          python3 .github/scripts/check_fix_pr_test_proof.py --base HEAD^1 --runner go
       - name: Save Go build and lint caches from the nightly main run
         if: inputs.nightly_main_sha != '' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6

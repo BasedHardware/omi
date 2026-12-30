@@ -826,7 +826,7 @@ checks:
     command: ["python3", ".github/scripts/check_fix_pr_test_proof.py", "--base", "{base}", "--head", "{head}"]
     triggers: ["backend/**", "backend-go/**", "app/**", "scripts/**", ".github/scripts/**"]
     lanes: ["local", "ci"]
-    reason: "report only, never fails: for a fix, says whether a changed test fails on an assertion once the production change is taken out"
+    reason: "report only, never fails: for a fix, says whether a changed test fails on an assertion once the production change is taken out. In CI this runs the unittest files; the backend, Go and mobile workflows run the rest with --runner"
   - id: fix-pr-test-proof-tests
     command: ["python3", ".github/scripts/test_check_fix_pr_test_proof.py"]
     triggers: [".github/scripts/check_fix_pr_test_proof.py", ".github/scripts/test_check_fix_pr_test_proof.py", ".github/checks-manifest.yaml"]
