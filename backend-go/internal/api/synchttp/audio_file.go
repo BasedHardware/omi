@@ -130,6 +130,9 @@ func (p FilePorts) liveFile(ctx context.Context, c apix.Call, r PlaybackRequest,
 	if strings.ContainsAny(r.Conversation+r.FileID, "\r\n/") {
 		return detail(404, "Audio file not found in conversation"), nil
 	}
+	if damaged(file) {
+		return reply(202, fields{"status": "unavailable", "poll_after_ms": 3000}), nil
+	}
 	if heldOrigin(file["recording_id"]) {
 		p.Artifacts = p.Artifacts.ForOwner(ctx, c)
 		return p.aliasResponse(ctx, c, r)
@@ -159,9 +162,13 @@ func (p FilePorts) aliasResponse(ctx context.Context, c apix.Call, r PlaybackReq
 	if err != nil || o.Status != 0 {
 		return o, err
 	}
-	entry, err := p.conversationURL(ctx, c, r.Conversation, row, row["recording_pieces"] != nil)
+	var windows playbackWindows
+	entry, err := p.conversationURL(ctx, c, r.Conversation, row, &windows)
 	if err != nil {
 		return output{}, err
+	}
+	if windows.damaged && !windows.usable[r.FileID] {
+		entry = fields{"status": "unavailable"}
 	}
 	poll := 3000
 	return download(r, Playback{Location: plain(entry["signed_url"]), State: plain(entry["status"]), Poll: &poll}), nil

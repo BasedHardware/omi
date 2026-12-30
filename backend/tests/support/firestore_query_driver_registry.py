@@ -234,8 +234,8 @@ BODY_DIGEST = {
     'database.merged_sources.recheck': '60b2d16683b758836fa5b50c3f2f4047a5cdf8fc293bd242c3f9459d79959c66',
     'database.merged_sources.claim': 'f06d37186368b34b923ce20a9b2ae8b682e22121d934f4742eef4293e4dbca31',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
-    # Re-reviewed 2026-12-29. Recording facts use spare writes on live builder commits. Reads and partition limits are unchanged.
-    'database.conversations_v3.commit_projection': '9df2f1ecf1fe9d76fc5d4022b52716ce55be6dec839ae393d35ea05690a6425a',
+    # Re-reviewed 2026-12-30 after merging #31591. Recording facts use spare writes on live builder commits. Reads and partition limits are unchanged.
+    'database.conversations_v3.commit_projection': '1c6dc828655c2b1e6bccd2550fb53c35e99fc6a6006edc1fbb508c852f5a48fb',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
@@ -524,6 +524,8 @@ _add(
         neutrals={
             'budget': (None, 'Only limits elapsed time and charges the same documents'),
             'cards': (False, 'Input selection only, same queries for recording references'),
+            'versions': (None, 'Builder records the selected query bounds and interval state'),
+            'transaction': (None, 'Commit repeats the range queries or their bounded fallback'),
         },
         setup=_range_page,
     )
@@ -1603,7 +1605,8 @@ _add(
         },
     )
 )
-_add(DriverEntry('database.lead_agent.find_listening_key', base={'uid': UID}))
+_add(DriverEntry('database.lead_agent.find_listening_keys', base={'uid': UID}))
+_add(DriverEntry('database.lead_agent.list_event_keys', base={'uid': UID, 'event': 'conversation.ready'}))
 _add(DriverEntry('database.button_agents._rows', base={'uid': UID, 'firestore_client': None}))
 _add(DriverEntry('database.button_agents.list_receivers', base={'uid': UID}))
 _add(DriverEntry('database.button_agents.find_receiver', base={'uid': UID, 'agent': 'chatgpt'}))
@@ -4543,6 +4546,7 @@ for entry in (
             'database.conversations_v3.merge_donors_have_tasks',
             'database.memories.linked_conversation_ids',
             'database.transcript_multipart.parts_for_removal',
+            'utils.conversations.recording_intervals.evidence',
         ),
         reason='Multipart removals enumerate bounded child IDs in the parent transaction. '
         'Refinement and live repair use the same bounded donor-task query and write point markers with donor redirects. '
@@ -4602,7 +4606,8 @@ for entry in (
         'Re-reviewed 2026-12-25: a failed write is sorted by the shared size-limit text check; no new query. '
         'Re-reviewed 2026-12-26: a commit reads the tombstones of the recordings that join a conversation, by ID in one '
         'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query. '
-        'Task removals use the conversation snapshot already read by the revision fence.',
+        'Task removals use the conversation snapshot already read by the revision fence. '
+        'Sync inputs recheck the same bounded interval queries before writes. Each batch advances only its own staged claims.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

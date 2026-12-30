@@ -322,3 +322,16 @@ def test_audio_already_lost_by_an_earlier_merge_does_not_block_a_new_one(world):
     assert world.heard('m3') == [(0, 10, 1), (400, 10, 3)]
     assert piece in world.rows['m3']['recording_pieces']
     assert ('lost', 'm1') in {(af['id'], af['conversation_id']) for af in world.rows['m3']['audio_files']}
+
+
+def test_merge_retains_damaged_alias_and_healthy_audio(world):
+    world.ordinary('a', (0, 10, 1))
+    world.v3('b', 'rec', 200, 10, 2)
+    alias = world.rows['b']['audio_files'][0]
+    alias.update(chunk_spans='z1:bad', retained='original')
+    expected = dict(alias)
+    world.merge('m1', 'a', 'b')
+    assert world.failures == []
+    assert world.rows['m1']['audio_files'][1] == expected
+    assert len(world.rows['m1']['recording_pieces']) == 2
+    assert world.heard('m1') == [(0, 10, 1)]

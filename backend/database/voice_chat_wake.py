@@ -1,4 +1,4 @@
-"""Brief, opt-in wake history. Only persisted voice message IDs enter Redis."""
+"""Brief, opt-in wake history. Only IDs of stored messages and conversations enter Redis."""
 
 import asyncio
 import hashlib
@@ -8,7 +8,7 @@ from typing import Any, Literal, Optional
 
 from redis.exceptions import RedisError, TimeoutError as RedisTimeoutError
 
-from database.redis_db import get_async_redis_client
+from database.redis_db import get_async_redis_client, r
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -30,6 +30,8 @@ _RETRY_SECONDS = 0.1
 _listening: set[str] = set()
 _MAX_LISTENING = 40
 _LOOK_SECONDS = 1.0
+# Tells a conversation from a message in an agent's stream.
+CONVERSATION_PREFIX = 'conversation:'
 
 
 def _stream(uid: str) -> str:
@@ -47,6 +49,18 @@ async def publish_voice_message(uid: str, message_id: str) -> None:
 async def publish_voice_inbox_message(uid: str, key_id: str, message_id: str) -> bool:
     """Wake only the agent holding ``key_id``. False when Redis did not take the notice."""
     return await _publish(_inbox_stream(uid, key_id), message_id)
+
+
+def publish_conversation_ready(uid: str, key_id: str, conversation_id: str) -> None:
+    """Tell the agent holding ``key_id`` that a conversation can be read. Best effort.
+
+    Blocking on purpose: conversations finish on worker threads, and the async client belongs to the serving loop.
+    """
+    fields = {'id': CONVERSATION_PREFIX + conversation_id}
+    try:
+        r.xadd(_inbox_stream(uid, key_id), fields, maxlen=64, approximate=False, nomkstream=True)
+    except RedisError as exc:
+        logger.warning('conversation wake unavailable exception=%s', type(exc).__name__)
 
 
 async def _publish(stream: str, message_id: str) -> bool:

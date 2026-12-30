@@ -16,6 +16,7 @@ import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/models.dart' show buttonServiceUuid, buttonTriggerCharacteristicUuid;
@@ -397,6 +398,35 @@ void main() {
     await AnalyticsManager.flushPending(force: true);
     expect(analytics.names, isNot(contains('Pendant Voice Question Dropped')));
     expect(analytics.names, isNot(contains('Omi Double Tap')));
+  });
+
+  test('generalized mapping supports disabling single tap while keeping double tap Mute', () async {
+    await SharedPreferencesUtil().savePendantButtonMapping(
+      const PendantButtonMapping(
+        singleTap: PendantButtonAction.none,
+        doubleTap: PendantButtonAction.muteUnmute,
+      ),
+    );
+    final link = _ButtonLink();
+    addTearDown(link.events.close);
+    final provider = _SlowUnmute(deviceConnectionLoader: (_) async => link);
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+    await provider.streamButton('test-id');
+
+    for (final state in [1, 3, 5]) {
+      link.events.add([state, 0, 0, 0]);
+      expect(provider.hasVoiceCommandSessionForTesting, isFalse);
+      expect(link.pulses, isEmpty);
+      expect(provider.toggles, 0);
+    }
+
+    link.events.add([2, 0, 0, 0]);
+    provider.block.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(link.pulses, [1]);
+    expect(provider.toggles, 1);
+    expect(provider.muted, isFalse);
   });
 
   test('modern single-tap release does not immediately submit the voice question', () async {

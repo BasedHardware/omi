@@ -32,6 +32,7 @@ var (
 type Store struct {
 	// CountUnreadableMCP counts cards returned without verifiable speech.
 	CountUnreadableMCP func(float64)
+	ObserveDamage      func()
 
 	speechCursor  pagecursor.Codec
 	speechHistory func(context.Context, apix.Call) (string, bool)

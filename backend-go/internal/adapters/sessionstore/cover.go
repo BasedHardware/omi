@@ -175,7 +175,7 @@ type coverPick struct {
 // seconds of it. The rest is only counted. An expired chunk is picked only while
 // its row names a copy that copies found. One not looked up, there or in recorded,
 // waits for the next call.
-func (s *Store) pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies checkedCopies, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
+func (s *Store) pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies checkedCopies, recorded map[session.IdempotencyKey]float64, look *recordingLook) (coverPick, PaidRelease, error) {
 	var pick coverPick
 	var out PaidRelease
 	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid, s.locked.From, s.locked.Until)
@@ -183,6 +183,7 @@ func (s *Store) pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit fl
 		return pick, out, err
 	}
 	chunks, err := pgx.CollectRows(rows, scanCovered)
+	var deferred int64
 	for _, c := range chunks {
 		stored, checked := copies[stagedCopy{c.key, c.generation}]
 		seconds, read := recorded[c.key]
@@ -196,6 +197,9 @@ func (s *Store) pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit fl
 			out.Recorded++
 			out.RecordedSeconds += seconds
 			out.LeftSeconds += c.seconds() - seconds
+		case !read && c.dated && overlaps(c.at, look.unknown[c.by]):
+			// Count this hold without ending the allowance available to later chunks.
+			deferred++
 		case out.OverLimit > 0 || c.expired && !checked || !read || out.Seconds+c.seconds() > limit:
 			out.OverLimit++
 		default:
@@ -207,6 +211,7 @@ func (s *Store) pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit fl
 			}
 		}
 	}
+	out.OverLimit += deferred
 	return pick, out, err
 }
 
@@ -227,12 +232,13 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 	if err != nil {
 		return out, err
 	}
-	recorded, err := s.recordedSeconds(ctx, a, copies, &recordingLook{limit: recordedReads})
+	look := &recordingLook{limit: recordedReads}
+	recorded, err := s.recordedSeconds(ctx, a, copies, look)
 	if err != nil {
 		return out, err
 	}
 	err = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if out, err = s.releaseCoveredOnce(ctx, tx, uid, key, plan, copies, recorded); err != nil || !dryRun {
+		if out, err = s.releaseCoveredOnce(ctx, tx, uid, key, plan, copies, recorded, look); err != nil || !dryRun {
 			return err
 		}
 		return errDryRun
@@ -244,7 +250,7 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 }
 
 // releaseCoveredOnce answers a key that released something with its first state.
-func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key string, plan AudioPlan, copies checkedCopies, recorded map[session.IdempotencyKey]float64) (PaidRelease, error) {
+func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key string, plan AudioPlan, copies checkedCopies, recorded map[session.IdempotencyKey]float64, look *recordingLook) (PaidRelease, error) {
 	var out PaidRelease
 	// Privacy before admission, as SeedRecording does. A refusal fences pending chunks, then
 	// schedules the cleanup of failed ones: a chunk reopened in between would miss both.
@@ -267,7 +273,7 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 		}
 		limit, period = min(limit, left), plan.claimPeriod()
 	}
-	pick, out, err := s.pickCovered(ctx, tx, uid, limit, copies, recorded)
+	pick, out, err := s.pickCovered(ctx, tx, uid, limit, copies, recorded, look)
 	if err != nil {
 		return out, err
 	}

@@ -234,8 +234,9 @@ whitespace, a speaker change, a gap of at least three seconds, or the provider's
 response can also establish it: a non-final spoken token that starts with whitespace right after the finals, or, with no spoken text left
 non-final, `total_audio_proc_ms` at least one second past the retained word. A 4,096-character limit bounds accumulation; non-final and
 translated tokens do not enter the spoken transcript. Segment times use the provider's `start_ms` and `end_ms`, minus speech-profile
-preroll. Listen retains a normalized primary-language profile across failover. For a non-English multilingual session, Soniox gets filtered
-primary-plus-English `language_hints` while language identification remains enabled. A separately allocated routing arm may try Soniox
+preroll. Listen retains a normalized primary-language profile across failover. Multilingual Soniox opens use the declared or learned
+profile as soft `language_hints`, including English for an English primary. A recent majority in the current conversation can refine
+the hints on a subsequent open, including idle resume. Language identification stays enabled. A separately allocated routing arm may try Soniox
 first; it falls through to the normal provider chain on a failed connect. The adapter carries the agreed language of final tokens as private
 metadata; the listen receiver removes it before persistence.
 

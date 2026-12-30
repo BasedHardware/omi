@@ -30,6 +30,7 @@ import 'package:omi/backend/schema/person.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
 import 'package:omi/services/experiments/pendant_absence.dart';
@@ -1055,13 +1056,10 @@ class SharedPreferencesUtil {
     return wasOn;
   }
 
-  // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation,
-  // 3 = ask Omi / Lead Agent (disables single tap).
-  int get doubleTapAction => getInt('doubleTapAction');
+  int get doubleTapAction => getInt(PendantButtonMapping.doubleTapKey);
   set doubleTapAction(int value) => unawaited(saveDoubleTapAction(value));
-  Future<bool> saveDoubleTapAction(int value) => saveInt('doubleTapAction', value);
-
-  bool get doubleTapAsks => doubleTapAction == 3;
+  Future<bool> saveDoubleTapAction(int value) =>
+      savePendantButtonMapping(PendantButtonMapping.fromDoubleTapPreset(value));
 
   // Keep backward compatibility
   bool get doubleTapPausesMuting => doubleTapAction == 1;
@@ -2208,6 +2206,8 @@ class SharedPreferencesUtil {
 
   int getInt(String key, {int defaultValue = 0}) =>
       PhysicalQualification.enabled ? _preferences?.getInt(key) ?? defaultValue : _readOrDefault(key, defaultValue);
+
+  int? getIntOrNull(String key) => switch (_preferences?.get(key)) { final int v => v, _ => null };
 
   bool getBool(String key, {bool defaultValue = false}) =>
       PhysicalQualification.enabled ? _preferences?.getBool(key) ?? defaultValue : _readOrDefault(key, defaultValue);

@@ -119,7 +119,7 @@ Playback, backup and precache check visibility. V3 omits uncertain sources and t
 
 At completion, `process_conversation` or offline `_finalize_sync_audio_files` queues an `audio-merge` Cloud Task (schema_version 2, `amc-{conversation_id}-{fingerprint}`). It builds one dense MP3 at `playback/{uid}/{conversation_id}/conversation.mp3`. Gaps within parts (&lt;90s) stay silent. Gaps between parts collapse. The handler stamps `conversation_audio` with spans (`{file_id, wall_offset, artifact_offset, len}`, wall offsets from `started_at` like `TranscriptSegment.start`), wall `duration`, audio-only `captured_duration` and `audio_files_fingerprint`.
 
-Late chunks (Pusher flush, offline sync, merge) change `audio_files`. A fingerprint mismatch triggers a rebuild under a fresh task name at call sites and on `/v1/sync/audio/{id}/urls` polls, avoiding the old task tombstone. Polls return top-level `conversation_audio` alongside `audio_files` for older clients.
+Late chunks change `audio_files`. A fingerprint mismatch queues a new task at write or on `/v1/sync/audio/{id}/urls` polls, avoiding the old tombstone. V3 serves one trimmed `conversation_audio` with spans. Once cached, only unavailable aliases remain in `audio_files`.
 
 A deletion gate only delays a sync chunk: its store retries for up to 24 h, rechecking deletion each time.
 
@@ -264,8 +264,8 @@ The aggregate report and Prometheus gauges expose marker count (saturated at 10,
 `capacity_exceeded` is alertable. `omi_projection_rebuild_pressure_blocked` and the aggregate `pressure_fenced_count`/`pressure_blocked`
 report when producer fences block retirement. Full rebuild refuses a tombstone or absent conversation before discovery, then transactionally
 rechecks privacy/deletion and the prior `audio_files` revision. Only `audio_files` may change; no PCM or audio object is mutated.
-Privacy/generation holds, active producer fences and younger strict raw-validation refusals (`raw_invalid`) retain debt. Successful final
-rebuild or permanent owner revocation clears only the observed marker version. Scope: [phase 5C change
+Holds, active producers, recent raw refusals and size refusals retain debt. [Packed repair](changes/2026-12-28-playback-span-writer.md)
+can replace compact rows with new packing off. Clear only the observed version after the owed wake or permanent revocation. [Phase 5C change
 note](./changes/2026-11-06-durable-projection-debt.md).
 
 A consented mono listen original pack also awaits a coalesced marker write after its immutable media and manifest commit, before releasing
