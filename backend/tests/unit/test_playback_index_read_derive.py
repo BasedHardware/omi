@@ -284,24 +284,45 @@ def test_serve_cooldown_returns_terminal_outcome_instead_of_pending(monkeypatch)
 
 
 def test_apply_index_distinguishes_committed_live_write_from_no_write_hold(monkeypatch):
-    from database import record_projection_rebuild as rpr
-
     committed_list = [_part()]
 
     def fake_committed(*args, wrote_out=None, **kwargs):
         wrote_out.append(committed_list)
         return None
 
-    _patch(monkeypatch, {(rpr, 'apply_projection'): fake_committed})
-    assert rpr.apply_index('u', 'c', {'audio_files': []}, 1, committed_list) == committed_list
+    _patch(monkeypatch, {(jobs, 'apply_projection'): fake_committed})
+    assert jobs.apply_index('u', 'c', {'audio_files': []}, 1, committed_list) == committed_list
 
     def fake_held(*args, wrote_out=None, **kwargs):
         return None
 
-    _patch(monkeypatch, {(rpr, 'apply_projection'): fake_held})
+    _patch(monkeypatch, {(jobs, 'apply_projection'): fake_held})
     try:
-        rpr.apply_index('u', 'c', {'audio_files': []}, 1, committed_list)
-    except rpr.IndexUnavailable as exc:
+        jobs.apply_index('u', 'c', {'audio_files': []}, 1, committed_list)
+    except jobs.IndexUnavailable as exc:
         assert str(exc) == 'held'
     else:
         raise AssertionError('expected IndexUnavailable(held) on no-write None return')
+
+
+def test_equal_coverage_validates_stamped_identity(monkeypatch):
+    stored = [_part(source_fingerprint='fp-old')]
+    derived = [_part(source_fingerprint='fp-new')]
+
+    def reject_source(part, sources):
+        raise audio_index.PlaybackSourceChanged('changed')
+
+    _patch(monkeypatch, {(audio_index, 'resolve_sources'): reject_source})
+    assert audio_index.compare(stored, derived, [{'timestamp': 10.0}]) == 'lost'
+
+
+def test_card_preserves_short_retry_when_source_has_no_objects(monkeypatch):
+    _patch(
+        monkeypatch,
+        {
+            (audio_index.jobs, 'index_owner'): lambda u, c: ({'v3_recording_ids': ['r1'], 'recording_pieces': []}, 1),
+            (audio_index.jobs, 'is_index_card'): lambda row: True,
+            (audio_index, 'refresh'): lambda *a, **k: ('no_objects', []),
+        },
+    )
+    assert audio_index.check_open('u', 'card1', 'serve', 'urls') == 'no_objects'

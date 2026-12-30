@@ -108,7 +108,14 @@ def compare(stored, files, sources):
     if [identity(part) for part in stored_parts] == [identity(part) for part in derived_parts]:
         return 'match'
     if previous == current and previous_spans == current_spans:
-        return 'match' if stamped else 'unstamped'
+        if not stamped:
+            return 'unstamped'
+        try:
+            for part in stored_parts:
+                resolve_sources(part, sources)
+        except (PlaybackSourceChanged, KeyError, TypeError, ValueError):
+            return 'lost'
+        return 'match'
     if previous and previous < current:
         if not stamped:
             return 'grew'
@@ -267,7 +274,12 @@ def _check_open(uid, cid, mode, caller, missing_pieces):
                 outcomes.append(
                     refresh(uid, rid, mode, caller, card_id=cid, rearm=missing_pieces, deadline=deadline)[0]
                 )
-            outcome = 'partial' if any(item in RETRY for item in outcomes) else 'card'
+            if any(item in RETRY for item in outcomes):
+                outcome = 'partial'
+            elif any(item == 'no_objects' for item in outcomes):
+                outcome = 'no_objects'
+            else:
+                outcome = 'card'
             ATTEMPTS.labels(mode, caller, outcome).inc()
             return outcome
         return refresh(uid, cid, mode, caller, owner=(row, generation))[0]

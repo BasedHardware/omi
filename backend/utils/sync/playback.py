@@ -181,13 +181,18 @@ def _unpack_files(files: list[dict[str, Any]]) -> Iterator[dict[str, Any] | None
 
 
 def precache_audio_files(
-    uid: str, conversation_id: str, audio_files: list[dict[str, Any]], *, playback_epoch: str | None = None
+    uid: str,
+    conversation_id: str,
+    audio_files: list[dict[str, Any]],
+    *,
+    playback_epoch: str | None = None,
+    _recursive: bool = False,
 ) -> dict[str, Any]:
     playable = [file for file in _unpack_files(audio_files) if file is not None]
     if audio_files and not playable:
         return {'status': 'unavailable', 'message': 'sound unavailable'}
     audio_files = playable
-    if read_mode() != 'off':
+    if not _recursive and read_mode() != 'off':
         snapshot = conversations_db.get_conversation_raw_snapshot(
             uid, conversation_id, field_paths=['audio_files', 'recording_pieces', 'deleted']
         ) or {'audio_files': audio_files}
@@ -210,6 +215,7 @@ def precache_audio_files(
                 uid,
                 rid,
                 [original],
+                _recursive=True,
                 **(
                     {'playback_epoch': recording['playback_eager_epoch']}
                     if recording.get('playback_eager_epoch')
