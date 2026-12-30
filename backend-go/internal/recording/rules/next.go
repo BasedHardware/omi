@@ -90,7 +90,8 @@ func (s State) Pending() bool {
 //     whatever its commit time.
 //   - Before words, the newest checkpoint wins. A newer seal therefore reopens a
 //     failed or silent recording, and also replaces one being transcribed.
-//   - An open is only a starting point, so any other checkpoint outranks it.
+//   - A Go open can report a late frame and competes by commit time. Other
+//     opens are only starting points.
 //
 // The deadline follows the winning observation. No clock is read here.
 func Next(r Row, f Fact) Row {
@@ -167,11 +168,11 @@ func (s State) rank() int {
 	return slices.Index([]State{Open, Sealed, NoAudio, Transcribing, Held, Silent, Failed, WordsSaved, Visible}, s)
 }
 
-func (s State) phase() int {
+func (s State) phase(engine string) int {
 	switch {
 	case s == "":
 		return 0
-	case s == Open:
+	case s == Open && engine != "go":
 		return 1
 	case !s.words():
 		return 2
@@ -181,7 +182,7 @@ func (s State) phase() int {
 
 // supersedes is a total order over checkpoints.
 func supersedes(r Row, f Fact) bool {
-	if order := cmp.Compare(f.State.phase(), r.State.phase()); order != 0 {
+	if order := cmp.Compare(f.State.phase(f.Engine), r.State.phase(r.Engine)); order != 0 {
 		return order > 0
 	}
 	at, engine, rank := f.At.Compare(r.ObservedAt), cmp.Compare(f.engine(), r.Engine), cmp.Compare(f.State.rank(), r.State.rank())

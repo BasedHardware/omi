@@ -57,6 +57,7 @@ func ReadRecordSettings(lookup lookupEnv) (RecordSettings, error) {
 		config: pushdrecord.Config{
 			Held:            held,
 			RecordingShadow: DefaultOn(get("GO_RECORDING_SHADOW")),
+			WorkerSeal:      DefaultOn(get("GO_RECORD_SEAL")),
 			Stage:           strings.ToLower(get("OMI_ENV_STAGE")),
 			RefusedStamp:    refusedStamp(lookup),
 			NativeWake:      DefaultOn(get("PUSHER_RECORD_SEAL_WAKE_ENABLED")),
