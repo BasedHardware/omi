@@ -177,3 +177,52 @@ def test_build_waits_only_while_the_recording_is_newly_due():
     assert not intervals.defers_build(None, due, AT + intervals.DEFER_AT_MOST)
     assert not intervals.defers_build({}, due, AT)
     assert not intervals.defers_build(None, [dict(v3_pending=False)], AT)
+
+
+def test_card_window_excludes_own_sources_and_gaps():
+    row = dict(card(), v3_recording_ids=['own'])
+    assert not intervals.overlaps_any(row, {'own': record(), 'card': record()})
+    assert intervals.overlaps_any(row, {'other': record()})
+    assert intervals.overlaps_any({'id': 'missing'}, {'other': record()})
+    later = dict(row, started_at=AT + timedelta(days=2), finished_at=AT + timedelta(days=2, minutes=1))
+    assert not intervals.overlaps_any(later, {'other': record()})
+
+
+def test_clean_page_reuses_probes_without_source_reads(monkeypatch):
+    from unittest.mock import Mock
+
+    from utils.conversations import media_disclosure as media
+
+    rows = [dict(id=str(i), v3_recording_ids=[f'r{i}'], claims=[{'conversation_id': 'living'}]) for i in range(50)]
+    for module, name in [(intervals, 'evidence'), (media, 'budgeted_get_all'), (media, 'visible_cards')]:
+        monkeypatch.setattr(module, name, Mock(side_effect=AssertionError(name)))
+    budget = Mock()
+    probes = dict.fromkeys(intervals.PROBE_FIELDS, [])
+    assert media.page_views('owner', rows, budget, Mock(), prefetched={**probes, 'markers': False}) == {}
+    budget.charge.assert_called_once_with(3)
+
+
+def test_home_overflow_uses_remaining_rpc_budget_for_proof():
+    from unittest.mock import Mock
+
+    far = AT - timedelta(days=9)
+    old = dict(started_at=far, deleted_spans=[dict(start=far, end=far, conversation_id='old')])
+    client = Client([Doc(f'old-{i}', old) for i in range(65)], [PROOF], marker=PERSON)
+    budget = Mock(remaining_seconds=1.0)
+    budget.rpc_timeout.return_value = 1.0
+    sources = intervals.evidence('u', [card()], client=client, cards=True, budget=budget)
+    assert omitted(sources)
+    assert client.reads == 3 and set(client.timeouts) == {1.0}
+
+
+def test_disclosure_probes_needed_skips_plain_pages():
+    from utils.conversations import media_disclosure as media
+
+    assert media.disclosure_probes_needed([{'id': 'legacy', 'transcript_segments': []}]) == (False, False)
+    assert media.disclosure_probes_needed([{'id': 'locked', 'is_locked': True, 'v3_recording_ids': ['r']}]) == (
+        False,
+        False,
+    )
+    assert media.disclosure_probes_needed([{'id': 'compact', 'v3_recording_ids': ['r']}]) == (True, True)
+    assert media.disclosure_probes_needed([{'id': 'claimed', 'claims': [{'conversation_id': 'c'}]}]) == (True, False)
+    assert media.disclosure_probes_needed([card()]) == (False, True)

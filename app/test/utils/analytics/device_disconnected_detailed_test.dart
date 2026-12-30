@@ -45,6 +45,7 @@ void main() {
         'manual',
         'gatt_error',
         'unknown',
+        'discovery_timeout',
       ]);
       expect(DeviceDisconnectedDetailedAppState.values.map((s) => s.wireName),
           ['foreground', 'background', 'inactive', 'unknown']);
@@ -76,10 +77,33 @@ void main() {
   });
 
   group('native reason mapping', () {
+    for (final (native, code, expected) in const [
+      ('discovery_timeout', -3, 'discovery_timeout'),
+      ('gatt_error_257', 257, 'gatt_error'),
+      ('gatt_status_133', 133, 'unknown'),
+    ]) {
+      test('deviceDisconnected emits $expected with reason_code $code for $native', () async {
+        final analytics = RecordingAnalytics();
+        AnalyticsManager.resetForTesting();
+        AnalyticsManager.configure(analytics.adapter);
+        await AnalyticsManager.init();
+
+        AnalyticsManager().deviceDisconnected(reason: native, reasonCode: code, appState: 'background');
+        await AnalyticsManager.flushPending(force: true);
+
+        analytics.expectSingle('Device Disconnected Detailed', {
+          'reason': expected,
+          'reason_code': code,
+          'app_state': 'background',
+        });
+      });
+    }
+
     test('known native reasons map onto the closed enum', () {
       final mapped = {
         'clean_disconnect': DeviceDisconnectedDetailedReason.cleanDisconnect,
         'connection_timeout': DeviceDisconnectedDetailedReason.connectionTimeout,
+        'discovery_timeout': DeviceDisconnectedDetailedReason.discoveryTimeout,
         'remote_device_terminated': DeviceDisconnectedDetailedReason.remoteDeviceTerminated,
         'connection_failed_instant_passed': DeviceDisconnectedDetailedReason.connectionFailedInstantPassed,
         'paired_to_another_phone': DeviceDisconnectedDetailedReason.pairedToAnotherPhone,

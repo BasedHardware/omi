@@ -158,6 +158,9 @@ func exactNumber(v any) (float64, bool) {
 
 // holdProject is transcribing_hold.project.
 func (p *projector) holdProject(row map[string]any, homeList bool, adm *readmodel.Admission) {
+	if p.projectRecording(row) {
+		return
+	}
 	if p.emptyCaptureProject(row) {
 		return
 	}

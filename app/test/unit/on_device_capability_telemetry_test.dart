@@ -95,7 +95,6 @@ void main() {
     expect(of(FakeOnDeviceModel(), phoneFirst: false), OnDeviceCapabilityObservedBlockedReason.phoneFirstOff);
 
     for (final (sdk, arm64, reason) in [
-      (37, true, OnDeviceCapabilityObservedBlockedReason.android17),
       (36, false, OnDeviceCapabilityObservedBlockedReason.notArm64),
       (null, true, OnDeviceCapabilityObservedBlockedReason.osUnknown),
     ]) {

@@ -1054,6 +1054,30 @@
         "GET /v1/users/lead-agent"
       ]
     },
+    "user-content": {
+      "python_sources": [
+        "backend/database/chat.py",
+        "backend/database/daily_summaries.py",
+        "backend/database/people.py",
+        "backend/database/person_aliases.py",
+        "backend/database/users.py",
+        "backend/routers/users.py",
+        "backend/utils/daily_summary_search.py",
+        "backend/utils/feedback.py"
+      ],
+      "routes": [
+        "POST /v1/users/desktop-usage/daily"
+      ]
+    },
+    "action-delete": {
+      "python_sources": [
+        "backend/database/action_items.py",
+        "backend/database/conversations.py",
+        "backend/models/structured.py",
+        "backend/routers/conversations.py"
+      ],
+      "routes": ["DELETE /v1/conversations/{conversation_id}/action-items"]
+    },
     "convwrite": {
       "python_sources": [
         "backend/config/app_channel.py",
@@ -1415,6 +1439,205 @@
       "routes": [
         "GET /v1/screen-task/admission"
       ]
+    },
+    "wave-chat": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/chat_sessions.py",
+        "backend/database/chat.py",
+        "backend/models/chat_session.py"
+      ],
+      "routes": [
+        "GET /v2/chat-sessions",
+        "GET /v2/chat-sessions/{session_id}",
+        "PATCH /v2/chat-sessions/{session_id}"
+      ],
+      "rules": []
+    },
+    "wave-goals": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/goals.py",
+        "backend/database/goals.py",
+        "backend/models/goal.py"
+      ],
+      "routes": [
+        "GET /v1/goals/canonical/list",
+        "GET /v1/goals/{goal_id}/detail"
+      ],
+      "rules": []
+    },
+    "wave-legacy": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/staged_tasks.py"
+      ],
+      "routes": [
+        "POST /v1/staged-tasks/migrate",
+        "POST /v1/staged-tasks/migrate-conversation-items",
+        "POST /v1/action-items/restore-legacy-conversation-items"
+      ],
+      "rules": []
+    },
+    "wave-edge": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/other.py",
+        "backend/routers/trends.py",
+        "backend/database/trends.py",
+        "backend/models/trend.py",
+        "backend/routers/retired_app_client_contracts.py",
+        "backend/routers/omi_flags.py"
+      ],
+      "routes": [
+        "GET /v1/health",
+        "HEAD /v1/health",
+        "GET /v1/trends",
+        "GET /v1/flags",
+        "GET /v1/jit/knowledge-ledger/prompt-snapshot",
+        "GET /v1/jit/knowledge-ledger/mirror-snapshot",
+        "GET /v1/jit/trigger-snapshot",
+        "POST /v1/jit/trigger-feedback",
+        "POST /v1/jit/proactivity/reservations"
+      ],
+      "rules": []
+    },
+    "mutation-folder": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/folders.py",
+        "backend/database/folders.py",
+        "backend/database/conversations.py",
+        "backend/models/conversation.py",
+        "backend/models/pre_pairing_quarantine.py",
+        "backend/utils/conversations/transcribing_hold.py",
+        "backend/models/folder.py"
+      ],
+      "routes": [
+        "PATCH /v1/folders/{folder_id}",
+        "DELETE /v1/folders/{folder_id}",
+        "POST /v1/folders/reorder",
+        "POST /v1/folders",
+        "POST /v1/folders/{folder_id}/conversations/bulk-move"
+      ],
+      "rules": []
+    },
+    "mutation-item": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/action_items.py",
+        "backend/database/action_items.py",
+        "backend/models/action_item.py",
+        "backend/database/action_items_cache.py"
+      ],
+      "routes": [
+        "PATCH /v1/action-items/batch"
+      ],
+      "rules": []
+    },
+    "mutation-goal": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/goals.py",
+        "backend/database/goals.py",
+        "backend/models/goal.py"
+      ],
+      "routes": [
+        "PATCH /v1/goals/{goal_id}/progress",
+        "POST /v1/goals",
+        "POST /v1/goals/{goal_id}/focus",
+        "POST /v1/goals/canonical",
+        "POST /v1/goals/{goal_id}/progress-events",
+        "DELETE /v1/goals/{goal_id}/focus"
+      ],
+      "rules": []
+    },
+    "mutation-goal-cache": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/goals.py",
+        "backend/database/goals.py",
+        "backend/models/goal.py",
+        "backend/database/action_item_versions.py",
+        "backend/database/action_items_cache.py"
+      ],
+      "routes": [
+        "PATCH /v1/goals/{goal_id}",
+        "DELETE /v1/goals/{goal_id}",
+        "POST /v1/goals/{goal_id}/lifecycle"
+      ],
+      "rules": []
+    },
+    "wave-control": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/database/task_intelligence_control.py"
+      ],
+      "routes": [
+        "GET /v1/candidates/control"
+      ],
+      "rules": []
+    },
+    "wave-preferences": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/database/users.py",
+        "backend/database/redis_db.py"
+      ],
+      "routes": [
+        "PATCH /v1/users/transcription-preferences",
+        "PATCH /v1/users/assistant-settings",
+        "DELETE /v1/users/preferences/app"
+      ],
+      "rules": []
+    },
+    "wave-notifications": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/routers/notifications.py",
+        "backend/database/users.py",
+        "backend/database/notifications.py",
+        "backend/models/other.py"
+      ],
+      "routes": [
+        "GET /v1/users/daily-summary-settings",
+        "GET /v1/users/mentor-notification-settings",
+        "PATCH /v1/users/mentor-notification-settings",
+        "GET /v1/users/notification-settings",
+        "PATCH /v1/users/notification-settings",
+        "PUT /v1/users/time-zone",
+        "POST /v1/users/fcm-token"
+      ],
+      "rules": []
+    },
+    "wave-dismiss": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/announcements.py",
+        "backend/database/announcements.py"
+      ],
+      "routes": [
+        "POST /v1/announcements/{announcement_id}/dismiss"
+      ],
+      "rules": []
+    },
+    "wave-profile": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/database/users.py",
+        "backend/models/users.py"
+      ],
+      "routes": [
+        "GET /v1/users/ai-profile",
+        "PATCH /v1/users/ai-profile",
+        "DELETE /v1/users/ai-profile",
+        "GET /v1/users/analytics/memory_summary"
+      ],
+      "rules": []
     }
   },
   "version": 1

@@ -74,16 +74,35 @@ def page_shape(request: Request, default_limit: int) -> dict:
 
 
 def record_developer_list_failure(request: Request, error: BaseException) -> None:
+    _record_list_failure(
+        request,
+        error,
+        default_limit=25,
+        event='developer_conversation_list_503',
+        stage=getattr(request.state, 'developer_list_stage', 'dependency'),
+        # A truncated scan can consume the original SDK error before the route raises budget exhaustion.
+        budget_rpc_deadline=getattr(request.state, 'developer_list_deadline', None),
+    )
+
+
+def record_mcp_list_failure(request: Request, error: BaseException) -> None:
+    _record_list_failure(
+        request,
+        error,
+        default_limit=100,
+        event='mcp_conversation_list_503',
+        handler_entered=getattr(request.state, 'mcp_list_entered', False),
+    )
+
+
+def _record_list_failure(request: Request, error: BaseException, *, default_limit: int, **fields) -> None:
     """Emit one structured event even for dependency failures. Plain text logs are sampled."""
     started = getattr(request.state, REQUEST_STARTED_MONOTONIC_STATE_KEY, None)
     event = {
-        'event': 'developer_conversation_list_503',
+        **fields,
         'severity': 'WARNING',
-        'stage': getattr(request.state, 'developer_list_stage', 'dependency'),
         'elapsed_ms': round((time.monotonic() - started) * 1000) if started is not None else None,
-        # A truncated scan can consume the original SDK error before the route raises budget exhaustion.
-        'budget_rpc_deadline': getattr(request.state, 'developer_list_deadline', None),
-        **page_shape(request, default_limit=25),
+        **page_shape(request, default_limit=default_limit),
         **failure_fields(error),
     }
     try:

@@ -5,13 +5,18 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 type uploadPlanNode struct {
+	Cond     string           `json:"Index Cond"`
+	Rejected int              `json:"Rows Removed by Join Filter"`
 	Loops    int              `json:"Actual Loops"`
 	Rows     int              `json:"Actual Rows"`
 	Type     string           `json:"Node Type"`
@@ -119,6 +124,10 @@ func TestUploadStatusPlans(t *testing.T) {
      ARRAY['h'||session_id],jsonb_build_object('h'||session_id,jsonb_build_array(2,'fresh')),
      CASE WHEN session_id NOT LIKE '%0' THEN now() END
  FROM sessions CROSS JOIN generate_series(0,1) k;
+ -- Include multi-chunk uploads so ANALYZE sees a distribution of array
+ -- elements and a full bitmap of 64 handles is selective on this fixture.
+ INSERT INTO session_chunks(uid,chunk_key,capture_start_s,capture_end_s,state,upload_ids)
+ SELECT 'u'||(2+n%500),'f'||n,0,1,'silent',ARRAY['f'||(n%500)] FROM generate_series(1,20000) n;
  ANALYZE queue_tenants; ANALYZE sessions; ANALYZE session_chunks;`); err != nil {
 		t.Fatal(err)
 	}
@@ -150,25 +159,18 @@ func TestUploadStatusPlans(t *testing.T) {
 	checkUploadLookup(t, "status", status)
 	checkTenantKey(t, "status", status)
 	checkUploadLookup(t, "deletion", uploadPlans(t, s, uploadBindingSQL, "u1", "hp7"))
-	batch := uploadPlans(t, s, finishedSQL, []string{"u1", "u5", "u9"}, []string{"hp7", "hs4", "hs4"})
-	checkUploadLookup(t, "finished", batch)
-	checkTenantKey(t, "finished", batch)
-	// The shared poller can have thousands of handles in a single read.
-	// A GIN lookup alone doesn't prevent full scans on the other two joins.
-	var owners, handles []string
+	// Exercise the actual batch loop with many owners and both pending and
+	// terminal pairs. Every tenth session still has pending chunks.
+	var all, want []Upload
 	for i := 1; i <= 5000; i++ {
-		owners = append(owners, "u"+strconv.Itoa(1+i%2500))
-		handles = append(handles, "hs"+strconv.Itoa(i))
+		u := Upload{"u" + strconv.Itoa(1+i%2500), "hs" + strconv.Itoa(i)}
+		all = append(all, u)
+		if i%10 != 0 {
+			want = append(want, u)
+		}
 	}
-	large := uploadPlans(t, s, finishedSQL, owners, handles)
-	checkUploadLookup(t, "large finished", large)
-	checkTenantKey(t, "large finished", large)
-	for mode, plan := range large {
-		plan.walk(func(n uploadPlanNode) {
-			if n.Relation == "sessions" && n.Type == "Seq Scan" {
-				t.Errorf("large finished %s: Seq Scan on sessions", mode)
-			}
-		})
+	if got, err := s.Finished(ctx, all); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("large poll = %d finished, %v; want %d in input order", len(got), err, len(want))
 	}
 	for name, query := range map[string]string{"heldAudio": heldAudioSQL, "release": releaseHeldSQL, "authorize": authorizeSQL, "recheck": recheckGPUSQL} {
 		checkTenantKey(t, name, uploadPlans(t, s, query, tenantArgs(name)...))
@@ -201,31 +203,65 @@ func TestUploadLookupFastUpdateOff(t *testing.T) {
 	}
 }
 
-// Counting loops catches a separate bitmap scan per handle even when EXPLAIN
-// names the right index. Each of these sessions has two equal chunk states.
+// Check both ends of a batch under the receipt database's planner settings.
+// The generic GIN condition must reference the parameter directly. A derived
+// array can still use GIN here but lead to a full scan on a larger table.
 func checkFinishedWork(t *testing.T, s *Store) {
 	t.Helper()
+	cfg := s.pool.Config()
+	params := cfg.ConnConfig.RuntimeParams
+	params["random_page_cost"] = "4"
+	params["effective_cache_size"] = "6552008kB"
+	params["max_parallel_workers_per_gather"] = "0"
+	params["jit"] = "off"
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	reader := &Store{pool: pool}
 	var owners, handles []string
-	for i := 1; i <= 128; i++ {
+	for i := 1; i <= 64; i++ {
 		owners = append(owners, "u1")
 		handles = append(handles, "hp"+strconv.Itoa(i))
 	}
+	for _, size := range []int{1, 64} {
+		plans := uploadPlans(t, reader, finishedSQL, owners[:size], handles[:size])
+		checkUploadLookup(t, "finished", plans)
+		checkTenantKey(t, "finished", plans)
+		for mode, plan := range plans {
+			plan.walk(func(n uploadPlanNode) {
+				if n.Relation == "sessions" && n.Type == "Seq Scan" {
+					t.Errorf("%d handles %s: Seq Scan on sessions", size, mode)
+				}
+				if mode == "generic" && n.Index == "session_upload_lookup" && !strings.Contains(n.Cond, "&& $2") {
+					t.Errorf("indirect GIN condition: %s", n.Cond)
+				}
+			})
+		}
+	}
+	// Counting actual loops catches a separate bitmap per handle. Each
+	// session has two equal chunk states that should collapse to one row.
 	var raw []byte
-	if err := s.pool.QueryRow(t.Context(), "EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) "+finishedSQL,
+	if err := pool.QueryRow(t.Context(), "EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) "+finishedSQL,
 		owners, handles).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	plan := decodeUploadPlan(t, raw)
-	lookups := 0
+	lookups, rejected := 0, 0
 	plan.walk(func(n uploadPlanNode) {
-		if n.Index == "session_upload_lookup" {
+		rejected += n.Rejected * n.Loops
+		if n.Type == "Bitmap Index Scan" && n.Index == "session_upload_lookup" {
 			lookups += n.Loops
 		}
-		if n.Relation == "sessions" && n.Loops > 128 || n.Relation == "queue_tenants" && n.Loops > 1 {
-			t.Errorf("128 distinct states: %d probes on %s", n.Loops, n.Relation)
+		if n.Relation == "sessions" && n.Loops > 64 {
+			t.Errorf("64 distinct states: %d probes on sessions", n.Loops)
 		}
 	})
-	if lookups != 32 || plan.Rows != 128 {
-		t.Errorf("128 handles: got %d GIN scans and %d state rows, want 32 and 128", lookups, plan.Rows)
+	if rejected > 128 {
+		t.Errorf("128 chunks: rejected %d rows by join filters", rejected)
+	}
+	if lookups != 1 || plan.Rows != 64 {
+		t.Errorf("64 handles: got %d GIN scans and %d state rows, want 1 and 64", lookups, plan.Rows)
 	}
 }

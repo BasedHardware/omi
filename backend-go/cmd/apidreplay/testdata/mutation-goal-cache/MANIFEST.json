@@ -1,0 +1,29 @@
+{
+  "cases": [
+    {
+      "id": "mutation-goal-cache-delete-b",
+      "sha256": "f5ed20d4b73917ee5390043592d3ab87e6e6330d802b43365b71aa8759c01c6d"
+    },
+    {
+      "id": "mutation-goal-cache-patch-b",
+      "sha256": "9afa228e3064c8600bc9d9ce0d5cfd6da8c58be37976baf38bcbed8b47d8f354"
+    },
+    {
+      "id": "mutation-goal-cache-post-lifecycle",
+      "sha256": "9ff743f9866ca5cbc0fded979f9bd088b25b5d1cc1be1bbbef35183670e4f7be"
+    }
+  ],
+  "python": {
+    "commit": "46befc51e642448825b9c97014a865368779cf0c",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/action_item_versions.py": "525b3e4f57814b8d0c2c67643766bfbeea48cf139b3383e33f6cdbdab0d60225",
+    "backend/database/action_items_cache.py": "414cd504ca46677afaeed735e31768dde61ae7e4a1f34bc4609e1ca118b137a9",
+    "backend/database/goals.py": "36c431ad26768619672e7f4234b47695a2f658d8e8b949546dd490bea14430c0",
+    "backend/models/goal.py": "e5ab4a2521e7b2a96111797a8b0a49c0797a195c39274b301ce96eb26c44eca8",
+    "backend/routers/goals.py": "0b44f4b3076bd5e7bf20f16aef01531698b4e9591aeae3ca7dbf88e965576315"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "mutation-goal-cache"
+}

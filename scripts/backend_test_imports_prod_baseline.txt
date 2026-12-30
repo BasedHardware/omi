@@ -142,7 +142,6 @@ test_firestore_fake_contract.py
 test_firestore_iam_deployment_doc.py
 test_firestore_index_config.py
 test_firestore_index_selector_contract.py
-test_firestore_indexes.py
 test_firestore_reconcile_workflow_contract.py
 test_firestore_rules_iam_proof.py
 test_firestore_security_rules.py

@@ -75,6 +75,8 @@ from database.vector_db import (
     delete_transcript_chunk_vectors,
 )
 import database.vector_db as vector_db
+from config.playback_index import read_mode as playback_index_read_mode
+from utils.sync.playback_index_demand import derive_on_open
 from utils.other.storage import (
     delete_privacy_conversation_audio,
     delete_owner_prompt_embedding_cache,
@@ -116,6 +118,7 @@ from utils.client_device import resolve_client_device_from_request
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.processing_retry import ProcessingNotCompleted
+from routers import conversation_retry
 from utils.conversations.reprocess_contract import DERIVED_EFFECTS_TRANSCRIPT_FIELD, FIRST_PARTY_SUMMARY_SOURCE
 from utils.conversations.analytics import build_conversation_analytics
 from utils.conversations.render import (
@@ -1465,21 +1468,17 @@ def _prepare_reprocess(
     # on the raw doc because the Conversation model does not carry `deleted`.
     if conversations_db.is_soft_deleted(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
+    retry = conversation_retry.retry_recording(
+        uid, conversation_id, conversation, lambda: _release_reprocess_slot(uid, rate_limit_expiry)
+    )
+    if retry is not None:
+        return retry
     if not python_owns_finalization(conversation):
         raise HTTPException(status_code=409, detail='Conversation finalization is in progress')
     if app_id and historical_tier.is_historical(conversation):
         raise HTTPException(status_code=400, detail='Historical conversations can only be reprocessed with Omi notes')
-    awaiting_end_transcript = v3_policy.awaiting_end_transcript(conversation)
-    if awaiting_end_transcript or transcribing_hold.retry_pending(conversation):
-        pending = None if awaiting_end_transcript else transcribing_hold.retry_wire(conversation)
-        if pending is None:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    'code': 'transcription_pending',
-                    'message': 'Audio is awaiting transcription; summary retry cannot transcribe it',
-                },
-            )
+    pending = conversation_retry.pending_transcript(conversation)
+    if pending is not None:
         return pending
     try:
         card = read_card(uid, conversation_id, conversation, for_notes=True)
@@ -2105,6 +2104,38 @@ def get_conversations(
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
         history = history_gate.HistoryGate(uid)
+        # Take deletion evidence at disclosure time, never from an earlier account snapshot.
+        prefetched = {}
+        needs_sources, needs_evidence = (
+            media_disclosure.disclosure_probes_needed(rows)
+            if rows
+            and budget is not None
+            and not budget.truncated
+            and budget.remaining_seconds > 2.0
+            and budget.remaining_documents >= 131
+            and not include_discarded
+            and status_filter != ['in_progress']
+            else (False, False)
+        )
+        if needs_sources or needs_evidence:
+            assert budget is not None
+            timeout = min(2.0, budget.rpc_timeout())
+            pending = {}
+            try:
+                for field in media_disclosure.copies.PROBE_FIELDS:
+                    pending[field] = db_executor.submit(media_disclosure.copies.probe, uid, field, timeout)
+                if needs_sources:
+                    with suppress(ConversationMarkersUnavailable):
+                        prefetched['markers'] = media_disclosure.has_markers(uid, timeout_limit=timeout)
+                for key, future in pending.items():
+                    # Never wait on queued pool work; the ordinary reader handles missing probes.
+                    if not future.cancel():
+                        wait((future,), timeout=min(timeout, budget.remaining_seconds))
+                        if future.done() and future.exception() is None:
+                            prefetched[key] = future.result()
+            finally:
+                for future in pending.values():
+                    future.cancel()
         views = media_disclosure.page_views(
             uid,
             rows,
@@ -2113,6 +2144,7 @@ def get_conversations(
                 uid, ids, include_discarded, read_budget=budget
             ),
             capture=status_filter == ['in_progress'],
+            prefetched=prefetched,
         )
         for stored in rows:
             check_finish_deadline()
@@ -2456,6 +2488,14 @@ def get_conversation_by_id(
         return conversation
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
+    if not polling and conversation.get('id') and playback_index_read_mode() != 'off':
+        derive_on_open(uid, conversation['id'], conversation, 'detail', polling=polling)
+        if playback_index_read_mode() == 'serve' and not conversation.get('audio_files'):
+            refreshed = conversations_db.get_conversation_raw_snapshot(
+                uid, conversation['id'], field_paths=['audio_files', 'deleted']
+            )
+            if refreshed and not refreshed.get('deleted') and refreshed.get('audio_files'):
+                conversation = {**conversation, 'audio_files': refreshed['audio_files']}
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
     if explicit_open and not polling:
         v3_first_open.note(uid, conversation)
