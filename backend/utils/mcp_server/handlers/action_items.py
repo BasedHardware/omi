@@ -10,7 +10,7 @@ from config.llm_spend import pinecone_enabled
 import database.action_item_sync as action_item_sync_db
 import database.action_items as action_items_db
 from database.conversation_markers import ConversationMarkersUnavailable
-from utils.action_item_visibility import visible_action_items
+from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
 import database.conversations as conversations_db
 import utils.mcp_action_items as mcp_action_items
 from utils.memory.product_authorization import ProductAuthorizationContext
@@ -45,7 +45,7 @@ _RESPONSE_MAX_CHARS = MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - 2048
 _SOURCE_STARTED_AT_RESERVE = 128
 
 
-def _unavailable() -> ToolExecutionError:
+def action_items_unavailable() -> ToolExecutionError:
     return ToolExecutionError('Action items temporarily unavailable. Retry shortly.', code=-32009, http_status=503)
 
 
@@ -58,11 +58,11 @@ def _visible_items(
         visible = visible_action_items(uid, items, budget=budget)
     except HTTPException as exc:
         if budget is not None and exc.status_code == 503:
-            raise _unavailable() from exc
+            raise action_items_unavailable() from exc
         raise_tool_error_from_http(exc)
     # REST can signal a verified prefix. Hosted pages cannot advance past unchecked rows.
     if budget is not None and budget.truncated:
-        raise _unavailable()
+        raise action_items_unavailable()
     return visible
 
 
@@ -103,11 +103,15 @@ def action_items_list_page_core(
             limit=limit + 1,
             offset=offset,
             budget=budget,
+            extra_fields=TASK_SOURCE_FIELDS,
         )
+        page, consumed, has_more = offset_page([i for i in fetched if not i.get("deleted", False)], limit)
+        visible = _visible_items(uid, page, budget=budget)
     except FailedPrecondition as e:
         raise_action_item_index_error(e)
-    page, consumed, has_more = offset_page([i for i in fetched if not i.get("deleted", False)], limit)
-    visible = _visible_items(uid, page, budget=budget)
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+        # A bare MCP list cannot flag a partial page or safely advance past unchecked rows.
+        raise action_items_unavailable() from exc
     items = [clean_action_item(i) for i in visible]
     admitted = _admitted(items, max_response_chars)
     if admitted < len(items):
@@ -157,6 +161,7 @@ def action_items_sync_page_core(
             updated_since=updated_since,
             after=after,
             limit=limit,
+            budget=budget,
         )
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)
@@ -194,7 +199,7 @@ def get_action_items(
     try:
         return _get_action_items(uid, arguments, budget)
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
-        raise _unavailable() from exc
+        raise action_items_unavailable() from exc
 
 
 def _get_action_items(uid: str, arguments: Dict[str, Any], budget: ListReadBudget) -> Dict[str, Any]:
@@ -268,7 +273,7 @@ def _attach_source_started_at(uid: str, items: List[Dict[str, Any]], *, budget: 
     )
     budget.check()
     if budget.truncated:
-        raise _unavailable()
+        raise action_items_unavailable()
     started = {row.get("id"): row.get("started_at") or row.get("created_at") for row in rows}
     for item in items:
         item["source_started_at"] = started.get(item.get("conversation_id"))
@@ -286,6 +291,8 @@ def search_action_items(
             items = mcp_action_items.search_action_items(uid, arguments.get("query"), limit=arguments.get("limit", 10))
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)
+    except HTTPException as exc:
+        raise_tool_error_from_http(exc)
     result: Dict[str, Any] = {"action_items": _visible_items(uid, items)}
     if not coverage.complete:
         result["message"] = CUT_SHORT_MESSAGE

@@ -14,6 +14,7 @@ test_async_app_integrations.py
 test_async_auth.py
 test_async_realtime_integrations_offload.py
 test_async_resource_correctness.py
+test_attach_cloud_run_gmp_sidecar.py
 test_audio_fleet_helm.py
 test_audio_timeline_span_flags.py
 test_audiobuffer_guard.py
@@ -28,6 +29,7 @@ test_backend_typecheck_predicate.py
 test_backend_unit_ci_runner.py
 test_backend_unit_selector_output.py
 test_background_task_ratchet.py
+test_batch_admission_stage_metric_is_scraped.py
 test_batch_held_contract.py
 test_batch_input_retention_deploy.py
 test_batch_pipeline.py
@@ -140,7 +142,6 @@ test_firestore_fake_contract.py
 test_firestore_iam_deployment_doc.py
 test_firestore_index_config.py
 test_firestore_index_selector_contract.py
-test_firestore_indexes.py
 test_firestore_reconcile_workflow_contract.py
 test_firestore_rules_iam_proof.py
 test_firestore_security_rules.py
@@ -245,6 +246,7 @@ test_omi_product_tool_failsoft.py
 test_omi_tools_resilience.py
 test_oom_reproduction.py
 test_optional_audio_codecs.py
+test_owner_lab_final_pass_repro.py
 test_p1_5_tools_fastapi_testclient_readiness.py
 test_parakeet_batch_engine.py
 test_parakeet_batch_routing.py
@@ -263,6 +265,7 @@ test_payment_available_plans_source.py
 test_payment_connect_account_user_guard.py
 test_payment_reactivation_billing_date_utc.py
 test_payment_stripe_error_sanitization.py
+test_people_generation_inventory.py
 test_phone_call_usage.py
 test_phone_twiml_async.py
 test_pinecone_repair_validation_readiness.py
@@ -322,11 +325,13 @@ test_pipeline_sim_scenarios.py
 test_pipeline_sim_stt_contract.py
 test_preflight_cloud_run_deploy.py
 test_prewarm_tiktoken_cache.py
+test_private_sync_call_metric_is_scraped.py
 test_proactive_notification_absent_payload.py
 test_prod_jobs_server_ca.py
 test_prod_train_lock.py
 test_product_capability_synthetics.py
 test_production_import_disposition.py
+test_projection_finish_guard_metrics_are_scraped.py
 test_projection_followup_real_claim_rule.py
 test_prompt_cache_integration.py
 test_prompt_cache_optimization.py
@@ -349,7 +354,6 @@ test_rag_visualization.py
 test_readiness_require_go.py
 test_realtime_integrations_usage_tracking.py
 test_rebuild_workstream_association_index.py
-test_recap_window.py
 test_reconcile_listen_neg_zones.py
 test_record_census_snapshot_incident.py
 test_record_seal_row_import_graph.py
@@ -359,6 +363,7 @@ test_record_seal_worker_deploy.py
 test_record_wal_handoff_prod_pin.py
 test_recovered_release_sim.py
 test_registry_cleanup_dry_run.py
+test_relevance_metric_is_scraped.py
 test_rendered_deployment_contract.py
 test_replay_harness.py
 test_replay_harness_capture.py
@@ -420,6 +425,7 @@ test_task_sync_apple_async_boundary.py
 test_task_sync_async.py
 test_task_sync_cloud_export_dedup.py
 test_thread_join_elimination.py
+test_timeliness_metrics_are_scraped.py
 test_tools_router.py
 test_transcription_capability_probe.py
 test_tts_deploy_contract.py
@@ -427,6 +433,7 @@ test_tts_ratelimit_async.py
 test_universal_memory_route_surfaces.py
 test_universal_memory_task_authority.py
 test_utils_import_boundary.py
+test_v3_audio_purge_metric_is_scraped.py
 test_v3_f5_real_service_evidence_readiness.py
 test_v3_f6_pre_gcp_aggregate.py
 test_v3_f6_readonly_contracts.py

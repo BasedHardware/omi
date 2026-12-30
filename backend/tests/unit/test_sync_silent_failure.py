@@ -1524,6 +1524,7 @@ class TestVoiceMessageRuntimeErrorHandling:
     def isolated_imports(cls):
         fakes = {name: ModuleType(name) for name in _CHAT_STUB_MODULES}
         fakes['utils.chat'] = None
+        fakes['utils.agent_handoff'] = MagicMock()
         fakes['deepgram'].DeepgramClient = MagicMock()
         fakes['deepgram'].DeepgramClientOptions = MagicMock()
         fakes['utils.other.endpoints'].timeit = lambda f: f
@@ -1555,6 +1556,7 @@ class TestVoiceMessageRuntimeErrorHandling:
         fakes['utils.retrieval.graph'].execute_graph_chat_stream = MagicMock()
         fakes['utils.log_sanitizer'].sanitize = lambda v: v
         fakes['database.redis_db'].r = MagicMock()
+        fakes['database.redis_db'].get_async_redis_client = MagicMock()
         fakes['database.chat'].add_message = MagicMock()
         fakes['database.chat'].get_messages = MagicMock(return_value=[])
         fakes['database.chat'].get_chat_session = MagicMock(return_value=None)

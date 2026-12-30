@@ -11,11 +11,10 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 from prometheus_client import REGISTRY
 
 from database import conversation_quiet_checks as checks  # noqa: F401  (registers the counters)
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 BACKEND = Path(__file__).resolve().parents[2]
 PROFILES = ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml')
@@ -23,7 +22,7 @@ QUIET_CHECK_FAMILIES = {'listen_quiet_check_arm_total', 'listen_quiet_check_empt
 
 
 def _keep_regex(profile):
-    config = load_cloud_run_gmp(BACKEND / 'deploy' / profile)
+    config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text(encoding='utf-8'))
     relabels = config['spec']['endpoints'][0]['metricRelabeling']
     keep = [rule for rule in relabels if rule['action'] == 'keep']
     assert len(keep) == 1, profile

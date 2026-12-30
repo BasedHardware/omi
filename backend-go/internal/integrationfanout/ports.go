@@ -25,6 +25,7 @@ const (
 	Accepted Disposition = iota + 1
 	Rejected
 	Transient
+	Suppressed // Conversation deleted before dispatch. No receiver attempt.
 )
 
 // Failure describes why a delivery did not receive a 2xx.
@@ -53,6 +54,8 @@ type Result struct {
 // An empty AppID identifies the developer webhook. Any optional signing headers
 // are supplied by the caller in memory.
 type Delivery struct {
+	ConversationID string
+	Conversations  Conversations
 	AppID          string
 	URL            string
 	Body           []byte
@@ -87,12 +90,19 @@ type Settlement struct {
 // contributes to Dropped only if it recorded a rejection. Recovered contains
 // unconsumed terminal attempts from earlier calls.
 type Report struct {
-	Dropped   bool
-	Attempts  []Attempt
-	Recovered []Attempt
+	Suppressed int // Newly settled destinations without a receiver attempt.
+	Dropped    bool
+	Attempts   []Attempt
+	Recovered  []Attempt
 }
 
-// Sender sends one external request with the worker's guarded lease.
+// Conversations reads deletion authority for the current tenant.
+type Conversations interface {
+	ConversationDeleted(ctx context.Context, g queue.Guarded, id string) (bool, error)
+}
+
+// Sender checks Delivery.Conversations after destination preparation and
+// immediately before dispatch under the worker's guarded lease.
 type Sender interface {
 	Send(ctx context.Context, g queue.Guarded, d Delivery) (Result, error)
 }

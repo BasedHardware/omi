@@ -371,7 +371,7 @@ def main():
         require(created['isDraft'] and created['tagName'] == tag, 'Release tag or draft mismatch')
         tag_ref = json.loads(gh('api', f"repos/{repo}/git/ref/tags/{created['tagName']}"))
         require(tag_ref['object']['type'] == 'commit' and tag_ref['object']['sha'] == sha, 'Release tag SHA mismatch')
-        gh('release', 'edit', tag, '--repo', repo, '--draft=false')
+        gh('release', 'edit', tag, '--repo', repo, '--draft=false', '--latest=false')
 
 
 if __name__ == '__main__':

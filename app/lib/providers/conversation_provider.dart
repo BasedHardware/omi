@@ -8,6 +8,7 @@ import 'package:omi/services/conversation_merge_journal.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
@@ -129,7 +130,15 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   // Add debounce mechanism for refresh
   Timer? _refreshDebounceTimer;
   DateTime? _lastRefreshTime;
+  DateTime? _lastConversationsSyncedAt;
+  bool _lastRefreshFailed = false;
   static const Duration _refreshCooldown = Duration(seconds: 60); // Minimum time between refreshes
+
+  /// When Home's conversation list was last confirmed against the server (or seeded from cache).
+  DateTime? get lastConversationsSyncedAt => _lastConversationsSyncedAt;
+
+  /// Whether the latest full Home list load or refresh failed (cold start or warm resume).
+  bool get hasRefreshFailure => conversationsLoadFailed || _lastRefreshFailed;
   bool Function()? _foregroundProbe;
   bool _pollLifecycleObserved = false;
   bool _resumeProcessingPoll = false;
@@ -470,6 +479,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _refreshDebounceTimer?.cancel();
     _refreshDebounceTimer = null;
     _lastRefreshTime = null;
+    _lastConversationsSyncedAt = null;
+    _lastRefreshFailed = false;
     notifyListeners();
   }
 
@@ -762,23 +773,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     return true;
   }
 
-  /// Filter conversations by folder
-  Future<void> filterByFolder(String? folderId) async {
-    if (selectedFolderId == folderId) return;
-    selectedFolderId = folderId;
-
-    // Clear search when applying folder filter
-    previousQuery = "";
-    currentSearchPage = 0;
-    totalSearchPages = 0;
-    searchedConversations = [];
-
-    groupedConversations = {};
-    notifyListeners();
-
-    await fetchConversations();
-  }
-
   void setLoadingConversations(bool value) {
     _isLoadingConversationList = value;
     isLoadingConversations = _isLoadingConversationList || _isLoadingConversationSearch;
@@ -842,6 +836,17 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     await _fetchNewConversations(restoreMergeWatches: false, since: since);
   }
 
+  /// When the last complete list read was sent, and the time its rows reach back to (null: all of them).
+  (DateTime, DateTime?)? _listRead;
+
+  /// Whether the list has [row] as a closed one, or a list read sent after [since] covered its time without it.
+  bool listAnsweredFor(ServerConversation row, {required DateTime since}) {
+    if (conversations.any((c) => c.id == row.id && c.status != ConversationStatus.in_progress)) return true;
+    final read = _listRead;
+    if (read == null || read.$1.isBefore(since)) return false;
+    return read.$2 == null || row.createdAt.isAfter(read.$2!);
+  }
+
   /// Identical in-flight list reads share one GET. A second caller used to bump
   /// [_conversationFetchRevision] and discard the first response after both had already
   /// woken the radio.
@@ -900,6 +905,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final pagingKey = _homePagingKey();
     setLoadingConversations(true);
     try {
+      final sentAt = clock.now();
       final result = await _getConversationsFromServer(since: since);
       if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision) {
         if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
@@ -916,14 +922,20 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       // keep the list and resume any initial retry interrupted by this refresh.
       if (!result.ok) {
         if (interruptedFirstPage) conversationsLoadFailed = true;
+        final refreshFailureChanged = since == null && !_lastRefreshFailed;
+        if (since == null) _lastRefreshFailed = true;
         if (conversationsLoadFailed && !isAwaitingInitialFetchRetry) _scheduleInitialFetchRetry();
         setLoadingConversations(false);
-        if (result.typed != null) notifyListeners();
+        if (result.typed != null || refreshFailureChanged) notifyListeners();
         return;
       }
       if (since == null) {
         _cancelInitialFetchRetry();
         conversationsLoadFailed = false;
+        _lastRefreshFailed = false;
+      }
+      if (!hasActiveHomeFilter) {
+        _lastConversationsSyncedAt = sentAt;
       }
 
       final rawNewConversations = result.items;
@@ -994,6 +1006,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         // A bounded read reaching its end covers exactly its window, never the rows before it.
         final coveredAfter =
             fullPage ? rawNewConversations.map((c) => c.createdAt).reduce((a, b) => a.isBefore(b) ? a : b) : since;
+        _listRead = (sentAt, coveredAfter);
         conversations.removeWhere((row) =>
             !row.id.startsWith('ondevice-') &&
             identical(conversationsAtStart[row.id], row) &&
@@ -1041,6 +1054,25 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         searchedConversations = searchedConversations.map(reconcileHeldRow).whereType<ServerConversation>().toList();
       }
       conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+
+      if (since == null && !hasActiveHomeFilter && conversations.isNotEmpty) {
+        final cacheRows = List<ServerConversation>.of(conversations);
+        final owner = SharedPreferencesUtil().uid;
+        unawaited(_queueConversationPersistence(() async {
+          if (generation != _sessionGeneration ||
+              fetchRevision != _conversationFetchRevision ||
+              !_isSignedIn() ||
+              SharedPreferencesUtil().uid != owner) {
+            return;
+          }
+          await SharedPreferencesUtil().cacheConversations(
+            cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList(),
+            updatedAt: sentAt,
+          );
+        }).catchError((Object e) {
+          Logger.debug('ConversationProvider: caching refreshed conversations failed: $e');
+        }));
+      }
 
       if (hasActiveSearch) {
         _groupSearchConvosByDateWithoutNotify();
@@ -1105,6 +1137,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     setLoadingConversations(true);
     try {
+      final sentAt = clock.now();
       final result = await _getConversationsFromServer();
       if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision) {
         // A newer fetch or session owns the retry timer.
@@ -1125,6 +1158,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         // "No conversations yet" state: keep the cache (if any) and auto-retry
         // so the list self-heals without the user having to pull-to-refresh.
         conversationsLoadFailed = true;
+        _lastRefreshFailed = true;
         if (conversations.isEmpty && selectedFolderId == null) {
           if (!await _restoreCacheForFetch(generation, fetchRevision)) {
             if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
@@ -1146,6 +1180,10 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
 
       conversationsLoadFailed = false;
+      _lastRefreshFailed = false;
+      if (!hasActiveHomeFilter) {
+        _lastConversationsSyncedAt = sentAt;
+      }
       _cancelInitialFetchRetry();
       final fetchedConversations = _filterPendingDeletes(result.items);
       final pageConversationIds = fetchedConversations.map((conversation) => conversation.id).toSet();
@@ -1164,6 +1202,11 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       );
       final pageHasMore = result.page
           .more(storageCount: result.storageCount, pageSize: _conversationPageSize, truncated: result.truncated);
+      if (!result.truncated && !hasActiveHomeFilter && selectedEndDate == null) {
+        final oldest =
+            result.items.map((c) => c.createdAt).fold<DateTime?>(null, (a, b) => a?.isBefore(b) == true ? a : b);
+        if (!pageHasMore || oldest != null) _listRead = (sentAt, pageHasMore ? oldest : null);
+      }
       if (_conversationPagedDeeper &&
           _conversationPagingKey == pagingKey &&
           _conversationServerMode == result.page.homeMode) {
@@ -1247,8 +1290,10 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
               SharedPreferencesUtil().uid != owner) {
             return;
           }
-          await SharedPreferencesUtil()
-              .cacheConversations(cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList());
+          await SharedPreferencesUtil().cacheConversations(
+            cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList(),
+            updatedAt: sentAt,
+          );
         }).catchError((Object e) {
           Logger.debug('ConversationProvider: caching conversations failed: $e');
         }));
@@ -1386,6 +1431,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         if (shown(conversation)) conversation.id: conversation,
     };
     if (restored.isEmpty) return false;
+    _lastConversationsSyncedAt ??= SharedPreferencesUtil().cachedConversationsUpdatedAt;
     conversations = restored.values.map(_restoreHomeProcessingProjection).toList()
       ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
     if (searchedConversations.isEmpty) searchedConversations = conversations;

@@ -269,7 +269,7 @@ def test_minimum_creation_preserves_webhook_and_audio_without_llm_derived_work(p
             fn(*args, **kwargs)
 
     monkeypatch.setattr(pc, 'submit_with_context', inline)
-    pc.conversations_db.create_audio_files_from_chunks.return_value = []
+    pc.conversations_db.rebuild_playback_list.return_value = []
     effects, dispositions = [], []
     pc.process_conversation(
         'synthetic-account',
@@ -286,7 +286,8 @@ def test_minimum_creation_preserves_webhook_and_audio_without_llm_derived_work(p
     assert 'save_structured_vector' not in submitted
     assert dispositions == [pc.DerivedEffectsDisposition.RUN]
     spies['assign_folder'].assert_not_called()
-    pc.conversations_db.create_audio_files_from_chunks.assert_called()
+    pc.conversations_db.rebuild_playback_list.assert_called()
+    assert pc.conversations_db.rebuild_playback_list.call_args.kwargs.get('caller') == 'process_conversation'
     webhook.assert_awaited_once()
     paid.assert_not_called()
     mark_effects.assert_not_called()

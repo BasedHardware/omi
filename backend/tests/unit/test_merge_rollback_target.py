@@ -30,6 +30,7 @@ def saved(stopped, monkeypatch):  # noqa: F811
     monkeypatch.setattr('utils.conversations.merge_conversations.cleanup_failed_merge_target', stopped.removed)
     stopped.path = ('users', UID, 'conversations', stopped.target)
     stopped.rows.rows[stopped.path] = {'status': 'processing', TARGET_JOB: stopped.job['job_id']}
+    monkeypatch.setattr(conversation_tombstones, 'owner_scope', lambda *_: None)
     return stopped
 
 

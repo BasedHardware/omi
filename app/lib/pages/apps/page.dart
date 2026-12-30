@@ -60,7 +60,7 @@ class AppsPageState extends State<AppsPage> with AutomaticKeepAliveClientMixin {
     return Scaffold(
       backgroundColor: OmiColors.surface0,
       appBar: widget.showAppBar
-          ? AppBar(
+          ? OmiPageBar(
               backgroundColor: OmiColors.surface0,
               leading: const OmiBackButton(),
               title: Text(context.l10n.apps),

@@ -41,6 +41,7 @@ below. A successful dependency check alone cannot establish liveness during drai
 | gatewayd | /healthz | /readyz | Ops :9091. Proof configuration has no registered dependency checks. |
 | gpufeed | — | — | Pod-local GPU feeder CLI (no HTTP listener; drives local Python workers over Unix socket) |
 | jobd | /healthz (store ping) | — | A store failure also fails this check. No separate process probe. |
+| internal | — | — | Shared command configuration and playback adapters. No executable or listener. |
 | listend | /healthz | /readyz | :8080. /livez aliases liveness. Drain keeps liveness at 200 and flips readiness to 503. |
 | maintd | — | — | One-shot maintenance job |
 | pushd | /health | /ready | Readiness fails during drain |

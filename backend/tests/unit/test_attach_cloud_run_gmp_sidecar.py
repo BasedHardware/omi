@@ -11,8 +11,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
+# test-fidelity: allow these read the deployment YAML that is copied to production as it stands
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts' / 'attach_cloud_run_gmp_sidecar.py'
 
 
@@ -58,12 +57,13 @@ def _service(*, latest_traffic: bool = False):
 
 
 @pytest.mark.parametrize('exists', [True, False])
-def test_config_uses_existing_secret_when_secrets_create_is_denied(monkeypatch, exists):
+def test_config_uses_existing_secret_when_secrets_create_is_denied(monkeypatch, tmp_path, exists):
     module = _load_module()
-    config = SCRIPT.parents[1] / 'deploy/cloud_run_gmp_sidecar.yaml'
+    config = tmp_path / 'config.yaml'
+    config.write_text('kind: RunMonitoring\n', encoding='utf-8')
     calls = []
 
-    def fake_run(args, *, capture_output=False, stdin=None):
+    def fake_run(args, *, capture_output=False):
         calls.append(list(args))
         if args[1:3] == ['secrets', 'create']:
             return module.subprocess.CompletedProcess(args, 1, '', 'secretmanager.secrets.create denied')
@@ -188,7 +188,7 @@ def test_env_attachment_succeeds_when_all_secret_writes_are_denied(monkeypatch, 
     assert not any(arguments[1] == 'secrets' for arguments in calls)
     assert len(replacements) == 1
     collector = replacements[0]['spec']['template']['spec']['containers'][-1]
-    assert collector['env'] == [{'name': module.CONFIG_ENV_NAME, 'value': module.read_run_monitoring_config(config)}]
+    assert collector['env'] == [{'name': module.CONFIG_ENV_NAME, 'value': config.read_text()}]
     assert replacements[0]['spec']['traffic'] == _service()['spec']['traffic']
 
 
@@ -243,22 +243,24 @@ def test_env_config_validation_fails_before_cloud_calls(monkeypatch, tmp_path, c
         module.attach_sidecar(SimpleNamespace(config=config, config_env=True))
 
 
-def test_config_versions_pin_own_add_response_despite_concurrent_writer(monkeypatch):
+def test_config_versions_pin_own_add_response_despite_concurrent_writer(monkeypatch, tmp_path):
     module = _load_module()
-    backend = SCRIPT.parents[1] / 'deploy/cloud_run_gmp_sidecar.yaml'
-    sync = SCRIPT.parents[1] / 'deploy/cloud_run_gmp_sync.yaml'
+    backend = tmp_path / 'backend.yaml'
+    sync = tmp_path / 'sync.yaml'
+    backend.write_text('interval: 30s\n')
+    sync.write_text('interval: 60s\n')
     payloads = {}
     versions = {}
 
-    def fake_run(args, *, capture_output=False, stdin=None):
+    def fake_run(args, *, capture_output=False):
         if args[1:3] == ['secrets', 'describe']:
             # A legacy hash label is deliberately present: it cannot route to latest.
             return module.subprocess.CompletedProcess(args, 0, '{"labels":{"config-sha":"stale"}}', '')
         assert args[1:4] == ['secrets', 'versions', 'add'], args
-        assert '--data-file=-' in args and 'keepDirs' not in stdin
+        config = Path(next(a.split('=', 1)[1] for a in args if a.startswith('--data-file=')))
         number = str(len(payloads) + 7)
-        payloads[number] = stdin
-        if number == '7':
+        payloads[number] = config.read_text()
+        if config == backend:
             # The sync write finishes before backend's response returns. latest is
             # now sync, but backend must still pin its own version 7.
             versions['sync'] = module.ensure_config_secret(
@@ -273,14 +275,15 @@ def test_config_versions_pin_own_add_response_despite_concurrent_writer(monkeypa
         project='example', secret='cloud-run-gmp-config', config_path=backend
     )
     assert versions == {'backend': '7', 'sync': '8'}
-    assert payloads[versions['backend']] == module.read_run_monitoring_config(backend)
-    assert payloads[versions['sync']] == module.read_run_monitoring_config(sync)
+    assert payloads[versions['backend']] == backend.read_text()
+    assert payloads[versions['sync']] == sync.read_text()
 
 
 @pytest.mark.parametrize('resource', ['', 'latest', 'projects/1/secrets/other/versions/7'])
-def test_config_add_requires_own_numeric_response(monkeypatch, resource):
+def test_config_add_requires_own_numeric_response(monkeypatch, tmp_path, resource):
     module = _load_module()
-    config = SCRIPT.parents[1] / 'deploy/cloud_run_gmp_sidecar.yaml'
+    config = tmp_path / 'config.yaml'
+    config.write_text('kind: RunMonitoring\n')
     responses = iter(
         [
             module.subprocess.CompletedProcess([], 0, '{}', ''),
@@ -1388,7 +1391,7 @@ def test_patch_service_cpu_throttling_flag_enables_request_based_cpu():
 
 @pytest.mark.parametrize('profile', ['backend_integration', 'backend_sync', 'sync', 'sidecar'])
 def test_gmp_retains_allowance_rollover_decisions_and_excludes_only_diagnostic_series(profile):
-    config = load_cloud_run_gmp(SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml')
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
     rules = config['spec']['endpoints'][0]['metricRelabeling']
 
     def kept(name):
@@ -1411,7 +1414,7 @@ def test_gmp_retains_allowance_rollover_decisions_and_excludes_only_diagnostic_s
 
 def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     root = SCRIPT.parents[2]
-    config = load_cloud_run_gmp(root / 'backend/deploy/cloud_run_gmp_sync.yaml')
+    config = yaml.safe_load((root / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
     endpoint = config['spec']['endpoints'][0]
     assert endpoint['interval'] == '120s'
     rules = endpoint['metricRelabeling']
@@ -1436,7 +1439,7 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     assert not kept('omi_pipeline_record_wait_unreviewed_total')
     assert not kept('omi_batch_projection_native_audio_prefetch_unreviewed_total')
     for name in ('sync', 'backend_sync'):
-        collector = load_cloud_run_gmp(root / f'backend/deploy/cloud_run_gmp_{name}.yaml')
+        collector = yaml.safe_load((root / f'backend/deploy/cloud_run_gmp_{name}.yaml').read_text())
         rules = collector['spec']['endpoints'][0]['metricRelabeling']
         for counter in ('tool_calls', 'tool_truncated_results', 'memory_window_end', 'transcript_pages'):
             assert kept(f'omi_mcp_{counter}_total'), (name, counter)
@@ -1594,10 +1597,17 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         ('omi_fallback_total', 'stt_selection'),
     ):
         assert not kept(name, component)
-    shared = load_cloud_run_gmp(root / 'backend/deploy/cloud_run_gmp_sidecar.yaml')
+    shared = yaml.safe_load((root / 'backend/deploy/cloud_run_gmp_sidecar.yaml').read_text())
     # RunMonitoring name becomes native GMP job; direct shadow mappings pin it.
     assert config['metadata']['name'] == shared['metadata']['name']
     assert shared['spec']['endpoints'][0]['interval'] == '120s'
+    assert shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'] == (
+        'omi_.*|list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
+        'omi_listen_server_batch_suppression_total|listen_quiet_check_.*|conversation_llm_input_dedupe_.*'
+        '|privacy_(checks|check_calls|check_reads|decision_mismatch|decision_comparison|owner_comparison|owner_shadow_error|shadow_checks|memo_requests|memo_ineligible|ttl_cache|ttl_cache_switch_reads|negative_lookup)_total|privacy_ttl_cache_disabled'
+        '|bpp_(check|full_walk_reads)_total|bpp_full_walk_docs_(bucket|count|sum)'
+        '|bpp_cert_(decision|fallback|hit|mint|global_epoch_fetch|precall_observed|precall_dispatch)_total|bpp_cert_(global_epoch_state|mode|inflight)|bpp_global_epoch_seen'
+    )
     # The privacy shadow kill switch reads these from Cloud Run (cl2-infracost 2026-11-04).
     for name in (
         'privacy_decision_mismatch_total',
@@ -1648,7 +1658,7 @@ def test_prepared_config_rejects_aliases_before_cloud_calls(monkeypatch, version
 
 @pytest.mark.parametrize('profile', ('sidecar', 'sync'))
 def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profile):
-    config = load_cloud_run_gmp(SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml')
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
     endpoint = config['spec']['endpoints'][0]
     histograms = [
         'omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds',
@@ -1705,7 +1715,7 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
 
 @pytest.mark.parametrize('profile', ['sync', 'backend_sync', 'backend_integration'])
 def test_recovery_outcomes_and_visibility_survive_relabeling(profile):
-    config = load_cloud_run_gmp(SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml')
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
     rules = config['spec']['endpoints'][0]['metricRelabeling']
     keep = [rule['regex'] for rule in rules if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']]
     for name in (
@@ -1715,6 +1725,41 @@ def test_recovery_outcomes_and_visibility_survive_relabeling(profile):
         'omi_recovery_last_success_timestamp_seconds',
         'omi_summary_auto_retry_total',
         'omi_conversations_v3_quarantined_pending_total',
+        'omi_conversations_v3_sweep_outside_window',
         'omi_conversations_v3_first_speech_to_visible_seconds_bucket',
     ):
         assert any(re.fullmatch(pattern, name) for pattern in keep), name
+
+
+def test_delivery_checks_reach_managed_prometheus():
+    root = SCRIPT.parents[1]
+    name = 'omi_webhook_delivery_checks_total'
+    for profile in ('sidecar', 'backend_sync', 'backend_integration', 'sync'):
+        config = yaml.safe_load((root / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+        for rule in config['spec']['endpoints'][0]['metricRelabeling']:
+            value = ';'.join(name if label == '__name__' else '' for label in rule['sourceLabels'])
+            assert bool(re.fullmatch(rule['regex'], value)) == (rule['action'] == 'keep'), profile
+
+    # The bulk PodMonitoring drops the fast set and both jobs drop unread families.
+    pusher = yaml.safe_load((root / 'charts/pusher/prod_omi_pusher_values.yaml').read_text())['podMonitoring']
+    assert pusher['bulkInterval'] and not re.fullmatch(pusher['fastMetrics'], name)
+    assert not re.fullmatch(pusher['dropMetrics'], name)
+    assert name.removesuffix('_total') not in pusher['unreadFamilies']
+
+
+@pytest.mark.parametrize('profile', ['sidecar', 'backend_sync', 'backend_integration', 'sync'])
+def test_transcript_reference_checks_reach_managed_prometheus(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    for rule in config['spec']['endpoints'][0]['metricRelabeling']:
+        labels = {'__name__': 'omi_transcript_reference_refusals_total'}
+        value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
+        assert bool(re.fullmatch(rule['regex'], value)) == (rule['action'] == 'keep'), rule['action']
+
+
+def test_transcript_reference_checks_reach_the_pusher_scrape():
+    values = yaml.safe_load((SCRIPT.parents[1] / 'charts/pusher/prod_omi_pusher_values.yaml').read_text())
+    pusher = values['podMonitoring']
+    name = 'omi_transcript_reference_refusals_total'
+    assert pusher['bulkInterval'] and not re.fullmatch(pusher['fastMetrics'], name)
+    assert not re.fullmatch(pusher['dropMetrics'], name)
+    assert name.removesuffix('_total') not in pusher['unreadFamilies']

@@ -15,6 +15,7 @@ from google.api_core.exceptions import ServiceUnavailable
 
 from config import shopify_prepaid_grant as grant_config
 from database import (
+    button_agents,
     chat,
     conversation_headroom,
     conversation_recorded_time,
@@ -84,6 +85,11 @@ STRICT = {
     'pairing_marked': lambda db, uid: _pair(db, uid, True),
     'voice': lambda db, uid: voice_preferences.set_assistant_voice(uid, 'x', firestore_client=db),
     'lead_agent': lambda db, uid: lead_agent.set_lead_agent_key_id(uid, 'k', firestore_client=db),
+    'agent_yes': lambda db, uid: lead_agent.agree_to_requests(uid, 'k', choice='None|None|None', firestore_client=db),
+    'button_chat': lambda db, uid: button_agents.save_subscription(
+        uid, 'sub_1', agent='chatgpt', url='u', secret='s', grant_id='g', expires_at=NOW, firestore_client=db
+    ),
+    'button_routine': lambda db, uid: button_agents.save_routine(uid, 'trig_1', 't', firestore_client=db),
     'prepaid_grant': _claim,
 }
 # Telemetry: the same refusal, swallowed by the writer.

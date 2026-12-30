@@ -13,7 +13,9 @@ import logging
 from copy import deepcopy
 from datetime import datetime, timezone
 
+from config.sync_playback_audio_files import pack_spans_enabled
 from database import conversations, transcript_multipart
+from database.record_projection_rebuild import verified_packing
 from database.conversations_v3_row_codec import (
     CHECKED_ENCODING,
     HARD_DOCUMENT_LIMIT,
@@ -24,7 +26,7 @@ from database.conversations_v3_row_codec import (
 )
 from models.transcript_segment import strip_grouping_internal_fields
 from utils.conversations import speaker_grouping_storage, terminal_settled
-from utils.conversations.v3 import planner
+from utils.conversations.v3 import Conflict, planner
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +43,20 @@ def sizes(uid, row, prior):
     codec, then the settle stamp ``commit_projection`` adds (as configured for ``uid``), measured by Firestore's
     storage-size rules (``staged_sizes``, the same measure as the commit's own guard)."""
     encoded = encode_row(uid, row, prior, allow_offload=False)
-    return _measure(uid, row, prior, encoded)
+    original = _measure(uid, row, prior, encoded)
+    files = encoded.get('audio_files')
+    if original[2] <= DOCUMENT_LIMIT or not files:
+        return original
+    # Rebuilding an already compact card must still work after the writer is switched off.
+    if not pack_spans_enabled() and not any(
+        isinstance(f.get('chunk_spans'), str) for f in (prior or {}).get('audio_files') or ()
+    ):
+        return original
+    packed = verified_packing(files)
+    if packed is None:
+        raise Conflict('recording_decode_unavailable')
+    candidate = _measure(uid, row, prior, {**encoded, 'audio_files': packed})
+    return candidate if candidate[2] < original[2] else original
 
 
 def _measure(uid, row, prior, encoded):
@@ -130,6 +145,8 @@ def prepare(uid, row, prior):
         with speaker_grouping_storage.quiet() as seen:
             try:
                 encoded, field, document = sizes(uid, row, prior)
+            except Conflict:
+                raise  # Never fall through to an unchecked write after a packing mismatch.
             except Exception:
                 continue
             kept, read_failed = evidence_kept(uid, row, encoded)

@@ -218,6 +218,22 @@ func TestMalformedGoalUsesMicrosecondClock(t *testing.T) {
 	}
 }
 
+func TestHorizonCoercionIsLimitedToSingleGoalRead(t *testing.T) {
+	t.Parallel()
+	b, s, call := fixture(t)
+	const epoch = int64(1798761600)
+	seed(t, b, "/goals/g", goals.Document{"title": "Walk", "is_active": true, "horizon_at": epoch})
+	rows, ok := read(t, s, call, goals.Read{Operation: goals.List}).([]goals.Document)
+	if !ok || len(rows) != 1 || rows[0]["horizon_at"] != epoch {
+		t.Fatalf("list changed the stored horizon: %v", rows)
+	}
+	for _, raw := range []any{epoch, "1798761600", "2027-01-05T06:07"} {
+		if _, parsed := goals.DateTime(raw); parsed {
+			t.Errorf("shared goal parser unexpectedly accepted %v", raw)
+		}
+	}
+}
+
 // backend/database/goals.py get_all_goals and get_user_goal sort by
 // _coerce_created_at (only stored timestamps count). Only afterwards did
 // the Python handlers call

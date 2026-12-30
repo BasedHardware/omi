@@ -29,7 +29,7 @@ from config.batch_pipeline_vendor_failover import held_redrive_enabled
 from database import outbox_firestore
 from database.firestore_transaction_retry import transaction_retry_deadline_scope
 from database.outbox_firestore import provider_stt_outbox
-from utils.enrichment import fresh_demotion
+from utils.enrichment import fresh_demotion, tail_repair
 from utils.db_preflight import DbPreflightExpired, db_preflight_budget
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.observability import enrichment_route, recovery
@@ -179,7 +179,7 @@ async def _run_enrichment(request, observation, retry_count=0):
     if (owned := _go_session_audio(payload)) is not None:
         observation.path = 'go_session_audio'
         return await _save_go_session_audio(*owned, retry_count)
-    if isinstance(payload, dict) and payload.get('kind') == 'v3_wake':
+    if isinstance(payload, dict) and payload.get('kind') in ('v3_wake', 'v3_chase'):
         return await _wake_v3(payload)
     task = _task(payload)
     if payload is None or task is None:
@@ -216,6 +216,10 @@ async def _wake_v3(payload: dict) -> JSONResponse:
         return JSONResponse(status_code=400, content={'status': 'invalid_enrichment_task'})
     if not reprocess.owns_runtime():
         return JSONResponse(status_code=200, content={'status': 'foreign_runtime'})
+    if payload.get('kind') == 'v3_chase':
+        from routers.conversations_v3_tasks import chase_recording
+
+        return await chase_recording(uid, conversation_id)
     recording = {'id': conversation_id, 'recording': True}
     await run_blocking(db_executor, triggers.committed_sync_assignment, uid, recording)
     # A v3 upload gets no summary delivery, where every other Go upload settles its owner's usage.
@@ -302,6 +306,10 @@ def maintain(now: float) -> dict[str, int]:
         logger.warning(
             'event=owner_identity_availability outcome=refresh_unavailable exception_type=%s', type(error).__name__
         )
+    try:
+        tail_repair.sweep(now=now)
+    except Exception as error:
+        logger.error('event=live_tail_repair outcome=sweep_failed exception_type=%s', type(error).__name__)
     try:
         swept = outbox_firestore.ENRICHMENT_OUTBOX.sweep(now=now)
         rewoken, discarded, errors = swept.rewoken, swept.discarded, swept.errors

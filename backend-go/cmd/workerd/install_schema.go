@@ -65,6 +65,14 @@ func installSchema(ctx context.Context, command string, lookup lookupEnv, out io
 	return err
 }
 
+func migrationSatisfied(name, got, checksum string, err error) bool {
+	// Retry is optional. Only the manual migrator installs its budget.
+	if errors.Is(err, pgx.ErrNoRows) {
+		return name == "029_owner_retry.sql"
+	}
+	return err == nil && got == checksum
+}
+
 // The runtime account only plans. Recheck under the manual migrator's locks
 // and commit both ledgers together, including their checksum receipts.
 func (l ledger) reconcile(ctx context.Context, tx pgx.Tx, apply bool) (bool, error) {
@@ -87,7 +95,7 @@ func (l ledger) reconcile(ctx context.Context, tx pgx.Tx, apply bool) (bool, err
 		checksum := fmt.Sprintf("%x", sha256.Sum256(raw))
 		var got string
 		err = tx.QueryRow(ctx, l.lookup, name).Scan(&got)
-		if err == nil && got == checksum {
+		if migrationSatisfied(name, got, checksum, err) {
 			continue
 		}
 		if !errors.Is(err, pgx.ErrNoRows) || manualOnly(name) || !additiveSQL(string(raw)) {
@@ -172,7 +180,10 @@ func manualOnly(name string) bool {
 		"020_summary_cohort_deletions.sql",
 		"023_speech_due.sql",
 		"024_second_error.sql",
-		"025_upload_lookup_fastupdate.sql":
+		"025_upload_lookup_fastupdate.sql",
+		"026_audio_saver.sql",
+		"027_cover_due.sql",
+		"028_recording.sql", "029_owner_retry.sql":
 		return true
 	}
 	return false

@@ -50,6 +50,10 @@ cloud_run:
       LANGCHAIN_TRACING_V2: 'false'
       LANGSMITH_TRACING: 'false'
       TYPESENSE_HOST_PORT: '443'
+    # Review on 2027-01-04. At 20 instances the share of first Home pages over 10 s
+    # crossed 1% in a rolling hour on 2026-12-26. Keep the restored service minimum
+    # shared across serving revisions. Each revision still has its own minimum of 3.
+    min_instances: 30
   backend-sync:
     memory: 6Gi
     env:

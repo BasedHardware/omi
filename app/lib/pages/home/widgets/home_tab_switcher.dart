@@ -9,6 +9,54 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
+void _select(void Function(int index, bool isRepeat) onTabTap, int index, bool isRepeat, String analyticsName) {
+  onTabTap(index, isRepeat);
+  primaryFocus?.unfocus();
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    HapticFeedback.selectionClick();
+    PlatformManager.instance.analytics.bottomNavigationTabClicked(analyticsName);
+  });
+}
+
+/// Home and Tasks in iPhone Duo's side rail: the same two places as [HomeTabSwitcher], as symbols.
+class HomeRailTabs extends StatelessWidget {
+  const HomeRailTabs({super.key, required this.onTabTap, this.onPage = false});
+
+  /// See [HomeTabSwitcher.onTabTap].
+  final void Function(int index, bool isRepeat) onTabTap;
+
+  /// On a page above both: neither is where the reader is, so neither is filled.
+  final bool onPage;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = context.select<HomeProvider, int>((home) => home.selectedIndex);
+    const places = [(HomeProvider.homeTab, 'Home'), (HomeProvider.tasksTab, 'Tasks')];
+    return OmiRailTabs(
+      selected: onPage
+          ? -1
+          : selected == HomeProvider.homeTab
+              ? 0
+              : 1,
+      onTap: (at) => _select(onTabTap, places[at].$1, !onPage && places[at].$1 == selected, places[at].$2),
+      tabs: [
+        OmiRailTab(
+          key: OmiKeys.homeTabHome,
+          icon: Icons.home_outlined,
+          selectedIcon: Icons.home_rounded,
+          label: context.l10n.home,
+        ),
+        OmiRailTab(
+          key: OmiKeys.homeTabTasks,
+          icon: Icons.check_circle_outline_rounded,
+          selectedIcon: Icons.check_circle_rounded,
+          label: context.l10n.tasks,
+        ),
+      ],
+    );
+  }
+}
+
 /// Home and Tasks as two large words at the top of the shell; the selected one is in full ink, the
 /// other muted. It replaces the bottom tab bar. [trailing] holds the selected page's own actions.
 class HomeTabSwitcher extends StatelessWidget {
@@ -55,14 +103,7 @@ class HomeTabSwitcher extends StatelessWidget {
   /// [analyticsName] is the stable event name; [label] is what the reader sees and hears.
   Widget _tab(BuildContext context, int selected, int index, String label, String analyticsName, Key key) {
     final isSelected = selected == index;
-    void select() {
-      onTabTap(index, isSelected);
-      primaryFocus?.unfocus();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        HapticFeedback.selectionClick();
-        PlatformManager.instance.analytics.bottomNavigationTabClicked(analyticsName);
-      });
-    }
+    void select() => _select(onTabTap, index, isSelected, analyticsName);
 
     // excludeSemantics hides the detector's own tap action, so the node carries it explicitly.
     return Semantics(

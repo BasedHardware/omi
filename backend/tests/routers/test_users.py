@@ -1160,7 +1160,8 @@ def test_get_memory_summary_rating_returns_stored_score():
         users_router, 'get_conversation_summary_rating_score', return_value={'uid': 'owner', 'value': 1}
     )
     owner_patch = patch.object(users_router.conversations_db, 'get_conversation_raw_snapshot', return_value={})
-    with rating_patch as fetch, owner_patch:
+    marker_patch = patch('database.conversation_markers.deleted_ids', return_value=set())
+    with rating_patch as fetch, owner_patch, marker_patch:
         result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
 
     fetch.assert_called_once_with('mem-1')
@@ -1195,7 +1196,7 @@ def test_get_memory_summary_rating_requires_an_active_owner_record(owner_record)
         result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
 
     assert result == {'has_rating': False}
-    fields = ['deleted', 'pre_pairing_quarantined', 'home_hidden_reason']
+    fields = ['id', 'deleted', 'pre_pairing_quarantined', 'home_hidden_reason', 'recording']
     read.assert_called_once_with('owner', 'mem-1', field_paths=fields)
 
 

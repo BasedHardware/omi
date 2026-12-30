@@ -170,7 +170,7 @@ from utils.stt.streaming import (
     process_audio_soniox,
     process_audio_parakeet,
 )
-from routers.listen.stt_callbacks import attach_legacy_capture_window, build_stt_callbacks
+from routers.listen.stt_callbacks import attach_clock_owners, attach_legacy_capture_window, build_stt_callbacks
 from utils.stt.speaker_identity import SpeakerProviderEpoch
 from utils.stt.speech_clock import SPEECH_THRESHOLD, SpeechClock
 from utils.stt.vad_gate import GatedSTTSocket, VADStreamingGate, VAD_GATE_MODE, is_gate_enabled
@@ -616,11 +616,7 @@ class ListenReceiver(ReplayFilterMixin):
             source_map.remember_transcripts(segments)
         _strip_capture_word_ranges(segments)
         segments = self._filter_replayed_segments(segments, provider)
-        if getattr(self, '_checkpoint_observed', False):
-            for segment in segments:
-                end = segment.get('_capture_end_sample')
-                if end is not None:
-                    segment['_checkpoint_owner'] = self._owner_for_sample(max(0, end - 1))
+        attach_clock_owners(self, segments)
         if not audio_flags.live_speaker_capture_clock_enabled():
             for segment in segments:
                 segment.pop('_capture_start_sample', None)
@@ -1494,6 +1490,7 @@ class ListenReceiver(ReplayFilterMixin):
                     uid=request.uid,
                     session_id=self.host.session_id,
                 )
+                self.vad_gate.recording_stt = getattr(self.host, 'recording_stt', None)
             except Exception:
                 logger.exception('VAD gate initialization failed; continuing without it')
 
@@ -1588,6 +1585,7 @@ class ListenReceiver(ReplayFilterMixin):
                 self.recovery.begin(family=provider_for_service(self.host.stt_service))
                 self.recovery.episode_count = episodes
             else:
+                telemetry_call(self.host, 'recording_stt', 'failed')
                 self.recovery.begin(self.stt_socket, provider_for_service(self.host.stt_service))
             if self.recovery.state in (RecoveryState.exhausted, RecoveryState.client_leaving):
                 return False
@@ -2387,6 +2385,7 @@ class ListenReceiver(ReplayFilterMixin):
         # opus frame decoded; rejected frames above cannot renew the lease.
         self._note_audio_activity()
         self._mark_first_audio(now)
+        telemetry_call(self.host, 'recording_stt', 'audio', len(audio) // 2)
         pcm = resample_pcm(bytes(audio), request.sample_rate, TARGET_SAMPLE_RATE)
         self._capture('capture_client_audio', pcm)
         # Custom-STT clients own transcript production.  Their channel sockets are intentionally
@@ -2444,6 +2443,8 @@ class ListenReceiver(ReplayFilterMixin):
                     provider=self._serving_provider(),
                     platform=self.host.client_device_context.platform,
                 )
+                if not sent:
+                    telemetry_call(self.host, 'recording_stt', 'failed')
                 if sent:
                     self._capture('capture_outbound_stt', pcm)
                     self.host.state.dg_usage_ms_pending += dg_usage_ms
@@ -2962,6 +2963,7 @@ class ListenReceiver(ReplayFilterMixin):
                                         VAD_SHADOW.labels('match').inc(matched)
                                         VAD_SHADOW.labels('mismatch').inc(max(len(local), completed_windows) - matched)
                             decoded_audio_bytes += len(decoded)
+                            telemetry_call(self.host, 'recording_stt', 'audio', len(decoded) // 2)
                             telemetry_call(
                                 self.host, 'demand_telemetry', 'capture', len(decoded) / (2 * request.sample_rate)
                             )

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
@@ -10,7 +8,7 @@ import 'package:omi/providers/user_provider.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/primary_language.dart';
 
 class PrimaryLanguageWidget extends StatefulWidget {
   final Function goNext;
@@ -52,25 +50,13 @@ class _LanguageSelectorWidgetState extends State<LanguageSelectorWidget> {
     super.initState();
     languages = widget.availableLanguages.entries.toList();
     filteredLanguages = List.from(languages);
-    currentSelectedLanguage = widget.selectedLanguage;
+    currentSelectedLanguage = primaryLanguageOption(widget.availableLanguages, widget.selectedLanguage ?? '')?.value;
   }
 
   void filterLanguages(String query) {
     setState(() {
-      searchQuery = query.toLowerCase();
-      if (query.isEmpty) {
-        filteredLanguages = List.from(languages);
-      } else {
-        filteredLanguages = languages.where((lang) {
-          return lang.key.toLowerCase().contains(searchQuery) || lang.value.toLowerCase().contains(searchQuery);
-        }).toList();
-      }
-
-      // Debug print to verify filtering
-      Logger.debug('Found ${filteredLanguages.length} languages');
-      for (var lang in filteredLanguages) {
-        Logger.debug('Filtered language: ${lang.key} (${lang.value})');
-      }
+      searchQuery = query;
+      filteredLanguages = languages.where((lang) => matchesPrimaryLanguage(lang, query)).toList();
     });
   }
 
@@ -127,53 +113,23 @@ class _PrimaryLanguageWidgetState extends State<PrimaryLanguageWidget> {
     super.initState();
     // Initialize with the user's saved primary language if available, or auto-detect from device
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final savedLanguage = SharedPreferencesUtil().userPrimaryLanguage;
-      final homeProvider = Provider.of<HomeProvider>(context, listen: false);
-
-      if (savedLanguage.isNotEmpty) {
-        setState(() {
-          selectedLanguage = savedLanguage;
-          // Find the language name for the saved language code
-          try {
-            selectedLanguageName =
-                homeProvider.availableLanguages.entries.firstWhere((entry) => entry.value == savedLanguage).key;
-          } catch (e) {
-            // If language not found in the map, just use the code
-            selectedLanguageName = savedLanguage;
-          }
-        });
-      } else {
-        // Auto-detect from device system language
-        _autoSelectDeviceLanguage(homeProvider.availableLanguages);
-      }
+      if (!mounted) return;
+      final saved = SharedPreferencesUtil().userPrimaryLanguage;
+      // A phone's country is not a regional speech preference. Keep the base default
+      // (especially en) unless the user has already selected a variant.
+      final locale = WidgetsBinding.instance.platformDispatcher.locale;
+      final options = context.read<HomeProvider>().availableLanguages;
+      final option = saved.isNotEmpty
+          ? primaryLanguageOption(options, saved)
+          : primaryLanguageOption(options, locale.languageCode) ??
+              primaryLanguageOption(options, locale.toLanguageTag());
+      if (option == null && saved.isEmpty) return;
+      setState(() {
+        // A catalog alias is for display only. Keep a saved regional preference intact.
+        selectedLanguage = saved.isNotEmpty ? saved : option!.value;
+        selectedLanguageName = option?.key ?? saved;
+      });
     });
-  }
-
-  void _autoSelectDeviceLanguage(Map<String, String> availableLanguages) {
-    try {
-      // Get device locale (e.g., "en_US", "ja_JP", "zh_CN")
-      final deviceLocale = Platform.localeName;
-      final languageCode = deviceLocale.split('_').first.toLowerCase();
-
-      Logger.debug('Device locale: $deviceLocale, language code: $languageCode');
-
-      // Try to find a matching language in available languages
-      for (final entry in availableLanguages.entries) {
-        final availableCode = entry.value.toLowerCase();
-        // Match by language code (e.g., "en" matches "en", "ja" matches "ja")
-        if (availableCode == languageCode || availableCode.startsWith('$languageCode-')) {
-          setState(() {
-            selectedLanguage = entry.value;
-            selectedLanguageName = entry.key;
-          });
-          Logger.debug('Auto-selected language: ${entry.key} (${entry.value})');
-          return;
-        }
-      }
-      Logger.debug('No matching language found for device locale: $deviceLocale');
-    } catch (e) {
-      Logger.debug('Error auto-detecting device language: $e');
-    }
   }
 
   void _showLanguageSelector(BuildContext context, Map<String, String> availableLanguages) {
@@ -250,7 +206,7 @@ class _PrimaryLanguageWidgetState extends State<PrimaryLanguageWidget> {
                     ),
                   ),
                 ),
-                title: names[code] ?? code,
+                title: names[code] ?? primaryLanguageOption(available, code)?.key ?? code,
                 trailing: OmiFreshCheck(on: code == selectedLanguage),
                 onTap: () {
                   OmiHaptics.selection();

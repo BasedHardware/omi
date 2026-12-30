@@ -18,7 +18,7 @@ from config.conversations_v3 import (
     sitdown_at_default_enabled,
     surgical_cohesion_enabled,
 )
-from utils.conversations import quality_text
+from utils.conversations import quality_text, recording_intervals
 from utils.conversations.v3 import pending_hold, policy, receipt_copy, sync_repeats
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
@@ -467,6 +467,35 @@ def _timed_lines(members):
     return lines
 
 
+def selected_groups(groups, recordings, copies, existing, card=None):
+    """Change the prompt and its cache identity without moving the planner's anchors or claims."""
+    by_id = {}
+    for rid in {line['conversation_id'] for group in groups for line in group['lines']}:
+        own, matched = recording_intervals.selection(recordings[rid], copies.get(rid), card=card, existing=existing)
+        by_id[rid] = own, matched
+    if not any(own or matched for own, matched in by_id.values()) and not any(
+        recording_intervals.cut_windows(row) for row in recordings.values()
+    ):
+        return groups
+    selected = []
+    for group in groups:
+        lines = [
+            (
+                dict(line, text='')
+                if any(line['start'] < b and line['end'] > a for a, b in by_id[line['conversation_id']][0])
+                or recording_intervals.line_key(line['segment']) in by_id[line['conversation_id']][1]
+                or line['segment'].get('audio_alignment') == 'unplaced'
+                else line
+            )
+            for line in group['lines']
+        ]
+        key = json.dumps([group['fingerprint'], [line['text'] for line in lines]])
+        selected.append(
+            dict(group, lines=lines, fingerprint=hashlib.sha256(key.encode()).hexdigest(), _restricted=True)
+        )
+    return selected
+
+
 def stretches(
     members,
     now,
@@ -660,9 +689,14 @@ def stretches(
         row.pop(SETTLE_LANDING_UNREADABLE, None)
         row.pop(HELD_TRANSCRIPTS, None)
     held = _held_cuts(members, lines, now, silence_gap, continuity)
-    # Experiment end_open_conversation: the End behind an owner-level cut is applied now, not held for a
-    # pending transcript. Its late speech joins the ended conversation instead of delaying its notes.
-    held = {cut: wait for cut, wait in held.items() if cut not in answered}
+    # An exact owner cut can close only speech within the silence gap (see ends). Otherwise keep
+    # the hold so the earlier card cannot lock separately before the missing transcript lands.
+    held = {
+        cut: wait
+        for cut, wait in held.items()
+        if cut not in answered
+        and not (cut in owner_cuts and any(line['start'] < cut and ends(cut, line) for line in lines))
+    }
     hold = None
     marks = lines
     if held:

@@ -27,6 +27,7 @@ from config.server_batch import no_live_audio_evidence
 from config.server_batch import proven_empty as server_batch_proven_empty
 from config.rollout_cohorts import warm_rollout_cohorts
 
+from utils.conversations import recording_state
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.sync.processing_hold import ProcessingDeferred
@@ -776,7 +777,7 @@ async def _finalize_admitted_conversation(
         # receipt, keyframes, and arrival intent are not derived intelligence
         # (§1.7) and must still run so a free-tier desktop meeting wakes Chat.
         skip_derived_effects = (
-            bool(conversation_data.get('recording'))
+            bool(conversation_data.get('recording') or conversation_data.get('v3_quiet_repair'))
             or derived_disposition[0] == DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
         )
         stage = 'derived_effects'
@@ -1059,7 +1060,7 @@ async def _load_admitted_conversation(
         logger.info('persisted conversation finalization fenced because row is missing')
         return ConversationFinalizationDisposition.fenced, None, None
 
-    if not python_owns_finalization(conversation_data):
+    if recording_state.owns_audio(conversation_data) or not python_owns_finalization(conversation_data):
         return ConversationFinalizationDisposition.fenced, None, None
 
     if trigger is ProcessingTrigger.SILENT_BACKFILL and conversation_data.get('record_lane_owner'):

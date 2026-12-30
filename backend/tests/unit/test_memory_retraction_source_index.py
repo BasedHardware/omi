@@ -17,8 +17,6 @@ from utils.memory import memory_service as service_mod
 from database import owner_data_registry
 from database.legal_holds import LegalHoldActive, LegalHoldAuthorityUnavailable
 from tests.unit.fixtures.canonical_memory_fakes import _FakeTransaction
-from scripts.attach_cloud_run_gmp_sidecar import read_run_monitoring_config
-from scripts.check_prometheus_gmp_keep import kept, profile_rules
 
 UID = 'index-owner'
 INDEX_PATH = ('users', UID, 'memory_state', msi.DOC)
@@ -562,7 +560,9 @@ def test_only_an_explicit_scan_returns_inactive_rows():
 
 @pytest.mark.parametrize('profile', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_backend_sync.yaml'])
 def test_normal_and_deferred_deletion_export_one_aggregate_counter(profile):
-    rules = profile_rules(read_run_monitoring_config(Path(__file__).resolve().parents[2] / 'deploy' / profile))
+    from scripts.check_prometheus_gmp_keep import kept, profile_rules
+
+    rules = profile_rules((Path(__file__).resolve().parents[2] / 'deploy' / profile).read_text())
     metric = memories.MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL
     (total,) = [s for family in metric.collect() for s in family.samples if s.name.endswith('_total')]
     assert total.labels == {}
@@ -843,6 +843,7 @@ def test_account_wipe_erases_head_recreated_after_state_collection(monkeypatch, 
             SimpleNamespace(id='conversations'),
         ],
         collection=lambda name: SimpleNamespace(
+            id=name,
             document=lambda doc: SimpleNamespace(delete=lambda: delete_document(name, doc)),
             list_documents=lambda: iter(()),
         ),
@@ -873,6 +874,7 @@ def test_account_wipe_erases_head_recreated_after_state_collection(monkeypatch, 
         'list_serving_versions',
         'memories',
         'conversations',
+        'recording_facts',
         ('memory_state', msi.DOC),
         memory_head,
         *list_heads,

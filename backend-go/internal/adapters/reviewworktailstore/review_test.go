@@ -256,3 +256,19 @@ func TestCacheOutageAfterCommit(t *testing.T) {
 		t.Fatal(failures, d)
 	}
 }
+
+func TestEntitiesFromEncodedSpeech(t *testing.T) {
+	f := live(t)
+	f.seed(t, "people/p", doc{"name": "Speaker"})
+	blob, err := f.store.codec.Seal(f.uid, []byte(`[{"person_id":"p","text":"spoken"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.seed(t, "conversations/c", doc{"data_protection_level": "enhanced", "transcript_segments": blob})
+	const route = "GET /v1/conversations/c/entities"
+	if len(array(f.call(t, route, "", "", 200)["entities"])) != 1 {
+		t.Fatal("missing speaker")
+	}
+	f.seed(t, "conversations/c", doc{"data_protection_level": "enhanced", "transcript_segments": "bad"})
+	f.call(t, route, "", "", 503)
+}

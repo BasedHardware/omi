@@ -158,6 +158,7 @@ void main() {
       answer = {
         'job_id': 'job-done.bin',
         'status': 'completed',
+        'audio_disposition': 'covered',
         'total_segments': 2,
         'processed_segments': 2,
         'successful_segments': 2,

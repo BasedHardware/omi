@@ -2,9 +2,11 @@
 
 | Rule | Test |
 | --- | --- |
+| A covered replacement starts with a new reservation after the missing copy was refunded. Funded replacements charge no monthly seconds. | `TestCoveredReplacementUsesOnlyItsNewReservation` |
 | Concurrent retries share one chunk. Tenant scopes cannot read or write each other's chunks. | `TestAdmitIdempotentAndOwnerScoped` |
 | VAD silence records a receipt without a session or work for compute. | `TestSilentIntakeRecordsWithoutCreatingSession` |
 | A silent GPU handover returns unused seconds to held recordings in the charged month. | `TestSilentGPUHandoverReleasesHeldAudio` |
+| A compute grant that waits past lease expiry leaves the chunk available for another worker. | `TestComputeLeaseExpiresWhileWaitingForRow` |
 | One SQL grant authorizes paid compute. Settlement accounts for a chunk once. | `TestPackedClaimAndOnePaidGrantAfterLostResponse` |
 | With backfill slots, a foreground or fresh native claim can pull earlier eligible parts of its own recording. Unrelated late work waits for an aged turn. | `TestNativeClaimOnlyPullsEligiblePredecessors` and `TestSplitNativeRecording` in workerd |
 | With backfill slots, one claim in four per route (`agedTurnEvery`) seeds from a class below fresh foreground work: foreground non-fresh, then late fresh, then late non-fresh, in rotation. A steady stream in one class cannot starve the others on GPU or vendor routes. An empty aged turn falls back to the fresh-first order. Each aged seed fixes both priority keys and walks the same index. | `TestAgedTurnClaimsEveryLowerClassUnderFreshArrivals`, `TestSessionPollPlans/aged*`, `TestClaimPlan` |
@@ -16,13 +18,17 @@
 | An upload may name held chunks as covered (SCA-10803): the edge proved its samples identical to them and sends no audio for them. The receipt follows those chunks. Only an already transcribed (`complete`) ordinary upload of the same epoch, not reopened by a phone retry, in a session `visibleSession` admits, can be covered; audio still being transcribed is sent whole. Otherwise, or when workerd already has one of the upload's own pieces, the whole admission is refused with `covered_changed` and the edge sends the audio again. `RepeatCandidates` offers only the same owner, device, source, lock and privacy generation, with a trusted clock. A retry whose receipt exists gets `RepeatReceipt`, that receipt's own pieces in any state, so it is cut the same way without stored audio and its failed audio can be transcribed again. | `TestRebundledFileIsNotTranscribedTwice`, `TestRepeatOfAudioStillBeingTranscribedIsSentWhole`, `TestOnlyTranscribedAudioIsCovered`, `TestHiddenSessionsAreNeverCovered`, `TestRepeatChainCoversEachHeldPiece`, `TestRepeatCandidatesKeepTheirScope`, `TestRepeatOfDeletedRecordingIsRefused`, `TestRepeatCannotCoverUncommittedAudio`, `TestRepeatRetryKeepsItsReceipt`, `TestRetryOfAFailedUploadIsCutByItsOwnReceipt`, `TestReceiptBeforeCommitAndAfterAPurge`, `TestTrimmedUploadIsRefusedWhenItsNewPieceIsAlreadyKnown`, `TestSessionRepeatAdmitsAnUploadOfOnlyHeldAudio` in workerd |
 | An upload poll reads its tenant's chunk states and original file count. | `TestSilentUploadStatusIsTerminalAndTenantScoped` |
 | An upload poll (`Status`, `Finished`) reads only its upload's chunks through `session_upload_lookup` (GIN fastupdate off to avoid scanning a pending list), never every chunk of the owner, and every tenant-scoped read probes `queue_tenants` by key: its `uid` has the database collation, `session_chunks.uid` has `"C"`, so it is compared with the parameter or an explicit `COLLATE "default"`. | `TestUploadStatusPlans`, `TestUploadLookupFastUpdateOff` |
+| `Finished` probes each waiting tenant once, groups up to 64 distinct handles per GIN scan, then joins on the exact owner and handle and collapses equal states before probing sessions. JIT stays off only for this transaction. Only the subsequent scoped `Status` read returns counts and conversation IDs. | `TestUploadStatusPlans`, `TestFinishedSharedChunks`, `TestFinishedTransaction` |
 | Out-of-order completions publish in capture order. Idle summary runs once for the words it covers. A deleted conversation stays absent. A parked free-plan chunk opens no placeholder until released. | `TestSessionPublicationAndSummaryOnPostgresAndFirestore` in workerd |
 | Words that reach an uploaded conversation after its notes were requested reopen the request in the flush that stores them, 10 quiet minutes later and at least 30 minutes after the last such request. Silence, failures, refused words and repeated settlements reopen nothing. The fifth late request is the last: later words stay in the transcript only, and `summary_disposition='late_capped'` marks the session. `summary_attempts` counts the late requests that the outbox took, not refused ones or words that join a run which waits for the daily limit. A reopened session holds an epoch seal only until its request. | `TestLateWordsAskForNotesOnceAfterTheQuietPeriod`, `TestOnlyNewWordsReopenNotes`, `TestLateNotesAreSpacedAndLimitedPerConversation`, `TestWordsThatMakeNoLateRequestAreNotCounted`, `TestReopenedNotesDoNotCrowdOutNewSessions` in sessionprivacy, `TestLateWordsReachTheNotes` in workerd |
 | Kinds never share a session: capture-gap binding joins only the chunk's kind, a conversation target belongs to one kind, and a chunk key cannot be replayed as another kind. Record kinds carry sealed ranges that hold every chunk; only a native recording carries a Finish. | `TestRecordKindsKeepTheirOwnSessionsAndEvidence` |
+| A malformed Finish stays unpromoted while the worker promotes a healthy recording on the same page. | `TestPromotionPassesUnreadableFinishes` |
 | A later Finish revision or reseal replaces the Finish and reopens its promotion; an older offer is kept out; a same-revision conflict is refused. A promotion is recorded once. | `TestNativeFinishIsOrderedAndPromotionIsRecordedOnce` |
 | A finished, drained recording publishes without the debounce and summarizes once its promotion is recorded. | `TestFinishedRecordingPublishesAndSummarizesWithoutIdle` |
 | Seconds left in a month go to the oldest held chunks, after an upload that brought a decision and after a settlement, in the month that either was charged to. A chunk whose audio a conversation already has is set aside and never charged. | `TestAnUploadDoesNotChargeHeldAudioThatAConversationHas`, `TestASettlementDoesNotChargeHeldAudioThatAConversationHas`, `TestHeldAudioStaysHeldWhileItsRecordingsCannotBeRead`, `TestALongRepeatDoesNotKeepOtherHeldAudioWaiting`, `TestAnExpiredHoldDoesNotKeepOtherHeldAudioWaiting`, `TestHeldAudioIsReleasedInTheMonthOfTheDecision` |
 | Every five minutes workerd checks up to ten owners whose phone files have awaited a `speech_due` decision for at least two hours, even if they stop recording. | `TestOverdueSpeech`, `TestOverdueSpeechPassesBlockedOwners`, `TestOverdueSpeechConcurrent`, `TestOverdueSpeechContinuesAfterOwnerError` |
+| That pass reads up to 5,000 conversations for an owner whose empty rows fill the normal 800, at most once an hour per replica, so the 24-hour rule can come up to an hour late for them. Past 5,000 the file waits as before. | `TestOverdueSpeechReadsPastLeftovers`, `TestOverdueSpeechReadsACrowdedOwnerOnceAnHour` |
+| A phone file isn't counted while a recording from the same device that received sound over the same time can still get words. An open recording counts until an hour past its stored sound. After 24 hours the file is counted anyway. | `TestOverdueSpeechWaitsForAnOpenRecording` |
 | `ReleasePaid` reads the plan itself and releases only a paid owner's held chunks, through `ProcessHeld`'s statement, oldest first at `PaidReleaseRate` seconds of audio per second. An unpaid owner gets `unpaid` with no receipt. A repeated key releases nothing; a new key finds `none`. `ProcessHeld` (rate 0) still releases everything at once. A dry run runs the same statement and rolls it back, writing no row or receipt. | `TestReleasePaidPacesOnlyAPaidOwnerOnce`, `TestLifecycleOnDemandAudio` |
 | A BYOK-funded chunk (metadata `funding: byok`) is not held by platform entitlement and is not metered in `owner_usage`; a platform chunk in the same session keeps both. | `TestBYOKChunksBypassEntitlementHoldAndMetering` |
 | Releasing a backlog counts its speech toward usage without adding it to fresh speech. | `TestProcessedSecondsComeOffOnce` |
@@ -44,6 +50,33 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
+In pull mode, `ClaimAudio` walks `session_audio_age` from the oldest write the bucket can still hold.
+Settlement deleted most staged copies until December 23, 2026 at 04:29 UTC but left their names. Some
+still exist and the row cannot tell which, so they keep their place in write order. The saver checks
+each object once and settles a missing one for good.
+
+The first page takes 256 pieces. After a page without waiting copies the next takes 8,192. Equal write
+times stay together. The walk filters after the page limit, groups pieces by recording
+and looks up each session by primary key. Owners with storage off, deletion in progress or a pending
+staging purge are skipped without changing their retry marks. See the [claim order](../../../../backend/docs/listen_pusher_pipeline/audio-custody-and-playback.md#playback-saver-claims).
+
+Each store remembers times only. It resumes at the first waiting copy, including a locked one, and
+rewinds for a retry as soon as it is due. A refresh starts after 59 minutes so a mark added to an old
+recording is seen within an hour. Concurrent claims can use the prior position until then.
+
+The walk checks its five-second budget between pages. If it stops after advancing or taking leases,
+workerd returns those leases and `"more": true`. A caller waiting on another cold walk can also get
+that hint. The saver waits one second before checking its budget and asking again. A locked row alone
+cannot trigger repeated short waits.
+
+`TestAudioClaimPlan` covers a 4,000-piece recording behind 40,000 settled or deleted sessions.
+`TestAudioClaimResumesAtPageBoundary` and `TestAudioClaimRefreshDoesNotBlockOrLoseItsPlace` check the
+checkpoint and refresh. Workerd tests cover concurrent claims, retries, new marks and the retention change.
+
+While its owner has storage off, a session is not claimed, asked for or counted as overdue, and a save that was still out
+leaves it owed. It is claimed again once storage is on, if the staged copy has not expired
+(`TestAudioFromBeforeStorageWentOffIsSavedOnceItIsOnAgain` in workerd).
+
 A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
 owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
 still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
@@ -58,7 +91,8 @@ workerd).
 | `row_sync_off` | The conversation's own row has cloud sync off, so it could not be played there. A save corrects an off that only an old summary wrote. Also a conversation that is hidden as from before pairing | With the session's next save |
 | `unlisted_card` | The conversation is a manually merged v3 card, which lists no audio saved under itself | With the session's next save |
 | `staged_missing` | The staged copy is gone | No: nothing is left to save from |
-| `gone`, `sync_off`, `unsupported_protection` | The conversation was deleted, or the owner's current settings refuse a copy | No |
+| `gone`, `unsupported_protection` | The conversation was deleted, or the owner's current settings refuse a copy | No |
+| `sync_off` | Storage was off when the piece arrived, or when its staged copy expired | No |
 
 ```sql
 SELECT audio_state, count(*) FROM session_chunks WHERE audio_state NOT IN ('saved', 'no_words') GROUP BY 1;

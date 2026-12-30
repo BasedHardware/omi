@@ -82,9 +82,9 @@ jobs:
           while :; do
             attempt=$(( attempt + 1 ))
             echo "::notice::checkout attempt ${attempt}"
-            # A failed checkout can leave its index lock behind; no git process
-            # holds it once the checkout step has ended.
-            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            # A failed or timed-out checkout can leave its index lock or shallow
+            # fetch lock behind, blocking every retry until it is removed.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock" "$(git rev-parse --absolute-git-dir)/shallow.lock"
             if git -c protocol.version=2 fetch --no-tags --prune \
                  --no-recurse-submodules --filter=blob:none origin \
                  '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' \

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"io"
 	"os/exec"
 
 	pb "github.com/BasedHardware/omi/backend-go/internal/playback"
@@ -39,15 +40,20 @@ func (s Chunks) capture(ctx context.Context, data []byte, c chunk, rate int) ([]
 	return nil, pb.ErrInvalid
 }
 
-func walPacket(data []byte, frames []frame, i, offset int) ([]byte, int, error) {
-	if len(data) < 4 {
+func walPacket(src io.Reader, encoded *bytes.Buffer, frames []frame, i, offset int) ([]byte, int, error) {
+	var header [4]byte
+	if _, err := io.ReadFull(src, header[:]); err != nil {
+		if errors.Is(err, io.EOF) && (frames == nil || i == len(frames)) {
+			return nil, 0, io.EOF
+		}
 		return nil, 0, pb.ErrInvalid
 	}
-	n := int(binary.LittleEndian.Uint32(data))
-	if n > len(data)-4 {
+	n := int(binary.LittleEndian.Uint32(header[:]))
+	encoded.Reset()
+	if _, err := io.CopyN(encoded, src, int64(n)); err != nil {
 		return nil, 0, pb.ErrInvalid
 	}
-	packet := data[4 : 4+n]
+	packet := encoded.Bytes()
 	samples := -1
 	if frames != nil {
 		if i >= len(frames) {
@@ -63,40 +69,48 @@ func walPacket(data []byte, frames []frame, i, offset int) ([]byte, int, error) 
 }
 
 func (s Chunks) wal(data []byte, frames []frame, rate int) (pcm []byte, err error) {
+	var out boundedPCM
+	if err = s.streamWAL(bytes.NewReader(data), frames, rate, &out); err != nil {
+		return nil, err
+	}
+	return out.buf.Bytes(), nil
+}
+
+func (s Chunks) streamWAL(src io.Reader, frames []frame, rate int, out io.Writer) (err error) {
 	if s.Opus == nil {
-		return nil, errRetry
+		return errRetry
 	}
 	decoder, err := s.Opus(rate)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { err = errors.Join(err, decoder.Close()) }()
-	i, offset := 0, 0
-	for len(data) > 0 {
-		packet, samples, e := walPacket(data, frames, i, offset)
-		if e != nil {
-			return nil, e
+	var encoded bytes.Buffer
+	var pcm []byte
+	offset := 0
+	for i := 0; ; i++ {
+		packet, samples, e := walPacket(src, &encoded, frames, i, offset)
+		if errors.Is(e, io.EOF) {
+			return nil
 		}
-		n := len(packet)
-		data = data[n+4:]
-		offset += n + 4
-		i++
+		if e != nil {
+			return e
+		}
+		offset += 4 + len(packet)
 		if samples == 0 {
 			continue
 		}
-		if n == 0 {
-			return nil, pb.ErrInvalid
+		if len(packet) == 0 {
+			return pb.ErrInvalid
 		}
-		before := len(pcm)
-		pcm, err = decoder.Decode(pcm, packet)
-		if err != nil || len(pcm) > pb.Limit || samples > 0 && len(pcm)-before != samples*2 {
-			return nil, pb.ErrInvalid
+		pcm, err = decoder.Decode(pcm[:0], packet)
+		if err != nil || samples > 0 && len(pcm) != samples*2 {
+			return pb.ErrInvalid
+		}
+		if _, err = out.Write(pcm); err != nil {
+			return err
 		}
 	}
-	if frames != nil && i != len(frames) {
-		return nil, pb.ErrInvalid
-	}
-	return pcm, nil
 }
 
 // Limit decoded bytes independently of the size claimed by the container.
@@ -110,16 +124,20 @@ func (p *boundedPCM) Write(data []byte) (int, error) {
 }
 
 func decodeStream(ctx context.Context, format string, data []byte) ([]byte, error) {
+	var out boundedPCM
+	if err := runDecoder(ctx, format, bytes.NewReader(data), &out); err != nil {
+		return nil, pb.ErrInvalid
+	}
+	return out.buf.Bytes(), nil
+}
+
+func runDecoder(ctx context.Context, format string, src io.Reader, dst io.Writer) error {
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "pipe", "-threads", "1", "-f", "flac", "-i", "pipe:0", "-map", "0:a:0", "-ac", "1", "-f", "s16le", "pipe:1")
 	if format == "aac" {
 		cmd = exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "pipe", "-threads", "1", "-f", "aac", "-i", "pipe:0", "-map", "0:a:0", "-ac", "1", "-f", "s16le", "pipe:1")
 	}
-	var out boundedPCM
-	cmd.Stdin, cmd.Stdout = bytes.NewReader(data), &out
-	if err := cmd.Run(); err != nil {
-		return nil, pb.ErrInvalid
-	}
-	return out.buf.Bytes(), nil
+	cmd.Stdin, cmd.Stdout = src, dst
+	return cmd.Run()
 }
 
 // Match audioop.ratecv's linear interpolation on the whole capture before

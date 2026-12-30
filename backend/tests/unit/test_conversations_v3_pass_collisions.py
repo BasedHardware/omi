@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from google.api_core.exceptions import Aborted, InvalidArgument
 
 from database import conversations_v3 as store, conversations_v3_collisions as collisions
@@ -21,8 +22,6 @@ from database import conversations_v3_leases as leases
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from tests.unit.test_conversations_v3_transactions import L, R, strict  # noqa: F401
 from utils.conversations.v3 import Conflict
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 AT = datetime(2026, 11, 25, 18, 33, tzinfo=timezone.utc)
 UID = 'synthetic'
@@ -192,6 +191,16 @@ def test_a_pass_thrown_away_by_a_summary_write_names_the_conversation_and_the_su
     )
     # Names of fields only: nothing a user said or a title reaches the log.
     assert 'new' not in line.split('fields=')[1].split(' ')[0]
+
+
+def test_early_publication_fences_an_older_builder(scene, caplog):
+    scene.client.rows[C]['status'] = 'in_progress'
+    scene.existing['c'] = loaded(scene.client.rows[C], 'c')
+    another_writer(scene.client, C, structured={'title': 'Draft'}, v3_early_name={'covered': 5})
+    with pytest.raises(Conflict, match='source_changed'):
+        scene.commit()
+    assert scene.client.rows[C]['structured']['title'] == 'Draft'
+    assert 'doc=open_conversation writer=live_title' in lines(caplog)[-1]
 
 
 def test_an_open_conversation_and_a_deleted_one_are_told_apart(scene, caplog):
@@ -440,7 +449,7 @@ def test_a_mark_the_sdk_ran_again_or_that_failed_on_a_lock_is_counted_and_logged
 
 
 def test_the_counter_leaves_backend_sync_where_the_pass_runs():
-    config = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml')
+    config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
     keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
     for name in (
         'omi_conversations_v3_pass_collision_total',

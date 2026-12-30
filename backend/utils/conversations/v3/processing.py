@@ -9,12 +9,14 @@ from google.api_core.exceptions import NotFound
 from database import conversations_v3_fence as fence, conversations_v3_leases as leases
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database import conversations_v3_processing as writers
+from database import recording_writes
 from models.finalization_owner import FinalizationOwnedElsewhere
 from utils.conversations.media_disclosure import PIECE_DELETED
 from utils.conversations.processing_retry import ProcessingNotCompleted
+from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.summary_delivery import present
 from utils.conversations.v3 import Conflict, models, policy
-from utils.conversations.v3.triggers import enqueue
+from utils.conversations.v3.triggers import enqueue, enqueue_memory
 from utils.llm.notes_observability import notes_stage
 from utils.other.request_deadline import RequestDeadlineExceeded
 from utils.observability.fallback import record_fallback
@@ -74,7 +76,7 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
     backfilled = bool(row.get('backfilled'))
     backfill_prior: dict | None = {} if backfilled else None
     persisted = []
-    armed = False
+    armed = quiet = False
     observer = kwargs.pop('persistence_observer', None)
 
     def observed(current):
@@ -84,7 +86,13 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
 
     try:
         retry = policy.explicit_retry(row, kwargs.get('trigger'))
-        with leases.keepalive(uid, 'summary-' + conversation.id, token), fence.writer(uid, conversation.id, token):
+        # A merge that starts with a desktop row can wait, deferred, for the owner to open it.
+        requested = kwargs.get('trigger') in (ProcessingTrigger.MERGE, ProcessingTrigger.FIRST_OPEN) or (
+            retry and not kwargs.get('automatic_retry')
+        )
+        with leases.keepalive(uid, 'summary-' + conversation.id, token), fence.writer(
+            uid, conversation.id, token, requested
+        ):
             outcome = writers.begin_processing(uid, row, token, force=retry, backfill_prior=backfill_prior)
             if outcome is not True:
                 # A locked row is owned elsewhere and an exhausted row is already terminal: both are
@@ -105,7 +113,7 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                 if backfill_prior is not None:
                     writers.park_backfill_processing(uid, conversation.id, token, backfill_prior)
                 raise
-            except FinalizationOwnedElsewhere:
+            except (FinalizationOwnedElsewhere, recording_writes.SourceChanged):
                 raise
             except Exception as error:
                 if isinstance(error, RequestDeadlineExceeded) and persisted and persisted[-1]:
@@ -122,6 +130,7 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                             notes=True,
                             content_hash=content_hash,
                         )
+                        quiet = fence.persisted_quietly()
                     except Conflict as settle_error:
                         raise error from settle_error
                     raise
@@ -147,6 +156,7 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                     notes=not transcript_only,
                     content_hash=content_hash,
                 )
+                quiet = fence.persisted_quietly()
             except Conflict as error:
                 if str(error) != 'processing_source_changed':
                     raise
@@ -160,6 +170,12 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
             return result
     finally:
         leases.release(uid, 'summary-' + conversation.id, token)
+        if quiet:
+            # Quiet notes leave their memories to the memory stage, as in the builder's drain.
+            try:
+                enqueue_memory(uid)
+            except Exception as error:
+                logger.warning('event=v3_quiet_memory outcome=wake_error exception_type=%s', type(error).__name__)
         if armed:
             # Retry/reprocess settles outside the builder's drain: wake the owner so the drain delivers
             # the conversation-created fanout. A lost wake waits for the owner's next reconcile.

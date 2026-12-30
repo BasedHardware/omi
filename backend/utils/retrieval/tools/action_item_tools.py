@@ -2,6 +2,7 @@
 Tools for accessing and managing user action items.
 """
 
+from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timedelta, timezone
 import re
@@ -299,8 +300,11 @@ def get_action_items_tool(
             due_end_date=due_end_dt,
             limit=limit,
             offset=offset,
+            extra_fields=TASK_SOURCE_FIELDS,
         )
 
+        more_in_db = len(action_items or []) >= limit
+        action_items = visible_action_items(uid, action_items or [], include_evidence=True)
         logger.info(f"🔍 Database call completed - received {len(action_items) if action_items else 0} items")
     except Exception as e:
         logger.error(f"❌ Error getting action items: {error_type(e)}")
@@ -310,6 +314,8 @@ def get_action_items_tool(
     logger.info(f"📊 get_action_items_tool - found {action_items_count} action items")
 
     if not action_items:
+        if more_in_db:
+            return "No matching tasks on this page. More tasks may be available."
         date_info = ""
         if start_dt and end_dt:
             date_info = f" created between {format_date(start_dt, clock)} and {format_date(end_dt, clock)}"
@@ -339,7 +345,6 @@ def get_action_items_tool(
     # Bound how much goes back to the chat model so a broad request cannot overflow its context
     # (issue #4927). A full page (len == limit) may mean more rows exist beyond it, so flag the
     # result as truncated in that case too, not only when the per-call row cap trims it.
-    more_in_db = len(action_items) >= limit
     action_items, capped_for_llm = _cap_action_items_for_llm(action_items)
     results_truncated = capped_for_llm or more_in_db
 
@@ -677,7 +682,7 @@ def update_action_item_tool(
     assert resolved_id is not None
     action_item_id = resolved_id
     existing_item = action_items_db.get_action_item(uid, action_item_id)
-    if not existing_item or existing_item.get('deleted', False):
+    if not existing_item or existing_item.get('deleted', False) or not visible_action_items(uid, [existing_item]):
         return f"Error: Action item with ID '{action_item_id}' not found. Please use get_action_items_tool first to get the correct ID."
 
     # Prepare update data
@@ -746,7 +751,7 @@ def update_action_item_tool(
 
         # Get updated item for confirmation
         updated_item = _read_back(uid, action_item_id)
-        if not updated_item:
+        if not updated_item or not visible_action_items(uid, [updated_item]):
             return f"Successfully updated action item '{action_item_id}', but couldn't retrieve details."
         result = f"Successfully updated action item: {updated_item.get('description', 'Unknown')}\n"
         result += f"Changes: {', '.join(changes)}"

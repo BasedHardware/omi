@@ -44,6 +44,11 @@ FIELD_SITES = {
     'utils/conversations/end_checkpoint_receipt.py': [
         ('receipt', 'status', 'status', ('conversation_id', 'segments', 'status', 'through_s')),
     ],
+    # Under GO_RECORDING_STATE_READS, project Go recording_state into the HTTP response only.
+    # Nothing is stored.
+    'utils/conversations/recording_state.py': [
+        ('project', 'status', "'completed'", ('status', 'tile_state')),
+    ],
     # An End answered while its conversation is still open projects processing into the HTTP response
     # only (flag end_open_conversation). Nothing is stored.
     'utils/conversations/v3/end_answer.py': [
@@ -263,6 +268,7 @@ FIELD_SITES = {
             'status',
             "'completed'",
             (
+                'audio_disposition',
                 'failed_segments',
                 'job_id',
                 'lane',
@@ -485,7 +491,6 @@ FIELD_SITES = {
             'status',
             "'processing' if window['finished'] else 'in_progress'",
             (
-                'audio_files',
                 'created_at',
                 'data_protection_level',
                 'discarded',
@@ -499,7 +504,6 @@ FIELD_SITES = {
                 'language',
                 'manual_end',
                 'outline_kind',
-                'recording_pieces',
                 'source',
                 'started_at',
                 'status',
@@ -945,6 +949,7 @@ FIELD_SITES = {
         ('ProjectionStore.complete.commit', 'projection_state', "'ready'", ('projection_state',)),
         ('ProjectionStore.complete.commit', 'state', "'ready'", ('conversation_id', 'created', 'state')),
         ('ProjectionStore.complete_partial.commit', 'state', "'ready'", ('conversation_id', 'created', 'state')),
+        ('ProjectionStore.mark_enrichment.commit', 'state', "'ready'", ('state',)),
         (
             'ProjectionStore.mark_enrichment.commit',
             'state',
@@ -2139,7 +2144,7 @@ FIELD_SITES = {
         ),
     ],
     'database/conversation_tombstones.py': [
-        ('accept_deletion.body', 'status', "'completed'", ('status',)),
+        ('hide_row', 'status', "'completed'", ('status',)),
     ],
     'database/conversation_terminal_title.py': [
         (
@@ -3573,6 +3578,10 @@ FIELD_SITES = {
             ('job_id', 'lane', 'poll_after_ms', 'reason_code', 'status', 'total_files', 'total_segments'),
         ),
     ],
+    # Stdout telemetry only. The status is the final HTTP response code.
+    'utils/sync/designed_refusal.py': [
+        ('_record', 'status', '503', ('class', 'event', 'reason', 'status', 'trace')),
+    ],
     'utils/sync/owner_cancel_legacy.py': [
         (
             '_fence',
@@ -4943,13 +4952,26 @@ FIELD_SITES = {
             "'pending' if retry_epoch else 'unavailable'",
             ('duration', 'id', 'signed_url', 'status'),
         ),
+        ('_get_audio_urls_via_artifacts', 'status', "'unavailable'", ('status',)),
         ('download_audio_file_response', 'status', "'pending'", ('poll_after_ms', 'status')),
+        ('download_audio_file_response', 'status', "'unavailable'", ('poll_after_ms', 'status')),
         ('download_audio_file_response', 'status', "entry['status']", ('poll_after_ms', 'status')),
+        ('get_audio_signed_urls', 'status', "'unavailable'", ('duration', 'id', 'status')),
+        ('get_audio_signed_urls', 'status', "'unavailable'", ('status',)),
+        ('get_audio_signed_urls', 'status', "'unavailable'", ('status',)),
         ('get_audio_signed_urls', 'status', "entry['status']", ('duration', 'id', 'signed_url', 'status')),
+        (
+            'get_audio_signed_urls',
+            'status',
+            "item.get('status', 'unavailable')",
+            ('duration', 'id', 'signed_url', 'status'),
+        ),
         ('precache_audio_files', 'status', "'no_audio'", ('message', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
+        ('precache_audio_files', 'status', "'unavailable'", ('message', 'status')),
+        ('precache_audio_files', 'status', "'unavailable'", ('message', 'status')),
     ],
     'utils/sync/retired_handle_ack.py': [
         (
@@ -5100,6 +5122,11 @@ KNOWN_TERMINAL_WRITERS = {
     'conversation': {
         # A terminal-empty acknowledgement is an HTTP projection, with no conversation status write.
         ('utils/conversations/v3/finish.py', '_acknowledge'): 'response_only',
+        # Writes recording_pieces and audio_files of an existing card, never a status.
+        (
+            'utils/batch_pipeline/go_session_audio_listing.py',
+            '_card.commit',
+        ): 'known_extra_writer: playback fields without a status field',
         (
             'database/conversations_v3.py',
             'commit_projection.commit',
@@ -5135,7 +5162,7 @@ KNOWN_TERMINAL_WRITERS = {
             '_dead_letter_finalization_job',
         ): 'known_extra_writer: dead_letter',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',
-        ('database/conversation_tombstones.py', 'accept_deletion.body'): 'known_extra_writer: deletion_tombstone',
+        ('database/conversation_tombstones.py', 'hide_row'): 'known_extra_writer: deletion_tombstone',
         # Keeps a merged Go source as a deleted redirect. It copies identity and merge fields, never a status.
         (
             'database/go_conversation_purge.py',

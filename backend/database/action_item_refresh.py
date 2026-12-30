@@ -401,7 +401,7 @@ def undo_merge(
             if row.get('deleted'):
                 return None, row
             goes = _nobody_touched(snapshot, row) or from_deleted(row)
-            patch = {'deleted': True} if goes else {'conversation_id': None}
+            patch = {'deleted': True} if goes else {'conversation_id': None, 'provenance': []}
             space_tx.action_items.stage_write('update', ref.id, patch)
             return ('deleted', row) if goes else ('kept_unknown' if goes is None else 'kept', None)
 
@@ -585,9 +585,10 @@ def carry_touched(
         moved: dict[str, dict] = {}
         copies: dict[str, dict] = {}
         if survivor and not survivor[1]:
-            moved = {task_id: {**row, 'conversation_id': None} for task_id, row in kept.items()}
+            detached = {'conversation_id': None, 'provenance': []}
+            moved = {task_id: {**row, **detached} for task_id, row in kept.items()}
             for task_id in moved:
-                stage('update', task_id, {'conversation_id': None})
+                stage('update', task_id, detached)
         elif survivor:  # Else its owner deleted the merged conversation, and these tasks go with it.
             target_ref, target = survivor
             state = user.collection('task_intelligence_control').document('state').get(transaction=transaction)

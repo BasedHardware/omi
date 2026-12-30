@@ -13,6 +13,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
+const version = "2026-07-28"
+
 func versions() []string {
 	return []string{version, "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 }
@@ -135,12 +137,9 @@ func protocol(in apix.Input, m object, batch bool) (string, object) {
 }
 func (p Ports) rpc(path string) handler {
 	return func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-		if p.hosted != nil {
-			bounded, cancel := context.WithTimeout(ctx, 24*time.Second)
-			defer cancel()
-			return p.handleRPC(bounded, c, in, path)
-		}
-		return p.handleRPC(ctx, c, in, path)
+		bounded, cancel := context.WithTimeout(ctx, 24*time.Second)
+		defer cancel()
+		return p.handleRPC(bounded, c, in, path)
 	}
 }
 
@@ -257,7 +256,7 @@ func (p Ports) callTool(ctx context.Context, c apix.Call, id any, params object,
 		return failure(id, -32602, "Tool name is required")
 	}
 	scope := p.registry.scope(name)
-	if scope == "" || p.hosted != nil && !nativeRead(name) {
+	if scope == "" || !nativeRead(name) {
 		return failure(id, -32601, "Unknown tool: "+name)
 	}
 	if !slices.Contains(c.Principal().Scopes, scope) {
@@ -274,11 +273,9 @@ func (p Ports) callTool(ctx context.Context, c apix.Call, id any, params object,
 		return productError(id, err, modern)
 	}
 	payload := toolPayload(id, r.Body, "", "", modern)
-	if p.hosted != nil {
-		raw, e := json.Marshal(payload)
-		if e != nil || len(raw) > 120000 {
-			return toolPayload(id, nil, "invalid_arguments", "The response exceeds the serialized response budget. Retry with a smaller limit or fewer fields.", modern)
-		}
+	raw, e := json.Marshal(payload)
+	if e != nil || len(raw) > 120000 {
+		return toolPayload(id, nil, "invalid_arguments", "The response exceeds the serialized response budget. Retry with a smaller limit or fewer fields.", modern)
 	}
 	return payload
 }

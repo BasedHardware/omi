@@ -6,6 +6,7 @@ there is no default response on either side of the harness.
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,14 +26,26 @@ PROVIDER_BASE_URL_ENV = (
 )
 
 
-def redirect_github_api(stub_url: str) -> None:
-    """Route the hard-coded GitHub API origin to the loopback stub, retaining path and query."""
+def redirect_http_apis(stub_url: str) -> None:
+    """Route hard-coded GitHub and task provider origins to the loopback stub, retaining path and query."""
     import httpx
 
     target = httpx.URL(stub_url)
 
+    origins = {
+        'api.github.com',
+        'app.asana.com',
+        'api.clickup.com',
+        'api.todoist.com',
+        'tasks.googleapis.com',
+        'oauth2.googleapis.com',
+        'todoist.com',
+    }
+
     def aim(request: 'httpx.Request') -> None:
-        if request.url.host == 'api.github.com':
+        if request.url.host in origins:
+            if request.url.host != 'api.github.com':
+                request.headers['X-Parity-Origin'] = request.url.host
             request.url = request.url.copy_with(scheme='http', host=target.host, port=target.port)
 
     sync_send, async_send = httpx.HTTPTransport.handle_request, httpx.AsyncHTTPTransport.handle_async_request
@@ -105,11 +118,17 @@ class ProviderStub:
                 length = int(self.headers.get('content-length') or 0)
                 raw = self.rfile.read(length) if length else b''
                 path, _, query = self.path.partition('?')
-                status, payload = stub.answer(self.command, path, raw, tuple(parse_qsl(query, keep_blank_values=True)))
-                data = json.dumps(payload).encode('utf-8')
+                status, payload = stub.answer(
+                    self.command, path, raw, tuple(parse_qsl(query, keep_blank_values=True)), self.headers, query
+                )
+                data = payload if isinstance(payload, bytes) else json.dumps(payload).encode('utf-8')
                 self.send_response(status)
                 self.send_header('content-type', 'application/json')
                 self.send_header('content-length', str(len(data)))
+                if path.endswith('.unavailable') and status == 200:
+                    generation = dict(parse_qsl(query)).get('ifGenerationMatch')
+                    if generation:
+                        self.send_header('x-goog-generation', generation)
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -123,11 +142,15 @@ class ProviderStub:
         self._thread = threading.Thread(target=self._server.serve_forever, name='parity-provider-stub', daemon=True)
         self._thread.start()
 
-    def answer(self, method: str, path: str, raw: bytes, query: tuple[tuple[str, str], ...] = ()) -> tuple[int, Any]:
+    def answer(
+        self, method: str, path: str, raw: bytes, query: tuple[tuple[str, str], ...] = (), headers=None, search=''
+    ) -> tuple[int, Any]:
         text = raw.decode('utf-8', errors='replace')
         with self._lock:
-            for row in self.rows:
+            for index, row in enumerate(self.rows):
                 match = row.get('match', {})
+                if row['lane'].startswith('tasks.') and len(self.calls) != index:
+                    continue
                 if match.get('path') not in (None, '', path):
                     continue
                 if match.get('method') not in (None, '', method):
@@ -142,9 +165,23 @@ class ProviderStub:
                     continue
                 lane = row['lane']
                 self.calls.append({'lane': lane, 'method': method, 'path': path, 'body_sha256': body_digest(raw)})
+                if lane.startswith('tasks.'):
+                    self.calls[-1].update(
+                        origin=headers['X-Parity-Origin'],
+                        query=search,
+                        auth_sha256=sha256_hex(headers.get('Authorization', '').encode()),
+                        content=headers.get('Content-Type', ''),
+                    )
+                if lane == 'audio.task':
+                    task = json.loads(raw)['task']
+                    http = task['httpRequest']
+                    http['body'] = json.loads(base64.b64decode(http['body']))
+                    self.calls[-1]['task'] = task
                 if lane.startswith('llm.'):
                     self.prompt_bytes += prompt_bytes(raw)
                 respond = row.get('respond', {})
+                if 'base64' in respond:
+                    return int(respond.get('status', 200)), base64.b64decode(respond['base64'], validate=True)
                 return int(respond.get('status', 200)), respond.get('json', {})
             self.unmatched.append({'method': method, 'path': path})
         return 599, {'error': 'parity: no given.providers row matches this call'}

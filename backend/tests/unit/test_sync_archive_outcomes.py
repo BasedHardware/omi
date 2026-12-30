@@ -214,7 +214,8 @@ def test_note_failure_preserves_answer(uploaded, monkeypatch):
 
 
 @pytest.mark.parametrize('delay', [20, 200])
-def test_repeat_registration_can_only_advance_due(uploaded, delay):
+def test_repeat_registration_can_only_advance_due(uploaded, delay, monkeypatch):
+    monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', 'false')
     now = links.time.time()
     original = now + delay
     stored = {'due': original, 'state': 'ready'}

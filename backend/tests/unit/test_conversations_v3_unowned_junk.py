@@ -126,6 +126,27 @@ def test_transit_announcements_leave_home_but_riders_stay():
     assert not pre_filter.transit_announcements([said('The next stop is ours. Take your belongings.')])
 
 
+@pytest.mark.parametrize(
+    'sentence',
+    [
+        'Stand clear of the closing doors.',
+        'This is a Queens bound local train.',
+        'The next stop is Main Street.',
+        'Stand back from the platform edge.',
+        'Transfer is available at the next station.',
+        'Allow passengers to exit first.',
+        'Keep your belongings with you.',
+        'If you see something, say something.',
+        'This train will not stop at this station.',
+        'Airline terminals are upstairs.',
+    ],
+)
+def test_each_transit_cue_has_a_hint(sentence):
+    key = pre_filter.normalize(sentence)
+    assert any(cue.search(key) for cue in pre_filter._TRANSIT_CUES)
+    assert any(hint in key for hint in pre_filter._TRANSIT_CUE_HINTS)
+
+
 def test_background_clip_under_a_minute_leaves_home_only_below_word_minimum():
     assert build(talk(150, voices=5, seconds=35), kind='background')['home_hidden'] is False
     short = build(talk(60, seconds=35), kind='background')

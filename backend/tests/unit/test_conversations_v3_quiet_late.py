@@ -10,7 +10,7 @@ import logging
 import pytest
 
 from database import conversations_v3 as store
-from utils.conversations.v3 import policy, quiet_late, service
+from utils.conversations.v3 import delivery_origin, policy, quiet_late, service
 from utils.other import recap_window
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import (
@@ -83,6 +83,20 @@ async def test_a_conversation_counts_from_its_newest_text(strict, monkeypatch): 
     await run(strict, monkeypatch, NOW)
     card = finished(strict, 'first')
     assert set(card['v3_recording_ids']) == {'first', 'second'} and not card.get('v3_quiet_repair')
+
+
+@pytest.mark.asyncio
+async def test_rearming_synced_recordings_does_not_make_their_first_card_new(strict, monkeypatch):  # noqa: F811
+    for i, rid in enumerate(('one', 'two', 'three')):
+        start = T0 + timedelta(minutes=6 * i)
+        landed = READY + timedelta(minutes=i)
+        put(strict, synced(rid, start, 360, landed, sync_live_target=False, v3_pending_since=NOW))
+
+    await run(strict, monkeypatch, NOW)
+    card = finished(strict, 'one')
+    assert set(card['v3_recording_ids']) == {'one', 'two', 'three'}
+    assert card['v3_speech_landed_at'] == READY + timedelta(minutes=2)
+    assert card['v3_quiet_repair'] and card['v3_process_pending']
 
 
 @pytest.mark.asyncio
@@ -169,6 +183,30 @@ async def test_a_hidden_card_first_shown_a_day_after_its_text_is_not_announced(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('landed, quiet', [(READY + timedelta(hours=1), True), (NOW - timedelta(hours=1), False)])
+async def test_first_show_after_a_phone_upload_joins_a_server_recording(
+    strict, monkeypatch, landed, quiet  # noqa: F811
+):
+    put(strict, talk('live', T0, 1000, READY, record_lane_owner='batch_live_v1', record_audio_closed=True))
+    await run(strict, monkeypatch, READY + timedelta(minutes=5))
+    card = finished(strict, 'live')
+    # The card was hidden before its first notes. The phone then supplied the newest words.
+    strict.rows[path(card['id'])].update(HIDDEN)
+    strict.rows[path('live')].update(
+        sync_recorded_end_at=card['finished_at'],
+        v3_speech_landed_at=landed,
+        v3_pending=True,
+        v3_pending_since=NOW,
+    )
+
+    await run(strict, monkeypatch, NOW)
+    shown = finished(strict, 'live')
+    assert shown['id'] == card['id'] and not shown['home_hidden']
+    assert bool(shown.get('v3_quiet_repair')) is quiet
+    assert policy.created_eligible({**shown, 'status': 'completed', 'v3_notes_written': True}) is not quiet
+
+
+@pytest.mark.asyncio
 async def test_a_card_announced_before_it_was_hidden_is_left_as_it_is(strict, monkeypatch):  # noqa: F811
     card = await shown_later(strict, monkeypatch, READY, NOW, v3_created_delivered_at=READY)
     assert not card.get('v3_quiet_repair') and not card.get('v3_created_pending')
@@ -248,7 +286,19 @@ async def test_a_card_that_was_finished_in_time_stays_ordinary(strict, monkeypat
     assert finished(strict, 'a')['v3_process_pending'] is True
     strict.rows[path('a')].update(v3_pending=True, v3_pending_since=READY)
     await run(strict, monkeypatch, NOW)
-    assert not finished(strict, 'a').get('v3_quiet_repair')
+    row = finished(strict, 'a')
+    assert not row.get('v3_quiet_repair')
+    assert service.writers.prepare_sweep_summary('synthetic', row['id'], row, NOW, firestore_client=strict)
+    assert strict.rows[path(row['id'])]['v3_quiet_repair']
+
+
+@pytest.mark.asyncio
+async def test_sweep_silences_a_late_manual_end_at_planning(strict, monkeypatch):  # noqa: F811
+    put(strict, synced('a', T0, 1000, READY, v3_manual_end=True))
+    with delivery_origin('sweep'):
+        await run(strict, monkeypatch, NOW)
+    card = finished(strict, 'a')
+    assert policy.manual_intent(card) and card['v3_quiet_repair']
 
 
 @pytest.mark.asyncio
@@ -306,3 +356,21 @@ async def test_a_backfill_is_not_marked(strict, monkeypatch):  # noqa: F811
     put(strict, synced('old', T0, 1000, READY))
     await reconcile_at(strict, monkeypatch, NOW, derive_run='run')
     assert not finished(strict, 'old').get('v3_quiet_repair')
+
+
+@pytest.mark.parametrize(
+    'waited, quiet', [(DAY - timedelta(seconds=1), False), (DAY, False), (DAY + timedelta(seconds=1), True)]
+)
+def test_first_notes_count_from_words_not_card_creation(waited, quiet):
+    row = {
+        'v3_derived': True,
+        'finished_at': T0,
+        'created_at': NOW,
+        'arrival_at': NOW,
+        'v3_speech_landed_at': READY,
+    }
+    assert bool(quiet_late.first_notes(row, READY + waited)) is quiet
+    assert not quiet_late.first_notes({**row, 'status': 'in_progress'}, NOW)
+    assert not quiet_late.first_notes(
+        row, NOW, [{'v3_speech_landed_at': READY, 'record_audio_partial': {'applied_at': NOW}}]
+    )

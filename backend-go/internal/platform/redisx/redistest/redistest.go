@@ -44,6 +44,27 @@ func Open(tb testing.TB, getenv func(string) string) *redisx.Client {
 	return client
 }
 
+// OpenDatabase is Open on another of the server's databases, for a test of a key that code
+// under test does not name by owner. Its only connection keeps the selection.
+func OpenDatabase(tb testing.TB, getenv func(string) string, number string) *redisx.Client {
+	tb.Helper()
+	cfg := Config(tb, getenv)
+	cfg.MaxActive, cfg.MaxIdle = 1, 1
+	client, err := redisx.New(cfg)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() {
+		if err := client.Close(); err != nil {
+			tb.Error(err)
+		}
+	})
+	if _, err := client.Do(tb.Context(), "SELECT", number); err != nil {
+		tb.Fatal(err)
+	}
+	return client
+}
+
 // Lossy is Open through a proxy that carries out the first command containing match and then
 // loses its reply.
 func Lossy(tb testing.TB, getenv func(string) string, match string) (client *redisx.Client, lost func() int) {

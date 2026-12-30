@@ -183,12 +183,17 @@ def test_a_finished_plain_delete_leaves_owed_memories_to_the_runner(plane, erase
 def test_a_retry_keeps_the_schedule_and_the_merged_sources(plane):  # noqa: F811
     scope = conversation_tombstones.DeleteScope.CONVERSATION
     plane.docs[_conversation_path('c1')]['sync_merged_from'] = ['donor']
+    plane.docs[_conversation_path('donor')] = {
+        'sync_merged_into': 'c1',
+        'deleted': True,
+        'unresolved_source_ids': ['inherited'],
+    }
     with conversation_tombstones.defer_batch_purges(UID):
         conversation_tombstones.record_deletion(UID, 'c1', owes=scope)
         first = dict(_owed(plane, PARTIAL))
         plane.docs.pop(_conversation_path('c1'))
         conversation_tombstones.record_deletion(UID, 'c1', owes=scope)
-    assert first['audio_source_ids'] == ['donor']
+    assert first['audio_source_ids'] == ['donor', 'inherited']
     assert _owed(plane, PARTIAL) == first
 
 
@@ -200,3 +205,47 @@ def test_a_hold_stops_an_interrupted_delete_until_release(plane, erased):  # noq
     assert _conversation_path('c1') in plane.docs
     _hold(plane, active=False)
     assert _run_due(plane, erased, 61) == ['erased']
+
+
+def test_a_paused_recording_does_not_make_a_developer_delete_overdue(plane, erased, monkeypatch):
+    from config.conversations_v3 import released_audio_purge_paused
+    from database.privacy_check_metrics import ERASURE_PASSES, observe_erasures_overdue
+    from tests.unit.test_erasure_overdue_alert import _Queue
+    from utils.other import storage
+
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'true')
+    assert released_audio_purge_paused()
+    recording = _conversation_path('recording')
+    plane.docs[recording] = {'recording': True, 'v3_audio_purge_pending': True}
+    with TestClient(erased.app) as client:
+        assert client.delete(DEV_PLAIN).status_code in (200, 204)
+    assert storage.delete_privacy_conversation_audio.call_args.kwargs['keep_shared_originals']
+    assert plane.docs[recording]['v3_audio_purge_pending']
+    future = purge_jobs._now() + timedelta(days=1)
+    clear = ERASURE_PASSES.labels('clear', 'other')._value
+    before = clear.get()
+    for collection in (FULL, PARTIAL):
+        assert _owed(plane, collection) is None
+        observe_erasures_overdue(_Queue(plane, collection), future)
+    assert clear.get() == before + 2
+
+
+def test_developer_cascade_finishes_inactive_memories_after_a_held_merge(plane, erased, monkeypatch):
+    from utils.other import storage
+
+    plane.docs[_conversation_path('c1')]['sync_merged_from'] = ['donor']
+    plane.docs[_conversation_path('donor')] = {'deleted': True, 'sync_merged_into': 'c1'}
+    storage.delete_privacy_conversation_audio.side_effect = conversation_tombstones.HeldMerge('held')
+    inactive = conversations.MemoryService.return_value.retract_inactive_conversation_memories
+    with TestClient(erased.app) as client:
+        assert client.delete(DEV_MEMORIES).status_code == 503
+    inactive.assert_not_called()
+    assert _owed(plane, PARTIAL)['retract_memories']
+    inactive.side_effect = RuntimeError('retry')
+    with pytest.raises(RuntimeError, match='retry'):
+        _run_due(plane, erased, 16)
+    assert _owed(plane, PARTIAL) and _conversation_path('c1') in plane.docs
+    inactive.reset_mock(side_effect=True)
+    assert _run_due(plane, erased, 61) == ['erased']
+    inactive.assert_called_once_with(UID, 'c1', frozenset({'c1', 'donor'}))
+    assert _owed(plane, PARTIAL) is None

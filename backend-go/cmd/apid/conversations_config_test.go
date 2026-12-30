@@ -160,3 +160,12 @@ func TestConversationListSwitches(t *testing.T) {
 		}
 	}
 }
+
+func TestCardOnlyRecordingSwitch(t *testing.T) {
+	const reads = "GO_RECORDING_STATE_READS"
+	t.Setenv(reads, "false")
+	var b batch
+	if got := b.listConfig().Home[reads]; got != "false" {
+		t.Fatalf("card-only recording switch = %q", got)
+	}
+}

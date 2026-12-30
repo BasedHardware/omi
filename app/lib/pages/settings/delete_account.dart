@@ -344,7 +344,11 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
 
     try {
       asked = accountToDelete();
-      final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details);
+      final token = await tokenToDelete();
+      if (accountToDelete().uid != asked.uid) return;
+      asked = accountToDelete(); // Getting the token can be what makes this sign-in known.
+      DateTime? wipeAt;
+      final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details, onAccepted: (date) => wipeAt = date);
       if (!ok) {
         if (!mounted || !stillHere()) return;
         OmiFeedback.error(context, context.l10n.deleteAccountFailed);
@@ -357,14 +361,15 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
           reason: _flow.reason ?? 'unspecified',
           details: details,
         );
-        PlatformManager.instance.analytics.deleteUser();
       }
       _flow.exit.finished = true;
       // An accepted deletion is finished on the phone, also when the page is gone. It checks the context itself.
       // ignore: use_build_context_synchronously
-      await clearFinishedDeletion(page, asked);
+      await clearFinishedDeletion(page, asked,
+          token: token, wipeAt: wipeAt, onConfirmed: PlatformManager.instance.analytics.deleteUser);
       if (!mounted || !stillHere()) return;
-      routeToPage(context, const AppShell(), replace: true);
+      // Nothing stays open below: a deletion that was put off starts the app again with the account signed in.
+      Navigator.of(context).pushAndRemoveUntil(omiPageRoute<void>(builder: (_) => const AppShell()), (_) => false);
     } catch (_) {
       if (!mounted || !stillHere()) return;
       OmiFeedback.error(context, context.l10n.deleteAccountFailed);

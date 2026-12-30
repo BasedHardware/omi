@@ -170,9 +170,13 @@ class _YourDaysPageState extends State<YourDaysPage> {
     final previous = _reads[range];
     setState(
         () => _reads[range] = _ReadState(loading: true, ok: previous?.ok ?? true, partial: previous?.partial ?? false));
-    final read = () async {
+    late final Future<void> read;
+    read = () async {
       final result = await _source.refresh(range, today: _today, fresh: fresh, prefetch: prefetch);
       if (!mounted) return;
+      final current = _inFlight[range];
+      final recovered = current == null && _reads[range]?.ok == false && result.ok;
+      if (!identical(current, read) && !recovered) return;
       setState(() => _reads[range] = _ReadState(ok: result.ok, partial: result.partial));
     }();
     _inFlight[range] = read;
@@ -297,7 +301,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
     final l10n = context.l10n;
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.yourDaysTitle)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.yourDaysTitle)),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

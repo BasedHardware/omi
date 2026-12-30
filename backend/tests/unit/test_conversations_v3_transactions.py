@@ -544,6 +544,21 @@ def test_purge_invalidates_custody_and_erases_intakes_before_audio(strict, purge
     assert ('users', 'synthetic', 'deleted_conversations', 'r') in strict.rows
 
 
+def test_purge_hides_a_retained_donor_with_its_tombstone(strict):
+    donor = ('users', 'synthetic', 'conversations', 'donor')
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [],
+        'v3_audio_purge_pending': True,
+        store.AUDIO_PURGE_DONORS_FIELD: ['donor'],
+    }
+    strict.rows[donor] = {'sync_merged_into': 'r', 'v3_audio_erased': True}
+    assert store.claim_audio_purge('synthetic', 'r', firestore_client=strict)
+    assert ('users', 'synthetic', 'deleted_conversations', 'donor') in strict.rows
+    assert strict.rows[donor]['deleted'] is True
+
+
 def test_purge_without_custody_is_unchanged(strict, purge_world):
     strict.rows[R] = {'recording': True, 'status': 'completed', 'claims': [], 'v3_audio_purge_pending': True}
     before = _purge_count('custody_invalidated')
@@ -1127,6 +1142,18 @@ def test_merge_target_erases_every_donor_before_completing(strict, purge_world):
     assert row['v3_audio_purge_pending'] is False and row[store.AUDIO_PURGE_DONORS_FIELD] == []
 
 
+@pytest.mark.parametrize(
+    ('record', 'said'),
+    [(None, 'not_by_person'), ({}, None), ({'delete_scope': 'conversation'}, 'conversation')],
+)
+def test_a_donor_says_what_the_delete_of_its_recording_says(strict, purge_world, record, said):
+    _merge_target_world(strict)
+    if record is not None:
+        strict.rows[_tombstone('r')] = {'conversation_id': 'r', **record}
+    service.purge_audio('synthetic', 'r')
+    assert [_live(strict.rows[_tombstone(cid)]).get('delete_scope') for cid in ('r', 'd1', 'd2')] == [said] * 3
+
+
 @pytest.mark.parametrize('step', ['intakes', 'prefixes'])
 def test_partial_donor_erasure_retries_without_completing(strict, purge_world, monkeypatch, step):
     _merge_target_world(strict)
@@ -1221,6 +1248,7 @@ def test_no_hold_lands_between_canonical_and_prefix_deletes(strict, purge_world,
 
     monkeypatch.setattr(storage.audio_packs, 'delete_conversation', delete_packs)
     monkeypatch.setattr(storage, 'delete_privacy_conversation_audio', REAL_DELETE_PRIVACY_AUDIO)
+    monkeypatch.setattr('database.merged_sources.claim', lambda uid, cid, listed, **_: list(listed))
     acquired = []
     real_acquire = legal_holds.acquire_destructive_operation
 
@@ -2056,7 +2084,10 @@ def test_processing_writers_refuse_foreign_snapshot(strict, monkeypatch, engine)
     assert not writers.fail_processing(uid, cid, token, 1, firestore_client=strict)
     assert not writers.settle_processing(uid, cid, token, 1, AT, notes=True, firestore_client=strict)
     assert (
-        writers.settle_backfill_processing(uid, cid, failed=True, max_attempts=1, firestore_client=strict) == 'absent'
+        writers.settle_backfill_processing(
+            uid, cid, token=token, revision=1, failed=True, max_attempts=1, firestore_client=strict
+        )
+        == 'absent'
     )
     with pytest.raises(service.Conflict, match='summary_source_changed'):
         writers.store_summary(uid, cid, token, 1, {'title': 'Synthetic'}, AT, firestore_client=strict)
@@ -2614,3 +2645,22 @@ def test_same_card_projection_preserves_original_playback(strict, change):
         assert _row('other') not in strict.rows
     assert published_ids(strict.rows[_row('c')]) == [job]
     assert strict.rows[R]['claims'] == [claim]
+
+
+@pytest.mark.parametrize('during_claim', [False, True])
+def test_a_long_redirect_keeps_the_recording_purge_pending(strict, purge_world, monkeypatch, during_claim):
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [],
+        'v3_audio_purge_pending': True,
+        'sync_merged_from': ['d0'],
+    }
+    for i in range(store.go_conversation_purge.MAX_MERGE_HOPS + 1):
+        strict.rows[_row(f'd{i}')] = {'deleted': True, 'sync_merged_into': f'd{i+1}'}
+    if during_claim:
+        monkeypatch.setattr(store, 'go_purge_sources', lambda *args: frozenset())
+    before = _purge_count('hop_limit')
+    service.purge_audio('synthetic', 'r')
+    assert strict.rows[R]['v3_audio_purge_pending'] and not purge_world
+    assert _purge_count('hop_limit') == before + 1

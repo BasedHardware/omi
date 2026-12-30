@@ -331,6 +331,46 @@ def test_backoff_is_fenced_doubles_to_an_hour_and_a_commit_clears_it(strict):
     assert strict.rows[L]['v3_backoff_until'] is None and strict.rows[L]['v3_blocked_count'] == 0
 
 
+def test_queued_go_chase_respects_seal_switch(strict, monkeypatch):
+    strict.rows[R] = {'go_record_chase': True}
+    monkeypatch.setenv('GO_RECORD_SEAL', 'false')
+    assert not leases.go_chase_allowed('synthetic', 'r')
+    monkeypatch.setenv('GO_RECORD_SEAL', 'true')
+    assert leases.go_chase_allowed('synthetic', 'r')
+    strict.rows[R]['deleted'] = True
+    assert not leases.go_chase_allowed('synthetic', 'r')
+
+
+def test_go_chase_can_retire_expired_park_but_not_explicit_holds(strict):
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    assert store.record_blocked('synthetic', token, 'target_exists', firestore_client=strict)
+    strict.rows[R] = {'recording': True, 'v3_pending': True, 'go_record_chase': True}
+
+    def commit():
+        store.commit_projection(
+            'synthetic',
+            token,
+            {'r': {'id': 'r', 'recording': True, '_v3_revision': 1}},
+            {},
+            [],
+            [],
+            firestore_client=strict,
+        )
+
+    with pytest.raises(Conflict, match='source_changed'):
+        commit()
+    strict.rows[L]['v3_backoff_until'] = datetime.now(timezone.utc) - timedelta(seconds=1)
+    for key in ('paused', 'guarded'):
+        strict.rows[L][key] = True
+        with pytest.raises(Conflict, match='source_changed'):
+            commit()
+        del strict.rows[L][key]
+    assert strict.rows[L]['v3_blocked_count'] == 1
+    commit()
+    assert strict.rows[L]['v3_blocked_count'] == 0
+    assert strict.rows[L]['v3_backoff_until'] is None
+
+
 def test_stale_pass_cannot_park_a_successor(strict):
     old = leases.acquire(
         'synthetic', 'builder', now=datetime.now(timezone.utc) - timedelta(hours=1), firestore_client=strict

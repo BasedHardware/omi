@@ -19,7 +19,8 @@ class _MarkdownViewerState extends State<MarkdownViewer> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(backgroundColor: OmiColors.surface0, leading: const OmiBackButton(), title: Text(widget.title)),
+      appBar:
+          OmiPageBar(backgroundColor: OmiColors.surface0, leading: const OmiBackButton(), title: Text(widget.title)),
       backgroundColor: OmiColors.surface0,
       body: ListView(
         children: [

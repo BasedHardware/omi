@@ -49,7 +49,9 @@ void main() {
         dir = await custodyDirectory();
         final timestamp = DateTime.now().subtract(const Duration(minutes: 20)).millisecondsSinceEpoch ~/ 1000;
         for (final marker in ['omibatchphone', 'omibatchphoneauto', 'omibatchlimitless']) {
-          await File('${dir.path}/audio_${marker}_opus_16000_1_fs320_$timestamp.bin').writeAsBytes([1, 0, 0, 0, 5]);
+          final source = File('${dir.path}/audio_${marker}_opus_16000_1_fs320_$timestamp.bin');
+          await source.writeAsBytes([1, 0, 0, 0, 5]);
+          await nativeReceipt(source);
         }
         // Twelve Watch minute copies with receipts: none becomes a Home row.
         const session = '0123456789abcdef0123456789abcdef';

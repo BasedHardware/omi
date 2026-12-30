@@ -155,6 +155,24 @@ def test_network_flags_still_required(monkeypatch):
         _MODULE['_render_flags']({'--network': {'env_var': 'CLOUD_RUN_VPC_NETWORK'}})
 
 
+def test_manual_merge_pause_only_closes_the_three_production_http_services():
+    from config.refactor_modes import default_on
+
+    key = 'MANUAL_CONVERSATION_MERGE_ENABLED'
+    endpoints = {'backend', 'backend-sync', 'backend-integration'}
+    for stage in ('dev', 'prod'):
+        services = _MANIFEST['environments'][stage]['cloud_run']['services']
+        assert endpoints <= services.keys()
+        for name, service in services.items():
+            env = service['env']
+            paused = stage == 'prod' and name in endpoints
+            assert (key in env) == paused
+            binding = {key: env[key]} if key in env else {}
+            rendered = dict(_MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](binding)))
+            assert rendered == ({key: 'false'} if paused else {})
+            assert default_on(key, environ=rendered) is (not paused)
+
+
 def test_prod_record_token_lease_shadow_is_scoped_and_reversible(monkeypatch):
     mode = 'RECORD_TOKEN_LEASE_MODE'
     epoch = 'RECORD_TOKEN_LEASE_DEPLOYED_AT'
@@ -240,7 +258,7 @@ def test_prod_notifications_job_renders_recap_bindings(monkeypatch):
         'REDIS_DB_PORT=13151',
         'LANGCHAIN_ENDPOINT=https://api.smith.langchain.com',
         'LANGCHAIN_PROJECT=production',
-        'LANGCHAIN_TRACING_V2=true',
+        'LANGCHAIN_TRACING_V2=false',
     } <= set(env_lines)
 
 
@@ -814,17 +832,11 @@ def test_staged_desktop_production_controls_render_without_runtime_checkout(tmp_
             target = source / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(repo / relative, target)
-    sidecar = Path('backend/deploy/cloud_run_gmp_sidecar.d')
-    shutil.copytree(repo / sidecar, source / sidecar)
-    (source / sidecar / 'feature.keep').write_text('feature_total\n')
     runner_temp = tmp_path / 'runner'
     runner_temp.mkdir()
     environment = {**os.environ, 'RUNNER_TEMP': str(runner_temp), 'GITHUB_ENV': str(tmp_path / 'github-env')}
     subprocess.run(['bash', '-c', staging['run']], cwd=tmp_path, env=environment, check=True)
     controls = runner_temp / 'desktop-backend-deploy-controls'
-    staged = runpy.run_path(str(controls / 'backend/scripts/attach_cloud_run_gmp_sidecar.py'))
-    config = staged['read_run_monitoring_config'](controls / 'backend/deploy/cloud_run_gmp_sidecar.yaml')
-    assert 'feature_total' in config
     state = tmp_path / 'state.json'
     renderer_output = tmp_path / 'renderer-github-output'
     result = subprocess.run(

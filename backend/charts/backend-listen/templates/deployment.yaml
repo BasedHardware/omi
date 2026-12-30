@@ -153,7 +153,9 @@ spec:
             {{- range .Values.env }}
             {{- if not (or (hasKey $privateEnv .name) (has .name $secretKeys) (hasKey $v3StartupEnv .name)) }}
             - name: {{ .name }}
-              {{- if eq .name "GOOGLE_CLOUD_PROJECT" }}
+              {{- if and (eq .name "GO_RECORDING_SHADOW") (hasKey $.Values "GO_RECORDING_SHADOW") }}
+              value: {{ $.Values.GO_RECORDING_SHADOW | quote }}
+              {{- else if eq .name "GOOGLE_CLOUD_PROJECT" }}
               value: {{ required "runtimeGcpProjectId is required" $.Values.runtimeGcpProjectId | quote }}
               {{- else if hasKey . "value" }}
               value: {{ .value | quote }}

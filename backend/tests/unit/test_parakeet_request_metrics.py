@@ -12,8 +12,6 @@ import httpx
 import pytest
 from prometheus_client import REGISTRY
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
 os.environ.setdefault('DEEPGRAM_API_KEY', 'x')
 os.environ.setdefault('HOSTED_PARAKEET_API_URL', 'http://fake-parakeet:8080')
 
@@ -124,7 +122,7 @@ def test_prerecorded_inside_sync_attempt_is_labelled_by_lane():
 
 @pytest.mark.parametrize('config_name', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'])
 def test_metric_survives_both_cloud_run_scrape_keep_rules(config_name):
-    config = load_cloud_run_gmp(BACKEND / 'deploy' / config_name)
-    keep = config['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
+    config = (BACKEND / 'deploy' / config_name).read_text(encoding='utf-8')
+    keep = re.search(r'action: keep.*?regex: (\S+)', config, re.S).group(1).strip("'")
     for suffix in ('_bucket', '_sum', '_count'):
         assert re.fullmatch(keep, 'omi_parakeet_request_seconds' + suffix), (config_name, keep)

@@ -398,6 +398,14 @@ func TestV3SourceIsWokenNotSummarized(t *testing.T) {
 		t.Fatalf("wake: %v %v %v", paths, names, bodies)
 	}
 
+	for _, at := range []int64{1000, 1300} {
+		if err = out.ChaseCard(ctx, a, row.ConversationID, time.Unix(at, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(bodies) != 3 || bodies[1].Kind != "v3_chase" || names[1] == names[2] || names[1] == names[0] {
+		t.Fatal("dropped wake was deduplicated")
+	}
 	conversation := db.Raw.Doc("users/v3/conversations/sid")
 	for name, tc := range map[string]struct {
 		landed any

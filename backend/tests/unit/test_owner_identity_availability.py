@@ -14,8 +14,6 @@ from utils.observability import owner_recognition as metrics, owner_recognition_
 from utils.conversations import speaker_resolution as stage
 from utils.conversations.speaker_resolution_inputs import transcript_membership
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
 
 @pytest.fixture
 def durable(monkeypatch):
@@ -157,11 +155,17 @@ def test_labels_are_closed_and_denominators_use_direct_gmp():
             'omi_owner_recognition_identity_observed_at_seconds',
             'omi_owner_recognition_batch_embeddings_total',
             'omi_owner_recognition_proof_refusals_total',
+            'omi_owner_recognition_line_checks_total',
             'omi_owner_recognition_final_pass_availability_total',
         }
     )
-    for profile in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
-        config = load_cloud_run_gmp(root / 'deploy' / profile)
+    for profile in (
+        'cloud_run_gmp_sidecar.yaml',
+        'cloud_run_gmp_sync.yaml',
+        'cloud_run_gmp_backend_sync.yaml',
+        'cloud_run_gmp_backend_integration.yaml',
+    ):
+        config = yaml.safe_load((root / 'deploy' / profile).read_text())
         rules = config['spec']['endpoints'][0]['metricRelabeling']
 
         def kept(name):

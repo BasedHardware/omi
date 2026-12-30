@@ -7,6 +7,7 @@ from google.cloud import firestore
 from config import object_lake as config
 from database import users as users_db
 from database.account_deletion_policy import account_deletion_blocks_access
+from database.conversation_tombstones import ERASED_WITH, NOT_BY_PERSON, scope_fields
 from utils.other import object_lake, space_keys
 
 
@@ -46,7 +47,7 @@ def purge_conversation_lake_objects(uid: str, conversation_id: str, source_ids=(
     # Fence every donor before the first listing, including callers that do not
     # record the public route's intent. Preserve existing tombstone bindings.
     for entity_id in entity_ids:
-        _fence_conversation_uploads(uid, entity_id)
+        _fence_conversation_uploads(uid, entity_id, conversation_id)
     count = 0
     for entity_id in entity_ids:
         if config.bucket():
@@ -55,7 +56,7 @@ def purge_conversation_lake_objects(uid: str, conversation_id: str, source_ids=(
     return count
 
 
-def _fence_conversation_uploads(uid: str, conversation_id: str) -> None:
+def _fence_conversation_uploads(uid: str, conversation_id: str, erased_with: str = '') -> None:
     try:
         client = space_keys.space_key_firestore_client()
         tombstone = (
@@ -65,9 +66,14 @@ def _fence_conversation_uploads(uid: str, conversation_id: str) -> None:
         @firestore.transactional
         def fence(transaction):
             if not tombstone.get(transaction=transaction).exists:
-                transaction.create(
-                    tombstone, {'conversation_id': conversation_id, 'deleted_at': datetime.now(timezone.utc)}
-                )
+                mark = {
+                    'conversation_id': conversation_id,
+                    'deleted_at': datetime.now(timezone.utc),
+                    **scope_fields(NOT_BY_PERSON),
+                }
+                if erased_with not in ('', conversation_id):
+                    mark[ERASED_WITH] = erased_with  # Its row goes next, and only that says where it was merged.
+                transaction.create(tombstone, mark)
 
         fence(client.transaction())
     except Exception:

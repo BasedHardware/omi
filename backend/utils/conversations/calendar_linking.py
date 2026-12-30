@@ -97,7 +97,7 @@ def select_overlapping_calendar_event(
         if require_accepted and event_attendance_excluded(event):
             continue
         start_raw = event.get('start')
-        if not isinstance(start_raw, dict) or 'dateTime' not in start_raw:
+        if not isinstance(start_raw, dict) or start_raw.get('dateTime') is None:
             continue
 
         event_start, event_end = parse_event_times(event)

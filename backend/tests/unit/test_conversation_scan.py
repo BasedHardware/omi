@@ -1123,15 +1123,28 @@ def test_slow_speaker_stream_checks_prefix_before_deadline(monkeypatch, per_page
     assert [row['id'] for row in response.json()['items']] == [str(i) for i in range(1, scanned)]
 
 
-@pytest.mark.parametrize('incomplete', [False, True])
-def test_no_verified_speaker_page_signals_retry(monkeypatch, incomplete):
-    docs = [_stored('removed')] + [_stored(str(i), i, transcript_segments=_segments('p2')) for i in range(1, 100)]
+def test_slow_speaker_scan_without_visible_matches_returns_empty_truncated_page(monkeypatch):
+    docs = [
+        _stored('removed'),
+        _stored('locked', 1, is_locked=True, processing_deferred=True),
+    ] + [_stored(str(i), i, transcript_segments=_segments('p2')) for i in range(2, 100)]
+    response, batches, scanned = _timed_speaker_search(monkeypatch, docs, 100, row_seconds=0.29, lookup_seconds=0.1)
+    assert batches == [2] and 2 < scanned < 20
+    assert response.status_code == 200
+    assert response.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
+    assert response.json() == {'items': [], 'current_page': 1, 'total_pages': 1, 'per_page': 100}
+
+
+def test_incomplete_speaker_marker_check_signals_retry(monkeypatch, caplog):
     response, _, _ = _timed_speaker_search(
-        monkeypatch, docs, 100, row_seconds=0 if incomplete else 0.29, lookup_seconds=0.1, incomplete=incomplete
+        monkeypatch, [_stored('unverified')], 100, row_seconds=0, lookup_seconds=0.1, incomplete=True
     )
     assert response.status_code == 503
     assert response.headers['Retry-After'] == '2'
     assert 'items' not in response.json()
+    (record,) = [r for r in caplog.records if getattr(r, 'event', '') == 'conversation_search_503']
+    assert record.raise_site == 'conversation_search_markers_unavailable'
+    assert record.stage == 'marker_verification'
 
 
 def test_speaker_search_stops_after_first_verified_lookahead(monkeypatch):

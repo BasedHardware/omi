@@ -34,7 +34,12 @@ type mounted struct {
 	uploads chan struct{}
 }
 
-func (s *Server) routeTimeout(p Policy) time.Duration {
+func (s *Server) routeTimeout(r Route) time.Duration {
+	// Emergency evidence validation streams two installers plus the smoke report.
+	if r.Method == http.MethodPost && r.Pattern == "/v2/desktop/beta/breakglass" {
+		return 25 * time.Minute
+	}
+	p := r.Policy
 	// A proxied transfer retains backend-sync's request timeout.
 	// Go custody has its own shorter budget from request entry.
 	if p.StreamUpload && s.cfg.UploadProxy != nil {
@@ -88,7 +93,7 @@ func (s *Server) Mount(u Unit) error {
 		m := &mounted{
 			unit: u.Name, route: route, reasons: reasons,
 			identity: routeIdentity{unit: u.Name, method: route.Method, pattern: route.Pattern},
-			timeout:  s.routeTimeout(route.Policy), headers: map[string]bool{},
+			timeout:  s.routeTimeout(route), headers: map[string]bool{},
 		}
 		if route.Policy.StreamUpload {
 			m.uploads = make(chan struct{}, 3)

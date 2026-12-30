@@ -1,0 +1,3 @@
+{
+  "change": "Home status spinners now keep spinning smoothly instead of freezing and flickering after 30 seconds"
+}

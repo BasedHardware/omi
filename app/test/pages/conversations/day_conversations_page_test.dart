@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -48,7 +51,7 @@ class _Fetch {
   }
 }
 
-Future<void> _pumpPage(WidgetTester tester, DateTime date, DayConversationsFetcher fetch) {
+Future<void> _pumpPage(WidgetTester tester, DateTime date, DayConversationsFetcher? fetch, {ConversationApi? api}) {
   return tester.pumpWidget(MultiProvider(
     providers: [
       ChangeNotifierProvider(create: (_) => ConnectivityProvider()),
@@ -64,7 +67,7 @@ Future<void> _pumpPage(WidgetTester tester, DateTime date, DayConversationsFetch
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: DayConversationsPage(date: date, fetchConversations: fetch),
+      home: DayConversationsPage(date: date, fetchConversations: fetch, api: api),
     ),
   ));
 }
@@ -261,6 +264,128 @@ void main() {
         reason: 're-fetched ids are deduplicated');
     expect(provider.conversations, hasLength(101));
     expect(find.byKey(const ValueKey('day_load_more')), findsNothing, reason: 'a short page ends paging');
+  });
+
+  for (final acknowledged in [true, false]) {
+    testWidgets('short day pages advance past hidden rows (cursor acknowledged: $acknowledged)', (tester) async {
+      final requests = <Uri>[];
+      final api = ConversationApi(
+        baseUrl: 'https://example.invalid/',
+        send: (request) async {
+          expect(request.headers['X-Omi-Day-Cursor'], '1');
+          requests.add(Uri.parse(request.url));
+          final first = requests.length == 1;
+          final row = {
+            'id': first ? 'first' : 'second',
+            'created_at': day.toUtc().toIso8601String(),
+            'started_at': day.toUtc().toIso8601String(),
+            'finished_at': day.add(const Duration(minutes: 10)).toUtc().toIso8601String(),
+            'status': 'completed',
+            'structured': {
+              'title': first ? 'First row' : 'Second row',
+              'overview': '',
+              'emoji': '',
+              'category': 'work'
+            },
+            'transcript_segments': [],
+          };
+          return http.Response(jsonEncode(first && !acknowledged ? [] : [row]), 200, headers: {
+            if (acknowledged) 'x-omi-day-cursor': '1',
+            'x-omi-conversation-page-size': first ? '7' : '1',
+            'x-omi-has-more': first ? 'true' : 'false',
+            if (first) 'x-omi-next-cursor': 'cursor-page-two',
+          });
+        },
+      );
+      await _pumpPage(tester, day, null, api: api);
+      await tester.pumpAndSettle();
+      expect(requests.first.queryParameters['cursor'], isNull);
+      final more = find.byKey(const ValueKey('day_load_more'));
+      if (acknowledged) {
+        expect(requests, hasLength(1));
+        expect(find.text('First row'), findsOneWidget);
+        await tester.tap(more);
+        await tester.pumpAndSettle();
+      }
+      expect(requests, hasLength(2));
+      expect(requests.last.queryParameters['cursor'], acknowledged ? 'cursor-page-two' : null);
+      expect(requests.last.queryParameters['offset'], '7');
+      expect(requests.last.queryParameters['start_date'], requests.first.queryParameters['start_date']);
+      expect(find.text('Second row'), findsOneWidget);
+      expect(more, findsNothing);
+    });
+  }
+
+  group('hidden day pages', () {
+    late List<String?> cursors;
+    late ConversationApi api;
+    late Future<http.Response> Function(int) respond;
+
+    http.Response hidden(int page, {bool more = true}) => http.Response('[]', 200, headers: {
+          'x-omi-day-cursor': '1',
+          'x-omi-conversation-page-size': '7',
+          'x-omi-has-more': '$more',
+          if (more) 'x-omi-next-cursor': 'page-$page',
+        });
+
+    setUp(() {
+      cursors = [];
+      api = ConversationApi(
+          baseUrl: 'https://example.invalid/',
+          send: (request) async {
+            cursors.add(Uri.parse(request.url).queryParameters['cursor']);
+            return respond(cursors.length);
+          });
+    });
+
+    testWidgets('the last hidden page shows the empty day', (tester) async {
+      respond = (n) async => hidden(n, more: n < 3);
+      await _pumpPage(tester, day, null, api: api);
+      await tester.pumpAndSettle();
+      expect(cursors, [null, 'page-1', 'page-2']);
+      expect(find.byType(OmiEmptyState), findsOneWidget);
+    });
+
+    testWidgets('a failure during the scan shows the day error', (tester) async {
+      respond = (n) async => n == 1 ? hidden(n) : http.Response('', 500);
+      await _pumpPage(tester, day, null, api: api);
+      await tester.pumpAndSettle();
+      expect(cursors, [null, 'page-1']);
+      expect(find.byType(OmiErrorState), findsOneWidget);
+    });
+
+    testWidgets('a cursor cycle stops before a repeated request', (tester) async {
+      respond = (n) async => hidden(n % 2);
+      await _pumpPage(tester, day, null, api: api);
+      await tester.pumpAndSettle();
+      expect(cursors, [null, 'page-1', 'page-0']);
+      expect(find.byType(OmiErrorState), findsOneWidget);
+    });
+
+    testWidgets('five pages pause until show more resumes at the next cursor', (tester) async {
+      respond = (n) async => hidden(n, more: n < 6);
+      await _pumpPage(tester, day, null, api: api);
+      await tester.pumpAndSettle();
+      expect(cursors, hasLength(5));
+      await tester.tap(find.byKey(const ValueKey('day_load_more')));
+      await tester.pumpAndSettle();
+      expect(cursors.last, 'page-5');
+      expect(find.byType(OmiEmptyState), findsOneWidget);
+    });
+
+    testWidgets('leaving during the second page stops the scan', (tester) async {
+      final gate = Completer<http.Response>();
+      respond = (n) async => n == 1 ? hidden(n) : await gate.future;
+      await _pumpPage(tester, day, null, api: api);
+      await tester.pump();
+      expect(cursors, hasLength(2));
+      expect(find.byType(OmiSpinner), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      gate.complete(hidden(2));
+      await tester.pumpAndSettle();
+      expect(cursors, hasLength(2));
+      expect(tester.takeException(), isNull);
+    });
   });
 
   testWidgets('a full page followed by an empty page ends normally, not partial', (tester) async {

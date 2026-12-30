@@ -437,10 +437,16 @@ def view(account):
         return value
 
     rows = {}
+    recording_facts = []
     for path, name, snapshot in found:
+        if name == 'recording_facts':
+            recording_facts.append(plain(snapshot.to_dict(), 'recording_facts'))
+            continue
         row = derived.get(snapshot.id) if name == 'conversations' else None
         shown = plain(path)
         rows[shown] = plain(row if row is not None else snapshot.to_dict(), shown)
+    if recording_facts:
+        rows['<recording facts>'] = sorted(recording_facts, key=lambda item: json.dumps(item, sort_keys=True))
     # Within one pass the order follows document ids, which are per account: compared as a set per pass.
     rows['<summaries written>'] = sorted([step, plain(cid), *digests] for step, cid, *digests in account.summaries)
     rows['<created deliveries>'] = sorted([step, plain(cid)] for step, cid in account.deliveries)

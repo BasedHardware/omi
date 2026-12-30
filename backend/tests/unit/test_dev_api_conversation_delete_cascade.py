@@ -367,6 +367,8 @@ def _seed_two_conversations(monkeypatch, *, grant_write: bool = True, grant_pres
     from utils.retrieval.tool_services import memories as memories_tool
 
     reset_universal_memory_fixture(monkeypatch)
+    # test_action_item_source_answers_emulator.py runs the real look at the tasks.
+    monkeypatch.setattr(dev_routes, 'cancel_unsourced_reminders', lambda *_args: None)
     monkeypatch.setattr(read_resilience, "_retry_allowance", read_resilience.RetryAllowance())
     rate_policies = []
     _bind_attrs(
@@ -647,6 +649,7 @@ def test_dev_delete_cascade_hold_between_gates_and_retry_after_release(monkeypat
         monkeypatch,
         [
             (conversations_db, 'get_conversation', visible_get_conversation),
+            ('utils.conversations.wider_delete.adds', lambda *args: False),
             ('database.legal_holds.destructive_operation_gate', gate_with_hold),
             ('utils.other.storage.delete_privacy_conversation_audio', mock_audio),
             ('utils.screen_frames.store.delete_conversation_screen_frames', mock_frames),
@@ -729,7 +732,9 @@ def test_dev_delete_cascade_conflict_returns_503_before_media_or_doc_delete(monk
 
     assert resp.status_code == 503
     assert resp.json()['detail'] == 'Conversation memory retraction is busy, please retry'
-    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True, owes=DeleteScope.WITH_MEMORIES)
+    mock_record.assert_called_once_with(
+        UID, 'conv-1', expected_exists=True, seen_open=False, owes=DeleteScope.WITH_MEMORIES
+    )
     mock_retract.assert_called_once_with(UID, 'conv-1')
     mock_audio.assert_not_called()
     mock_frames.assert_not_called()
@@ -783,6 +788,7 @@ def test_dev_delete_cascade_legal_hold_returns_409_without_tombstone_or_retracti
 
 
 def test_dev_delete_cascade_skips_retraction_when_scope_empty(monkeypatch):
+    monkeypatch.setattr(dev_routes, 'cancel_unsourced_reminders', lambda *_args: None)
     import database._client as db_client_module
 
     db = _FakeDb(
@@ -825,6 +831,8 @@ def test_dev_delete_cascade_skips_retraction_when_scope_empty(monkeypatch):
 
     assert resp.status_code == 200
     assert resp.json() == {'success': True}
-    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True, owes=DeleteScope.WITH_MEMORIES)
+    mock_record.assert_called_once_with(
+        UID, 'conv-1', expected_exists=True, seen_open=False, owes=DeleteScope.WITH_MEMORIES
+    )
     mock_retract.assert_not_called()
     mock_evidence.assert_called_once_with(UID, 'conv-1')
