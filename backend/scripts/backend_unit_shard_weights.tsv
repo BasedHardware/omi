@@ -1135,7 +1135,6 @@ tests/unit/test_live_speaker_validation.py	2.4
 tests/unit/test_batch_parked_language_recovery.py	2.4
 tests/unit/test_transcript_segment.py	2.4
 tests/unit/test_record_wal_duplicate_shadow_gate.py	2.4
-tests/unit/test_batch_pipeline_shadow_busy.py	2.4
 tests/unit/test_structured_salience.py	2.4
 tests/unit/test_pipeline_lab_core_worktrees.py	2.4
 tests/unit/test_bpp_generation_memo.py	2.4

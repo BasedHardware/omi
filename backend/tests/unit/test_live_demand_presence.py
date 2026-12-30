@@ -293,7 +293,7 @@ async def test_first_failed_heartbeat_is_retried_immediately(monkeypatch):
 @pytest.mark.asyncio
 async def test_unavailable_found_by_concurrent_publish_forces_vendor_in_same_iteration(monkeypatch):
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'true')
-    monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', '100')
+    monkeypatch.setenv('STT_LIVE_DEMAND_UID_ALLOWLIST', 'user')
     state = SimpleNamespace(active=True, stt_terminal_failure=False)
     host = SimpleNamespace(
         request=SimpleNamespace(uid='user'), state=state, wait=AsyncMock(return_value=True), stt_model='parakeet-window'

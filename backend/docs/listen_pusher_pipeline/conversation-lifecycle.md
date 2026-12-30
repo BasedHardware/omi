@@ -1249,8 +1249,9 @@ When a deletion hides a reopened upload, and when it does not: [deletion rule an
 
 ## Recording shadow
 
-`GO_RECORDING_SHADOW` defaults on in code. Deployments pin it to `false`. Install session migration 028 manually
-and enable the seven-day `recording_facts.expires_at` TTL first. Release uses
+Production workerd pins `GO_RECORDING_SHADOW=true` for the reader (#31644).
+Session migration 028 and the seven-day `recording_facts.expires_at` TTL have been applied.
+The reader pin does not enable producers. Release uses
 `scripts/batch_pipeline_ttl.py` with `--policy deploy/batch-pipeline/recording-facts-retention.json`.
 Only the expiry field is exempt from indexing. Producers create immutable
 `users/{uid}/recording_facts/{fact_id}` siblings in the conversation transaction. Each carries
@@ -1262,7 +1263,7 @@ exceeds the spare Firestore writes, only the open capture emits a fact. Closed w
 still get their ordinary notes and batch observations. The shadow never splits a commit.
 Stop producers first on rollback, then the drain.
 
-Start the workerd reader before enabling producers. Reads, DSAR exports and gated erasure
+Keep the workerd reader running while producers are enabled. Reads, DSAR exports and gated erasure
 cover `session-held/owners/{owner_hash}/{chunk_key}/audio` even with the shadow off.
 Keep this read-only image for rollback before enabling held copies.
 

@@ -470,6 +470,7 @@ class MixedSchedulerPump(Pump):
         self._remote = remote
         self._in_go_flight = ContextVar('batch_go_flight', default=False)
         self._next_go = True
+        self._shadow_local = None
         super().__init__(scheduler, worker, **kwargs)
 
     @property

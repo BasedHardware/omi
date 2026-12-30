@@ -24,7 +24,7 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 145,
+  "budget": 138,
   "names": {
     "GOOGLE_CLOUD_PROJECT": {
       "owner": "Mobile",
@@ -163,9 +163,6 @@
       "owner": "planscost / gpu efficiency sprint",
       "review_by": "2026-12-02"
     },
-    "BATCH_PIPELINE_ASR_LEFT_CONTEXT_SECONDS": {
-      "seeded": "2026-10-25"
-    },
     "BATCH_PIPELINE_ASR_LEFT_CONTEXT_UNITS": {
       "seeded": "2026-10-25"
     },
@@ -246,9 +243,6 @@
       "owner": "omi-pipeline",
       "review_by": "2026-12-06",
       "reason": "Production-use review and keep-or-retire decision due December 3 at 16:00 UTC, tracked on SCA-3850."
-    },
-    "BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED": {
-      "seeded": "2026-10-25"
     },
     "BATCH_PIPELINE_FLIGHT_BATCH_SECONDS": {
       "seeded": "2026-10-25"
@@ -562,12 +556,6 @@
     "BATCH_PIPELINE_SHADOW_LANGUAGE_PROBES_PER_HOUR": {
       "owner": "two-lane lead",
       "review_by": "2026-12-14"
-    },
-    "BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR": {
-      "seeded": "2026-10-25"
-    },
-    "BATCH_PIPELINE_SHADOW_PERCENT": {
-      "seeded": "2026-10-25"
     },
     "BATCH_PIPELINE_SHADOW_RECOVERY_API_URL": {
       "seeded": "2026-10-25"
@@ -896,9 +884,6 @@
     "HOSTED_VAD_API_URL": {
       "seeded": "2026-10-25"
     },
-    "HOSTNAME": {
-      "seeded": "2026-10-25"
-    },
     "HUGGINGFACE_TOKEN": {
       "seeded": "2026-10-25"
     },
@@ -1019,9 +1004,6 @@
       "seeded": "2026-10-25"
     },
     "PARAKEET_WS_CONNECT_TIMEOUT": {
-      "seeded": "2026-10-25"
-    },
-    "POD_NAME": {
       "seeded": "2026-10-25"
     },
     "POD_NAMESPACE": {
@@ -1231,9 +1213,6 @@
       "owner": "idlereopen / two-lane lead",
       "review_by": "2026-12-03",
       "reason": "SCA-3850: retain the default-off operations switch recorded in the registry after the first-text regression. Review the longer-term budget disposition with the two-lane lead by 2026-12-03."
-    },
-    "STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT": {
-      "seeded": "2026-10-25"
     },
     "STT_PRERECORDED_LANGUAGE_GATE_CONFIDENT_SKIP": {
       "owner": "Pipeline / Omi Control Owners (Sol)",
@@ -1598,6 +1577,30 @@
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
   "retired": {
+    "POD_NAME": {
+      "on": "2026-12-30",
+      "replaced_by": null
+    },
+    "HOSTNAME": {
+      "on": "2026-12-30",
+      "replaced_by": null
+    },
+    "BATCH_PIPELINE_SHADOW_PERCENT": {
+      "on": "2026-12-30",
+      "replaced_by": null
+    },
+    "BATCH_PIPELINE_ASR_LEFT_CONTEXT_SECONDS": {
+      "on": "2026-12-30",
+      "replaced_by": null
+    },
+    "BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED": {
+      "on": "2026-12-30",
+      "replaced_by": null
+    },
+    "STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT": {
+      "on": "2026-12-30",
+      "replaced_by": null
+    },
     "MOBILE_STANDARD_BATCH_ENABLED": {
       "on": "2026-12-03",
       "replaced_by": null

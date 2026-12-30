@@ -23,11 +23,9 @@ def test_live_stt_background_pause_on_listen(name, percent):
     environment = COMPOSER['compose_manifest']()['environments'][name]
     env = environment['gke']['backend-listen']['env']
     assert env[key] == {'value': percent, 'category': 'rollout'}
-    assert env['STT_LIVE_DEMAND_PERCENT']['value'] == '0'
     chart = ROOT / f'backend/charts/backend-listen/{name}_omi_backend_listen_values.yaml'
     values = yaml.load(chart.read_text(), Loader=SAFE_LOADER)
     assert [item for item in values['env'] if item['name'] == key] == [{'name': key, 'value': percent}]
-    assert [item['value'] for item in values['env'] if item['name'] == 'STT_LIVE_DEMAND_PERCENT'] == ['0']
 
 
 def test_derived_service_forbidden_env_removes_inherited_values_and_keeps_inherited_forbidden():
