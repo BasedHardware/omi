@@ -992,7 +992,6 @@ NON_JOB_STATE_MODULES = {
     'utils/batch_pipeline/record_wal_original.py': 'phone original reservation and acceptance in the intake ledger',
     'utils/batch_pipeline/backlog_heartbeat.py': 'fenced backlog release control gate; never a jobs document',
     'database/batch_pipeline_coalescing.py': 'request-lane intake coalescing, not a pipeline stock',
-    'database/batch_pipeline_shadow.py': 'shadow-lane documents',
     'database/batch_pipeline_projection.py': 'result documents',
     'database/batch_pipeline_projection_privacy.py': 'result documents',
     'database/batch_pipeline_projection_session.py': 'result documents',

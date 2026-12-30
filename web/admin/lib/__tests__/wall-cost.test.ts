@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   fetchInfraHistory,
   fetchStripeFeeHistory,
+  FINOPS_HISTORY_QUERY,
   FINOPS_INFRA_QUERY,
   FINOPS_MODULATE_MODELLED_QUERY,
   FINOPS_PLAN_COST_QUERY,
@@ -774,6 +775,59 @@ describe("FinOps book history: customer counts and fee coverage", () => {
 
   it("carries the foreign-fee count so the wall can label coverage partial", () => {
     expect(FINOPS_STRIPE_FEE_QUERY).toContain("foreign_transaction_count");
+  });
+
+  it("parses daily trial conversion rates and counts when present", () => {
+    expect(FINOPS_HISTORY_QUERY).toContain(
+      "SUM(trialing_subs) AS trialing_subs"
+    );
+    const history = parseFinopsHistory(
+      JSON.stringify({
+        mrr: [],
+        trials: [
+          {
+            day: "2026-12-20",
+            organic_rate: 0.525,
+            headline_rate: 0.442,
+            standard_trials: 400,
+            long_trials: 80,
+            trialing_subs: 600,
+          },
+          {
+            day: "2026-12-21",
+            organic_rate: 0.51,
+            headline_rate: 0.43,
+            standard_trials: 390,
+            long_trials: 75,
+            trialing_subs: null,
+          },
+          {
+            day: "2026-12-22",
+            organic_rate: null,
+            headline_rate: null,
+            standard_trials: null,
+            long_trials: null,
+            trialing_subs: 610,
+          },
+        ],
+      })
+    );
+    expect(history.trialConversion).toEqual({
+      "2026-12-20": {
+        organicPct: 52.5,
+        headlinePct: 44.2,
+        standardTrials: 400,
+        longTrials: 80,
+        trialingSubs: 600,
+      },
+      "2026-12-21": {
+        organicPct: 51,
+        headlinePct: 43,
+        standardTrials: 390,
+        longTrials: 75,
+        trialingSubs: null,
+      },
+    });
   });
 });
 

@@ -7,7 +7,7 @@ import 'package:omi/services/wals/wal.dart';
 
 import 'invariants.dart';
 
-const answersThatExcuseWaiting = ['409 record privacy', '409 record_capture_byok_conflict', '202 kept_on_device'];
+const answersThatExcuseWaiting = ['409 record privacy', '202 kept_on_device'];
 
 void main() {
   late Directory dir;
@@ -108,7 +108,7 @@ void main() {
     const refused = 'live copy stuck: waiting can=cloud reason=null parked=false last=409 record_capture_conflict';
     const kept = 'live copy stuck: waiting can=phoneBackup reason=null parked=false';
     expect(knownStuck(parked, replies: ['409 record privacy account']), isNotNull);
-    expect(knownStuck(parked, replies: ['409 record_capture_byok_conflict']), isNotNull);
+    expect(knownStuck(parked, replies: ['409 record_capture_byok_conflict']), isNull);
     expect(knownStuck(parked, replies: ['503 pending']), isNull);
     expect(knownStuck(refused, replies: const []), isNotNull);
     expect(knownStuck(refused.replaceFirst('409 record_capture_conflict', '500'), replies: const []), isNull);

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from unittest.mock import MagicMock
 
@@ -104,6 +104,7 @@ async def test_ambiguous_state_commit_leaves_object_retryable(monkeypatch):
     monkeypatch.setattr(frame_requests, "_authorize", _allow)
     monkeypatch.setattr(frame_requests, "get_frame_request", lambda uid, request_id: request)
     monkeypatch.setattr(frame_requests, "is_frame_request_cleanup_dispatch_configured", lambda: True)
+    monkeypatch.setattr(frame_requests, "enqueue_frame_request_cleanup", lambda *_args: True)
     monkeypatch.setattr(
         frame_requests,
         "attach_frame_request_to_conversation",
@@ -380,6 +381,7 @@ async def test_promote_frame_request_maps_tombstone_rejection_to_404(monkeypatch
     monkeypatch.setattr(frame_requests, "_authorize", _allow)
     monkeypatch.setattr(frame_requests, "get_frame_request", lambda uid, request_id: request)
     monkeypatch.setattr(frame_requests, "is_frame_request_cleanup_dispatch_configured", lambda: True)
+    monkeypatch.setattr(frame_requests, "enqueue_frame_request_cleanup", lambda *_args: True)
     monkeypatch.setattr(frame_requests, "reserve_frame_promotion_copy", lambda *args: True)
     monkeypatch.setattr(frame_requests, "reserve_frame_storage_cleanup", lambda *args: None)
     monkeypatch.setattr(frame_requests, "copy_frame_request_pixels_to_permanent", lambda *args: None)
@@ -442,6 +444,144 @@ async def test_promotion_fails_closed_before_copy_without_durable_cleanup_dispat
 
 
 @pytest.mark.asyncio
+async def test_promotion_stops_before_copy_when_populated_dispatch_cannot_enqueue(monkeypatch):
+    request = _request(FrameRequestState.uploaded)
+    reserved = []
+    copy_attempted = False
+    enqueue_attempts = []
+
+    for name, value in {
+        "SYNC_TASKS_PROJECT": "based-hardware",
+        "SYNC_TASKS_LOCATION": "us-central1",
+        "SYNC_TASKS_INVOKER_SA": "tasks-invoker@based-hardware.iam.gserviceaccount.com",
+        "FRAME_REQUEST_CLEANUP_TASKS_QUEUE": "frame-request-cleanup",
+        "FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL": "https://backend-sync.example.test/v1/frame-request-cleanups/run",
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    async def immediate_run_blocking(_executor, function, *args, **kwargs):
+        return function(*args, **kwargs)
+
+    def enqueue_unavailable(uid, conversation_id, storage_id):
+        enqueue_attempts.append((uid, conversation_id, storage_id))
+        raise RuntimeError("Cloud Tasks queue is disabled")
+
+    def copy_pixels(*_args):
+        nonlocal copy_attempted
+        copy_attempted = True
+
+    monkeypatch.setattr(frame_requests, "_authorize", _allow)
+    monkeypatch.setattr(frame_requests, "get_frame_request", lambda *_args: request)
+    monkeypatch.setattr(frame_requests, "run_blocking", immediate_run_blocking)
+    monkeypatch.setattr(
+        frame_requests,
+        "reserve_frame_promotion_copy",
+        lambda *args: reserved.append(args) or True,
+    )
+    monkeypatch.setattr(frame_requests, "enqueue_frame_request_cleanup", enqueue_unavailable)
+    monkeypatch.setattr(frame_requests, "copy_frame_request_pixels_to_permanent", copy_pixels)
+
+    assert frame_requests.is_frame_request_cleanup_dispatch_configured() is True
+    with pytest.raises(HTTPException) as error:
+        await frame_requests.promote_frame_request(
+            "frame-1",
+            FrameRequestPromotion(device_id="desktop-1", account_generation=3, conversation_id="conversation-1"),
+            uid="user-1",
+        )
+
+    assert error.value.status_code == 503
+    assert error.value.detail == "frame_request_cleanup_unavailable"
+    assert reserved == [("user-1", "frame-1", "permanent-1")]
+    assert enqueue_attempts == [("user-1", "conversation-1", "permanent-1")]
+    assert copy_attempted is False
+
+
+@pytest.mark.asyncio
+async def test_prequeued_cleanup_recovers_promotion_process_exit_before_attach(monkeypatch):
+    request = _request(FrameRequestState.uploaded)
+    state = {"receipt": False, "permanent_object": False, "request_row": True, "queued": []}
+    events = []
+
+    async def immediate_run_blocking(_executor, function, *args, **kwargs):
+        return function(*args, **kwargs)
+
+    def reserve_copy(_uid, _request_id, _permanent_storage_id):
+        state["receipt"] = True
+        return True
+
+    def enqueue_cleanup(_uid, _conversation_id, storage_id):
+        events.append("task-enqueued")
+        state["queued"].append(storage_id)
+        return True
+
+    def copy_then_exit(_uid, _temporary_storage_id, _permanent_storage_id):
+        events.append("copy-finished")
+        state["permanent_object"] = True
+        raise SystemExit("promotion process exited before attachment")
+
+    monkeypatch.setattr(frame_requests, "_authorize", _allow)
+    monkeypatch.setattr(frame_requests, "get_frame_request", lambda *_args: request)
+    monkeypatch.setattr(frame_requests, "is_frame_request_cleanup_dispatch_configured", lambda: True)
+    monkeypatch.setattr(frame_requests, "run_blocking", immediate_run_blocking)
+    monkeypatch.setattr(frame_requests, "reserve_frame_promotion_copy", reserve_copy)
+    monkeypatch.setattr(frame_requests, "enqueue_frame_request_cleanup", enqueue_cleanup)
+    monkeypatch.setattr(frame_requests, "copy_frame_request_pixels_to_permanent", copy_then_exit)
+
+    with pytest.raises(SystemExit, match="exited before attachment"):
+        await frame_requests.promote_frame_request(
+            "frame-1",
+            FrameRequestPromotion(device_id="desktop-1", account_generation=3, conversation_id="conversation-1"),
+            uid="user-1",
+        )
+
+    assert events == ["task-enqueued", "copy-finished"]
+    assert state["queued"] == ["permanent-1"]
+    assert state["permanent_object"] is True
+
+    receipt = {
+        "storage_id": "permanent-1",
+        "request_id": "frame-1",
+        "conversation_id": "conversation-1",
+        "cleanup_ready": True,
+        "cleanup_next_attempt_at": datetime.now(timezone.utc) - timedelta(seconds=1),
+    }
+
+    def get_receipts(_uid, conversation_id, storage_id):
+        assert conversation_id == "conversation-1"
+        assert storage_id == "permanent-1"
+        return (receipt if state["receipt"] else None), None
+
+    def delete_pixels(_uid, storage_ids):
+        if "permanent-1" in storage_ids:
+            state["permanent_object"] = False
+
+    def acknowledge(_uid, storage_id):
+        assert storage_id == "permanent-1"
+        state["receipt"] = False
+
+    def delete_request(_uid, request_id):
+        assert request_id == "frame-1"
+        state["request_row"] = False
+
+    class TaskRequest:
+        async def json(self):
+            return {"uid": "user-1", "conversation_id": "conversation-1", "storage_id": "permanent-1"}
+
+    monkeypatch.setattr(frame_requests_db, "get_frame_request_cleanup_receipts", get_receipts)
+    monkeypatch.setattr(frame_requests_db, "acknowledge_frame_storage_cleanup", acknowledge)
+    monkeypatch.setattr(frame_requests_db, "delete_frame_request_row", delete_request)
+    monkeypatch.setattr(frame_request_cleanup_tasks, "run_blocking", immediate_run_blocking)
+    monkeypatch.setattr(frame_request_cleanup, "delete_frame_request_pixels_for_user", delete_pixels)
+
+    delivery = await frame_request_cleanup_tasks.run_frame_request_cleanup(TaskRequest(), _retry_count=0)
+
+    assert delivery.status_code == 200
+    assert state["permanent_object"] is False
+    assert state["receipt"] is False
+    assert state["request_row"] is False
+
+
+@pytest.mark.asyncio
 async def test_failed_rejection_cleanup_redelivers_cloud_task_without_account_delete(monkeypatch):
     request = _request(FrameRequestState.uploaded)
     state = {
@@ -487,6 +627,8 @@ async def test_failed_rejection_cleanup_redelivers_cloud_task_without_account_de
         events.append("deletion-receipts-persisted")
 
     def enqueue_cleanup(_uid, _conversation_id, storage_id):
+        if storage_id in state["queued_tasks"]:
+            return False
         state["queued_tasks"].append(storage_id)
         events.append(f"task-queued:{storage_id}")
         return True
@@ -553,6 +695,7 @@ async def test_failed_rejection_cleanup_redelivers_cloud_task_without_account_de
         reserve_temporary_cleanup,
     )
     monkeypatch.setattr(frame_requests, "copy_frame_request_pixels_to_permanent", copy_after_delete_drains)
+    monkeypatch.setattr(frame_requests, "enqueue_frame_request_cleanup", enqueue_cleanup)
     monkeypatch.setattr(frame_requests, "attach_frame_request_to_conversation", attach)
     monkeypatch.setattr(frame_requests, "delete_frame_request_pixels", delete_pixels)
     monkeypatch.setattr(frame_requests, "acknowledge_frame_storage_cleanup", acknowledge)

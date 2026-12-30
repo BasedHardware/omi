@@ -11,26 +11,15 @@ from utils.stt.live_metrics import DEMAND_LANE_SECONDS, DEMAND_SWITCHES
 
 
 def test_dark_defaults_and_invalid_config(monkeypatch):
-    for key in ('STT_LIVE_DEMAND_ENABLED', 'STT_LIVE_DEMAND_PERCENT', 'STT_LIVE_DEMAND_UID_ALLOWLIST'):
+    for key in ('STT_LIVE_DEMAND_ENABLED', 'STT_LIVE_DEMAND_UID_ALLOWLIST'):
         monkeypatch.delenv(key, raising=False)
     assert not resolve_live_demand().admits('user')
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'true')
     monkeypatch.setenv('STT_LIVE_DEMAND_UID_ALLOWLIST', ' user, second ')
     assert resolve_live_demand().admits('user')
     assert not resolve_live_demand().admits('other')
-    for invalid in ('nan', 'inf', '-1', '101', 'invalid'):
-        monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', invalid)
-        assert not resolve_live_demand().admits('user')
-
-
-def test_stable_uid_allocation_and_global_kill(monkeypatch):
-    monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'true')
-    monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', '5')
-    first = [resolve_live_demand().admits(str(i)) for i in range(1000)]
-    assert first == [resolve_live_demand().admits(str(i)) for i in range(1000)]
-    assert 20 < sum(first) < 80
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'false')
-    assert not any(resolve_live_demand().admits(str(i)) for i in range(1000))
+    assert not resolve_live_demand().admits('user')
 
 
 @pytest.mark.parametrize(

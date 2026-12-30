@@ -98,7 +98,6 @@ def test_default_on_call_sites_use_central_parser(monkeypatch, module, function,
 
 RECIPES = [
     ('audio-archive', 64, 'fraction', ':', False),
-    ('batch-pipeline-shadow', 32, 'fraction', ':', False),
     ('capture_shared_speech_v1', 64, 'fraction', ':', False),
     ('', 32, 'modulo', ':', False),  # demand processing
     ('dream-agent-paid', 32, 'modulo', ':', False),

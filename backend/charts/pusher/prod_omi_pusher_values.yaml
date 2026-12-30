@@ -131,7 +131,7 @@ env:
   - name: GO_RECORD_SEAL
     value: "false"
   - name: GO_RECORDING_SHADOW
-    value: "false"
+    value: "true"
   - name: CONVERSATIONS_V3_WAKE_COALESCE
     value: "passes"
   - name: CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT
@@ -267,16 +267,12 @@ env:
     value: "true"
   - name: DEMAND_PROCESSING_ENABLED
     value: "false"
-  - name: DEMAND_PROCESSING_LAZY_ENABLED
-    value: "false"
   - name: DEMAND_PROCESSING_TOOL_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_UID_ALLOWLIST
     value: ""
-  - name: DEMAND_PROCESSING_PERCENT
-    value: "0"
   - name: PLAYBACK_ON_DEMAND_ENABLED
     value: "true"
   - name: PLAYBACK_INDEX_READ_DERIVE
