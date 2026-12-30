@@ -1287,6 +1287,16 @@ def _valid_claims(row):
     return isinstance(claims, list) and all(isinstance(c, dict) and _valid_id(c.get('conversation_id')) for c in claims)
 
 
+def disclosure_probes_needed(rows):
+    """Return (needs_sources, needs_evidence) so plain pages without v3 sources or sync speech run zero probes."""
+    candidates = [r for r in rows if not r.get('is_locked')]
+    needs_sources = any(r.get('v3_recording_ids') or r.get('claims') for r in candidates)
+    needs_evidence = any(
+        copies.has_sync(r) or ('transcript_segments' not in r and r.get('v3_recording_ids')) for r in candidates
+    )
+    return needs_sources, needs_evidence
+
+
 def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
     """Only recheck affected list entries, retaining the original page checkpoints."""
     if capture:

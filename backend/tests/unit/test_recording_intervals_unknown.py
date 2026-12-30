@@ -213,3 +213,16 @@ def test_home_overflow_uses_remaining_rpc_budget_for_proof():
     sources = intervals.evidence('u', [card()], client=client, cards=True, budget=budget)
     assert omitted(sources)
     assert client.reads == 3 and set(client.timeouts) == {1.0}
+
+
+def test_disclosure_probes_needed_skips_plain_pages():
+    from utils.conversations import media_disclosure as media
+
+    assert media.disclosure_probes_needed([{'id': 'legacy', 'transcript_segments': []}]) == (False, False)
+    assert media.disclosure_probes_needed([{'id': 'locked', 'is_locked': True, 'v3_recording_ids': ['r']}]) == (
+        False,
+        False,
+    )
+    assert media.disclosure_probes_needed([{'id': 'compact', 'v3_recording_ids': ['r']}]) == (True, True)
+    assert media.disclosure_probes_needed([{'id': 'claimed', 'claims': [{'conversation_id': 'c'}]}]) == (True, False)
+    assert media.disclosure_probes_needed([card()]) == (False, True)
