@@ -18629,4 +18629,19 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Dot\'ta Kurulum Yap';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Çevrimdışı · $time güncellendi';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Yenilenemedi · $time güncellendi';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Son güncelleme $time';
+  }
 }

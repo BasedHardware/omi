@@ -18660,4 +18660,19 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Configurar no Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Atualizado em $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Não foi possível atualizar · Atualizado em $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Última atualização $time';
+  }
 }

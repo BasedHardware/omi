@@ -18650,4 +18650,19 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Iestatīt lietotnē Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Bezsaistē · Atjaunināts $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Nevarēja atsvaidzināt · Atjaunināts $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Pēdējoreiz atjaunināts $time';
+  }
 }

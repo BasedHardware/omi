@@ -42,10 +42,12 @@ const (
 	ttlSlack    = 2
 )
 
-// parityCase is a parity-case/v1 file. ExpectGo, when set, replaces Then: an omission the
-// design approved, never a difference found by replay.
+// parityCase always uses the recorded Python outcome.
 type parityCase struct {
-	ID    string `json:"id"`
+	ID     string `json:"id"`
+	Python struct {
+		Commit string `json:"commit"`
+	} `json:"python"`
 	Given struct {
 		RefuseRead            string                     `json:"refuse_read"`
 		HistoryPayload        string                     `json:"history_payload"`
@@ -73,20 +75,14 @@ type parityCase struct {
 		Text    *string         `json:"text"`
 	} `json:"when"`
 	Then     *outcome `json:"then"`
-	ExpectGo *outcome `json:"expect_go"`
-}
-
-func (c parityCase) expected() *outcome {
-	if c.ExpectGo != nil {
-		return c.ExpectGo
-	}
-	return c.Then
+	ExpectGo any      `json:"expect_go"`
 }
 
 type outcome struct {
 	Cost struct {
-		Reads  int `json:"firestore_reads"`
-		Writes int `json:"firestore_writes"`
+		Reads   int `json:"firestore_reads"`
+		Writes  int `json:"firestore_writes"`
+		Deletes int `json:"firestore_deletes"`
 	} `json:"cost"`
 	Status             int               `json:"status"`
 	Headers            map[string]string `json:"headers"`
@@ -179,7 +175,10 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	want := c.expected()
+	if c.ExpectGo != nil || c.Then == nil {
+		t.Fatal("replay requires a Python outcome without expect_go")
+	}
+	want := c.Then
 	project := "demo-w1-" + strings.ToLower(rand.Text()[:10])
 	endpoint := host
 	if c.Given.RefuseRead != "" {

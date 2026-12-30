@@ -18522,4 +18522,19 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'ตั้งค่าใน Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'ออฟไลน์ · อัปเดตเมื่อ $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'รีเฟรชไม่สำเร็จ · อัปเดตเมื่อ $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'อัปเดตล่าสุดเมื่อ $time';
+  }
 }

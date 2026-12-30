@@ -18602,4 +18602,19 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'راه‌اندازی در Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'آفلاین · $time به‌روزرسانی شد';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'بازخوانی نشد · $time به‌روزرسانی شد';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'آخرین به‌روزرسانی: $time';
+  }
 }

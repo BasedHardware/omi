@@ -13014,5 +13014,8 @@
     "syncInvalidFile": "Hindi ma-upload ng Omi ang file sa ganitong format. Makipag-ugnayan sa support para sa tulong.",
     "transcriptReadUnavailable": "Hindi namin ma-load ang transcript na ito sa ngayon.",
     "connectDotStepPaste": "I-paste ang nakopyang mensahe sa iyong Dot",
-    "connectDotSetUp": "I-set up sa Dot"
+    "connectDotSetUp": "I-set up sa Dot",
+    "homeOfflineUpdated": "Offline · Na-update {time}",
+    "homeCouldNotRefreshUpdated": "Hindi na-refresh · Na-update {time}",
+    "homeLastUpdated": "Huling na-update {time}"
 }

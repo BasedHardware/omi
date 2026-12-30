@@ -13014,5 +13014,8 @@
     "syncInvalidFile": "Omi اس فارمیٹ کی فائل اپ لوڈ نہیں کر سکا۔ مدد کے لیے سپورٹ سے رابطہ کریں۔",
     "transcriptReadUnavailable": "ہم اس ٹرانسکرپٹ کو فی الحال لوڈ نہیں کر سکتے۔",
     "connectDotStepPaste": "کاپی کیا گیا پیغام اپنے Dot میں پیسٹ کریں",
-    "connectDotSetUp": "Dot میں سیٹ اپ کریں"
+    "connectDotSetUp": "Dot میں سیٹ اپ کریں",
+    "homeOfflineUpdated": "آفلائن · {time} کو اپ ڈیٹ ہوا",
+    "homeCouldNotRefreshUpdated": "تازہ کاری نہیں ہو سکی · {time} کو اپ ڈیٹ ہوا",
+    "homeLastUpdated": "آخری اپ ڈیٹ {time}"
 }

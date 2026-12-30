@@ -13014,5 +13014,8 @@
     "syncInvalidFile": "Omi не можеше да прикачи датотека во овој формат. Контактирајте со поддршката за помош.",
     "transcriptReadUnavailable": "Во моментов не може да се вчита овој транскрипт.",
     "connectDotStepPaste": "Залепете ја копираната порака во вашиот Dot",
-    "connectDotSetUp": "Постави во Dot"
+    "connectDotSetUp": "Постави во Dot",
+    "homeOfflineUpdated": "Офлајн · Ажурирано {time}",
+    "homeCouldNotRefreshUpdated": "Освежувањето не успеа · Ажурирано {time}",
+    "homeLastUpdated": "Последно ажурирано {time}"
 }

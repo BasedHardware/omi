@@ -515,13 +515,6 @@ void main() {
   for (final b in [Brightness.dark, Brightness.light]) {
     for (final (name, title, body, wals, readModel) in [
       (
-        'unsupported-android17',
-        "Why this phone can't transcribe",
-        'Offline transcription is temporarily paused on Android 17 to prevent crashes. $stays',
-        [_kept(on, 95 * 60)],
-        () => android(sdk: 37, arm64: true),
-      ),
-      (
         'unsupported-processor',
         "Why this phone can't transcribe",
         'On-device transcription requires a supported 64-bit phone processor. $stays',
@@ -572,7 +565,7 @@ void main() {
           addTearDown(usage.dispose);
           await _show(tester, const UsagePage(debugSkipFetch: true), usage, b, sync: _FakeSync(wals));
           if (name == 'linked-why') await _snap(tester, 'card-with-info-and-why-${b.name}');
-          if (name == 'unsupported-android17') await _snap(tester, 'card-unsupported-why-${b.name}');
+          if (name == 'unsupported-processor') await _snap(tester, 'card-unsupported-why-${b.name}');
 
           final trigger = name == 'how-phone-works' ? find.byKey(const Key('phone_kept_info')) : find.byType(WhyLine);
           await tester.tap(trigger);

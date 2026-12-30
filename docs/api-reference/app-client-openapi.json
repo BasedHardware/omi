@@ -24189,6 +24189,17 @@
               }
             ],
             "title": "Scopes"
+          },
+          "unclaimed_ttl_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unclaimed Ttl Seconds"
           }
         },
         "required": [

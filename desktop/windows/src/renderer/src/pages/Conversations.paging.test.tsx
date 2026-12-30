@@ -21,6 +21,8 @@ type Stored = {
   title: string
   created_at: string
   folder_id?: string
+  starred?: boolean
+  status?: string
   hidden?: boolean
   body?: string
 }
@@ -36,6 +38,8 @@ const at = (hoursAgo: number): string => new Date(NOW - hoursAgo * HOUR).toISOSt
 
 const server = {
   rows: [] as Stored[],
+  result: 'completed',
+  checks: 0,
   exposesHeaders: true,
   lists: [] as Params[],
   searches: [] as Params[],
@@ -53,6 +57,7 @@ async function list(params: Params): Promise<{ data: unknown; headers: Record<st
   const { limit, offset } = params as { limit: number; offset: number }
   const matching = server.rows.filter(
     (r) =>
+      (!params.starred || r.starred) &&
       (!params.folder_id || r.folder_id === params.folder_id) &&
       (!params.start_date || r.created_at >= params.start_date) &&
       (!params.end_date || r.created_at <= params.end_date)
@@ -79,6 +84,15 @@ async function list(params: Params): Promise<{ data: unknown; headers: Record<st
 vi.mock('../lib/apiClient', () => ({
   omiApi: {
     get: vi.fn((url: string, config: { params: Params }) => {
+      if (url === '/v1/conversations/merge/job-1') {
+        server.checks++
+        if (server.result === 'gone') return Promise.reject({ response: { status: 404 } })
+        if (server.result === 'offline') return Promise.reject(unavailable())
+        const state = server.result
+        return Promise.resolve({
+          data: { state, terminal: !['queued', 'running'].includes(state) }
+        })
+      }
       const one = server.rows.find((r) => url === `/v1/conversations/${r.id}`)
       if (one) return Promise.resolve({ data: { ...one, structured: { title: one.title } } })
       if (url !== '/v1/conversations') return Promise.reject(new Error(`unexpected GET ${url}`))
@@ -87,16 +101,31 @@ vi.mock('../lib/apiClient', () => ({
     post: vi.fn(async (url: string, body: Params) => {
       if (url === '/v1/conversations/merge') {
         const ids = body.conversation_ids as unknown as string[]
-        const old = server.rows.filter((r) => ids.includes(r.id))
-        const oldest = old[old.length - 1]
-        server.rows = server.rows.flatMap((r) =>
-          r.id === oldest.id
-            ? [{ ...oldest, id: 'merged', title: 'Merged talk' }]
-            : ids.includes(r.id)
-              ? []
-              : [r]
-        )
-        return { data: { status: 'merging' } }
+        if (server.result === 'rejected') throw unavailable()
+        if (server.result === 'completed' || server.result === 'legacy') {
+          const old = server.rows.filter((r) => ids.includes(r.id))
+          const oldest = old[old.length - 1]
+          server.rows = server.rows.flatMap((r) =>
+            r.id === oldest.id
+              ? [
+                  {
+                    ...oldest,
+                    id: 'merged',
+                    title: 'Merged talk',
+                    status: server.result,
+
+                    starred: false,
+                    folder_id: undefined
+                  }
+                ]
+              : ids.includes(r.id)
+                ? []
+                : [r]
+          )
+        }
+        if (server.result === 'legacy')
+          return { data: { status: 'merging', conversation_ids: ids } }
+        return { data: { job_id: 'job-1', status: 'merging', merged_conversation_id: 'merged' } }
       }
       server.searches.push(body)
       if (server.searchFails) throw unavailable()
@@ -140,6 +169,7 @@ vi.mock('../lib/conversations/folders', () => ({
 vi.mock('../lib/analytics', () => ({ trackEvent: vi.fn() }))
 
 import {
+  clearPendingConversations,
   conversationsCache,
   invalidateConversationsCache,
   refreshCloudConversations
@@ -213,7 +243,7 @@ function Detail(): React.JSX.Element {
   return <ConversationDetail conversationId={useParams().id!} />
 }
 // As in MainViews: a conversation's own page replaces the list, which unmounts.
-const open = async (): Promise<void> => {
+const open = async (reopen = false): Promise<void> => {
   render(
     <MemoryRouter initialEntries={['/conversations']}>
       <Nav />
@@ -223,7 +253,8 @@ const open = async (): Promise<void> => {
       </Routes>
     </MemoryRouter>
   )
-  await settled()
+  if (reopen) await tick(0)
+  else await settled()
 }
 const titles = (): string[] =>
   [...document.querySelectorAll('.truncate.text-sm.font-medium')].map((e) => e.textContent ?? '')
@@ -243,6 +274,9 @@ beforeEach(() => {
   localStorage.clear()
   localStorage.setItem('omi.lastSignedInUid', 'user-a')
   invalidateConversationsCache()
+  clearPendingConversations()
+  server.result = 'completed'
+  server.checks = 0
   locals = []
   Object.assign(server, {
     rows: [],
@@ -262,6 +296,7 @@ beforeEach(() => {
   }
 })
 afterEach(() => {
+  vi.useRealTimers()
   cleanup()
   observers.clear()
   vi.unstubAllGlobals()
@@ -663,18 +698,13 @@ describe('changes to an older row', () => {
     server.rows = make(150)
     await open()
     await scrollThrough()
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    fireEvent.click(screen.getByTitle('Select conversations'))
-    fireEvent.click(screen.getByText('Talk 130'))
-    fireEvent.click(screen.getByText('Talk 131'))
-    fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
-    fireEvent.click(screen.getAllByRole('button', { name: /merge/i }).pop()!)
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2500)
-    })
-    vi.useRealTimers()
-    await waitFor(() => expect(titles()).toContain('Merged talk'))
+    const before = server.lists.length
+    await mergePair(130)
+    await tick()
+    expect(titles()).toContain('Merged talk')
     expect(titles()).toHaveLength(149)
+    expect(server.checks).toBe(1)
+    expect(server.lists.length).toBeGreaterThan(before)
   })
 })
 
@@ -688,4 +718,283 @@ it('asks once for an older page or a search, so a failure shows without a long w
   await searchFor('Talk')
   expect(vi.mocked(omiApi.get).mock.lastCall?.[1]).toMatchObject({ __retryCount: 5 })
   expect(vi.mocked(omiApi.post).mock.lastCall?.[2]).toMatchObject({ __retryCount: 5 })
+})
+
+async function mergePair(start = 1, hidden = true): Promise<void> {
+  vi.useFakeTimers()
+  fireEvent.click(screen.getByTitle('Select conversations'))
+  fireEvent.click(screen.getByText('Talk ' + start))
+  fireEvent.click(screen.getByText('Talk ' + (start + 1)))
+  fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
+  await act(async () => {
+    fireEvent.click(screen.getAllByRole('button', { name: /merge/i }).pop()!)
+  })
+  if (hidden) expect(titles()).not.toContain('Talk ' + start)
+}
+async function tick(ms = 2300): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+}
+describe('tracking the merge job', () => {
+  beforeEach(() => {
+    server.rows = make(3).map((r) => ({ ...r, starred: true, folder_id: 'work' }))
+  })
+
+  it.each(['default', 'Starred', 'Work'])(
+    'refreshes %s from one terminal job read',
+    async (view) => {
+      await open()
+      if (view !== 'default') {
+        fireEvent.click(await screen.findByText(view))
+        await settled()
+      }
+      const before = server.lists.length
+      await mergePair()
+      await tick()
+      expect(titles()).toEqual(view === 'default' ? ['Merged talk', 'Talk 3'] : ['Talk 3'])
+      expect(server.checks).toBe(1)
+      expect(server.lists.length).toBeGreaterThan(before)
+    }
+  )
+
+  it.each(['dead_letter', 'held', 'rolled_back'])(
+    'restores the originals when the job is %s',
+    async (result) => {
+      server.result = result
+      await open()
+      await mergePair()
+      await tick()
+      expect(titles()).toEqual(['Talk 1', 'Talk 2', 'Talk 3'])
+      expect(server.checks).toBe(1)
+    }
+  )
+
+  it('retries a failed rollback reload without resurrecting a remote deletion', async () => {
+    server.result = 'rolled_back'
+    await open()
+    await mergePair()
+    server.rows.shift()
+    server.beforeList = () => {
+      throw unavailable()
+    }
+    await tick()
+    expect(screen.getByText(/Could not refresh conversations after merge/)).toBeTruthy()
+    expect(titles()).toEqual(['Talk 3'])
+    await tick(5000)
+    server.beforeList = null
+    await tick(5000)
+    expect(titles()).toEqual(['Talk 2', 'Talk 3'])
+    expect(screen.queryByText(/Could not refresh conversations after merge/)).toBeNull()
+    expect(server.checks).toBe(1)
+  })
+
+  it('reloads an accepted legacy merge without a job id instead of undoing it', async () => {
+    server.result = 'legacy'
+    await open()
+    const before = server.lists.length
+    await mergePair()
+    await tick()
+    expect(titles()).toEqual(['Merged talk', 'Talk 3'])
+    expect(server.lists).toHaveLength(before + 1)
+    expect(server.checks).toBe(0)
+  })
+
+  it('prevents a second merge from displacing a running job until its reload finishes', async () => {
+    server.rows = make(4)
+    server.result = 'running'
+    await open()
+    await mergePair()
+    await tick()
+    fireEvent.click(screen.getByTitle('Select conversations'))
+    fireEvent.click(screen.getByText('Talk 3'))
+    fireEvent.click(screen.getByText('Talk 4'))
+    const button = screen.getByRole('button', { name: 'Merge' })
+    expect(button.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(button)
+    expect(screen.queryByText('Merge 2 conversations?')).toBeNull()
+    expect(titles()).toEqual(['Talk 3', 'Talk 4'])
+    server.rows = [
+      { ...server.rows[1], id: 'merged', title: 'Merged talk' },
+      ...server.rows.slice(2)
+    ]
+    server.result = 'completed'
+    await tick()
+    expect(titles()).toEqual(['Merged talk', 'Talk 3', 'Talk 4'])
+    expect(button.hasAttribute('disabled')).toBe(false)
+    expect(server.checks).toBe(2)
+  })
+
+  it('restores on admission rejection without polling', async () => {
+    server.result = 'rejected'
+    await open()
+    await mergePair(1, false)
+    await tick()
+    expect(titles()).toEqual(['Talk 1', 'Talk 2', 'Talk 3'])
+    expect(server.checks).toBe(0)
+  })
+
+  it('does not request a missing target while queued or preparing, even after repeated refreshes', async () => {
+    server.result = 'queued'
+    await open()
+    await mergePair()
+    await tick(11000)
+    server.result = 'running'
+    act(() => refreshCloudConversations())
+    await tick(5000)
+    expect(titles()).toEqual(['Talk 3'])
+    server.result = 'offline'
+    await tick()
+    expect(titles()).toEqual(['Talk 3'])
+    server.result = 'completed'
+    server.rows = [{ ...server.rows[1], id: 'merged', title: 'Merged talk' }, server.rows[2]]
+    await tick()
+    expect(titles()).toEqual(['Merged talk', 'Talk 3'])
+    const { omiApi } = await import('../lib/apiClient')
+    expect(
+      vi.mocked(omiApi.get).mock.calls.some(([url]) => url === '/v1/conversations/merged')
+    ).toBe(false)
+  })
+
+  it.each(['gone', 'running'])('reloads on job expiry (first read %s)', async (state) => {
+    server.result = state
+    await open()
+    await mergePair()
+    if (state === 'running') await tick()
+    server.result = 'gone'
+    server.rows.shift()
+    await tick(14000)
+    expect(titles()).toEqual(['Talk 2', 'Talk 3'])
+    expect(server.checks).toBe(state === 'running' ? 2 : 1)
+  })
+
+  it('keeps a source deleted on another device absent after failure, including in search', async () => {
+    server.result = 'running'
+    await open()
+    await searchFor('Talk')
+    await mergePair()
+    server.rows.shift()
+    server.result = 'dead_letter'
+    await tick()
+    expect(titles()).toEqual(['Talk 2', 'Talk 3'])
+    cleanup()
+    await open(true)
+    expect(titles()).toEqual(['Talk 2', 'Talk 3'])
+  })
+
+  it.each(['detail', 'list', 'undo', 'failure'])(
+    'keeps only successful deletes across a failed merge and reopening the list (%s)',
+    async (action) => {
+      server.result = 'dead_letter'
+      await open()
+      await mergePair()
+      await tick()
+      server.rows = make(3)
+      expect(titles()).toContain('Talk 1')
+
+      if (action === 'detail') {
+        await act(async () => nav.go('/conversations/c1'))
+        fireEvent.click(screen.getByTitle('Delete conversation'))
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+        })
+      } else {
+        server.deleteFails = action === 'failure'
+        fireEvent.click(screen.getByTitle('Select conversations'))
+        fireEvent.click(screen.getByText('Talk 1'))
+        fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+        if (action === 'undo') fireEvent.click(screen.getByText('Undo'))
+        await tick(5600)
+      }
+      cleanup()
+      await open(true)
+      const deleted = action === 'detail' || action === 'list'
+      expect(server.rows.some((r) => r.id === 'c1')).toBe(!deleted)
+      expect(titles()).toEqual(deleted ? ['Talk 2', 'Talk 3'] : ['Talk 1', 'Talk 2', 'Talk 3'])
+    }
+  )
+
+  it('drops a pre-merge list response arriving after the terminal reload', async () => {
+    await open()
+    vi.useFakeTimers()
+    let release!: () => void
+    server.beforeList = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    act(() => refreshCloudConversations())
+    await tick(500)
+    server.beforeList = null
+    await mergePair()
+    await tick()
+    expect(titles()).toEqual(['Merged talk', 'Talk 3'])
+    server.rows = make(3)
+    await act(async () => release())
+    expect(titles()).toEqual(['Merged talk', 'Talk 3'])
+  })
+
+  it('refreshes through an already-loaded older page when a completed merge rolls back', async () => {
+    server.rows = make(150)
+    await open()
+    await scrollThrough()
+    await mergePair(130)
+    await tick()
+    expect(titles()).toContain('Merged talk')
+    server.rows = make(150)
+    server.result = 'rolled_back'
+    act(() => refreshCloudConversations())
+    await tick(500)
+    expect(titles()).toEqual(server.rows.map((r) => r.title))
+  })
+
+  it('continues across leaving and reopening the list', async () => {
+    await open()
+    await mergePair()
+    cleanup()
+    await tick(5000)
+    expect(server.checks).toBe(0)
+    await open(true)
+    expect(titles()).toEqual(['Talk 3'])
+    await tick()
+    expect(titles()).toEqual(['Merged talk', 'Talk 3'])
+    expect(server.checks).toBe(1)
+  })
+
+  it('does not replace a folder when an earlier first page is slow', async () => {
+    await open()
+    await mergePair()
+    let release!: () => void
+    server.beforeList = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    act(() => refreshCloudConversations())
+    await tick(500)
+    server.beforeList = null
+    fireEvent.click(screen.getByText('Work'))
+    await tick()
+    expect(titles()).toEqual(['Talk 3'])
+    await act(async () => release())
+    expect(titles()).toEqual(['Talk 3'])
+    expect(server.checks).toBe(1)
+  })
+
+  it('drops the pending work on account switch, including when switching back', async () => {
+    await open()
+    await mergePair()
+    await act(async () => {
+      invalidateConversationsCache()
+      clearPendingConversations()
+      localStorage.setItem('omi.lastSignedInUid', 'user-b')
+      server.rows = make(2)
+    })
+    await tick()
+    expect(titles()).toEqual(['Talk 1', 'Talk 2'])
+    cleanup()
+    localStorage.setItem('omi.lastSignedInUid', 'user-a')
+    await open(true)
+    await tick()
+    expect(titles()).toEqual(['Talk 1', 'Talk 2'])
+    expect(server.checks).toBe(0)
+  })
 })

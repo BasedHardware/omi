@@ -65,11 +65,9 @@ dispatch is suppressed with reason `reminder_policy_disabled`.
 Promotion ranks the entire projection in 500-row scan pages, including rows
 past the GET scan budget. It checks deletion markers in rank order, starting
 with the top row and continuing in bounded batches until a visible row wins.
-`staged-promote-deleted-source-exception` records the deliberate difference
-from Python. A deleted conversation's staged row stays hidden, as it does on
-GET. Python promotes the fixture's only row. The case keeps that recording
-in `then` and uses the recorded `staged-promote-empty` result in `expect_go`,
-including the negative cache entry and no Firestore changes.
+`staged-promote-deleted-source-exception` records the same refusal in
+Python and Go. A deleted conversation's staged row stays hidden, as it does
+on GET. Neither runtime writes a task.
 
 The clear cursor advances through 25 raw rows per page. Batch scoring writes
 direct scores first. If a legacy proposal fails, earlier materializations

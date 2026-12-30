@@ -1054,6 +1054,30 @@
         "GET /v1/users/lead-agent"
       ]
     },
+    "user-content": {
+      "python_sources": [
+        "backend/database/chat.py",
+        "backend/database/daily_summaries.py",
+        "backend/database/people.py",
+        "backend/database/person_aliases.py",
+        "backend/database/users.py",
+        "backend/routers/users.py",
+        "backend/utils/daily_summary_search.py",
+        "backend/utils/feedback.py"
+      ],
+      "routes": [
+        "POST /v1/users/desktop-usage/daily"
+      ]
+    },
+    "action-delete": {
+      "python_sources": [
+        "backend/database/action_items.py",
+        "backend/database/conversations.py",
+        "backend/models/structured.py",
+        "backend/routers/conversations.py"
+      ],
+      "routes": ["DELETE /v1/conversations/{conversation_id}/action-items"]
+    },
     "convwrite": {
       "python_sources": [
         "backend/config/app_channel.py",

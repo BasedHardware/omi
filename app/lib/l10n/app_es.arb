@@ -5540,5 +5540,8 @@
     "syncInvalidFile": "Omi no pudo subir un archivo en este formato. Contacta con soporte para obtener ayuda.",
     "transcriptReadUnavailable": "No podemos cargar esta transcripción en este momento.",
     "connectDotStepPaste": "Pega el mensaje copiado en tu Dot",
-    "connectDotSetUp": "Configurar en Dot"
+    "connectDotSetUp": "Configurar en Dot",
+    "homeOfflineUpdated": "Sin conexión · Actualizado: {time}",
+    "homeCouldNotRefreshUpdated": "No se pudo actualizar · Actualizado: {time}",
+    "homeLastUpdated": "Última actualización: {time}"
 }

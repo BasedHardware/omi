@@ -18774,4 +18774,19 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'I-set up sa Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Na-update $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Hindi na-refresh · Na-update $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Huling na-update $time';
+  }
 }
