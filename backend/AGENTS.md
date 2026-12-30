@@ -20,7 +20,7 @@ Env stages, key env vars, chat SSE deadlines, gateway routing and the runtime en
 - Never commit `SERVICE_ACCOUNT_JSON` / `GOOGLE_APPLICATION_CREDENTIALS` or any key file.
 - Never restore a production `OMI_LLM_GATEWAY_URL` static IP: the deploy derives it after `verify-llm-gateway-serving.py` validates the serving workload.
 - `desktop-backend` is a **separate** Cloud Run release with env inline in `.github/workflows/desktop_backend_*.yml`; backend-wide rollouts do not reach it.
-- Keep `backend/deploy/runtime_env.yaml` aligned with Helm values and Cloud Run env; run `backend/scripts/pre-deploy-check.sh` after runtime env or deploy workflow changes.
+- Edit `backend/deploy/runtime_env/_base.yaml` and the environment overlays, then regenerate `backend/deploy/runtime_env.yaml` with `python backend/deploy/compose_runtime_env.py`. Check Helm and Cloud Run parity with `backend/scripts/pre-deploy-check.sh`.
 
 ## Services
 
@@ -28,7 +28,6 @@ Directory layout, the inter-service call map and per-service detail: [service ma
 
 - **Deepgram** is retired: do not route to it or add `DEEPGRAM_*` keys.
 - In production, account deletion requires `ACCOUNT_DELETION_DISPATCH_MODE=cloud_tasks`; the OIDC handler is the sole wipe executor ([runbook](docs/runbooks/account-deletion-grace-period.md)).
-- Prod batch-worker `BATCH_PIPELINE_SHADOW_PERCENT` changes run only through Release's guarded writer: [runbook](../.github/agent-docs/worker-shadow-percent.md).
 - Remote flags move off PostHog per key to the Omi flag store: [runbook](docs/runbooks/omi-flags.md). `docs/feature-flag-registry.md` catalogs declarations; editing it enables nothing.
 - Meeting context and calendar capture must degrade to no context, never fail the conversation: `utils/conversations/meeting_context.py`, `.github/agent-docs/calendar-capture.md`.
 - Subscription plan contract: edit `config/plan_catalog.json`, then run `python scripts/generate_plan_catalog.py`; runtime code imports `config.plan_catalog`, never JSON or a copied plan set. Before review run `python scripts/generate_plan_catalog.py --check --base-ref origin/main`. Current Stripe amounts are import-blocked; follow `.github/agent-docs/plan-source-of-truth.md` and never publish or rebind a Price from an ordinary code-change workflow.
@@ -92,7 +91,7 @@ bash test-preflight.sh             # Verify env
 npm run test:listen-lifecycle:emulator  # Real Firestore transaction contention for listen cleanup/content
 ```
 
-**Tests are selector-driven.** `scripts/run-unit-ci.sh` is the full CI contract; `test.sh` isolates `sys.modules` offenders and batches clean files in groups of up to 20 (see `tests/README.md`). Tests that need live services go in `tests/integration/` (not auto-selected); note in the PR how you ran them. Shard layout, runtime image contracts, workflow contract mappings, the OpenAPI runner and app-client compatibility: [testing contracts](docs/testing-contracts.md).
+**Tests are selector-driven.** `scripts/run-unit-ci.sh` is the full CI contract; `test.sh` isolates `sys.modules` offenders and batches clean files in groups of up to 60 (see `tests/README.md`). Tests that need live services go in `tests/integration/` (not auto-selected); note in the PR how you ran them. Shard layout, runtime image contracts, workflow contract mappings, the OpenAPI runner and app-client compatibility: [testing contracts](docs/testing-contracts.md).
 
 - **Firestore transaction fakes** must enforce ordering: use `tests.unit.fixtures.strict_firestore_transaction.StrictFirestore` (rejects reads after the first write).
 - Use `patch.object(target_module, "func")`, not string `patch("module.func")`, which silently patches the wrong reference after import.
@@ -105,7 +104,7 @@ Before a PR, exercise the endpoint:
 1. **Serve locally**: `./scripts/dev-serve.sh` (per-worktree port) or `uvicorn main:app --port 8080`. No GCP credentials? Use the offline harness — `PROVIDER_MODE=offline make dev-up` from the repo root (fake providers).
 2. **Authenticate without a client**: set `ADMIN_KEY` in `.env`, then call endpoints as any uid with `Authorization: Bearer <ADMIN_KEY><uid>` (the key concatenated with the uid).
 3. **Hit the changed endpoints** with curl and read the server logs — verify the behavior changed as intended, not just that the route returns 200.
-4. **Record the commands and output** in the PR description (root `AGENTS.md` → Definition of Done).
+4. **Record the commands and output** in the PR description.
 5. **Capture, Finish, v3, Home**: run `python -m testing.pipeline_lab affected` and its scenarios (`testing/pipeline_lab/`).
 
 ## Formatting

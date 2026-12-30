@@ -60,7 +60,7 @@ def test_candidate_router_publishes_complete_lifecycle_openapi(candidate_router_
     assert set(paths['/v1/candidates/{candidate_id}/reject']) == {'post'}
     assert set(paths['/v1/candidates/{candidate_id}/expire']) == {'post'}
     assert set(paths['/v1/candidates/migrate-staged']) == {'post'}
-    assert set(paths['/v1/candidates/control']) == {'get'}
+    assert '/v1/candidates/control' not in paths  # served by apid
     assert set(paths['/v1/candidates/integrations/drain']) == {'post'}
     create_parameters = paths['/v1/candidates']['post']['parameters']
     required_contract_headers = {
@@ -83,89 +83,13 @@ def test_candidate_router_publishes_complete_lifecycle_openapi(candidate_router_
     assert task_union['discriminator']['propertyName'] == 'proposed_action'
     assert len(task_union['oneOf']) == 5
     assert len(spec['components']['schemas']['CandidateRecord']['oneOf']) == 6
-    workflow_control_schema = spec['components']['schemas']['TaskWorkflowControl']
-    assert 'chat_first_ui' not in workflow_control_schema['properties']
-    assert 'chat_first_ui_enabled' not in workflow_control_schema['properties']
 
 
-def _workflow_control_client() -> TestClient:
+def _candidate_client() -> TestClient:
     app = FastAPI()
     app.include_router(candidates_router.router)
     app.dependency_overrides[candidates_router.auth.get_current_user_uid] = lambda: 'user-1'
     return TestClient(app)
-
-
-@pytest.mark.parametrize('workflow_mode', ['off', 'read'])
-@pytest.mark.parametrize('legacy_ui_flag', [False, True])
-@pytest.mark.parametrize(
-    'retired_env_values',
-    [
-        {},
-        {'MEMORY_MODE': 'off'},
-        {'MEMORY_MODE': 'read', 'MEMORY_ENABLED_USERS': ''},
-        {'MEMORY_MODE': 'read', 'MEMORY_ENABLED_USERS': 'someone-else'},
-    ],
-)
-def test_candidate_workflow_control_ignores_retired_memory_env(
-    monkeypatch, workflow_mode, legacy_ui_flag, retired_env_values
-):
-    configure_universal_memory(monkeypatch, 'user-1')
-    for key in ('MEMORY_MODE', 'MEMORY_ENABLED_USERS'):
-        monkeypatch.delenv(key, raising=False)
-    for key, value in retired_env_values.items():
-        monkeypatch.setenv(key, value)
-    control = TaskWorkflowControl.model_validate(
-        {
-            'workflow_mode': workflow_mode,
-            'account_generation': 8,
-            'chat_first_ui_enabled': legacy_ui_flag,
-        }
-    )
-    monkeypatch.setattr(candidates_router.task_control_db, 'get_task_workflow_control', lambda uid: control)
-
-    response = _workflow_control_client().get('/v1/candidates/control')
-
-    assert response.status_code == 200
-    assert response.json() == {
-        'workflow_mode': 'read',
-        'account_generation': 8,
-    }
-
-
-def test_candidate_workflow_control_fails_closed_when_the_selector_raises(monkeypatch):
-    control = TaskWorkflowControl(workflow_mode='read', account_generation=8)
-    monkeypatch.setattr(candidates_router.task_control_db, 'get_task_workflow_control', lambda uid: control)
-    monkeypatch.setattr(
-        candidates_router,
-        'resolve_task_intelligence_for_user',
-        lambda **kwargs: (_ for _ in ()).throw(RuntimeError('task authority unavailable')),
-    )
-
-    response = _workflow_control_client().get('/v1/candidates/control')
-
-    assert response.status_code == 200
-    assert response.json()['workflow_mode'] == 'off'
-    assert 'chat_first_ui_enabled' not in response.json()
-
-
-def test_candidate_workflow_control_fails_closed_when_control_lookup_raises(monkeypatch):
-    def unavailable(_uid):
-        raise RuntimeError('task workflow control unavailable')
-
-    monkeypatch.setattr(candidates_router.task_control_db, 'get_task_workflow_control', unavailable)
-    monkeypatch.setattr(
-        candidates_router,
-        'resolve_task_intelligence_for_user',
-        lambda **kwargs: pytest.fail('a missing control record must not attempt task authority resolution'),
-    )
-
-    response = _workflow_control_client().get('/v1/candidates/control')
-
-    assert response.status_code == 200
-    assert response.json() == {
-        'workflow_mode': 'off',
-        'account_generation': 0,
-    }
 
 
 def test_any_authenticated_user_can_read_universal_candidates(monkeypatch):
@@ -179,49 +103,9 @@ def test_any_authenticated_user_can_read_universal_candidates(monkeypatch):
         'get_candidate',
         lambda *args, **kwargs: None,
     )
-    client = _workflow_control_client()
+    client = _candidate_client()
 
     assert client.get('/v1/candidates/candidate-1').status_code == 404
-
-
-def test_candidate_workflow_control_ignores_a_missing_legacy_ui_flag(monkeypatch):
-    configure_universal_memory(monkeypatch, 'user-1')
-    control = TaskWorkflowControl(workflow_mode='read', account_generation=8)
-    monkeypatch.setattr(candidates_router.task_control_db, 'get_task_workflow_control', lambda uid: control)
-
-    response = _workflow_control_client().get('/v1/candidates/control')
-
-    assert response.status_code == 200
-    assert 'chat_first_ui_enabled' not in response.json()
-
-
-def test_candidate_workflow_control_is_universal_for_arbitrary_users(monkeypatch):
-    control = TaskWorkflowControl.model_validate(
-        {'workflow_mode': 'read', 'account_generation': 8, 'chat_first_ui_enabled': True}
-    )
-    monkeypatch.setattr(candidates_router.task_control_db, 'get_task_workflow_control', lambda uid: control)
-
-    response = _workflow_control_client().get('/v1/candidates/control')
-
-    assert response.status_code == 200
-    assert response.json() == {
-        'workflow_mode': 'read',
-        'account_generation': 8,
-    }
-
-
-def test_candidate_workflow_control_e2e_fixture_uses_real_transport_failure(monkeypatch):
-    monkeypatch.setattr(candidates_router.chat_first_e2e_fixture, 'is_control_unreachable', lambda uid: True)
-    monkeypatch.setattr(
-        candidates_router.task_control_db,
-        'get_task_workflow_control',
-        lambda uid: pytest.fail('fixture transport failure must precede control resolution'),
-    )
-
-    response = _workflow_control_client().get('/v1/candidates/control')
-
-    assert response.status_code == 503
-    assert response.json() == {'detail': 'Control temporarily unavailable'}
 
 
 def test_candidate_record_serialization_satisfies_its_response_schema():

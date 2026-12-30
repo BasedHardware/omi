@@ -25,7 +25,6 @@ from diarizer.batch_pipeline_context import (
     capture_stream,
     custody_identity,
     empty_retry_audio,
-    starts_in_speech,
 )
 from config.batch_pipeline_empty_asr import safety_net_enabled
 from config.batch_pipeline import (
@@ -401,7 +400,7 @@ class PipelineWorker:
         self._lock = gpu_lock if gpu_lock is not None else _GPU_CHAIN_LOCK
         self._unavailable = False
         self.timings = timings or StageTimings()
-        self.counts = {'items': 0, 'reused_live': 0, 'silence': 0, 'failed': 0, 'left_context': 0}
+        self.counts = {'items': 0, 'reused_live': 0, 'silence': 0, 'failed': 0}
         # Same-owner predecessor tails for units whose speech starts at sample 0.
         # Capture stream of a decoded unit (see batch_pipeline_context.capture_stream).
         # Without it only conversation units have a stream.
@@ -409,7 +408,7 @@ class PipelineWorker:
         # Intake's resolved STT language of a decoded unit; None when unrecorded.
         self.language_of = language_of or (lambda item: None)
         self.left_context = LeftContextIndex(
-            max_seconds=max(self.config.asr_left_context_seconds, 8 if safety_net_enabled() else 0),
+            max_seconds=8 if safety_net_enabled() else 0,
             max_units=self.config.asr_left_context_units,
         )
         # Artifact IO only (fetch/decrypt/decode, encrypt/upload). Model calls,
@@ -637,42 +636,6 @@ class PipelineWorker:
         except Exception:
             pass  # Observability cannot change the diarization result.
         return (diarize or self.diarize)(samples)
-
-    def _with_left_context(self, state, clips):
-        """Prefix the first window with the predecessor's speech-run audio.
-
-        Only a unit whose VAD speech starts at sample 0 qualifies. Window core
-        ownership still starts at 0, so prefix words are never emitted.
-        """
-        item, samples = state['item'], state['samples']
-        first = clips[0]
-        if (
-            self.config.asr_left_context_seconds <= 0
-            or first.start != 0
-            or not isinstance(samples, np.ndarray)
-            or not starts_in_speech(state.get('vad_raw') or [])
-        ):
-            return clips
-        context, identity = self.left_context.lookup_with_identity(
-            item, len(samples) / SAMPLE_RATE, state.get('stream')
-        )
-        if context is None:
-            return clips
-        room = int((self.config.max_padded_seconds - first.duration) * SAMPLE_RATE)
-        if room <= 0:
-            return clips
-        context = context[-room:]
-        self.counts['left_context'] += 1
-        prefixed = Window(
-            first.segment_id,
-            np.concatenate([context.astype(samples.dtype, copy=False), first.samples]),
-            -len(context) / SAMPLE_RATE,
-            first.core_start,
-            first.core_end,
-            identity,
-            True,
-        )
-        return [prefixed, *clips[1:]]
 
     def process_batch(
         self, items: Sequence[WorkItem], *, authorize_dispatch=None, dispatch_receipts=None
@@ -1124,18 +1087,10 @@ class PipelineWorker:
                     self.left_context.remember(
                         state['item'], state['samples'], state.get('vad_raw') or [], state.get('stream')
                     )
-            attached = self.counts['left_context']
             for state in states.values():
                 clips = state.pop('asr_clips', None)
-                if not clips or state['item'].segment_id in failed:
-                    continue
-                windows.extend(self._with_left_context(state, clips))
-            if self.counts['left_context'] > attached:
-                logger.info(
-                    'event=batch_asr_left_context units=%d attached=%d',
-                    len(items),
-                    self.counts['left_context'] - attached,
-                )
+                if clips and state['item'].segment_id not in failed:
+                    windows.extend(clips)
 
             batches = list(pack_windows(windows, self.config))
 
@@ -1550,7 +1505,7 @@ class PipelineWorker:
                         record_unit_diarization(
                             'silence' if state['silence'] else 'skipped_single' if (single) else 'diarized',
                             diarization.get('turns') if isinstance(diarization, dict) else None,
-                            flight_batching=self.config.flight_batching,
+                            flight_batching=self.flight is not None,
                         )
                     if not item.shadow and cap_dispatch_enabled(item.owner_id, 'batch'):
                         payload['cap_dispatch'] = {

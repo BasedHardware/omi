@@ -10,6 +10,7 @@ from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorF
 from starlette.responses import JSONResponse
 
 from database import conversations_v3 as store, conversations_v3_leases as leases, early_name_budget
+from utils.other.firestore_transient import is_firestore_transient
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_write_probe import count_delivery_writes
 from utils.cloud_tasks import verify_cloud_tasks_oidc
@@ -188,8 +189,10 @@ async def early_name(body: EarlyNameRequest, _retry: int = Depends(verify_cloud_
                     metrics.safe_metric(lambda: metrics.EARLY_NAME_DELAY.observe(saved['delay']))
                     outcome = 'first' if saved['first'] else 'rewrite'
                     metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels(outcome).inc())
-    except Exception:
+    except Exception as error:
         metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('retry').inc())
+        if is_firestore_transient(error):
+            return retry_response(RetryReason.DEPENDENCY_WARMING)
         raise HTTPException(status_code=500, detail='early_name_unavailable') from None
     return {}
 
@@ -287,6 +290,9 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
                 seen['outcome'] = 'retry'
                 return _refuse(seen, RetryReason.DEPENDENCY_WARMING)
             raise
+        if is_firestore_transient(error):
+            seen['outcome'] = 'retry'
+            return _refuse(seen, RetryReason.DEPENDENCY_WARMING)
         if os.getenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'on').strip().lower() != 'off':
             retry_class = exhausted_transaction_retry_class(error)
             reason = RetryReason.DEPENDENCY_WARMING

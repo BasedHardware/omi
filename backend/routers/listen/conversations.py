@@ -69,7 +69,13 @@ from utils.transcribe_decisions import (
 from utils.transcribe_store import calendar_db, conversations_db, redis_db
 from utils.conversations.lifecycle_clocks import speech_clock, utc
 from utils.stt.speech_clock import quiet_since, rotation_due
-from routers.listen.generation_cleanup import GenerationCleanup, discard, generation_cleanup
+from routers.listen.generation_cleanup import (
+    GenerationCleanup,
+    TERMINAL_FINALIZATION_STATUSES,
+    discard,
+    generation_cleanup,
+    seal_rotated,
+)
 from utils.observability.recording_rotation import record_rotation
 from utils.recording_speakers import recording_carry
 from utils.conversations.v3 import policy as v3_policy
@@ -151,6 +157,8 @@ class LiveConversationController:
         self._rotation_retry_at: datetime | None = None
         self._producer_skips: dict[str, None] = {}  # insertion-ordered, last 64 rows
         self._unsealed_rotations: dict[str, _PendingSeal] = {}
+        self._teardown_empty_rotations: dict[str, _PendingSeal] = {}
+        self._last_seal_disposition: dict[str, str] = {}
         self._rotation_pointer_confirmed = False
         self._rotation_pointer_uncertain = False
         self._rotation_pointer_attempted = False
@@ -734,6 +742,8 @@ class LiveConversationController:
             'invalid_transition',
         }:
             status = 'other'
+        if status in TERMINAL_FINALIZATION_STATUSES:
+            self._last_seal_disposition[conversation_id] = 'terminal'
         logger.info('Listen finalization not admitted conversation=%s outcome=%s', conversation_id, status)
         return False
 
@@ -746,6 +756,7 @@ class LiveConversationController:
         )
 
     async def process_conversation(self, conversation_id: str) -> bool:
+        self._last_seal_disposition.pop(conversation_id, None)
         data = await self.host.persistence.call(
             conversations_db.get_conversation,
             self.host.request.uid,
@@ -754,16 +765,19 @@ class LiveConversationController:
         )
         if not data:
             logger.info('Listen finalization skipped conversation=%s outcome=missing', conversation_id)
+            self._last_seal_disposition[conversation_id] = 'terminal'
             return False
         # Discarded empty generations are intentionally protected by the delete
         # transaction. Detect that refusal before its write/reread round trip.
         for guard in ('deleted', 'discarded', 'is_locked', 'deferred'):
             if data.get(guard):
                 logger.info('Listen finalization skipped conversation=%s outcome=%s', conversation_id, guard)
+                self._last_seal_disposition[conversation_id] = 'terminal'
                 return False
         if server_batch_owned(data):
             producer = listen_reconnect.producer(data)
             if producer and producer.get('token') != self.batch_producer_token(conversation_id):
+                self._last_seal_disposition[conversation_id] = 'terminal'
                 return False
             # Commit the silence/partial-window tail before creating a batch obligation.
             data = await close_batch_archive(self.host, conversation_id, data)
@@ -776,6 +790,8 @@ class LiveConversationController:
         if server_batch_owned(data) and getattr(self.host.state, 'active', False) is True:
             # Rollover runs concurrently with receive_data. It cannot certify
             # no input while another first frame can still enter this generation.
+            if data.get('server_batch_audio_received') is not True:
+                self._last_seal_disposition[conversation_id] = 'teardown_empty'
             return False
         recording_session_id = recording_session_id_for_lifecycle_event(
             self.host.recording_session_ids_by_conversation, conversation_id
@@ -1678,49 +1694,21 @@ class LiveConversationController:
         Token-free rotations can hand off to stale recovery after ROTATION_SEAL_ATTEMPTS.
         A reconnect producer fences that recovery, so keep retrying its seal while connected.
         """
-        archive = getattr(getattr(self.host, 'receiver', None), 'raw_archive', None)
-        for conversation_id, pending in list(self._unsealed_rotations.items()):
-            if not final and self.clock() < pending.due:
-                continue
-            sealed = False
-            try:
-                if archive is not None:
-                    await archive.finish_recording(conversation_id)
-                if pending.timeout_rollover:
-                    sealed = await self._finalize_isolated(
-                        self.process_conversation, conversation_id, stage='lifecycle_rollover'
-                    )
-                else:
-                    sealed = await self._seal_rotated_recording(conversation_id)
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                record_rotation('seal_failed')
-                logger.warning('event=v3_recording_rotation outcome=seal_failed type=%s', type(error).__name__)
-            if sealed:
-                self._unsealed_rotations.pop(conversation_id, None)
-                self._batch_producer_tokens.pop(conversation_id, None)
-                # Quiet server-batch rollovers seal here even with v3 duration rotation disabled.
-                if not pending.timeout_rollover:
-                    record_rotation('rotated')
-                if (cohort := getattr(getattr(self.host, 'receiver', None), 'edge_vad_cohort', None)) is not None:
-                    VAD_ROTATIONS.labels(cohort).inc()
-                continue
-            pending.attempts += 1
-            owned_timeout = pending.timeout_rollover and self.batch_producer_token(conversation_id) is not None
-            if final or (pending.attempts >= ROTATION_SEAL_ATTEMPTS and not owned_timeout):
-                self._unsealed_rotations.pop(conversation_id, None)
-                # Teardown still calls archive.close() and needs the token to retry a failed drain.
-                if not owned_timeout:
-                    self._batch_producer_tokens.pop(conversation_id, None)
-                record_rotation('handed_off')
-                continue
-            record_rotation('seal_retry')
-            backoff = min(pending.attempts, ROTATION_SEAL_ATTEMPTS - 1)
-            pending.due = self.clock() + timedelta(seconds=ROTATION_SEAL_BACKOFF_SECONDS * 2 ** (backoff - 1))
+        await seal_rotated(
+            self,
+            final=final,
+            record_outcome=record_rotation,
+            attempts_limit=ROTATION_SEAL_ATTEMPTS,
+            backoff_seconds=ROTATION_SEAL_BACKOFF_SECONDS,
+            vad_rotations=VAD_ROTATIONS,
+        )
 
     async def drain_rotations(self) -> None:
         """Teardown: one last seal attempt for every retired recording; the rest wait for stale recovery."""
+        if self._teardown_empty_rotations:
+            for conversation_id, pending in self._teardown_empty_rotations.items():
+                self._unsealed_rotations.setdefault(conversation_id, pending)
+            self._teardown_empty_rotations.clear()
         if self._unsealed_rotations:
             await self._seal_rotated(final=True)
 

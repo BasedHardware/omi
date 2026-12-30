@@ -537,17 +537,14 @@ base/head for a compare. "On Home" means the server's Home routes returned the c
 own client-side filtering is not modelled.
 
 **CI.** The advisory job "Pipeline Lab Scenarios" (`.github/workflows/backend-hermetic-e2e.yml`) runs every
-committed scenario with `--jobs 4 --repeat 2 --stt replay` on merge-queue, nightly reusable, scheduled and
-manual runs; it skips pull requests and main pushes because it is not part of the merge gate. PR #27100
-separately removes the workflow-level main-push trigger. The job writes the summary to the job page and
+committed scenario with `--jobs 4 --repeat 2 --stt replay` on nightly reusable, scheduled and
+manual runs. It skips pull requests, main pushes and the merge queue. The job writes the summary to the job page and
 uploads the run directory (artifact `pipeline-lab-scenarios`):
 download it and run `view` on it. It fails closed: it skips the scenarios only when the hermetic scope job
 succeeded and answered exactly "no backend change" (the job then says "not run", with a notice); a failed or
 unknown scope runs the full suite with a warning; and a run passes only when `scenario summary DIR
 --require-committed --repeat 2` finds every `scenario/scenarios/*.json` in the verdict, run twice, with its
-checks evaluated (exit 1 otherwise), so a run that executed nothing cannot be green. Measured 2026-11-26 on the lab host with the job's arguments: the 15 committed scenarios ran in 83 s,
-the two speaker scenarios 7 to 9 s each, replay only, no torch (an earlier measurement of the 13 before them:
-about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.yaml` budgets the job at a 5-minute p50.
+checks evaluated (exit 1 otherwise), so a run that executed nothing cannot be green. `.github/ci-budget.yaml` budgets an 18-minute median for the job.
 
 **Committed scenarios** (`scenario/scenarios/`), each with a budget from its measured counts:
 

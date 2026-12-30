@@ -2,7 +2,7 @@
 # Render with envsubst; lane 2 (or the captain) applies it in the staging namespace:
 #   IMAGE=us-central1-docker.pkg.dev/based-hardware-dev/staging/batch-pipeline-worker@sha256:...  \
 #   NAMESPACE=staging NODEPOOL=<staging L4 pool> HF_SECRET=<staging secret holding HUGGINGFACE_TOKEN> \
-#   RUN=short-speech|flight|baseline \
+#   RUN=short-speech|baseline \
 #   envsubst '${IMAGE} ${NAMESPACE} ${NODEPOOL} ${HF_SECRET} ${RUN}' < paired-run-job.yaml | kubectl --context <ctx> apply -f -
 # (name the variables: the script below uses its own $vars)
 # Scripts come from a ConfigMap built from the lane branch (the batch image copies only
@@ -71,12 +71,6 @@ spec:
                     set -- "$@" --pair /corpus/built/units/$id.wav:/corpus/built/$id.rttm
                   done
                   python testing/quality_corpus/paired_short_speech.py "$@" --output /receipts/short-speech.json || gate=$?
-                  ;;
-                flight)
-                  python testing/quality_corpus/paired_flight_batching.py run \
-                    --audio /corpus/built/units/ami-ES2004a.wav /corpus/built/units/ami-IS1009a.wav \
-                            /corpus/built/units/ami-TS3003a.wav /corpus/built/units/ami-EN2002a.wav \
-                    --output /receipts/flight-paired.json || gate=$?
                   ;;
                 baseline)
                   python testing/quality_corpus/corpus.py baseline --units /corpus/built --out /receipts/baseline-batch

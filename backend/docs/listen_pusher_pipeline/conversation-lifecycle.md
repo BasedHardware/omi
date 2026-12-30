@@ -1258,6 +1258,6 @@ exceeds spare Firestore writes, only the open capture emits a fact; closed windo
 keep ordinary notes and batch observations, and the shadow never splits a commit.
 Stop prod producers first on rollback, then the drain; erasure stays enabled.
 
-Reads, DSAR exports and gated erasure cover `session-held/owners/{owner_hash}/{chunk_key}/audio` even with the shadow off; keep this read-only image for rollback before enabling held copies.
+Keep the reader running while producers are enabled; reads, DSAR exports and gated erasure cover `session-held/owners/{owner_hash}/{chunk_key}/audio` even with shadow off (keep this read-only image for rollback before held copies).
 
 [Activity and retry settings](changes/2026-12-30-recording-activity.md)
