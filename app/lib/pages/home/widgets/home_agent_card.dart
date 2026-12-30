@@ -101,11 +101,11 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
       _eligibilityTimer = Timer(wait, () => setState(() {}));
       return widget.choose?.call(null) ?? widget.fallback;
     }
-    return FutureBuilder<bool>(
-      future: gate.nothingConnected(),
+    return FutureBuilder<bool?>(
+      future: gate.anyConnected(),
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) return widget.fallback;
-        final agent = snapshot.data == true && !gate.isDone
+        final agent = snapshot.data == false && !gate.isDone
             ? _AgentCard(
                 onOpen: _open,
                 onDismiss: _dismiss,

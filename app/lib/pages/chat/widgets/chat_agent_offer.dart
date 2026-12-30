@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/chat/widgets/chat_composer_parts.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/chat_block_chrome.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
@@ -54,10 +55,12 @@ class _ChatAgentChipState extends State<ChatAgentChip> {
         onPressed: _open,
       );
     }
-    return FutureBuilder<bool>(
-      future: gate.nothingConnected(),
+    return FutureBuilder<bool?>(
+      // Another account starts from "unknown", never from the last one's answer.
+      key: ValueKey(SharedPreferencesUtil().uid),
+      future: gate.anyConnected(),
       builder: (context, snapshot) {
-        if (snapshot.data == true && !gate.usesNoAi) {
+        if (snapshot.data == false && !gate.usesNoAi) {
           final named = gate.namedAgent;
           return ChatComposerChip(
             key: const ValueKey('chat_connect_ai_chip'),
@@ -66,7 +69,7 @@ class _ChatAgentChipState extends State<ChatAgentChip> {
             onPressed: () => _open(start: named),
           );
         }
-        if (snapshot.data == false && gate.foundConnection && pendantPressAsks()) {
+        if (snapshot.data == true && pendantPressAsks()) {
           return ChatComposerChip(
             key: const ValueKey('chat_pendant_button_chip'),
             leading: Icon(Icons.touch_app_outlined, size: 18, color: OmiColors.textSecondary),

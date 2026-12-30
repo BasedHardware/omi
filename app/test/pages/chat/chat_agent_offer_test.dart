@@ -1,5 +1,7 @@
 // What chat says about a connected agent: the chip in the composer and the offer under an answer.
 // Images: --dart-define=OMI_RENDER_OUTPUT=<dir>.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -23,6 +25,7 @@ import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
+import 'package:omi/services/agent_connect/pendant_press.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 import '../../helpers/render_shells.dart';
@@ -221,6 +224,28 @@ void main() {
     await pumpChat(tester, _Chat(), connected: () async => true);
     expect(text('Pendant Button'), findsOneWidget);
     await close(tester);
+  });
+
+  testWidgets('a connection of the account that just left is not shown for the next one', (tester) async {
+    await pairPendant();
+    final pendant = SharedPreferencesUtil().accountSavedDevice;
+    final first = Completer<bool>();
+    var checks = 0;
+    await pumpChat(tester, _Chat(), connected: () => ++checks == 1 ? first.future : throw Exception('offline'));
+    SharedPreferencesUtil().uid = 'u2';
+    await SharedPreferencesUtil().btDeviceSet(pendant);
+    first.complete(true);
+    await settleRenderFrames(tester);
+    Future<void> expectNoChip() async {
+      expect(pendantPressAsks(), isTrue);
+      expect(find.byType(ChatComposerChip), findsNothing);
+      expect(SharedPreferencesUtil().getBool(AgentCardGate.connectedKey('u2')), isFalse);
+      await close(tester);
+    }
+
+    await expectNoChip();
+    await pumpChat(tester, _Chat(), connected: () async => throw Exception('offline'));
+    await expectNoChip();
   });
 
   testWidgets('offline, or without AI tools, the chip says nothing', (tester) async {

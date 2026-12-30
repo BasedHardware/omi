@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
+import 'package:omi/services/auth/signed_in_account.dart';
 import 'package:omi/utils/logger.dart';
 
 /// The answers to onboarding's "Which AI do you use?". Stored by [name].
@@ -41,7 +42,7 @@ class AgentCardGate {
 
   /// One connection check per account per app session (or until [refresh]), shared by every
   /// rebuild. Keyed by uid so a later sign-in on the same device never reuses another account's answer.
-  Future<bool>? _connectionCheck;
+  Future<bool?>? _connectionCheck;
   String? _checkedUid;
 
   /// Days after which a dismissed card may come back, from the card's rule. Null keeps a dismissal final.
@@ -86,9 +87,6 @@ class AgentCardGate {
     return tools.contains(AiTool.claude) ? HostedAgent.claude : null;
   }
 
-  /// Whether a connection was found on this phone. Unlike a failed check, this is a sure answer.
-  bool get foundConnection => SharedPreferencesUtil().getBool(connectedKey(_uid));
-
   /// Dismissed, connected, or no AI tools: never offer the card again to this account on this device.
   bool get isDone {
     final uid = _uid;
@@ -104,29 +102,29 @@ class AgentCardGate {
     SharedPreferencesUtil().saveInt(dismissedAtKey(uid), _now().millisecondsSinceEpoch);
   }
 
-  void _markConnected() {
-    final uid = _uid;
-    if (uid.isNotEmpty) SharedPreferencesUtil().saveBool(connectedKey(uid), true);
-  }
-
   /// Whether nothing is connected yet, so the card may show. A failed check answers no for this
   /// session; the next app launch checks again.
-  Future<bool> nothingConnected() {
+  Future<bool> nothingConnected() async => await anyConnected() == false;
+
+  /// Whether the signed-in account has a connection. The same future until the next check, so a rebuild can wait on it.
+  /// Null when Omi could not find out, or when another account signed in meanwhile: requests are signed for whoever
+  /// is signed in, so that answer belongs to neither.
+  Future<bool?> anyConnected() {
     final uid = _uid;
     if (_checkedUid != uid) {
       _checkedUid = uid;
       _connectionCheck = null;
     }
     return _connectionCheck ??= () async {
+      final account = SignedInAccount();
       try {
-        if (await _hasAnyConnection()) {
-          _markConnected();
-          return false;
-        }
-        return true;
+        final found = await _hasAnyConnection();
+        if (!account.isCurrent) return null;
+        if (found && uid.isNotEmpty) SharedPreferencesUtil().saveBool(connectedKey(uid), true);
+        return found;
       } catch (e) {
         Logger.debug('AgentCardGate check failed: $e');
-        return false;
+        return null;
       }
     }();
   }

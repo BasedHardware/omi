@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -109,6 +111,23 @@ void main() {
     connected = false;
     expect(await gate.nothingConnected(), isTrue);
     expect(calls, 2);
+  });
+
+  test('an answer that comes after another account signed in belongs to neither', () async {
+    final first = Completer<bool>();
+    var offline = false;
+    final gate = AgentCardGate(hasAnyConnection: () => offline ? throw Exception('offline') : first.future);
+    final left = gate.anyConnected();
+    SharedPreferencesUtil().uid = 'u2';
+    offline = true;
+    first.complete(true);
+    expect(await left, isNull);
+    expect(await gate.anyConnected(), isNull);
+    expect(SharedPreferencesUtil().getBool(AgentCardGate.connectedKey('u1')), isFalse);
+    expect(SharedPreferencesUtil().getBool(AgentCardGate.connectedKey('u2')), isFalse);
+    // After a relaunch too.
+    expect(await AgentCardGate(hasAnyConnection: () async => throw Exception('offline')).anyConnected(), isNull);
+    expect(gate.isDone, isFalse);
   });
 
   test('a failed check hides it for the session without retiring it', () async {
