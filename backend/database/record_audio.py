@@ -122,6 +122,7 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
         custody.observe(custody.SEALS)
     return result
 
+
 def set_record_upload_pending(
     uid: str,
     conversation_id: str,

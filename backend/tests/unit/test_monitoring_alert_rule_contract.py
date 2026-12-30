@@ -1473,9 +1473,7 @@ def _declared_backend_metric_names() -> set[str]:
             registry = CollectorRegistry()
             PhaseMetrics(prefix, ['state'], registry=registry)
             names.update(metric.name for metric in registry.collect())
-        if path in (
-            REPO / 'backend/utils/executors.py',
-        ):
+        if path in (REPO / 'backend/utils/executors.py',):
             # These helpers construct/reuse registered Gauge objects with fixed names.
             names |= set(re.findall(r"_gauge\(\s*['\"]([a-zA-Z0-9_:]+)['\"]", path.read_text(encoding='utf-8')))
     # The standalone probe emits text exposition directly. Read a real

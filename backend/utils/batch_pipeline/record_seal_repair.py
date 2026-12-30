@@ -32,7 +32,6 @@ from utils.batch_pipeline.record_seal_reasons import proof_reason, proof_diagnos
 from utils.other.storage import list_audio_chunks
 from utils.batch_pipeline import record_seal_profile
 
-
 ROW_FIELDS = (
     'record_lane_owner',
     'record_upload_failed',

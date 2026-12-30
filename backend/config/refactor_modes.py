@@ -249,8 +249,6 @@ def batch_input_expiring_enabled() -> bool:
     return default_on('BATCH_INPUT_EXPIRING_ENABLED')
 
 
-
-
 def uid_digest(uid: str) -> str:
     return hashlib.sha256(uid.encode()).hexdigest()
 
