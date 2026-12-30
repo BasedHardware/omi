@@ -1015,7 +1015,8 @@ def admit_text(uid: str, cid: str, row: dict[str, Any]) -> CardRead:
     card = read_card(uid, cid, row, owner=True, for_notes=True)
     if card.holds_deleted and not card.releasing:
         raise ProcessingPersistenceFenced(PIECE_DELETED)
-    if card.holds_deleted or card.view is None:
+    # A card without lines (photos only) has no view: there is no text to admit.
+    if card.holds_deleted or card.view is None and row.get('transcript_segments'):
         raise CardUnreadable
     return card
 
