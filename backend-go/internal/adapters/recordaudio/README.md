@@ -19,3 +19,11 @@ count divided by 32,000. Keep object paths out of logs and admission responses.
 rewrite. `TestWalkRecordMiddle` covers mixed encrypted and plain sources and a
 failed middle download or decode. In workerd, `TestRecordBurst` and
 `TestRecordDeadlineAndGeneration` exercise shared slots and refusal before publication.
+
+Wire contract (`go_session.py` <-> `workerd` `admitSource`): Prepare returns a
+required 64-hex `source_digest` bound to `Summary` and checks `inventory_digest`
+against Python's discovered fragments; Commit re-sends `source_digest` and verifies
+it matches the second read. Only explicit `503` refusals with `reason` in
+`{record_busy, record_timeout}` prove refusal preceded publication and authorize
+immediate Python fallback; post-stage errors or lost replies remain ambiguous and
+stay fenced on Go's handle.

@@ -74,7 +74,7 @@ func sourceRequest(ctx context.Context, edge sessionHTTP, wire sessionAdmissionW
 func testSourceWire() sessionAdmissionWire {
 	summary := recordaudio.Summary{Pieces: []recordaudio.Piece{{Bucket: "b", Path: "p", Generation: 1, Metageneration: 1}}}
 	src := &recordSource{Prepare: true, Revision: 1, Tail: recordaudio.Tail{Inventory: summary.InventoryDigest(), Current: recordCapture + 6}, Meta: session.Metadata{EngineEpoch: 1, Fresh: true, ConversationID: "recording", Language: "multi"}}
-	return sessionAdmissionWire{Version: 1, Lane: "fresh", sessionRecordWire: sessionRecordWire{Source: src, Kind: session.NativeRecord}}
+	return sessionAdmissionWire{Version: 1, Lane: "fresh", Source: src, Kind: session.NativeRecord}
 }
 
 func TestRecordBurst(t *testing.T) {

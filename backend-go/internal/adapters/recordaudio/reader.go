@@ -13,16 +13,18 @@ type Walk func(context.Context, string, string, func(string, string, int64, int6
 
 // Piece identifies a selected source fragment. A pack may supply several fragments.
 type Piece struct {
-	Bucket, Path               string
-	Generation, Metageneration int64
+	Bucket         string `json:"Bucket"`
+	Path           string `json:"Path"`
+	Generation     int64  `json:"Generation"`
+	Metageneration int64  `json:"Metageneration"`
 }
 
 // Summary is for offline comparison only. Never log object names or return them to the edge.
 type Summary struct {
-	Pieces          []Piece
-	PCMBytes        int64
-	DurationSeconds float64
-	PCMSHA256       string
+	Pieces          []Piece `json:"Pieces"`
+	PCMBytes        int64   `json:"PCMBytes"`
+	DurationSeconds float64 `json:"DurationSeconds"`
+	PCMSHA256       string  `json:"PCMSHA256"`
 }
 
 // InventoryDigest matches Python discovery before any ownership claim.
@@ -30,7 +32,7 @@ type Summary struct {
 func (s Summary) InventoryDigest() string {
 	h := sha256.New()
 	for _, p := range s.Pieces {
-		fmt.Fprintf(h, "%s\x00%s\x00%d\x00", p.Bucket, p.Path, p.Generation)
+		h.Write(fmt.Appendf(nil, "%s\x00%s\x00%d\x00", p.Bucket, p.Path, p.Generation))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

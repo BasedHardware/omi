@@ -132,16 +132,7 @@ func (s sessionHTTP) admitSource(w http.ResponseWriter, r *http.Request, p sessi
 		return
 	}
 	if src.Prepare {
-		m, err := s.readRecord(ctx, p, *src, nil)
-		if ctx.Err() != nil {
-			s.refuseSource(w, r, "record_timeout")
-			return
-		}
-		if err != nil || !rules.CompleteRecord(m.Ranges, src.Revision, len(m.Keys)) {
-			batchComputeError(w, http.StatusServiceUnavailable)
-			return
-		}
-		writeBatchCompute(w, http.StatusOK, m)
+		s.prepareSource(ctx, w, r, p, *src)
 		return
 	}
 	d, status, _ := wire.uploadDetails(true)
@@ -172,6 +163,19 @@ func (s sessionHTTP) admitSource(w http.ResponseWriter, r *http.Request, p sessi
 
 // Only refusals proven to precede publication can release Python's claim.
 var errRecordTimeout = errors.New("record read timed out before admission")
+
+func (s sessionHTTP) prepareSource(ctx context.Context, w http.ResponseWriter, r *http.Request, p sessionOwnerProof, src recordSource) {
+	m, err := s.readRecord(ctx, p, src, nil)
+	if ctx.Err() != nil {
+		s.refuseSource(w, r, "record_timeout")
+		return
+	}
+	if err != nil || !rules.CompleteRecord(m.Ranges, src.Revision, len(m.Keys)) {
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
+	writeBatchCompute(w, http.StatusOK, m)
+}
 
 func (s sessionHTTP) refuseSource(w http.ResponseWriter, r *http.Request, reason string) {
 	if s.observeIntake != nil {
