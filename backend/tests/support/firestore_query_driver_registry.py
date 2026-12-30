@@ -515,6 +515,13 @@ def _range_page(client, combo, trial):
 
 _add(
     DriverEntry(
+        'utils.conversations.recording_intervals.probe',
+        base={'uid': UID, 'timeout': 2.0, 'client': CLIENT},
+        domains={'field': ['deleted_spans', 'send_blocked_spans']},
+    )
+)
+_add(
+    DriverEntry(
         'utils.conversations.recording_intervals.evidence',
         base={
             'uid': UID,
@@ -526,6 +533,7 @@ _add(
             'cards': (False, 'Input selection only, same queries for recording references'),
             'versions': (None, 'Builder records the selected query bounds and interval state'),
             'transaction': (None, 'Commit repeats the range queries or their bounded fallback'),
+            'prefetched': (None, 'Reuses the same bounded cut probes when available'),
         },
         setup=_range_page,
     )

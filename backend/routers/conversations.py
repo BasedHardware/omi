@@ -2008,12 +2008,29 @@ def get_conversations(
     run_read = trace.worker(read_page, 'read') if trace is not None else read_page
 
     compact_marker_prefix = False
+    prefetched = {}
+    pending = {}
     try:
-        raw, page_result, show_held = (
-            _within_list_page_deadline(run_read, read_deadline, executor=conversation_list_executor)
-            if wall_budget
-            else run_read()
-        )
+        try:
+            # Discarded-inclusive reads can be live-only and never need copy probes.
+            if budget is not None and not include_discarded and status_filter != ['in_progress']:
+                timeout = min(2.0, budget.rpc_timeout())
+                for field in media_disclosure.copies.PROBE_FIELDS:
+                    pending[field] = db_executor.submit(media_disclosure.copies.probe, uid, field, timeout)
+                pending['markers'] = db_executor.submit(media_disclosure.has_markers, uid, timeout_limit=timeout)
+            raw, page_result, show_held = (
+                _within_list_page_deadline(run_read, read_deadline, executor=conversation_list_executor)
+                if wall_budget
+                else run_read()
+            )
+            if pending:
+                wait(tuple(pending.values()), timeout=min(2.0, budget.remaining_seconds))
+                for key, future in pending.items():
+                    if future.done() and not future.cancelled() and future.exception() is None:
+                        prefetched[key] = future.result()
+        finally:
+            for future in pending.values():
+                future.cancel()
         scanned = prepared.copy()
         # The production reader publishes every accepted row. An empty scan
         # may still advance over hidden rows, represented by page_result.
@@ -2115,6 +2132,7 @@ def get_conversations(
                 uid, ids, include_discarded, read_budget=budget
             ),
             capture=status_filter == ['in_progress'],
+            prefetched=prefetched,
         )
         for stored in rows:
             check_finish_deadline()
