@@ -26,6 +26,10 @@ def _get_opuslib() -> Any:
     return opuslib
 
 
+def opus_decoder(sample_rate: int, channels: int) -> Any:
+    return _get_opuslib().Decoder(sample_rate, channels)
+
+
 def opus_packet_samples(packet: bytes, sample_rate: int) -> int:
     """Count samples from RFC 6716 TOC/framing bytes; no native decoder needed.
 

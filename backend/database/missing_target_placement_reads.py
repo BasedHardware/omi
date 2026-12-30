@@ -92,7 +92,9 @@ def row(client: Any, uid: str, conversation_id: str) -> dict | None:
     return dict(found.to_dict() or {}, id=conversation_id) if found.exists else None
 
 
-def rows_touching(client: Any, uid: str, start: datetime, end: datetime) -> list[dict] | None:
+def rows_touching(
+    client: Any, uid: str, start: datetime, end: datetime, *, transaction: Any = None
+) -> list[dict] | None:
     """The owner's conversations whose span meets ``[start, end]``; the sync live-overlap query shape."""
     query = (
         client.collection('users')
@@ -104,7 +106,8 @@ def rows_touching(client: Any, uid: str, start: datetime, end: datetime) -> list
         .select(ROW_FIELDS)
         .limit(ROW_PAGE)
     )
-    rows = [dict(doc.to_dict() or {}, id=doc.id) for doc in query.stream()]
+    documents = query.stream(transaction=transaction) if transaction is not None else query.stream()
+    rows = [dict(doc.to_dict() or {}, id=doc.id) for doc in documents]
     return None if len(rows) >= ROW_PAGE else rows
 
 

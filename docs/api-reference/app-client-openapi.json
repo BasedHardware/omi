@@ -39578,6 +39578,24 @@
             "title": "Lane",
             "type": "string"
           },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "original_stored",
+                    "silent"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
           "poll_after_ms": {
             "anyOf": [
               {
