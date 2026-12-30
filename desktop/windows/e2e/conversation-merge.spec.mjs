@@ -10,6 +10,13 @@ import { _electron as electron } from 'playwright'
 
 const root = path.resolve(import.meta.dirname, '..')
 const shots = path.join(root, 'merge-evidence')
+const json = (route, value) =>
+  route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    headers: { 'access-control-allow-origin': '*' },
+    json: value
+  })
 const title = (n) => 'Meeting ' + n
 const makeRow = (n) => ({
   id: 'c' + n,
@@ -105,12 +112,11 @@ for (const scenario of ['remote-delete', 'older-rollback', 'late-response']) {
       ) {
         return route.continue()
       }
-      const json = (value) => route.fulfill({ json: value })
-      if (pathname === '/v1/folders') return json([])
+      if (pathname === '/v1/folders') return json(route, [])
       if (pathname === '/v1/conversations/merge' && request.method() === 'POST') {
         assert.deepEqual(request.postDataJSON().conversation_ids.sort(), [...ids].sort())
         admitted = true
-        return json({
+        return json(route, {
           job_id: 'job-1',
           status: 'merging',
           merged_conversation_id: 'target',
@@ -124,7 +130,7 @@ for (const scenario of ['remote-delete', 'older-rollback', 'late-response']) {
         rows = failed
           ? originals.slice(1)
           : originals.flatMap((r) => (r.id === ids[1] ? [target] : r.id === ids[0] ? [] : [r]))
-        return json({
+        return json(route, {
           job_id: 'job-1',
           state: failed ? 'dead_letter' : 'completed',
           terminal: true,
@@ -143,11 +149,17 @@ for (const scenario of ['remote-delete', 'older-rollback', 'late-response']) {
           stale.resolve()
           return
         }
-        return json(answer)
+        return json(route, answer)
       }
       return route.abort()
     })
     page = await mainPage(app)
+    // Electron's live API header hooks turn Playwright fixture responses into
+    // status 0 in XHR. Let the fixtures own the headers in this throwaway session.
+    await app.evaluate(({ session }) => {
+      session.defaultSession.webRequest.onHeadersReceived(null)
+      session.defaultSession.webRequest.onBeforeSendHeaders(null)
+    })
     page.on('pageerror', (error) => console.error('Renderer error', error.message))
     page.setDefaultTimeout(15000)
     await page.locator('#root > *').first().waitFor({ state: 'attached' })
@@ -197,7 +209,11 @@ for (const scenario of ['remote-delete', 'older-rollback', 'late-response']) {
         await shot('completed', text('Combined meeting'))
         const before = olderReads
         rows = originals
-        await button('All').click()
+        // The type selector has a second All button. Refresh the folder strip.
+        await button('Starred')
+          .locator('..')
+          .getByRole('button', { name: 'All', exact: true })
+          .click()
         await text(title(n)).waitFor()
         await text(title(n + 1)).waitFor()
         assert.ok(olderReads > before)
@@ -208,7 +224,7 @@ for (const scenario of ['remote-delete', 'older-rollback', 'late-response']) {
           'requestfinished',
           (req) => req === delayedRoute.request()
         )
-        await delayedRoute.fulfill({ json: originals })
+        await json(delayedRoute, originals)
         await finished
         await page.evaluate(
           () =>
