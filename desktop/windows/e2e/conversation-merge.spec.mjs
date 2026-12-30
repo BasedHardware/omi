@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { _electron as electron } from 'playwright'
 
 const root = path.resolve(import.meta.dirname, '..')
@@ -18,15 +19,44 @@ const makeRow = (n) => ({
   structured: { title: title(n), overview: 'Merge test fixture' }
 })
 
+// Overlay windows can still be at about:blank when Playwright sees them.
+// Match the actual BrowserWindow exposed by the main process under OMI_E2E.
+async function mainPage(app) {
+  const deadline = Date.now() + 15000
+  while (Date.now() < deadline) {
+    const id = await app.evaluate(() => globalThis.__omiE2E?.mainWindowId)
+    if (id) {
+      for (const page of app.windows()) {
+        const win = await app.browserWindow(page)
+        const matches = await win.evaluate((w, expected) => w?.id === expected, id)
+        await win.dispose()
+        if (matches) {
+          console.log('Selected main window', id, page.url())
+          return page
+        }
+      }
+    }
+    await delay(100)
+  }
+  throw new Error(
+    'No main window among ' +
+      app
+        .windows()
+        .map((page) => page.url())
+        .join(', ')
+  )
+}
+
 for (const scenario of ['remote-delete', 'older-rollback', 'late-response']) {
   test(scenario, { timeout: 90000 }, async (t) => {
+    console.log('Starting', scenario, process.platform)
     const profile = mkdtempSync(path.join(tmpdir(), 'omi-merge-'))
     mkdirSync(shots, { recursive: true })
     const app = await electron.launch({
       args: [
         path.join(root, 'out/main/index.js'),
         '--user-data-dir=' + profile,
-        '--host-resolver-rules=MAP * ~NOTFOUND'
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost'
       ],
       env: {
         ...process.env,
@@ -36,7 +66,15 @@ for (const scenario of ['remote-delete', 'older-rollback', 'late-response']) {
         OMI_SKIP_TUNNEL: '1'
       }
     })
+    let page
+    let passed = false
     t.after(async () => {
+      if (!passed && page && !page.isClosed()) {
+        console.log('Failed at', page.url(), { admitted, terminal, olderReads })
+        await page
+          .screenshot({ path: path.join(shots, scenario + '-failure.png'), timeout: 3000 })
+          .catch(() => {})
+      }
       await app.close()
       rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
     })
@@ -54,11 +92,19 @@ for (const scenario of ['remote-delete', 'older-rollback', 'late-response']) {
     let olderReads = 0
     const stale = Promise.withResolvers()
     const allowTerminal = Promise.withResolvers()
-    // Block all other HTTP traffic, including unmatched API endpoints. DNS is
-    // disabled at launch so even startup requests cannot reach the live API.
+    // The packaged renderer serves index.html and its bundles over localhost.
+    // Allow that server while keeping even loopback /v1 requests under fixture control.
     await app.context().route(/^https?:/, async (route) => {
       const request = route.request()
-      const { pathname, searchParams } = new URL(request.url())
+      const { protocol, hostname, pathname, searchParams } = new URL(request.url())
+      if (
+        protocol === 'http:' &&
+        hostname === 'localhost' &&
+        request.method() === 'GET' &&
+        !pathname.startsWith('/v1/')
+      ) {
+        return route.continue()
+      }
       const json = (value) => route.fulfill({ json: value })
       if (pathname === '/v1/folders') return json([])
       if (pathname === '/v1/conversations/merge' && request.method() === 'POST') {
@@ -101,10 +147,11 @@ for (const scenario of ['remote-delete', 'older-rollback', 'late-response']) {
       }
       return route.abort()
     })
-    const main = (w) => !/#\/(bar|insight|notch)/.test(w.url())
-    const page = app.windows().find(main) ?? (await app.waitForEvent('window', main))
+    page = await mainPage(app)
+    page.on('pageerror', (error) => console.error('Renderer error', error.message))
     page.setDefaultTimeout(15000)
     await page.locator('#root > *').first().waitFor({ state: 'attached' })
+    console.log('Renderer mounted', page.url())
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.evaluate(() => {
       localStorage.setItem('omi.lastSignedInUid', 'e2e-user')
@@ -173,6 +220,7 @@ for (const scenario of ['remote-delete', 'older-rollback', 'late-response']) {
       }
     }
     assert.ok(admitted && terminal)
+    passed = true
     console.log(scenario, process.platform, { olderReads, terminal })
   })
 }
