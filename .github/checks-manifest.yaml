@@ -1438,6 +1438,11 @@ checks:
     triggers: ["backend/**/*.py", "backend/scripts/check_datetime_sort_sentinel_ratchet.py"]
     lanes: ["local", "ci"]
     reason: "#9571/#9600 reject naive datetime min/max fallbacks in backend sort keys"
+  - id: backend-source-reading-test-cap
+    command: ["python3", "backend/scripts/check_source_reading_tests.py", "--base", "{base}"]
+    triggers: ["backend/tests/unit/**/*.py", "backend/scripts/check_source_reading_tests.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "814 backend unit test files read source text; such a test passes on matching words, not behavior, so the count may only fall"
   - id: backend-websocket-receive-timeout
     command: ["python3", "backend/scripts/check_websocket_receive_timeout.py"]
     triggers: ["backend/routers/**/*.py", "backend/scripts/check_websocket_receive_timeout.py"]
