@@ -2013,7 +2013,13 @@ def get_conversations(
     try:
         try:
             # Discarded-inclusive reads can be live-only and never need copy probes.
-            if budget is not None and not include_discarded and status_filter != ['in_progress']:
+            # Reserve the page and its markers before speculating on two 65-row probes and one marker.
+            if (
+                budget is not None
+                and budget.remaining_documents >= 2 * limit + 131
+                and not include_discarded
+                and status_filter != ['in_progress']
+            ):
                 timeout = min(2.0, budget.rpc_timeout())
                 for field in media_disclosure.copies.PROBE_FIELDS:
                     pending[field] = db_executor.submit(media_disclosure.copies.probe, uid, field, timeout)
