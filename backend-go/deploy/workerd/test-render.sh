@@ -10,9 +10,13 @@ render() {
 }
 
 disabled="$(render --set migration.enabled=false)"
-for manifest in "$disabled" "$(helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-string "image.digest=$digest")"; do
+dev_manifest="$(helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-string "image.digest=$digest")"
+[[ "$disabled" == *'{name: GO_RECORDING_SHADOW, value: "true"}'* ]] ||
+  { echo 'prod workerd must enable GO_RECORDING_SHADOW reader before producers' >&2; exit 1; }
+[[ "$dev_manifest" == *'{name: GO_RECORDING_SHADOW, value: "false"}'* ]] ||
+  { echo 'dev workerd must keep GO_RECORDING_SHADOW disabled by default' >&2; exit 1; }
+for manifest in "$disabled" "$dev_manifest"; do
   [[ "$manifest" == *'{name: GO_ALLOWANCE_COLDLINE_COPY_ENABLED, value: "false"}'* ]]
-  [[ "$manifest" == *'{name: GO_RECORDING_SHADOW, value: "false"}'* ]]
   [[ "$manifest" != *CONVERSATIONS_V3_AUDIO_PURGE_PAUSED* ]]
 done
 enabled="$(render --set migration.enabled=true)"
@@ -20,7 +24,7 @@ for setting in 'replicas: 2' 'minReadySeconds: 60' 'maxSurge: 1' 'maxUnavailable
   grep -Eq "^[[:space:]]+$setting$" <<< "$disabled" ||
     { echo "unexpected prod rollout setting, expected $setting" >&2; exit 1; }
 done
-for flag in GO_RECORDING_SHADOW GO_RECORDING_STATE_READS GO_OWNER_RETRY; do
+for flag in GO_RECORDING_STATE_READS GO_OWNER_RETRY; do
   [[ "$disabled" == *"{name: $flag, value: \"false\"}"* ]] ||
     { echo "expected $flag to default off" >&2; exit 1; }
 done

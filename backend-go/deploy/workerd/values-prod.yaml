@@ -3,7 +3,7 @@ GO_OWNER_RETRY: "false"
 GO_OWNER_RETRY_DAILY_HOURS: "1"
 GO_ALLOWANCE_COLDLINE_COPY_ENABLED: "false"
 GO_RECORD_SEAL: "false"
-GO_RECORDING_SHADOW: "false"
+GO_RECORDING_SHADOW: "true"
 environment: prod
 # SCA-6184 cutover: the finalization docstore database. Rollback: "" ((default) nam5).
 firestoreDatabaseId: "omi-uc1"
