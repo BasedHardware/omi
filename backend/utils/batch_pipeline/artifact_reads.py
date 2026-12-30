@@ -3,9 +3,10 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-import os
 import threading
 import time
+
+from config.sync_status import status_read_deadline_seconds
 
 
 class ArtifactReadLimit(RuntimeError):
@@ -58,15 +59,9 @@ class ArtifactReadBudget:
 
 
 def make_status_read_budget(start: float | None) -> ArtifactReadBudget | None:
-    # ops_kill: 0 restores the SDK defaults. Keep configuration below the 30s GET cutoff.
-    try:
-        seconds = float(os.getenv('SYNC_STATUS_READ_DEADLINE_SECONDS', '8'))
-    except ValueError:
-        seconds = 8
+    seconds = status_read_deadline_seconds()
     if seconds == 0:
         return None
-    if not 0 < seconds < 30:
-        seconds = 8
     return ArtifactReadBudget((start if start is not None else time.monotonic()) + seconds, 0, 0)
 
 

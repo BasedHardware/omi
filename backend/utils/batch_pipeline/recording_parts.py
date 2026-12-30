@@ -7,8 +7,7 @@ import time
 
 from config.refactor_modes import default_on
 from database.recording_part_reads import COLLECTION, deletion_markers, due_reviews
-
-PREFIX = 'part_'
+from models.sync_job_status import RECORDING_PART_PREFIX as PREFIX
 
 
 def _job(client, uid, handle):

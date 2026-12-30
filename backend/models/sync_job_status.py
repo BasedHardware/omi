@@ -6,6 +6,9 @@ from pydantic import BaseModel, Field
 from utils.sync.lanes import SyncLane
 
 
+RECORDING_PART_PREFIX = 'part_'
+
+
 class FrameProcessingRange(BaseModel):
     capture_root: str
     clock_epoch: int

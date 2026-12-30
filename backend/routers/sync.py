@@ -61,7 +61,7 @@ from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
-from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics, recording_parts
+from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -72,6 +72,7 @@ from utils.batch_pipeline.intake import (
 )
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence, record_upload_outcome
 from models.sync_job_status import (
+    RECORDING_PART_PREFIX,
     SyncJobStartResponse,
     SyncJobStatusResponse,
     SyncCaptureManifestRequest,
@@ -2206,7 +2207,9 @@ def get_sync_job_status(
 
 def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str], *, budget=None):
     try:
-        if job_id.startswith(recording_parts.PREFIX):
+        if job_id.startswith(RECORDING_PART_PREFIX):
+            from utils.batch_pipeline import recording_parts
+
             receipt = recording_parts.status(uid, job_id)
             if receipt is None:
                 raise HTTPException(status_code=404, detail='Recording unavailable')
