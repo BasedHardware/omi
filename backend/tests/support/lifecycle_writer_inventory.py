@@ -3735,6 +3735,19 @@ FIELD_SITES = {
             ('archive_bucket', 'kind', 'original_cleanup_at', 'quota_bytes', 'reservation_id', 'state'),
         ),
     ],
+    # Recording-part custody jobs and their upload response, separate from conversation state.
+    'utils/batch_pipeline/recording_parts.py': [
+        ('cancel', 'state', "'cancelled'", ('review_at', 'state')),
+        (
+            'disposition',
+            'status',
+            "'processing'",
+            ('job_id', 'parts', 'poll_after_ms', 'reason_code', 'status', 'total_files', 'total_segments'),
+        ),
+        ('take', 'state', "'cancelled'", ('state',)),
+        ('take.checked', 'state', "'pending'", ('state',)),
+        ('take.checked', 'state', "'stored'", ('covered_ids', 'proof', 'state')),
+    ],
     'utils/batch_pipeline/retry_policy.py': [
         (
             'quarantine_job',

@@ -81,7 +81,7 @@ def test_expiry_rechecks_and_holds_uncovered():
 
 def test_missing_end_refuses():
     with pytest.raises(KeyError):
-        parts._window('deleted', dict(started_at=datetime.now(timezone.utc)))
+        parts.recording_window('deleted', dict(started_at=datetime.now(timezone.utc)))
 
 
 def test_only_long_uncovered_speech(monkeypatch):

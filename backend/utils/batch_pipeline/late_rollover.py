@@ -272,7 +272,7 @@ def _same_phone(row: dict, upload: Upload) -> bool:
     return row.get('source') == upload.source and row.get('client_device_id') == upload.device
 
 
-def _closed_live(row: dict) -> bool:
+def is_closed_live(row: dict) -> bool:
     return row.get('record_lane_owner') == OWNER and bool(row.get('record_audio_closed'))
 
 
@@ -317,7 +317,7 @@ def compare(upload: Upload, files: list[Span]) -> Found:
             same_recording = (row.get('external_data') or {}).get('recording_origin_id') == upload.sid and same_phone
             if key == upload.cid and not (
                 same_recording
-                and _closed_live(row)
+                and is_closed_live(row)
                 and row.get('private_cloud_sync_enabled') is True
                 and _belongs(row, low, high)
             ):
@@ -335,7 +335,7 @@ def compare(upload: Upload, files: list[Span]) -> Found:
                     ordinary.append(span)
                 continue
             if row.get('recording') and row.get('client_device_id') == upload.device:
-                recordings.append((*span, _closed_live(row)))
+                recordings.append((*span, is_closed_live(row)))
             if same_recording or ONE_IPHONE.fullmatch(upload.device) and same_phone and touches:
                 if row.get('record_lane_owner') == OWNER and not row.get('record_audio_closed') and touches:
                     raise Refused('unfinished')
@@ -799,8 +799,11 @@ async def accept_parts(store, uid, cid, sid, source, device, clock, content_id, 
                             raise Refused('too_large')
                         yield unit
 
+                job_id = receipt['job_id']
+                if not isinstance(job_id, str):
+                    raise Refused('invalid_job_id')
                 await admit(
-                    content_id=hashlib.sha256(receipt['job_id'].encode()).hexdigest(),
+                    content_id=hashlib.sha256(job_id.encode()).hexdigest(),
                     decode=decode,
                     routing_pin=pin,
                     v3_required=True,

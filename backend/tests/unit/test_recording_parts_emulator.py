@@ -90,7 +90,7 @@ def upload(tmp_path, monkeypatch):
 
 
 def test_journal_replay_and_conversation_delete(upload):
-    uid, user, bucket, post = upload
+    uid, _, bucket, post = upload
     receipt = post()
     assert post() == receipt == parts.status(uid, receipt['job_id'])
     assert len(list(bucket.list_blobs())) == 3
@@ -110,7 +110,7 @@ def test_silence(upload, sounds, stored):
 
 @pytest.mark.parametrize('case', ['off', 'write_off', 'deleted', 'missing_end', 'crash'])
 def test_refusal(upload, case, monkeypatch):
-    uid, user, bucket, post = upload
+    _, user, bucket, post = upload
     if case == 'off':
         user.update({'private_cloud_sync_enabled': False})
     elif case == 'write_off':

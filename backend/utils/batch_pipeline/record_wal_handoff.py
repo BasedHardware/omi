@@ -254,7 +254,7 @@ async def settle(*, store, uid, held, outcome, speech_seconds) -> bool:
 
 def recording_frames(uid, content_id, paths):
     """Keep original length headers. The PCM view is only for local speech detection."""
-    from utils.other.audio_opus import _get_opuslib
+    from utils.other.audio_opus import opus_decoder
 
     files = inspect_files(paths)
     if not files or len(files) != 1:
@@ -266,7 +266,7 @@ def recording_frames(uid, content_id, paths):
         raise ValueError('changed or unsupported WAL')
     if entry['codec'] not in ('opus', 'pcm16'):
         raise ValueError('unsupported codec')
-    decoder = _get_opuslib().Decoder(16000, 1) if entry['codec'] == 'opus' else None
+    decoder = opus_decoder(16000, 1) if entry['codec'] == 'opus' else None
     edges, offsets, decoded = [entry['capture_start']], [0], []
     samples = 0
     for packet in wal_packets(raw):

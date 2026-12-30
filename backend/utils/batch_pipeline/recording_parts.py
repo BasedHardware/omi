@@ -52,7 +52,7 @@ class _RecordingChanged(ValueError):
     """The planned conversation set can no longer authorize the staged audio."""
 
 
-def _window(cid, row):
+def recording_window(cid, row):
     if row.get('has_merged_sources'):
         raise _RecordingChanged('unknown deleted interval')
     start, end = row['started_at'].timestamp(), row['finished_at'].timestamp()
@@ -85,7 +85,7 @@ def _touching(client, tx, uid, start, end):
 def _authority(client, tx, uid, context):
     from database.batch_pipeline_privacy import read_batch_owner_snapshot
     from database.late_rollover_reads import DELETION_PAGE
-    from utils.batch_pipeline.late_rollover import RESTRICTED, _closed_live
+    from utils.batch_pipeline.late_rollover import RESTRICTED, is_closed_live
 
     ids = _touching(client, tx, uid, context['start'], context['end'])
     if not ids or len(ids) > 16 or ids != context.get('ids', ids):
@@ -110,7 +110,7 @@ def _authority(client, tx, uid, context):
     for cid in ids:
         row = snapshots['conversations'][cid]
         if (
-            not _closed_live(row)
+            not is_closed_live(row)
             or row.get('private_cloud_sync_enabled') is not True
             or row.get('source') != context['source']
             or row.get('client_device_id') != context['device']
@@ -124,11 +124,11 @@ def _authority(client, tx, uid, context):
             )
         ):
             raise _RecordingChanged('unproven conversation')
-        windows.append(_window(cid, row))
+        windows.append(recording_window(cid, row))
     if windows != context.get('windows', windows):
         raise _RecordingChanged('recording bounds changed')
     markers = deletion_markers(client, uid, datetime.fromtimestamp(context['start'], timezone.utc), tx)
-    deleted = [_window(doc.id, doc.to_dict()) for doc in markers]
+    deleted = [recording_window(doc.id, doc.to_dict()) for doc in markers]
     if len(deleted) >= DELETION_PAGE or any(
         d['id'] in ids or d['start'] < context['end'] and d['end'] > context['start'] for d in deleted
     ):
