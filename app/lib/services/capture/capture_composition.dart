@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:omi/utils/free_disk_space.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/capture/lead_agent_voice_capture.dart';
+import 'package:omi/services/phone_first/phone_return.dart';
 import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_upload_hold.dart';
@@ -332,6 +333,7 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     // periodic wake that arrives while a pass runs; the last file of a recording then waited for the watchdog.
     void wakeReady() => unawaited(coordinator.wake(WakeTrigger.mobileBatchReady));
     unawaited(SilenceArm.prune(directory));
+    unawaited(PhoneReturn.prune(directory));
     final hold = MobileBatchUploadHold(
       rememberArm: SilenceArm.remember,
       enabled: MobileBatchUploadHoldGate.enabled,

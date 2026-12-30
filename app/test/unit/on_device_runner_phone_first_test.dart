@@ -15,6 +15,7 @@ import 'package:omi/services/on_device/on_device_runner.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/experiments/phone_first_gate.dart';
+import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -138,6 +139,42 @@ void main() {
     final runner = runnerFor(sync, controller, []);
     await runner.run();
     expect(model.downloads, 0);
+    runner.dispose();
+    controller.dispose();
+  });
+
+  test('denied speech recognition: no header, and kept audio goes back to the cloud', () async {
+    recording('kept.bin');
+    final kept = phoneWal('kept.bin', start: 1700000100);
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [kept];
+    await sync.keepOnPhoneForAllowance([kept], sync.sessionGeneration);
+    var permission = LivePreviewPermission.authorized;
+    final controller = OnDeviceTranscriptionController(
+      model: FakeOnDeviceModel(null, 'sfspeech'),
+      power: FakePhonePowerSource(),
+      store: OnDeviceSettingsStore(),
+      readGate: () async => true,
+      readStorefrontGate: () async => false,
+      readPhoneFirstGate: () async => true,
+      speechPermission: () async => permission,
+    );
+    await controller.ensureLoaded();
+    expect(PhoneFirst.headers(), isNotEmpty);
+    final heard = <String>[];
+    final runner = runnerFor(sync, controller, heard);
+    await runner.run();
+    expect(kept.keptForAllowance, isTrue);
+
+    permission = LivePreviewPermission.blocked;
+    await runner.run(transcribeNow: true);
+    expect(PhoneFirst.headers(), isEmpty);
+    expect(kept.keptForAllowance, isFalse);
+    expect(kept.onDeviceOnly, isFalse);
+    expect(heard, isEmpty);
+
+    permission = LivePreviewPermission.authorized;
+    await runner.run();
+    expect(PhoneFirst.headers(), isNotEmpty);
     runner.dispose();
     controller.dispose();
   });

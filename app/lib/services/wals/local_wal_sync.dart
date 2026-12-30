@@ -117,6 +117,7 @@ import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/services/phone_first/phone_return.dart';
 
 part 'capture_committed_custody.dart';
 part 'on_device_prepared_upload.dart';

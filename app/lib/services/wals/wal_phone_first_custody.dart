@@ -14,6 +14,10 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   Future<void> keepOnPhoneForAllowance(List<Wal> wals, int generation) async {
     if (!_isCurrent(generation)) return;
     for (final wal in wals) {
+      await PhoneReturn.kept(wal.filePath, _now());
+    }
+    if (!_isCurrent(generation)) return;
+    for (final wal in wals) {
       wal.status = WalStatus.miss;
       wal.jobId = null;
       wal.isSyncing = false;
@@ -38,7 +42,33 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   /// The user chose "Use this month's minutes": phone-kept recordings the runner is not transcribing
   /// now return to the ordinary cloud upload path. All of them: the server charges only the speech it
   /// finds, so recorded length cannot say here what the minutes cover. Returns how many moved.
-  Future<int> releaseKeptAudioForUpload() => _releasePhoneRows(keptForAllowanceWals, _sessionGeneration);
+  Future<int> releaseKeptAudioForUpload() => _giveBackToCloud(keptForAllowanceWals);
+
+  /// The phone was to transcribe these and cannot ([phoneCannot]), or has not within
+  /// [PhoneReturn.patience]: each goes to the cloud once, for this month's minutes. Not while those
+  /// are known to be gone, and not while the reader keeps audio off the cloud.
+  Future<int> giveBackUntranscribed({required bool phoneCannot}) async {
+    final prefs = SharedPreferencesUtil.rawPreferences;
+    if (prefs == null || _cloudUploadNeedsHold(prefs) || PhoneFirst.knownOutOfMinutes(_now())) return 0;
+    final now = _now();
+    return _giveBackToCloud(
+      keptForAllowanceWals.where((wal) => PhoneReturn.isDue(wal.filePath, now, phoneCannot: phoneCannot)),
+    );
+  }
+
+  Future<int> _giveBackToCloud(Iterable<Wal> kept) async {
+    final generation = _sessionGeneration;
+    final rows = kept.where((wal) => !_claimedForOnDevice(wal)).toList();
+    if (rows.isEmpty) return 0;
+    final undo = await PhoneReturn.giveBack(rows.map((wal) => wal.filePath).nonNulls);
+    var released = 0;
+    try {
+      released = await _releasePhoneRows(rows, generation);
+    } finally {
+      if (released == 0) await undo();
+    }
+    return released;
+  }
 
   /// A paid plan can take the linked recordings the free allowance kept here (David 2026-12-01: an
   /// upgrade releases them, a new month does not). The runner still transcribes the unlinked ones.

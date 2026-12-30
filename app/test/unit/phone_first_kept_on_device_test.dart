@@ -8,6 +8,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/services/phone_first/phone_return.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -199,6 +200,100 @@ void main() {
       expect(transcribed.keptForAllowance, isTrue);
       expect(await sync.releaseKeptAudioForUpload(), 0);
       await sync.stop();
+    });
+
+    group('the way back to the cloud', () {
+      late DateTime clock;
+      late LocalWalSyncImpl sync;
+      late Wal kept;
+      Map<String, String> header() => PhoneReturn.headers([File('${dir.path}/kept.bin')]);
+
+      setUp(() async {
+        clock = now;
+        PhoneFirst.update(active: true, capable: true);
+        sync = LocalWalSyncImpl(_Listener(), now: () => clock, persistWals: (_) async {});
+        kept = uploaded('kept.bin');
+        sync.testWals = [kept];
+        await sync.keepOnPhoneForAllowance([kept], sync.sessionGeneration);
+      });
+      tearDown(() => sync.stop());
+
+      test('a recording the phone has not transcribed in 48 hours goes back once', () async {
+        expect(header(), {'X-Omi-Phone-Return': 'ready'});
+        clock = now.add(const Duration(hours: 47, minutes: 59));
+        expect(await sync.giveBackUntranscribed(phoneCannot: false), 0);
+        clock = now.add(const Duration(hours: 48));
+        expect(await sync.giveBackUntranscribed(phoneCannot: false), 1);
+        expect(isAutoUploadEligible(kept, nowSeconds: nowSeconds), isTrue);
+        expect(header(), {'X-Omi-Phone-Return': 'used'});
+
+        // The server keeps it again: no loop, whatever the phone can do.
+        await sync.keepOnPhoneForAllowance([kept], sync.sessionGeneration);
+        clock = now.add(const Duration(days: 30));
+        expect(await sync.giveBackUntranscribed(phoneCannot: true), 0);
+        expect(kept.keptForAllowance, isTrue);
+      });
+
+      test('a phone that cannot transcribe gives it back at once', () async {
+        expect(await sync.giveBackUntranscribed(phoneCannot: true), 1);
+        expect(kept.onDeviceOnly, isFalse);
+      });
+
+      test('not while the runner has it, nor once it has text', () async {
+        sync.claimForOnDevice([kept]);
+        expect(await sync.giveBackUntranscribed(phoneCannot: true), 0);
+        expect(header(), {'X-Omi-Phone-Return': 'ready'});
+        sync.unclaimForOnDevice([kept]);
+        kept.onDeviceConversation = {'id': 'ondevice-kept'};
+        expect(await sync.giveBackUntranscribed(phoneCannot: true), 0);
+      });
+
+      test('not while this month is known to be out of minutes', () async {
+        SharedPreferencesUtil().uid = 'owner-a';
+        await PhoneFirst.recordAllowance(owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: true, at: now);
+        expect(await sync.giveBackUntranscribed(phoneCannot: false), 0);
+        clock = now.add(const Duration(minutes: 1));
+        expect(await sync.giveBackUntranscribed(phoneCannot: true), 0);
+      });
+
+      test('a recording an older build kept stays', () async {
+        final old = uploaded('old.bin')
+          ..status = WalStatus.miss
+          ..onDeviceOnly = true
+          ..keptForAllowance = true;
+        sync.testWals = [old];
+        expect(await sync.giveBackUntranscribed(phoneCannot: true), 0);
+      });
+
+      test('the reader\'s own release counts as the one return', () async {
+        expect(await sync.releaseKeptAudioForUpload(), 1);
+        expect(header(), {'X-Omi-Phone-Return': 'used'});
+      });
+
+      test('a failed release is tried again', () async {
+        final broken = LocalWalSyncImpl(
+          _Listener(),
+          now: () => clock,
+          persistWals: (_) async => throw const FileSystemException('full'),
+        )..testWals = [kept];
+        await expectLater(broken.giveBackUntranscribed(phoneCannot: true), throwsA(isA<FileSystemException>()));
+        expect(kept.keptForAllowance, isTrue);
+        expect(header(), {'X-Omi-Phone-Return': 'ready'});
+        expect(await sync.giveBackUntranscribed(phoneCannot: true), 1);
+      });
+
+      test('the mark goes with the file, and a phone that cannot transcribe sends no header', () async {
+        final file = await File('${dir.path}/kept.bin').writeAsBytes([1]);
+        await sync.giveBackUntranscribed(phoneCannot: true);
+        await PhoneReturn.prune(dir);
+        expect(header(), {'X-Omi-Phone-Return': 'used'});
+        PhoneFirst.update(active: true, capable: false);
+        expect(header(), isEmpty);
+        PhoneFirst.update(active: true, capable: true);
+        await file.delete();
+        await PhoneReturn.prune(dir);
+        expect(header(), {'X-Omi-Phone-Return': 'ready'});
+      });
     });
 
     test('a failed release leaves allowance custody and retry evidence intact', () async {

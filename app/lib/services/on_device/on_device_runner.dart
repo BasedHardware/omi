@@ -259,6 +259,13 @@ class OnDeviceRunner with WidgetsBindingObserver {
       if (controller.settings.enabled || PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil())) {
         await sync.reclaimAllowanceHeldForOnDevice(generation: generation);
       }
+      if (!controller.settings.keepEverythingOnDevice) {
+        try {
+          await sync.giveBackUntranscribed(phoneCannot: controller.phoneCannotTranscribe);
+        } catch (_) {
+          // The recordings stay kept here; the next run tries again.
+        }
+      }
       final all = await sync.getAllWals();
       for (final wal in all.where((w) => w.onDeviceConversation != null)) {
         if (generation != sync.sessionGeneration || _cancelled) return;

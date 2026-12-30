@@ -48,6 +48,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/services/wals/wal_backlog_telemetry.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/services/phone_first/phone_return.dart';
 
 part 'sync_job_fetch.dart';
 part 'wal_receipt_lookup.dart';
@@ -1731,6 +1732,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             ...SilenceArm.headers(files),
             if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
             ...PhoneFirst.headers(),
+            ...PhoneReturn.headers(files),
           },
           headersAtSend: () {
             if (SharedPreferencesUtil().uid != owner) {
