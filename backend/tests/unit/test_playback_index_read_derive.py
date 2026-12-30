@@ -246,8 +246,11 @@ def test_off_poll_serve_cooldown_and_timeout(monkeypatch):
     assert len(called) == 1
 
     class Slow:
+        def done(self):
+            return False
+
         def result(self, timeout=None):
-            raise demand.TimeoutError()
+            raise AssertionError('must not block worker thread waiting on pending future')
 
         def add_done_callback(self, cb):
             return None
@@ -255,6 +258,8 @@ def test_off_poll_serve_cooldown_and_timeout(monkeypatch):
     demand.reset_demand_for_tests()
     _patch(monkeypatch, {(demand._demand, 'get'): lambda *a, **k: Slow()})
     assert demand.derive_on_open('u', 'c', {'audio_files': []}, 'urls') == 'pending'
+    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'shadow')
+    assert demand.derive_on_open('u', 'c', {'audio_files': []}, 'detail') == 'pending'
 
 
 def test_cooldown_expiry_is_independent_of_insertion_order(monkeypatch):
@@ -272,14 +277,25 @@ def test_cooldown_expiry_is_independent_of_insertion_order(monkeypatch):
         },
     )
     monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
-    assert demand.derive_on_open('u', 'late', {'audio_files': []}, 'urls') == 'filled'
+    first = demand.derive_on_open('u', 'late', {'audio_files': []}, 'urls')
+    assert first in {'pending', 'filled'}
+    fut = demand._demand.active.get(('u', 'late'))
+    if fut is not None:
+        fut.result(timeout=2)
+    row = {'audio_files': []}
+    assert demand.derive_on_open('u', 'late', row, 'urls') == 'filled'
+    assert row['audio_files'] == [_part()]
 
 
 def test_serve_cooldown_returns_terminal_outcome_instead_of_pending(monkeypatch):
     _patch(monkeypatch, {(demand, 'check_open'): lambda *a, **k: 'no_objects'})
     monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
     row = {'id': 'c', 'audio_files': []}
-    assert demand.derive_on_open('u', 'c', row, 'urls') == 'no_objects'
+    first = demand.derive_on_open('u', 'c', row, 'urls')
+    assert first in {'pending', 'no_objects'}
+    fut = demand._demand.active.get(('u', 'c'))
+    if fut is not None:
+        fut.result(timeout=2)
     assert demand.derive_on_open('u', 'c', {'id': 'c', 'audio_files': []}, 'urls') == 'no_objects'
 
 

@@ -1,7 +1,7 @@
 """Bound read-time playback index discovery separately from legacy on-open repair."""
 
 from collections import OrderedDict, deque
-from concurrent.futures import Future, TimeoutError
+from concurrent.futures import Future
 import threading
 import time
 
@@ -90,7 +90,12 @@ _demand = IndexDemand()
 
 
 def derive_on_open(uid: str, cid: str, conversation: dict, caller: str, *, polling: bool = False):
-    """Admit bounded discovery. Off returns immediately. Shadow never mutates."""
+    """Admit bounded fire-and-forget discovery without blocking request workers.
+
+    Off returns immediately. Shadow never mutates and never waits on the pool.
+    Serve submits discovery and reads back only when an outcome is already cached
+    or completed, returning ``pending`` while background discovery runs.
+    """
     mode = read_mode()
     if mode == 'off' or polling or not conversation:
         return None
@@ -101,14 +106,14 @@ def derive_on_open(uid: str, cid: str, conversation: dict, caller: str, *, polli
     missing_pieces = card or not files
     future = _demand.get(uid, cid, caller, missing_pieces)
     if future is None:
-        return _demand.cached(uid, cid) or 'pending'
-    timeout = DETAIL_TIMEOUT_SECONDS if caller == 'detail' else OPEN_TIMEOUT_SECONDS
-    try:
-        outcome = future.result(timeout=timeout)
-    except TimeoutError:
+        outcome = _demand.cached(uid, cid) or 'pending'
+    elif mode != 'serve' or not future.done():
         return 'pending'
-    except Exception:
-        return 'error'
+    else:
+        try:
+            outcome = future.result(timeout=0)
+        except Exception:
+            return 'error'
     if mode == 'serve' and outcome in {'filled', 'grew', 'match', 'card', 'unstamped'}:
         row = conversations_db.get_conversation_raw_snapshot(uid, cid, field_paths=['audio_files', 'deleted'])
         if row and not row.get('deleted') and row.get('audio_files'):
