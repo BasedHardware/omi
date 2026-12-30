@@ -92,6 +92,7 @@ from models.product_memory import MemoryTier
 from models.calendar_context import CalendarMeetingContext
 from models.client_processing import ClientProcessing
 from models.finalization_owner import FinalizationOwnedElsewhere
+from models.audio_file import AudioFile
 from models.conversation import AppResult, Conversation, CreateConversation, ExternalIntegrationCreateConversation
 from models.conversation_enums import ConversationSource, ConversationStatus, ExternalIntegrationConversationSource
 from config.llm_spend import pinecone_enabled
@@ -3798,14 +3799,12 @@ def _process_conversation_steps(
         capture_audio = not is_recovery_trigger(trigger) and not v3_policy.flag(conversation, 'v3_derived')
         if not is_reprocess and conversation.private_cloud_sync_enabled and capture_audio:
             try:
-                audio_files = conversations_db.create_audio_files_from_chunks(uid, conversation.id)
-                if audio_files:
-                    conversation.audio_files = audio_files
-                    files_payload = [af.dict() for af in audio_files]
-                    conversations_db.update_conversation(uid, conversation.id, {'audio_files': files_payload})
-                    # Pre-cache audio files in background
+                files_payload = conversations_db.rebuild_playback_list(
+                    uid, conversation.id, caller='process_conversation'
+                )
+                if files_payload:
+                    conversation.audio_files = [AudioFile.model_validate(file) for file in files_payload]
                     precache_conversation_audio(uid, conversation.id, files_payload)
-                    # Build the conversation-level playback artifact (dense MP3 + spans)
                     if is_audio_merge_dispatch_enabled():
                         enqueue_conversation_artifact_build(
                             uid,

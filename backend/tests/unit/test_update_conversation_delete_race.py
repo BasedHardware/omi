@@ -449,9 +449,14 @@ def test_sync_finalizer_raced_by_delete_is_not_an_error(monkeypatch, caplog):
     """
     from utils.sync import legacy_segment_core as sync_pipeline
 
-    def update_conversation(uid, conversation_id, update_data):
+    def update_conversation(uid, conversation_id, update_data, **kwargs):
         return False  # the race outcome after the fix
 
+    monkeypatch.setattr(
+        sync_pipeline.conversations_db,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kwargs: {'audio_files': []},
+    )
     monkeypatch.setattr(
         sync_pipeline.conversations_db, 'create_audio_files_from_chunks', lambda uid, cid: [_AudioFile()]
     )
@@ -470,9 +475,17 @@ def test_sync_finalizer_still_errors_on_a_real_failure(monkeypatch, caplog):
     """Over-broad suppression guard: a genuine finalizer failure still logs."""
     from utils.sync import legacy_segment_core as sync_pipeline
 
+    called = []
+
     def boom(uid, cid):
+        called.append((uid, cid))
         raise RuntimeError('storage exploded')
 
+    monkeypatch.setattr(
+        sync_pipeline.conversations_db,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kwargs: {'audio_files': []},
+    )
     monkeypatch.setattr(sync_pipeline.conversations_db, 'create_audio_files_from_chunks', boom)
     monkeypatch.setattr(sync_pipeline, 'precache_conversation_audio', lambda *a, **k: None)
     monkeypatch.setattr(sync_pipeline, 'is_audio_merge_dispatch_enabled', lambda: False)
@@ -481,4 +494,5 @@ def test_sync_finalizer_still_errors_on_a_real_failure(monkeypatch, caplog):
     with caplog.at_level(logging.ERROR, logger='utils.sync.legacy_segment_core'):
         sync_pipeline._finalize_sync_audio_files(UID, response)
 
+    assert called == [(UID, CONVERSATION_ID)]
     assert [r for r in caplog.records if 'sync_audio_finalize' in r.getMessage()]

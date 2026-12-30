@@ -52,6 +52,7 @@ tests/unit/test_storage_fanout_limits.py
 tests/unit/test_streaming_deepgram_backoff.py
 tests/unit/test_subscription_import_cycle.py
 tests/unit/test_sync_ordered_assignment.py
+tests/unit/test_v3_playback_span_size.py
 tests/unit/test_vad_gate.py
 
 # Full shadow replay calibration runs outside the per-test CPU lane.

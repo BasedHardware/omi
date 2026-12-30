@@ -15,6 +15,11 @@ from database._client import get_firestore_client, run_transactional
 from utils.firestore_document_size import estimate_firestore_document_bytes, estimate_firestore_value_bytes
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 
+PLAYBACK_LIST_SAVES = Counter(
+    'omi_playback_list_saves_total',
+    'Attempts to save rebuilt playback lists',
+    ['caller', 'outcome'],
+)
 PACK_MISMATCH = Counter(
     'omi_playback_span_roundtrip_failures_total',
     'Projection writes refused because packed audio did not decode exactly',
@@ -195,6 +200,14 @@ def playback_too_large(row, patch):
     return False
 
 
+def pack_for_save(row, files):
+    """Keep packed lists packed, even when the replacement fits without packing."""
+    packed = any(isinstance(f.get('chunk_spans'), str) for f in row.get('audio_files') or [])
+    if packed or (pack_spans_enabled() and playback_too_large(row, {'audio_files': files})):
+        return verified_packing(files)
+    return files
+
+
 def apply_projection(
     uid,
     cid,
@@ -243,15 +256,11 @@ def apply_projection(
             raise AudioFilesChanged('audio projection changed')
         current = row.get('audio_files') or []
         projected = retain_aliases(payload['audio_files'], current)
+        projected = pack_for_save(row, projected)
+        if projected is None:
+            return None
         if playback_too_large(row, {'audio_files': projected}):
-            # The kill switch prevents introducing compact lists. Existing ones still need repair.
-            if not pack_spans_enabled() and not any(isinstance(f.get('chunk_spans'), str) for f in current):
-                return 'too_large'
-            projected = verified_packing(projected)
-            if projected is None:
-                return None  # Keep repair debt. No change to the stored list.
-            if playback_too_large(row, {'audio_files': projected}):
-                return 'too_large'
+            return 'too_large'
         if skip_unchanged and projected == current:
             if row.get('record_upload_sessions'):
                 return None

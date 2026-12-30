@@ -55,6 +55,12 @@ from google.cloud.firestore_v1 import FieldFilter
 from prometheus_client import Counter, REGISTRY
 from threading import Lock
 from models.audio_file import AudioFile
+from database.playback_list import (
+    AudioFilesChanged,
+    audio_files_revision,
+    prepare_rebuilt_list,
+    rebuild_playback_list as rebuild_playback_list,
+)
 from models.structured import Structured
 from utils.summary_quality import clean_structured, stable_title, content_units, title_basis, valid_title
 from utils.conversations.llm_input_dedupe import NOTES_OUTPUT_HASH, output_fingerprint
@@ -3990,14 +3996,6 @@ def get_conversation_quarantine_status(
     return 'active'
 
 
-class AudioFilesChanged(RuntimeError):
-    """A concurrent projection writer invalidated the pusher's cached inventory."""
-
-
-def audio_files_revision(files: list[dict]) -> list[tuple]:
-    return [(af.get('id'), af.get('source_fingerprint')) for af in files]
-
-
 @after_write('conversations')
 def update_conversation(
     uid: str,
@@ -4006,15 +4004,12 @@ def update_conversation(
     *,
     record_owner_out: dict | None = None,
     expected_audio_files: list[dict] | None = None,
+    saved_audio_files_out: list[dict] | None = None,
     only_if_folder_unassigned: bool = False,
 ) -> bool:
-    """Apply ``update_data`` to a conversation.
+    """Return False for a gone owner or a refused write, including an already assigned or user-chosen folder.
 
-    Returns False when the conversation no longer exists, so callers that keep
-    producing work for it (e.g. the pusher's private-cloud audio sync) can stop
-    instead of writing into a deleted owner.
-    With only_if_folder_unassigned, an existing assignment or a user's explicit
-    choice also returns False.
+    saved_audio_files_out requires an exact expected list and receives the stored files with aliases and packing.
     """
     lifecycle_fields = _LIFECYCLE_FIELDS.intersection(update_data)
     if lifecycle_fields:
@@ -4032,6 +4027,7 @@ def update_conversation(
                 update_data,
                 record_owner_out=record_owner_out,
                 expected_audio_files=expected_audio_files,
+                saved_audio_files_out=saved_audio_files_out,
                 only_if_folder_unassigned=only_if_folder_unassigned,
             )
             break
@@ -4072,7 +4068,15 @@ class _VisibilityPatchRaced(Exception):
 
 
 def _update_conversation_once(
-    uid, conversation_id, doc_ref, update_data, *, record_owner_out, expected_audio_files, only_if_folder_unassigned
+    uid,
+    conversation_id,
+    doc_ref,
+    update_data,
+    *,
+    record_owner_out,
+    expected_audio_files,
+    only_if_folder_unassigned,
+    saved_audio_files_out=None,
 ):
     """One fenced attempt; returns the pre-write snapshot, or None when the row is gone."""
     doc_snapshot = doc_ref.get()
@@ -4109,21 +4113,24 @@ def _update_conversation_once(
                 )
                 update_data['transcript_segments'] = apply_manual_assignments(segments, receipt)
 
-    if expected_audio_files is not None and audio_files_revision(
-        doc_snapshot.to_dict().get('audio_files') or []
-    ) != audio_files_revision(expected_audio_files):
+    stored = current.get('audio_files') or []
+    if saved_audio_files_out is not None:
+        files = prepare_rebuilt_list(uid, conversation_id, current, expected_audio_files, update_data['audio_files'])
+        if files is None:
+            return None
+        update_data = {**update_data, 'audio_files': files}
+    elif expected_audio_files is not None and audio_files_revision(stored) != audio_files_revision(
+        expected_audio_files
+    ):
         raise AudioFilesChanged('audio projection changed')
 
     if record_owner_out is not None:
         owner = doc_snapshot.to_dict().get('record_lane_owner')
         if owner in {'batch_live_v1', 'batch_sync_v1'}:
             record_owner_out[conversation_id] = owner
-    doc_level = doc_snapshot.to_dict().get('data_protection_level', 'standard')
-    if isinstance(update_data.get('audio_files'), list):
-        update_data = {
-            **update_data,
-            'audio_files': retain_aliases(update_data['audio_files'], doc_snapshot.to_dict().get('audio_files') or []),
-        }
+    doc_level = current.get('data_protection_level', 'standard')
+    if saved_audio_files_out is None and isinstance(update_data.get('audio_files'), list):
+        update_data = {**update_data, 'audio_files': retain_aliases(update_data['audio_files'], stored)}
     prepared_data = _prepare_conversation_for_write(
         update_data, uid, doc_level, conversation_id=conversation_id, conversation_state=doc_snapshot.to_dict()
     )
@@ -4141,6 +4148,8 @@ def _update_conversation_once(
     except (ValueError, TypeError, OverflowError, RecursionError):
         unchanged = False  # Transforms and other uncomparable values still use Firestore's write path.
     if unchanged:
+        if saved_audio_files_out is not None:
+            saved_audio_files_out.extend(current['audio_files'])
         return doc_snapshot
     requires_precondition = generated or (
         only_if_folder_unassigned or expected_audio_files is not None or changes_visibility or changes_transcript
@@ -4166,6 +4175,8 @@ def _update_conversation_once(
         # audio sync take their designed gone-owner path (stop syncing, release
         # the audio budget) instead of logging an ERROR and retrying forever.
         return None
+    if saved_audio_files_out is not None:
+        saved_audio_files_out.extend(prepared_data['audio_files'])
     return doc_snapshot
 
 
@@ -4290,30 +4301,15 @@ def create_audio_files_from_chunks(
     *,
     listed_chunks: Optional[List[dict]] = None,
 ) -> List[AudioFile]:
-    """
-    Create audio file records by merging chunks from a conversation.
-    Chunks are merged unless there's a gap > 30 seconds between segments.
-
-    Args:
-        uid: User ID
-        conversation_id: Conversation ID
-
-    Returns:
-        List of AudioFile objects
-    """
-    # Get all chunks for this conversation
+    """Group stored chunks into playback files, splitting at uncovered ends or overlaps."""
     chunks = list_audio_chunks(uid, conversation_id, source_identity=True) if listed_chunks is None else listed_chunks
     if not chunks:
         return []
 
-    # Group chunks based on gap rule (90s threshold accommodates both 5s and 60s
-    # chunk durations). v2 listings split at actual uncovered ends or overlaps.
     audio_files = []
-    for chunk_group in group_playback_parts(chunks, gap_threshold=90):
-        audio_file = _finalize_audio_file_group(uid, conversation_id, chunk_group, audio_files)
-        if audio_file:
-            audio_files.append(audio_file)
-
+    for group in group_playback_parts(chunks, gap_threshold=90):
+        if file := _finalize_audio_file_group(uid, conversation_id, group, audio_files):
+            audio_files.append(file)
     return audio_files
 
 
