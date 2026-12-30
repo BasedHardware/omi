@@ -89,7 +89,7 @@
     "based-hardware-batch-pipeline-staging": {
       "env": "BUCKET_BATCH_PIPELINE",
       "project": "based-hardware",
-      "note": "David Zhang 2026-12-09 (anx event:ev-aaef4ec48f9f24cb584b): replaced the whole-bucket 60-day GCS Delete with 60-day SetStorageClass COLDLINE (STANDARD/REGIONAL, sizeAboveBytes 131072) so held speech (#27639) and active legal holds/DSARs never silently auto-delete while keeping immediate privacy erasure (soft_delete_seconds_max: 0) and zero per-object hold plumbing. Held and parked audio never expires by age (#27930); session-staging/ keeps its 7-day Delete.",
+      "note": "David Zhang 2026-12-09 (anx event:ev-aaef4ec48f9f24cb584b): replaced the whole-bucket 60-day GCS Delete with 60-day SetStorageClass COLDLINE (STANDARD/REGIONAL, sizeAboveBytes 131072) so held speech (#27639) and active legal holds/DSARs never silently auto-delete while keeping immediate privacy erasure (soft_delete_seconds_max: 0) and zero per-object hold plumbing. Held and parked audio never expires by age (#27930); session-staging/ has its own Delete: 7 days, and up to 21 days during #29267.",
       "protected_prefixes": [""],
       "holds": ["allowance_hold_retry_max", "vendor_failover_held_stale_grace_max", "scheduler_requeue_delay_max",
                 "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm", "allowance_held"],
