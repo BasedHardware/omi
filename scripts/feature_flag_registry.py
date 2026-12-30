@@ -325,13 +325,14 @@ def reliability_names(root: Path) -> frozenset[str]:
 
 
 def _scored_experiment(entry: dict[str, Any], names: frozenset[str]) -> bool:
-    """A running backend-only reliability experiment created since the rule; a settled one needs no end date."""
+    """A backend-only reliability experiment created since the rule. Only a win lifts the end date: a killed
+    one keeps it, or settling the row would turn it back on while its flag store rule is still active."""
     created = _iso_date(entry.get("created"))
     return (
         entry.get("key") in names
         and entry.get("lifecycle") == "experiment"
         and entry.get("surfaces") == ["backend"]
-        and entry.get("decision") not in SETTLED_DECISIONS
+        and entry.get("decision") not in {"graduate", "ship"}
         and created is not None
         and created >= SCORED_EXPERIMENT_FROM
     )

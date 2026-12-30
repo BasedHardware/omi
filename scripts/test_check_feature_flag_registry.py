@@ -973,11 +973,17 @@ class RegistryFixture(unittest.TestCase):
     def test_experiment_fields_bind_new_backend_only_reliability_rows(self) -> None:
         bare = dict(min_effect=None, sample_per_arm=None, guardrails=None, expires_at=None)
         for exempt in ({"created": "2026-12-30"}, {"surfaces": ["mobile"]}, {"surfaces": ["backend", "mobile"]},
-                       {"decision": "kill", "terminal": "off"}, {"key": "other-reader-test"}):
+                       {"decision": "ship", "terminal": "on"}, {"key": "other-reader-test"}):
             with self.subTest(exempt=exempt):
                 row = self._experiment(**bare, **exempt)
                 self.assertNotIn("a reliability experiment needs", self._shadow_errors(row))
                 self.assertEqual({}, experiment_expiry({"flags": [dict(row, expires_at="2027-01-13")]}, self.root))
+
+    def test_killing_an_experiment_keeps_its_end_date(self) -> None:
+        for decision in ("pending", "kill"):
+            row = self._experiment(decision=decision, terminal="off" if decision == "kill" else "undecided")
+            self.assertEqual("", self._shadow_errors(row))
+            self.assertEqual({"home_bet": "2027-01-13"}, experiment_expiry({"flags": [row]}, self.root))
 
     def test_experiment_end_date_drift_fails_check(self) -> None:
         self.write_flags([self._experiment()])
