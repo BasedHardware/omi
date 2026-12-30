@@ -42,6 +42,7 @@ import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/rayban_meta_connection.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/ui/ui.dart';
@@ -224,13 +225,15 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   }
 
   Future<void> _pickDoubleTapAction() async {
-    final action = await showDoubleTapActionSheet(context, current: SharedPreferencesUtil().doubleTapAction);
-    if (action == null || !mounted) return;
     final prefs = SharedPreferencesUtil();
-    if (prefs.doubleTapAsks != (action == 3)) {
+    final action = await showDoubleTapActionSheet(context, current: prefs.doubleTapAction);
+    if (action == null || !mounted) return;
+    final next = PendantButtonMapping.fromDoubleTapPreset(action);
+    if (prefs.pendantButtonMapping.askGesture != next.askGesture) {
       _maybeProvider<CaptureProvider>(context, listen: false)?.cancelActiveVoiceSession();
     }
-    setState(() => prefs.doubleTapAction = action);
+    await prefs.savePendantButtonMapping(next);
+    if (mounted) setState(() {});
   }
 
   Future<void> _findDevice(DeviceProvider provider) async {
