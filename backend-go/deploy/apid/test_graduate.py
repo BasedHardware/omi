@@ -65,3 +65,24 @@ def test_poll_slice_is_not_whole_route_qualification():
         qualifiedAt='2026-12-27T00:00:00Z', pythonRequests=0, goRequests=2)}}
     with pytest.raises(ValueError, match='qualification'):
         list(graduate.states(snapshot, routes, routes, evidence, NOW))
+
+
+@pytest.mark.parametrize('guard_kind', ['guards', 'beforePollGuards'])
+def test_python_guard_invalidates_qualification_even_without_observed_traffic(guard_kind):
+    snapshot = wave_plan.convert(live())
+    rules = canary._matcher(snapshot)['routeRules']
+    for name in ('P2', 'D1'):
+        w = wave_plan.wave(name)
+        rules.append(urlmap.managed_rule(wave_plan.routes(w), wave_plan.priority(name),
+                                         wave_plan.description(name), 100, canary.INCUMBENT, canary.TARGET))
+    detail = wave_plan.wave('D1')
+    # Exercise just the header or just the translation guard. The bare GET
+    # and status_poll=1 still resolve to Go in both cases.
+    guard = detail[guard_kind][0 if guard_kind == 'guards' else 3]
+    rules.append(urlmap.guard_rule([(guard['method'], guard['pattern'], wave_plan.predicates(guard))],
+                                   wave_plan.priority('P2') - 1, 'example', canary.INCUMBENT))
+    dump = [{'method': 'GET', 'path': '/v1/conversations/{id}'}]
+    evidence = {'routes': {'GET /v1/conversations/{id}': dict(
+        qualifiedAt='2026-12-27T00:00:00Z', pythonRequests=0, goRequests=2)}}
+    with pytest.raises(ValueError, match='qualification'):
+        list(graduate.states(snapshot, dump, dump, evidence, NOW))

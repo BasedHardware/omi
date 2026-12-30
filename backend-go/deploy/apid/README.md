@@ -1187,7 +1187,9 @@ to remove just the POST rule.
 
 Use the exact serving revisions. From the repo root, with a private scratch directory
 in `$D`, a fingerprinted Python-default URL map in `$D/saved.json`, and sanitized
-load balancer shapes in `$D/shapes.jsonl`:
+load balancer shapes in `$D/shapes.jsonl`. Active Go rules must already be method-scoped
+routeRules. A carried methodless Go path rule also takes OPTIONS, so re-plan those waves
+separately and take a fresh snapshot before attempting the inversion.
 
 ```sh
 OMI_ROLE=all backend/.venv/bin/python backend-go/tools/routeburndown/python_routes.py > "$D/python.json"

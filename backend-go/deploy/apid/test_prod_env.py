@@ -47,6 +47,10 @@ class ProdEnv(unittest.TestCase):
         # An intersection alone silently passes when the chart drops a shared name.
         latest = json.loads((HERE / 'waves.json').read_text())['waves'][-1]
         required = {e['name'] for e in latest['env'] + latest['secretEnv']}
+        # These shared chart bindings live outside the wave's dynamic lists.
+        required.update({'FIRESTORE_DATABASE_ID', 'FIRESTORE_PROJECT', 'OMI_ENV_STAGE', 'REDIS_DB_PORT',
+                         'OMI_FLAGS_FIRESTORE_PROJECT', 'OMI_FLAGS_FIRESTORE_DATABASE',
+                         'TYPESENSE_HOST', 'TYPESENSE_API_KEY'})
         self.assertFalse(required - names, sorted(required - names))
         shared = set()
         for service in ('backend', 'backend-sync', 'backend-integration'):

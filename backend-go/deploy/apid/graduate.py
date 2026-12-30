@@ -37,11 +37,18 @@ def states(snapshot, apid, python, evidence, now):
     goldens = {key(route) for unit in json.loads(GOLDENS.read_text())['units'].values() for route in unit['routes']}
     slices = {}
     for w in wave_plan.WAVES.values():
-        for r in w['routes']:
+        # Include Python exceptions even when no guarded request appeared in
+        # the observed window. P2 and D1 share a route but have separate guards.
+        guards = [*w.get('guards', []), *w.get('beforePollGuards', [])]
+        for r in [*w['routes'], *guards]:
             k = key(wave_plan.route_key(r))
             p = wave_plan.url_path(r)
             sample = urlmap.predicate_sample(urlmap.sample(p), wave_plan.predicates(r))
             slices.setdefault(k, []).append(sample)
+        predicates = [(g['method'], wave_plan.url_path(g), wave_plan.predicates(g)) for g in guards]
+        for r, route_spec in zip(w['routes'], wave_plan.routes(w)):
+            for _, sample in urlmap.guarded_requests([route_spec], predicates):
+                slices[key(wave_plan.route_key(r))].append(sample)
     observations = {key(k): v for k, v in evidence.get('routes', {}).items()}
     if observations.keys() - (py.keys() | go.keys()):
         raise ValueError('evidence for unknown routes')

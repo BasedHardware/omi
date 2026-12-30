@@ -71,7 +71,8 @@ def invert(snapshot, apid, python):
             if key == 'prefixMatch' and value in ('', '/') and not m.get('headerMatches') and not m.get('queryParameterMatches'):
                 raise ValueError('a catch-all hides the default')
             if canary._to_apid(rule) and (methods is None or 'OPTIONS' in methods):
-                raise ValueError('a Go rule could intercept OPTIONS')
+                raise ValueError('a Go rule could intercept OPTIONS. Re-plan all carried apid rules as '
+                                 'method-scoped routeRules before generating the inversion')
     # An existing unconditional path already has its own backend (sync,
     # integration, listen). Never synthesize that split from a route name.
     covered = {m['fullPathMatch'] for r in rules for m in r['matchRules'] if set(m) == {'fullPathMatch'}}
