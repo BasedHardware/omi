@@ -1175,8 +1175,12 @@ def visible_cards(
         found = [source for source, _ in sources.values() if source]
         cids = _ids(rows, 'id').union(*(_ids(source.get('claims'), 'conversation_id') for source in [*found, *rows]))
         cids.update(*(_ids(item.get('sync_merged_from')) for item in [*rows, *found] if not owner))
+        # Recheck deletions with the same bounded query retry as the REST card scan.
+        marker_options: dict[str, Any] = {}
+        if isinstance(budget, ListReadBudget) and budget.route == 'mcp_conversations':
+            marker_options['query_retry_timeout_limit'] = 2 * BATCH_READ_SECONDS
         try:
-            deleted = deleted_ids(uid, cids, client=client, budget=budget)
+            deleted = deleted_ids(uid, cids, client=client, budget=budget, **marker_options)
         except MarkerReadUnavailable as exc:
             exc.in_disclosure = True
             raise

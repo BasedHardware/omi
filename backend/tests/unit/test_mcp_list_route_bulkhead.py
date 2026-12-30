@@ -301,6 +301,62 @@ def test_source_retry_requires_both_snapshots_and_rechecks_deletions(
     assert marker_stream.call_count == 2
 
 
+@pytest.mark.parametrize('disclosure_seconds', [3, 5])
+def test_rest_marker_retry_also_verifies_disclosure(
+    client_factory, page_store, marker_stream, monkeypatch, capsys, disclosure_seconds
+):
+    store, _, _ = page_store
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: store)
+
+    def query(**kwargs):
+        # The first pass admits all cards. A deletion arrives before the fresh disclosure check.
+        disclosure = marker_stream.call_count > 2
+        if kwargs['timeout'] < (disclosure_seconds if disclosure else 3):
+            raise DeadlineExceeded('slow marker query')
+        return [SimpleNamespace(id='0')] if disclosure else []
+
+    marker_stream.side_effect = query
+    client = client_factory(seconds_ago=0, executor=_ImmediateExecutor(), budget_seconds=24)
+    response = client.get('/v1/mcp/conversations', params={'limit': 25, 'offset': 0})
+
+    if disclosure_seconds == 3:
+        assert response.status_code == 200, response.text
+        assert [card['id'] for card in response.json()] == [str(i) for i in range(1, 10)]
+        assert 'X-Omi-List-Truncated' not in response.headers
+        assert 'mcp_conversation_list_503' not in capsys.readouterr().out
+    else:
+        _assert_list_unavailable(response)
+        event = _failure_event(capsys)
+        assert event['disclosure_markers'] is True and event['operation'] == 'marker_query'
+        assert event['marker_attempt'] == 2 and event['reason'] == 'firestore_deadline'
+    assert [call.kwargs['timeout'] for call in marker_stream.call_args_list] == [2, 4, 2, 4]
+
+
+@pytest.mark.parametrize(
+    'route,remaining,expected',
+    [('mcp_conversations', 5, 2.5), ('mcp-search-conversations', 20, 2), ('conversations', 20, 2)],
+)
+def test_disclosure_marker_retry_respects_budget_and_route(
+    page_store, marker_stream, monkeypatch, route, remaining, expected
+):
+    store, _, _ = page_store
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: store)
+    now = 0
+    budget = rest.ListReadBudget(route=route, deadline_monotonic=24, clock=lambda: now)
+
+    def timeout(**kwargs):
+        nonlocal now
+        now = 24 - remaining
+        raise DeadlineExceeded('slow disclosure')
+
+    marker_stream.side_effect = timeout
+    rows = [{'id': str(i), 'created_at': _CREATED_AT} for i in range(10)]
+    with pytest.raises(media_disclosure.MarkerReadUnavailable):
+        media_disclosure.visible_cards('synthetic-owner', rows, owner=True, budget=budget)
+
+    assert [call.kwargs['timeout'] for call in marker_stream.call_args_list] == [2, expected]
+
+
 @pytest.mark.usefixtures('nothing_deleted')
 def test_marker_query_retry_only_extends_the_failed_batch(client_factory, page_store, marker_stream):
     _, cards, _ = page_store
