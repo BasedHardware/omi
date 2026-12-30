@@ -3460,6 +3460,8 @@ def get_conversations_without_photos(
         return collect(conversations_ref, None, on_prepared)
 
     def full_page_fallback(reason: str):
+        if budget is not None:
+            budget.home_v1_replay = True
         # A replay can change order or visibility. Rewind just this branch,
         # preserving any indexed rows preceding a replay of the legacy tail.
         if published and rewind_prepared is not None:
@@ -3497,6 +3499,8 @@ def get_conversations_without_photos(
         return prepared is not None
 
     def hydrate(missing) -> Optional[str]:
+        if budget is not None:
+            budget.home_v1_refill_rows += len(missing)
         # A certified account can still have stale or ineligible rows. Hydrate
         # only those rows. A newer snapshot may use the original checkpoint
         # if neither its ordering nor the fields used by the query changed.
@@ -3559,6 +3563,8 @@ def get_conversations_without_photos(
         publish(row, checkpoint)
         published += 1
 
+    if budget is not None:
+        budget.home_v1_projection = True
     rows = collect(
         conversations_ref.select(hydrate_fields),
         hydrate_fields,
