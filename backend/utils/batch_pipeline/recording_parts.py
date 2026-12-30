@@ -423,7 +423,7 @@ def review(parts, proof, now, covered, erase):
     return remaining
 
 
-def sweep(client, now):
+def sweep(client=None, now=None):
     from config.conversations_v3 import released_audio_purge_paused
     from database import legal_holds
     from database.batch_pipeline_store import FirestoreStore
@@ -431,6 +431,8 @@ def sweep(client, now):
 
     if not default_on('SYNC_PART_CUSTODY') or released_audio_purge_paused():
         return
+    client = legal_holds.account_deletion_firestore_client(firestore_client=client)
+    now = now or datetime.now(timezone.utc)
     store = FirestoreStore(f'batch_pipeline_{current_stage()}', firestore_client=client)
     for snapshot in due_reviews(client, now):
         uid = snapshot.reference.parent.parent.id

@@ -637,10 +637,3 @@ def reconcile(storage_client, buckets, *, firestore_client=None):
             holds.settle_stuck_remote_erasure(uid, kind=holds.AUDIO_GATE_KIND, token=token, firestore_client=client)
         except Exception as error:
             logger.error('event=audio_gate_recovery_failed error_type=%s', type(error).__name__)
-
-    try:
-        from utils.batch_pipeline.recording_parts import sweep
-
-        sweep(client, now)
-    except Exception as error:
-        logger.error('event=recording_part_review_failed error_type=%s', type(error).__name__)
