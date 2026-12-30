@@ -65,6 +65,9 @@ func TestOracleCoverage(t *testing.T) {
 			if c.ExpectGo != nil {
 				t.Errorf("%s: expect_go overrides are forbidden", file)
 			}
+			if strings.HasPrefix(filepath.Base(dir), "mutation-") {
+				checkMutationSiblings(t, file, c)
+			}
 			if !coverage || c.Then == nil || c.Then.Status < 200 || c.Then.Status >= 300 {
 				continue
 			}
@@ -110,4 +113,29 @@ func TestOracleCoverage(t *testing.T) {
 			t.Errorf("%s has no successful Python fixture", unit)
 		}
 	}
+}
+
+// The replay compares the entire emulator delta, so a write to an untouched
+// sibling is an unexpected document even if the target and response match.
+func checkMutationSiblings(t *testing.T, file string, c parityCase) {
+	t.Helper()
+	if c.Then == nil || c.Then.Status < 200 || c.Then.Status >= 300 || len(c.Then.FirestoreAfter) == 0 {
+		t.Errorf("%s: want a successful mutation with a Firestore delta", file)
+		return
+	}
+	for doc := range c.Then.FirestoreAfter {
+		siblings, untouched := 0, 0
+		for seed := range c.Given.Firestore {
+			if filepath.Dir(seed) == filepath.Dir(doc) {
+				siblings++
+				if _, changed := c.Then.FirestoreAfter[seed]; !changed {
+					untouched++
+				}
+			}
+		}
+		if siblings >= 3 && untouched > 0 {
+			return
+		}
+	}
+	t.Errorf("%s: expected three seeded documents and an untouched sibling in a changed collection", file)
 }

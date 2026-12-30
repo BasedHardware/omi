@@ -299,6 +299,11 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		maskGoalVersion(t, redisDiff, uid)
 		maskGoalVersion(t, want.RedisChanged, uid)
 	}
+	if id == "mutation-item-batch" {
+		// Only the random 16-byte writer ticket varies. Compare its key and TTL.
+		maskGoalVersion(t, redisDiff, uid)
+		maskGoalVersion(t, want.RedisChanged, uid)
+	}
 	if strings.HasPrefix(c.ID, "app-notification-") {
 		for key, entry := range redisAfter {
 			old, persistent := asObject(redisBefore[key])["ttl"].(int64)
