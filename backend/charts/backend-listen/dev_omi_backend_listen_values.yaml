@@ -580,8 +580,6 @@ env:
     value: "true"
   - name: STT_LIVE_DEMAND_ENABLED
     value: "false"
-  - name: STT_LIVE_DEMAND_PERCENT
-    value: "0"
   - name: LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT
     value: "0"
   - name: STT_LIVE_DEMAND_UID_ALLOWLIST
@@ -604,8 +602,6 @@ env:
     value: "30"
   - name: STT_LEARNED_LANGUAGE_PROFILE
     value: "true"
-  - name: STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT
-    value: "100"
   - name: PARAKEET_WINDOW_ALLOCATION_PERCENT
     value: "1"
   - name: PARAKEET_WINDOW_MAX_SESSIONS

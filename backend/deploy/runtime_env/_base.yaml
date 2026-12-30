@@ -283,9 +283,6 @@ environment_shared:
         DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
         STT_LIVE_DEMAND_ENABLED:
           category: rollout
-        STT_LIVE_DEMAND_PERCENT:
-          value: '0'
-          category: rollout
         LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT: {value: '0', category: rollout}
         STT_LIVE_DEMAND_UID_ALLOWLIST:
           category: rollout
@@ -312,9 +309,6 @@ environment_shared:
           category: rollout
         STT_LEARNED_LANGUAGE_PROFILE:
           value: 'true'
-          category: rollout
-        STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT:
-          value: '100'
           category: rollout
         PARAKEET_WINDOW_ALLOCATION_PERCENT:
           category: ops_kill

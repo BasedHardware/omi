@@ -73,19 +73,7 @@ def test_only_allocator_exhaustion_is_recoverable():
     assert not flight.is_out_of_memory(ValueError('bad shape'))
 
 
-def test_flight_knob_is_dark_until_explicitly_true(monkeypatch):
-    monkeypatch.delenv('BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED', raising=False)
-    monkeypatch.delenv('BATCH_PIPELINE_FLIGHT_BATCH_SECONDS', raising=False)
-    assert ProviderConfig().flight_batching is False
-    config = provider_config()
-    assert config.flight_batching is False and config.flight_batch_seconds == 1800
-    for value in ('false', '0', 'yes', 'on', ''):
-        monkeypatch.setenv('BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED', value)
-        assert provider_config().flight_batching is False
-    monkeypatch.setenv('BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED', 'True')
-    monkeypatch.setenv('BATCH_PIPELINE_FLIGHT_BATCH_SECONDS', '600')
-    config = provider_config()
-    assert config.flight_batching is True and config.flight_batch_seconds == 600
+def test_flight_budget_validation():
     for invalid in (0, -1, 7201, float('inf')):
         with pytest.raises(ValueError, match='flight batch budget'):
             ProviderConfig(flight_batch_seconds=invalid)
@@ -702,19 +690,15 @@ def test_vad_segmentation_reuse_unsupported_models_keep_pyannote(monkeypatch):
     assert diarizer.get_segmentations is original
 
 
-@pytest.mark.parametrize(
-    'enabled, flight_batching, installs', [('true', 'false', 1), ('false', 'false', 0), ('true', 'true', 0)]
-)
-def test_local_worker_wires_vad_segmentation_reuse_only_without_flight(monkeypatch, enabled, flight_batching, installs):
+@pytest.mark.parametrize('enabled, installs', [('true', 1), ('false', 0)])
+def test_local_worker_wires_vad_segmentation_reuse_on_serial_path(monkeypatch, enabled, installs):
     from diarizer import batch_pipeline_models as models
 
     marker = object()
     installed = []
     monkeypatch.setenv('BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED', enabled)
-    monkeypatch.setenv('BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED', flight_batching)
     monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'dedicated_batch')
     monkeypatch.setattr(models, 'pin_parakeet_decoding', lambda model, **kw: None)
-    monkeypatch.setattr(models.FlightPyannote, 'create', classmethod(lambda cls, *a, **kw: object()))
     monkeypatch.setattr(models, 'install_shared_trunk', lambda d, **kw: False)
     monkeypatch.setattr(
         models.VadSegmentationReuse, 'install', classmethod(lambda cls, d, v: installed.append((d, v)) or marker)

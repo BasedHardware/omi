@@ -12,11 +12,10 @@ change (including the two-request / 35% GPU gates).
 | Environment variable | Default |
 | --- | --- |
 | `STT_LIVE_DEMAND_ENABLED` | `false` |
-| `STT_LIVE_DEMAND_PERCENT` | `0` |
 | `STT_LIVE_DEMAND_UID_ALLOWLIST` | empty, comma-separated authenticated UIDs |
 | `STT_LIVE_DEMAND_MIN_DWELL_SECONDS` | `15`, valid range 5–300 |
 
-The global enable is required for either allocation or allowlisting. Invalid
+The global enable is required for cohort or allowlist admission. Invalid
 settings disable admission. `STT_FAILOVER_RECOVERY_ENABLED=true` is also required;
 legacy recovery sessions keep their existing routing. English must be declared
 by the user, with single-language mode and exactly English in the expected

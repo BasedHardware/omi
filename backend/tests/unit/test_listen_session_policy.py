@@ -25,7 +25,6 @@ from config.policy.listen import (
     routing_timeout,
     disruption_gate,
     routing_enabled,
-    hintable_allocation,
 )
 from config.policy.guard import violations, stage_policy_reads
 from routers.listen import policy as store
@@ -73,9 +72,7 @@ def test_resolver_equals_unpinned_getters(monkeypatch, mode, percent):
         'STT_NO_TEXT_RESCUE_SECONDS': '100',
         'STT_SERVICE_MODELS': 'parakeet-window,modulate-velma-2,soniox',
         'STT_LEARNED_LANGUAGE_PROFILE': 'true',
-        'STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT': percent,
         'STT_LIVE_DEMAND_ENABLED': 'true',
-        'STT_LIVE_DEMAND_PERCENT': percent,
         'STT_LIVE_DEMAND_MIN_DWELL_SECONDS': '20',
     }
     for key, value in flags.items():
@@ -157,13 +154,11 @@ def test_missing_uid_rejected_before_pinned_cohort(uid):
                 'STT_ROUTING_MODE': 'on',
                 'STT_ROUTING_ON_PERCENT': '100',
                 'PARAKEET_WINDOW_ALLOCATION_PERCENT': '100',
-                'STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT': '100',
             },
         )
     )
     assert not window_allocation(uid)
     assert not routing_enabled(uid)
-    assert not hintable_allocation(uid)
 
 
 @pytest.mark.parametrize('session_kind', ['multi-channel', 'byok'])
@@ -413,7 +408,7 @@ def test_unused_malformed_knobs_do_not_block_admission(key):
             disruption_gate()
 
 
-@pytest.mark.parametrize('flags', [{'STT_LIVE_DEMAND_PERCENT': 'invalid'}, {'STT_LIVE_DEMAND_MIN_DWELL_SECONDS': '-1'}])
+@pytest.mark.parametrize('flags', [{'STT_LIVE_DEMAND_MIN_DWELL_SECONDS': '-1'}])
 def test_invalid_demand_defaults_keep_restart_content_hash(flags):
     policy = resolve_listen_policy('owner', flags=flags)
     assert ListenSessionPolicy.from_dict(json.loads(json.dumps(policy.to_dict()))) == policy
