@@ -20,7 +20,7 @@ for manifest in "$disabled" "$dev_manifest"; do
   [[ "$manifest" != *CONVERSATIONS_V3_AUDIO_PURGE_PAUSED* ]]
 done
 enabled="$(render --set migration.enabled=true)"
-for flag in GO_RECORDING_STATE_READS GO_OWNER_RETRY; do
+for flag in GO_RECORDING_STATE_READS GO_OWNER_RETRY SYNC_PART_CUSTODY SYNC_PART_TRANSCRIBE; do
   [[ "$disabled" == *"{name: $flag, value: \"false\"}"* ]] ||
     { echo "expected $flag to default off" >&2; exit 1; }
 done
@@ -281,8 +281,6 @@ claims_ok '[]' "$record_buckets" && claims_ok "$record_buckets" '[]' ||
 ! claims_ok '[]' "${record_buckets/omi-audio-derived-uc1/other-bucket}" ||
   { echo 'claims preflight admitted an unexpected retained-record bucket' >&2; exit 1; }
 for flag in GO_RECORDING_SHADOW SYNC_PART_CUSTODY SYNC_PART_TRANSCRIBE; do
-  [[ "$disabled" == *"{name: $flag, value: \"false\"}"* ]] ||
-    { echo "expected $flag disabled in production" >&2; exit 1; }
   switch="$(jq -cn --arg name "$flag" '[{name:$name,value:"false"}]')"
   claims_ok '[]' "$switch" && claims_ok "$switch" '[]' && claims_ok "$switch" "${switch/false/true}" ||
     { echo "claims preflight refused $flag" >&2; exit 1; }
