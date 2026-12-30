@@ -12,7 +12,9 @@ request boundary. The route is driven over HTTP here (real routers.chat, real ut
 so the assertion is the status code the client actually receives.
 """
 
+import errno
 import sys
+from io import BytesIO
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -20,6 +22,7 @@ import openai
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from tests.unit import _chat_router_test_harness as harness
 from tests.unit._chat_router_test_harness import BACKEND_DIR
@@ -87,6 +90,41 @@ def _bad_request(**_kwargs):
         response=SimpleNamespace(request=None, status_code=400, headers={}),
         body=None,
     )
+
+
+@pytest.mark.parametrize('route', ['/v2/files', '/v1/files'])
+@pytest.mark.parametrize('image_format', ['PNG', 'JPEG', None], ids=['truncated-png', 'truncated-jpeg', 'empty'])
+def test_corrupt_image_is_bad_request(chat_client, route, monkeypatch, image_format):
+    client, module = chat_client
+    chat_file = sys.modules['utils.other.chat_file']
+    monkeypatch.setattr(chat_file.openai, 'files', SimpleNamespace(create=_unreachable))
+
+    payload = b''
+    if image_format:
+        buffer = BytesIO()
+        Image.new('RGB', (64, 64), 'blue').save(buffer, image_format)
+        payload = buffer.getvalue()[:-24]
+        # Keep the header intact so the failure happens during pixel decoding.
+        with Image.open(BytesIO(payload)) as image:
+            assert image.format == image_format
+
+    extension = (image_format or 'PNG').lower()
+    response = client.post(route, files={'files': (f'photo.{extension}', payload, f'image/{extension}')})
+
+    assert response.status_code == 400
+    assert extension in response.json()['detail']
+    module.chat_db.add_multi_files.assert_not_called()
+
+
+def test_thumbnail_disk_error_propagates(chat_client, monkeypatch, tmp_path):
+    chat_file = sys.modules['utils.other.chat_file']
+    photo = tmp_path / 'photo.png'
+    Image.new('RGB', (64, 64)).save(photo)
+    monkeypatch.setattr(Image.Image, 'save', MagicMock(side_effect=OSError(errno.ENOSPC, 'disk full')))
+
+    with pytest.raises(OSError) as exc:
+        chat_file.FileChatTool.upload(photo)
+    assert exc.value.errno == errno.ENOSPC
 
 
 @pytest.mark.parametrize('route', ['/v2/files', '/v1/files'])
