@@ -108,6 +108,7 @@ class HomeProvider extends ChangeNotifier {
     'Lithuanian': 'lt',
     'Macedonian': 'mk',
     'Malay': 'ms',
+    'Malayalam': 'ml',
     'Marathi': 'mr',
     'Norwegian': 'no',
     'Persian': 'fa',
