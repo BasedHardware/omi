@@ -16,10 +16,7 @@ read on this path and still holds the at-cap storefront. When a subscription rea
 on the phone without uploading it (`PhoneFirst.knownOutOfMinutes`); with no fresh read it uploads
 and the server decides. Plan & Usage and On the Way show the kept
 hours with Process on Phone Now, Use This Month's Minutes and Upgrade
-(`pages/held_audio/held_audio_cards.dart`). A kept recording this phone cannot transcribe (no engine, or
-speech recognition is denied for Apple's older recogniser), or has not transcribed after 48 hours, goes to
-the cloud once (`PhoneReturn`). Uploads say so in `X-Omi-Phone-Return`: `ready` when this app can give a
-recording back, `used` when this one already came back. A debug build can override it with
+(`pages/held_audio/held_audio_cards.dart`). A debug build can override it with
 `--dart-define=OMI_ON_DEVICE_OVERFLOW=true`. No remote flag is changed by the app.
 
 The existing WAL / native batch writer owns audio. `on_device_only` excludes a WAL
