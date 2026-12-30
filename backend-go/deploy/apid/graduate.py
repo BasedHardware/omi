@@ -64,8 +64,8 @@ def states(snapshot, apid, python, evidence, now):
             if traffic:
                 raise ValueError(f'{route} routes to Go without a Go handler')
             state = 'python_only'
-        elif traffic == 100:
-            state = 'python_deleted' if k not in py and min(weights) == 100 else 'go_100'
+        elif traffic == 100 and min(weights) == 100:
+            state = 'python_deleted' if k not in py else 'go_100'
         elif traffic:
             state = 'go_10'
         else:

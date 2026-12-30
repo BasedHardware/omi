@@ -60,7 +60,9 @@ def test_poll_slice_is_not_whole_route_qualification():
     canary._matcher(snapshot)['routeRules'].append(urlmap.managed_rule(
         wave_plan.routes(w), 1, 'poll', 100, canary.INCUMBENT, canary.TARGET))
     routes = [{'method': 'GET', 'path': '/v1/conversations'}]
-    assert next(graduate.states(snapshot, routes, routes, {}, NOW))['weight'] == 100
+    row = next(graduate.states(snapshot, routes, routes, {}, NOW))
+    assert row['weight'] == 100
+    assert row['state'] == 'go_10'
     evidence = {'routes': {'GET /v1/conversations': dict(
         qualifiedAt='2026-12-27T00:00:00Z', pythonRequests=0, goRequests=2)}}
     with pytest.raises(ValueError, match='qualification'):
