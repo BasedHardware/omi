@@ -192,7 +192,6 @@ worker:
   # section does not wait on artifact fetches. false restores first-only.
   prepareFlightEnabled: true
   projectionOutbox: true
-  shadowPercent: 0
   shadowPaidRecoveryPerHour: 200
   shadowRecoveryApiUrl: ""
   # Omi flag store the worker reads per-owner rules from (reliability experiment

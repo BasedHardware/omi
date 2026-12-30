@@ -4,21 +4,9 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Server batch-only capture by platform
 
-Real-upload batch shadow can send its ephemeral result to the CPU recovery role's private OIDC `shadow-project` endpoint, which runs the
-production partitioner and assignment transaction body through bounded read-only references and discarded write plans. It never publishes,
-enriches, meters or changes a conversation, and results stay absent from transcript storage, usage and customer records; normal projection
-rejects shadow jobs. Only a successful plan certifies recovered speech; planner refusal or failure settles a shadow error and never falls
-back to publication. Guarded shadow recognizers receive the same input-bound worker VAD evidence as serving recovery: words alone and
-unbound scalar estimates never prove speech. Shadow intake preserves serving's language inheritance, and every LID probe rechecks privacy
-generation, consent and funded dispatch; denial drops the shadow candidate before staging. Normal GPU evidence requires positive worker VAD
-and an explicit empty paid-provider list. See [shadow isolation and the proposed 25% window](../batch-pipeline-shadow.md) for runtime
-bounds, cost assumptions, rollback and activation.
-
-Idle offers yield to ready work, live leases, due retries (even with the attempt counter at its cap), and recording placeholders younger
-than 120 seconds. Future retries and expired leases do not occupy shadow capacity. A proven `allowance_exhausted` scheduler HOLD stays
-parked and does not occupy a GPU; a fresh allow, an unknown decision, another hold reason, or a live lease retains ordinary-work priority.
-The probes scan at most 500 held ready/retry rows each plus one sentinel and fail busy on an unmeasured tail. This shadow-only read changes
-no funding decision or job.
+Real uploads no longer create shadow jobs. The private Python worker routes retain
+their authenticated off responses for older callers. Serving schedulers and
+projectors still reject stored shadow rows, and retention and erasure still apply.
 
 Dedicated batch GPU capacity follows fresh admissible queued-unit counts, not raw queue age; allowance-held work cannot request GPUs.
 Capacity never bypasses funding/privacy or changes capture admission. The [worker capacity

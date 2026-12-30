@@ -24,7 +24,7 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 142,
+  "budget": 139,
   "names": {
     "GOOGLE_CLOUD_PROJECT": {
       "owner": "Mobile",
@@ -560,9 +560,6 @@
     "BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR": {
       "seeded": "2026-10-25"
     },
-    "BATCH_PIPELINE_SHADOW_PERCENT": {
-      "seeded": "2026-10-25"
-    },
     "BATCH_PIPELINE_SHADOW_RECOVERY_API_URL": {
       "seeded": "2026-10-25"
     },
@@ -890,9 +887,6 @@
     "HOSTED_VAD_API_URL": {
       "seeded": "2026-10-25"
     },
-    "HOSTNAME": {
-      "seeded": "2026-10-25"
-    },
     "HUGGINGFACE_TOKEN": {
       "seeded": "2026-10-25"
     },
@@ -1013,9 +1007,6 @@
       "seeded": "2026-10-25"
     },
     "PARAKEET_WS_CONNECT_TIMEOUT": {
-      "seeded": "2026-10-25"
-    },
-    "POD_NAME": {
       "seeded": "2026-10-25"
     },
     "POD_NAMESPACE": {
@@ -1589,6 +1580,18 @@
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
   "retired": {
+    "POD_NAME": {
+      "on": "2026-12-30",
+      "replaced_by": null
+    },
+    "HOSTNAME": {
+      "on": "2026-12-30",
+      "replaced_by": null
+    },
+    "BATCH_PIPELINE_SHADOW_PERCENT": {
+      "on": "2026-12-30",
+      "replaced_by": null
+    },
     "BATCH_PIPELINE_ASR_LEFT_CONTEXT_SECONDS": {
       "on": "2026-12-30",
       "replaced_by": null
