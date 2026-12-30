@@ -588,6 +588,35 @@ class AppLocalizationsSk extends AppLocalizations {
       'Týmto sa zruší párovanie zariadenia, aby sa mohlo pripojiť k inému telefónu. Budete musieť prejsť do Nastavenia > Bluetooth a zabudnúť zariadenie pre dokončenie procesu.';
 
   @override
+  String get deviceLastKnownLocation => 'Posledná známa poloha';
+
+  @override
+  String get deviceApproximateLocation => 'Približná posledná poloha';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Naposledy videné $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Naposledy videné práve teraz';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Poloha uložená $when, pred odpojením';
+  }
+
+  @override
+  String get openInMaps => 'Otvoriť v Mapách';
+
+  @override
+  String get deviceSaveLastLocation => 'Uložiť poslednú polohu';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Povoľte prístup k polohe, aby ste nabudúce videli, kde sa zariadenie odpojí.';
+
+  @override
   String get deviceNotConnected => 'Zariadenie nie je pripojené';
 
   @override

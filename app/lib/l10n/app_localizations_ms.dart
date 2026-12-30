@@ -587,6 +587,35 @@ class AppLocalizationsMs extends AppLocalizations {
       'Ini akan menyahpasangkan peranti supaya ia boleh disambungkan ke telefon lain. Anda perlu pergi ke Tetapan > Bluetooth dan lupakan peranti untuk melengkapkan proses.';
 
   @override
+  String get deviceLastKnownLocation => 'Lokasi terakhir yang diketahui';
+
+  @override
+  String get deviceApproximateLocation => 'Anggaran lokasi terakhir';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Terakhir dilihat $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Terakhir dilihat baru sahaja';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Lokasi disimpan $when, sebelum sambungan terputus';
+  }
+
+  @override
+  String get openInMaps => 'Buka dalam Peta';
+
+  @override
+  String get deviceSaveLastLocation => 'Simpan Lokasi Terakhir';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Benarkan akses lokasi untuk melihat di mana peranti anda terputus sambungan seterusnya.';
+
+  @override
   String get deviceNotConnected => 'Peranti Tidak Disambungkan';
 
   @override

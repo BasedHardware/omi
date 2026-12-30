@@ -590,6 +590,35 @@ class AppLocalizationsTa extends AppLocalizations {
       'இது சாதனத்தைப் பொருத்தம் நீக்கும் பதவியை மற்றொரு ஃபோனுக்கு இணைக்க முடியும். நீங்கள் அமைப்புகள் > Bluetooth க்குச் சென்று சாதனத்தை மறந்துவிட வேண்டிய செயல்முறையை முடிக்க வேண்டும்.';
 
   @override
+  String get deviceLastKnownLocation => 'கடைசியாகத் தெரிந்த இருப்பிடம்';
+
+  @override
+  String get deviceApproximateLocation => 'தோராயமான கடைசி இருப்பிடம்';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'கடைசியாகப் பார்க்கப்பட்டது $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'கடைசியாகப் பார்க்கப்பட்டது இப்போதுதான்';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'இருப்பிடம் சேமிக்கப்பட்டது $when, துண்டிக்கப்படுவதற்கு முன்பு';
+  }
+
+  @override
+  String get openInMaps => 'வரைபடத்தில் திறக்கவும்';
+
+  @override
+  String get deviceSaveLastLocation => 'கடைசி இருப்பிடத்தைச் சேமிக்கவும்';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'அடுத்த முறை உங்கள் சாதனம் எங்கே துண்டிக்கப்படுகிறது என்பதைப் பார்க்க இருப்பிட அணுகலை அனுமதிக்கவும்.';
+
+  @override
   String get deviceNotConnected => 'சாதனம் இணைக்கப்படவில்லை';
 
   @override

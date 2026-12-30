@@ -589,6 +589,35 @@ class AppLocalizationsTl extends AppLocalizations {
       'Ito ay ire-unpair ang device upang maaaring ikonekta sa iba pang telepono. Kailangan mong pumunta sa Settings > Bluetooth at kalimutan ang device upang makumpleto ang proseso.';
 
   @override
+  String get deviceLastKnownLocation => 'Huling kilalang lokasyon';
+
+  @override
+  String get deviceApproximateLocation => 'Tinatayang huling lokasyon';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Huling nakita $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Huling nakita ngayon lang';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Nai-save ang lokasyon $when, bago ito nawalan ng koneksyon';
+  }
+
+  @override
+  String get openInMaps => 'Buksan sa Maps';
+
+  @override
+  String get deviceSaveLastLocation => 'I-save ang Huling Lokasyon';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Payagan ang access sa lokasyon para makita kung saan madidisconnect ang iyong device sa susunod.';
+
+  @override
   String get deviceNotConnected => 'Device ay Hindi Konektado';
 
   @override

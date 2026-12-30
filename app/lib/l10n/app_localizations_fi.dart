@@ -585,6 +585,35 @@ class AppLocalizationsFi extends AppLocalizations {
       'Tämä purkaa laiteparin, jotta se voidaan yhdistää toiseen puhelimeen. Sinun on siirryttävä kohtaan Asetukset > Bluetooth ja unohdettava laite prosessin viimeistelemiseksi.';
 
   @override
+  String get deviceLastKnownLocation => 'Viimeksi tunnettu sijainti';
+
+  @override
+  String get deviceApproximateLocation => 'Arvioitu viimeisin sijainti';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Nähty viimeksi $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Nähty viimeksi juuri nyt';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Sijainti tallennettu $when, ennen yhteyden katkeamista';
+  }
+
+  @override
+  String get openInMaps => 'Avaa Kartoissa';
+
+  @override
+  String get deviceSaveLastLocation => 'Tallenna viimeisin sijainti';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Salli sijainnin käyttö, jotta näet seuraavan kerran, missä laitteesi yhteys katkeaa.';
+
+  @override
   String get deviceNotConnected => 'Laitetta ei ole yhdistetty';
 
   @override

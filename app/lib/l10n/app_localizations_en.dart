@@ -585,6 +585,34 @@ class AppLocalizationsEn extends AppLocalizations {
       'This will unpair the device so it can be connected to another phone. You will need to go to Settings > Bluetooth and forget the device to complete the process.';
 
   @override
+  String get deviceLastKnownLocation => 'Last known location';
+
+  @override
+  String get deviceApproximateLocation => 'Approximate last location';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Last seen $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Last seen just now';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Location saved $when, before it disconnected';
+  }
+
+  @override
+  String get openInMaps => 'Open in Maps';
+
+  @override
+  String get deviceSaveLastLocation => 'Save Last Location';
+
+  @override
+  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+
+  @override
   String get deviceNotConnected => 'Device Not Connected';
 
   @override

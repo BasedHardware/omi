@@ -589,6 +589,35 @@ class AppLocalizationsCa extends AppLocalizations {
       'Això desvin cularà el dispositiu perquè es pugui connectar a un altre telèfon. Haureu d\'anar a Configuració > Bluetooth i oblidar el dispositiu per completar el procés.';
 
   @override
+  String get deviceLastKnownLocation => 'Última ubicació coneguda';
+
+  @override
+  String get deviceApproximateLocation => 'Última ubicació aproximada';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Vist per última vegada $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Vist per última vegada ara mateix';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Ubicació desada $when, abans que es desconnectés';
+  }
+
+  @override
+  String get openInMaps => 'Obre a Mapes';
+
+  @override
+  String get deviceSaveLastLocation => 'Desa l\'última ubicació';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Permet l\'accés a la ubicació per veure on es desconnectarà el dispositiu la propera vegada.';
+
+  @override
   String get deviceNotConnected => 'Dispositiu no connectat';
 
   @override

@@ -588,6 +588,35 @@ class AppLocalizationsRu extends AppLocalizations {
       'Это разорвёт пару с устройством, чтобы оно могло быть подключено к другому телефону. Вам нужно будет перейти в Настройки > Bluetooth и забыть устройство для завершения процесса.';
 
   @override
+  String get deviceLastKnownLocation => 'Последнее известное местоположение';
+
+  @override
+  String get deviceApproximateLocation => 'Примерное последнее местоположение';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Последний раз видели $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Последний раз видели только что';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Местоположение сохранено $when, до отключения устройства';
+  }
+
+  @override
+  String get openInMaps => 'Открыть в Картах';
+
+  @override
+  String get deviceSaveLastLocation => 'Сохранить последнее местоположение';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Разрешите доступ к местоположению, чтобы в следующий раз увидеть, где отключится ваше устройство.';
+
+  @override
   String get deviceNotConnected => 'Устройство не подключено';
 
   @override

@@ -587,6 +587,35 @@ class AppLocalizationsNl extends AppLocalizations {
       'Dit ontkoppelt het apparaat zodat het met een andere telefoon kan worden verbonden. Je moet naar Instellingen > Bluetooth gaan en het apparaat vergeten om het proces te voltooien.';
 
   @override
+  String get deviceLastKnownLocation => 'Laatst bekende locatie';
+
+  @override
+  String get deviceApproximateLocation => 'Geschatte laatste locatie';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Laatst gezien $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Zojuist gezien';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Locatie opgeslagen $when, voordat de verbinding verbroken werd';
+  }
+
+  @override
+  String get openInMaps => 'Openen in Kaarten';
+
+  @override
+  String get deviceSaveLastLocation => 'Laatste locatie opslaan';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Sta locatietoegang toe om te zien waar je apparaat de volgende keer de verbinding verliest.';
+
+  @override
   String get deviceNotConnected => 'Apparaat niet verbonden';
 
   @override

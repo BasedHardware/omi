@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "शेवटचे ज्ञात स्थान",
+    "deviceApproximateLocation": "अंदाजे शेवटचे स्थान",
+    "deviceLastSeenWhen": "शेवटचे दिसले: {when}",
+    "deviceLastSeenJustNow": "शेवटचे दिसले: आत्ताच",
+    "deviceLocationSavedWhen": "स्थान {when} सेव्ह केले (डिस्कनेक्ट होण्यापूर्वी)",
+    "openInMaps": "नकाशात उघडा",
+    "deviceSaveLastLocation": "शेवटचे स्थान सेव्ह करा",
+    "deviceSaveLastLocationDesc": "तुमचे डिव्हाइस पुढे कुठे डिस्कनेक्ट होते हे पाहण्यासाठी स्थानाची परवानगी द्या.",
     "deviceNotConnected": "डिव्हाइस कनेक्ट नाही",
     "@deviceNotConnected": {
         "description": "Device not connected header"

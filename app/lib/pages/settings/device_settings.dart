@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/connect.dart';
+import 'package:omi/pages/conversation_detail/maps_util.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/settings/device/bee_audio_key_page.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
@@ -22,6 +23,7 @@ import 'package:omi/pages/home/omiglass_ota_update.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/pages/settings/device/device_control_sheets.dart';
 import 'package:omi/pages/settings/device/device_info_groups.dart';
+import 'package:omi/pages/settings/device/device_last_seen_card.dart';
 import 'package:omi/pages/settings/device/device_live_sections.dart';
 import 'package:omi/pages/settings/device/heard_today.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
@@ -63,10 +65,13 @@ import 'package:omi/utils/platform/platform_service.dart';
 /// the home-screen quick action, and (through the `ConnectedDevice` alias in
 /// `pages/home/device.dart`) the header battery pill.
 class DeviceSettings extends StatefulWidget {
-  const DeviceSettings({super.key, this.pendingWork});
+  const DeviceSettings({super.key, this.pendingWork, this.openMap = MapsUtil.launchMap});
 
   /// Defaults to the same shared server view used by Home and the bell.
   final PendingWorkStore? pendingWork;
+
+  /// Opens the phone's map app at the last seen location.
+  final void Function(double latitude, double longitude) openMap;
 
   @override
   State<DeviceSettings> createState() => _DeviceSettingsState();
@@ -744,12 +749,17 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           else
             OmiSettingsGroup(
               children: [
-                const DeviceDisconnectedMessage(),
-                OmiSettingsRow(
-                  key: const Key('connect_device_button'),
-                  leading: const FaIcon(FontAwesomeIcons.bluetooth),
-                  title: context.l10n.connectDevice,
-                  onTap: _openConnect,
+                DeviceLastSeenCard(deviceId: paired?.id ?? '', openMap: widget.openMap),
+                Column(
+                  children: [
+                    OmiSettingsRow(
+                      key: const Key('connect_device_button'),
+                      leading: const FaIcon(FontAwesomeIcons.bluetooth),
+                      title: context.l10n.connectDevice,
+                      onTap: _openConnect,
+                    ),
+                    if (DeviceLastSeenCard.needsLocation(paired?.id ?? '')) const DeviceLastSeenLocationRow(),
+                  ],
                 ),
               ],
             ),

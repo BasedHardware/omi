@@ -586,6 +586,35 @@ class AppLocalizationsPt extends AppLocalizations {
       'Isso despareará o dispositivo para que possa ser usado em outro telefone. Você deve ir em Configurações > Bluetooth e esquecer o dispositivo para concluir.';
 
   @override
+  String get deviceLastKnownLocation => 'Última localização conhecida';
+
+  @override
+  String get deviceApproximateLocation => 'Última localização aproximada';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Visto pela última vez $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Visto pela última vez agora mesmo';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Localização salva $when, antes de desconectar';
+  }
+
+  @override
+  String get openInMaps => 'Abrir no Maps';
+
+  @override
+  String get deviceSaveLastLocation => 'Salvar última localização';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Permita o acesso à localização para ver onde seu dispositivo vai desconectar na próxima vez.';
+
+  @override
   String get deviceNotConnected => 'Dispositivo não conectado';
 
   @override

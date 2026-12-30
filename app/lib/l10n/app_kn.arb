@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "ಕೊನೆಯ ತಿಳಿದ ಸ್ಥಳ",
+    "deviceApproximateLocation": "ಕೊನೆಯ ಅಂದಾಜು ಸ್ಥಳ",
+    "deviceLastSeenWhen": "ಕೊನೆಯದಾಗಿ ಕಂಡದ್ದು {when}",
+    "deviceLastSeenJustNow": "ಕೊನೆಯದಾಗಿ ಕಂಡದ್ದು ಈಗಷ್ಟೇ",
+    "deviceLocationSavedWhen": "ಸ್ಥಳವನ್ನು {when} ಉಳಿಸಲಾಗಿದೆ, ಸಂಪರ್ಕ ಕಡಿತವಾಗುವ ಮೊದಲು",
+    "openInMaps": "ನಕ್ಷೆಯಲ್ಲಿ ತೆರೆಯಿರಿ",
+    "deviceSaveLastLocation": "ಕೊನೆಯ ಸ್ಥಳವನ್ನು ಉಳಿಸಿ",
+    "deviceSaveLastLocationDesc": "ನಿಮ್ಮ ಸಾಧನ ಮುಂದೆ ಎಲ್ಲಿ ಸಂಪರ್ಕ ಕಡಿತವಾಗುತ್ತದೆ ಎಂಬುದನ್ನು ನೋಡಲು ಸ್ಥಳ ಪ್ರವೇಶವನ್ನು ಅನುಮತಿಸಿ.",
     "deviceNotConnected": "ಸಾಧನ ಸಂಪರ್ಕ ಆಗಿಲ್ಲ",
     "@deviceNotConnected": {
         "description": "Device not connected header"

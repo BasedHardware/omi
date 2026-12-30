@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "Апошняе вядомае месцазнаходжанне",
+    "deviceApproximateLocation": "Прыблізкае апошняе месцазнаходжанне",
+    "deviceLastSeenWhen": "Апошняя сувязь: {when}",
+    "deviceLastSeenJustNow": "Апошняя сувязь: толькі што",
+    "deviceLocationSavedWhen": "Месцазнаходжанне захавана {when}, да адключэння прылады",
+    "openInMaps": "Адкрыць у мапах",
+    "deviceSaveLastLocation": "Захаваць апошняе месцазнаходжанне",
+    "deviceSaveLastLocationDesc": "Дайце доступ да месцазнаходжання, каб убачыць, дзе ваша прылада адключыцца ў наступны раз.",
     "deviceNotConnected": "Прылада не падключана",
     "@deviceNotConnected": {
         "description": "Device not connected header"

@@ -591,6 +591,35 @@ class AppLocalizationsDe extends AppLocalizations {
       'Dies entkoppelt das Gerät, damit es mit einem anderen Telefon verbunden werden kann. Sie müssen zu Einstellungen > Bluetooth gehen und das Gerät vergessen, um den Vorgang abzuschließen.';
 
   @override
+  String get deviceLastKnownLocation => 'Letzter bekannter Standort';
+
+  @override
+  String get deviceApproximateLocation => 'Ungefährer letzter Standort';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Zuletzt gesehen $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Zuletzt gesehen gerade eben';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Standort gespeichert $when, bevor die Verbindung getrennt wurde';
+  }
+
+  @override
+  String get openInMaps => 'In Karten öffnen';
+
+  @override
+  String get deviceSaveLastLocation => 'Letzten Standort speichern';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Erlauben Sie den Standortzugriff, um zu sehen, wo die Verbindung zu Ihrem Gerät das nächste Mal abbricht.';
+
+  @override
   String get deviceNotConnected => 'Gerät nicht verbunden';
 
   @override

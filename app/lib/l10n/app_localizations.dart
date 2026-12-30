@@ -1305,6 +1305,54 @@ abstract class AppLocalizations {
   /// **'This will unpair the device so it can be connected to another phone. You will need to go to Settings > Bluetooth and forget the device to complete the process.'**
   String get unpairDialogMessage;
 
+  /// Heading under a small map on the page of a disconnected Omi device: the place the phone was when it last had a link to the device. Helps find a misplaced device.
+  ///
+  /// In en, this message translates to:
+  /// **'Last known location'**
+  String get deviceLastKnownLocation;
+
+  /// Replaces 'Last known location' when the phone only knew its position roughly (hundreds of metres or more).
+  ///
+  /// In en, this message translates to:
+  /// **'Approximate last location'**
+  String get deviceApproximateLocation;
+
+  /// When the phone last had a link to the disconnected Omi device. {when} is an elapsed time such as '18m ago' or a date and time such as 'Dec 21, 2026 10:43 AM'.
+  ///
+  /// In en, this message translates to:
+  /// **'Last seen {when}'**
+  String deviceLastSeenWhen(String when);
+
+  /// The phone lost its link to the Omi device less than a minute ago.
+  ///
+  /// In en, this message translates to:
+  /// **'Last seen just now'**
+  String get deviceLastSeenJustNow;
+
+  /// Shown under the map only when the saved location is noticeably older than the moment the device disconnected, so the device may have moved since. {when} is an elapsed time such as '2h ago' or a date and time.
+  ///
+  /// In en, this message translates to:
+  /// **'Location saved {when}, before it disconnected'**
+  String deviceLocationSavedWhen(String when);
+
+  /// Button under the last known location of a disconnected Omi device. Opens the phone's map app at that place.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in Maps'**
+  String get openInMaps;
+
+  /// Row on the page of a disconnected Omi device, shown when Omi has no location access. Tapping it asks for location access.
+  ///
+  /// In en, this message translates to:
+  /// **'Save Last Location'**
+  String get deviceSaveLastLocation;
+
+  /// Explanation under the 'Save Last Location' row.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow location access to see where your device disconnects next time.'**
+  String get deviceSaveLastLocationDesc;
+
   /// Device not connected header
   ///
   /// In en, this message translates to:

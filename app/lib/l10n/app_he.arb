@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "המיקום האחרון הידוע",
+    "deviceApproximateLocation": "מיקום אחרון משוער",
+    "deviceLastSeenWhen": "נראה לאחרונה {when}",
+    "deviceLastSeenJustNow": "נראה לאחרונה ממש עכשיו",
+    "deviceLocationSavedWhen": "המיקום נשמר {when}, לפני ההתנתקות",
+    "openInMaps": "פתח במפות",
+    "deviceSaveLastLocation": "שמור מיקום אחרון",
+    "deviceSaveLastLocationDesc": "אפשר גישה למיקום כדי לראות היכן המכשיר שלך מתנתק בפעם הבאה.",
     "deviceNotConnected": "מכשיר לא מחובר",
     "@deviceNotConnected": {
         "description": "Device not connected header"

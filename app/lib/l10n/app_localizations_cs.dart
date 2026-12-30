@@ -587,6 +587,35 @@ class AppLocalizationsCs extends AppLocalizations {
       'Tím se zruší párování zařízení, aby mohlo být připojeno k jinému telefonu. Budete muset přejít do Nastavení > Bluetooth a zapomenout zařízení pro dokončení procesu.';
 
   @override
+  String get deviceLastKnownLocation => 'Poslední známá poloha';
+
+  @override
+  String get deviceApproximateLocation => 'Přibližná poslední poloha';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Naposledy viděno $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Naposledy viděno právě teď';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Poloha uložena $when, před odpojením zařízení';
+  }
+
+  @override
+  String get openInMaps => 'Otevřít v Mapách';
+
+  @override
+  String get deviceSaveLastLocation => 'Uložit poslední polohu';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Povolte přístup k poloze, abyste příště viděli, kde se vaše zařízení odpojí.';
+
+  @override
   String get deviceNotConnected => 'Zařízení není připojeno';
 
   @override

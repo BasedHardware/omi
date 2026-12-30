@@ -32,6 +32,7 @@ import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
+import 'package:omi/services/devices/device_last_seen_store.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
@@ -984,6 +985,8 @@ class SharedPreferencesUtil {
       await removal;
     }
     await _saveBtDevices(remaining);
+    // After the device left the saved list, so a disconnect landing meanwhile cannot write it again.
+    await DeviceLastSeenStore.forget(id);
   }
 
   Future<void> _saveBtDevices(List<BtDevice> devices) =>

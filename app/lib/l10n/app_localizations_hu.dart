@@ -589,6 +589,35 @@ class AppLocalizationsHu extends AppLocalizations {
       'Ez megszünteti az eszköz párosítását, így másik telefonhoz csatlakoztatható. Menned kell a Beállítások > Bluetooth menübe, és el kell felejtened az eszközt a folyamat befejezéséhez.';
 
   @override
+  String get deviceLastKnownLocation => 'Utolsó ismert hely';
+
+  @override
+  String get deviceApproximateLocation => 'Hozzávetőleges utolsó hely';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Utoljára látva $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Utoljára látva épp most';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Hely mentve $when, mielőtt megszakadt a kapcsolat';
+  }
+
+  @override
+  String get openInMaps => 'Megnyitás Térképekben';
+
+  @override
+  String get deviceSaveLastLocation => 'Utolsó hely mentése';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Engedélyezd a helymeghatározást, hogy lásd, hol csatlakozik le az eszközöd legközelebb.';
+
+  @override
   String get deviceNotConnected => 'Eszköz nincs csatlakoztatva';
 
   @override

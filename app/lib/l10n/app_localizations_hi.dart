@@ -585,6 +585,35 @@ class AppLocalizationsHi extends AppLocalizations {
       'यह डिवाइस को अनपेयर कर देगा ताकि इसे दूसरे फोन पर इस्तेमाल किया जा सके। प्रक्रिया पूरी करने के लिए आपको सेटिंग्स > ब्लूटूथ पर जाना होगा और डिवाइस को भूलना होगा।';
 
   @override
+  String get deviceLastKnownLocation => 'अंतिम ज्ञात स्थान';
+
+  @override
+  String get deviceApproximateLocation => 'अनुमानित अंतिम स्थान';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'आखिरी बार देखा गया $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'आखिरी बार अभी-अभी देखा गया';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'स्थान सहेजा गया $when, डिस्कनेक्ट होने से पहले';
+  }
+
+  @override
+  String get openInMaps => 'मैप्स में खोलें';
+
+  @override
+  String get deviceSaveLastLocation => 'अंतिम स्थान सहेजें';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'लोकेशन एक्सेस की अनुमति दें ताकि अगली बार आप देख सकें कि आपका डिवाइस कहाँ डिस्कनेक्ट होता है।';
+
+  @override
   String get deviceNotConnected => 'डिवाइस कनेक्ट नहीं है';
 
   @override

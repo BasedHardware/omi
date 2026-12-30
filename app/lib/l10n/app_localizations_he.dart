@@ -583,6 +583,34 @@ class AppLocalizationsHe extends AppLocalizations {
       'פעולה זו תבטל את זיווג המכשיר כדי שניתן יהיה להתחברות אותו לטלפון אחר. תצטרך לעבור להגדרות > Bluetooth ולשכוח את המכשיר כדי להשלים את התהליך.';
 
   @override
+  String get deviceLastKnownLocation => 'המיקום האחרון הידוע';
+
+  @override
+  String get deviceApproximateLocation => 'מיקום אחרון משוער';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'נראה לאחרונה $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'נראה לאחרונה ממש עכשיו';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'המיקום נשמר $when, לפני ההתנתקות';
+  }
+
+  @override
+  String get openInMaps => 'פתח במפות';
+
+  @override
+  String get deviceSaveLastLocation => 'שמור מיקום אחרון';
+
+  @override
+  String get deviceSaveLastLocationDesc => 'אפשר גישה למיקום כדי לראות היכן המכשיר שלך מתנתק בפעם הבאה.';
+
+  @override
   String get deviceNotConnected => 'מכשיר לא מחובר';
 
   @override

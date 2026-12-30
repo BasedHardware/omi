@@ -576,6 +576,34 @@ class AppLocalizationsKo extends AppLocalizations {
   String get unpairDialogMessage => '다른 휴대폰에 연결할 수 있도록 기기의 페어링을 해제합니다. 프로세스를 완료하려면 설정 > 블루투스로 이동하여 기기를 삭제해야 합니다.';
 
   @override
+  String get deviceLastKnownLocation => '마지막으로 확인된 위치';
+
+  @override
+  String get deviceApproximateLocation => '대략적인 마지막 위치';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return '마지막 연결: $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => '마지막 연결: 방금 전';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return '위치가 $when에 저장되었습니다(연결 끊김 전)';
+  }
+
+  @override
+  String get openInMaps => '지도에서 열기';
+
+  @override
+  String get deviceSaveLastLocation => '마지막 위치 저장';
+
+  @override
+  String get deviceSaveLastLocationDesc => '위치 접근 권한을 허용하면 다음에 기기 연결이 끊기는 위치를 확인할 수 있습니다.';
+
+  @override
   String get deviceNotConnected => '기기가 연결되지 않음';
 
   @override

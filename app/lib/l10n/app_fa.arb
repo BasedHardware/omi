@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "آخرین موقعیت شناخته‌شده",
+    "deviceApproximateLocation": "آخرین موقعیت تقریبی",
+    "deviceLastSeenWhen": "آخرین بار {when} دیده شد",
+    "deviceLastSeenJustNow": "آخرین بار همین حالا دیده شد",
+    "deviceLocationSavedWhen": "موقعیت {when} ذخیره شد، پیش از قطع‌شدن",
+    "openInMaps": "باز کردن در نقشه‌ها",
+    "deviceSaveLastLocation": "ذخیره آخرین موقعیت",
+    "deviceSaveLastLocationDesc": "برای دیدن اینکه دفعه بعد دستگاه‌تان کجا قطع می‌شود، اجازه دسترسی به موقعیت را بدهید.",
     "deviceNotConnected": "دستگاه متصل نیست",
     "@deviceNotConnected": {
         "description": "Device not connected header"

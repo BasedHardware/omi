@@ -588,6 +588,35 @@ class AppLocalizationsLv extends AppLocalizations {
       'Tas atpāros ierīci, lai to varētu savienot ar citu tālruni. Jums būs jādodas uz Iestatījumi > Bluetooth un jāaizmirst ierīce, lai pabeigtu procesu.';
 
   @override
+  String get deviceLastKnownLocation => 'Pēdējā zināmā atrašanās vieta';
+
+  @override
+  String get deviceApproximateLocation => 'Aptuvenā pēdējā atrašanās vieta';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Pēdējo reizi redzēts $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Pēdējo reizi redzēts tikko';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Atrašanās vieta saglabāta $when, pirms atvienošanās';
+  }
+
+  @override
+  String get openInMaps => 'Atvērt kartēs';
+
+  @override
+  String get deviceSaveLastLocation => 'Saglabāt pēdējo atrašanās vietu';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Atļaujiet piekļuvi atrašanās vietai, lai redzētu, kur jūsu ierīce nākamajā reizē atvienosies.';
+
+  @override
   String get deviceNotConnected => 'Ierīce nav savienota';
 
   @override

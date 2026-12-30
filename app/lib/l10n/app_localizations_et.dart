@@ -587,6 +587,35 @@ class AppLocalizationsEt extends AppLocalizations {
       'See tühistab seadme sidumise, et seda saaks ühendada teise telefoniga. Protsessi lõpetamiseks peate minema Seaded > Bluetooth ja unustama seadme.';
 
   @override
+  String get deviceLastKnownLocation => 'Viimane teadaolev asukoht';
+
+  @override
+  String get deviceApproximateLocation => 'Ligikaudne viimane asukoht';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Viimati nähtud $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Viimati nähtud just praegu';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Asukoht salvestati $when, enne ühenduse katkemist';
+  }
+
+  @override
+  String get openInMaps => 'Ava kaardirakenduses';
+
+  @override
+  String get deviceSaveLastLocation => 'Salvesta viimane asukoht';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Lubage asukoha juurdepääs, et näha, kuhu teie seade järgmine kord ühenduse kaotab.';
+
+  @override
   String get deviceNotConnected => 'Seade pole ühendatud';
 
   @override

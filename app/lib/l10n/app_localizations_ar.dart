@@ -582,6 +582,34 @@ class AppLocalizationsAr extends AppLocalizations {
       'سيؤدي هذا إلى إلغاء إقران الجهاز بحيث يمكن توصيله بهاتف آخر. ستحتاج إلى الذهاب إلى الإعدادات > البلوتوث ونسيان الجهاز لإكمال العملية.';
 
   @override
+  String get deviceLastKnownLocation => 'آخر موقع معروف';
+
+  @override
+  String get deviceApproximateLocation => 'آخر موقع تقريبي';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'آخر ظهور $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'آخر ظهور قبل لحظات';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'تم حفظ الموقع $when، قبل انقطاع الاتصال';
+  }
+
+  @override
+  String get openInMaps => 'فتح في الخرائط';
+
+  @override
+  String get deviceSaveLastLocation => 'حفظ آخر موقع';
+
+  @override
+  String get deviceSaveLastLocationDesc => 'اسمح بالوصول إلى الموقع لمعرفة مكان انقطاع اتصال جهازك في المرة القادمة.';
+
+  @override
   String get deviceNotConnected => 'الجهاز غير متصل';
 
   @override

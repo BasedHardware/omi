@@ -577,6 +577,34 @@ class AppLocalizationsJa extends AppLocalizations {
       'これにより、デバイスのペアリングが解除され、別の電話に接続できるようになります。プロセスを完了するには、設定 > Bluetoothに移動してデバイスを忘れる必要があります。';
 
   @override
+  String get deviceLastKnownLocation => '最後に確認できた位置情報';
+
+  @override
+  String get deviceApproximateLocation => '最後のおおよその位置情報';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return '最終接続: $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => '最終接続: たった今';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return '位置情報を $when に保存しました（切断前）';
+  }
+
+  @override
+  String get openInMaps => 'マップで開く';
+
+  @override
+  String get deviceSaveLastLocation => '最後の位置情報を保存';
+
+  @override
+  String get deviceSaveLastLocationDesc => '位置情報へのアクセスを許可すると、次回デバイスが切断された場所を確認できます。';
+
+  @override
   String get deviceNotConnected => 'デバイスが接続されていません';
 
   @override

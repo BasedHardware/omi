@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "கடைசியாகத் தெரிந்த இருப்பிடம்",
+    "deviceApproximateLocation": "தோராயமான கடைசி இருப்பிடம்",
+    "deviceLastSeenWhen": "கடைசியாகப் பார்க்கப்பட்டது {when}",
+    "deviceLastSeenJustNow": "கடைசியாகப் பார்க்கப்பட்டது இப்போதுதான்",
+    "deviceLocationSavedWhen": "இருப்பிடம் சேமிக்கப்பட்டது {when}, துண்டிக்கப்படுவதற்கு முன்பு",
+    "openInMaps": "வரைபடத்தில் திறக்கவும்",
+    "deviceSaveLastLocation": "கடைசி இருப்பிடத்தைச் சேமிக்கவும்",
+    "deviceSaveLastLocationDesc": "அடுத்த முறை உங்கள் சாதனம் எங்கே துண்டிக்கப்படுகிறது என்பதைப் பார்க்க இருப்பிட அணுகலை அனுமதிக்கவும்.",
     "deviceNotConnected": "சாதனம் இணைக்கப்படவில்லை",
     "@deviceNotConnected": {
         "description": "Device not connected header"

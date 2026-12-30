@@ -588,6 +588,35 @@ class AppLocalizationsLt extends AppLocalizations {
       'Taip atjungsite įrenginį, kad jį būtų galima prijungti prie kito telefono. Norėdami užbaigti procesą, turėsite eiti į Nustatymus > „Bluetooth\" ir pamiršti įrenginį.';
 
   @override
+  String get deviceLastKnownLocation => 'Paskutinė žinoma vieta';
+
+  @override
+  String get deviceApproximateLocation => 'Apytikslė paskutinė vieta';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Paskutinį kartą matyta $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Paskutinį kartą matyta ką tik';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Vieta išsaugota $when, iki atsijungimo';
+  }
+
+  @override
+  String get openInMaps => 'Atidaryti žemėlapiuose';
+
+  @override
+  String get deviceSaveLastLocation => 'Išsaugoti paskutinę vietą';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Leiskite prieigą prie vietos, kad pamatytumėte, kur jūsų įrenginys kitą kartą atsijungs.';
+
+  @override
   String get deviceNotConnected => 'Įrenginys neprijungtas';
 
   @override

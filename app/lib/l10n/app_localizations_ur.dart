@@ -586,6 +586,35 @@ class AppLocalizationsUr extends AppLocalizations {
       'یہ ڈیوائس کو جوڑی سے ہٹا دے گا تاکہ اسے دوسرے فون سے جڑا جا سکے۔ آپ کو ترتیبات > Bluetooth پر جانا ہوگا اور عمل کو مکمل کرنے کے لیے ڈیوائس بھول جانا ہوگا۔';
 
   @override
+  String get deviceLastKnownLocation => 'آخری معلوم مقام';
+
+  @override
+  String get deviceApproximateLocation => 'تقریبی آخری مقام';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'آخری بار $when دیکھا گیا';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'آخری بار ابھی دیکھا گیا';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'مقام $when محفوظ کر لیا گیا، منقطع ہونے سے پہلے';
+  }
+
+  @override
+  String get openInMaps => 'Maps میں کھولیں';
+
+  @override
+  String get deviceSaveLastLocation => 'آخری مقام محفوظ کریں';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'یہ دیکھنے کے لیے کہ اگلی بار آپ کی ڈیوائس کہاں منقطع ہوگی، مقام تک رسائی کی اجازت دیں۔';
+
+  @override
   String get deviceNotConnected => 'ڈیوائس متصل نہیں';
 
   @override

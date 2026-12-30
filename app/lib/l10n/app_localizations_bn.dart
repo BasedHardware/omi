@@ -586,6 +586,35 @@ class AppLocalizationsBn extends AppLocalizations {
       'এটি ডিভাইসটি আনপেয়ার করবে যাতে এটি অন্য ফোনের সাথে সংযুক্ত হতে পারে। আপনাকে সেটিংস > ব্লুটুথ যেতে হবে এবং প্রক্রিয়াটি সম্পূর্ণ করতে ডিভাইসটি ভুলে যেতে হবে।';
 
   @override
+  String get deviceLastKnownLocation => 'সর্বশেষ পরিচিত অবস্থান';
+
+  @override
+  String get deviceApproximateLocation => 'আনুমানিক সর্বশেষ অবস্থান';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'সর্বশেষ দেখা গেছে $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'সর্বশেষ দেখা গেছে এইমাত্র';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'অবস্থান সংরক্ষণ করা হয়েছে $when, সংযোগ বিচ্ছিন্ন হওয়ার আগে';
+  }
+
+  @override
+  String get openInMaps => 'মানচিত্রে খুলুন';
+
+  @override
+  String get deviceSaveLastLocation => 'শেষ অবস্থান সংরক্ষণ করুন';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'পরের বার আপনার ডিভাইসের সংযোগ কোথায় বিচ্ছিন্ন হয় তা দেখতে অবস্থানের অ্যাক্সেস অনুমতি দিন।';
+
+  @override
   String get deviceNotConnected => 'ডিভাইস সংযুক্ত নয়';
 
   @override

@@ -586,6 +586,35 @@ class AppLocalizationsSl extends AppLocalizations {
       'To bo prekinilo povezavo naprave, da se jo lahko poveže z drugim telefonom. Trebat ćete ići na Postavke > Bluetooth i zaboraviti uređaj da završite proces.';
 
   @override
+  String get deviceLastKnownLocation => 'Zadnja znana lokacija';
+
+  @override
+  String get deviceApproximateLocation => 'Približna zadnja lokacija';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Nazadnje videno $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Nazadnje videno pravkar';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Lokacija shranjena $when, pred odklopom';
+  }
+
+  @override
+  String get openInMaps => 'Odpri v Zemljevidih';
+
+  @override
+  String get deviceSaveLastLocation => 'Shrani zadnjo lokacijo';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Omogočite dostop do lokacije, da boste naslednjič videli, kje se naprava odklopi.';
+
+  @override
   String get deviceNotConnected => 'Naprava ni priključena';
 
   @override

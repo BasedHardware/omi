@@ -584,6 +584,35 @@ class AppLocalizationsTh extends AppLocalizations {
       'นี่จะยกเลิกการจับคู่อุปกรณ์เพื่อให้สามารถเชื่อมต่อกับโทรศัพท์เครื่องอื่นได้ คุณจะต้องไปที่การตั้งค่า > Bluetooth และลืมอุปกรณ์เพื่อทำกระบวนการให้เสร็จสมบูรณ์';
 
   @override
+  String get deviceLastKnownLocation => 'ตำแหน่งล่าสุดที่ทราบ';
+
+  @override
+  String get deviceApproximateLocation => 'ตำแหน่งล่าสุดโดยประมาณ';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'เห็นล่าสุด $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'เห็นล่าสุดเมื่อสักครู่';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'บันทึกตำแหน่งไว้เมื่อ $when ก่อนที่อุปกรณ์จะตัดการเชื่อมต่อ';
+  }
+
+  @override
+  String get openInMaps => 'เปิดในแผนที่';
+
+  @override
+  String get deviceSaveLastLocation => 'บันทึกตำแหน่งล่าสุด';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'อนุญาตให้เข้าถึงตำแหน่งเพื่อดูว่าครั้งหน้าอุปกรณ์ของคุณจะตัดการเชื่อมต่อที่ใด';
+
+  @override
   String get deviceNotConnected => 'ไม่ได้เชื่อมต่ออุปกรณ์';
 
   @override

@@ -586,6 +586,35 @@ class AppLocalizationsId extends AppLocalizations {
       'Ini akan membatalkan pasangan perangkat sehingga dapat dihubungkan ke ponsel lain. Anda perlu pergi ke Pengaturan > Bluetooth dan melupakan perangkat untuk menyelesaikan proses.';
 
   @override
+  String get deviceLastKnownLocation => 'Lokasi terakhir yang diketahui';
+
+  @override
+  String get deviceApproximateLocation => 'Perkiraan lokasi terakhir';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Terakhir terlihat $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Terakhir terlihat baru saja';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Lokasi disimpan $when, sebelum terputus';
+  }
+
+  @override
+  String get openInMaps => 'Buka di Maps';
+
+  @override
+  String get deviceSaveLastLocation => 'Simpan Lokasi Terakhir';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Izinkan akses lokasi untuk melihat di mana perangkat Anda terputus berikutnya.';
+
+  @override
   String get deviceNotConnected => 'Perangkat Tidak Terhubung';
 
   @override

@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "చివరిగా తెలిసిన స్థానం",
+    "deviceApproximateLocation": "చివరి సుమారు స్థానం",
+    "deviceLastSeenWhen": "చివరిగా కనిపించింది {when}",
+    "deviceLastSeenJustNow": "ఇప్పుడే చివరిగా కనిపించింది",
+    "deviceLocationSavedWhen": "స్థానం సేవ్ చేయబడింది {when}, డిస్‌కనెక్ట్ కావడానికి ముందు",
+    "openInMaps": "మ్యాప్స్‌లో తెరవండి",
+    "deviceSaveLastLocation": "చివరి స్థానాన్ని సేవ్ చేయండి",
+    "deviceSaveLastLocationDesc": "మీ డివైస్ తదుపరిసారి ఎక్కడ డిస్‌కనెక్ట్ అవుతుందో చూడటానికి లొకేషన్ యాక్సెస్‌ను అనుమతించండి.",
     "deviceNotConnected": "డివైస్ కనెక్ట్ చేయబడలేదు",
     "@deviceNotConnected": {
         "description": "Device not connected header"

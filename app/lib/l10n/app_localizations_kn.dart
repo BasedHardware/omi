@@ -587,6 +587,35 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಇದು ಸಾಧನ ಜೋಡಿ ರದ್ದುಗೊಳಿಸುತ್ತದೆ ಆದ್ದರಿಂದ ಅದು ಬೇರೆ ದೂರವಾಣಿಗೆ ಸಂಪರ್ಕ ಮಾಡಬಹುದು. ನೀವು ಜೋಡಿ ಪ್ರಕ್ರಿಯೆ ಪೂರ್ಣ ಮಾಡಲು ಸೆಟ್ಟಿಂಗ್ > ಬ್ಲೂಟೂತ್ ಗಿಂತ ಸಾಧನ ಸಾಬೋಟ್‌ಗೆ ಹೋಗಿದ್ದರಿಂದ ಅದನ್ನು ನೀವೇ ಸಾಬೋಟ್ ಮಾಡಿ.';
 
   @override
+  String get deviceLastKnownLocation => 'ಕೊನೆಯ ತಿಳಿದ ಸ್ಥಳ';
+
+  @override
+  String get deviceApproximateLocation => 'ಕೊನೆಯ ಅಂದಾಜು ಸ್ಥಳ';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'ಕೊನೆಯದಾಗಿ ಕಂಡದ್ದು $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'ಕೊನೆಯದಾಗಿ ಕಂಡದ್ದು ಈಗಷ್ಟೇ';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'ಸ್ಥಳವನ್ನು $when ಉಳಿಸಲಾಗಿದೆ, ಸಂಪರ್ಕ ಕಡಿತವಾಗುವ ಮೊದಲು';
+  }
+
+  @override
+  String get openInMaps => 'ನಕ್ಷೆಯಲ್ಲಿ ತೆರೆಯಿರಿ';
+
+  @override
+  String get deviceSaveLastLocation => 'ಕೊನೆಯ ಸ್ಥಳವನ್ನು ಉಳಿಸಿ';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'ನಿಮ್ಮ ಸಾಧನ ಮುಂದೆ ಎಲ್ಲಿ ಸಂಪರ್ಕ ಕಡಿತವಾಗುತ್ತದೆ ಎಂಬುದನ್ನು ನೋಡಲು ಸ್ಥಳ ಪ್ರವೇಶವನ್ನು ಅನುಮತಿಸಿ.';
+
+  @override
   String get deviceNotConnected => 'ಸಾಧನ ಸಂಪರ್ಕ ಆಗಿಲ್ಲ';
 
   @override

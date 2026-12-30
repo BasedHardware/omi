@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "Последња позната локација",
+    "deviceApproximateLocation": "Приближна последња локација",
+    "deviceLastSeenWhen": "Последњи пут виђено {when}",
+    "deviceLastSeenJustNow": "Последњи пут виђено управо сада",
+    "deviceLocationSavedWhen": "Локација сачувана {when}, пре прекида везе",
+    "openInMaps": "Отвори у Мапама",
+    "deviceSaveLastLocation": "Сачувај последњу локацију",
+    "deviceSaveLastLocationDesc": "Дозволите приступ локацији да бисте видели где ће ваш уређај следећи пут изгубити везу.",
     "deviceNotConnected": "Уређај није повезан",
     "@deviceNotConnected": {
         "description": "Device not connected header"

@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "Huling kilalang lokasyon",
+    "deviceApproximateLocation": "Tinatayang huling lokasyon",
+    "deviceLastSeenWhen": "Huling nakita {when}",
+    "deviceLastSeenJustNow": "Huling nakita ngayon lang",
+    "deviceLocationSavedWhen": "Nai-save ang lokasyon {when}, bago ito nawalan ng koneksyon",
+    "openInMaps": "Buksan sa Maps",
+    "deviceSaveLastLocation": "I-save ang Huling Lokasyon",
+    "deviceSaveLastLocationDesc": "Payagan ang access sa lokasyon para makita kung saan madidisconnect ang iyong device sa susunod.",
     "deviceNotConnected": "Device ay Hindi Konektado",
     "@deviceNotConnected": {
         "description": "Device not connected header"

@@ -587,6 +587,34 @@ class AppLocalizationsNo extends AppLocalizations {
       'Dette vil fjerne paringen av enheten slik at den kan kobles til en annen telefon. Du må gå til Innstillinger > Bluetooth og glemme enheten for å fullføre prosessen.';
 
   @override
+  String get deviceLastKnownLocation => 'Siste kjente posisjon';
+
+  @override
+  String get deviceApproximateLocation => 'Omtrentlig siste posisjon';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Sist sett $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Sist sett akkurat nå';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Posisjon lagret $when, før den koblet fra';
+  }
+
+  @override
+  String get openInMaps => 'Åpne i Kart';
+
+  @override
+  String get deviceSaveLastLocation => 'Lagre siste posisjon';
+
+  @override
+  String get deviceSaveLastLocationDesc => 'Gi tilgang til posisjon for å se hvor enheten din kobler fra neste gang.';
+
+  @override
   String get deviceNotConnected => 'Enhet ikke tilkoblet';
 
   @override

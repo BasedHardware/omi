@@ -761,6 +761,48 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "Last known location",
+    "@deviceLastKnownLocation": {
+        "description": "Heading under a small map on the page of a disconnected Omi device: the place the phone was when it last had a link to the device. Helps find a misplaced device."
+    },
+    "deviceApproximateLocation": "Approximate last location",
+    "@deviceApproximateLocation": {
+        "description": "Replaces 'Last known location' when the phone only knew its position roughly (hundreds of metres or more)."
+    },
+    "deviceLastSeenWhen": "Last seen {when}",
+    "@deviceLastSeenWhen": {
+        "description": "When the phone last had a link to the disconnected Omi device. {when} is an elapsed time such as '18m ago' or a date and time such as 'Dec 21, 2026 10:43 AM'.",
+        "placeholders": {
+            "when": {
+                "type": "String"
+            }
+        }
+    },
+    "deviceLastSeenJustNow": "Last seen just now",
+    "@deviceLastSeenJustNow": {
+        "description": "The phone lost its link to the Omi device less than a minute ago."
+    },
+    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
+    "@deviceLocationSavedWhen": {
+        "description": "Shown under the map only when the saved location is noticeably older than the moment the device disconnected, so the device may have moved since. {when} is an elapsed time such as '2h ago' or a date and time.",
+        "placeholders": {
+            "when": {
+                "type": "String"
+            }
+        }
+    },
+    "openInMaps": "Open in Maps",
+    "@openInMaps": {
+        "description": "Button under the last known location of a disconnected Omi device. Opens the phone's map app at that place."
+    },
+    "deviceSaveLastLocation": "Save Last Location",
+    "@deviceSaveLastLocation": {
+        "description": "Row on the page of a disconnected Omi device, shown when Omi has no location access. Tapping it asks for location access."
+    },
+    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time.",
+    "@deviceSaveLastLocationDesc": {
+        "description": "Explanation under the 'Save Last Location' row."
+    },
     "deviceNotConnected": "Device Not Connected",
     "@deviceNotConnected": {
         "description": "Device not connected header"

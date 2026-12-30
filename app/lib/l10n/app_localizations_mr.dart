@@ -587,6 +587,35 @@ class AppLocalizationsMr extends AppLocalizations {
       'यामुळे डिव्हाइस अनपेअर होईल जेणेकरून ते दुसर्‍या फोनवर कनेक्ट केले जाऊ शकेल. आपल्याला सेटिंग्ज > Bluetooth वर जावे लागेल आणि प्रक्रिया पूर्ण करण्यासाठी डिव्हाइस विसरावे लागेल.';
 
   @override
+  String get deviceLastKnownLocation => 'शेवटचे ज्ञात स्थान';
+
+  @override
+  String get deviceApproximateLocation => 'अंदाजे शेवटचे स्थान';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'शेवटचे दिसले: $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'शेवटचे दिसले: आत्ताच';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'स्थान $when सेव्ह केले (डिस्कनेक्ट होण्यापूर्वी)';
+  }
+
+  @override
+  String get openInMaps => 'नकाशात उघडा';
+
+  @override
+  String get deviceSaveLastLocation => 'शेवटचे स्थान सेव्ह करा';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'तुमचे डिव्हाइस पुढे कुठे डिस्कनेक्ट होते हे पाहण्यासाठी स्थानाची परवानगी द्या.';
+
+  @override
   String get deviceNotConnected => 'डिव्हाइस कनेक्ट नाही';
 
   @override

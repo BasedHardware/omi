@@ -589,6 +589,35 @@ class AppLocalizationsBg extends AppLocalizations {
       'Това ще разедини устройството, така че да може да бъде свързано с друг телефон. Ще трябва да отидете в Настройки > Bluetooth и да забравите устройството, за да завършите процеса.';
 
   @override
+  String get deviceLastKnownLocation => 'Последно известно местоположение';
+
+  @override
+  String get deviceApproximateLocation => 'Приблизително последно местоположение';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Последна връзка $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Последна връзка точно сега';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Местоположението е запазено $when, преди връзката да прекъсне';
+  }
+
+  @override
+  String get openInMaps => 'Отвори в Карти';
+
+  @override
+  String get deviceSaveLastLocation => 'Запази последното местоположение';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Разрешете достъп до местоположението, за да видите къде устройството ви ще прекъсне връзката следващия път.';
+
+  @override
   String get deviceNotConnected => 'Устройството не е свързано';
 
   @override

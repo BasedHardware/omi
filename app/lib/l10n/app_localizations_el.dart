@@ -590,6 +590,35 @@ class AppLocalizationsEl extends AppLocalizations {
       'Αυτό θα καταργήσει τη σύζευξη της συσκευής ώστε να μπορεί να συνδεθεί σε άλλο τηλέφωνο. Θα χρειαστεί να μεταβείτε στις Ρυθμίσεις > Bluetooth και να διαγράψετε τη συσκευή για να ολοκληρώσετε τη διαδικασία.';
 
   @override
+  String get deviceLastKnownLocation => 'Τελευταία γνωστή τοποθεσία';
+
+  @override
+  String get deviceApproximateLocation => 'Τελευταία τοποθεσία κατά προσέγγιση';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Τελευταία σύνδεση $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Τελευταία σύνδεση μόλις τώρα';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Η τοποθεσία αποθηκεύτηκε $when, πριν αποσυνδεθεί η συσκευή';
+  }
+
+  @override
+  String get openInMaps => 'Άνοιγμα στους Χάρτες';
+
+  @override
+  String get deviceSaveLastLocation => 'Αποθήκευση τελευταίας τοποθεσίας';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Επιτρέψτε την πρόσβαση στην τοποθεσία για να δείτε πού θα αποσυνδεθεί η συσκευή σας την επόμενη φορά.';
+
+  @override
   String get deviceNotConnected => 'Η Συσκευή Δεν Είναι Συνδεδεμένη';
 
   @override

@@ -587,6 +587,35 @@ class AppLocalizationsBs extends AppLocalizations {
       'Ovo će raspariti uređaj tako da može biti povezan sa drugim telefonom. Trebate otiti na Postavke > Bluetooth i zaboraviti uređaj da završite proces.';
 
   @override
+  String get deviceLastKnownLocation => 'Posljednja poznata lokacija';
+
+  @override
+  String get deviceApproximateLocation => 'Približna posljednja lokacija';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Posljednji put viđen $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Posljednji put viđen upravo sada';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Lokacija sačuvana $when, prije nego što se uređaj iskopčao';
+  }
+
+  @override
+  String get openInMaps => 'Otvori u Mapama';
+
+  @override
+  String get deviceSaveLastLocation => 'Sačuvaj posljednju lokaciju';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Dozvolite pristup lokaciji da biste vidjeli gdje će se vaš uređaj sljedeći put iskopčati.';
+
+  @override
   String get deviceNotConnected => 'Uređaj nije povezan';
 
   @override

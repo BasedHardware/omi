@@ -587,6 +587,35 @@ class AppLocalizationsFa extends AppLocalizations {
       'این دستگاه را جدا می‌کند تا بتوان آن را به تلفن دیگری متصل کرد. شما باید به تنظیمات > Bluetooth بروید و دستگاه را فراموش کنید تا فرایند تکمیل شود.';
 
   @override
+  String get deviceLastKnownLocation => 'آخرین موقعیت شناخته‌شده';
+
+  @override
+  String get deviceApproximateLocation => 'آخرین موقعیت تقریبی';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'آخرین بار $when دیده شد';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'آخرین بار همین حالا دیده شد';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'موقعیت $when ذخیره شد، پیش از قطع‌شدن';
+  }
+
+  @override
+  String get openInMaps => 'باز کردن در نقشه‌ها';
+
+  @override
+  String get deviceSaveLastLocation => 'ذخیره آخرین موقعیت';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'برای دیدن اینکه دفعه بعد دستگاه‌تان کجا قطع می‌شود، اجازه دسترسی به موقعیت را بدهید.';
+
+  @override
   String get deviceNotConnected => 'دستگاه متصل نیست';
 
   @override
