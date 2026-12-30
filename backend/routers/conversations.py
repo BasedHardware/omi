@@ -75,6 +75,8 @@ from database.vector_db import (
     delete_transcript_chunk_vectors,
 )
 import database.vector_db as vector_db
+from config.playback_index import read_mode as playback_index_read_mode
+from utils.sync.playback_index_demand import derive_on_open
 from utils.other.storage import (
     delete_privacy_conversation_audio,
     delete_owner_prompt_embedding_cache,
@@ -2456,6 +2458,14 @@ def get_conversation_by_id(
         return conversation
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
+    if not polling and conversation.get('id') and playback_index_read_mode() != 'off':
+        derive_on_open(uid, conversation['id'], conversation, 'detail', polling=polling)
+        if playback_index_read_mode() == 'serve' and not conversation.get('audio_files'):
+            refreshed = conversations_db.get_conversation_raw_snapshot(
+                uid, conversation['id'], field_paths=['audio_files', 'deleted']
+            )
+            if refreshed and not refreshed.get('deleted') and refreshed.get('audio_files'):
+                conversation = {**conversation, 'audio_files': refreshed['audio_files']}
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
     if explicit_open and not polling:
         v3_first_open.note(uid, conversation)

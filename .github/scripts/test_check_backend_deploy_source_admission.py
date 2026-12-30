@@ -1111,6 +1111,7 @@ class WorkflowContractTests(unittest.TestCase):
                 (root / "target").write_text(json.dumps(changed))
                 result = run(preflight)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
+            # SCA-11601: fixed production retained-record buckets and recording switches may appear on a running worker.
             for env_entry, ok in (
                 ({"name": "BUCKET_PRIVATE_CLOUD_SYNC", "value": "omi-private-cloud-sync"}, True),
                 ({"name": "BUCKET_AUDIO_CANONICAL_REGIONAL", "value": "omi-audio-canonical-uc1"}, True),
@@ -1118,6 +1119,8 @@ class WorkflowContractTests(unittest.TestCase):
                 ({"name": "BUCKET_AUDIO_DERIVED", "value": "other-bucket"}, False),
                 ({"name": "GO_RECORDING_SHADOW", "value": "false"}, True),
                 ({"name": "GO_ALLOWANCE_COLDLINE_COPY_ENABLED", "value": "false"}, True),
+                ({"name": "GO_RECORD_SEAL", "value": "false"}, True),
+                ({"name": "GO_RECORD_SEAL", "value": "true"}, False),
             ):
                 changed = json.loads(json.dumps(live).replace(digest, target))
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append(env_entry)

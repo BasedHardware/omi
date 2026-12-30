@@ -326,6 +326,8 @@ from utils.conversations.meeting_notes_wiring import (
     rich_roster_inputs,
 )
 from utils.conversations.meeting_participants import MeetingRoster
+from config.playback_index import read_mode
+from utils.audio_index import warm
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
 from utils.other.storage import (
     compute_audio_files_fingerprint,
@@ -3799,8 +3801,10 @@ def _process_conversation_steps(
         capture_audio = not is_recovery_trigger(trigger) and not v3_policy.flag(conversation, 'v3_derived')
         if not is_reprocess and conversation.private_cloud_sync_enabled and capture_audio:
             try:
-                files_payload = conversations_db.rebuild_playback_list(
-                    uid, conversation.id, caller='process_conversation'
+                files_payload = (
+                    warm(uid, conversation.id, 'completion')
+                    if read_mode() == 'serve'
+                    else conversations_db.rebuild_playback_list(uid, conversation.id, caller='process_conversation')
                 )
                 if files_payload:
                     conversation.audio_files = [AudioFile.model_validate(file) for file in files_payload]

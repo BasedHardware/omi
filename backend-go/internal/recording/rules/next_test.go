@@ -73,6 +73,25 @@ func TestDeliveryOrder(t *testing.T) {
 	}
 }
 
+func TestGoLateFrameOrder(t *testing.T) {
+	seal := Fact{State: Sealed, Engine: "go", At: time.Unix(2, 0)}
+	for _, tc := range []struct {
+		at   int64
+		want State
+	}{
+		{1, Sealed},
+		{2, Sealed},
+		{3, Open},
+	} {
+		frame := Fact{State: Open, Engine: "go", At: time.Unix(tc.at, 0)}
+		facts := []Fact{seal, frame}
+		checkOrder(t, facts, 1)
+		if got := fold(facts); got.State != tc.want || !got.DeadlineAt.Equal(got.ObservedAt.Add(10*time.Minute)) {
+			t.Errorf("frame at %d: %+v", tc.at, got)
+		}
+	}
+}
+
 // permute visits every ordering in place.
 func permute(facts []Fact, visit func([]Fact)) {
 	var step func(int)

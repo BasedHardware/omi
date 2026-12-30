@@ -59,15 +59,12 @@ ACCOUNT_OWNERS = {"dazheng"}
 OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
     # Only new keys need admission. SCA-2520 stays off pending serving and rollback reader proof.
     "goal: pipeline": {
-        "expires": "2026-12-21",
+        "expires": "2027-01-06",
         "reason": (
-            "SCA-9157 Parakeet phrase-boosting switch and owner cohort (ramp due 2027-01-31), "
-            "SCA-2520 default-off conversation writes and empty extension list (David T3 593dd317)"
+            "SCA-6569 playback-index read derive (ruling:R-20261230-02); Goal: Pipeline remains "
+            "over the unramped-flag cap until existing rollouts ramp or retire"
         ),
-        "keys": (
-            "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED,batch_parakeet_phrase_boost,"
-            "CONVERSATION_HEADROOM_WRITES,CONVERSATION_BINARY_EXTENSIONS"
-        ),
+        "keys": "PLAYBACK_INDEX_READ_DERIVE",
     },
     # Needed only while CR-1 #28956 adds its receipt-lookup switch; the Margin lead ramps or retires the
     # stale Goal: Margin rows separately.

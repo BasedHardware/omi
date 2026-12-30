@@ -33,6 +33,7 @@ const (
 )
 
 type sessionHTTP struct {
+	recordingSeal  bool
 	intake         session.Intake
 	store          *sessionstore.Store
 	queue          *queue.Store

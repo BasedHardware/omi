@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pytest
 
+from database.conversations_v3_leases import go_recovery_blocked
 from utils.batch_pipeline.live_projection import replace_record
 from utils.conversations.v3 import quiet_server, service
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path  # noqa: F401
@@ -396,3 +397,15 @@ def test_a_backfill_and_a_card_without_server_sound_are_left_alone():
         row = {'finished_at': END, 'v3_recording_ids': ['a'], **extra}
         quiet_server.mark(row, {'a': source}, NOW)
         assert 'v3_quiet_repair' not in row
+
+
+def test_go_chased_card_stays_quiet_even_when_the_words_are_new():
+    card = {'v3_recording_ids': ['r'], 'finished_at': END}
+    quiet_server.mark(card, {'r': {'go_record_chase': True, 'v3_quiet_repair': True}}, NOW)
+    assert card['v3_quiet_repair'] is True
+
+
+@pytest.mark.parametrize('key', ['paused', 'guarded', 'v3_blocked_head', 'v3_size_quarantine', 'v3_set_aside_reason'])
+def test_go_chaser_does_not_release_parked_owners(key):
+    assert go_recovery_blocked({key: T0})
+    assert not go_recovery_blocked({key: None})

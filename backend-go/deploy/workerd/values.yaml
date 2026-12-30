@@ -1,4 +1,5 @@
 GO_ALLOWANCE_COLDLINE_COPY_ENABLED: "false"
+GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
 environment: dev
 image:

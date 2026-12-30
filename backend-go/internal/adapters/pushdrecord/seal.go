@@ -79,6 +79,9 @@ func (s Store) Seal(ctx context.Context, uid, cid string) (SealOutcome, Projecti
 			outcome = NotBatchOwner
 		case s.Config.Held.contains(uid, cid):
 			outcome = RepairHold
+		case s.Config.WorkerSeal && s.Config.RecordingShadow && fields["record_seal_engine"] == "go":
+			outcome = ProducerPending
+			return s.observeState(tx, uid, cid, "open")
 		case truthy(fields["record_upload_failed"]):
 			outcome = UploadFailed
 			failedAt := now
@@ -142,6 +145,10 @@ func (s Store) commitSeal(tx *docstore.Tx, ref docstore.Ref, uid, cid string, fi
 }
 
 func (s Store) observeSeal(tx *docstore.Tx, uid, cid string) error {
+	return s.observeState(tx, uid, cid, "sealed")
+}
+
+func (s Store) observeState(tx *docstore.Tx, uid, cid, state string) error {
 	if !s.Config.RecordingShadow {
 		return nil
 	}
@@ -149,7 +156,7 @@ func (s Store) observeSeal(tx *docstore.Tx, uid, cid string) error {
 	if err != nil {
 		return err
 	}
-	return tx.Create(fact, row{"conversation_id": cid, "state": "sealed", "engine": "go", "expires_at": s.Clock.Now().Add(7 * 24 * time.Hour)})
+	return tx.Create(fact, row{"conversation_id": cid, "state": state, "engine": "go", "expires_at": s.Clock.Now().Add(7 * 24 * time.Hour)})
 }
 
 func (s Store) prepareWake(tx *docstore.Tx, uid, cid string, fields row, now float64) (docstore.Ref, bool, error) {
