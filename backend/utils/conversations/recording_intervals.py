@@ -274,10 +274,6 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             query = coll.where(filter=FieldFilter('started_at', '>=', left - timedelta(days=1)))
             query = query.where(filter=FieldFilter('started_at', '<=', right)).order_by('started_at')
             for page in range(pages):
-                # Leave time for the proven cuts and card reloads on dense pages.
-                if cards and versions is None and transaction is None and budget and budget.remaining_seconds <= 2.0:
-                    loaded.incomplete = loaded.retryable = True
-                    break
                 try:
                     docs = read(query, _LIMIT)
                 except _READ_ERRORS:

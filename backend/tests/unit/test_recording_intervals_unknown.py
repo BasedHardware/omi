@@ -200,3 +200,16 @@ def test_clean_page_reuses_probes_without_source_reads(monkeypatch):
     probes = dict.fromkeys(intervals.PROBE_FIELDS, [])
     assert media.page_views('owner', rows, budget, Mock(), prefetched={**probes, 'markers': False}) == {}
     budget.charge.assert_called_once_with(3)
+
+
+def test_home_overflow_uses_remaining_rpc_budget_for_proof():
+    from unittest.mock import Mock
+
+    far = AT - timedelta(days=9)
+    old = dict(started_at=far, deleted_spans=[dict(start=far, end=far, conversation_id='old')])
+    client = Client([Doc(f'old-{i}', old) for i in range(65)], [PROOF], marker=PERSON)
+    budget = Mock(remaining_seconds=1.0)
+    budget.rpc_timeout.return_value = 1.0
+    sources = intervals.evidence('u', [card()], client=client, cards=True, budget=budget)
+    assert omitted(sources)
+    assert client.reads == 3 and set(client.timeouts) == {1.0}
