@@ -5,13 +5,20 @@ import json
 from datetime import datetime, timezone
 
 from google.cloud import firestore
+from prometheus_client import Counter
 from google.api_core.exceptions import FailedPrecondition, NotFound
 
+from config.sync_playback_audio_files import pack_spans_enabled
+from models.playback_spans import matches_projection, pack_audio_file
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database._client import get_firestore_client, run_transactional
 from utils.firestore_document_size import estimate_firestore_document_bytes, estimate_firestore_value_bytes
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 
+PACK_MISMATCH = Counter(
+    'omi_playback_span_roundtrip_failures_total',
+    'Projection writes refused because packed audio did not decode exactly',
+)
 COLLECTION = 'record_projection_rebuild_jobs'
 KIND = 'record_projection_rebuild_due'
 MAX_MARKERS_PER_BATCH = 256
@@ -169,6 +176,15 @@ def go_only(conversation_id, row) -> bool:
     return row.get(GO_SESSION_BINDING) == conversation_id and row.get('sync_merged_from') is None
 
 
+def verified_packing(files):
+    """Return the exact compact list, or refuse the write on any discrepancy."""
+    packed = [pack_audio_file(file) for file in files]
+    if not all(matches_projection(file, candidate) for file, candidate in zip(files, packed, strict=True)):
+        PACK_MISMATCH.inc()
+        return None
+    return packed
+
+
 def playback_too_large(row, patch):
     for field, value in patch.items():
         size = estimate_firestore_value_bytes(value)
@@ -227,14 +243,21 @@ def apply_projection(
             raise AudioFilesChanged('audio projection changed')
         current = row.get('audio_files') or []
         projected = retain_aliases(payload['audio_files'], current)
+        if playback_too_large(row, {'audio_files': projected}):
+            # The kill switch prevents introducing compact lists. Existing ones still need repair.
+            if not pack_spans_enabled() and not any(isinstance(f.get('chunk_spans'), str) for f in current):
+                return 'too_large'
+            projected = verified_packing(projected)
+            if projected is None:
+                return None  # Keep repair debt. No change to the stored list.
+            if playback_too_large(row, {'audio_files': projected}):
+                return 'too_large'
         if skip_unchanged and projected == current:
             if row.get('record_upload_sessions'):
                 return None
             # An existing recording marker may owe a wake after a previous
             # write committed and the worker stopped before marking v3 pending.
             return 'wake_pending' if row.get('recording') else 'unchanged'
-        if playback_too_large(row, {'audio_files': projected}):
-            return 'too_large'
         tx.update(ref, {'audio_files': projected})
         # A retained socket worker may still publish a later tail. Its existing
         # producer fence is read-only here: repair never clears or seals it.

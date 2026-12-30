@@ -137,7 +137,7 @@ from .firestore_index_registry import (
 )
 from .firestore_read_metrics import FirestoreReadOutcome, FirestoreReadSite, record_document_read
 from .firestore_read_origin import read_origin
-from .conversation_revisions import firestore_revision_datetime
+from .conversation_revisions import SnapshotRow, firestore_revision_datetime
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read, with_photos
 from .people_stats_cache import invalidate_people_stats_cache
 from .read_boundary import parse_payload_strict
@@ -774,7 +774,7 @@ def _decode_public_transcript_segments_bounded(
             if isinstance(speaker_id, int) and not isinstance(speaker_id, bool):
                 safe_segment['speaker_id'] = speaker_id
             if retain_anchors:
-                for field in ('id', 'segment_id'):
+                for field in ('id', 'segment_id', 'speaker_id_scope'):
                     value = segment.get(field)
                     if value is not None:
                         if not isinstance(value, str) or len(value) > 256:
@@ -909,13 +909,15 @@ def prepare_conversation_for_read(
         decrypted = _decrypt_conversation_data(data, uid, firestore_client=firestore_client, **budget_kwargs)
         if decrypted is None:
             return None
-        return project_home(
+        projected = project_home(
             uid,
             conversation_recorded_time.hydrate(decrypted),
             firestore_client=firestore_client,
             read_budget=read_budget,
             defer_home_title=defer_home_title,
         )
+
+        return SnapshotRow.projected(conversation_data, projected)
 
     # Handle standard level with potential compression
     if data.get('transcript_segments_compressed'):
@@ -945,13 +947,14 @@ def prepare_conversation_for_read(
     _reveal_manual_speaker_assignments_for_read(data, uid)
     _reveal_match_scores_for_read(data, uid)
 
-    return project_home(
+    projected = project_home(
         uid,
         conversation_recorded_time.hydrate(data),
         firestore_client=firestore_client,
         read_budget=read_budget,
         defer_home_title=defer_home_title,
     )
+    return SnapshotRow.projected(conversation_data, projected)
 
 
 def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]]:
@@ -982,7 +985,7 @@ def document_data_with_revision(document) -> Optional[Dict[str, Any]]:
     revision = firestore_revision_datetime(getattr(document, 'update_time', None))
     if revision is not None:
         data['updated_at'] = revision
-    return data
+    return SnapshotRow(data, document) if getattr(document, 'create_time', None) else data
 
 
 def prepare_photo_for_write(data: Dict[str, Any], uid: str, level: str) -> Dict[str, Any]:
@@ -2628,15 +2631,15 @@ def persist_processing_result_with_lifecycle(
         ):
             home_visibility_index.stamp(write_data, existing)
         _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
+        # Processing never lists audio. Its snapshot may predate files that a save has listed since.
+        if existing.get('audio_files'):
+            write_data.pop('audio_files', None)
         if not multipart:
             conversation_headroom.make_space(transaction, conversation_ref, uid, existing, write_data)
         # Processing materializes the model's False default here too, or a snapshot from before a playable-audio save
         # set the flag. It never owns this one, so it neither adds a False nor replaces a True.
         if existing.get('private_cloud_sync_enabled') is not False and not write_data.get('private_cloud_sync_enabled'):
             write_data.pop('private_cloud_sync_enabled', None)
-        # Nor does it list audio. Its snapshot may predate files that a save has listed since.
-        if existing.get('audio_files'):
-            write_data.pop('audio_files', None)
         if masked_writes_enabled() or family_enabled:
             # Processing materializes the model's False default. Preserve an
             # absent STT marker when that default carries no authority change.
@@ -3065,7 +3068,10 @@ def get_public_shared_conversation_bounded(
     )
     try:
         projected = project(uid, public_conversation, firestore_client=client)
-        card = project_card(uid, conversation_id, {**raw, **projected}, firestore_client=client)
+        # The bounded mask takes its identity from the document path.
+        source = SnapshotRow(dict(raw, id=conversation_id), snapshot)
+        candidate = SnapshotRow.projected(source, {**raw, **projected})
+        card = project_card(uid, conversation_id, candidate, firestore_client=client)
         if not card:
             return None
         segments = projected['transcript_segments'] = card['transcript_segments']
@@ -3075,7 +3081,7 @@ def get_public_shared_conversation_bounded(
         ):
             return None
         for segment in segments:
-            for field in ('id', 'segment_id', 'start', 'end'):
+            for field in ('id', 'segment_id', 'start', 'end', 'speaker_id_scope'):
                 segment.pop(field, None)
         projected.pop('id', None)
         projected.pop('has_transcript_corrections', None)
@@ -3329,6 +3335,10 @@ def get_conversations_without_photos(
                 'user_corrections_compressed',
                 'deleted',
                 'recording',
+                'claims',
+                'deleted_spans',
+                'send_blocked_spans',
+                'sync_live_target',
                 'home_hidden',
                 'home_hidden_reason',
                 'pre_pairing_quarantined',
@@ -3657,7 +3667,8 @@ def get_home_hybrid_conversations(
 def prepare_mcp_card_for_read(data, uid, *, read_budget: Optional[ListReadBudget] = None):
     if not data:
         return None
-    prepared = prepare_conversation_for_read({**data, 'clock': None}, uid, read_budget=read_budget)
+    source = SnapshotRow.projected(data, {**data, 'clock': None})
+    prepared = prepare_conversation_for_read(source, uid, read_budget=read_budget)
     if prepared is not None:
         # The card mask omits span bounds, so hydration can synthesize an
         # arrival or replace a stored clock with the legacy fallback.
@@ -3878,7 +3889,11 @@ def get_mcp_conversations_by_id(
 
 
 def _read_export_conversation(doc, uid, deadline):
-    raw = doc.to_dict()
+    def read(snapshot):
+        data = snapshot.to_dict()
+        return SnapshotRow(data, snapshot) if data and getattr(snapshot, 'create_time', None) else data
+
+    raw = read(doc)
     if not transcript_multipart.is_multipart((raw or {}).get('transcript_segments')):
         return prepare_conversation_for_read(raw, uid)
 
@@ -3895,7 +3910,7 @@ def _read_export_conversation(doc, uid, deadline):
         transcript_pointer.clear_memo()
         deadline = transcript_multipart.ReadDeadline.start()
         with transcript_multipart.use_read_deadline(deadline):
-            latest = doc.reference.get(timeout=deadline.remaining(), retry=None).to_dict()
+            latest = read(doc.reference.get(timeout=deadline.remaining(), retry=None))
             prepared = prepare_conversation_for_read(latest, uid)
             deadline.remaining()
             return prepared
@@ -4686,6 +4701,7 @@ def _get_conversations_by_id(
                 data, include_discarded=include_discarded, include_recordings=include_recordings
             ):
                 continue
+            data = SnapshotRow(data, doc)
             data['id'] = doc.id
             conversations_by_id[doc.id] = data
         else:

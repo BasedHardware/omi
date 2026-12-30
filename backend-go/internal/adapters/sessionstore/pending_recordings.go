@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -70,7 +69,7 @@ func (s *Store) comparePending(ctx context.Context, a queue.Admitting, files, he
 			if turn == 0 && i < priority {
 				budget -= priority - i - 1
 			}
-			used, err := compareWindow(tx, w, budget, out)
+			used, err := s.compareWindow(tx, w, budget, out)
 			look.reads += used
 			if err != nil {
 				return err
@@ -82,7 +81,8 @@ func (s *Store) comparePending(ctx context.Context, a queue.Admitting, files, he
 	return out, err
 }
 
-func compareWindow(tx docstore.TenantReadTx, w pendingWindow, budget int, out map[session.IdempotencyKey]float64) (int, error) {
+func (s *Store) compareWindow(tx docstore.TenantReadTx, w pendingWindow, budget int, out map[session.IdempotencyKey]float64) (int, error) {
+	look := recordingLook{onDamage: s.ObserveDamage}
 	audio, uncertain := map[capture][]span{}, map[capture][]span{}
 	used, through := 0, math.Inf(1)
 	stream := recordingStream(w.span, false)
@@ -93,8 +93,8 @@ func compareWindow(tx docstore.TenantReadTx, w pendingWindow, budget int, out ma
 			through, _ = epoch(row.Fields["started_at"])
 			return true, nil
 		}
-		if err := audiospans.Expand(row.Fields); err != nil {
-			return false, err
+		if !look.expandRecording(row) {
+			return false, nil
 		}
 		by, spans := conversationAudio(row)
 		if len(spans) > 0 && !unsettledRecording(row.Fields) {
@@ -111,6 +111,9 @@ func compareWindow(tx docstore.TenantReadTx, w pendingWindow, budget int, out ma
 		audio[by] = disjoint(spans)
 	}
 	for _, d := range w.files {
+		if overlaps(d.at, look.unknown[d.by]) {
+			continue
+		}
 		repeat := repeated(d.at, audio[d.by])
 		if repeat > 0 || (d.at.end <= through && !overlaps(d.at, uncertain[d.by])) {
 			out[d.key] = repeat

@@ -143,7 +143,7 @@ func TestSourceAuthorityAtLoadAndRecheck(t *testing.T) {
 		b := build{job: j, snapshot: snap}
 		put("deleted_conversations/neighbor", doc{"id": "neighbor"})
 		checkUnavailable(t, s, data.owner)
-		err = bench.Store.FencedRead(t.Context(), tenant{j.UID, t.Context().Err}, j.UID, b.checkVersions)
+		err = bench.Store.FencedRead(t.Context(), tenant{j.UID, t.Context().Err}, j.UID, func(tx *docstore.Tx) error { return s.checkVersions(tx, &b) })
 		if !errors.Is(err, errRetry) {
 			t.Fatal("marker changed without a source edit", err)
 		}
@@ -180,7 +180,7 @@ func TestSourceReadFailureRefusesPlayback(t *testing.T) {
 				}
 				return time.Time{}, nil
 			}
-			row, _, err := readRow(get, j, "r")
+			row, _, err := (store{}).readRow(get, j, "r")
 			if row != nil || !errors.Is(err, unavailable) {
 				t.Fatalf("recording=%t %s returned %v", hidden, collection, err)
 			}

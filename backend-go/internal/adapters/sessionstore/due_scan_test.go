@@ -178,3 +178,28 @@ func TestDueScanPrioritizesOverdueFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestDueScanDamagedRecordingOnlyDefersOverlap(t *testing.T) {
+	f := newCoverFixture(t)
+	f.Plans.Clock = clock.System{}
+	for _, start := range []float64{50000, 50100, 50200} {
+		dueAt(t, f, start)
+	}
+	f.exec(twoHours)
+	var damaged atomic.Int32
+	f.ObserveDamage = func() { damaged.Add(1) }
+	f.conversation("gone", with(damagedRangeRow(50000, 50040, 50000), "deleted", true))
+	f.conversation("card", with(damagedRangeRow(50100, 50140, 50100), "v3_derived", true))
+	f.conversation("repeat", recording(50200, span{50200, 50240}))
+	if got := speechOf(t, f.Store, "owner"); got != 30 || f.one(dueCount) != 1 || f.one(monthlyReserved) != 60 {
+		t.Fatalf("speech %v pending %v reserved %v", got, f.one(dueCount), f.one(monthlyReserved))
+	}
+	if got := damaged.Load(); got != 1 {
+		t.Fatalf("damage observations = %d, want only the non-deleted card", got)
+	}
+	f.conversation("gone", with(recording(50000, span{50000, 50040}), "deleted", true))
+	f.exec(nextMinute)
+	if got := speechOf(t, f.Store, "owner"); got != 30 || f.one(dueCount) != 0 || f.one(monthlyReserved) != 30 {
+		t.Fatalf("after repair: speech %v pending %v reserved %v", got, f.one(dueCount), f.one(monthlyReserved))
+	}
+}

@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from tests.support.firestore_query_drivers import (
+    CLIENT,
     FROZEN_LATER,
     FROZEN_NOW,
     FROZEN_TODAY,
@@ -502,6 +503,29 @@ def _add(entry: DriverEntry | CoveredByEntry | SkipEntry) -> None:
         COVERED_BY[entry.function] = entry
     else:
         SKIPS[entry.function] = entry
+
+
+def _range_page(client, combo, trial):
+    client.queue_results([client.snapshot(f'users/{UID}/conversations/{i}', {'started_at': T0}) for i in range(65)])
+    client.queue_results([])
+    client.queue_results([])
+
+
+_add(
+    DriverEntry(
+        'utils.conversations.recording_intervals.evidence',
+        base={
+            'uid': UID,
+            'rows': [{'sync_content_revision': 1, 'started_at': T0, 'finished_at': T0}],
+            'client': CLIENT,
+        },
+        neutrals={
+            'budget': (None, 'Only limits elapsed time and charges the same documents'),
+            'cards': (False, 'Input selection only, same queries for recording references'),
+        },
+        setup=_range_page,
+    )
+)
 
 
 for _entry in task_filter_entries():
@@ -1577,7 +1601,8 @@ _add(
         },
     )
 )
-_add(DriverEntry('database.lead_agent.find_listening_key', base={'uid': UID}))
+_add(DriverEntry('database.lead_agent.find_listening_keys', base={'uid': UID}))
+_add(DriverEntry('database.lead_agent.list_event_keys', base={'uid': UID, 'event': 'conversation.ready'}))
 _add(DriverEntry('database.button_agents._rows', base={'uid': UID, 'firestore_client': None}))
 _add(DriverEntry('database.button_agents.list_receivers', base={'uid': UID}))
 _add(DriverEntry('database.button_agents.find_receiver', base={'uid': UID, 'agent': 'chatgpt'}))

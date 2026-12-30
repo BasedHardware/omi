@@ -1520,6 +1520,11 @@
       "review_by": "2027-02-01",
       "registry": "config/feature-flags.yaml"
     },
+    "SYNC_LEGACY_CONFLICT_WAIT_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-03-28",
+      "registry": "config/feature-flags.yaml"
+    },
     "SYNC_UPLOAD_RETRY_MARK_ENABLED": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-03-23",

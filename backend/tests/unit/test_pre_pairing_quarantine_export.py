@@ -657,3 +657,22 @@ def test_what_points_to_a_recording_whose_erasure_is_owed_stays_out(export_env, 
     body = ''.join(read('owner-synth'))
 
     assert not [text for text in ('owed-recording', 'made from it', 'photo-of-it') if text in body]
+
+
+@pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])
+def test_export_expands_audio_and_keeps_damaged_recording(export_env, path):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    rows = [_doc(cid, started_at=start, quarantined=False) for cid in ('bad', 'good')]
+    for row, spans in zip(rows, ['z1:bad', 'z1:eJxzUHFgAAEH9QMQWpMBQms3gGkAOpEDIA==']):
+        row['audio_files'] = [{'id': 'f', 'chunk_timestamps': [10.1249, 12.5], 'chunk_spans': spans}]
+    export_env(start - timedelta(days=1), {}, rows)
+    read = dict(
+        app=data_export.iter_user_data_export,
+        stream=data_export.iter_user_data_export_streaming,
+        dsar=dsar_export._export_chunks,
+    )[path]
+    body = ''.join(read('owner-synth'))
+    bad, good = json.loads(body)['conversations']
+    assert 'z1:' not in body
+    assert bad['audio_status'] == 'sound unavailable' and bad['transcript_segments'] == rows[0]['transcript_segments']
+    assert good['audio_files'][0]['chunk_spans'] == [{'start': 10.125, 'end': 11.875}, {'start': 12.5, 'end': 13.75}]

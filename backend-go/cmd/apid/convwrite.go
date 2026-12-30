@@ -20,7 +20,7 @@ func (b *batch) convwrite() (apix.Unit, error) {
 	if b.docs == nil {
 		return convwrite.Actions(nil), nil
 	}
-	s := livepoll.New(b.docs, b.redis, clock.System{}, crypt.New(b.secret), os.LookupEnv)
+	s := livepoll.New(b.docs, b.redis, clock.System{}, crypt.New(b.secret), os.LookupEnv, b.observeDamage)
 	// A read-only process serves only the preview, which never checks a plan.
 	if b.mode != ModeReadOnly && s.SubscriptionLaunch.IsZero() {
 		return apix.Unit{}, errors.New("convwrite requires a valid SUBSCRIPTION_LAUNCH_DATE")

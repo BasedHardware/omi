@@ -6,9 +6,10 @@ image:
   digest: ""
 replicaCount: 2
 # SCA-4373 (David Zhang, 2026-12-14): memory limit 512Mi -> 2Gi for the external Go Batch ramp (156 MiB admission
-# payloads). Replicas and CPU stay put: the workerd-install preflight compares live and candidate `.spec.replicas`.
+# payloads). SCA-11649: CPU request 250m -> 1000m to match steady usage and prevent co-scheduling starvation on
+# saturated 4-core nodes alongside 3-CPU batch jobs; replicas stay put (workerd-install compares `.spec.replicas`).
 resources:
-  requests: {cpu: 250m, memory: 256Mi}
+  requests: {cpu: 1000m, memory: 256Mi}
   limits: {memory: 2Gi}
 podMonitoring:
   enabled: true

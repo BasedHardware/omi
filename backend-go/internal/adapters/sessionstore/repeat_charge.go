@@ -85,7 +85,7 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string, limit time.Durati
 		// Keep the held-file query and any subsequent decisions off the
 		// vendor pool as well. Only the erasure barrier spans Firestore.
 		scan := New(pool, s.queue)
-		scan.Plans, scan.observeRepeat = s.Plans, s.observeRepeat
+		scan.Plans, scan.observeRepeat, scan.ObserveDamage = s.Plans, s.observeRepeat, s.ObserveDamage
 		recorded, err := scan.compareDue(ctx, sc.Admitting(), due, limit-time.Second, look)
 		if errors.Is(err, errReadTaken) {
 			return nil

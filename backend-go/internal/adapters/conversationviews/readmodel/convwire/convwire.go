@@ -41,9 +41,9 @@ func unproven(format string, args ...any) error {
 }
 
 // Encode writes one row as the response_model=Conversation body.
-func Encode(s readmodel.Served) (json.RawMessage, error) {
+func Encode(s readmodel.Served, onDamage func()) (json.RawMessage, error) {
 	var b strings.Builder
-	if err := newEncoder().encodeRow(&b, s); err != nil {
+	if err := newEncoder(onDamage).encodeRow(&b, s); err != nil {
 		return nil, err
 	}
 	return json.RawMessage(b.String()), nil
@@ -51,8 +51,8 @@ func Encode(s readmodel.Served) (json.RawMessage, error) {
 
 // EncodePreview applies the detail model and serializers before selecting the
 // display fields allowed on a transcript_unavailable failure.
-func EncodePreview(s readmodel.Served) (json.RawMessage, error) {
-	o, err := newEncoder().validateModel("Conversation", map[string]any(s))
+func EncodePreview(s readmodel.Served, onDamage func()) (json.RawMessage, error) {
+	o, err := newEncoder(onDamage).validateModel("Conversation", map[string]any(s))
 	if err != nil {
 		return nil, err
 	}
@@ -74,8 +74,8 @@ func EncodePreview(s readmodel.Served) (json.RawMessage, error) {
 
 // EncodeList writes rows as the response_model=List[Conversation] body. One bad row fails the
 // whole page, as it does in Python.
-func EncodeList(rows []readmodel.Served) (json.RawMessage, error) {
-	return encodeList(rows, false)
+func EncodeList(rows []readmodel.Served, onDamage func()) (json.RawMessage, error) {
+	return encodeList(rows, false, onDamage)
 }
 
 // EncodeCompactList writes rows as get_conversations answers X-Omi-Home-List-Transcript: 1
@@ -84,13 +84,13 @@ func EncodeList(rows []readmodel.Served) (json.RawMessage, error) {
 // without transcript_segments omits transcript_segments and transcript_segments_compressed,
 // and floats are written as json.dumps writes them. It refuses a row carrying
 // home_list_transcript_evidence, which only Python's certified-owner read attaches.
-func EncodeCompactList(rows []readmodel.Served) (json.RawMessage, error) {
-	return encodeList(rows, true)
+func EncodeCompactList(rows []readmodel.Served, onDamage func()) (json.RawMessage, error) {
+	return encodeList(rows, true, onDamage)
 }
 
-func encodeList(rows []readmodel.Served, compact bool) (json.RawMessage, error) {
+func encodeList(rows []readmodel.Served, compact bool, onDamage func()) (json.RawMessage, error) {
 	var b strings.Builder
-	e := newEncoder()
+	e := newEncoder(onDamage)
 	b.WriteByte('[')
 	for i, row := range rows {
 		if i > 0 {
@@ -107,12 +107,13 @@ func encodeList(rows []readmodel.Served, compact bool) (json.RawMessage, error) 
 // encoder holds each model table once per Encode or EncodeList call: the tables are built
 // by functions, because the package keeps no globals.
 type encoder struct {
+	onDamage func()
 	models   map[string]*model
 	defaults map[string]any
 }
 
-func newEncoder() *encoder {
-	return &encoder{models: map[string]*model{}, defaults: map[string]any{}}
+func newEncoder(onDamage func()) *encoder {
+	return &encoder{onDamage: onDamage, models: map[string]*model{}, defaults: map[string]any{}}
 }
 
 // defaultValue decodes a field default once per call. Defaults are never mutated after
@@ -254,7 +255,7 @@ func (e *encoder) validateModel(name string, raw any) (*obj, error) {
 			return nil, unproven("hook %s.%s", name, hook)
 		}
 	}
-	data, err := beforeModel(name, data)
+	data, err := beforeModel(name, data, e.onDamage)
 	if err != nil {
 		return nil, err
 	}
