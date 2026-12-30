@@ -1,5 +1,6 @@
 #include "storage.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <zephyr/bluetooth/bluetooth.h>
@@ -114,6 +115,8 @@ uint8_t transport_started = 0;
 
 static uint16_t packet_next_index = 0;
 #define SD_BLE_SIZE 440
+#define STORAGE_NOTIFY_RETRIES 3
+#define STORAGE_RETRY_BASE_MS 10
 static uint8_t storage_write_buffer[SD_BLE_SIZE];
 
 static uint32_t offset = 0;
@@ -159,7 +162,7 @@ static int setup_storage_tx()
 uint8_t delete_num = 0;
 uint8_t nuke_started = 0;
 static uint8_t heartbeat_count = 0;
-static uint8_t parse_storage_command(void *buf, uint16_t len)
+static uint8_t parse_storage_command(const void *buf, uint16_t len)
 {
 
     if (len != 6 && len != 2) {
@@ -269,25 +272,65 @@ static ssize_t storage_write_handler(struct bt_conn *conn,
 //     }
 // }
 
-static void write_to_gatt(struct bt_conn *conn)
-{ // unsafe. designed for max speeds. udp?
-
-    uint32_t packet_size = MIN(remaining_length, SD_BLE_SIZE);
-
+static int write_to_gatt(struct bt_conn *conn, uint32_t packet_size)
+{
     if (read_audio_data(storage_write_buffer, packet_size, offset) != (int) packet_size) {
-        LOG_ERR("Could not read the complete audio packet");
-        // Let the worker save the last successful offset without signaling completion.
-        stop_started = 1;
+        return -EIO;
+    }
+
+    // Retry the buffered packet only while the original transfer is still active.
+    for (int retry = 0;; retry++) {
+        if (stop_started || transport_started || conn != get_current_connection()) {
+            return -ECANCELED;
+        }
+        int err = bt_gatt_notify(conn, &storage_service.attrs[1], storage_write_buffer, packet_size);
+        if (!err || retry == STORAGE_NOTIFY_RETRIES ||
+            (err != -ENOMEM && err != -EAGAIN && err != -EBUSY && err != -ENOBUFS)) {
+            return err;
+        }
+        k_msleep(STORAGE_RETRY_BASE_MS << retry);
+    }
+}
+
+static void stop_storage_tx(void)
+{
+    remaining_length = 0;
+    stop_started = 0;
+    save_offset(offset);
+}
+
+static void send_next_packet(struct bt_conn *conn)
+{
+    const uint32_t packet_size = MIN(remaining_length, SD_BLE_SIZE);
+    int err = conn ? write_to_gatt(conn, packet_size) : -ENOTCONN;
+    if (transport_started) {
+        // A new READ has already set its own offset.
         return;
     }
-    int err = bt_gatt_notify(conn, &storage_service.attrs[1], &storage_write_buffer, packet_size);
     if (err) {
-        LOG_PRINTK("error writing to gatt: %d\n", err);
-    } else {
-        offset += packet_size;
-        remaining_length -= packet_size;
+        if (!stop_started) {
+            LOG_ERR("Storage transfer stopped at %u: %d", offset, err);
+        }
+        stop_storage_tx();
+        return;
     }
-    // LOG_PRINTK("wrote to gatt %d\n",err);
+
+    offset += packet_size;
+    if (stop_started) {
+        stop_storage_tx();
+        return;
+    }
+    remaining_length -= packet_size;
+    if (heartbeat_count == MAX_HEARTBEAT_FRAMES) {
+        LOG_PRINTK("no heartbeat sent\n");
+        save_offset(offset);
+    }
+    heartbeat_count = (heartbeat_count + 1) % (MAX_HEARTBEAT_FRAMES + 1);
+    if (remaining_length == 0 && conn == get_current_connection()) {
+        uint8_t stop_result = 100;
+        bt_gatt_notify(conn, &storage_service.attrs[1], &stop_result, 1);
+        k_sleep(K_MSEC(10));
+    }
 }
 
 void storage_write(void)
@@ -323,41 +366,14 @@ void storage_write(void)
             nuke_started = 0;
         }
         if (stop_started) {
-            remaining_length = 0;
-            stop_started = 0;
-            save_offset(offset);
+            stop_storage_tx();
         }
-        if (heartbeat_count == MAX_HEARTBEAT_FRAMES) {
-            LOG_PRINTK("no heartbeat sent\n");
-            save_offset(offset);
-            // k_yield();
-            // continue;
-        }
-
         if (remaining_length > 0) {
-            if (conn == NULL) {
-                LOG_ERR("invalid connection");
-                remaining_length = 0;
-                save_offset(offset);
-                // save offset to flash
-                continue;
-                // k_yield();
-            }
-            // LOG_PRINTK("remaining length: %d\n",remaining_length);
-
-            write_to_gatt(conn);
-            heartbeat_count = (heartbeat_count + 1) % (MAX_HEARTBEAT_FRAMES + 1);
-
-            transport_started = 0;
-            if (remaining_length == 0) {
-                if (stop_started) {
-                    stop_started = 0;
-                } else {
-                    LOG_PRINTK("done. attempting to download more files\n");
-                    uint8_t stop_result[1] = {100};
-                    int err = bt_gatt_notify(get_current_connection(), &storage_service.attrs[1], &stop_result, 1);
-                    k_sleep(K_MSEC(10));
-                }
+            // Keep this connection alive across retry sleeps.
+            struct bt_conn *link = conn ? bt_conn_ref(conn) : NULL;
+            send_next_packet(link);
+            if (link) {
+                bt_conn_unref(link);
             }
         }
         k_yield();
