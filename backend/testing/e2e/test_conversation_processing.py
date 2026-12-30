@@ -7,7 +7,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from fakes.firestore import read_action_items, read_conversation, seed_conversation
-from database import conversations
+from database import conversations, home_feed
+from utils.conversations.processing_trigger import ProcessingTrigger
 from models.conversation import Conversation, CreateConversation
 from utils.conversations.factory import deserialize_conversation
 import utils.conversations.notes_task_context as notes_task_context_module
@@ -245,9 +246,20 @@ def recording_of(row):
     return {'id': 'r', 'recording': True, 'source': 'omi', 'status': 'completed', 'claims': [claim], **times}
 
 
-@pytest.mark.parametrize('text_waited, quiet', [(timedelta(days=2), True), (timedelta(hours=1), False)])
-def test_a_card_of_text_that_waited_over_a_day_sends_nothing(client, auth_headers, monkeypatch, text_waited, quiet):
-    """The same two-day-old talk, built late or only uploaded late. The second is the proof that the first would send."""
+@pytest.mark.parametrize(
+    'path, text_waited, quiet',
+    [
+        ('builder', timedelta(days=2), True),
+        ('pending', timedelta(days=2), True),
+        ('capture_end', timedelta(days=2), True),
+        ('automatic_retry', timedelta(days=2), True),
+        ('pending', timedelta(hours=1), False),
+    ],
+)
+def test_a_card_of_text_that_waited_over_a_day_sends_nothing(
+    client, auth_headers, monkeypatch, path, text_waited, quiet
+):
+    """First notes may come from the builder's drain or a separate finalization job."""
     from database import conversations_v3_leases as leases
     from utils import notifications, webhooks
     from utils.conversations.v3 import created, quiet_late, service
@@ -299,7 +311,9 @@ def test_a_card_of_text_that_waited_over_a_day_sends_nothing(client, auth_header
         home_hidden=False,
         sync_content_revision=1,
     )
-    quiet_late.mark(row, None, {'r': {'v3_speech_landed_at': now - text_waited}}, now)
+    row['v3_speech_landed_at'] = now - text_waited
+    if path == 'builder':
+        quiet_late.mark(row, None, {'r': {'v3_speech_landed_at': now - text_waited}}, now)
     seed_conversation('123', row)
     seed_conversation('123', recording_of(row))
 
@@ -313,8 +327,29 @@ def test_a_card_of_text_that_waited_over_a_day_sends_nothing(client, auth_header
         leases.release('123', 'summary-late-card', token)
         asyncio.run(created.deliver('123'))
 
-    notes_then_deliveries()
+    if path in ('capture_end', 'automatic_retry'):
+        automatic = path == 'automatic_retry'
+        disposition = []
+        result = process_module.process_conversation(
+            '123',
+            'en',
+            Conversation(**row),
+            trigger=ProcessingTrigger.USER_REPROCESS if automatic else ProcessingTrigger.CAPTURE_END,
+            automatic_retry=automatic,
+            defer_derived_effects=True,
+            finalization_fence=('job', 1, 1),
+            derived_effects_disposition_observer=disposition.append,
+        )
+        assert disposition[-1] == process_module.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+        assert result.v3_quiet_repair
+        asyncio.run(created.deliver('123'))
+    else:
+        notes_then_deliveries()
     stored = read_conversation('123', 'late-card')
+    assert home_feed.is_home_visible(stored)
+    assert bool(stored.get('v3_quiet_repair')) is quiet
+    assert not stored.get('task_capture_pending_job_id')
+    assert not stored.get('v3_created_pending')
     assert stored['structured']['overview'] and stored['v3_notes_written'] and stored['tile_state'] == 'done'
     # The person renames it, then the builder writes it again with late words.
     renamed = client.patch('/v1/conversations/late-card/title', params={'title': 'Plan'}, headers=auth_headers)
@@ -322,7 +357,9 @@ def test_a_card_of_text_that_waited_over_a_day_sends_nothing(client, auth_header
     seed_conversation('123', {**read_conversation('123', 'late-card'), 'v3_process_pending': True, 'v3_rewrites': 1})
     notes_then_deliveries()
 
-    assert bool(read_conversation('123', 'late-card').get('v3_quiet_repair')) is quiet
+    updated = read_conversation('123', 'late-card')
+    assert home_feed.is_home_visible(updated) and updated['structured']['title'] == 'Plan'
+    assert bool(updated.get('v3_quiet_repair')) is quiet
     # Its minutes were counted when the audio was recognized. Making the card counts none.
     minutes = ('transcription_seconds', 'speech_seconds', 'words_transcribed')
     assert not any(call.kwargs.get(name) for call in usage.call_args_list for name in minutes)

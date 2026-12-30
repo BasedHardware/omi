@@ -8,6 +8,7 @@ import (
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/accountdeletion"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
@@ -20,7 +21,13 @@ type Blobs interface {
 // Exporter composes a fenced document snapshot with retained images.
 type Exporter struct {
 	Store
-	Images Blobs
+	Images        Blobs
+	ObserveDamage func()
+}
+
+// DisplayAudio expands packed spans only for conversations included in the export.
+func (e Exporter) DisplayAudio(row api.Record) api.Record {
+	return audiospans.ForDisplay(row, e.ObserveDamage)
 }
 
 // Snapshot reads only allowlisted sections, including dismissed people.

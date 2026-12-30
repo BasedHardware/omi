@@ -23,8 +23,59 @@ internal class AndroidBackgroundBatchJournal(
     fileToken: String = UUID.randomUUID().toString().replace("-", ""),
     private val checkpointIntervalSeconds: Long = DEFAULT_CHECKPOINT_INTERVAL_SECONDS,
     private val maxBytes: Long = MAX_BYTES,
+    private val postHandoff: Boolean = false,
 ) {
     companion object {
+        fun sha256(file: File): String {
+            val hash = MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    hash.update(buffer, 0, n)
+                }
+            }
+            return hash.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        // The same lock fences upload, receipt processing and Dart recovery.
+        fun finish(file: File, journal: File, metadata: JSONObject, body: JSONObject): Boolean {
+            val receipt = NativeBatchUploadState.receipt(body, 200)
+            if (receipt == NativeBatchUploadState.StartReceipt.Proven) {
+                if (metadata.optString("upload_sha256") != sha256(file)) {
+                    // The receipt covers only the bytes sent with the old job.
+                    NativeBatchUploadState.markForRetry(metadata)
+                    persist(journal, metadata)
+                    return false
+                }
+                if (!file.delete()) return false
+                journal.delete()
+                File(file.path + ".lock").delete()
+                return true
+            }
+            if (receipt != NativeBatchUploadState.StartReceipt.Completed) return false
+            metadata.remove("job_id")
+            metadata.remove("syncJobId")
+            metadata.put("status", "synced").put("synced_at", System.currentTimeMillis() / 1000)
+            if (!metadata.has("audio_evidence") && (body.optString("audio_disposition") == "covered" ||
+                    body.optJSONObject("result")?.optString("audio_disposition") == "covered")) {
+                metadata.put("audio_evidence", "transcript_only")
+            }
+            persist(journal, metadata)
+            return true
+        }
+
+        fun persist(journal: File, metadata: JSONObject) {
+            val temp = File(journal.path + ".tmp")
+            FileOutputStream(temp).use { out ->
+                out.write(metadata.toString().toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+            if (!temp.renameTo(journal)) throw java.io.IOException("journal update failed")
+        }
+
         const val MAX_BYTES = 256L * 1024 * 1024
         const val MAX_FILES = 4096
         const val MIN_FREE_BYTES = 512L * 1024 * 1024
@@ -222,13 +273,7 @@ internal class AndroidBackgroundBatchJournal(
 
     private fun checkpoint(jobId: String? = null, keptOnDevice: Boolean = false) {
         val metadata = metadata(jobId, keptOnDevice)
-        val temp = File(journal.path + ".tmp")
-        FileOutputStream(temp).use { stream ->
-            stream.write(metadata.toString().toByteArray(Charsets.UTF_8))
-            stream.flush()
-            stream.fd.sync()
-        }
-        if (!temp.renameTo(journal)) throw java.io.IOException("batch journal checkpoint rename failed")
+        persist(journal, metadata)
         lastCheckpointMs = nowMs()
     }
 
@@ -255,9 +300,11 @@ internal class AndroidBackgroundBatchJournal(
             .put("total_frames", frames)
             .put("frame_size", frameSize)
             .put("synced_frame_offset", 0)
-            .put("recording_session_id", recordingSessionId)
             .put("owner_uid", ownerUid)
             .put("sealed_at_ms", if (sealed) nowMs() else JSONObject.NULL)
+        // Keep the source key in memory for rotation, but only bind the handoff file.
+        if (postHandoff) value.put("post_handoff", true)
+        else value.put("recording_session_id", recordingSessionId)
         if (frames > 0) value.put("file_sha256", digest.cloneDigest())
         if (!jobId.isNullOrBlank()) {
             value.put("job_id", jobId).put("syncJobId", jobId).put("uploaded_at", nowMs() / 1000)

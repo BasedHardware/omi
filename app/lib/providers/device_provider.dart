@@ -32,11 +32,13 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/native_link_reconciler.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/capture/conversation_location_capture.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/firmware_device_session.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/devices/device_last_seen_tracker.dart';
 import 'package:omi/services/devices/device_pairing_state.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
@@ -288,6 +290,14 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   final Debouncer _disconnectDebouncer = Debouncer(delay: const Duration(milliseconds: 500));
   final Debouncer _connectDebouncer = Debouncer(delay: const Duration(milliseconds: 100));
   final DateTime Function() _clock;
+  final ConversationLocationCapture? _lastSeenLocation;
+  late final DeviceLastSeenTracker _lastSeen = DeviceLastSeenTracker(
+    clock: _clock,
+    location: _lastSeenLocation,
+    onChanged: () {
+      if (!_isDisposed) notifyListeners();
+    },
+  );
 
   void Function(BtDevice device)? onDeviceConnected;
   void Function(BtDevice device, int fileCount, int totalBytes)? onOfflineDataDetected;
@@ -327,6 +337,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     Future<bool> Function()? batteryDisplayGuardAllowed,
     void Function(BatteryHideReason reason)? batteryHiddenReporter,
     BatteryStuckStore? batteryStuckStore,
+    ConversationLocationCapture? lastSeenLocation,
   })  : _batteryDisplay = BatteryDisplayPolicy(clock: clock, store: batteryStuckStore ?? PrefsBatteryStuckStore()),
         _batteryDisplayGuardAllowed = batteryDisplayGuardAllowed ?? BatteryDisplayGuardGate.allowed,
         _reportBatteryHidden = batteryHiddenReporter ?? _emitBatteryHidden,
@@ -337,6 +348,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
             diagnosticsConnectionLookup ?? ((deviceId) => ServiceManager.instance().device.connectionFor(deviceId)),
         _chargingConnectionLoader = chargingConnectionLoader ?? ServiceManager.instance().device.ensureConnection,
         _wedgeMonitor = captureWedgeMonitor ?? CaptureWedgeMonitor.instance,
+        _lastSeenLocation = lastSeenLocation,
         _clock = clock ?? DateTime.now {
     _fullyChargedAlert = FullyChargedAlertGate(
       now: _clock,
@@ -426,6 +438,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// is hardware and is not torn down; WAL attach, coordinator wake, and other
   /// account publication from the retired generation must not land.
   void clearUserData() {
+    _lastSeen.retire();
     ServiceManager.instance().device.savedReconnect.stop();
     _sessionGeneration++;
     _firstPairingCandidateId = null;
@@ -542,6 +555,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
     if (device != null) {
       SharedPreferencesUtil().recordPendantLink(device);
+      _lastSeen.linkUp(device.id);
     } else {
       _recordPendantLoss();
     }
@@ -722,6 +736,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       } else {
         pairedDevice = SharedPreferencesUtil().btDevice;
         _loadedFor = SharedPreferencesUtil().uid;
+        unawaited(_lastSeen.recoverMissedDrop(pairedDevice!.id, _bleDiagnosticsLoader));
       }
     }
     if (!_isCurrent(generation)) return;
@@ -1438,12 +1453,20 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     final prefs = SharedPreferencesUtil();
     if (_connectedFor != null && _connectedFor!.uid != prefs.uid) return;
     prefs.recordPendantLink(device, disconnectedAt: _clock());
+    unawaited(_lastSeen.linkLost(device.id, batteryLevel: settingsBatteryLevel));
+  }
+
+  /// The app leaves the screen: the last moment it can be sure to save where the connected device is.
+  void onAppHidden() {
+    final device = connectedDevice;
+    if (device != null && isConnectedForAccount) unawaited(_lastSeen.refreshWhileConnected(device.id));
   }
 
   void setIsConnected(bool value) {
     final device = capabilityNormalizedDevice;
     if (value && device != null) {
       SharedPreferencesUtil().recordPendantLink(device);
+      _lastSeen.linkUp(device.id);
     } else if (isConnected && !value) {
       _recordPendantLoss();
     }
@@ -1494,6 +1517,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
   void onDeviceDisconnected({bool captureLinkAlreadyHandled = false}) async {
     final generation = _sessionGeneration;
+    // Before the teardown below clears the device and its battery.
+    _recordPendantLoss();
     // Capture before setConnectedDevice(null) clears both device references.
     final disconnectedDeviceId = pairedDevice?.id ?? connectedDevice?.id;
     if (PendantAbsence.isPendant(pairedDevice ?? connectedDevice)) {
@@ -1661,6 +1686,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     await refreshOfflineStorageCapability();
     if (!_isCurrentBatterySession(generation, batterySession, device.id)) return;
     setIsConnected(true);
+    unawaited(_lastSeen.refreshWhileConnected(device.id));
     // A live link is sync-activity evidence for the stall watchdog: the
     // pendant (re)connecting means retrieval can proceed (#15501).
     SyncHealthWatchdog.instance.recordSyncActivity(source: 'device_connected');

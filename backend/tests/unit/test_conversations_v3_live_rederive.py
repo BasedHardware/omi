@@ -230,8 +230,14 @@ def set_event_created(strict, monkeypatch):
         tx.update(ref, patch)
 
     monkeypatch.setattr(
-        StrictFirestoreDocument, 'update', lambda ref, patch: write(strict.transaction(), ref, patch), raising=False
+        StrictFirestoreDocument,
+        'update',
+        lambda ref, patch, option=None: write(strict.transaction(), ref, patch),
+        raising=False,
     )
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', None, raising=False)
+    monkeypatch.setattr(strict, 'write_option', lambda *, last_update_time: last_update_time, raising=False)
+    monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(conversations_db, 'db', strict)
     monkeypatch.setattr(conversations_db, 'invalidate_people_stats_cache', lambda uid: None)
     monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda uid, cid: None)

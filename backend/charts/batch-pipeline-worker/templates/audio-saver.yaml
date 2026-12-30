@@ -83,6 +83,7 @@ spec:
           readinessProbe:
             httpGet: {path: /metrics, port: metrics}
           env:
+            - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
             - {name: NVIDIA_VISIBLE_DEVICES, value: "void"}
             - {name: HOME, value: /tmp}
             - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
@@ -144,6 +145,6 @@ spec:
       metricRelabeling:
         - action: keep
           sourceLabels: [__name__]
-          regex: 'omi_go_(audio_saver|session_audio)_.*'
+          regex: 'omi_go_(audio_saver|session_audio)_.*|omi_playback_span_roundtrip_failures_total|omi_go_batch_session_audio_damaged_total'
 {{- end }}
 {{- end }}

@@ -30,6 +30,7 @@ const _kept = <String, _Owner>{
   'lastKnownFirmwareVersion': _Owner.pendant,
   // Filed by pendant: the release that one refused to install.
   FirmwareUpdateHold.storageKey: _Owner.pendant,
+  'singleTapAction': _Owner.pendant,
   'doubleTapAction': _Owner.pendant,
   'omiButtonActionsEnabled': _Owner.pendant,
   'companionAssociationPrompted': _Owner.phone,

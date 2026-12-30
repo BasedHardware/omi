@@ -424,13 +424,14 @@ not prove a transcript reached a conversation.
 ## Paid-plan release
 
 `POST /internal/batch/session-paid-release` takes `{"key": ...}` under the session owner
-proof. Python calls it for an owner whose transcription is covered and signs the allowance decision in
+proof. Any explicit `older` field returns 422, including false or null. Python calls it for an owner whose transcription is covered and signs the allowance decision in
 `X-Omi-Allowance`. With it, `sessionstore.ReleasePaid` releases held and expired chunks up to that
 allowance; without it, workerd reads the plan and releases nothing for an unpaid owner.
 An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
 copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
 The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
-A copy past the bucket's age rule counts only while a hold keeps it there, and only if it was written in the hours of
+Only the temporary allowance hold qualifies. Event-based, legal, keep and unrecognized holds stay closed and count as `barred`.
+A copy past the bucket's age rule counts only while that hold keeps it there, and only if it was written in the hours of
 `lockedInDecember` (`sessionstore/cover.go`), whose uploads are locked for up to 60 days. The row does not know of the lock, so every
 such chunk is looked up, for 59 days. Locked audio comes after the owner's other audio, which goes sooner,
 until the last week of those 59 days, and the review lists its owner by when the lock ends.
@@ -448,7 +449,11 @@ different rooms. An Android ID is a hash of the firmware label and phones of one
 compared, nor is a chunk whose capture time is a guess or whose phone is unknown. One call makes 40 queries and reads 800 conversations, and always settles the oldest chunk; later ones are `over_limit`. The
 log has the count, the repeated seconds and `left_seconds`, the audio in those chunks that no recording has. To give
 one back on request, set its `already_recorded` to `0`: the next release takes it without comparing.
-The owner's own Process button and a free month's minutes (`releaseHeldSQL`) do not compare.
+The Process button and a payment without a signed decision compare pending holds before release, as automatic releases do.
+The button spends a finite allowance newest first. Paid work is paced oldest first. If the comparison fails or reaches its
+limit, comparable files it missed stay held. The button returns `none` when all were repeats, or `waiting_choice` without
+a receipt if an incomplete comparison alone prevented release. A payment that made no progress because of a failed
+comparison returns 503 for retry. After progress, `over_limit` indicates more work.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
 For each listed owner the query checks once whether all work through the sealed epoch has settled.

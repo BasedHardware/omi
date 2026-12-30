@@ -26,6 +26,7 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
         'action_item_list_rows': {'one': {}},
         'conversations': {'one': {}},
         'action_items': {'one': {}},
+        'recording_facts': {'fact': {'conversation_id': 'one'}},
     }
 
     deleted = []
@@ -36,6 +37,7 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
 
     def collection(name):
         return SimpleNamespace(
+            id=name,
             document=lambda key: SimpleNamespace(delete=lambda: delete(name, key)),
             list_documents=lambda: (SimpleNamespace(id=key) for key in rows.get(name, ())),
         )

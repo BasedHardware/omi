@@ -1,0 +1,100 @@
+"""Immutable recording checkpoints. The producer owns the Firestore transaction."""
+
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+from config.refactor_modes import default_on
+
+
+def enabled() -> bool:
+    # Release installs migration 028 and TTL before enabling producers.
+    return default_on('GO_RECORDING_SHADOW')
+
+
+def emit(transaction, conversation_ref, state: str, *, origin_id: str = '') -> None:
+    """Never copy conversation data, keys, audio, transcript text or remote errors."""
+    if not enabled():
+        return
+    emit_for_owner(transaction, conversation_ref.parent.parent, conversation_ref.id, state, origin_id=origin_id)
+
+
+def emit_for_owner(transaction, user, cid: str, state: str, *, origin_id: str = '') -> None:
+    if not enabled():
+        return
+    ref = user.collection('recording_facts').document(uuid4().hex)
+    transaction.create(
+        ref,
+        {
+            'conversation_id': cid,
+            'origin_id': origin_id,
+            'state': state,
+            'engine': 'python',
+            'expires_at': datetime.now(timezone.utc) + timedelta(days=7),
+        },
+    )
+
+
+def summary(transaction, user, cid, stages) -> None:
+    if 'done' in stages:
+        emit_for_owner(transaction, user, cid, 'visible')
+    elif 'noise' in stages:
+        emit_for_owner(transaction, user, cid, 'silent')
+
+
+def landed(transaction, conversation_ref, notes_outputs, native_silent_finish) -> None:
+    if notes_outputs or native_silent_finish:
+        emit(transaction, conversation_ref, 'words_saved' if notes_outputs else 'silent')
+
+
+def project(transaction, conversation_ref, row, lane: str, batch_size: int, primary_limit: int) -> None:
+    # Never repartition live commits or replay historical backfills for the shadow.
+    # A large builder batch can contain many closed windows but at most one open
+    # capture. Its fact fits in the space left by the 450-write primary limit.
+    if lane != 'builder' or primary_limit >= 500:
+        return
+    if batch_size > 500 - primary_limit and row.get('status') != 'in_progress':
+        return
+    if not enabled() or row.get('deleted') or row.get('discarded'):
+        return
+    if row.get('transcript_segments') or row.get('transcript_parts_present'):
+        ready = row.get('status') == 'completed' and (row.get('structured') or {}).get('overview')
+        emit(transaction, conversation_ref, 'visible' if ready else 'words_saved')
+
+
+def delete_for_conversation(
+    uid: str,
+    conversation_id: str,
+    *,
+    firestore_client=None,
+    enforce_legal_hold: bool = True,
+) -> None:
+    """Also run after rollback. A failed page leaves a retryable deletion."""
+    from google.cloud import firestore
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    from database._client import get_firestore_client, run_transactional
+    from database.legal_holds import assert_legal_hold_inactive_transaction
+
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    owner = client.collection('users').document(uid)
+    ledger = owner.collection('pipeline_ledger').document(conversation_id)
+    facts = owner.collection('recording_facts')
+    query = facts.where(filter=FieldFilter('conversation_id', '==', conversation_id)).select([]).limit(100)
+
+    @firestore.transactional
+    def remove_page(transaction):
+        # A replay can arrive after an account hold, outside the original delete gate.
+        # Merge-source retirement preserves the conversation in the merged target, so callers pass
+        # enforce_legal_hold=False there while user deletions keep it enabled.
+        if enforce_legal_hold:
+            assert_legal_hold_inactive_transaction(transaction, client, uid=uid)
+        page = list(query.stream(transaction=transaction))
+        for snapshot in page:
+            transaction.delete(snapshot.reference)
+        if len(page) < 100:
+            transaction.delete(ledger)
+            return True
+        return False
+
+    while not run_transactional(client, remove_page):
+        continue

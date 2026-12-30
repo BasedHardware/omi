@@ -356,6 +356,37 @@ Future<bool> acceptCancelFlowOffer(String? reason) async {
   }
 }
 
+/// Only clients with the paid renewal step call this endpoint. No price is sent back.
+Future<wire.GeneratedPaidRenewalOfferResponse?> getPaidRenewalOffer() => _paidRenewal();
+
+Future<bool> acceptPaidRenewalOffer(String quoteId) async {
+  if (quoteId.trim().isEmpty) return false;
+  final applied = await _paidRenewal(quoteId: quoteId);
+  return applied != null &&
+      applied.experiment == 'cancel-paid-renewal' &&
+      applied.arm == 'offer' &&
+      applied.quoteId == quoteId;
+}
+
+Future<wire.GeneratedPaidRenewalOfferResponse?> _paidRenewal({String? quoteId}) async {
+  final request = quoteId == null ? null : wire.GeneratedPaidRenewalOfferRequest(quoteId: quoteId);
+  try {
+    final response = await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/paid-renewal-offer',
+      headers: {},
+      method: request == null ? 'GET' : 'POST',
+      body: request == null ? '' : jsonEncode(request.toJson()),
+      shareGet: false,
+      retries: 0,
+      timeout: Duration(seconds: request == null ? 8 : 30),
+    );
+    if (response == null || response.statusCode != 200) return null;
+    return wire.GeneratedPaidRenewalOfferResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  } catch (_) {
+    return null;
+  }
+}
+
 /// The monthly-to-yearly switch for this reader; with [preview], Stripe's charge today and renewal
 /// date. Null when it cannot be read: the offer is optional and never throws into its host screen.
 /// This build can show the switch price test's first-year price, so it always says so.

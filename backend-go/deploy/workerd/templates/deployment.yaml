@@ -65,6 +65,7 @@ spec:
           securityContext:
             {{- include "workerd.securityContext" . | nindent 12 }}
           env:
+            - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

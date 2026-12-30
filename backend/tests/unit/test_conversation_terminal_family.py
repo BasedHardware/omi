@@ -264,6 +264,10 @@ def test_persist_writes_home_visibility_with_its_source_flags(store, monkeypatch
     if mode == 'off':
         monkeypatch.setattr(tx, 'set', lambda ref, data, *, merge: tx.sets.append((ref.path, data)))
 
+    if existing['recording']:
+        assert persist(patch) is False
+        assert not tx.sets and not tx.updates
+        return
     assert persist(patch)
     [(path, payload)] = tx.sets + tx.updates
     assert path == PATH
@@ -275,7 +279,7 @@ def test_persist_writes_home_visibility_with_its_source_flags(store, monkeypatch
 def test_persist_without_a_source_flag_writes_no_home_visibility(store, monkeypatch, mode):
     """A processing result that changes neither flag must not restamp (SCA-4102 F4)."""
     monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
-    store.rows[PATH].update({'recording': True})
+    store.rows[PATH].update({'home_hidden': True})
     tx = store.transaction()
     monkeypatch.setattr(store, 'transaction', lambda: tx)
     if mode == 'off':
@@ -292,7 +296,7 @@ def test_persist_without_a_source_flag_writes_no_home_visibility(store, monkeypa
 def test_persist_restamps_only_when_created_at_moves(store, monkeypatch, mode, moved):
     """A moved created_at can cross the Home index cutoff; an echoed one must not write the bit."""
     monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
-    store.rows[PATH].update({'recording': True})
+    store.rows[PATH].update({'home_hidden': True})
     tx = store.transaction()
     monkeypatch.setattr(store, 'transaction', lambda: tx)
     if mode == 'off':

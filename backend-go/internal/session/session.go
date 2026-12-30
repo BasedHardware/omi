@@ -98,7 +98,8 @@ type StagedCopy int
 const (
 	NoCopy StagedCopy = iota
 	CopyStored
-	CopyHeld
+	CopyHeld   // temporary hold for allowance recovery
+	CopyBarred // a different hold prevents processing
 )
 
 // LockedUploads is when the copies were written that an operator locks in the bucket
@@ -193,6 +194,8 @@ type Conversation struct {
 
 // Result carries settled recognition output and usage evidence.
 type Result struct {
+	// SilenceProved requires a validated zero-speech recognition result.
+	SilenceProved        bool
 	SpeechDetectedNoText bool
 	Payload              json.RawMessage
 	SpeechSeconds        float64

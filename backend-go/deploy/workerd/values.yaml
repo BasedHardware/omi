@@ -1,3 +1,4 @@
+GO_RECORDING_SHADOW: "false"
 environment: dev
 image:
   digest: ""

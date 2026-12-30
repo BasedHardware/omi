@@ -966,7 +966,6 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal))
     )
     if direct:
-        # Keep strict gap discovery for the Python partial coordinator.
         _admission_stage.set('native')
         go_outcome = await go_native_record.route(
             store,

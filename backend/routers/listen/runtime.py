@@ -662,12 +662,11 @@ class ListenSessionRuntime:
         current_recovery_enabled.set(policy.failover_recovery_enabled)
         self.user_has_credits = base.user_has_credits
         self.language = normalize_language(request.language)
-        single_language_mode = should_force_single_language(
+        # Retained so a mid-session failover reselects under the same language policy.
+        self.multi_lang_enabled = not should_force_single_language(
             request.onboarding_mode,
             base.transcription_prefs.get('single_language_mode', False),
         )
-        # Retained so a mid-session failover reselects under the same language policy.
-        self.multi_lang_enabled = not single_language_mode
         language_profile_in_scope = not (self.is_multi_channel or self.use_custom_stt or get_byok_keys())
         learned_sessions = None
         if (
@@ -687,6 +686,7 @@ class ListenSessionRuntime:
             uid=request.uid,
             in_scope=language_profile_in_scope,
             learned_sessions=learned_sessions,
+            current_conversation_id=lambda state=self.state: state.current_conversation_id,
         )
         self.language_observations = LiveLanguageObservations(self.language_profile)
         capture_demand_admission(self)

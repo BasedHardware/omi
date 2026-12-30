@@ -17,7 +17,10 @@ func TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay(t *testing.T) {
 		INSERT INTO queue_tenants(uid) VALUES ('owner'),('other');
 		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s)
 			VALUES ('owner','s','conv',1,2),('owner','s2','keep',100,101),('other','s','conv',1,2);
-		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state)
+		INSERT INTO recordings(uid,span_id,origin_id,conversation_id,session_id,state,engine,observed_at)
+ VALUES ('owner','c','origin','conv','s','silent','go',now()),('owner','d','origin','keep','s2','silent','go',now()),
+ ('other','c','origin','conv','s','silent','go',now());
+ INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state)
 			VALUES ('owner','chunk','s',1,2,'pending'),('owner','keep','s2',100,101,'pending'),
 			       ('other','chunk','s',1,2,'pending');
 	`); err != nil {
@@ -65,6 +68,10 @@ func TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay(t *testing.T) {
 		t.Fatalf("retried deletion: %t %v", worked, err)
 	}
 	assertPurgeRows(t, s, 2)
+	var preserved bool
+	if err := s.pool.QueryRow(ctx, "SELECT count(*)=2 AND bool_and(uid<>'owner' OR conversation_id='keep') FROM recordings").Scan(&preserved); err != nil || !preserved {
+		t.Fatal("purge crossed a conversation or owner boundary", err)
+	}
 	if !slices.Equal(removed, []string{"owner/chunk", "owner/chunk"}) {
 		t.Fatalf("object prefixes: %v", removed)
 	}

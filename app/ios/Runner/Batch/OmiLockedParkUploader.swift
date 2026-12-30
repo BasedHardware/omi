@@ -132,10 +132,11 @@ final class OmiLockedParkUploader: NSObject, URLSessionDataDelegate, @unchecked 
 
     private func endpoint(_ config: [String: Any]) -> URL? {
         guard let base = config["apiBaseUrl"] as? String, let url = URL(string: base), url.scheme == "https",
-              let recording = config["recordingSessionId"] as? String,
               var target = URLComponents(url: url.appendingPathComponent("v2/sync-local-files"),
                                          resolvingAgainstBaseURL: false) else { return nil }
-        target.queryItems = [URLQueryItem(name: "recording_session_id", value: recording)]
+        if let recording = config["recordingSessionId"] as? String, !recording.isEmpty {
+            target.queryItems = [URLQueryItem(name: "recording_session_id", value: recording)]
+        }
         return target.url
     }
 

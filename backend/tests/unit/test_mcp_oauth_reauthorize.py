@@ -65,7 +65,7 @@ def route(monkeypatch):
     async def _passthrough(_executor, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
-    async def _discover(_url):
+    async def _discover(_url, *, uid):
         return state['meta']
 
     def _update(update):
@@ -157,7 +157,7 @@ def test_a_retry_never_erases_tokens_a_callback_saved_during_discovery(route, mo
     async def scenario():
         entered, release = asyncio.Event(), asyncio.Event()
 
-        async def discover(_url):
+        async def discover(_url, *, uid):
             entered.set()
             await release.wait()
             return route['meta']
@@ -207,7 +207,7 @@ def test_an_old_callback_cannot_overwrite_a_retry_or_its_completed_tokens(
                 await release.wait()
             return {'access_token': code + '-access', 'refresh_token': code + '-refresh'}
 
-        async def tools(_url, token):
+        async def tools(_url, token, *, uid):
             if token == 'old-code-access' and held_stage == 'discovery':
                 entered.set()
                 await release.wait()

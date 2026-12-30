@@ -34,6 +34,7 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'deviceOnboardingCompleted',
   'lastKnownFirmwareVersion',
   FirmwareUpdateHold.storageKey,
+  'singleTapAction',
   'doubleTapAction',
   'omiButtonActionsEnabled',
   'companionAssociationPrompted',
