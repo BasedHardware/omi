@@ -41,6 +41,7 @@ from services.conversation_frame_evidence import read_conversation_frame
 from utils.executors import db_executor, run_blocking, storage_executor
 from utils.integration_telemetry import emit_posthog_event
 from utils.other.endpoints import get_current_user_uid, with_rate_limit
+from utils.cloud_tasks import is_frame_request_cleanup_dispatch_configured
 from utils.retrieval.frame_request_authority import authorize_frame_request
 from utils.retrieval.frame_request_storage import (
     PERMANENT_STORAGE_PREFIX,
@@ -540,6 +541,11 @@ async def promote_frame_request(
             return FrameRequestEnvelope(request=existing)
         if existing.state != FrameRequestState.uploaded or not existing.storage_id:
             raise ValueError("only uploaded frame requests may be promoted")
+        # A permanent copy can finish after conversation deletion drains its
+        # inventory. Require a configured durable cleanup consumer before
+        # starting that copy, so a failed request cannot strand the object.
+        if not is_frame_request_cleanup_dispatch_configured():
+            raise HTTPException(status_code=503, detail="frame_request_cleanup_unavailable")
         permanent_storage_id = f"{PERMANENT_STORAGE_PREFIX}{request_id.removeprefix('frame-')}"
         copy_reserved = await run_blocking(
             db_executor,

@@ -103,6 +103,7 @@ async def test_ambiguous_state_commit_leaves_object_retryable(monkeypatch):
     request = _request(FrameRequestState.uploaded)
     monkeypatch.setattr(frame_requests, "_authorize", _allow)
     monkeypatch.setattr(frame_requests, "get_frame_request", lambda uid, request_id: request)
+    monkeypatch.setattr(frame_requests, "is_frame_request_cleanup_dispatch_configured", lambda: True)
     monkeypatch.setattr(
         frame_requests,
         "attach_frame_request_to_conversation",
@@ -378,6 +379,7 @@ async def test_promote_frame_request_maps_tombstone_rejection_to_404(monkeypatch
     removed_requests = []
     monkeypatch.setattr(frame_requests, "_authorize", _allow)
     monkeypatch.setattr(frame_requests, "get_frame_request", lambda uid, request_id: request)
+    monkeypatch.setattr(frame_requests, "is_frame_request_cleanup_dispatch_configured", lambda: True)
     monkeypatch.setattr(frame_requests, "reserve_frame_promotion_copy", lambda *args: True)
     monkeypatch.setattr(frame_requests, "reserve_frame_storage_cleanup", lambda *args: None)
     monkeypatch.setattr(frame_requests, "copy_frame_request_pixels_to_permanent", lambda *args: None)
@@ -409,6 +411,34 @@ async def test_promote_frame_request_maps_tombstone_rejection_to_404(monkeypatch
     assert deleted == [("user-1", "permanent-1"), ("user-1", "storage-1")]
     assert acknowledged == [("user-1", "permanent-1"), ("user-1", "storage-1")]
     assert removed_requests == [("user-1", "conversation-1")]
+
+
+@pytest.mark.asyncio
+async def test_promotion_fails_closed_before_copy_without_durable_cleanup_dispatch(monkeypatch):
+    request = _request(FrameRequestState.uploaded)
+    monkeypatch.setattr(frame_requests, "_authorize", _allow)
+    monkeypatch.setattr(frame_requests, "get_frame_request", lambda *_args: request)
+    monkeypatch.setattr(frame_requests, "is_frame_request_cleanup_dispatch_configured", lambda: False)
+    monkeypatch.setattr(
+        frame_requests,
+        "reserve_frame_promotion_copy",
+        lambda *_args: pytest.fail("promotion must not reserve or copy without durable cleanup"),
+    )
+    monkeypatch.setattr(
+        frame_requests,
+        "copy_frame_request_pixels_to_permanent",
+        lambda *_args: pytest.fail("promotion must not copy without durable cleanup"),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await frame_requests.promote_frame_request(
+            "frame-1",
+            FrameRequestPromotion(device_id="desktop-1", account_generation=3, conversation_id="conversation-1"),
+            uid="user-1",
+        )
+
+    assert error.value.status_code == 503
+    assert error.value.detail == "frame_request_cleanup_unavailable"
 
 
 @pytest.mark.asyncio
@@ -513,6 +543,7 @@ async def test_failed_rejection_cleanup_redelivers_cloud_task_without_account_de
         raise AssertionError("attachment should not be attempted after deletion")
 
     monkeypatch.setattr(frame_requests, "_authorize", _allow)
+    monkeypatch.setattr(frame_requests, "is_frame_request_cleanup_dispatch_configured", lambda: True)
     monkeypatch.setattr(frame_requests, "run_blocking", immediate_run_blocking)
     monkeypatch.setattr(frame_requests, "get_frame_request", lambda *_args: request)
     monkeypatch.setattr(frame_requests, "reserve_frame_promotion_copy", reserve_copy)
