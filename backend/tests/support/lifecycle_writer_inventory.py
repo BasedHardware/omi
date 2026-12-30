@@ -3312,10 +3312,6 @@ FIELD_SITES = {
         )
     ],
     'utils/apps.py': [('set_app_review', 'status', "'ok'", ('status',))],
-    'utils/batch_pipeline/artifact_policy.py': [
-        ('shadow_result', 'status', "'error'", ('status',)),
-        ('shadow_result', 'status', "'not_eligible'", ('status',)),
-    ],
     'utils/batch_pipeline/artifacts.py': [
         ('ArtifactStore.missing_audio_evidence', 'status', '404', ('generation', 'status', 'uri_sha256', 'verified_at'))
     ],

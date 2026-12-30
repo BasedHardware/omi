@@ -36,6 +36,8 @@ Apply these constraints when porting projection follow-up from Python (#27410).
 
 ## Python planner spike
 
+This comparison describes the former Python upload shadow before K-077. Its planner and worker have been removed.
+
 **First-owner decision:** `shadow_projection.plan` is insufficient for serving
 ordinary sync uploads. It reuses the production word/segment builder and core
 assignment body, so it is a starting point for a Python planner. Making its
