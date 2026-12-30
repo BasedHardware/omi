@@ -254,11 +254,9 @@ environments:
             value: dev
             category: runtime_identity
           DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-          DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_UID_ALLOWLIST: {value: '', category: rollout}
-          DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_ENABLED: {category: rollout, value: 'false'}
           LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_UID_ALLOWLIST: {category: rollout, value: ''}
@@ -623,11 +621,9 @@ environments:
           MEMORY_ENABLED:
             value: 'on'
           DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-          DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_UID_ALLOWLIST: {value: '', category: rollout}
-          DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
           MEETING_NOTES_EVIDENCE_WAIT_SECONDS: {value: '25', category: rollout}
           HOSTED_SPEAKER_EMBEDDING_API_URL:
             category: service_discovery
@@ -960,10 +956,8 @@ environments:
         GOOGLE_CLOUD_PROJECT:
           value: based-hardware-dev
         DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-        DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
         DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
         DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
-        DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
         GCP_LOCATION:
           value: us-central1
         PROMETHEUS_SIDECAR_PORT:
@@ -1325,10 +1319,8 @@ environments:
               value: dev
               category: runtime_identity
             DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             HOSTED_LID_API_URL:
               value: ''
               category: service_discovery
@@ -1744,10 +1736,8 @@ environments:
               value: dev
               category: runtime_identity
             DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             HOSTED_LID_API_URL:
               value: ''
               category: service_discovery
@@ -2189,10 +2179,8 @@ environments:
               value: dev
               category: runtime_identity
             DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             HOSTED_LID_API_URL:
               value: ''
               category: service_discovery
@@ -2612,10 +2600,8 @@ environments:
               value: dev
               category: runtime_identity
             DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             STT_PRERECORDED_MODEL:
               value: parakeet,modulate-velma-2
               category: stt_policy
@@ -2875,10 +2861,8 @@ environments:
               value: dev
               category: runtime_identity
             DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
             SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
             FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
@@ -3433,11 +3417,9 @@ environments:
             value: prod
             category: runtime_identity
           DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-          DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_UID_ALLOWLIST: {value: '', category: rollout}
-          DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_ENABLED: {category: rollout, value: 'true'}
           LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_UID_ALLOWLIST: {category: rollout, value: vi7SA9ckQCe4ccobWNxlbdcNdC23}
@@ -3964,11 +3946,9 @@ environments:
           MEMORY_ENABLED:
             value: 'on'
           DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-          DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_UID_ALLOWLIST: {value: '', category: rollout}
-          DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
           MEETING_NOTES_EVIDENCE_WAIT_SECONDS: {value: '25', category: rollout}
           HOSTED_SPEAKER_EMBEDDING_API_URL:
             category: service_discovery
@@ -4319,10 +4299,8 @@ environments:
         GOOGLE_CLOUD_PROJECT:
           value: based-hardware
         DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-        DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
         DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
         DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
-        DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
         GCP_LOCATION:
           value: us-central1
         PROMETHEUS_SIDECAR_PORT:
@@ -4800,10 +4778,8 @@ environments:
               value: prod
               category: runtime_identity
             DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             HOSTED_LID_API_URL:
               value: ''
               category: service_discovery
@@ -5565,10 +5541,8 @@ environments:
               value: prod
               category: runtime_identity
             DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             HOSTED_LID_API_URL:
               value: ''
               category: service_discovery
@@ -6355,10 +6329,8 @@ environments:
               value: prod
               category: runtime_identity
             DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             HOSTED_LID_API_URL:
               value: ''
               category: service_discovery
@@ -7083,10 +7055,8 @@ environments:
               value: prod
               category: runtime_identity
             DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             STT_PRERECORDED_MODEL:
               value: parakeet,modulate-velma-2
               category: stt_policy
@@ -7655,10 +7625,8 @@ environments:
               value: prod
               category: runtime_identity
             DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_LAZY_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
-            DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
             SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
             FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'on', category: rollout}

@@ -1321,12 +1321,6 @@ overlay:
           DEMAND_PROCESSING_ENABLED:
             value: 'false'
             category: rollout
-          DEMAND_PROCESSING_LAZY_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_PERCENT:
-            value: '0'
-            category: rollout
           DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED:
             value: 'false'
             category: rollout
@@ -1905,12 +1899,6 @@ overlay:
           DEMAND_PROCESSING_ENABLED:
             value: 'false'
             category: rollout
-          DEMAND_PROCESSING_LAZY_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_PERCENT:
-            value: '0'
-            category: rollout
           DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED:
             value: 'false'
             category: rollout
@@ -2423,12 +2411,6 @@ overlay:
             category: ops_kill
           DEMAND_PROCESSING_ENABLED:
             value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_LAZY_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_PERCENT:
-            value: '0'
             category: rollout
           DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED:
             value: 'false'
@@ -3006,12 +2988,6 @@ overlay:
             category: ops_kill
           DEMAND_PROCESSING_ENABLED:
             value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_LAZY_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_PERCENT:
-            value: '0'
             category: rollout
           DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED:
             value: 'false'
