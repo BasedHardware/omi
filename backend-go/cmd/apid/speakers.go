@@ -149,7 +149,8 @@ func (b *batch) speakerTail() (apix.Unit, error) {
 		history.MatchThreshold = v
 	}
 	store := &speakerstailstore.Store{
-		Docs: b.docs, Clock: history.Clock, Codec: history.Codec, Reveal: history.Reveal,
+		ObserveDamage: b.observeDamage,
+		Docs:          b.docs, Clock: history.Clock, Codec: history.Codec, Reveal: history.Reveal,
 		CheckGate: history.CheckGate, StageConversation: history.StageConversation,
 		History: history.VoiceMatches, Scrub: history.ScrubTranscript,
 	}

@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from database import conversations as conversations_db
 from utils.conversations.media_disclosure import audio_allowed
 from utils.conversations.v3.outline import utc, playback_origin
-from models.playback_spans import unpack_audio_file
+from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from utils.conversations import recording_intervals
 from utils.other.gcs_read_reuse import ReadMemo
 
@@ -41,9 +41,10 @@ def resolve(uid, conversation, audio_file):
 
 
 def _resolve(uid, conversation, audio_file, *, trim_source=False):
+    audio_file = unpack_audio_file(audio_file)
     rid = audio_file.get('recording_id')
     if not rid:
-        return conversation['id'], unpack_audio_file(audio_file), conversation
+        return conversation['id'], audio_file, conversation
     # Both lookups are scoped to the authenticated owner, never a supplied UID.
     recording = conversations_db.get_conversation(uid, rid)
     if (
@@ -122,6 +123,9 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
                 )
             else:
                 part['pending'] = True
+        except InvalidPackedSpans:
+            # Keep a distinct fingerprint for the authorized windows that still play.
+            part['damaged'] = True
         except HTTPException as exc:
             if exc.status_code != 404:
                 raise

@@ -366,6 +366,7 @@ def perform_merge_async(
         )
         # Pieces of a source's own audio are rebuilt below from the copied files.
         v3_pieces = [p for c in sorted_convs for p in c.get('recording_pieces') or [] if p['recording_id'] != c['id']]
+        v3_files = []
         if v3_merge:
             v3_files = [
                 af
@@ -374,13 +375,11 @@ def perform_merge_async(
                 for af in c.get('audio_files') or []
                 if not _owns_audio_file(c, af)
             ]
-            from models.audio_file import AudioFile
 
             v3_pieces.extend(
                 {'recording_id': new_conversation_id, 'audio_file_id': af.id, 'start': 0.0, 'end': af.duration}
                 for af in merged_audio_files
             )
-            merged_audio_files.extend(AudioFile(**af) for af in v3_files)
 
         # 4. Determine basic fields from source conversations
         # Use earliest conversation's dates. created_at fallback uses
@@ -449,7 +448,7 @@ def perform_merge_async(
             transcript_segments=merged_segments,
             speaker_match_scores=match_scores.aggregate(sorted_convs),
             photos=merged_photos,
-            audio_files=merged_audio_files,
+            audio_files=[*merged_audio_files, *v3_files],
             geolocation=geolocation,
             visibility=visibility,
             private_cloud_sync_enabled=private_cloud_sync_enabled,
@@ -482,6 +481,9 @@ def perform_merge_async(
         # dumped None would become an explicit Firestore key.
         checkpoint()
         merged_stub = omit_null_processing_state(new_conversation.model_dump())
+        if v3_files:
+            # The presentation model omits unreadable aliases and expands packed ones. Keep their storage bytes.
+            merged_stub['audio_files'] = [af.model_dump() for af in merged_audio_files] + v3_files
         if placement_run:
             merged_stub[PLACEMENT_RUN_FIELD] = placement_run
         if merge_job_id is not None:
@@ -582,7 +584,7 @@ def perform_merge_async(
         if v3_merge:
             from database.conversations_v3 import transfer_claims
 
-            transfer_claims(uid, sorted_convs, new_conversation.model_dump())
+            transfer_claims(uid, sorted_convs, merged_stub)
         for conv in sorted_convs:
 
             def mark_source_deletion_started() -> None:
