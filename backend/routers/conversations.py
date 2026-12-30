@@ -2008,35 +2008,12 @@ def get_conversations(
     run_read = trace.worker(read_page, 'read') if trace is not None else read_page
 
     compact_marker_prefix = False
-    prefetched = {}
-    pending = {}
     try:
-        try:
-            # Discarded-inclusive reads can be live-only and never need copy probes.
-            # Reserve the page and its markers before speculating on two 65-row probes and one marker.
-            if (
-                budget is not None
-                and budget.remaining_documents >= 2 * limit + 131
-                and not include_discarded
-                and status_filter != ['in_progress']
-            ):
-                timeout = min(2.0, budget.rpc_timeout())
-                for field in media_disclosure.copies.PROBE_FIELDS:
-                    pending[field] = db_executor.submit(media_disclosure.copies.probe, uid, field, timeout)
-                pending['markers'] = db_executor.submit(media_disclosure.has_markers, uid, timeout_limit=timeout)
-            raw, page_result, show_held = (
-                _within_list_page_deadline(run_read, read_deadline, executor=conversation_list_executor)
-                if wall_budget
-                else run_read()
-            )
-            if pending:
-                wait(tuple(pending.values()), timeout=min(2.0, budget.remaining_seconds))
-                for key, future in pending.items():
-                    if future.done() and not future.cancelled() and future.exception() is None:
-                        prefetched[key] = future.result()
-        finally:
-            for future in pending.values():
-                future.cancel()
+        raw, page_result, show_held = (
+            _within_list_page_deadline(run_read, read_deadline, executor=conversation_list_executor)
+            if wall_budget
+            else run_read()
+        )
         scanned = prepared.copy()
         # The production reader publishes every accepted row. An empty scan
         # may still advance over hidden rows, represented by page_result.
@@ -2111,6 +2088,8 @@ def get_conversations(
         if finish_deadline is not None and time.monotonic() >= finish_deadline:
             raise ListReadBudgetExhausted('deadline')
 
+    pending = {}
+
     def finish_page():
         check_finish_deadline()
         if not budget.truncated and (not wall_budget or budget.remaining_seconds > _LIST_PAGE_FINISH_SECONDS):
@@ -2130,6 +2109,12 @@ def get_conversations(
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
         history = history_gate.HistoryGate(uid)
+        prefetched = {}
+        if pending:
+            wait(tuple(pending.values()), timeout=min(2.0, budget.remaining_seconds))
+            for key, future in pending.items():
+                if future.done() and not future.cancelled() and future.exception() is None:
+                    prefetched[key] = future.result()
         views = media_disclosure.page_views(
             uid,
             rows,
@@ -2163,6 +2148,21 @@ def get_conversations(
 
     run_finish = trace.worker(finish_page, 'finish') if trace is not None else finish_page
     try:
+        # A probe older than the page cannot clear a concurrent deletion. Overlap these
+        # reads with lock recovery and admissions, reserving two 65-row probes and one marker.
+        if (
+            rows
+            and budget is not None
+            and not budget.truncated
+            and budget.remaining_seconds > 2.0
+            and budget.remaining_documents >= 131
+            and not include_discarded
+            and status_filter != ['in_progress']
+        ):
+            timeout = min(2.0, budget.rpc_timeout())
+            for field in media_disclosure.copies.PROBE_FIELDS:
+                pending[field] = db_executor.submit(media_disclosure.copies.probe, uid, field, timeout)
+            pending['markers'] = db_executor.submit(media_disclosure.has_markers, uid, timeout_limit=timeout)
         if wall_budget:
             _within_list_page_deadline(run_finish, finish_deadline, executor=db_executor)
         else:
@@ -2192,6 +2192,10 @@ def get_conversations(
             'storage_rows': 0,
             'has_more': bool(scanned) or bool(page_result.get('has_more')),
         }
+
+    finally:
+        for future in pending.values():
+            future.cancel()
 
     # Finishing can itself exhaust the budget. Keep the same-page retry in
     # that case even if the reader supplied a resumable prefix.

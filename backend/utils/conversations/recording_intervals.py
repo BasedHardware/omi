@@ -14,7 +14,7 @@ from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import get_firestore_client
 from database.conversation_disclosure import DECISIONS, cut_windows, own_windows, instant
 from database.recording_cuts import SEND_BLOCKED, recording_ids, shows_deletion
-from utils.conversations.v3 import Conflict, sync_repeats
+from utils.conversations.v3 import Conflict, sync_offset, sync_repeats
 from utils.other.list_budget import ListReadBudgetExhausted
 
 PROBE_FIELDS = ('deleted_spans', SEND_BLOCKED)
@@ -115,18 +115,23 @@ def _timed(row):
         yield segment, origin + timedelta(seconds=start), origin + timedelta(seconds=end)
 
 
-def _row_window(row):
+def _row_window(row, *, cards=True):
     start = instant(row['started_at'])
     ends = [instant(row.get('finished_at') or start)]
     ends.extend(b for _, _, b in _timed(row) if b is not None)
     ends.extend(b for _, b in cut_windows(row))
     ends.extend(instant(c['end']) for c in row.get('claims') or () if isinstance(c, dict) and c.get('end'))
-    return start - sync_repeats.WINDOW, max(ends) + sync_repeats.WINDOW
+    # A compact card can acquire sync lines on reload. Anchor deltas shift their
+    # clock before the phrase matcher applies its own tolerance.
+    margin = sync_repeats.WINDOW
+    if cards:
+        margin += timedelta(seconds=sync_offset.ANCHOR_REACH)
+    return start - margin, max(ends) + margin
 
 
-def _windows(targets):
+def _windows(targets, *, cards):
     merged = []
-    for a, b in sorted(map(_row_window, targets)):
+    for a, b in sorted(_row_window(row, cards=cards) for row in targets):
         if merged and a <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
         else:
@@ -258,10 +263,10 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             found.update((doc.id, doc) for doc in docs)
         if not found and versions is None:
             return loaded
-        windows = [recheck['window']] if recheck else _windows(targets)
+        windows = [recheck['window']] if recheck else _windows(targets, cards=cards and versions is None)
         left, right = windows[0][0], windows[-1][1]
         # The builder must fence the same range on both passes.
-        if versions is not None:
+        if versions is not None or not cards:
             windows = [(left, right)]
         pages = recheck.get('pages', _PAGES) if recheck else _PAGES
         window_ids = set()

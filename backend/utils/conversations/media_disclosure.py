@@ -1278,6 +1278,10 @@ def has_ranges(row):
     return any(row.get(k, []) != [] for k in ('deleted_spans', SEND_BLOCKED))
 
 
+def _needs_pairing(row):
+    return row.get('capture_time_trust') == 'untrusted' or pairing.is_pre_pairing_quarantined(row)
+
+
 def _valid_claims(row):
     claims = row.get('claims', [])
     return isinstance(claims, list) and all(isinstance(c, dict) and _valid_id(c.get('conversation_id')) for c in claims)
@@ -1298,7 +1302,12 @@ def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
         *(
             _ids(r.get('v3_recording_ids'))
             for r in candidates
-            if not clean or has_ranges(r) or r.get('sync_merged_from') or _merged_from(r) != [] or not _valid_claims(r)
+            if not clean
+            or _needs_pairing(r)
+            or has_ranges(r)
+            or r.get('sync_merged_from')
+            or _merged_from(r) != []
+            or not _valid_claims(r)
         )
     )
     affected_sources = set(ids)
@@ -1307,12 +1316,22 @@ def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
     if ids:
         client = get_firestore_client()
         coll = client.collection('users').document(uid).collection('conversations')
-        fields = ['deleted_spans', SEND_BLOCKED, 'sync_merged_into', 'claims']
+        withdrawal = ('deleted', 'v3_audio_erased', 'v3_audio_purge_pending', 'is_locked', 'v3_claims_transferred_to')
+        fields = ['deleted_spans', SEND_BLOCKED, 'sync_merged_into', 'claims', *withdrawal, *PAIRING_FIELDS]
         docs = budgeted_get_all(client, [coll.document(rid) for rid in sorted(ids)], budget, field_paths=fields)
         for doc in docs:
             source = doc.to_dict() or {}
-            if doc.exists and not source.get('sync_merged_into') and not has_ranges(source) and _valid_claims(source):
-                off_page[doc.id] = _ids(source.get('claims'), 'conversation_id') - listed
+            if (
+                doc.exists
+                and not source.get('sync_merged_into')
+                and not has_ranges(source)
+                and _valid_claims(source)
+                and not _needs_pairing(source)
+                and not any(source.get(key) for key in withdrawal)
+            ):
+                others = _ids(source.get('claims'), 'conversation_id') - listed
+                # Preserve the source's own marker check when clearing a living sibling.
+                off_page[doc.id] = others | {doc.id} if others else set()
     claimants = set().union(*off_page.values(), *(_ids(r.get('claims'), 'conversation_id') for r in candidates))
     marked = deleted_ids(uid, claimants, budget=budget) if claimants and probes.get('markers') is not False else set()
     affected_sources.difference_update(rid for rid, others in off_page.items() if not marked.intersection(others))
@@ -1326,6 +1345,7 @@ def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
             and (copies.has_sync(row) or row.get('v3_recording_ids'))
         )
         or has_ranges(row)
+        or _needs_pairing(row)
         or not _valid_claims(row)
         or marked.intersection(_ids(row.get('claims'), 'conversation_id'))
         or affected_sources.intersection(_ids(row.get('v3_recording_ids')))
