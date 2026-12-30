@@ -71,6 +71,8 @@ spec:
             - {name: GO_ALLOWANCE_COLDLINE_COPY_ENABLED, value: {{ .Values.GO_ALLOWANCE_COLDLINE_COPY_ENABLED | quote }}}
             - {name: GO_RECORD_SEAL, value: {{ .Values.GO_RECORD_SEAL | quote }}}
             - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
+            - {name: SYNC_PART_CUSTODY, value: {{ .Values.SYNC_PART_CUSTODY | quote }}}
+            - {name: SYNC_PART_TRANSCRIBE, value: {{ .Values.SYNC_PART_TRANSCRIBE | quote }}}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

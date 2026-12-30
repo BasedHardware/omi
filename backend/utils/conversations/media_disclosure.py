@@ -504,7 +504,7 @@ def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | 
                 if (
                     isinstance(exc, DeadlineExceeded)
                     and isinstance(budget, ListReadBudget)
-                    and budget.route in {'developer-conversations', 'mcp-search-conversations'}
+                    and budget.route in {'developer-conversations', 'mcp_conversations'}
                 ):
                     # A source pair reads more than a marker. Give the existing retry up to
                     # two marker windows when there is still one left for disclosure.

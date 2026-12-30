@@ -16,6 +16,7 @@ from starlette.exceptions import HTTPException
 
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.firestore_transaction_retry import FirestoreContentionExhausted
+from utils.other.firestore_transient import FIRESTORE_TRANSIENT_ERRORS, is_firestore_transient
 from database.legal_holds import (
     DestructiveGateTakeover,
     DestructiveOperationInProgress,
@@ -24,9 +25,12 @@ from database.legal_holds import (
 )
 from database.transcript_part_retirement import TranscriptRetirementQueueFull
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
+from utils.cloud_tasks import CONVERSATION_BATCH_PURGE_PATH, IMPORT_JOBS_PATH
 from utils.multipart import settle_upload_refusal
+from utils.observability.reasons import RetryReason
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.firestore_contention import is_contention
+from utils.workers.retry import retry_response
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +83,57 @@ async def _busy(request: Request, error: BaseException) -> Response:
     return settle_upload_refusal(request, path, response)
 
 
+# Cloud Tasks throttles queues on fast 503s. Match the mounted POST route,
+# never a caller-supplied header. The HTTP tests check TASK_EDGES and scheduler
+# jobs against this set without loading deployment scripts on serving hosts.
+_FIRESTORE_TASK_PATHS = frozenset(
+    {
+        CONVERSATION_BATCH_PURGE_PATH,
+        IMPORT_JOBS_PATH,
+        '/v1/conversation-finalization-jobs/run',
+        '/v1/conversations-v3/backfill',
+        '/v1/conversations-v3/early-name',
+        '/v1/conversations-v3/legacy-users',
+        '/v1/conversations-v3/memory',
+        '/v1/conversations-v3/reconcile',
+        '/v1/conversations-v3/sweep',
+        '/v1/conversations-v3/sweep-transcript-parts',
+        '/v1/payments/new-owner-offer/last-call-sweep',
+        '/v1/speaker-learning-jobs/run',
+        '/v1/users/account-deletion-wipes/run',
+        '/v1/users/recurring-voice-privacy/sweep',
+        '/v2/app-review-config/sweep',
+        '/v2/audio-merge-jobs/run',
+        '/v2/batch-census/run',
+        '/v2/batch-pipeline/provider-stt/run',
+        '/v2/batch-pipeline/pull',
+        '/v2/batch-pipeline/recover-quarantine',
+        '/v2/candidate-integrations/sweep',
+        '/v2/cap-hold-recovery/sweep',
+        '/v2/dream-agent/canary',
+        '/v2/dream-agent/sweep',
+        '/v2/enrichment/run',
+        '/v2/enrichment/sweep',
+        '/v2/error-class-alerts/sweep',
+        '/v2/internal/play-billing/reconcile',
+        '/v2/internal/superwall/first-report',
+        '/v2/summary-auto-retry/sweep',
+        '/v2/sync-jobs/run',
+    }
+)
+
+
+async def _firestore_unavailable(request: Request, error: Exception) -> Response:
+    if not is_firestore_transient(error):
+        raise error
+    path = getattr(request.scope.get('route'), 'path', '')
+    logger.warning('Firestore unavailable: %s %s %s', request.method, path, type(error).__name__)
+    if request.method == 'POST' and path in _FIRESTORE_TASK_PATHS:
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
+    unavailable = HTTPException(503, detail='Service temporarily unavailable', headers={'Retry-After': '2'})
+    return settle_upload_refusal(request, path, await http_exception_handler(request, unavailable))
+
+
 async def _contention_or_reraise(request: Request, error: Exception) -> Response:
     if not is_contention(error):
         raise error
@@ -113,6 +168,8 @@ async def _http_error(request: Request, error: Exception) -> Response:
 
 
 def register_account_gate_handlers(app: FastAPI) -> None:
+    for transient in FIRESTORE_TRANSIENT_ERRORS:
+        app.add_exception_handler(transient, _firestore_unavailable)
     for error_type in (*_GATE_ERRORS, FirestoreContentionExhausted, Aborted):
         app.add_exception_handler(error_type, _busy)
     app.add_exception_handler(TranscriptRetirementQueueFull, _edit_history_full)

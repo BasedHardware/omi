@@ -51,7 +51,12 @@ from config.policy.ramp import audio_span
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
-from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadDeadline, status_read_scope
+from utils.batch_pipeline.artifact_reads import (
+    ArtifactReadBudget,
+    ArtifactReadDeadline,
+    make_status_read_budget,
+    status_read_scope,
+)
 from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
@@ -67,6 +72,7 @@ from utils.batch_pipeline.intake import (
 )
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence, record_upload_outcome
 from models.sync_job_status import (
+    RECORDING_PART_PREFIX,
     SyncJobStartResponse,
     SyncJobStatusResponse,
     SyncCaptureManifestRequest,
@@ -2168,7 +2174,7 @@ def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_us
 async def _sync_status_deadline(request: Request):
     # Set the context before FastAPI copies it into the synchronous auth worker.
     start = getattr(request.state, 'omi_request_started_monotonic', None)
-    budget = _status_read_budget(start)
+    budget = make_status_read_budget(start)
     if budget is None:
         yield None
         return
@@ -2199,21 +2205,15 @@ def get_sync_job_status(
     return status_receipt(_read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol, budget=budget))
 
 
-def _status_read_budget(start: float | None) -> ArtifactReadBudget | None:
-    # ops_kill: 0 restores the SDK defaults. Keep configuration below the 30s GET cutoff.
-    try:
-        seconds = float(os.getenv('SYNC_STATUS_READ_DEADLINE_SECONDS', '8'))
-    except ValueError:
-        seconds = 8
-    if seconds == 0:
-        return None
-    if not 0 < seconds < 30:
-        seconds = 8
-    return ArtifactReadBudget((start if start is not None else time.monotonic()) + seconds, 0, 0)
-
-
 def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str], *, budget=None):
     try:
+        if job_id.startswith(RECORDING_PART_PREFIX):
+            from utils.batch_pipeline import recording_parts
+
+            receipt = recording_parts.status(uid, job_id)
+            if receipt is None:
+                raise HTTPException(status_code=404, detail='Recording unavailable')
+            return receipt
         if job_id.startswith(GO_BATCH_STATUS_PREFIX):
             return read_go_sync_job_status(job_id, uid, artifact_retry=x_omi_custody_repair_protocol == '1')
         if not job_id.startswith('bp_'):

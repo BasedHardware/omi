@@ -1958,6 +1958,7 @@ _add(
             'export_context': (None, 'export timeout and retry accounting only'),
             'reserve': (None, 'composer read allowance and timeout only'),
             'timeout_limit': (2.0, 'per-attempt timeout only; same query'),
+            'query_retry_timeout_limit': (None, 'only changes the timeout on a retried ID query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),
             'batch_get': (False, 'point reads need no query index'),
             'budget': (None, 'timeout and accounting only'),
@@ -2166,6 +2167,14 @@ _add(
     DriverEntry(
         'database.missing_target_placement_reads.rows_touching',
         base={'uid': UID, 'start': T0, 'end': T1},
+        domains={'transaction': [None, ref_transaction()]},
+    )
+)
+_add(DriverEntry('database.recording_part_reads.due_reviews', base={'now': T1}))
+_add(
+    DriverEntry(
+        'database.recording_part_reads.deletion_markers',
+        base={'uid': UID, 'since': T0, 'transaction': ref_transaction()},
     )
 )
 _add(

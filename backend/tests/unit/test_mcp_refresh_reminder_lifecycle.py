@@ -54,6 +54,8 @@ def world(monkeypatch):
     )
     monkeypatch.delenv('COMMITMENT_FOLLOWUP_TASKS_QUEUE', raising=False)
     with stub_modules(fakes):
+        # A previously imported visibility helper still holds the real marker client.
+        load_module_fresh('utils.action_item_visibility', str(BACKEND / 'utils/action_item_visibility.py'))
         notifications = load_module_fresh('utils.notifications', str(BACKEND / 'utils/notifications.py'))
         monkeypatch.setattr(notifications, 'account_deletion_blocks_user_work', lambda _uid: False)
         load_module_fresh('utils.mcp_data', str(BACKEND / 'utils/mcp_data.py'))
