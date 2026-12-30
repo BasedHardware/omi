@@ -5,7 +5,9 @@ from utils.conversations import recording_state
 
 def test_all_checkpoints(monkeypatch):
     monkeypatch.setenv('GO_RECORDING_STATE_READS', 'true')
-    cases = json.loads((Path(__file__).resolve().parents[3] / 'backend-go/internal/recording/states.json').read_text())
+    fixture = Path(__file__).resolve().parents[3] / 'backend-go/internal/recording/states.json'
+    with fixture.open(encoding='utf-8') as stream:
+        cases = json.load(stream)
     assert len(cases) == 10
     for checkpoint, step in cases.items():
         row = {'go_recording_state': checkpoint}
