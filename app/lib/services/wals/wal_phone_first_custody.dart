@@ -47,12 +47,12 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   /// The phone was to transcribe these and cannot ([phoneCannot]), or has not within
   /// [PhoneReturn.patience]: each goes to the cloud once, for this month's minutes. Not while those
   /// are known to be gone, and not while the reader keeps audio off the cloud. [only]: the ones the
-  /// phone just failed on.
+  /// phone just failed on. Nobody tapped anything here, so the upload has to be started too.
   Future<int> giveBackUntranscribed({required bool phoneCannot, List<Wal>? only}) async {
     final prefs = SharedPreferencesUtil.rawPreferences;
     if (prefs == null || _cloudUploadNeedsHold(prefs) || PhoneFirst.knownOutOfMinutes(_now())) return 0;
     final now = _now();
-    return _giveBackToCloud(
+    final released = await _giveBackToCloud(
       keptForAllowanceWals
           .where((wal) => only == null || only.contains(wal))
           // The phone has its text, and the server may have it too: only sending it failed.
@@ -64,6 +64,8 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
               ? PhoneReturnReason.cannot
               : PhoneReturnReason.late,
     );
+    if (released > 0) unawaited(RecordingTransferCoordinator.instance.wake(WakeTrigger.phoneBacklogReady));
+    return released;
   }
 
   Future<int> _giveBackToCloud(Iterable<Wal> kept, PhoneReturnReason reason) async {

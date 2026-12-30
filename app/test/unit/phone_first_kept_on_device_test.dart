@@ -10,6 +10,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/phone_first/phone_return.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
@@ -238,6 +239,35 @@ void main() {
         expect(await sync.giveBackUntranscribed(phoneCannot: true), 1);
         expect(kept.onDeviceOnly, isFalse);
         expect(header(), {'X-Omi-Phone-Return': 'used-cannot'});
+      });
+
+      test('giving it back starts the upload, without a tap or a new launch', () async {
+        final coordinator = RecordingTransferCoordinator.instance;
+        var drains = 0;
+        coordinator.configure(
+          reconcile: () async {},
+          discover: () async {},
+          refreshPending: () async {},
+          drain: () async {
+            drains++;
+            return const RecordingTransferDrainResult.skipped();
+          },
+          autoUploadEnabled: () => true,
+          connectivityChanges: const Stream<bool>.empty(),
+          initiallyConnected: true,
+        );
+        addTearDown(coordinator.dispose);
+
+        // A wake another test left before the coordinator was configured runs first.
+        await pumpEventQueue();
+        drains = 0;
+
+        expect(await sync.giveBackUntranscribed(phoneCannot: false), 0);
+        await pumpEventQueue();
+        expect(drains, 0);
+        expect(await sync.giveBackUntranscribed(phoneCannot: true, only: [kept]), 1);
+        await pumpEventQueue();
+        expect(drains, 1);
       });
 
       test('a recording the engine failed on says so', () async {
