@@ -242,7 +242,7 @@ def test_off_poll_serve_cooldown_and_timeout(monkeypatch):
     row = {'id': 'c', 'audio_files': []}
     assert demand.derive_on_open('u', 'c', row, 'detail') == 'filled'
     assert row['audio_files'] == [_part()]
-    assert demand.derive_on_open('u', 'c', {'id': 'c', 'audio_files': []}, 'detail') == 'pending'
+    assert demand.derive_on_open('u', 'c', {'id': 'c', 'audio_files': []}, 'detail') == 'filled'
     assert len(called) == 1
 
     class Slow:
@@ -273,3 +273,11 @@ def test_cooldown_expiry_is_independent_of_insertion_order(monkeypatch):
     )
     monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
     assert demand.derive_on_open('u', 'late', {'audio_files': []}, 'urls') == 'filled'
+
+
+def test_serve_cooldown_returns_terminal_outcome_instead_of_pending(monkeypatch):
+    _patch(monkeypatch, {(demand, 'check_open'): lambda *a, **k: 'no_objects'})
+    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
+    row = {'id': 'c', 'audio_files': []}
+    assert demand.derive_on_open('u', 'c', row, 'urls') == 'no_objects'
+    assert demand.derive_on_open('u', 'c', {'id': 'c', 'audio_files': []}, 'urls') == 'no_objects'

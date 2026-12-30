@@ -28,6 +28,7 @@ class IndexDemand:
         self.lock = threading.RLock()
         self.active: dict[tuple[str, str], Future] = {}
         self.cooldown: OrderedDict[tuple[str, str], float] = OrderedDict()
+        self.outcomes: dict[tuple[str, str], str] = {}
         self.attempts: deque[tuple[float, str]] = deque()
 
     def get(self, uid: str, cid: str, caller: str, missing_pieces: bool) -> Future | None:
@@ -38,6 +39,7 @@ class IndexDemand:
             expired = [item for item, deadline in self.cooldown.items() if deadline <= now]
             for item in expired:
                 self.cooldown.pop(item, None)
+                self.outcomes.pop(item, None)
             if key in self.active:
                 return self.active[key]
             if key in self.cooldown:
@@ -77,6 +79,11 @@ class IndexDemand:
             if outcome == 'no_objects':
                 delay = FAILURE_COOLDOWN_SECONDS
             self.cooldown[key] = time.monotonic() + delay
+            self.outcomes[key] = outcome
+
+    def cached(self, uid: str, cid: str) -> str | None:
+        with self.lock:
+            return self.outcomes.get((uid, cid))
 
 
 _demand = IndexDemand()
@@ -94,7 +101,7 @@ def derive_on_open(uid: str, cid: str, conversation: dict, caller: str, *, polli
     missing_pieces = card or not files
     future = _demand.get(uid, cid, caller, missing_pieces)
     if future is None:
-        return 'pending'
+        return _demand.cached(uid, cid) or 'pending'
     timeout = DETAIL_TIMEOUT_SECONDS if caller == 'detail' else OPEN_TIMEOUT_SECONDS
     try:
         outcome = future.result(timeout=timeout)
