@@ -1,0 +1,113 @@
+package apidreplay
+
+import (
+	"bufio"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// TestOracleCoverage checks the inventory pinned by cmd/apid's dump-routes test.
+// A successful mutation needs a nonempty delta. This is a fixture inventory,
+// not a claim that every registered route is selected or has passed a replay.
+func TestOracleCoverage(t *testing.T) {
+	f, err := os.Open("../apid/testdata/routes.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	mux := http.NewServeMux()
+	type route struct {
+		Unit   string `json:"unit"`
+		Method string `json:"method"`
+		Path   string `json:"path"`
+		Effect string `json:"effect"`
+	}
+	routes := map[string]route{}
+	missing := map[string]bool{}
+	lines := bufio.NewScanner(f)
+	for lines.Scan() {
+		var r route
+		if err := json.Unmarshal(lines.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+		pattern := r.Method + " " + r.Path
+		mux.Handle(pattern, http.NotFoundHandler())
+		routes[pattern] = r
+		missing[r.Unit] = true
+	}
+	if err := lines.Err(); err != nil {
+		t.Fatal(err)
+	}
+	scan := func(dir string, coverage bool) {
+		t.Helper()
+		files, err := filepath.Glob(filepath.Join(dir, "*-*.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range files {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var c parityCase
+			if err = json.Unmarshal(data, &c); err != nil {
+				t.Fatalf("%s: %v", file, err)
+			}
+			if c.ExpectGo != nil {
+				t.Errorf("%s: expect_go overrides are forbidden", file)
+			}
+			if !coverage || c.Then == nil || c.Then.Status < 200 || c.Then.Status >= 300 {
+				continue
+			}
+			req, err := http.NewRequestWithContext(t.Context(), c.When.Method, c.When.Path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, pattern := mux.Handler(req)
+			r, ok := routes[pattern]
+			if ok && r.Method == c.When.Method && (r.Effect != "mutation" || len(c.Then.FirestoreAfter) > 0) {
+				delete(missing, r.Unit)
+			}
+		}
+	}
+	for _, root := range []string{"testdata", "../../parity/corpus"} {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				scan(filepath.Join(root, entry.Name()), root == "testdata" && entry.Name() != "divergences")
+			} else if unit, ok := strings.CutSuffix(entry.Name(), ".tar.gz"); ok {
+				scan(unpackCases(t, unit), true)
+			}
+		}
+	}
+	var gaps []string
+	for name := range missing {
+		gaps = append(gaps, name)
+	}
+	slices.Sort(gaps)
+	t.Logf("units without successful fixtures: %v", gaps)
+	// Existing gaps are not parity evidence. Refuse new gaps, including a
+	// previously covered unit losing its last successful recording.
+	known := strings.Fields(`app-installs appscatalog authsession conversations desktop desktop-chat
+ desktop-prompts desktop-realtime developer-cards device-diagnostics edge entitlements insights
+ integrations mcp-metadata memories phone-calls speech-stt-availability synchttp-capture-upload
+ synchttp-held-manifest synchttp-receipts-wait synchttp-status-poll synchttp-upload task-integrations-reads
+ task-presence updates usage-quota user-migration user-notifications userstail workstreams`)
+	for _, unit := range gaps {
+		if !slices.Contains(known, unit) {
+			t.Errorf("%s has no successful Python fixture", unit)
+		}
+	}
+}
