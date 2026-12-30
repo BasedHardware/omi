@@ -1,4 +1,4 @@
-import type { Conversation } from './omiApi.generated'
+import type { Conversation, MergeConversationsResponse } from './omiApi.generated'
 import type { NextPage } from './conversations/cloudPages'
 import { readPersistedCache, writePersistedCache } from './persistentCache'
 
@@ -37,7 +37,7 @@ export type ConversationMerge = {
   uid: string | null
   ids: string[]
   through: number
-  admission: Promise<string | null>
+  admission: Promise<MergeConversationsResponse | null>
   settled: boolean
 }
 

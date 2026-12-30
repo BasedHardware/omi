@@ -211,7 +211,9 @@ export function Conversations(): React.JSX.Element {
   const [loading, setLoading] = useState(
     !conversationsCache.loaded && (conversationsCache.rows?.length ?? 0) === 0
   )
-  const [error, setError] = useState<string | null>(conversationsCache.error)
+  const [error, setError] = useState<Error | null>(() =>
+    conversationsCache.error ? new Error(conversationsCache.error) : null
+  )
   const [query, setQuery] = useState('')
   const [type, setType] = useState<FilterKind>('all')
   const [folderFilter, setFolderFilter] = useState<FolderFilter>({ kind: 'all' })
@@ -343,7 +345,7 @@ export function Conversations(): React.JSX.Element {
         if (!shouldCommit(gen, loadGenRef.current) || getCacheUid() !== originUid) return
         const msg = (e as Error).message
         conversationsCache.error = msg
-        setError(msg)
+        setError(new Error(msg))
       }
       if (!shouldCommit(gen, loadGenRef.current) || getCacheUid() !== originUid) return
       let localRows: LocalConversation[] = []
@@ -404,6 +406,16 @@ export function Conversations(): React.JSX.Element {
     },
     [folderFilter, dateRange, viewKey, commitRows]
   )
+
+  // Keep the job's suppression until a fresh list succeeds. A cached source
+  // might have been deleted elsewhere. Each failed read schedules one retry.
+  useEffect(() => {
+    if (!panelIsActive || !merge?.settled || !error) return
+    const timer = window.setTimeout(() => {
+      if (conversationsCache.merge === merge && getCacheUid() === merge.uid) void loadAll()
+    }, 5000)
+    return () => window.clearTimeout(timer)
+  }, [panelIsActive, merge, error, loadAll])
 
   // Read the next older page. Runs when the end of the loaded list comes near the
   // screen, never by itself. A failure keeps every row and offers to try again.
@@ -838,15 +850,19 @@ export function Conversations(): React.JSX.Element {
     const current = (): boolean =>
       !cancelled && conversationsCache.merge === merge && getCacheUid() === merge.uid
 
-    void merge.admission.then((id) => {
+    void merge.admission.then((response) => {
       if (!current()) return
-      if (!id) {
+      if (!response) {
         conversationsCache.merge = null
         setMerge(null)
         return
       }
+      const id = response.job_id
       const poll = async (): Promise<void> => {
         if (!current()) return
+        // Older servers acknowledge admission without a pollable job.
+        // Refresh once at the normal poll interval, just as for an expired job.
+        if (!id) return reloadAfterMerge(merge)
         try {
           const { data } = await omiApi.get<MergeJobStatusResponse>(
             '/v1/conversations/merge/' + encodeURIComponent(id),
@@ -876,15 +892,12 @@ export function Conversations(): React.JSX.Element {
     setMergeOpen(false)
     setSelected(new Set())
     setSelectMode(false)
-    if (ids.length < 2) return
+    if (ids.length < 2 || conversationsCache.merge) return
     const job = {
       uid: getCacheUid(),
       ids,
       through: Math.min(...targets.map((r) => r.sortAt)),
-      admission: mergeConversations(ids).then(
-        (response) => response.job_id ?? null,
-        () => null
-      ),
+      admission: mergeConversations(ids).catch(() => null),
       settled: false
     }
     conversationsCache.merge = job
@@ -1016,12 +1029,13 @@ export function Conversations(): React.JSX.Element {
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 lg:px-10 lg:py-8">
-        {/* Silent revalidation: only surface the cloud error when there are no cloud
-            rows to show. A failed revalidation over already-visible rows (offline
-            cold start) stays quiet — the last-known list is on screen. */}
-        {error && !rows.some(isLoadedCloudRow) && (
+        {/* Ordinary revalidation stays quiet over cached rows. A merge recovery
+            needs a fresh list even if other conversations are visible. */}
+        {error && (merge?.settled || !rows.some(isLoadedCloudRow)) && (
           <div className="surface-panel mb-5 px-4 py-3 text-sm text-white/60">
-            Cloud conversations: {error}
+            {merge?.settled
+              ? 'Could not refresh conversations after merge. Retrying…'
+              : `Cloud conversations: ${error.message}`}
           </div>
         )}
         {(unsyncedPast > 0 || backfillRunning) && (
@@ -1150,6 +1164,7 @@ export function Conversations(): React.JSX.Element {
         <SelectionActionBar
           selectedCount={selectedRows.length}
           mergeableCount={mergeableCount}
+          merging={!!merge}
           allSelected={allVisibleSelected}
           onToggleSelectAll={() =>
             setSelected(allVisibleSelected ? new Set() : new Set(visible.map((r) => r.id)))

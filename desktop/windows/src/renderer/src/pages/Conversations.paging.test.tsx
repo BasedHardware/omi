@@ -102,7 +102,7 @@ vi.mock('../lib/apiClient', () => ({
       if (url === '/v1/conversations/merge') {
         const ids = body.conversation_ids as unknown as string[]
         if (server.result === 'rejected') throw unavailable()
-        if (server.result === 'completed') {
+        if (server.result === 'completed' || server.result === 'legacy') {
           const old = server.rows.filter((r) => ids.includes(r.id))
           const oldest = old[old.length - 1]
           server.rows = server.rows.flatMap((r) =>
@@ -123,6 +123,8 @@ vi.mock('../lib/apiClient', () => ({
                 : [r]
           )
         }
+        if (server.result === 'legacy')
+          return { data: { status: 'merging', conversation_ids: ids } }
         return { data: { job_id: 'job-1', status: 'merging', merged_conversation_id: 'merged' } }
       }
       server.searches.push(body)
@@ -767,6 +769,61 @@ describe('tracking the merge job', () => {
       expect(server.checks).toBe(1)
     }
   )
+
+  it('retries a failed rollback reload without resurrecting a remote deletion', async () => {
+    server.result = 'rolled_back'
+    await open()
+    await mergePair()
+    server.rows.shift()
+    server.beforeList = () => {
+      throw unavailable()
+    }
+    await tick()
+    expect(screen.getByText(/Could not refresh conversations after merge/)).toBeTruthy()
+    expect(titles()).toEqual(['Talk 3'])
+    await tick(5000)
+    server.beforeList = null
+    await tick(5000)
+    expect(titles()).toEqual(['Talk 2', 'Talk 3'])
+    expect(screen.queryByText(/Could not refresh conversations after merge/)).toBeNull()
+    expect(server.checks).toBe(1)
+  })
+
+  it('reloads an accepted legacy merge without a job id instead of undoing it', async () => {
+    server.result = 'legacy'
+    await open()
+    const before = server.lists.length
+    await mergePair()
+    await tick()
+    expect(titles()).toEqual(['Merged talk', 'Talk 3'])
+    expect(server.lists).toHaveLength(before + 1)
+    expect(server.checks).toBe(0)
+  })
+
+  it('prevents a second merge from displacing a running job until its reload finishes', async () => {
+    server.rows = make(4)
+    server.result = 'running'
+    await open()
+    await mergePair()
+    await tick()
+    fireEvent.click(screen.getByTitle('Select conversations'))
+    fireEvent.click(screen.getByText('Talk 3'))
+    fireEvent.click(screen.getByText('Talk 4'))
+    const button = screen.getByRole('button', { name: 'Merge' })
+    expect(button.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(button)
+    expect(screen.queryByText('Merge 2 conversations?')).toBeNull()
+    expect(titles()).toEqual(['Talk 3', 'Talk 4'])
+    server.rows = [
+      { ...server.rows[1], id: 'merged', title: 'Merged talk' },
+      ...server.rows.slice(2)
+    ]
+    server.result = 'completed'
+    await tick()
+    expect(titles()).toEqual(['Merged talk', 'Talk 3', 'Talk 4'])
+    expect(button.hasAttribute('disabled')).toBe(false)
+    expect(server.checks).toBe(2)
+  })
 
   it('restores on admission rejection without polling', async () => {
     server.result = 'rejected'
