@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from database import record_audio
+from database import pipeline_ledger, record_audio
 from database.outbox_firestore import FirestoreEnrichmentOutbox
 from tests.unit.test_record_complete_notes import recording, NOW, POLICY
 from utils.conversations import demand_processing
@@ -110,7 +110,7 @@ def test_reopened_record_defers_until_new_revision_projects_then_runs_once(deliv
     d.paid.assert_called_once()
 
 
-def test_never_cleared_producer_is_parked_at_existing_hold_cap(delivery):
+def test_never_cleared_producer_is_parked_at_existing_hold_cap_and_ledger_records_timeout(delivery):
     d = delivery
     reopen(d)
     assert d.deliver(NOW + 120).outcome == 'deferred'
@@ -121,6 +121,8 @@ def test_never_cleared_producer_is_parked_at_existing_hold_cap(delivery):
     saved = d.ref.get().to_dict()
     assert saved['dormant'] and saved['due_at'] is None
     assert saved['record_notes_producer_timeout_at'] == maximum
+    ledger = pipeline_ledger.ledger_ref(d.f.client, d.f.binding.owner_id, 'capture').get().to_dict()
+    assert ledger['stage'] == 'failed:timeout' and ledger['terminal_reason'] == 'failed:timeout'
     d.paid.assert_not_called()
     assert d.deliver(maximum + 120).outcome == 'stale'
 

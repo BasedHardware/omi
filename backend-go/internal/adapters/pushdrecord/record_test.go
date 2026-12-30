@@ -135,6 +135,7 @@ func TestAbandonLeavesTokenAndTimestamp(t *testing.T) {
 
 func TestFailureStickyAndSealWake(t *testing.T) {
 	bench, store := recordBench(t)
+	store.Config.LedgerTTL = 26 * time.Hour
 	write(t, bench, "users/owner", row{"data_protection_level": "standard"})
 	_, segment := recordIdentity("owner", "capture")
 	jobPath := "batch_pipeline_prod_jobs/" + segment
@@ -159,6 +160,10 @@ func TestFailureStickyAndSealWake(t *testing.T) {
 		}
 	}
 	seal(t, store, UploadFailed)
+	ledger := read(t, bench, "users/owner/pipeline_ledger/capture")
+	if ledger["stage"] != "failed:upload_failed" || ledger["end_at"] != float64(10000) {
+		t.Fatalf("sticky failure ledger: %v", ledger)
+	}
 	current := read(t, bench, conversation)
 	if current[revisionField] != int64(2) || current[closedField] != false || current["record_admitted_at"] != float64(10000) {
 		t.Fatalf("failure/admission parity: %v", current)

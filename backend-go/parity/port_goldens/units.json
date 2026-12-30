@@ -649,7 +649,8 @@
         "backend/routers/sync.py",
         "backend/models/sync_job_status.py",
         "backend/database/capture_end.py",
-        "backend/utils/sync/capture_end.py"
+        "backend/utils/sync/capture_end.py",
+        "backend/database/pipeline_ledger.py"
       ],
       "routes": [
         "POST /v2/sync-capture-end"

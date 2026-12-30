@@ -37,6 +37,7 @@ func captureFixture(t *testing.T) (docstoretest.Bench, string, string) {
 	t.Setenv("RECORD_TOKEN_LEASE_MODE", "serve")
 	t.Setenv("RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT", "100")
 	t.Setenv("SYNC_UPLOAD_WATERMARK_ENABLED", "true")
+	t.Setenv("PIPELINE_LEDGER", "true")
 	return fs, uid, token
 }
 
@@ -49,6 +50,7 @@ func TestCaptureRoutes(t *testing.T) {
 	for path, row := range map[string]map[string]any{
 		"conversations/c":      {"started_at": now, "client_device_id": "ios_abcdef01"},
 		"recording_sessions/s": {"uid": uid, "conversation_id": "c"},
+		"pipeline_ledger/c":    {"stage": "started"},
 	} {
 		if _, e := fs.Raw.Doc("users/"+uid+"/"+path).Set(t.Context(), row); e != nil {
 			t.Fatal(e)

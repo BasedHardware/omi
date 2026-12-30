@@ -303,10 +303,10 @@ def test_first_summary_repair_cannot_bypass_a_stored_hold(monkeypatch):
     full.assert_not_called()
 
 
-def sealed_live_row(*, landed=True):
+def sealed_live_row():
     # The server sealed this live recording at 150; a phone copy just landed
     # (last_content_at 100), which alone would hold notes until 700.
-    current = {
+    return {
         **row(),
         'status': 'completed',
         'record_lane_owner': 'batch_live_v1',
@@ -316,15 +316,16 @@ def sealed_live_row(*, landed=True):
         'sync_live_target': True,
         'updated_at': 'revision-at-admission',
     }
-    if landed:
-        current['record_units_landed_seal_at'] = current['record_sealed_at']
-    return current
 
 
-def run_claim(monkeypatch, current, *, client=None):
+def run_claim(monkeypatch, current, ledger_stages, *, client=None):
+    from database import capture_end as capture_end_db
+
     class Reached(Exception):
         pass
 
+    transitions = [{'stage': stage, 'at': at} for stage, at in ledger_stages]
+    monkeypatch.setattr(capture_end_db, 'load_ledger', Mock(return_value={'transitions': transitions}))
     monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_, **_kwargs: current)
     monkeypatch.setattr(callback, 'repair_fenced', lambda _: False)
     if client is None:
@@ -348,7 +349,7 @@ def run_claim(monkeypatch, current, *, client=None):
 
 def test_sealed_live_record_is_processed_at_claim_once_every_unit_landed(monkeypatch):
     current = sealed_live_row()
-    context, full = run_claim(monkeypatch, current)
+    context, full = run_claim(monkeypatch, current, [('sealed', 150.0), ('transcribed', 180.0)])
     full.assert_called_once()
     assert context['hold_outcome'] == 'end_proof' and 'defer_until' not in context
     assert context['hold_snapshot'] == hold.content_snapshot(current)
@@ -356,7 +357,7 @@ def test_sealed_live_record_is_processed_at_claim_once_every_unit_landed(monkeyp
 
 def test_sealed_live_record_with_a_unit_still_transcribing_keeps_the_quiet_wait(monkeypatch):
     # Revision 1 projected, its sibling unit not yet: the record's projection has not completed.
-    context, full = run_claim(monkeypatch, sealed_live_row(landed=False))
+    context, full = run_claim(monkeypatch, sealed_live_row(), [('sealed', 150.0)])
     full.assert_not_called()
     assert context['hold_outcome'] == 'quiet_wait' and context['defer_until'] == 700
 
@@ -367,14 +368,17 @@ def test_hold_only_resolves_home_title_when_processing_can_proceed(monkeypatch: 
 
     started = datetime(2026, 11, 5, 9, 38, tzinfo=timezone.utc)
     current = {
-        **sealed_live_row(landed=transcribed),
+        **sealed_live_row(),
         'started_at': started,
         'finished_at': started + timedelta(seconds=30),
         'structured': {'title': 'Transcript preview', 'title_provenance': 'server_minimum'},
     }
     zone = Mock(return_value='Asia/Ho_Chi_Minh')
     monkeypatch.setattr(notifications, 'get_cached_user_time_zone', zone)
-    _, deserialize = run_claim(monkeypatch, current)
+    stages = [('sealed', 150.0)]
+    if transcribed:
+        stages.append(('transcribed', 180.0))
+    _, deserialize = run_claim(monkeypatch, current, stages)
     if transcribed:
         zone.assert_called_once_with('u')
         assert deserialize.call_args.args[0]['structured']['title'] == 'Recording · 4:38 PM'
@@ -404,7 +408,7 @@ def test_a_reopen_between_admission_and_the_summary_run_fences_the_run(monkeypat
 
     client = Reopened()
     with pytest.raises(callback.SyncConversationPersistenceFenced):
-        run_claim(monkeypatch, sealed_live_row(), client=client)
+        run_claim(monkeypatch, sealed_live_row(), [('sealed', 150.0), ('transcribed', 180.0)], client=client)
     assert len(client.preconditions) == 1
 
 

@@ -21,6 +21,9 @@ func (b *batch) captureEnd() (apix.Unit, error) {
 		Write: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
 			return b.docs.Fenced(ctx, c, c.Tenant(), fn)
 		}}
+	if enabled("PIPELINE_LEDGER") {
+		store.LedgerClock = clock.System{}
+	}
 	_, err := syncStage()
 	return synchttp.CaptureEndUnit(synchttp.Ports{Store: store, Clock: clock.System{}, CaptureEnd: enabled("SYNC_UPLOAD_WATERMARK_ENABLED")}, err == nil), nil
 }

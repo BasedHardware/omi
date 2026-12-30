@@ -50,12 +50,14 @@ I extracted each Python router decorator with its APIRouter prefix, preserving p
 | POST | `/v2/dream-agent/sweep` | `backend/routers/dream_sweep.py:31` | InternalOIDC |
 | POST | `/v2/internal/app-review-config/submissions` | `backend/routers/app_review_config_sweep.py:53` | SignedToken |
 | POST | `/v2/app-review-config/sweep` | `backend/routers/app_review_config_sweep.py:97` | InternalOIDC |
+| GET | `/v2/pipeline-ledger/census` | `backend/routers/pipeline_ledger.py:76` | InternalOIDC |
+| GET | `/v2/pipeline-ledger/explain/{conversation_id}` | `backend/routers/pipeline_ledger.py:100` | InternalOIDC |
 | POST | `/v2/summary-auto-retry/sweep` | `backend/routers/summary_auto_retry.py:13` | InternalOIDC |
 | GET | `/v2/desktop/prompts` | `backend/routers/desktop_prompts.py:80` | FirebaseUser |
 
 ## D5 admin and legal-hold boundary
 
-The shell owns Firebase and service identity verification through `apix.Authenticator`. Composition must supply a verified tenant, support invoker identity in RateKey, or verified OIDC scope (`tasks`). A request header cannot assign a scope. The dedicated Admin authenticator checks the exact header family in constant time and derives the actor hash. Neither admin nor support impersonates a Firebase tenant. Receipt verification uses a separate constant-time token comparison and a 10-per-minute IP budget (`backend/routers/app_review_config_sweep.py:53`). Absent secrets fail closed.
+The shell owns Firebase and service identity verification through `apix.Authenticator`. Composition must supply a verified tenant, support invoker identity in RateKey, or verified OIDC scope (`tasks` versus `census`). A request header cannot assign a scope. Census uses its own audience and service account (`backend/routers/pipeline_ledger.py:40`). The dedicated Admin authenticator checks the exact header family in constant time and derives the actor hash. Neither admin nor support impersonates a Firebase tenant. Receipt verification uses a separate constant-time token comparison and a 10-per-minute IP budget (`backend/routers/app_review_config_sweep.py:53`). Absent secrets fail closed.
 
 Support context follows `backend/utils/support_api_auth.py:111`. Actor, ticket and reason are claims recorded alongside the verified caller. Before access, persist an intent with a digest and content-free attributes in `support_actions`, following `backend/database/support_actions.py:100`. Only a consented conversation lookup may return the bounded transcript projection (`backend/routers/support_ops.py:299`). Apply defaults to false. Applied release, credit changes, export and cancellation require approval. Export also needs a note in preview. Bulk cancellation requires the reviewed count.
 

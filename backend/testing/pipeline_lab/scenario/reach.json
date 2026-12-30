@@ -77,6 +77,7 @@
   "backend/database/memory_change_head.py",
   "backend/database/notes_identity.py",
   "backend/database/people_stats_cache.py",
+  "backend/database/pipeline_ledger.py",
   "backend/database/plane_leak_probe.py",
   "backend/database/privacy_check_metrics.py",
   "backend/database/processing_backlog.py",

@@ -13,6 +13,7 @@ from prometheus_client import REGISTRY
 
 from config.batch_pipeline import silence_read_skip_enabled
 from config.policy import ProjectionPolicy
+from database import pipeline_ledger
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionStore
 from database.batch_pipeline_projection_protocol import ProjectionReplay
@@ -382,6 +383,7 @@ def test_silent_completion_keeps_zero_usage_observers_and_replay_generation(lane
         settlements.append((generation, now))
 
     monkeypatch.setattr(allowance_batch, 'observe_billed_batch', settled)
+    monkeypatch.setattr(pipeline_ledger, 'advance', lambda *args, **kwargs: transcriptions.append((args, kwargs)))
     assign(lane, 'a')
     assert complete(lane) is None
     assert not settlements and not transcriptions
@@ -390,6 +392,10 @@ def test_silent_completion_keeps_zero_usage_observers_and_replay_generation(lane
     assert result['outcome'] == 'expected_silence'
     stamp = datetime.fromtimestamp(10000, timezone.utc)
     assert settlements == [(stamp, 10000)]
+    args, kwargs = transcriptions.pop()
+    assert args == (lane.binding.owner_id, 'capture', pipeline_ledger.TRANSCRIBED)
+    assert kwargs['speech_seconds'] == 0 and kwargs['has_speech'] is False
+    assert kwargs['now'] == 10000 and kwargs['firestore_client'] is lane.client
     before = deepcopy(lane.client.rows)
     assert lane.store.complete('b', lane.binding, 11000, None, policy=lane.policy) == result
     assert settlements == [(stamp, 10000), (stamp, 11000)]

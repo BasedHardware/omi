@@ -1024,6 +1024,7 @@ AUDIT_STOCKS = (
     'speaker_outbox:open',
     'enrichment_outbox:pending',
     'cap_hold:held',
+    'pipeline_ledger:capturing',
     'batch:committed_hidden',
     'batch:deep_backlog',
     'batch:allowance_held',
@@ -1068,6 +1069,7 @@ def test_every_stock_the_audit_named_is_registered_with_a_clock(key):
         'enrichment_outbox',
         'speaker_outbox',
         'cap_holds',
+        'pipeline_ledger',
     }
 
 
@@ -1326,9 +1328,9 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     }
     count_requests = len(ENTRIES) - len(partition_counts_by_key) + sum(partition_counts_by_key.values())
     # The once-per-hour exact pass; the other five passes skip both hourly stocks' ranges.
-    assert count_requests == 77
+    assert count_requests == 81
     hourly_ranges = sum(partition_counts_by_key[key] for key in batch_census_export.HOURLY_COUNT_STOCKS)
-    assert count_requests - hourly_ranges == 61
+    assert count_requests - hourly_ranges == 65
 
     def stock_bound_seconds(entry):
         partition_count = partition_counts_by_key.get(entry.key)
@@ -1350,13 +1352,13 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     schedule_bound = (
         worker_seconds / sweep.SNAPSHOT_CONCURRENCY + (1 - 1 / sweep.SNAPSHOT_CONCURRENCY) * max_stock_seconds
     )
-    assert worker_seconds == 6_370
+    assert worker_seconds == 6_850
     assert partitioned_stock_bound == 170
-    assert schedule_bound == pytest.approx(1_253.3333333333)
+    assert schedule_bound == pytest.approx(1_333.3333333333)
     assert sweep.SNAPSHOT_CONCURRENCY == 6
     assert sweep.CONCURRENCY == 4  # hourly age reads retain their existing worker limit
     assert schedule_bound < endpoint_timeout
-    assert endpoint_timeout - schedule_bound == pytest.approx(246.6666666667)
+    assert endpoint_timeout - schedule_bound == pytest.approx(166.6666666667)
     assert int(census['attempt_deadline'][:-1]) - endpoint_timeout == 300
     assert schedule_bound < int(census['attempt_deadline'][:-1])
 
@@ -1462,6 +1464,9 @@ def test_hourly_census_uses_only_verified_waiting_clocks():
     assert WAITING_CLOCKS['batch:ready_parked'] == 'enqueued_at'
     assert WAITING_CLOCKS['batch:result_ready'] == 'enqueued_at'
     assert WAITING_CLOCKS['batch_projection:ready'] == 'committed_at'
+    assert {key for key in WAITING_CLOCKS if key.startswith('pipeline_ledger:')} == {
+        entry.key for entry in ENTRIES if entry.machine == 'pipeline_ledger'
+    }
     assert not {key for key in WAITING_CLOCKS if key.startswith(('cap_hold:', 'memory_outbox:', 'enrichment_outbox:'))}
     assert set(WAITING_CLOCKS).isdisjoint(
         {
@@ -1481,6 +1486,7 @@ def test_hourly_range_counts_stock_predicates_and_clock_types():
     now = 1_800_000_000.0
     for key, clock, timestamp in [
         ('batch:allowance_refused', 'enqueued_at', False),
+        ('pipeline_ledger:sealed', 'admitted_at', False),
         ('privacy_late_erasure:account_deleted', 'changed_at', True),
     ]:
         entry = BY_KEY[key]

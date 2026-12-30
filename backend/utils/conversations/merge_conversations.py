@@ -1648,5 +1648,5 @@ def _handle_merge_failure(
 def delete_merged_source(uid: str, conversation_id: str, target_id: str, *, merge_claim=None) -> None:
     """Replay the existing idempotent derived/source retraction for a sealed merge."""
     _delete_conversation_and_related_data(uid, conversation_id, merged_into=target_id, merge_claim=merge_claim)
-    # Merge-source retirement also cleans the recording facts (permitted under legal hold).
-    conversations_db.delete_recording_facts(uid, conversation_id, enforce_legal_hold=False)
+    # Merge-source retirement also cleans the sibling ledger row (permitted under legal hold).
+    conversations_db.delete_pipeline_ledger_row(uid, conversation_id, enforce_legal_hold=False)

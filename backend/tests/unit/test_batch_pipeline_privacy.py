@@ -214,7 +214,7 @@ def test_completion_ttl_targets_the_production_database(monkeypatch):
 
 def test_completion_ttl_manifest_is_stage_bounded_and_has_no_privacy_authorities():
     resources = ttl_resources('demo-synthetic', 'synthetic-db')
-    assert len(resources) == len(set(resources)) == 18
+    assert len(resources) == len(set(resources)) == 19
     assert all(resource.endswith('/fields/expires_at') for resource in resources)
     assert {resource.split('/collectionGroups/')[1].split('/')[0] for resource in resources} == {
         f'batch_pipeline_{stage}_{table}'
@@ -230,7 +230,7 @@ def test_completion_ttl_manifest_is_stage_bounded_and_has_no_privacy_authorities
             'shadow_lid_probes',
             'shadow_lid_spend',
         )
-    }
+    } | {'pipeline_ledger'}
     with pytest.raises(ValueError):
         ttl_resources('foreign/path')
 
@@ -331,7 +331,7 @@ def test_from_segments_ttl_policy_is_separately_reviewable_and_defaults_do_not_e
     assert ttl_resources('demo-synthetic', policy_path=policy) == [
         'projects/demo-synthetic/databases/(default)/collectionGroups/from_segments_chunks/fields/expires_at'
     ]
-    assert len(ttl_resources('demo-synthetic')) == 18
+    assert len(ttl_resources('demo-synthetic')) == 19
 
 
 def test_account_operation_ttl_targets_only_replay_receipts():

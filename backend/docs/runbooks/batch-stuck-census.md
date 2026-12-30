@@ -62,7 +62,7 @@ email or conversation id is read or exported.
   are the reading and `-1` is honest.
 - **Production only, one collection per stock.** Every stage-scoped stock reads
   its production collection (`batch_pipeline_prod_*`, `memory_outbox`,
-  `sync_reprocess_outbox`, `stt_cap_holds`,
+  `sync_reprocess_outbox`, `stt_cap_holds`, `pipeline_ledger`,
   `batch_privacy_late_sweeps`). Dev-stage
   collections are excluded from production totals, so each registered
   `(machine, state)` costs exactly one count aggregation and at most one
@@ -98,6 +98,7 @@ drain windows and hold review dates are defined in `backend/config/queue_flow.py
 | `enrichment_outbox` | `pending`, `parked`, `sync_hold` (`sync_reprocess_outbox`) |
 | `speaker_outbox` | `open`, `terminal_pending` (`batch_pipeline_prod_speaker_final_pass_outbox`, count + `-1`) |
 | `cap_hold` | over-cap holds: `held`, `staging`, `sealing`, `retained`, `batch_admitted` (`stt_cap_holds`) |
+| `pipeline_ledger` | live admission and later stages: `capturing`, `sealed`, `transcribed`, `noted` |
 
 `batch:ready` counts every row in the state, including parked holds, because a
 single Firestore query cannot exclude a field and still order by the acceptance
@@ -157,6 +158,7 @@ across scraped instances. An observation older than 75 minutes is stale.
 | Batch jobs, ready splits, allowance refusals, deep backlog and nonterminal recovery | `enqueued_at` records reservation for record-pending work and admission for compute jobs. Promotion of a recording reservation starts a new compute obligation. After admission, time spent in earlier stages contributes to each stock's age, including `result_ready`. |
 | Pending, persisted, ready or quarantined projection slots, including the committed-hidden view | `committed_at` on the original ordered result slot, preserved by re-drives. |
 | Open provider outbox | `created_at` of the current open obligation, preserved on coalescing, lease and retry. |
+| Pipeline ledger in capturing, sealed, transcribed or noted | First `admitted_at` of the item, including its lifetime before a later revision reopens it. |
 | Account-deletion late erasure | Server-stamped `changed_at` on the original privacy event. |
 
 All six physical cap-hold states omit age buckets because the rows mix free
@@ -344,7 +346,7 @@ alert or dashboard to production.
    through `backend/database/batch_pipeline_indexes.py`). The exporter's count
    queries need no composite; each oldest-age query needs the
    `(state, clock)` composite for its stock, and `stt_cap_holds` /
-   `memory_outbox` need their collection-group twins.
+   `pipeline_ledger` / `memory_outbox` need their collection-group twins.
 2. Apply the scheduler jobs `batch-stock-census` (every ten minutes) and
    `batch-stock-census-ages` (hourly) after the reviewed indexes and backend-sync
    revision are serving. Select the planned hourly job explicitly with

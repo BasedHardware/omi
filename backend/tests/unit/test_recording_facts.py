@@ -29,7 +29,7 @@ def test_facts_are_content_free_immutable_siblings(monkeypatch):
 
 
 def test_sibling_delete_pages_and_preserves_other_spans_and_owners():
-    db = StrictFirestore({})
+    db = StrictFirestore({('users', 'a', 'pipeline_ledger', 'target'): {'state': 'open'}})
     for i in range(101):
         db.rows['users', 'a', 'recording_facts', str(i)] = {'conversation_id': 'target'}
     survivors = {
@@ -59,11 +59,11 @@ def test_sibling_delete_enforces_legal_hold_for_user_delete_but_permits_merge():
     db = StrictFirestore(dict(held))
     with pytest.raises(legal_holds.LegalHoldActive):
         recording_facts.delete_for_conversation('a', 'target', firestore_client=db)
-    assert db.rows == held
+    assert ('users', 'a', 'pipeline_ledger', 'target') in db.rows
+    assert ('users', 'a', 'recording_facts', 'f1') in db.rows
 
     recording_facts.delete_for_conversation('a', 'target', firestore_client=db, enforce_legal_hold=False)
-    # Merge cleanup owns recording facts only. Leave retired ledger data untouched.
-    assert ('users', 'a', 'pipeline_ledger', 'target') in db.rows
+    assert ('users', 'a', 'pipeline_ledger', 'target') not in db.rows
     assert ('users', 'a', 'recording_facts', 'f1') not in db.rows
 
 

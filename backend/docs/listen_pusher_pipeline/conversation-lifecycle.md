@@ -1265,3 +1265,17 @@ Stop producers first on rollback, then the drain.
 Start the workerd reader before enabling producers. Reads, DSAR exports and gated erasure
 cover `session-held/owners/{owner_hash}/{chunk_key}/audio` even with the shadow off.
 This release creates no held copies. Keep it as the rollback image before enabling a future writer.
+
+### Recording reads and owner retry
+
+Deployments pin `GO_RECORDING_STATE_READS` and `GO_OWNER_RETRY` to `false`. Both default on
+in code. With reads enabled, Activity and Home use the published `go_recording_state` on
+the conversation. Failed recordings stay in Activity and are excluded from Home.
+Turning reads off restores the existing projections. The pipeline ledger continues to
+receive writes in both modes, including summary and discard receipts.
+
+Workerd mounts the authenticated `POST /internal/batch/session-retry` route only when
+owner retry is enabled and manual migrations 028 and 029 are installed. A missing 029
+does not block a dark install. Repeating a pending request does not spend another retry.
+Each recording permits two retries, subject to the shared rolling 24-hour audio budget
+`GO_OWNER_RETRY_DAILY_HOURS` (default 1). Disable owner retry to stop new requests.

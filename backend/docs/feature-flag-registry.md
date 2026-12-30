@@ -861,6 +861,7 @@ and an explicit empty literal renders as `''`.
 | `PAYMENT_RECOVERY_NOTIFICATION_ENABLED` | Default on; immediate push after a verified failed subscription renewal; off skips notification scheduling and Stripe invoice retrieval without changing subscription persistence or the in-app payment-issue recovery flow | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `PHASE_SHADOW_ENABLED` | Default on; read-only conversation and episode phase disagreement and age telemetry | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `PINNED_SPEAKER_PRIOR_ENABLED` | Turn near-misses on pinned people into suggestions and record voice candidates for the suggestion card (never loosens auto-labels) | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
+| `PIPELINE_LEDGER` | Default on; write-only fail-open in-flight capture ledger with stage deadlines and a bounded transition history | backend | env | open | — | — | — | — | keep | keep | — | pipeline-refactor |
 | `PLAYBACK_GCS_DERIVED_LIST_SKIP_ENABLED` | Default on. Skip initial derived GCS discovery with verified primary inventory | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `PLAYBACK_GCS_LIST_REUSE_ENABLED` | Default on. Reuse completed GCS discovery within one playback build | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `PLAYBACK_MANIFEST_RECOVERY_ENABLED` | Default on; next-access recovery for merge_failed playback markers after 15 minutes, deduped by marker generation | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
@@ -2073,6 +2074,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `PAYMENT_RECOVERY_NOTIFICATION_ENABLED` — Default on; immediate push after a verified failed subscription renewal; off skips notification scheduling and Stripe invoice retrieval without changing subscription persistence or the in-app payment-issue recovery flow (fail: open)
 - `PHASE_SHADOW_ENABLED` — Default on; read-only conversation and episode phase disagreement and age telemetry (fail: open)
 - `PINNED_SPEAKER_PRIOR_ENABLED` — Turn near-misses on pinned people into suggestions and record voice candidates for the suggestion card (never loosens auto-labels) (fail: open)
+- `PIPELINE_LEDGER` — Default on; write-only fail-open in-flight capture ledger with stage deadlines and a bounded transition history (fail: open)
 - `PLAYBACK_GCS_DERIVED_LIST_SKIP_ENABLED` — Default on. Skip initial derived GCS discovery with verified primary inventory (fail: open)
 - `PLAYBACK_GCS_LIST_REUSE_ENABLED` — Default on. Reuse completed GCS discovery within one playback build (fail: open)
 - `PLAYBACK_MANIFEST_RECOVERY_ENABLED` — Default on; next-access recovery for merge_failed playback markers after 15 minutes, deduped by marker generation (fail: open)

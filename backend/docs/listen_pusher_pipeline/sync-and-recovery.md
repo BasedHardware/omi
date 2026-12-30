@@ -893,14 +893,16 @@ result is `clock_unknown`. Any other result, a read failure included, leaves the
 **Server seal proof.** A batch-owned live record (`record_lane_owner == 'batch_live_v1'`) needs no phone marker: its seal is the proof.
 Admission skips the wait (outcome `end_proof`, proof result `sealed`) when the completed row's record barrier is closed
 (`record_audio_closed`, not partial, no open or failed upload), its record text is projected (`record_projection_revision`), and the
-capture's `record_units_landed_seal_at` matches `record_sealed_at`. A reseal invalidates an older stamp. The seal
+capture's `pipeline_ledger` document holds a `transcribed` transition (written only when the record's whole projection completes) at or
+after `record_sealed_at`. A resealed record therefore keeps the quiet wait, and a missing or unreadable ledger is "not proven". The seal
 proves only the first notes: once the row has notes (`summary_output_present`, `summary_completed_at` or a hold `full_snapshot`), a later
 copy keeps the quiet wait and gets at most the one automatic late run. The first-summary claim's `updated_at` precondition fences any row
 write between admission and the run. Complete-record notes scheduling in projection runs only after every unit is ready and applies the same
 barrier for the job carrying the row's current upload revision, counting `sealed` after commit. It shares the
 `SYNC_UPLOAD_WATERMARK_ENABLED` kill switch and adds no write. [Change note](changes/2026-11-16-sealed-live-record-end-proof.md).
 
-**Sealed record first notes without deadline or held units.** With eager record notes off, the record's whole completion stamps the current seal first, then moves the row's existing open notes obligation to due now and wakes it. When a unit is held for recovery
+**Sealed record first notes without deadline or held units.** With eager record notes off, the record's whole completion writes the ledger's
+`transcribed` first, then moves the row's existing open notes obligation to due now and wakes it. When a unit is held for recovery
 (quarantined) and every other unit is projected, `hold_for_quarantine` stamps the seal it saw as
 `sync_processing_hold.units_settled_seal_at` (only on a row that already has a hold state) and wakes the obligation the same way;
 `seal_proof` returns `units_held` (proof result `sealed_held`) while that stamp equals `record_sealed_at`. Both require the row barrier

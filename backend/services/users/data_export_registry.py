@@ -412,6 +412,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'memory_state': _INTERNAL,
     'mobile_chunk_diagnostics': _INTERNAL,
     'people_meta': _INTERNAL,
+    'pipeline_ledger': _INTERNAL,
     'port_mutations': _RECEIPT,
     'proactivity_budget_days': _INTERNAL,
     'processing_attention_items': _OUTBOX,

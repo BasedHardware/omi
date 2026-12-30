@@ -401,6 +401,13 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         )
         for name, field in (('parked', 'age_gate_parked'), ('sync_hold', 'sync_hold'))
     ),
+    # Live admission and the later ledger stages, collection-group scoped.
+    FirestoreIndexRequirement(
+        'pipeline_ledger_group_stage_admitted_at',
+        'pipeline_ledger',
+        'COLLECTION_GROUP',
+        (_asc('stage'), _asc('admitted_at'), _asc('__name__')),
+    ),
     # Allowance-held and exhausted-allowance retry staging-input age streams.
     *(
         FirestoreIndexRequirement(

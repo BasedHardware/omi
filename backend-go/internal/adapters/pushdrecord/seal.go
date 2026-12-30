@@ -103,6 +103,7 @@ func (s Store) Seal(ctx context.Context, uid, cid string) (SealOutcome, Projecti
 		return Sealed, Projection{}, err
 	}
 	if observation != nil {
+		s.observeLedger(ctx, *observation)
 		if s.Config.ObserveSeal != nil {
 			s.Config.ObserveSeal(ctx, *observation)
 		}

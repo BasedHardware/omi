@@ -224,6 +224,7 @@ def _pending_native_finish(owner, monkeypatch, unit_count, *, receipt_id, outcom
 
     namespace = f'batch_pipeline_test_{uuid4().hex}'
     projector = completion.ProjectionStore(FirestoreStore(namespace, firestore_client=client))
+    monkeypatch.setattr(projector, '_observe_transcription', Mock())
     monkeypatch.setattr(projector, '_settle_allowance', Mock())
     content, first = record_identity(uid, source.id)
     ids = (first, *(f'{first}-{unit}' for unit in range(1, unit_count)))

@@ -271,10 +271,10 @@ def test_delete_conversation_leaves_its_group_first(monkeypatch):
     owner = fake_db.collection.return_value.document.return_value
     owner.get.return_value.to_dict.return_value = {}
     fake_ref.get.return_value.to_dict.return_value = {'id': 'desktop'}
-    captures, overlays = MagicMock(), MagicMock()
+    captures, overlays, ledger = MagicMock(), MagicMock(), MagicMock()
     captures.document.return_value = fake_ref
     overlays.document.return_value = overlay_ref
-    refs = {'conversations': captures, 'transcript_corrections': overlays}
+    refs = {'conversations': captures, 'transcript_corrections': overlays, 'pipeline_ledger': ledger}
     owner.collection.side_effect = lambda name: refs.get(name, MagicMock())
     monkeypatch.setattr(conversations_db, 'db', fake_db)
     monkeypatch.setattr(conversations_db, '_delete_conversation_search_index', lambda *a: None)
@@ -285,7 +285,8 @@ def test_delete_conversation_leaves_its_group_first(monkeypatch):
 
     transaction.delete.side_effect = delete_after_group_exit
     conversations_db.delete_conversation(UID, 'desktop')
-    assert transaction.delete.call_args_list == [call(fake_ref)]
+    ledger.document.assert_called_once_with('desktop')
+    assert transaction.delete.call_args_list == [call(fake_ref), call(ledger.document.return_value)]
     overlay_ref.delete.assert_called_once()
 
 

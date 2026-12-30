@@ -353,7 +353,7 @@ def _call(
     capture=None,
     replay=False,
     limit=65536,
-):
+) -> dict[str, Any] | None:
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
     if not secret and method == 'POST' and path in (AUDIO_CLAIM_PATH, AUDIO_PATH, AUDIO_SAVED_PATH, AUDIO_OWNED_PATH):

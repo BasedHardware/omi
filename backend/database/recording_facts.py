@@ -34,17 +34,6 @@ def emit_for_owner(transaction, user, cid: str, state: str, *, origin_id: str = 
     )
 
 
-def summary_stages(receipt):
-    """Only committed summaries and relevance discards prove a terminal state."""
-    if not receipt:
-        return ()
-    if receipt.get('present') and receipt.get('reason') in {'summary', 'accept_unknown'}:
-        return ('done',)
-    if receipt.get('reason') == 'discarded' and not receipt.get('present'):
-        return ('noise',)
-    return ()
-
-
 def summary(transaction, user, cid, stages) -> None:
     if 'done' in stages:
         emit_for_owner(transaction, user, cid, 'visible')
@@ -88,6 +77,7 @@ def delete_for_conversation(
 
     client = firestore_client if firestore_client is not None else get_firestore_client()
     owner = client.collection('users').document(uid)
+    ledger = owner.collection('pipeline_ledger').document(conversation_id)
     facts = owner.collection('recording_facts')
     query = facts.where(filter=FieldFilter('conversation_id', '==', conversation_id)).select([]).limit(100)
 
@@ -102,6 +92,7 @@ def delete_for_conversation(
         for snapshot in page:
             transaction.delete(snapshot.reference)
         if len(page) < 100:
+            transaction.delete(ledger)
             return True
         return False
 

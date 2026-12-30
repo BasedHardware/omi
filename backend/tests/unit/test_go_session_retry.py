@@ -43,3 +43,15 @@ def test_try_again_before_summary_gates(monkeypatch, outcome, status):
         response = conversations.Conversation.model_validate(tap()).model_dump(mode='json')
         assert response['id'] == 'c' and response['home_step'] == 'transcribing'
         assert response['status'] == 'processing' and response['structured']['title'] == 'Transcribing…'
+
+
+def test_retry_disabled_preserves_summary_gate(monkeypatch):
+    monkeypatch.setenv('GO_OWNER_RETRY', 'false')
+    row = {'id': 'c', 'go_recording_state': 'failed', 'go_recording_session': 's'}
+    monkeypatch.setattr(conversations, '_get_valid_conversation_by_id', lambda *_: row)
+    monkeypatch.setattr(conversations, 'python_owns_finalization', lambda *_: False)
+    monkeypatch.setattr(go_session, '_call', lambda *_a, **_kw: pytest.fail('retry was sent'))
+    with pytest.raises(HTTPException) as exc:
+        conversations.reprocess_conversation(conversation_id='c', uid='owner', rate_limit_expiry=None)
+    assert exc.value.status_code == 409
+    assert exc.value.detail == 'Conversation finalization is in progress'

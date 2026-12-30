@@ -130,6 +130,7 @@ EMULATOR_PROOF_PATHS = (
     "backend/tests/integration/test_repair_live_archive_firestore.py",
     "backend/tests/integration/test_partial_pull_conformance.py",
     "backend/tests/integration/test_pending_deletion_conformance.py",
+    "backend/tests/integration/test_pipeline_ledger_firestore.py",
     "backend/tests/integration/test_pull_batch_parity.py",
     "backend/tests/integration/test_recovery_admission_conformance.py",
     "backend/tests/integration/test_recovery_custody_conformance.py",

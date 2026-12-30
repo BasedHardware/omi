@@ -110,7 +110,7 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		store.Close()
 		return errors.New("could not verify PostgreSQL queue schema; check connectivity and migration state")
 	}
-	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, registry)
+	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger, registry)
 	if err != nil {
 		endStartup()
 		store.Close()

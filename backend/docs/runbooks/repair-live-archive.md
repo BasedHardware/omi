@@ -3,7 +3,8 @@
 Release runs this once from the repository root with Bash, jq and gcloud.
 Record a Firestore read budget first. Confirm the reviewed image, quiet readers,
 finalizer and ordinary v3 sweep are serving. Verify the existing TTL is ACTIVE
-before any write. If missing, stop and contact Release. Keep TTL active for existing rollback payloads.
+before any write. If missing, use the existing `enable-pipeline-ledger-ttl`
+release mode in `.github/workflows/gcp_backend.yml` and verify again.
 
 ```bash
 gcloud firestore fields ttls list --project=based-hardware --database=omi-uc1 \

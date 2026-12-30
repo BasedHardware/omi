@@ -377,6 +377,8 @@ async def test_reconcile_route_uses_real_processing_persistence_outcome(processi
     if outcome == 'nested_other':
         coll.document('deleted-primary').set({'deleted': True, 'sync_content_revision': 1})
     if outcome.startswith('nested_'):
+        # This test exercises persistence and notes settlement without ledger fanout.
+        monkeypatch.setattr(db.pipeline_ledger, 'record_summary', lambda *a, **kw: None)
         monkeypatch.setattr(db, 'invalidate_people_stats_cache', lambda *_: None)
     monkeypatch.setattr(v3, 'backoff_state', lambda *_: (None, None))
     monkeypatch.setattr(v3, 'load', lambda _uid, *, lease_token, **kwargs: ({}, {}, []))

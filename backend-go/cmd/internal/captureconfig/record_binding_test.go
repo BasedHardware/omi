@@ -3,6 +3,7 @@ package captureconfig
 import (
 	"maps"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 )
@@ -26,7 +27,7 @@ func TestRecordSettingsFollowPythonsEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.config.RefusedStamp || !s.config.NativeWake || s.config.Stage != "prod" ||
+	if !s.config.RefusedStamp || !s.config.NativeWake || s.config.LedgerTTL != 26*time.Hour || s.config.Stage != "prod" ||
 		s.pod != "prod-omi-pushd-0" || s.config.RecoveryPolicy != nil {
 		t.Fatalf("defaults = %+v", s)
 	}
@@ -38,6 +39,9 @@ func TestRecordSettingsFollowPythonsEnvironment(t *testing.T) {
 		{"stamp set empty is off", map[string]string{"RECORD_SEAL_REFUSED_STAMP_ENABLED": ""}, func(s RecordSettings) bool { return !s.config.RefusedStamp }},
 		{"stamp other word is off", map[string]string{"RECORD_SEAL_REFUSED_STAMP_ENABLED": "on"}, func(s RecordSettings) bool { return !s.config.RefusedStamp }},
 		{"wake killed", map[string]string{"PUSHER_RECORD_SEAL_WAKE_ENABLED": "off"}, func(s RecordSettings) bool { return !s.config.NativeWake }},
+		{"ledger off", map[string]string{"PIPELINE_LEDGER": "false"}, func(s RecordSettings) bool { return s.config.LedgerTTL == 0 }},
+		{"ledger floor", map[string]string{"PIPELINE_LEDGER_TERMINAL_TTL_SECONDS": "60"}, func(s RecordSettings) bool { return s.config.LedgerTTL == 26*time.Hour }},
+		{"ledger ceiling", map[string]string{"PIPELINE_LEDGER_TERMINAL_TTL_SECONDS": "9999999"}, func(s RecordSettings) bool { return s.config.LedgerTTL == 7*24*time.Hour }},
 		{"lease names", map[string]string{
 			"RECORD_TOKEN_LEASE_MODE": "serve", "RECORD_TOKEN_LEASE_SECONDS": "1800",
 			"RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT": "5", "RECORD_TOKEN_LEASE_MODE_SERVE_UID_SHA256S": "ab",

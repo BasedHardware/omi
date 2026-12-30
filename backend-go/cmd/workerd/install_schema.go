@@ -90,6 +90,10 @@ func (l ledger) reconcile(ctx context.Context, tx pgx.Tx, apply bool) (bool, err
 		if err == nil && got == checksum {
 			continue
 		}
+		// Retry is optional. Only the manual migrator installs its budget.
+		if name == "029_owner_retry.sql" && errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
 		if !errors.Is(err, pgx.ErrNoRows) || manualOnly(name) || !additiveSQL(string(raw)) {
 			return false, fmt.Errorf("manual migration required: %s", name)
 		}

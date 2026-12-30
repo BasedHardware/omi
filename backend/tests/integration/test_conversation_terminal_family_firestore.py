@@ -67,6 +67,7 @@ def test_legacy_background_notes_commit_native_visibility(monkeypatch, overview)
         )
     target.set(derived)
     monkeypatch.setattr(db, 'db', client)
+    monkeypatch.setattr(db.pipeline_ledger, 'record_summary', lambda *args, **kwargs: None)
     monkeypatch.setattr(db.terminal_settled, 'serving', lambda uid: False)
     try:
         assert lifecycle.persist_processed_conversation(

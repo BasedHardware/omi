@@ -883,6 +883,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
     owner = uuid.uuid4().hex
     cache: dict[str, FirstSummaryPolicy] = {}
     stamps: list[tuple[str, str]] = []
+    expired_sources = []
+    claim_owner = []
 
     tail_decision = None
     late_skip: list[str | None] = [None]  # The final attempt's answer.
@@ -893,6 +895,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         tail_decision = None
         late_skip[0], before[0] = None, old
         stamps.clear()
+        expired_sources.clear()
+        claim_owner.clear()
         if old is None or old.get('dormant') or old['task_token'] != task_token:
             return old, ('stale', None)
         if old.get('lease_until', 0) > current or batch_notes_reserved(old):
@@ -918,6 +922,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         if record_notes_eager_enabled() and row.get('record_notes_producers'):
             status, blocked = record_notes_hold.admit(row, get_firestore_client(), now=current)
             if status == 'stale':
+                expired_sources.extend(blocked)
+                claim_owner.append(row['uid'])
                 return row, ('stale', None)
             if status == 'deferred':
                 return row, ('deferred', row)
@@ -941,6 +947,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
     record_summary_stamps(stamps)
     late_words.record_skipped(late_skip[0])
     tail_refresh.record(tail_decision)
+    if expired_sources:
+        record_notes_hold.record_timeout(get_firestore_client(), claim_owner[0], expired_sources, now=current)
     if status in {'deferred', 'busy'}:
         record_queue_rows('enrichment_outbox', 'noop')
     if status == 'parked':

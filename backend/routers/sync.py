@@ -84,7 +84,7 @@ from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
 from utils.sync import capture_end, pre_connection_gate, upload_retry_mark as retry_mark
 from database import capture_end as capture_end_db
-from database import archive_links, mobile_batch_guard, record_wal_handoff
+from database import archive_links, mobile_batch_guard, pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
 from database import users as users_db
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -507,7 +507,17 @@ async def check_sync_retry(
 
 
 def _store_capture_end(uid: str, recording_session_id: str, marker: dict) -> str:
-    outcome, _ = capture_end_db.store(uid, recording_session_id, marker)
+    outcome, conversation_id = capture_end_db.store(uid, recording_session_id, marker)
+    if outcome == 'stored' and conversation_id:
+        # Fail-open measurement: the marker is already durable on the session.
+        pipeline_ledger.record_end(
+            uid,
+            conversation_id,
+            end_type=marker['end_type'],
+            end_at=marker['end_at'],
+            end_observed_at=marker['end_observed_at'],
+            last_speech_at=marker['last_speech_at'],
+        )
     return outcome
 
 

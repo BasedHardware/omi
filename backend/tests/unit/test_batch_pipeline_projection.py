@@ -1199,6 +1199,70 @@ def _ledger_completion_store(client=None):
     return store
 
 
+def _recording_binding():
+    return ProjectionBinding(
+        'synthetic-owner', 'job', 'content', ('segment',), target_conversation_id='capture', record_origin=True
+    )
+
+
+def test_first_completion_writes_transcribed_on_the_completion_clock(monkeypatch):
+    from database import pipeline_ledger
+
+    writes = []
+    monkeypatch.setattr(pipeline_ledger, 'advance', lambda *args, **kwargs: writes.append((args, kwargs)) or True)
+    client = Mock()
+    store = _ledger_completion_store(client)
+    store.run = lambda operation, policy=None: ({'outcome': 'success'}, True, 4.5)
+    accounting = {'seconds': 4.5, 'source_deleted': False}
+
+    assert store.complete('segment', _recording_binding(), 1234.5, accounting)['outcome'] == 'success'
+
+    ((args, kwargs),) = writes
+    assert args == ('synthetic-owner', 'capture', pipeline_ledger.TRANSCRIBED)
+    assert kwargs['now'] == 1234.5  # the completion clock, not the ledger-write time
+    assert kwargs['speech_seconds'] == 4.5 and kwargs['has_speech'] is True
+    assert kwargs['speech_basis'] == 'transcript'
+    assert kwargs['firestore_client'] is client
+
+
+def test_replayed_completion_does_not_write_a_second_transcription(monkeypatch):
+    from database import pipeline_ledger
+
+    writes = []
+    monkeypatch.setattr(pipeline_ledger, 'advance', lambda *args, **kwargs: writes.append(args) or True)
+    store = _ledger_completion_store()
+    store.run = lambda operation, policy=None: ({'outcome': 'success'}, False, 4.5)
+
+    assert store.complete('segment', _recording_binding(), 2.0, {'seconds': 4.5})['outcome'] == 'success'
+    assert not writes
+
+
+@pytest.mark.parametrize(
+    'accounting,result',
+    [({'seconds': 4.5, 'source_deleted': True}, {}), ({'seconds': 0.0}, {'reason_code': 'source_deleted'})],
+)
+def test_source_deletion_keeps_its_erasure_fence(monkeypatch, accounting, result):
+    from database import pipeline_ledger
+
+    writes = []
+    monkeypatch.setattr(pipeline_ledger, 'advance', lambda *args, **kwargs: writes.append(args) or True)
+    store = _ledger_completion_store()
+    store.run = lambda operation, policy=None: (result or {'outcome': 'success'}, True, 0.0)
+
+    store.complete('segment', _recording_binding(), 2.0, accounting)
+    assert not writes
+
+
+def test_transcription_writer_is_fail_open_and_needs_a_capture_identity(monkeypatch):
+    from database import pipeline_ledger
+
+    store = _ledger_completion_store()
+    binding = replace(_recording_binding(), target_conversation_id=None)
+    store._observe_transcription(binding, 2.0, {'seconds': 4.5}, {'outcome': 'success'})
+    monkeypatch.setattr(pipeline_ledger, 'advance', Mock(side_effect=RuntimeError('synthetic outage')))
+    store._observe_transcription(_recording_binding(), 2.0, {'seconds': 4.5}, {'outcome': 'success'})
+
+
 def native_finish_completion(
     monkeypatch,
     db,
@@ -1260,6 +1324,7 @@ def native_finish_completion(
     session = Mock(job=job or {}, ledger_ref=ledger)
     session.prepare.side_effect = lambda tx, **_: setattr(session, 'ledger', ledger.get(transaction=tx).to_dict())
     monkeypatch.setattr(store, 'session', lambda *a, **k: session)
+    monkeypatch.setattr(store, '_observe_transcription', Mock())
     monkeypatch.setattr(store, '_settle_allowance', settle_allowance if settle_allowance is not None else Mock())
     monkeypatch.setattr(store, 'run', run or (lambda operation, **_: operation(db.transaction())))
     accounting = {'seconds': 0.0 if empty_outcome else float(unit_count), 'updates': {}}
@@ -1287,9 +1352,7 @@ def test_native_finish_receipt_at_canonical_commit(monkeypatch, lane, partial, m
     from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
-    from utils.conversations.v3 import triggers
-
-    monkeypatch.setattr(triggers, 'wake_native_manual_ready', Mock())
+    monkeypatch.setattr('utils.conversations.v3.triggers.wake_native_manual_ready', Mock())
     uid, cid = 'synthetic-owner', 'native-capture'
     content, sid = record_identity(uid, cid)
     started = datetime.fromtimestamp(100, timezone.utc)

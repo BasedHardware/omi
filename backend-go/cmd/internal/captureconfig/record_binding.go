@@ -4,8 +4,9 @@ package captureconfig
 import (
 	"errors"
 	"fmt"
-
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -41,7 +42,8 @@ func (s RecordSettings) Serving(uid string) bool {
 }
 
 // ReadRecordSettings reads Python's names: the token lease (record_seal_rules,
-// refactor_modes), the seal refusal stamp and native wake switches, and OMI_ENV_STAGE for the batch job namespace.
+// refactor_modes), the seal refusal stamp and native wake switches, the pipeline ledger
+// TTL, and OMI_ENV_STAGE for the batch job namespace.
 func ReadRecordSettings(lookup lookupEnv) (RecordSettings, error) {
 	get := func(key string) string { v, _ := lookup(key); return strings.TrimSpace(v) }
 	raw, _ := lookup("RECORD_REPAIR_HOLD_MANIFEST_JSON")
@@ -68,6 +70,9 @@ func ReadRecordSettings(lookup lookupEnv) (RecordSettings, error) {
 	default:
 		return RecordSettings{}, errors.New("PUSHD_CUSTODY=live needs OMI_ENV_STAGE=prod or dev: it names the batch job namespace")
 	}
+	if DefaultOn(get("PIPELINE_LEDGER")) {
+		s.config.LedgerTTL = ledgerTTL(get("PIPELINE_LEDGER_TERMINAL_TTL_SECONDS"))
+	}
 	return s, nil
 }
 
@@ -85,6 +90,19 @@ func DefaultOn(raw string) bool {
 		return false
 	}
 	return true
+}
+
+// ledgerTTL is pipeline_ledger.terminal_ttl_seconds: 26 h by default, clamped to [26 h, 7 d].
+func ledgerTTL(raw string) time.Duration {
+	const floor, ceiling = 93600, 7 * 86400
+	seconds := floor
+	if raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err == nil {
+			seconds = n
+		}
+	}
+	return time.Duration(max(floor, min(ceiling, seconds))) * time.Second
 }
 
 // OpenRecordStore builds the C2 store on the custody Firestore store, with the producer

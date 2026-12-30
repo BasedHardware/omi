@@ -14,13 +14,11 @@ from database import conversation_visibility_counts, processing_backlog, speaker
 from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
-from database import conversation_merge_policy
-from database import recording_writes
+from database import conversation_merge_policy, recording_writes, recording_facts
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
-from database import recording_facts
-from database import conversation_markers, home_feed_writer, home_visibility_index
+from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
-from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
+from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled, recording_state
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
 from utils.conversations.v3 import metrics as v3_metrics, policy as v3_policy
 from utils.observability import transcript_omissions
@@ -2007,19 +2005,20 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
     delivery_outcome = None
     summary_changed = False
     fresh_recording = False
-    summary_stages: tuple[str, ...] = ()
+    ledger_stages: tuple[str, ...] = ()
+    source_revision = 0
     settle_enabled = terminal_settled.serving(uid)
 
     @track_queue_transaction(firestore.transactional)
     def _write_processing_result(transaction):
-        nonlocal summary_receipt, summary_changed, fresh_recording, delivery_outcome, summary_stages
+        nonlocal summary_receipt, summary_changed, fresh_recording, delivery_outcome, ledger_stages, source_revision
         nonlocal summary_tx
         summary_tx = transaction
         summary_receipt = None
         delivery_outcome = None
         summary_changed = False
         fresh_recording = False
-        summary_stages = ()
+        ledger_stages = ()
         write_data = copy.deepcopy(conversation_data)
         idle_automatic = write_data.pop('_idle_automatic', False)
         write_data.pop('idle_backlog', None)
@@ -2028,6 +2027,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         write_data.pop(CAPTURE_GROUP_FIELD, None)
         existing_snapshot = conversation_ref.get(transaction=transaction)
         conversation_headroom.guard_owner(transaction, db, uid)
+        source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
             if recording_writes.recording_refused(existing, 'upsert'):
@@ -2106,9 +2106,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
 
             summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
             stage_conversation_flow(transaction, existing, write_data)
-            summary_stages = recording_facts.summary_stages(summary_receipt)
-            if existing.get('go_recording_state') and summary_stages:
-                write_data['go_recording_state'] = 'visible' if 'done' in summary_stages else 'silent'
+            ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
+            recording_state.stage_summary(existing, write_data, ledger_stages)
             delivery_outcome = summary_terminal_outcome(existing, write_data)
             summary_changed = processing_backlog.stage_transition(
                 transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
@@ -2124,7 +2123,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 transaction.update(conversation_ref, privacy_neutral_update(stamped, existing))
             else:
                 transaction.set(conversation_ref, stamped, merge=True)
-            recording_facts.summary(transaction, user_ref, conversation_data['id'], summary_stages)
+            recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
             return
 
         if idle_automatic:
@@ -2137,7 +2136,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
 
         summary_receipt = summary_delivery.creation_result(write_data, uid)
         stage_conversation_flow(transaction, {}, write_data)
-        summary_stages = recording_facts.summary_stages(summary_receipt)
+        ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
         delivery_outcome = summary_terminal_outcome({}, write_data)
         summary_changed = processing_backlog.stage_transition(
             transaction, uid, conversation_data['id'], {}, write_data, firestore_client=db
@@ -2147,11 +2146,22 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         conversation_headroom.make_space(transaction, conversation_ref, uid, {}, stamped)
         transaction.set(conversation_ref, stamped)
         fresh_recording = stamped.get('status') == 'in_progress' and stamped.get('recording') is True
-        recording_facts.summary(transaction, user_ref, conversation_data['id'], summary_stages)
+        recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
 
     if run_preloaded_transactional(db, _write_processing_result) is False:
         return False
     summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
+    if ledger_stages:
+        # After the real commit, in the ledger's own fenced transaction.
+        pipeline_ledger.record_summary(
+            uid,
+            conversation_data['id'],
+            ledger_stages,
+            revision=source_revision,
+            source_ref=conversation_ref,
+            owner_ref=user_ref,
+            firestore_client=db,
+        )
     if not fresh_recording:
         stop_quiet_check_for_conversation(uid, conversation_data['id'], firestore_client=db)
     summary_delivery.emit_result(uid, summary_changed, summary_receipt, delivery_outcome)
@@ -2279,14 +2289,15 @@ def persist_processing_result_with_lifecycle(
     summary_changed = False
     notes_refresh_state_write = None
     terminal_refusal = None
-    summary_stages: tuple[str, ...] = ()
+    ledger_stages: tuple[str, ...] = ()
+    source_revision = 0
     first_v3_summary = None
     family_enabled = terminal_settled.serving(uid)
     repairs = []
 
     @track_queue_transaction(firestore.transactional)
     def _persist(transaction) -> Literal['stored', 'quiet', 'fenced'] | conversations_v3_fence.PersistenceDecline:
-        nonlocal stale_sync_revision, first_completed, summary_receipt, summary_changed, notes_refresh_state_write, delivery_outcome, terminal_refusal, summary_stages
+        nonlocal stale_sync_revision, first_completed, summary_receipt, summary_changed, notes_refresh_state_write, delivery_outcome, terminal_refusal, ledger_stages, source_revision
         nonlocal first_v3_summary, summary_tx
         first_v3_summary = None
         repairs.clear()
@@ -2298,7 +2309,7 @@ def persist_processing_result_with_lifecycle(
         stale_sync_revision = False
         first_completed = False
         notes_refresh_state_write = None
-        summary_stages = ()
+        ledger_stages = ()
         write_data = copy.deepcopy(conversation_data)
         idle_automatic = write_data.pop('_idle_automatic', False)
         write_data.pop('idle_backlog', None)
@@ -2309,6 +2320,7 @@ def persist_processing_result_with_lifecycle(
         for field in ('tile_state', 'v3_process_pending', 'summary_covers_through'):
             write_data.pop(field, None)
         existing_snapshot = conversation_ref.get(transaction=transaction)
+        source_revision = pipeline_ledger.source_revision(existing_snapshot)
 
         def declined(reason: str, *, transient: bool = False):
             return conversations_v3_fence.PersistenceDecline(
@@ -2620,10 +2632,9 @@ def persist_processing_result_with_lifecycle(
         if has_summary and v3_metrics.first_summary_store(existing):
             write_data[v3_metrics.FIRST_SUMMARY_STORED_FIELD] = True
             first_v3_summary = existing
-        summary_stages = recording_facts.summary_stages(summary_receipt)
+        ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
         delivery_outcome = summary_terminal_outcome(existing, write_data)
-        if existing.get("go_recording_state") and summary_stages:
-            write_data["go_recording_state"] = "visible" if "done" in summary_stages else "silent"
+        recording_state.stage_summary(existing, write_data, ledger_stages)
         summary_changed = processing_backlog.stage_transition(
             transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
         )
@@ -2652,7 +2663,7 @@ def persist_processing_result_with_lifecycle(
             transaction.update(conversation_ref, privacy_neutral_update(write_data, existing))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
-        recording_facts.summary(transaction, user_ref, conversation_data['id'], summary_stages)
+        recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
         if notes_refresh_state_write is not None:
             state_document, state_update = notes_refresh_state_write
             transaction.set(state_document, state_update)
@@ -2693,6 +2704,17 @@ def persist_processing_result_with_lifecycle(
     if persisted and first_v3_summary is not None:
         v3_metrics.safe_metric(
             lambda: v3_metrics.observe_server_to_summary(first_v3_summary, datetime.now(timezone.utc))
+        )
+    if persisted and ledger_stages:
+        # After the real commit, in the ledger's own fenced transaction.
+        pipeline_ledger.record_summary(
+            uid,
+            conversation_data['id'],
+            ledger_stages,
+            revision=source_revision,
+            source_ref=conversation_ref,
+            owner_ref=user_ref,
+            firestore_client=db,
         )
     if persisted and terminal_refusal is not None:
         _record_terminal_claim_refusal(*terminal_refusal)
@@ -4454,7 +4476,7 @@ def delete_conversation_photos(uid: str, conversation_id: str) -> int:
     return deleted_count
 
 
-def delete_recording_facts(uid: str, conversation_id: str, *, enforce_legal_hold: bool = True) -> None:
+def delete_pipeline_ledger_row(uid: str, conversation_id: str, *, enforce_legal_hold: bool = True) -> None:
     recording_facts.delete_for_conversation(
         uid, conversation_id, firestore_client=db, enforce_legal_hold=enforce_legal_hold
     )
@@ -4495,9 +4517,9 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     # Corrections and the automatic summary retry marker are sibling owner documents, not children.
     user_ref.collection('transcript_corrections').document(conversation_id).delete()
     user_ref.collection('summary_auto_retry').document(conversation_id).delete()
-    # Merges preserve content and stay permitted under legal hold.
+    # The in-flight ledger is a sibling; merges preserve content and stay permitted under legal hold.
     kwargs = {'enforce_legal_hold': False} if (merged_into or merge_claim) else {}
-    delete_recording_facts(uid, conversation_id, **kwargs)
+    delete_pipeline_ledger_row(uid, conversation_id, **kwargs)
     invalidate_people_stats_cache(uid)
     from database.proactivity import purge_source_items
 

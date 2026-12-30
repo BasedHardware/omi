@@ -44,6 +44,12 @@ func (remote) NonActive(_ context.Context, _ apix.Call, _, _ string, s []string)
 func (remote) OwnerRuns(_ context.Context, _ apix.Call, n int) (api.Object, error) {
 	return api.Object{"limit": n}, nil
 }
+func (remote) Census(context.Context, apix.Call, float64, float64) (api.Object, error) {
+	return api.Object{"total": 0}, nil
+}
+func (remote) Explain(_ context.Context, _ apix.Call, _, id string) (api.Object, error) {
+	return api.Object{"conversation": id}, nil
+}
 func (remote) Submit(_ context.Context, _ apix.Call, s api.Submission) (api.Object, error) {
 	return api.Object{"version": s.Version}, nil
 }

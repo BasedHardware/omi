@@ -351,3 +351,29 @@ def test_malformed_refusals_emit_once_per_run_across_repeated_discovery_legs(mon
         events.extend(refusals)
     assert sum(e['count'] for e in events) == 2
     assert all(set(e) == {'event', 'outcome', 'count'} for e in events)
+
+
+def test_ledger_misses_are_aggregated_without_changing_seal_disposition():
+    import io
+    import json
+    from tests.unit.test_record_seal_cluster_repair import FakeProcess
+
+    clock = [0.0]
+
+    def launch(*args):
+        child = FakeProcess(clock, 0, 'sealed')
+        child.stdout = io.BytesIO(json.dumps({'disposition': 'sealed', 'ledger_misses': 1}).encode())
+        return child
+
+    report = cluster.coordinate(
+        [('synthetic', 100)],
+        workers=1,
+        row_seconds=270,
+        run_seconds=10,
+        mode='apply',
+        launch=launch,
+        clock=lambda: clock[0],
+        pause=lambda t: clock.__setitem__(0, clock[0] + t),
+    )
+    assert report['dispositions'] == {'sealed': 1}
+    assert report['ledger_misses'] == 1

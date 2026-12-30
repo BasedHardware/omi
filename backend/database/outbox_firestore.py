@@ -575,6 +575,8 @@ class FirestoreEnrichmentOutbox:
         owner = uuid.uuid4().hex
         cache: dict[str, Any] = {}
         stamps: list[tuple[str, str]] = []
+        expired_sources = []
+        claim_owner = []
         committed_version: list[tuple[DocumentReference, datetime]] = []
 
         held_source = None
@@ -594,6 +596,8 @@ class FirestoreEnrichmentOutbox:
             held_source = None
             early = False
             held_decision[0] = late_skip[0] = None
+            expired_sources.clear()
+            claim_owner.clear()
             stamps.clear()
             if old is None or old.get('dormant') or old.get('task_token') != wake_token:
                 return old, (Outcome.STALE, None)
@@ -625,6 +629,8 @@ class FirestoreEnrichmentOutbox:
             if record_notes_eager_enabled() and row.get('record_notes_producers'):
                 status, blocked = record_notes_hold.admit(row, self._client(), now=now)
                 if status == 'stale':
+                    expired_sources.extend(blocked)
+                    claim_owner.append(row['uid'])
                     return row, (Outcome.STALE, None)
                 if status == 'deferred':
                     return row, (Outcome.DEFERRED, row)
@@ -708,6 +714,8 @@ class FirestoreEnrichmentOutbox:
         late_words.record_skipped(late_skip[0])
         tail_refresh.record(tail_decision)
         outbox.record_summary_stamps(stamps)
+        if expired_sources:
+            record_notes_hold.record_timeout(self._client(), claim_owner[0], expired_sources, now=now)
         if row is None:
             assert outcome is not None
             return outcome

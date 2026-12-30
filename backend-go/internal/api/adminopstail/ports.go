@@ -93,6 +93,8 @@ type Feedback struct {
 type Reports interface {
 	NonActive(context.Context, apix.Call, string, string, []string) (Object, error)
 	OwnerRuns(context.Context, apix.Call, int) (Object, error)
+	Census(context.Context, apix.Call, float64, float64) (Object, error)
+	Explain(context.Context, apix.Call, string, string) (Object, error)
 	Submit(context.Context, apix.Call, Submission) (Object, error)
 }
 

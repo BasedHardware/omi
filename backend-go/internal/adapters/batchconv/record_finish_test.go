@@ -70,3 +70,11 @@ func TestLandedSealTracksDrainedRevision(t *testing.T) {
 		}
 	}
 }
+
+func TestLandedSealWithoutRecordingReads(t *testing.T) {
+	row := map[string]any{"record_audio_closed": true, "record_sealed_at": 42.0, "record_upload_revision": int64(7)}
+	recordCompletion{revision: 7}.publishLanded(row)
+	if row["record_units_landed_seal_at"] != nil || row["go_recording_state"] != nil {
+		t.Fatal(row)
+	}
+}

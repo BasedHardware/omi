@@ -94,6 +94,7 @@
   "DELETE /v2/messages": {"python": "call", "go": "the Go handler does not read the conversation_id query parameter"},
   "GET /v2/messages": {"python": "call", "go": "the Go handler does not read the conversation_id query parameter"},
   "POST /v2/messages": {"python": "call", "go": "the Go handler does not read the conversation_id query parameter"},
+  "GET /v2/pipeline-ledger/explain/{conversation_id}": {"python": "for operators only: the steps of the upload, no content", "go": "for operators only: the steps of the upload, no content"},
   "POST /v2/sync-capture-manifest": {"python": "an upload: the answer is about the sent audio, not about the stored recording", "go": "an upload: the answer is about the sent audio, not about the stored recording"},
   "POST /v2/sync-local-files": {"python": "an upload: the answer is about the sent audio, not about the stored recording", "go": "an upload: the answer is about the sent audio, not about the stored recording"},
   "PUT /v2/sync-local-files": {"python": "an upload: the answer is about the sent audio, not about the stored recording", "go": "an upload: the answer is about the sent audio, not about the stored recording"},

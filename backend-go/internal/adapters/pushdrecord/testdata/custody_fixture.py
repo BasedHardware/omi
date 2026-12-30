@@ -7,6 +7,7 @@ import sys
 assert sys.version_info[:2] == (3, 11)
 assert os.environ.get('FIRESTORE_EMULATOR_HOST')
 os.environ['RECORD_TOKEN_LEASE_MODE'] = 'off'
+os.environ['PIPELINE_LEDGER'] = 'off'
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / 'backend'))
 
 from google.cloud import firestore

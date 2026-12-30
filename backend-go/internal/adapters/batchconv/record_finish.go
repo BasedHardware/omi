@@ -145,17 +145,18 @@ func (req RecordRequest) targetWrite(plan *rules.AssignmentPlan, stored rules.As
 }
 
 func (c recordCompletion) publishLanded(planned rules.AssignmentRow) {
+	if c.recordingSession == "" {
+		return
+	}
 	r := finishSource(planned)
 	if c.revision <= 0 || !r.UploadRevision.Is(c.revision) || !r.AudioClosed || r.UploadSessions || r.SealedAt <= 0 ||
 		r.AudioPartial || r.UploadFailed || r.Deleted || r.Retained || r.Discarded || r.MergedInto != "" {
 		return
 	}
 	planned["record_units_landed_seal_at"] = planned["record_sealed_at"]
-	if sid := c.recordingSession; sid != "" {
-		state := "words_saved"
-		if c.silent {
-			state = "silent"
-		}
-		stampRecording(planned, state, sid)
+	state := "words_saved"
+	if c.silent {
+		state = "silent"
 	}
+	stampRecording(planned, state, c.recordingSession)
 }

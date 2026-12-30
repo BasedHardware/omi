@@ -3,6 +3,7 @@
 import uuid
 
 from config.record_audio import require_record_audio_barrier
+from database import pipeline_ledger
 from utils.sync import processing_hold
 from utils.sync.processing_hold import MAX_HOLD_SECONDS
 
@@ -30,6 +31,24 @@ def inspect(client, uid, producers):
 
 def deadline(row):
     return float(row['first_pending_at']) + MAX_HOLD_SECONDS
+
+
+def record_timeout(client, uid, blocked, *, now):
+    """After the real outbox park commits, record its fenced lifecycle outcome."""
+    for ref, snapshot, row in blocked:
+        pipeline_ledger.advance(
+            uid,
+            ref.id,
+            pipeline_ledger.failed_stage('timeout'),
+            reason='timeout',
+            now=now,
+            end_at=row.get('finished_at'),
+            revision=max(1, pipeline_ledger.source_revision(snapshot)),
+            reopen=True,
+            source_ref=ref,
+            owner_ref=client.collection('users').document(uid),
+            firestore_client=client,
+        )
 
 
 def merge_producers(existing, incoming):

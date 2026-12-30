@@ -24,6 +24,8 @@ def state(row):
 
 def project(row):
     checkpoint = state(row)
+    if checkpoint is None:
+        return row
     step = STEPS.get(checkpoint)
     if not step:
         return row
@@ -33,6 +35,11 @@ def project(row):
     if checkpoint == 'failed':
         wire.update(status='completed', tile_state='failed')
     return wire
+
+
+def stage_summary(existing, write_data, stages):
+    if stages and state(existing) == 'words_saved':
+        write_data['go_recording_state'] = 'visible' if 'done' in stages else 'silent'
 
 
 def owns_audio(row):

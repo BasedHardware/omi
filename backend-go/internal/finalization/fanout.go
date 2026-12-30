@@ -42,7 +42,7 @@ func (s *Service) fanout(ctx context.Context, run *queue.Run, claim Claim, fanou
 	var state TerminalState
 	if commitErr := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
 		var err error
-		state, err = s.Lifecycle.CompleteFanout(ctx, g, claim, dropped)
+		state, err = s.Lifecycle.CompleteFanout(ctx, g, claim, dropped, fanout.SummaryLedgerObserved)
 		return err
 	}); commitErr != nil {
 		return TerminalPending, commitErr

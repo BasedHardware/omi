@@ -53,7 +53,7 @@ import pytest
 
 from config import reliability_experiments
 from database import _client
-from database import conversations as conversations_db, conversations_v3 as store
+from database import conversations as conversations_db, conversations_v3 as store, pipeline_ledger
 from testing.pipeline_lab.stack.runtime_env import overlay_from_runtime_env
 from utils import cloud_tasks
 from utils.conversations import process_conversation
@@ -390,6 +390,7 @@ def view(account):
 
     run_epoch = account.run.timestamp()
     run_epoch_us = int(run_epoch * 1_000_000)
+    account_owner_key = pipeline_ledger.owner_key(account.uid)
 
     def plain(value, where=''):
         if isinstance(value, datetime):
@@ -415,6 +416,8 @@ def view(account):
         if isinstance(value, bytes):
             return f'<{len(value)} bytes>'
         if isinstance(value, str):
+            if value == account_owner_key:
+                return '<account_key>'
             if TOKEN.fullmatch(value):
                 # A random version stamp: what two accounts can share is how often it changed here.
                 seen = account.stamps.setdefault(where, [])

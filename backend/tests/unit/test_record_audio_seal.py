@@ -70,7 +70,10 @@ async def test_reconnect_finalize_without_audio_seals_persisted_batch_owner(reco
         for tx in records.transactions
     )
     non_path_writes = [path for tx in records.transactions for path, _ in (*tx.sets, *tx.creates) if path != PATH]
-    assert all(path[:2] == ('users', 'uid-at') and path[2] == 'recording_facts' for path in non_path_writes)
+    assert all(
+        path[:2] == ('users', 'uid-at') and path[2] in ('pipeline_ledger', 'recording_facts')
+        for path in non_path_writes
+    )
 
 
 @pytest.mark.parametrize('owner', [None, 'legacy_final_pass_v1'])
@@ -115,10 +118,13 @@ def test_failure_invalidates_prior_seal_and_is_sticky(records):
 
 
 def test_reconnect_reseal_admits_once_per_capture(records, monkeypatch):
+    admits = []
+    monkeypatch.setattr(record_audio_db.pipeline_ledger, 'observe_admission', lambda: admits.append(1))
     assert seal_record_audio('uid-at', 'record', firestore_client=records) is None
     assert set_record_upload_pending('uid-at', 'record', 'token', True, firestore_client=records)
     assert set_record_upload_pending('uid-at', 'record', 'token', False, firestore_client=records)
     assert seal_record_audio('uid-at', 'record', firestore_client=records) is None
+    assert len(admits) == 1
     assert records.rows[PATH]['record_admitted_at'] is not None
 
 

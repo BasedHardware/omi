@@ -68,6 +68,8 @@ func examples() []example {
 		{"dreamSweep", "POST", "/v2/dream-agent/sweep", apix.AuthInternalOIDC, ``, `"complete":2`, 200},
 		{"submit", "POST", "/v2/internal/app-review-config/submissions", apix.AuthSignedToken, `{"platform":"ios","version":"1.2.3","submitted_at":"2026-01-01T00:00:00Z"}`, `1.2.3`, 200},
 		{"reviewSweep", "POST", "/v2/app-review-config/sweep", apix.AuthInternalOIDC, ``, `review`, 200},
+		{"census", "GET", "/v2/pipeline-ledger/census?start=10&end=15", apix.AuthInternalOIDC, ``, `"seconds":5`, 200},
+		{"explain", "GET", "/v2/pipeline-ledger/explain/conv1?uid=fixture-owner", apix.AuthInternalOIDC, ``, `conv1`, 200},
 		{"retry", "POST", "/v2/summary-auto-retry/sweep", apix.AuthInternalOIDC, ``, `retry`, 200},
 		{"prompts", "GET", "/v2/desktop/prompts", apix.AuthFirebaseUser, ``, `poll-1`, 200},
 	}
@@ -111,6 +113,9 @@ func invoke(t *testing.T, h http.Handler, e example, authenticated bool) *httpte
 		r.Header.Set("X-Support-Ticket", "request")
 		r.Header.Set("X-Support-Reason", "read%20request")
 		scope := "tasks"
+		if strings.Contains(e.url, "pipeline-ledger") {
+			scope = "census"
+		}
 		r.Header.Set("X-Test-Scope", scope)
 	}
 	w := httptest.NewRecorder()
@@ -238,7 +243,7 @@ func TestFences(t *testing.T) {
 	if err := s.Channel(t.Context(), user, "dev", nil); err == nil {
 		t.Fatal("marker bypass")
 	}
-	for _, i := range []int{1, 7, 11, 25} {
+	for _, i := range []int{1, 7, 11, 25, 32} {
 		e := examples()[i]
 		e.url = strings.ReplaceAll(e.url, "TARGET", uid)
 		want := 409
