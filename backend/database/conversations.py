@@ -2006,17 +2006,19 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
     summary_receipt = None
     delivery_outcome = None
     summary_changed = False
+    fresh_recording = False
     summary_stages: tuple[str, ...] = ()
     settle_enabled = terminal_settled.serving(uid)
 
     @track_queue_transaction(firestore.transactional)
     def _write_processing_result(transaction):
-        nonlocal summary_receipt, summary_changed, delivery_outcome, summary_stages
+        nonlocal summary_receipt, summary_changed, fresh_recording, delivery_outcome, summary_stages
         nonlocal summary_tx
         summary_tx = transaction
         summary_receipt = None
         delivery_outcome = None
         summary_changed = False
+        fresh_recording = False
         summary_stages = ()
         write_data = copy.deepcopy(conversation_data)
         idle_automatic = write_data.pop('_idle_automatic', False)
@@ -2144,15 +2146,18 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         stamped = home_visibility_index.stamp(with_creation_scope_index(write_data))
         conversation_headroom.make_space(transaction, conversation_ref, uid, {}, stamped)
         transaction.set(conversation_ref, stamped)
+        fresh_recording = stamped.get('status') == 'in_progress' and stamped.get('recording') is True
         recording_facts.summary(transaction, user_ref, conversation_data['id'], summary_stages)
 
     if run_preloaded_transactional(db, _write_processing_result) is False:
         return False
     summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
-    stop_quiet_check_for_conversation(uid, conversation_data['id'], firestore_client=db)
+    if not fresh_recording:
+        stop_quiet_check_for_conversation(uid, conversation_data['id'], firestore_client=db)
     summary_delivery.emit_result(uid, summary_changed, summary_receipt, delivery_outcome)
-    invalidate_people_stats_cache(uid)
-    _sync_conversation_search_index(uid, conversation_data['id'])
+    if not fresh_recording:
+        invalidate_people_stats_cache(uid)
+        _sync_conversation_search_index(uid, conversation_data['id'])
 
 
 def _quality_processing_notes(uid: str, data: dict, existing: Mapping[str, Any]) -> None:
@@ -2748,8 +2753,9 @@ def create_conversation_if_absent_with_lifecycle(uid: str, conversation_data: di
         _sync_conversation_search_index(uid, conversation_data['id'])
         return False
     summary_delivery.emit_result(uid, summary_changed, summary_receipt, delivery_outcome)
-    invalidate_people_stats_cache(uid)
-    _sync_conversation_search_index(uid, conversation_data['id'])
+    if not (conversation_data.get('status') == 'in_progress' and conversation_data.get('recording') is True):
+        invalidate_people_stats_cache(uid)
+        _sync_conversation_search_index(uid, conversation_data['id'])
     return True
 
 

@@ -79,4 +79,3 @@ not from the 5 s clip. Report measured numbers before making D7 routine.
 1. **New dependency:** virtual audio device for iOS (BlackHole or equivalent).
 2. **App seam:** capture-source injection in `capture_controller.dart`.
    Handover spec above if App core should own it.
-3. Not a new class: no `Failure-Class` on this branch; ask first.

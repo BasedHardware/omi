@@ -203,6 +203,26 @@
       },
       "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
+    "backend-emulator-proofs.yml/publish-lifecycle": {
+      "budget_p50_minutes": 1,
+      "display_name": "Publish verified lifecycle packages",
+      "expected_merge_group_runs_per_day": 0,
+      "expected_nightly_runs_per_day": 1,
+      "expected_runs_class": "nightly-only",
+      "expected_runs_per_day": 1,
+      "if": "github.event_name != 'pull_request' && !cancelled() && github.ref == 'refs/heads/main' && inputs.nightly_main_sha != '' && needs.emulator-proofs.outputs.lifecycle_tag != ''",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "emulator-proofs",
+      "owner": "CI maintainers",
+      "rationale": "SCA-11712: budget one nightly minute for the main-only artifact transfer and prerelease upload. No PR or merge-group runner. A release hit skips this job.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "backend-emulator-proofs.yml/scope": {
       "budget_p50_minutes": 0.75,
       "display_name": "Backend emulator proofs scope",
@@ -4306,26 +4326,8 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "repo-hygiene.yml/failure-class-retirement": {
-      "budget_p50_minutes": 5,
-      "display_name": "Failure-class retirement",
-      "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
-      "if": null,
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
     "repo-hygiene.yml/pipeline-change-notes-retirement": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 3,
       "display_name": "Pipeline change notes retirement",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0,
@@ -4334,7 +4336,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Weekly change note scan and retirement PR, outside PR checks",
+      "rationale": "Weekly change note scan and retirement PR, outside PR checks; a checkout and one script",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7981,22 +7983,14 @@
     "repo-hygiene.yml": {
       "name": "Repo Hygiene",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Weekly change-note retirement; the failure-class job and its input were removed",
       "triggers": {
         "schedule": [
           {
             "cron": "0 9 * * 1"
           }
         ],
-        "workflow_dispatch": {
-          "inputs": {
-            "since": {
-              "default": "14d",
-              "description": "Quiet period before a failure class may be retired (e.g. 14d)",
-              "required": "false"
-            }
-          }
-        }
+        "workflow_dispatch": ""
       }
     },
     "role_images.yml": {

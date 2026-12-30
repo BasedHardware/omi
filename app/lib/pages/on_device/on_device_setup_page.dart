@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:omi/pages/on_device/on_device_components.dart';
 import 'package:omi/pages/on_device/on_device_model_choice_page.dart';
 import 'package:omi/pages/on_device/on_device_schedule_page.dart';
-import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/sherpa_on_device_model.dart';
@@ -14,7 +13,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 
 /// Parakeet setup opens only after a positive non-OS-managed engine. A null or failed
-/// detection stays unavailable; Android Whisper is that positive download engine.
+/// detection stays unavailable; Android uses a downloadable speech model.
 bool onDeviceOpensDownloadSetup(OnDeviceModel model) {
   if (!model.engineResolved || model.detectionFailed || !model.status.isSupported || model.isOsManaged) {
     return false;
@@ -141,10 +140,6 @@ class _OnDeviceSetupPageState extends State<OnDeviceSetupPage> {
                               ),
                           ],
                         ),
-                      if (sherpa != null && sherpa.choice?.reason == AsrChoiceReason.lowMemory) ...[
-                        const SizedBox(height: OmiSpacing.sm),
-                        OnDeviceFactRow(icon: Icons.memory, text: l10n.onDeviceModelLowMemory),
-                      ],
                     ],
                   ),
                 ),

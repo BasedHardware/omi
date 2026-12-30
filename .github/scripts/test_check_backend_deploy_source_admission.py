@@ -1122,6 +1122,7 @@ class WorkflowContractTests(unittest.TestCase):
                 ({"name": "GO_OWNER_RETRY", "value": "false"}, True),
                 ({"name": "GO_OWNER_RETRY_DAILY_HOURS", "value": "1"}, True),
                 ({"name": "GO_OWNER_RETRY_UNKNOWN", "value": "1"}, False),
+                ({"name": "GO_ALLOWANCE_COLDLINE_COPY_ENABLED", "value": "false"}, True),
             ):
                 changed = json.loads(json.dumps(live).replace(digest, target))
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append(env_entry)

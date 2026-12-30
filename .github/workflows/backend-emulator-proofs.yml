@@ -7,9 +7,7 @@ name: Backend Emulator Proofs
 # green deploy does not reveal.
 #
 # The daily-sweep crash-replay proof sat red on main from the day #12084
-# introduced it until #12403 repaired it, undetected, while
-# .github/failure-classes/FC-daily-memory-sweep-fence.json listed it as that
-# class's canonical prevention artifact.
+# introduced it until #12403 repaired it, undetected.
 #
 # This check is required (ruleset 28966904), so it must report on every pull
 # request: an absent check blocks admission as surely as a failing one. The
@@ -45,8 +43,7 @@ concurrency:
   group: backend-emulator-proofs-${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: true
 
-# Checks only read the repository; declare that instead of inheriting the
-# repository default token scope.
+# Only the isolated main publisher below needs write access.
 permissions:
   contents: read
 
@@ -212,6 +209,7 @@ jobs:
       timing: ${{ steps.run.outputs.timing }}
       odd: ${{ steps.run.outputs.odd }}
       even: ${{ steps.run.outputs.even }}
+      lifecycle_tag: ${{ steps.stage-lifecycle.outputs.tag }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -346,17 +344,34 @@ jobs:
           . /etc/os-release
           [[ "$VERSION_CODENAME" == resolute ]] || { echo "::error::Refresh lifecycle pins for $VERSION_CODENAME"; exit 1; }
           pins=$(printf '%s' "$LIFECYCLE_PACKAGES" | sha256sum | cut -d' ' -f1)
-          echo "key=lifecycle-v1-${ImageOS:?}-${ImageVersion:?}-$RUNNER_ARCH-$LIFECYCLE_SNAPSHOT-$pins" >> "$GITHUB_OUTPUT"
+          echo "key=lifecycle-v2-${ImageOS:?}-${ImageVersion:?}-$RUNNER_ARCH-$LIFECYCLE_SNAPSHOT-$pins" >> "$GITHUB_OUTPUT"
 
       - name: Restore lifecycle packages
         id: lifecycle-cache
         uses: actions/cache/restore@v6
         with: &lifecycle-cache
-          path: ${{ runner.temp }}/lifecycle-archives/*.deb
+          path: ${{ runner.temp }}/lifecycle-bundle
           key: ${{ steps.lifecycle-key.outputs.key }}
 
-      - name: Refresh lifecycle package indexes
+      - name: Restore lifecycle packages from GitHub Releases
+        id: lifecycle-release
         if: steps.lifecycle-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.lifecycle-key.outputs.key }}
+        run: |
+          if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/lifecycle-release" \
+              --pattern lifecycle.zip --pattern SHA256SUMS; then
+            mv "$RUNNER_TEMP/lifecycle-release" "$RUNNER_TEMP/lifecycle-bundle"
+            echo "Restored lifecycle release $TAG"
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Lifecycle release $TAG unavailable, resolving from the signed snapshot"
+          fi
+
+      - name: Refresh lifecycle package indexes
+        if: &snapshot-needed steps.lifecycle-cache.outputs.cache-hit != 'true' && steps.lifecycle-release.outputs.hit != 'true'
         timeout-minutes: 8
         # Resolve every shard from the same signed snapshot. Keep the retry
         # budget under the step ceiling (FC-wall-clock-kill-of-progressing-install).
@@ -395,7 +410,7 @@ jobs:
           done
 
       - name: Download lifecycle packages
-        if: steps.lifecycle-cache.outputs.cache-hit != 'true'
+        if: *snapshot-needed
         # The first merge group can run before nightly seeds a new image.
         # Fetch APT's signed-index plan six at a time, checking each SHA256.
         # Serial downloads reached only 49 of 84 packages in run 52401376840.
@@ -404,13 +419,31 @@ jobs:
         run: |
           read -ra packages <<< "$LIFECYCLE_PACKAGES"
           cd "$RUNNER_TEMP/lifecycle-archives"
-          # Each child receives URI, filename, size and hash from APT.
-          # shellcheck disable=SC2016
+          # Persist the expected hashes from APT, never a checksum of downloaded bytes.
           apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::ForceHash=sha256 -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --print-uris --no-remove -y "${packages[@]}" |
-            grep "^'" | xargs -r -n4 -P6 bash -ec '
-              [[ "$4" == SHA256:* ]]
-              /usr/lib/apt/apt-helper -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 download-file "$1" "$2" "$4"
-            ' _
+            grep "^'" > "$RUNNER_TEMP/lifecycle-plan"
+          mkdir -p "$RUNNER_TEMP/lifecycle-bundle"
+          awk '{print substr($4, 8) "  " $2}' "$RUNNER_TEMP/lifecycle-plan" |
+            LC_ALL=C sort -k2 > "$RUNNER_TEMP/lifecycle-bundle/SHA256SUMS"
+          # shellcheck disable=SC2016
+          xargs -r -n4 -P6 bash -ec '
+            [[ "$4" == SHA256:* ]]
+            /usr/lib/apt/apt-helper -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 download-file "$1" "$2" "$4"
+          ' _ < "$RUNNER_TEMP/lifecycle-plan"
+
+      - name: Verify lifecycle archives against the signed APT plan
+        shell: bash
+        env:
+          RESTORED: ${{ steps.lifecycle-cache.outputs.cache-hit == 'true' || steps.lifecycle-release.outputs.hit == 'true' }}
+        run: |
+          export LC_ALL=C
+          mkdir -p "$RUNNER_TEMP/lifecycle-archives"
+          cd "$RUNNER_TEMP/lifecycle-archives"
+          if [[ "$RESTORED" == true ]]; then
+            unzip -qj "$RUNNER_TEMP/lifecycle-bundle/lifecycle.zip" '*.deb'
+          fi
+          # Compare the entire set, including any extra .deb that install would pick up.
+          sha256sum -- *.deb | diff -u "$RUNNER_TEMP/lifecycle-bundle/SHA256SUMS" -
 
       - name: Install lifecycle local services
         # Use only the local archives, even on runners with preloaded indexes.
@@ -431,8 +464,30 @@ jobs:
           ffmpeg -version >/dev/null
           python -c 'from ctypes import CDLL; CDLL("libopus.so.0")'
 
-      # Merge-group refs can restore main's cache. Publish from the nightly
-      # caller before unrelated proofs run, even if a later proof fails.
+      # Re-stage a cache hit too, in case a previous nightly saved the cache
+      # but failed before publishing. Only the timing leg produces this output.
+      - name: Stage verified lifecycle release on main
+        id: stage-lifecycle
+        if: &stage-lifecycle github.ref == 'refs/heads/main' && inputs.nightly_main_sha != '' && matrix.slice == 'timing' && steps.lifecycle-release.outputs.hit != 'true'
+        env:
+          TAG: ${{ steps.lifecycle-key.outputs.key }}
+        run: |
+          if [[ ! -f "$RUNNER_TEMP/lifecycle-bundle/lifecycle.zip" ]]; then
+            cd "$RUNNER_TEMP/lifecycle-archives"
+            zip -0q "$RUNNER_TEMP/lifecycle-bundle/lifecycle.zip" ./*.deb
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Pass verified archives to the publisher
+        if: *stage-lifecycle
+        uses: actions/upload-artifact@v7
+        with:
+          name: lifecycle-bundle-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lifecycle-bundle
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Save verified lifecycle packages on main
         if: github.ref == 'refs/heads/main' && matrix.slice == 'timing' && steps.lifecycle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -523,6 +578,34 @@ jobs:
             if (( failed != 0 )); then exit "$failed"; fi
           fi
           echo "$SLICE=passed:${EMULATOR_PROOF_SELECTION:-full}" >> "$GITHUB_OUTPUT"
+
+  # No checkout or execution of repository code with the write token.
+  # Publish even if a later, unrelated proof failed after the runtime checks.
+  publish-lifecycle:
+    name: Publish verified lifecycle packages
+    needs: emulator-proofs
+    if: "github.event_name != 'pull_request' && !cancelled() && github.ref == 'refs/heads/main' && inputs.nightly_main_sha != '' && needs.emulator-proofs.outputs.lifecycle_tag != ''"
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: lifecycle-bundle-${{ github.run_attempt }}
+      - name: Publish once per runner image and pinned package closure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.emulator-proofs.outputs.lifecycle_tag }}
+          TARGET: ${{ inputs.nightly_main_sha }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+            echo "Lifecycle release $TAG already exists"
+            exit 0
+          fi
+          gh release create "$TAG" lifecycle.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --target "$TARGET" --prerelease --latest=false --title "Backend emulator packages ($TAG)" \
+            --notes "Ubuntu packages and signed-index SHA256 plan for Backend Emulator Proofs."
 
   # The required check (ruleset 28966904): its name must stay exactly
   # "Backend emulator proofs". It reports on every non-draft pull request,

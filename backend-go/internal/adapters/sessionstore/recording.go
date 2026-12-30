@@ -59,7 +59,7 @@ func foldRecording(ctx context.Context, tx pgx.Tx, uid string, span projection.S
 		return err
 	}
 	r.DeadlineAt = stamp(deadline)
-	next := rules.Next(r, f, f.At)
+	next := rules.Next(r, f)
 	if next == r {
 		return nil
 	}

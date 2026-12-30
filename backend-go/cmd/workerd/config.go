@@ -27,6 +27,7 @@ const gateAbandoned queue.Cause = "gate_abandoned"
 
 type config struct {
 	recordingShadow, recordingReads, ownerRetry bool
+	allowanceColdline                           bool
 	retrySeconds                                float64
 	syncJobs                                    http.Handler
 	sessionHandler                              http.Handler
@@ -122,7 +123,8 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 
 func (c *config) readWorkerConfig(lookup lookupEnv) error {
 	shadow, _ := lookup("GO_RECORDING_SHADOW")
-	c.recordingShadow = captureconfig.DefaultOn(shadow)
+	coldline, _ := lookup("GO_ALLOWANCE_COLDLINE_COPY_ENABLED")
+	c.recordingShadow, c.allowanceColdline = captureconfig.DefaultOn(shadow), captureconfig.DefaultOn(coldline)
 	reads, _ := lookup("GO_RECORDING_STATE_READS")
 	retry, _ := lookup("GO_OWNER_RETRY")
 	c.recordingReads, c.ownerRetry = captureconfig.DefaultOn(reads), captureconfig.DefaultOn(retry)

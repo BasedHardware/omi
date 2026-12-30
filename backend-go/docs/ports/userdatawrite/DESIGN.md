@@ -1,5 +1,7 @@
 # gp-userdata-writes
 
+> Historical design. The unmounted unit and adapter were removed in SCA-10981. See the Python regression in [action-delete](../../../parity/corpus/action-delete/action-delete-siblings.json).
+
 Dark unit. Source paths below are relative to backend at origin/main c0e42f22ada2.
 The base db62e6235634 and main have appscatalog, desktop, edge and updates.
 Only edge/routes.go:66 touches these prefixes (retired POST /v3/memories/{memory_id}/use).

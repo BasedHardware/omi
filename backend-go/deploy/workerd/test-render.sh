@@ -10,6 +10,11 @@ render() {
 }
 
 disabled="$(render --set migration.enabled=false)"
+for manifest in "$disabled" "$(helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-string "image.digest=$digest")"; do
+  [[ "$manifest" == *'{name: GO_ALLOWANCE_COLDLINE_COPY_ENABLED, value: "false"}'* ]]
+  [[ "$manifest" == *'{name: GO_RECORDING_SHADOW, value: "false"}'* ]]
+  [[ "$manifest" != *CONVERSATIONS_V3_AUDIO_PURGE_PAUSED* ]]
+done
 enabled="$(render --set migration.enabled=true)"
 for flag in GO_RECORDING_SHADOW GO_RECORDING_STATE_READS GO_OWNER_RETRY; do
   [[ "$disabled" == *"{name: $flag, value: \"false\"}"* ]] ||
@@ -265,7 +270,7 @@ claims_ok '[]' "$saver_env" && claims_ok "$saver_env" '[]' ||
   { echo 'claims preflight refused the audio saver key' >&2; exit 1; }
 ! claims_ok '[]' "${saver_env/go-playback-saver/other-secret}" ||
   { echo 'claims preflight admitted the audio saver key from another Secret' >&2; exit 1; }
-# SCA-11601: fixed production retained-record buckets and GO_RECORDING_SHADOW may appear on a running worker.
+# SCA-11601: fixed production retained-record buckets and recording settings may appear on a running worker.
 record_buckets='[{"name":"BUCKET_PRIVATE_CLOUD_SYNC","value":"omi-private-cloud-sync"},{"name":"BUCKET_AUDIO_CANONICAL_REGIONAL","value":"omi-audio-canonical-uc1"},{"name":"BUCKET_AUDIO_DERIVED","value":"omi-audio-derived-uc1"}]'
 claims_ok '[]' "$record_buckets" && claims_ok "$record_buckets" '[]' ||
   { echo 'claims preflight refused the fixed production retained-record buckets' >&2; exit 1; }
@@ -277,6 +282,9 @@ claims_ok '[]' "$shadow_env" && claims_ok "$shadow_env" '[]' && claims_ok "$shad
 retry_env='[{"name":"GO_RECORDING_STATE_READS","value":"false"},{"name":"GO_OWNER_RETRY","value":"false"},{"name":"GO_OWNER_RETRY_DAILY_HOURS","value":"1"}]'
 claims_ok '[]' "$retry_env" && claims_ok "$retry_env" '[]' && claims_ok "$retry_env" "${retry_env/1/0.5}" ||
   { echo 'claims preflight refused recording state or retry settings' >&2; exit 1; }
+coldline_env='[{"name":"GO_ALLOWANCE_COLDLINE_COPY_ENABLED","value":"false"}]'
+claims_ok '[]' "$coldline_env" && claims_ok "$coldline_env" '[]' ||
+  { echo 'claims preflight refused GO_ALLOWANCE_COLDLINE_COPY_ENABLED' >&2; exit 1; }
 # SCA-10726: Release may set or clear the multipart transcript switch and cohort on a running worker.
 multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
 claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||
